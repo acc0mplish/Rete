@@ -8,7 +8,7 @@ import { createRegistry } from './registry.mjs'
 const admin = { id: 'admin', label: 'Admin', role: 'admin', issuer: 'https://localhost:9445', subject: 'a', sites: ['s1'] }
 const viewer = { ...admin, id: 'viewer', label: 'Viewer', role: 'viewer', subject: 'v' }
 
-function fleet(t) {
+function fleet(t, collectionOutages = []) {
   const directory = mkdtempSync(join(tmpdir(), 'rete-report-mode-'))
   const devices = ['pc1', 'pc2', 'pc3', 'pc4', 'pc5'].map((id, index) => ({
     id, name: index === 4 ? 'Remote' : 'Office', site: index === 4 ? 's2' : 's1',
@@ -21,18 +21,22 @@ function fleet(t) {
     members: [admin, viewer],
     devices,
     plannedAssets: [{ id: 'plan1', name: 'Office', site: 's1' }],
+    collectionOutages,
     versionTargets: { linux: '2.0.0' },
   })
   t.after(() => {
     registry.close()
     rmSync(directory, { recursive: true, force: true })
   })
-  for (const [index, version] of [[0, '1.0.0'], [1, '2.0.0']]) {
+  function report(index, version) {
     const { id, generation, fingerprint } = devices[index]
     registry.report(fingerprint, { id, generation, sequence: 1, os: 'linux', version })
   }
+  report(0, '1.0.0')
+  report(1, '2.0.0')
   return {
     registry,
+    report,
     list: (params = {}, member = viewer) => registry.list(member, new URLSearchParams(params)),
     control(id, action = 'suspend') {
       const { device } = registry.detail(admin, id)
@@ -118,4 +122,81 @@ test('registry rejects empty, duplicate and unrecognized report modes', t => {
   for (const query of ['reportMode=', 'reportMode=Suspended', 'reportMode=accepting&reportMode=accepting']) {
     assert.throws(() => list(query), { status: 400, code: 'invalid-query' })
   }
+})
+
+test('receipt counts cover all matching registered devices on every authorized page', t => {
+  const { control, list } = fleet(t)
+  control('pc1')
+  control('pc3')
+  control('pc5')
+  const query = { q: ' office ', limit: '1' }
+  const expected = { waiting: 1, suspendedEmpty: 1, received: 1, suspendedReceived: 1 }
+  let page = list(query)
+  for (const id of ['pc1', 'pc2', 'pc3', 'pc4']) {
+    assert.equal(page.total, 4)
+    assert.equal(page.planned, 1)
+    assert.deepEqual(page.receiptCounts, expected)
+    assert.deepEqual(page.items.map(row => row.id), [id])
+    if (id !== 'pc4') {
+      assert.ok(page.nextCursor)
+      page = list({ ...query, cursor: page.nextCursor })
+    }
+  }
+  assert.equal(page.nextCursor, null)
+  assert.deepEqual(list().receiptCounts, expected)
+  assert.deepEqual(list({}, admin).receiptCounts, { ...expected, suspendedEmpty: 2 })
+})
+
+test('receipt counts follow status, report mode, version source and search filters', t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 0, 1) })
+  const { control, list } = fleet(t)
+  control('pc1')
+  control('pc3')
+  const cases = [
+    [{ status: 'never-reported' }, ['pc3', 'pc4'], { waiting: 1, suspendedEmpty: 1 }],
+    [{ status: 'normal' }, ['pc1', 'pc2'], { received: 1, suspendedReceived: 1 }],
+    [{ reportMode: 'suspended' }, ['pc1', 'pc3'], { suspendedEmpty: 1, suspendedReceived: 1 }],
+    [{ versionSource: 'other' }, ['pc1', 'pc2'], { received: 1, suspendedReceived: 1 }],
+    [{ versionSource: 'unreported', reportMode: 'accepting' }, ['pc4'], { waiting: 1 }],
+    [{ versionSource: 'unreported', reportMode: 'suspended', q: ' PC3 ' }, ['pc3'], { suspendedEmpty: 1 }],
+    [{ versionSource: 'unreported', reportMode: 'suspended', q: 'pc4' }, [], {}],
+    [{ q: 'plan1' }, [], {}],
+  ]
+  for (const [query, ids, counts] of cases) {
+    const page = list(query)
+    assert.equal(page.total, ids.length)
+    assert.deepEqual(page.items.map(row => row.id), ids)
+    assert.deepEqual(page.receiptCounts, {
+      waiting: 0, suspendedEmpty: 0, received: 0, suspendedReceived: 0, ...counts,
+    })
+  }
+
+  const reported = { waiting: 0, suspendedEmpty: 0, received: 1, suspendedReceived: 1 }
+  t.mock.timers.tick(180_001)
+  assert.deepEqual(list({ status: 'delayed', limit: '1' }).receiptCounts, reported)
+  t.mock.timers.tick(720_000)
+  assert.deepEqual(list({ status: 'long-unreported', limit: '1' }).receiptCounts, reported)
+})
+
+test('pending status during an outage includes both receipt histories', t => {
+  const { control, list } = fleet(t, [{ site: 's1', lastConfirmedAt: null }])
+  control('pc1')
+  control('pc3')
+  const page = list({ status: 'pending', limit: '1' })
+  assert.deepEqual(page.collection.map(outage => outage.site.id), ['s1'])
+  assert.equal(page.total, 4)
+  assert.deepEqual(page.receiptCounts, { waiting: 1, suspendedEmpty: 1, received: 1, suspendedReceived: 1 })
+})
+
+test('first accepted report moves a device from waiting to received', t => {
+  const { list, report } = fleet(t)
+  const query = { q: 'pc4' }
+  assert.deepEqual(list(query).receiptCounts, { waiting: 1, suspendedEmpty: 0, received: 0, suspendedReceived: 0 })
+
+  report(3, '2.0.0')
+
+  assert.deepEqual(list(query).receiptCounts, { waiting: 0, suspendedEmpty: 0, received: 1, suspendedReceived: 0 })
+  const unreported = list({ ...query, versionSource: 'unreported' })
+  assert.equal(unreported.total, 0)
+  assert.deepEqual(unreported.receiptCounts, { waiting: 0, suspendedEmpty: 0, received: 0, suspendedReceived: 0 })
 })

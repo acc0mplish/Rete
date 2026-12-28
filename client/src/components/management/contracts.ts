@@ -795,6 +795,8 @@ export interface ClientPage {
   readonly collection: readonly CollectionOutage[];
   /** Scoped tally before report mode, feature, version and report state filters. */
   readonly reportModeCounts?: Readonly<Record<ReportMode, number>>;
+  /** Receipt and suspension tally after all filters, before pagination. */
+  readonly receiptCounts?: Readonly<Record<"waiting" | "suspendedEmpty" | "received" | "suspendedReceived", number>>;
   /** Scoped diagnostics before the report state filter and pagination. */
   readonly siteDiagnostics?: readonly SiteDiagnostic[];
   /** Scoped search and site/group/OS filters apply before this tally. */

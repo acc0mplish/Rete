@@ -316,6 +316,15 @@ export function createPageReader(rows, plannedAssets, outages, hasVersionTargets
     const matching = query.status === null
       ? versionMatching
       : versionMatching.filter(row => row.reportState === query.status)
+    const receiptCounts = { waiting: 0, suspendedEmpty: 0, received: 0, suspendedReceived: 0 }
+    for (const row of matching) {
+      const suspended = reportModeOf(row) === 'suspended'
+      if (row.lastReportAt === null) {
+        receiptCounts[suspended ? 'suspendedEmpty' : 'waiting']++
+      } else {
+        receiptCounts[suspended ? 'suspendedReceived' : 'received']++
+      }
+    }
     const end = offset + query.limit
     const nextCursor = end < matching.length ? writeCursor(binding, asOf, end, snapshot) : null
     let items = matching.slice(offset, end)
@@ -333,6 +342,7 @@ export function createPageReader(rows, plannedAssets, outages, hasVersionTargets
       ...(featureCounts ? { featureCounts } : {}),
       ...(versionCounts ? { versionCounts } : {}),
       versionSourceCounts,
+      receiptCounts,
       ...(query.versionSource === null ? {} : { versionSource: query.versionSource }),
       ...(query.policyReport === undefined ? {} : { policyReport: query.policyReport }),
       ...(query.assignmentGap === undefined ? {} : { assignmentGap: query.assignmentGap }),

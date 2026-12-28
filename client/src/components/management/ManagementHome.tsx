@@ -17,6 +17,7 @@ import { AssignmentGapFilter } from "./AssignmentGapFilter.tsx";
 import { GroupVersionReview } from "./GroupVersionReview.tsx";
 import { DeviceNextStep } from "./DeviceGuidance.tsx";
 import { ActiveFilterSummary } from "./ActiveFilterSummary.tsx";
+import { ReceiptCounts } from "./ReceiptCounts.tsx";
 import { activeFilters, removeFilter, VERSION_SOURCE_LABELS, type ActiveFilterKey } from "./activeFilters.ts";
 import "./list.css";
 
@@ -501,6 +502,11 @@ function ClientList(props: HomeProps) {
             )}
             {page.kind === "ready" && page.refreshing && <span>갱신 중</span>}
           </div>
+          {page.kind === "ready" && !page.refreshing && (
+            <ReceiptCounts data={data} filters={filters} onFiltersChange={next => {
+              if (!composing.current) onFiltersChange({ ...next, q: lastSearch.current });
+            }} />
+          )}
           <SelectionActions selection={selection} resultTotal={data.total} totalSelected={totalSelected} />
           {props.assignmentEditor}
           {data.items.length > 0 ? <DeviceTable {...props} data={data} showGuidance={page.kind === "ready" && !page.refreshing} /> : (
