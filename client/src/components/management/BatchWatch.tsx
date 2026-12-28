@@ -9,6 +9,7 @@ import { BatchAttemptRow, BatchAttemptSummary } from "./BatchAttempts.tsx";
 import { BatchBuildRow, BatchBuildSummary } from "./BatchBuilds.tsx";
 import { BatchFollowUpRow, BatchFollowUpSummary } from "./BatchFollowUp.tsx";
 import { RecheckBar, RecheckChoice } from "./BatchRecheck.tsx";
+import { RetryLinks, type RetryLinkDirection } from "./RetryLinks.tsx";
 import { RetryNotice } from "./RetryNotice.tsx";
 import { RetryPanel } from "./RetryPanel.tsx";
 import { matchesRetryResult, prepareWatchRetry, retryNoticeKind, type RetryPlan } from "./prepareWatchRetry.ts";
@@ -85,7 +86,8 @@ export function batchWatchReducer(state: WatchState = emptyWatch, action: Action
     case "reset": return emptyWatch;
     case "leave": return canLeaveWatch(state) ? emptyWatch : state;
     case "discard-attempts": return {
-      ...state, page: state.page?.asOf === undefined ? state.page : null, retryPlan: undefined,
+      ...state, page: state.page?.asOf === undefined && state.page?.links === undefined ? state.page : null,
+      retryPlan: undefined,
       recheck: undefined, retry: state.unconfirmedId ? state.retry : undefined,
     };
     case "discard": return {
@@ -146,7 +148,8 @@ export function canReadBatchWatch(operationId: string, unconfirmedId: string | n
 
 export function settleBatchWatch(result: BatchWatchResult | undefined, request: {
   signal: AbortSignal; scopeRevision: ScopeRevision; operationId: string; start: boolean; summary?: BatchHistoryItem;
-  includeAttempts?: boolean; includeFollowUp?: boolean; includeBuilds?: boolean;
+  includeAttempts?: boolean; includeFollowUp?: boolean; includeBuilds?: boolean; includeLinks?: boolean;
+  backlink?: { direction: RetryLinkDirection; previous: BatchWatchPage };
   recheck?: { before: BatchWatchPage; ids: readonly DeviceId[] };
   retry?: RetryPlan;
 }, onAccessError: (error: InventoryError) => void, invalidateHistory?: () => void): Action | null {
@@ -158,16 +161,23 @@ export function settleBatchWatch(result: BatchWatchResult | undefined, request: 
   }
   if (request.signal.aborted) return null;
   if (result?.ok && result.data.scopeRevision === request.scopeRevision && result.data.operationId === request.operationId) {
-    const { asOf, attempts, followUp, builds } = result.data;
+    const { asOf, attempts, followUp, builds, links } = result.data;
     const includeAttempts = request.includeAttempts === true;
     const includeFollowUp = request.includeFollowUp === true;
     const includeBuilds = request.includeBuilds === true;
-    const matchesMode = Number(includeAttempts) + Number(includeFollowUp) + Number(includeBuilds) <= 1
+    const includeLinks = request.includeLinks === true;
+    const matchesMode = Number(includeAttempts) + Number(includeFollowUp) + Number(includeBuilds) + Number(includeLinks) <= 1
       && (asOf !== undefined) === (includeAttempts || includeFollowUp || includeBuilds)
       && (attempts !== undefined) === includeAttempts
       && (followUp !== undefined) === (includeFollowUp || includeBuilds)
-      && (builds !== undefined) === includeBuilds;
+      && (builds !== undefined) === includeBuilds
+      && (links !== undefined) === includeLinks;
+    const { backlink } = request;
+    const reverse = backlink?.direction === "parent"
+      ? links?.children.find(item => item.operationId === backlink.previous.operationId)
+      : links?.parent;
     if (matchesMode && (!request.summary || matchesBatchHistoryItem(request.summary, result.data, request.scopeRevision)) &&
+        (!backlink || (reverse && matchesBatchHistoryItem(reverse, backlink.previous, request.scopeRevision))) &&
         (!request.retry || matchesRetryResult(request.retry, result.data))) {
       if (!request.recheck) return { type: "success", page: result.data };
       const comparison = compareRecheck(request.recheck.before, result.data, request.recheck.ids);
@@ -198,6 +208,7 @@ export function BatchWatch({ rows, inventory, scopeRevision, checking, checkingT
   const canStart = !checking && !checkingTargets && targets !== null && !unconfirmedId && !!inventory.startWatchBatch;
   const readId = input.trim();
   const canRead = !checking && canReadBatchWatch(readId, unconfirmedId) && !!inventory.getWatchBatch;
+  const canReadLinks = open && canRead && !checkingTargets && unconfirmedId === null && !pending;
   const canRetry = open && !checking && !checkingTargets && !unconfirmedId &&
     !!inventory.retryWatchBatch && !!inventory.getWatchBatch;
 
@@ -227,8 +238,10 @@ export function BatchWatch({ rows, inventory, scopeRevision, checking, checkingT
   }, [selectionKey, checking, checkingTargets]);
 
   async function query(body: BatchWatchRequest | null, summary?: BatchHistoryItem, invalidateHistory?: () => void,
-    mode?: "attempts" | "followUp" | "builds" | "recheck", plan?: RetryPlan) {
+    mode?: "attempts" | "followUp" | "builds" | "recheck" | "links", plan?: RetryPlan,
+    linkDirection?: RetryLinkDirection) {
     if (active.current || checking) return;
+    if (mode === "links" && !canReadLinks) return;
     let recheck: Parameters<typeof settleBatchWatch>[1]["recheck"];
     if (mode === "recheck") {
       if (!open || checkingTargets || !page?.asOf || !page.followUp || page.builds || !state.recheck?.ids.length) return;
@@ -242,7 +255,9 @@ export function BatchWatch({ rows, inventory, scopeRevision, checking, checkingT
     const controller = new AbortController();
     const options = mode === "attempts" ? { includeAttempts: true } :
       mode === "followUp" || mode === "recheck" ? { includeFollowUp: true } :
-      mode === "builds" ? { includeBuilds: true } : {};
+      mode === "builds" ? { includeBuilds: true } :
+      mode === "links" ? { includeLinks: true } : {};
+    const backlink = linkDirection && page ? { direction: linkDirection, previous: page } : undefined;
     const request = { scopeRevision, signal: controller.signal, ...options };
     const job = { controller, start: body !== null || plan !== undefined, selected: mode !== undefined };
     active.current = job;
@@ -259,7 +274,7 @@ export function BatchWatch({ rows, inventory, scopeRevision, checking, checkingT
     }
     const expectedRetry = plan ?? (operationId === unconfirmedId ? retry?.plan : undefined);
     const action = settleBatchWatch(
-      result, { ...request, operationId, start: job.start, summary, recheck, retry: expectedRetry },
+      result, { ...request, operationId, start: job.start, summary, backlink, recheck, retry: expectedRetry },
       onAccessError, invalidateHistory,
     );
     if (active.current !== job) return;
@@ -296,6 +311,8 @@ export function BatchWatch({ rows, inventory, scopeRevision, checking, checkingT
         </label>
         <div className="rm-batch-history-actions">
           <button type="submit" data-testid="batch-watch-read" disabled={!canRead || pending}>작업 조회</button>
+          <button type="button" data-testid="batch-watch-links" disabled={!canReadLinks}
+            onClick={() => { void query(null, undefined, undefined, "links"); }}>재확인 이력</button>
           <button type="button" data-testid="batch-watch-attempts" disabled={!canRead || pending}
             onClick={() => { if (canRead && !pending) void query(null, undefined, undefined, "attempts"); }}>설치본 시도 조회</button>
           <button type="button" data-testid="batch-watch-follow-up" disabled={!canRead || pending}
@@ -323,6 +340,8 @@ export function BatchWatch({ rows, inventory, scopeRevision, checking, checkingT
         onDiscard={() => discardResult(true)}
         onOpen={(summary, invalidate) => { void query(null, summary, invalidate); }} />}
       <div id={resultId} className="rm-batch-watch-content">
+        {canReadLinks && page?.links && <RetryLinks links={page.links}
+          onOpen={(summary, direction) => { void query(null, summary, undefined, "links", undefined, direction); }} />}
         {page && <BatchWatchResultView key={selectionKey} page={page} filters={state.filters}
           readDevice={open && !checking && !checkingTargets ? inventory.getBatchDevice : undefined}
           onAccessError={onAccessError} onDeviceMissing={() => dispatch({ type: "detail-missing" })}

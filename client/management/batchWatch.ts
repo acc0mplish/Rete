@@ -2,6 +2,7 @@ import type {
   BatchRetryRequest, BatchWatchPage, BatchWatchRequest, BatchWatchResult, LiveInventoryRequest, ScopeRevision,
 } from "../src/components/management/contracts.ts";
 import { exactRecord, positiveInteger, timestamp, validBatchReport, validItem } from "./batchValidation.ts";
+import { validBatchLinks } from "./batchLinks.ts";
 import { validBulkPreflightRequest } from "./bulkPreflight.ts";
 import { validVersion } from "./desktopBuild.ts";
 import { validAttempts, validReportWatchOperationId, validReportWatchRevision } from "./reportWatch.ts";
@@ -15,6 +16,7 @@ const ATTEMPT_ENTRY_FIELDS = ["id", "watchId", "attempts"];
 const FOLLOW_UP_PAGE_FIELDS = [...PAGE_FIELDS, "asOf", "followUp"];
 const FOLLOW_UP_ENTRY_FIELDS = ["id", "status", "lastReportAt", "lastSequence"];
 const BUILD_PAGE_FIELDS = [...FOLLOW_UP_PAGE_FIELDS, "builds"];
+const LINKS_PAGE_FIELDS = [...PAGE_FIELDS, "links"];
 const BUILD_ENTRY_FIELDS = ["id", "build"];
 const BUILD_FIELDS = [
   "schemaVersion", "version", "os", "profile", "terminalExcluded", "microphoneExcluded", "receivedAt",
@@ -25,9 +27,10 @@ const NOT_FOUND = { ok: false, error: { status: 404, code: "not-found" } } as co
 type ScopedRequest = LiveInventoryRequest & { readonly scopeRevision: ScopeRevision };
 type BatchCommand = BatchWatchRequest | BatchRetryRequest;
 
-type BatchMode = "default" | "attempts" | "followUp" | "builds";
+type BatchMode = "default" | "attempts" | "followUp" | "builds" | "links";
 const pageFields = {
   default: PAGE_FIELDS, attempts: ATTEMPT_PAGE_FIELDS, followUp: FOLLOW_UP_PAGE_FIELDS, builds: BUILD_PAGE_FIELDS,
+  links: LINKS_PAGE_FIELDS,
 };
 
 function validBuildEntry(entry: unknown, report: Record<string, unknown>): boolean {
@@ -54,10 +57,13 @@ function validPage(
   if (typeof startedAtText !== "string") return false;
   const startedAt = timestamp(startedAtText);
   if (!Number.isFinite(startedAt)) return false;
+  if (mode === "links" && !validBatchLinks(data.links, {
+    operationId, startedAt: startedAtText, snapshotHash: data.snapshotHash, targetCount: data.items.length,
+  })) return false;
   const entries = mode === "attempts" ? data.attempts : data.followUp;
   const builds = data.builds;
   const asOf = timestamp(data.asOf);
-  if (mode !== "default" && (!Array.isArray(entries) || entries.length !== data.items.length ||
+  if (mode !== "default" && mode !== "links" && (!Array.isArray(entries) || entries.length !== data.items.length ||
       !Number.isFinite(asOf))) return false;
   if (mode === "builds" && (!Array.isArray(builds) || builds.length !== data.items.length)) return false;
   const expiresAt = mode === "attempts" ? new Date(startedAt + 900_000).toISOString() : "";
@@ -140,6 +146,7 @@ export function batchWatchMethods(api: string, options: RequestInit) {
       if (mode === "attempts") headers.set("X-Rete-Watch-Attempts", "1");
       if (mode === "followUp") headers.set("X-Rete-Watch-Follow-Up", "1");
       if (mode === "builds") headers.set("X-Rete-Watch-Builds", "1");
+      if (mode === "links") headers.set("X-Rete-Watch-Links", "1");
       if (command !== null) {
         headers.set("Content-Type", "application/json");
         request.method = "POST";
@@ -212,16 +219,21 @@ export function batchWatchMethods(api: string, options: RequestInit) {
         readonly includeAttempts?: boolean;
         readonly includeFollowUp?: boolean;
         readonly includeBuilds?: boolean;
+        readonly includeLinks?: boolean;
       },
     ): Promise<BatchWatchResult> {
       request.signal?.throwIfAborted();
       const includeAttempts = request.includeAttempts === true;
       const includeFollowUp = request.includeFollowUp === true;
       const includeBuilds = request.includeBuilds === true;
-      if (Number(includeAttempts) + Number(includeFollowUp) + Number(includeBuilds) > 1) return INVALID;
+      const includeLinks = request.includeLinks === true;
+      if (Number(includeAttempts) + Number(includeFollowUp) + Number(includeBuilds) + Number(includeLinks) > 1) {
+        return INVALID;
+      }
       if (!validReportWatchOperationId(operationId)) return NOT_FOUND;
       return requestBatch(operationId, null, request,
-        includeBuilds ? "builds" : includeFollowUp ? "followUp" : includeAttempts ? "attempts" : "default");
+        includeLinks ? "links" : includeBuilds ? "builds" :
+          includeFollowUp ? "followUp" : includeAttempts ? "attempts" : "default");
     },
   };
 }

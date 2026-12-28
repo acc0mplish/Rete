@@ -159,17 +159,20 @@ async function watchBatchRoute(auth, registry, origin, req, res, path) {
   const attempts = req.headersDistinct['x-rete-watch-attempts'];
   const followUp = req.headersDistinct['x-rete-watch-follow-up'];
   const builds = req.headersDistinct['x-rete-watch-builds'];
-  const selection = attempts ?? followUp ?? builds;
+  const links = req.headersDistinct['x-rete-watch-links'];
+  const selections = [attempts, followUp, builds, links].filter(Boolean);
+  const [selection] = selections;
   if (write ? req.method !== 'POST' : !validOperationId(operationId) ||
       (req.method !== 'GET' && !(req.method === 'POST' && selection !== undefined))) {
     return rejectRequest(res, 404, 'not-found');
   }
   let member = authorizedMember(auth, registry, req, true);
   if (req.url !== path || (!write && hasBody(req)) ||
-      (attempts && followUp) || (builds && (attempts || followUp)) ||
+      selections.length > 1 ||
       (selection && (req.method !== 'GET' || selection.length !== 1 || selection[0] !== '1'))) {
     return rejectRequest(res, 400, 'invalid-watch-batch');
   }
+  if (links) return json(res, 200, registry.watchBatch(member, operationId, false, false, false, true));
   if (builds) return json(res, 200, registry.watchBatch(member, operationId, false, false, true));
   if (followUp) return json(res, 200, registry.watchBatch(member, operationId, false, true));
   if (attempts) return json(res, 200, registry.watchBatch(member, operationId, true));

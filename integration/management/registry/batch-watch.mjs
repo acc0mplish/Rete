@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { createBatchBuilds } from './batch-builds.mjs'
 import { createBatchDevice, parseBatchDevice } from './batch-device.mjs'
 import { prepareBatchIntegrity } from './batch-integrity.mjs'
+import { createBatchLinks, reconcileBatchLinks } from './batch-links.mjs'
 import { createBatchRetry, reconcileBatchRetry } from './batch-retry.mjs'
 import { actorHash, isOperationId, snapshotHash } from './receipts.mjs'
 import { requireReportWrite } from './report-write.mjs'
@@ -64,6 +65,7 @@ export function reconcileBatchWatch(db) {
       ON report_watch_batch_audit (operation_id) WHERE action = 'start';
   `)
   reconcileBatchRetry(db)
+  reconcileBatchLinks(db)
 }
 
 function requireCreatedTargets(actual, expected) {
@@ -177,6 +179,7 @@ export function createBatchWatch({ db, scope, inScope, findBound, assignments, r
   const { isRetry, retryWatchBatch } = createBatchRetry({
     db, transact, administrator, find, authorize, current, readDevice, create, recordAudit, readAndAudit, result,
   })
+  const readLinks = createBatchLinks(db, find, authorize)
 
   return {
     retryWatchBatch,
@@ -203,16 +206,24 @@ export function createBatchWatch({ db, scope, inScope, findBound, assignments, r
         return result(access, created, rows, now)
       })
     },
-    watchBatch(member, operationId, includeAttempts, includeFollowUp, includeBuilds) {
+    watchBatch(member, operationId, includeAttempts, includeFollowUp, includeBuilds, includeLinks) {
       return transact(() => {
         const access = administrator(member)
         if (!isOperationId(operationId)) missing()
-        const modes = [includeAttempts, includeFollowUp, includeBuilds]
+        const modes = [includeAttempts, includeFollowUp, includeBuilds, includeLinks]
         if (modes.filter(mode => mode === true).length > 1) invalid()
         const batch = find.get(operationId)
         const buildTargets = includeBuilds === true ? [] : undefined
-        const rows = authorize(access, batch, actorHash(access.configured), buildTargets)
-        return readAndAudit(access, batch, rows, new Date().toISOString(), 'read',
+        const actor = actorHash(access.configured)
+        const rows = authorize(access, batch, actor, buildTargets)
+        const now = new Date().toISOString()
+        if (includeLinks === true) {
+          const { links, related } = readLinks(access, batch, rows, actor)
+          const response = readAndAudit(access, batch, rows, now, 'read')
+          for (const target of related) recordAudit(target.batch, now, 'read', target.rows.length)
+          return { ...response, links }
+        }
+        return readAndAudit(access, batch, rows, now, 'read',
           includeAttempts, includeFollowUp, buildTargets)
       })
     },

@@ -1,0 +1,12 @@
+.rm-retry-links {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--klic-component-field-spacing-internal);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.rm-retry-links button {
+  flex-wrap: wrap;
+  max-inline-size: 100%;
+}

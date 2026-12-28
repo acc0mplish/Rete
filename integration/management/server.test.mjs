@@ -2291,8 +2291,11 @@ test('report watch batch HTTPS routes protect start, retry and lookup', async t 
     followUp: [{ id: 'pc1', lastReportAt: null, lastSequence: null }],
     builds: [{ id: 'pc1', build: null }],
   });
-  const watchBatch = t.mock.fn((_member, _id, _attempts, _followUp, includeBuilds) =>
-    includeBuilds ? buildsResult() : result());
+  const linksResult = () => ({ ...result(), links: { parent: null, children: [] } });
+  const watchBatch = t.mock.fn((_member, _id, _attempts, _followUp, includeBuilds, includeLinks) => {
+    if (includeLinks) return linksResult();
+    return includeBuilds ? buildsResult() : result();
+  });
   const server = await startServer(config, {
     createAuth: () => ({
       member(req) {
@@ -2325,6 +2328,8 @@ test('report watch batch HTTPS routes protect start, retry and lookup', async t 
   const buildsHeader = { 'X-Rete-Watch-Builds': '1' };
   const attemptsHeader = { 'X-Rete-Watch-Attempts': '1' };
   const followUpHeader = { 'X-Rete-Watch-Follow-Up': '1' };
+  const linksHeader = { 'X-Rete-Watch-Links': '1' };
+  const getLinks = (headers, url, data) => get({ ...linksHeader, ...headers }, url, data);
 
   expectError(await send('GET', path), 404, 'not-found');
   expectError(await post({}, undefined, detail), 404, 'not-found');
@@ -2333,7 +2338,7 @@ test('report watch batch HTTPS routes protect start, retry and lookup', async t 
   expectError(await get({}, detail + '/extra'), 404, 'not-found');
   expectError(await get({}, retryPath), 404, 'not-found');
   expectError(await retry({}, undefined, retryPath + '/extra'), 404, 'not-found');
-  for (const request of [get, post, retry]) {
+  for (const request of [get, getLinks, post, retry]) {
     expectError(await request({ Cookie: 'test=missing' }), 401, 'unauthenticated');
     expectError(await request({ Authorization: `Bearer ${'0'.repeat(64)}` }), 401, 'unauthenticated');
     expectError(await request({ Cookie: 'test=viewer' }), 403, 'forbidden');
@@ -2345,6 +2350,8 @@ test('report watch batch HTTPS routes protect start, retry and lookup', async t 
   expectError(await post({}, undefined, path + '?'), 400, 'invalid-watch-batch');
   expectError(await get({}, detail + '?ignored=1'), 400, 'invalid-watch-batch');
   expectError(await get({ 'Content-Length': 2 }, detail, '{}'), 400, 'invalid-watch-batch');
+  expectError(await getLinks({}, detail + '?ignored=1'), 400, 'invalid-watch-batch');
+  expectError(await getLinks({ 'Content-Length': 2 }, detail, '{}'), 400, 'invalid-watch-batch');
   for (const headers of [
     { 'X-Rete-Watch-Builds': '0' },
     { 'X-Rete-Watch-Builds': '' },
@@ -2358,6 +2365,14 @@ test('report watch batch HTTPS routes protect start, retry and lookup', async t 
   }
   expectError(await post(buildsHeader), 400, 'invalid-watch-batch');
   expectError(await post(buildsHeader, undefined, detail), 400, 'invalid-watch-batch');
+  for (const value of ['0', '', '1, 1', ['1', '1']]) {
+    expectError(await getLinks({ 'X-Rete-Watch-Links': value }), 400, 'invalid-watch-batch');
+  }
+  for (const headers of [attemptsHeader, followUpHeader, buildsHeader]) {
+    expectError(await getLinks(headers), 400, 'invalid-watch-batch');
+  }
+  expectError(await post(linksHeader), 400, 'invalid-watch-batch');
+  expectError(await post(linksHeader, undefined, detail), 400, 'invalid-watch-batch');
   expectError(await get({ ...buildsHeader, Cookie: 'test=missing' }), 401, 'unauthenticated');
   expectError(await get({ ...buildsHeader, Cookie: 'test=viewer' }), 403, 'forbidden');
   expectError(await get({ ...buildsHeader, 'X-Rete-Scope-Revision': 'old-scope' }), 403, 'forbidden');
@@ -2382,7 +2397,7 @@ test('report watch batch HTTPS routes protect start, retry and lookup', async t 
   expectError(await retry({ 'Content-Type': 'text/plain' }), 415, 'unsupported-media-type');
   expectError(await retry({}, undefined, retryPath + '?'), 400, 'invalid-watch-batch');
   expectError(await retry({}, undefined, path + '/invalid/retries'), 400, 'invalid-watch-batch');
-  for (const headers of [attemptsHeader, followUpHeader, buildsHeader]) {
+  for (const headers of [attemptsHeader, followUpHeader, buildsHeader, linksHeader]) {
     expectError(await retry(headers), 400, 'invalid-watch-batch');
   }
   const retryOversized = ' '.repeat(65537);
@@ -2433,13 +2448,14 @@ test('report watch batch HTTPS routes protect start, retry and lookup', async t 
     [attemptsHeader, [true], result()],
     [followUpHeader, [false, true], result()],
     [buildsHeader, [false, false, true], buildsResult()],
+    [linksHeader, [false, false, false, true], linksResult()],
   ]) {
     const response = await get(headers);
     assert.equal(response.status, 200);
     assert.deepEqual(JSON.parse(response.body), expected);
     assert.deepEqual(watchBatch.mock.calls.at(-1).arguments, [admin, operationId, ...args]);
   }
-  assert.equal(watchBatch.mock.callCount(), 4);
+  assert.equal(watchBatch.mock.callCount(), 5);
 
   failure = { status: 409, code: 'stale-watch-batch' };
   expectError(await post(), 409, 'stale-watch-batch');
@@ -2448,10 +2464,12 @@ test('report watch batch HTTPS routes protect start, retry and lookup', async t 
   expectError(await post(), 404, 'not-found');
   expectError(await retry(), 404, 'not-found');
   expectError(await get(), 404, 'not-found');
+  expectError(await getLinks(), 404, 'not-found');
   failure = {};
   expectError(await post(), 503, 'unavailable');
   expectError(await retry(), 503, 'unavailable');
   expectError(await get(), 503, 'unavailable');
+  expectError(await getLinks(), 503, 'unavailable');
 });
 
 test('report watch history HTTPS route requires a browser administrator and validates GET inputs', async t => {
