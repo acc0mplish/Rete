@@ -14,7 +14,7 @@ import { assetHealth, healthLabels, type AssetHealth } from "./assetHealth.ts";
 import { AssetFirstReceipt, receiptKind, type ReceiptKind } from "./AssetFirstReceipt.tsx";
 import { AssetReceiptSummary } from "./AssetReceiptSummary.tsx";
 import { RolloutWindow, rolloutLabels } from "./RolloutWindow.tsx";
-import { parseRolloutStart, rolloutResult } from "./rolloutWindow.ts";
+import { matchesRollout, parseRolloutStart, rolloutAssessment, type RolloutFilter } from "./rolloutWindow.ts";
 import { matchesAssetEvidence } from "./assetEvidence.ts";
 import type { EventOption, ReportOption } from "./assetEvidence.ts";
 import "./assetBatch.css";
@@ -48,7 +48,14 @@ function BatchResults({ rows, inventory, session, onAccessError }: AssetBatchPro
   const [site, setSite] = useState("");
   const [health, setHealth] = useState<AssetHealth | "all">("all");
   const [rolloutInput, setRolloutInput] = useState("");
-  const exceptionKey = JSON.stringify([event, report, generation, receipt, reviewOnly, site, health]);
+  const [rolloutFilter, setRolloutFilter] = useState<RolloutFilter>("all");
+  const exceptionKey = JSON.stringify([event, report, generation, receipt, reviewOnly, site, health,
+    rolloutInput, rolloutFilter]);
+  function changeRolloutInput(value: string) {
+    setRolloutInput(value);
+    setRolloutFilter("all");
+  }
+
   const supportsFirstReceipt = session.assetBatchFirstReceiptSupported === true;
   const rolloutStart = supportsFirstReceipt ? parseRolloutStart(rolloutInput) : null;
   const reviewActive = supportsFirstReceipt && reviewOnly;
@@ -62,14 +69,14 @@ function BatchResults({ rows, inventory, session, onAccessError }: AssetBatchPro
     counts[status]++;
     if (comparison === "mismatch") mismatches++;
     return { ...row, status, comparison, recentHealth: assetHealth(row),
-      rollout: rolloutStart === null ? null : rolloutResult(row, rolloutStart),
+      rollout: rolloutStart === null ? null : rolloutAssessment(row, rolloutStart),
       reviewReason: reviewActive ? receiptReviewReason(row) : null };
   });
-  const shown = results.filter(({ record, expected, asOf, recentHealth, reviewReason }) =>
+  const shown = results.filter(({ record, expected, asOf, recentHealth, reviewReason, rollout }) =>
     (site === "" || record?.siteId === site) && (health === "all" || recentHealth === health) &&
     matchesAssetEvidence(record, asOf, event, report) && matchesGeneration(record, expected, generation) &&
     (!supportsFirstReceipt || receipt === "all" || receiptKind(record) === receipt) &&
-    (!reviewActive || reviewReason !== null));
+    (!reviewActive || reviewReason !== null) && matchesRollout(rollout?.result ?? null, rolloutFilter));
 
   return (
     <>
@@ -83,7 +90,8 @@ function BatchResults({ rows, inventory, session, onAccessError }: AssetBatchPro
           </time></>}
       </p>
       {supportsFirstReceipt && <AssetReceiptSummary rows={rows} />}
-      {supportsFirstReceipt && <RolloutWindow rows={rows} value={rolloutInput} onChange={setRolloutInput} />}
+      {supportsFirstReceipt && <RolloutWindow rows={rows} value={rolloutInput} onChange={changeRolloutInput}
+        filter={rolloutFilter} onFilter={setRolloutFilter} />}
       <AssetHealthFilters rows={rows} sites={session.scope.sites} site={site} health={health}
         onSite={setSite} onHealth={setHealth} />
       <AssetEvidenceFilters event={event} report={report} onEvent={setEvent} onReport={setReport}
@@ -91,7 +99,7 @@ function BatchResults({ rows, inventory, session, onAccessError }: AssetBatchPro
         onResetHealth={() => {
           setSite("");
           setHealth("all");
-          setRolloutInput("");
+          changeRolloutInput("");
         }}
         {...(supportsFirstReceipt ? { receipt, onReceipt: setReceipt, reviewOnly, onReviewOnly: setReviewOnly } : {})}
         total={results.length} shown={shown.length} />
@@ -121,7 +129,10 @@ function BatchResults({ rows, inventory, session, onAccessError }: AssetBatchPro
               {supportsFirstReceipt && record?.kind === "active" && <AssetFirstReceipt record={record} />}
               {rollout !== null && <>
                 <dt>등록·첫 수신 대조</dt>
-                <dd data-testid="asset-batch-window-row">{rolloutLabels[rollout]}</dd>
+                <dd data-testid="asset-batch-window-row">{rolloutLabels[rollout.result]}</dd>
+                {rollout.reason !== null && <>
+                  <dt>시간 대조 사유</dt><dd data-testid="asset-batch-window-reason">{rollout.reason}</dd>
+                </>}
               </>}
             </dl>
             {record?.kind === "planned" && <AssetException key={exceptionKey}

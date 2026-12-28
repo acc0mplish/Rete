@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AssetReadRow } from "../../src/components/management/assetBatchRead.ts";
 import type { AssetRecord } from "../../src/components/management/contracts.ts";
-import { parseRolloutStart, rolloutResult } from "../../src/components/management/rolloutWindow.ts";
+import {
+  matchesRollout, parseRolloutStart, rolloutAssessment, rolloutResult,
+  type RolloutFilter, type RolloutResult,
+} from "../../src/components/management/rolloutWindow.ts";
 
 const startUtc = "2026-12-28T00:00:00.000Z";
 const endUtc = "2026-12-28T00:30:00.000Z";
@@ -97,5 +100,82 @@ test("preserves input and ignores current suspension and collection outage", () 
   const record = Object.freeze({
     ...active, firstReceipt: Object.freeze({ ...receipt }), suspended: true, collectionOutage: true,
   });
-  assert.equal(rolloutResult(Object.freeze({ ...row, record }), start), "within");
+  const input = Object.freeze({ ...row, record });
+  assert.equal(rolloutResult(input, start), "within");
+  assert.deepEqual(rolloutAssessment(input, start), { result: "within", reason: null });
+  assert.deepEqual(input, { ...row, record: { ...active, suspended: true, collectionOutage: true } });
+});
+
+test("distinguishes registration and receipt deadlines and accepts registration at the deadline", () => {
+  const late = "2026-12-28T00:30:00.001Z";
+  assert.deepEqual(rolloutAssessment({ ...row, record: { ...active, recordedAt: endUtc } }, start),
+    { result: "within", reason: null });
+  assert.deepEqual(rolloutAssessment({
+    ...row, record: { ...active, recordedAt: late, lastReportAt: late, firstReceipt: { ...receipt, receivedAt: late } },
+  }, start), { result: "late", reason: "등록 기한 초과" });
+  assert.deepEqual(rolloutAssessment({
+    ...row, record: { ...active, recordedAt: endUtc, lastReportAt: late, firstReceipt: { ...receipt, receivedAt: late } },
+  }, start), { result: "late", reason: "첫 수신 기한 초과" });
+  assert.deepEqual(rolloutAssessment({
+    ...row, record: { ...active, recordedAt: "2026-12-27T23:59:59.999Z" },
+  }, start), { result: "before", reason: "작업 시작 전 등록" });
+});
+
+test("allows the last representable deadline and rejects one millisecond beyond it", () => {
+  const lastStart = "9999-12-31T23:29:59.999Z";
+  const lastInstant = "9999-12-31T23:59:59.999Z";
+  assert.equal(parseRolloutStart(lastStart), Date.parse(lastStart));
+  assert.equal(parseRolloutStart("9999-12-31T23:30:00.000Z"), null);
+  const boundary = {
+    ...row, asOf: lastInstant,
+    record: { ...active, recordedAt: lastStart, lastReportAt: lastInstant, firstReceipt: { ...receipt, receivedAt: lastInstant } },
+  };
+  assert.deepEqual(rolloutAssessment(boundary, Date.parse(lastStart)), { result: "within", reason: null });
+  assert.equal(rolloutAssessment(boundary, Date.parse(lastStart) + 1).result, "unknown");
+});
+
+test("explains unknown assessments without including asset identifiers", () => {
+  const id = "private-rollout-asset-id";
+  const name = "private-rollout-asset-name";
+  const record = { ...active, name };
+  const cases: readonly [label: string, input: Partial<AssetReadRow>, meaning: RegExp][] = [
+    ["missing", { record: null }, /기록.*(?:없|미확인)/],
+    ["planned", { record: { kind: "planned", siteId: active.siteId, name } }, /설치.*예정/],
+    ["retired", { record: { kind: "retired", siteId: active.siteId, generation: 3, retiredAt: endUtc } }, /퇴역/],
+    ["non-registration event", { record: { ...record, event: "reactivated" } }, /최초.*등록/],
+    ["missing expected generation", { expected: null }, /기대.*세대.*(?:없|미입력|입력|누락)/],
+    ["unexpected generation", { expected: 4 }, /기대.*세대.*(?:불일치|다르|않)/],
+    ["awaiting first report", { record: { ...record, firstReceipt: null, lastReportAt: null } }, /첫.*(?:보고|수신).*대기/],
+    ["missing receipt evidence", { record: { ...record, firstReceipt: null } }, /(?:첫.*(?:보고|수신)|근거).*(?:없|누락|부족|미확인)/],
+    ["receipt generation", { record: { ...record, firstReceipt: { ...receipt, generation: 4 } } }, /첫.*수신.*세대/],
+    ["receipt sequence", { record: { ...record, firstReceipt: { ...receipt, sequence: 0 } } }, /첫.*수신.*(?:순번|순서)/],
+    ["invalid timestamp", { asOf: "invalid" }, /시각/],
+    ["receipt before registration", { record: { ...record, recordedAt: row.asOf } }, /시각.*(?:순서|역전|오류)|(?:순서|역전).*시각/],
+    ["report before receipt", { record: { ...record, lastReportAt: startUtc } }, /시각/],
+    ["report after lookup", { asOf: startUtc }, /시각/],
+  ];
+  for (const [label, input, meaning] of cases) {
+    const { result, reason } = rolloutAssessment({ ...row, id, record, ...input }, start);
+    assert.equal(result, "unknown", label);
+    assert.ok(reason, label);
+    assert.match(reason, meaning, label);
+    assert.ok(!reason.includes(id) && !reason.includes(name), label);
+  }
+});
+
+test("matches review and individual filters and passes rows without a time comparison", () => {
+  const results: readonly RolloutResult[] = ["within", "late", "before", "unknown"];
+  const filters: readonly RolloutFilter[] = ["all", "review", ...results];
+  const expected: Readonly<Record<RolloutFilter, readonly RolloutResult[]>> = {
+    all: results,
+    review: ["late", "before", "unknown"],
+    within: ["within"],
+    late: ["late"],
+    before: ["before"],
+    unknown: ["unknown"],
+  };
+  for (const filter of filters) {
+    assert.equal(matchesRollout(null, filter), true, filter);
+    assert.deepEqual(results.filter(result => matchesRollout(result, filter)), expected[filter], filter);
+  }
 });
