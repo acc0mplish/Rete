@@ -358,17 +358,23 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
       if (req.url !== path) return rejectRequest(res, 400, 'invalid-query');
       const siteId = decodeSiteId(path.slice(SITE_REVIEWS.length));
       if (siteId === null) return rejectRequest(res, 404, 'not-found');
+      const history = req.headersDistinct['x-rete-review-history'];
+      if (history !== undefined && (history.length !== 1 || history[0] !== '1')) {
+        return rejectRequest(res, 400, 'invalid-query');
+      }
       if (req.method === 'GET') {
         if (hasBody(req)) return rejectRequest(res, 400, 'invalid-request');
         const member = authorizedMember(auth, registry, req, true);
-        return json(res, 200, registry.siteReview(member, siteId));
+        return json(res, 200, history ? registry.siteReview(member, siteId, true) : registry.siteReview(member, siteId));
       }
       const origins = req.headersDistinct.origin;
       if (origins?.length !== 1 || origins[0] !== origin) return rejectRequest(res, 403, 'forbidden');
       authorizedMember(auth, registry, req, true);
       const body = await siteReviewBody(req);
       const member = authorizedMember(auth, registry, req, true);
-      return json(res, 200, registry.reviewSite(member, siteId, body));
+      return json(res, 200, history
+        ? registry.reviewSite(member, siteId, body, true)
+        : registry.reviewSite(member, siteId, body));
     }
     if (req.method === 'POST' && path === `${API}/preflight-preview`) {
       const origins = req.headersDistinct.origin;

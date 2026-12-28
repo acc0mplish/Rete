@@ -43,6 +43,8 @@ export function reconcileQueueEscalation(db) {
       observation_id TEXT NOT NULL,
       UNIQUE (observation_id, level)
     ) STRICT;
+    CREATE INDEX IF NOT EXISTS site_review_escalation_audit_site_basis
+      ON site_review_escalation_audit (site, basis);
   `)
 }
 
@@ -51,8 +53,16 @@ export function createQueueEscalation(db) {
   const changes = db.prepare('SELECT total_changes() AS count')
   const readSites = db.prepare('SELECT site FROM site_review_outage')
   const readCurrent = db.prepare('SELECT * FROM site_review_observation')
+  const readCurrentForBasis = db.prepare('SELECT * FROM site_review_observation WHERE site = ? AND basis = ?')
+  const readLatestRound = db.prepare(`
+    SELECT observation_id FROM site_review_escalation_audit
+    WHERE site = ? AND basis = ? ORDER BY rowid DESC LIMIT 1
+  `)
   const readAudit = db.prepare(`
     SELECT * FROM site_review_escalation_audit WHERE observation_id = ? ORDER BY recorded_at
+  `)
+  const readRound = db.prepare(`
+    SELECT * FROM site_review_escalation_audit WHERE observation_id = ? ORDER BY rowid LIMIT 4
   `)
   const remove = db.prepare('DELETE FROM site_review_observation WHERE site = ?')
   const insert = db.prepare(`
@@ -65,23 +75,29 @@ export function createQueueEscalation(db) {
     VALUES (?, ?, ?, ?, ?, ?, ?)
   `)
 
-  function validateCurrent(row, history) {
+  function validateHistory(row, history) {
     const since = timestamp(row.since)
-    const lastSeen = timestamp(row.last_seen)
-    if (!isHash(row.basis) || !isObservationId(row.observation_id) || lastSeen < since ||
-        row.level !== levelAt(lastSeen - since) || history.length !== levels.indexOf(row.level) + 1) {
-      unavailable()
-    }
+    if (!isHash(row.basis) || !isObservationId(row.observation_id) ||
+        history.length === 0 || history.length > levels.length) unavailable()
     for (const [index, entry] of history.entries()) {
       const recordedAt = timestamp(entry.recorded_at)
       const age = recordedAt - since
       if (entry.site !== row.site || entry.basis !== row.basis || entry.since !== row.since ||
-          !isHash(entry.actor_hash) || entry.level !== levels[index] || recordedAt > lastSeen ||
+          !isHash(entry.actor_hash) || entry.level !== levels[index] ||
           (index === 0 ? age !== 0 : entry.level !== levelAt(age)) ||
           (entry.level === 'review' && age >= reviewAfter + maxGap) ||
           (entry.level === 'priority' && age >= priorityAfter + maxGap)) {
         unavailable()
       }
+    }
+  }
+
+  function validateCurrent(row, history) {
+    validateHistory(row, history)
+    const lastSeen = timestamp(row.last_seen)
+    if (row.level !== levelAt(lastSeen - timestamp(row.since)) ||
+        history.at(-1).level !== row.level || timestamp(history.at(-1).recorded_at) > lastSeen) {
+      unavailable()
     }
   }
 
@@ -93,6 +109,24 @@ export function createQueueEscalation(db) {
         fail(503, 'unavailable')
       }
       return actor
+    },
+    history(site, basis) {
+      const current = readCurrentForBasis.get(site, basis)
+      const latest = readLatestRound.get(site, basis)
+      if (!latest) {
+        if (current) unavailable()
+        return null
+      }
+      if (current && current.observation_id !== latest.observation_id) unavailable()
+      const history = readRound.all(latest.observation_id)
+      if (!history.length) unavailable()
+      if (current) validateCurrent(current, history)
+      else validateHistory({ site, basis, since: history[0].since, observation_id: latest.observation_id }, history)
+      return {
+        observedAt: history[0].recorded_at,
+        reviewAt: history[1]?.recorded_at ?? null,
+        priorityAt: history[2]?.recorded_at ?? null,
+      }
     },
     observe(candidates, asOf, actor) {
       const now = timestamp(asOf)

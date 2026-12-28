@@ -1058,6 +1058,12 @@ export interface SiteReviewQueuePage {
   readonly items: readonly SiteReviewQueueItem[];
 }
 
+export interface SiteReviewHistory {
+  readonly observedAt: string;
+  readonly reviewAt: string | null;
+  readonly priorityAt: string | null;
+}
+
 export interface SiteReview {
   readonly siteId: string;
   readonly cause: SiteDiagnostic["cause"];
@@ -1067,6 +1073,7 @@ export interface SiteReview {
   readonly acknowledgedAt: string | null;
   readonly owner: string | null;
   readonly claimedAt: string | null;
+  readonly history?: SiteReviewHistory | null;
 }
 
 export type SiteReviewResult = InventoryResult<SiteReview>

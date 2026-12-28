@@ -44,6 +44,7 @@ import { onboardingPath, validOnboardingPage } from "./onboarding.ts";
 import { receiptHistoryPath, validReceiptPage } from "./receiptHistory.ts";
 import { serviceAuditSummaryPath, validServiceAuditSummary } from "./serviceAuditSummary.ts";
 import { validSiteReviewQueue } from "./siteReviewQueue.ts";
+import { validSiteReviewHistory } from "./reviewHistory.ts";
 import { groupHealthPath, validGroupHealth } from "./groupHealth.ts";
 import { groupChangesPath, validGroupChangesPage } from "./groupChanges.ts";
 import { groupRecoveriesPath, validGroupRecoveriesPage } from "./groupRecoveries.ts";
@@ -214,7 +215,8 @@ function validSiteReview(data: SiteReview, siteId: string): boolean {
     /^[0-9a-f]{64}$/.test(data.revision) &&
     validReviewActor(data.acknowledgedBy, data.acknowledgedAt) &&
     validReviewActor(data.owner, data.claimedAt) &&
-    (data.owner === null || data.acknowledgedBy !== null);
+    (data.owner === null || data.acknowledgedBy !== null) &&
+    validSiteReviewHistory(data.history);
 }
 
 async function requestSiteReview(
@@ -230,6 +232,7 @@ async function requestSiteReview(
   const segment = btoa(Array.from(bytes, byte => String.fromCharCode(byte)).join(""))
     .replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
   const headers = new Headers({ Accept: "application/json", "X-Rete-Scope-Revision": scopeRevision });
+  headers.set("X-Rete-Review-History", "1");
   const options: RequestInit = { ...REQUEST_OPTIONS, headers, signal };
   if (body !== undefined) {
     headers.set("Content-Type", "application/json");

@@ -613,11 +613,17 @@ export function createRegistry(config) {
           throw error
         }
       },
-      siteReview(member, siteId) {
-        return transaction(db, () => reviews.read(scope(member), siteId), 'BEGIN')
+      siteReview(member, siteId, includeHistory) {
+        return transaction(db, () => {
+          const access = scope(member)
+          return includeHistory === true ? reviews.read(access, siteId, true) : reviews.read(access, siteId)
+        }, 'BEGIN')
       },
-      reviewSite(member, siteId, body) {
-        return transaction(db, () => reviews.write(scope(member), siteId, body))
+      reviewSite(member, siteId, body, includeHistory) {
+        return transaction(db, () => {
+          const access = scope(member)
+          return includeHistory === true ? reviews.write(access, siteId, body, true) : reviews.write(access, siteId, body)
+        })
       },
       controlReport(member, id, body) {
         return transaction(db, () => {

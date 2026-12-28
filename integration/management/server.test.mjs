@@ -2442,6 +2442,9 @@ test('site review HTTPS routes require canonical IDs and scoped administrator ac
     siteId, cause: 'report-delay', affected: 2, revision: 'a'.repeat(64),
     acknowledgedBy: null, acknowledgedAt: null, owner: null, claimedAt: null,
   };
+  const history = { observedAt: '2026-12-26T23:45:00.000Z', reviewAt: null, priorityAt: null };
+  const historyHeader = 'X-Rete-Review-History';
+  const optIn = { [historyHeader]: '1' };
   const calls = [];
   let remaining = Infinity;
   const server = await startServer(config, {
@@ -2454,18 +2457,19 @@ test('site review HTTPS routes require canonical IDs and scoped administrator ac
     }),
     createRegistry: () => ({
       me: member => ({ scopeRevision: 'scope', permissions: { organization: member === admin } }),
-      siteReview(member, id) {
-        calls.push([member, id]);
+      siteReview(member, id, includeHistory) {
+        calls.push([...arguments]);
         if (id !== siteId) throw Object.assign(new Error(), { status: 404 });
-        return review;
+        return includeHistory === true ? { ...review, history } : review;
       },
-      reviewSite(member, id, body) {
-        calls.push([member, id, body]);
+      reviewSite(member, id, body, includeHistory) {
+        calls.push([...arguments]);
         if (body.revision !== review.revision) {
           throw Object.assign(new Error(), { status: 409, code: 'stale-review' });
         }
         return { ...review, revision: 'b'.repeat(64), acknowledgedBy: member.id,
-          acknowledgedAt: '2026-12-27T00:00:00.000Z' };
+          acknowledgedAt: '2026-12-27T00:00:00.000Z',
+          ...(includeHistory === true ? { history: null } : {}) };
       },
       close() {},
     }),
@@ -2495,6 +2499,16 @@ test('site review HTTPS routes require canonical IDs and scoped administrator ac
   expectError(await get(path, { Cookie: 'test=invalid' }), 401, 'unauthenticated');
   expectError(await get(path, { Cookie: 'test=viewer' }), 403, 'forbidden');
   expectError(await get(path, { 'X-Rete-Scope-Revision': 'stale' }), 403, 'forbidden');
+  for (const value of ['', '0', '1, 1', ['1', '1']]) {
+    const headers = { [historyHeader]: value };
+    expectError(await get(path, headers), 400, 'invalid-query');
+    expectError(await send(headers), 400, 'invalid-query');
+  }
+  for (const headers of [{ Cookie: 'test=viewer' }, { 'X-Rete-Scope-Revision': 'stale' }]) {
+    expectError(await get(path, { ...optIn, ...headers }), 403, 'forbidden');
+    expectError(await send({ ...optIn, ...headers }), 403, 'forbidden');
+  }
+  expectError(await send({ ...optIn, Origin: 'https://localhost:9443' }), 403, 'forbidden');
   expectError(await send({ Host: `localhost:${browserPort}` }), 403, 'forbidden');
   expectError(await send({ Cookie: 'test=viewer' }), 403, 'forbidden');
   expectError(await send({ Origin: 'https://localhost:9443' }), 403, 'forbidden');
@@ -2514,7 +2528,7 @@ test('site review HTTPS routes require canonical IDs and scoped administrator ac
     JSON.stringify(action)), 404, 'not-found');
 
   remaining = 1;
-  expectError(await send(), 401, 'unauthenticated');
+  expectError(await send(optIn), 401, 'unauthenticated');
   assert.deepEqual(calls, []);
   remaining = Infinity;
   expectError(await get(prefix + 'bWlzc2luZw'), 404, 'not-found');
@@ -2523,10 +2537,21 @@ test('site review HTTPS routes require canonical IDs and scoped administrator ac
   assert.deepEqual(JSON.parse(read.body), review);
   const written = await send();
   assert.equal(written.status, 200);
-  assert.equal(JSON.parse(written.body).acknowledgedBy, admin.id);
+  const expectedWrite = { ...review, revision: 'b'.repeat(64), acknowledgedBy: admin.id,
+    acknowledgedAt: '2026-12-27T00:00:00.000Z' };
+  assert.deepEqual(JSON.parse(written.body), expectedWrite);
+  const readHistory = await get(path, optIn);
+  assert.equal(readHistory.status, 200);
+  assert.deepEqual(JSON.parse(readHistory.body), { ...review, history });
+  const writeHistory = await send(optIn);
+  assert.equal(writeHistory.status, 200);
+  assert.deepEqual(JSON.parse(writeHistory.body), { ...expectedWrite, history: null });
   const stale = { ...action, revision: '0'.repeat(64) };
   expectError(await send({}, JSON.stringify(stale)), 409, 'stale-review');
-  assert.deepEqual(calls, [[admin, 'missing'], [admin, siteId], [admin, siteId, action], [admin, siteId, stale]]);
+  assert.deepEqual(calls, [
+    [admin, 'missing'], [admin, siteId], [admin, siteId, action],
+    [admin, siteId, true], [admin, siteId, action, true], [admin, siteId, stale],
+  ]);
 });
 
 test('report watch audit HTTPS route authorizes and delegates unmodified query parameters', async t => {

@@ -14,6 +14,8 @@
 
 관리자 변경 알림(PRD-141)을 켠 동안 `/me`의 `queueEscalationSupported`가 `true`이면 `GET /api/management/site-review-queue`에 `X-Rete-Queue-Escalation: 1`과 `X-Rete-Queue-Changes: 1`을 각각 한 번 보낸다. 공유 관측을 요청하지 않은 조회는 관측이나 단계 감사를 기록하지 않는다. 외부 발송과 시스템 알림은 없다.
 
+관리자 사업장 검토 이력(PRD-142)을 조회하려면 `/api/management/site-reviews/:id`의 `GET`·`POST` 요청에 `X-Rete-Review-History: 1` 헤더를 붙인다. 응답에는 현재 근거에 해당하는 최근 공유 관측 회차의 단계별 이력과 진단 확인·담당 인수 시각이 함께 표시된다. 이력을 요청했지만 해당 기록이 없으면 `history`는 `null`이고, 헤더를 보내지 않으면 응답에서 `history` 필드가 생략된다. 새 관측을 시작하지 않으며 외부 발송이나 SLA 보장은 없다. 활성 관측이 제거되면 최종 감사 누락이나 전체 회차 삭제 여부는 탐지할 수 없다.
+
 배치 재확인(PRD-128)은 관리자가 만료·중단·취소된 기기 중 보고가 지연·장기 미보고·미보고 상태이고 이후 보고가 없는 대상을 수동으로 선택해 확인하는 기능이다. 원래 감사된 후속 조회 GET을 다시 실행해 변경된 증거를 비교하며, 재시도나 명령 실행은 하지 않는다.
 
 사전 점검 변화 조회(PRD-140)는 관리자 전용 `GET /api/management/clients?preflightChange=space|windows|macos|linux|restart|incomparable`으로 사용한다. 현재 결속에서 같은 OS의 연속된 최근 승인 보고 두 건을 수신 시각이 역행하지 않는 경우에만 비교하며, `space` 비교에는 `requiredMiB`를 포함한다. `restart`는 최신 macOS 보고의 화면·입력 재시작 필요 여부를 다른 항목과 독립적으로 판단한다. 중지·지연 보고도 이력에 포함되며, 이 결과는 현재 권한 상태를 뜻하지 않는다.

@@ -865,6 +865,7 @@ test("site review GET and POST use canonical scoped URLs and validate success", 
     const { headers, ...options } = init;
     assert.deepEqual(Object.fromEntries(new Headers(headers)), {
       accept: "application/json", "x-rete-scope-revision": request.scopeRevision,
+      "x-rete-review-history": "1",
       ...(index === 1 ? { "content-type": "application/json" } : {}),
     });
     assert.deepEqual(options, {

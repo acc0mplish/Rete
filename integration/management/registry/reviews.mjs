@@ -169,14 +169,22 @@ export function createReviews(db, reportState) {
       }
       return { scopeRevision: revision, asOf, items: items.sort(compareQueueItems) }
     },
-    read(scope, siteId) {
+    read(scope, siteId, includeHistory) {
       const current = requireDiagnostic(scope, siteId, new Date().toISOString())
-      return project(current, find.get(siteId, current.basis))
+      if (includeHistory !== true) return project(current, find.get(siteId, current.basis))
+      escalation.authorize(scope)
+      return {
+        ...project(current, find.get(siteId, current.basis)),
+        history: escalation.history(siteId, current.basis),
+      }
     },
-    write(scope, siteId, body) {
+    write(scope, siteId, body, includeHistory) {
       const now = new Date().toISOString()
       const current = requireDiagnostic(scope, siteId, now)
       const { basis } = current
+      const withHistory = includeHistory === true
+      if (withHistory) escalation.authorize(scope)
+      const response = dto => withHistory ? { ...dto, history: escalation.history(siteId, basis) } : dto
       validateBody(body)
       const saved = find.get(siteId, basis)
       const dto = project(current, saved)
@@ -184,16 +192,16 @@ export function createReviews(db, reportState) {
       const { id } = scope.configured
       const actor = actorHash(scope.configured)
       if (body.action === 'acknowledge') {
-        if (saved?.acknowledged_actor === actor) return dto
+        if (saved?.acknowledged_actor === actor) return response(dto)
         if (saved) stale()
         acknowledge.run(siteId, basis, id, actor, now)
       } else {
-        if (saved?.owner_actor === actor) return dto
+        if (saved?.owner_actor === actor) return response(dto)
         if (!saved || saved.owner_actor !== null) stale()
         claim.run(id, actor, now, siteId, basis)
       }
       audit.run(siteId, basis, body.action, id, actor, now)
-      return project(current, find.get(siteId, basis))
+      return response(project(current, find.get(siteId, basis)))
     },
   }
 }

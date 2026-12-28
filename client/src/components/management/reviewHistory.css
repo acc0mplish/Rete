@@ -1,0 +1,32 @@
+.rm-review-history {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  container-type: inline-size;
+  gap: var(--klic-component-field-spacing-internal);
+  padding-block-start: var(--klic-component-field-spacing-internal);
+  border-block-start: 1px solid var(--klic-component-block-color-border);
+  overflow-wrap: anywhere;
+}
+
+.rm-review-history > p {
+  margin: 0;
+}
+
+.rm-review-history time {
+  display: block;
+  font-variant-numeric: tabular-nums;
+  white-space: normal;
+  word-break: keep-all;
+  text-wrap: balance;
+}
+
+@container (max-width: 22rem) {
+  .rm-site-review .rm-review-history > dl {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .rm-review-history dd + dt {
+    margin-block-start: var(--klic-component-field-spacing-internal);
+  }
+}

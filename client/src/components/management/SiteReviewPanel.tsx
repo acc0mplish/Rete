@@ -1,8 +1,10 @@
 import { useId, useLayoutEffect, useRef } from "react";
 import type { Option, SiteReviewAccess } from "./contracts.ts";
+import { reviewStageLabel } from "./reviewStageLabel.ts";
 import { useSiteReview } from "./useSiteReview.ts";
 import type { SiteReviewState } from "./useSiteReview.ts";
 import "./siteReview.css";
+import "./reviewHistory.css";
 
 const numbers = new Intl.NumberFormat("ko-KR");
 const timestamps = new Intl.DateTimeFormat("ko-KR", {
@@ -33,12 +35,31 @@ export function SiteReviewContent({ state, onAcknowledge, onClaim, onReload }: {
     </>;
   }
   const { review } = state;
+  const { history } = review;
   return <>
     <p role="status">{review.cause === "collection-outage" ? "수집 장애" : "보고 지연"} · 영향 기기 {numbers.format(review.affected)}대</p>
     <dl>
       <dt>확인자</dt><dd>{review.acknowledgedBy ?? "미확인"}{review.acknowledgedAt && <> · <ReviewTime value={review.acknowledgedAt} /></>}</dd>
       <dt>담당자</dt><dd>{review.owner ?? "미지정"}{review.claimedAt && <> · <ReviewTime value={review.claimedAt} /></>}</dd>
     </dl>
+    {history === null && <p>공유 관측 기록 없음</p>}
+    {history && (
+      <div className="rm-review-history" data-testid="review-history">
+        <p>최근 공유 관측 이력</p>
+        <dl>
+          <dt>{reviewStageLabel("observedAt")}</dt>
+          <dd><ReviewTime value={history.observedAt} /></dd>
+          {history.reviewAt !== null && <>
+            <dt>{reviewStageLabel("reviewAt")}</dt>
+            <dd><ReviewTime value={history.reviewAt} /></dd>
+          </>}
+          {history.priorityAt !== null && <>
+            <dt>{reviewStageLabel("priorityAt")}</dt>
+            <dd><ReviewTime value={history.priorityAt} /></dd>
+          </>}
+        </dl>
+      </div>
+    )}
     {review.acknowledgedBy === null && (
       <button type="button" data-testid="acknowledge-site" onClick={onAcknowledge}>진단 확인</button>
     )}
