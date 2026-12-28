@@ -5,7 +5,7 @@ import argparse
 import json
 from pathlib import Path
 
-from check import API, require, sign_in, spki_pin, wait_for_console
+from check import API, api, require, sign_in, spki_pin, wait_for_console
 
 
 ORIGIN = "https://console.localhost:9443"
@@ -174,6 +174,49 @@ def check_expiry(page, expect, logout_requests, invalidate=None):
         print("PASS 만료 경고·재확인 중 정보 차단·정상 서버 응답 후 복구", flush=True)
 
 
+def check_pending_login(browser, expect):
+    context = browser.new_context(viewport={"width": 320, "height": 800}, service_workers="block")
+    try:
+        context.route("**/*", lambda route: route.continue_()
+                      if route.request.url.startswith((ORIGIN + "/", ISSUER + "/"))
+                      else route.abort())
+        page = context.new_page()
+        sign_in(page, ORIGIN, "u1")
+
+        pending = context.new_page()
+        pending.goto(ORIGIN)
+        api(pending, "/me")
+        pending.goto(ORIGIN + "/auth/login")
+        account = pending.locator('button[data-subject="u1"]')
+        expect(account).to_be_visible()
+
+        page.bring_to_front()
+        with page.expect_response(
+            lambda response: response.url == LOGOUT and response.request.method == "POST"
+        ) as logged_out:
+            page.get_by_test_id("logout").click()
+        require(logged_out.value.status == 204, "합성 로그아웃 실패")
+        require(bool(logged_out.value.request.header_value("x-rete-session-revision")),
+                "로그아웃에 세션 revision 누락")
+
+        with pending.expect_response(
+            lambda response: response.url.startswith(ORIGIN + "/auth/callback?")
+        ) as callback:
+            account.click()
+        require(callback.value.status == 403, "로그아웃 전 시작한 로그인 콜백이 거부되지 않음")
+        api(pending, "/me", 401)
+
+        sign_in(pending, ORIGIN, "u1")
+        api(pending, "/me")
+        status = pending.evaluate("""async () => (await fetch('/auth/logout', {
+            method: 'POST', redirect: 'error',
+        })).status""")
+        require(status == 204, "합성 로그인 정리 실패")
+    finally:
+        context.close()
+    print("PASS 로그아웃 전 시작한 다른 탭 로그인 거부 및 새 로그인 성공", flush=True)
+
+
 def fixture_pins(path):
     config = json.loads(path.read_text(encoding="utf-8"))
     provider = json.loads(path.with_name("provider.json").read_text(encoding="utf-8"))
@@ -237,6 +280,9 @@ def main():
                 from login_outcome import check_login_outcome
 
                 check_login_outcome(browser, expect)
+
+                stage = "로그아웃 전 시작한 다른 탭 로그인"
+                check_pending_login(browser, expect)
             finally:
                 browser.close()
     except Exception:

@@ -66,6 +66,7 @@ async function fixture(t, { policy = {}, afterAuthStart, withViewer = false } = 
       return reply(400, { error: 'invalid_grant', error_description: 'private provider diagnostic' });
     }
 
+    await grant.beforeReply?.();
     const now = Math.floor(Date.now() / 1000);
     const encode = (data) => Buffer.from(JSON.stringify(data)).toString('base64url');
     const input = encode({ alg: 'RS256', kid: 'test' }) + '.' + encode({
@@ -99,8 +100,8 @@ async function fixture(t, { policy = {}, afterAuthStart, withViewer = false } = 
   afterAuthStart?.(config.oidc);
   const auth = await pendingAuth;
 
-  async function begin() {
-    const response = await request(auth, 'GET', '/auth/login');
+  async function begin(cookie) {
+    const response = await request(auth, 'GET', '/auth/login', cookie && { cookie });
     assert.equal(response.status, 302);
     const params = new URL(response.headers.location).searchParams;
     assert.equal(params.get('response_type'), 'code');
@@ -364,6 +365,125 @@ function signedIn(response) {
   const cookie = checkCookie(response.headers['set-cookie'][1], '__Host-rete-session', 1800);
   return incoming('GET', '/api/management/me', { cookie });
 }
+
+function completeFlow(auth, flow, url, session) {
+  const cookie = session ? `${flow.browser}; ${session}` : flow.browser;
+  return request(auth, 'GET', url, { cookie });
+}
+
+async function logoutSession(auth, session) {
+  const revision = auth.sessionRevision(session);
+  assert.match(revision, /^[a-f0-9]{32}$/);
+  const response = await request(auth, 'POST', '/auth/logout', {
+    ...session.headers, origin, 'x-rete-session-revision': revision,
+  });
+  assert.equal(response.status, 204);
+  assert.equal(auth.member(session), null);
+}
+
+function rejectedFlow(response) {
+  forbidden(response);
+  assert.equal(response.headers['set-cookie'], undefined);
+}
+
+test('session-bound flows support reauthentication and account switching', async (t) => {
+  const setup = await fixture(t, { withViewer: true });
+  const { auth, begin, grant } = setup;
+  let session = signedIn(await mfaLogin(setup, 'initial'));
+  for (const [subject, memberId] of [['u1', 'm1'], ['u2', 'm2']]) {
+    const previous = session;
+    const flow = await begin(previous.headers.cookie);
+    session = signedIn(await completeFlow(auth, flow, grant(flow, subject, { subject }), previous.headers.cookie));
+    assert.equal(auth.member(session)?.id, memberId);
+    assert.notEqual(session.headers.cookie, previous.headers.cookie);
+    assert.equal(auth.member(previous), null);
+  }
+});
+
+test('session-bound callbacks reject logout, replacement, missing and duplicate cookies before exchange', async (t) => {
+  const setup = await fixture(t);
+  const { auth, begin, grant, exchanges } = setup;
+  const owner = signedIn(await mfaLogin(setup, 'owner'));
+  const independent = signedIn(await mfaLogin(setup, 'independent'));
+  const cookie = owner.headers.cookie;
+  const assertRejected = async (flow, url, suppliedCookie, retryCookie = cookie) => {
+    const before = exchanges();
+    rejectedFlow(await completeFlow(auth, flow, url, suppliedCookie));
+    rejectedFlow(await completeFlow(auth, flow, url, retryCookie));
+    assert.equal(exchanges(), before);
+  };
+
+  for (const [code, suppliedCookie] of [['missing'], ['duplicate', `${cookie}; ${cookie}`]]) {
+    const flow = await begin(cookie);
+    await assertRejected(flow, grant(flow, code), suppliedCookie);
+    assert.ok(auth.member(owner));
+  }
+
+  const replacedFlow = await begin(cookie);
+  const replacement = signedIn(await mfaLogin(setup, 'replacement', undefined, { headers: owner.headers }));
+  assert.equal(auth.member(owner), null);
+  await assertRejected(
+    replacedFlow, grant(replacedFlow, 'replaced'), replacement.headers.cookie, replacement.headers.cookie,
+  );
+  assert.ok(auth.member(replacement));
+
+  const anonymousFlow = await begin();
+  const loggedOutFlow = await begin(replacement.headers.cookie);
+  await logoutSession(auth, replacement);
+  await assertRejected(loggedOutFlow, grant(loggedOutFlow, 'logged-out'), undefined, replacement.headers.cookie);
+  assert.ok(auth.member(independent));
+  assert.ok(auth.member(signedIn(await completeFlow(auth, anonymousFlow, grant(anonymousFlow, 'anonymous')))));
+});
+
+test('session-bound callback cannot issue a session after logout during token exchange', async (t) => {
+  const setup = await fixture(t);
+  const { auth, begin, grant, exchanges } = setup;
+  const session = signedIn(await mfaLogin(setup, 'initial'));
+  const { cookie } = session.headers;
+  const flow = await begin(cookie);
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const url = grant(flow, 'in-flight', {
+    beforeReply() {
+      entered.resolve();
+      return release.promise;
+    },
+  });
+  const before = exchanges();
+  const callback = completeFlow(auth, flow, url, cookie);
+  try {
+    await Promise.race([
+      entered.promise,
+      callback.then(() => assert.fail('callback completed before token exchange paused')),
+    ]);
+    await logoutSession(auth, session);
+  } finally {
+    release.resolve();
+  }
+  rejectedFlow(await callback);
+  rejectedFlow(await completeFlow(auth, flow, url, cookie));
+  assert.equal(exchanges(), before + 1);
+});
+
+test('a live session-bound flow rejects an expired session before token exchange', async (t) => {
+  const setup = await fixture(t);
+  const { auth, begin, grant, exchanges } = setup;
+  const start = Date.now();
+  let now = start;
+  t.mock.method(Date, 'now', () => now);
+  const session = signedIn(await mfaLogin(setup, 'initial'));
+  const { cookie } = session.headers;
+  now = start + 1_799_000;
+  assert.ok(auth.member(session));
+  const flow = await begin(cookie);
+  const url = grant(flow, 'expired-session');
+  now += 1_000;
+  const before = exchanges();
+  rejectedFlow(await completeFlow(auth, flow, url, cookie));
+  rejectedFlow(await completeFlow(auth, flow, url, cookie));
+  assert.equal(exchanges(), before);
+  assert.equal(auth.member(session), null);
+});
 
 test('one cookie observing a removed member revokes every login for that subject', async (t) => {
   const setup = await fixture(t, { withViewer: true });

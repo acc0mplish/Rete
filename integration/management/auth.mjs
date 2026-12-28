@@ -198,6 +198,7 @@ export async function createAuth(config) {
   }
 
   async function login(req, res) {
+    const revision = currentSession(req)?.revision;
     const browserKey = randomBytes(32).toString('base64url');
     const state = oidc.randomState();
     const nonce = oidc.randomNonce();
@@ -213,7 +214,7 @@ export async function createAuth(config) {
     });
     flows.delete(readCookie(req, FLOW_COOKIE));
     remember(flows, browserKey, {
-      state, nonce, verifier, expires: Date.now() + FLOW_SECONDS * 1000, claimed: false,
+      state, nonce, verifier, revision, expires: Date.now() + FLOW_SECONDS * 1000, claimed: false,
     }, 1024);
     res.setHeader('Set-Cookie', cookie(FLOW_COOKIE, browserKey, FLOW_SECONDS));
     redirect(res, destination.href);
@@ -230,7 +231,10 @@ export async function createAuth(config) {
 
     // Claim before yielding. Keep the claim revocable during the token exchange.
     flow.claimed = true;
+    const matchesSession = () => flow.revision === undefined ||
+      flow.revision === currentSession(req)?.revision;
     try {
+      if (!matchesSession()) return deny(res);
       const currentUrl = new URL(callbackUrl);
       currentUrl.search = url.search;
       const tokens = await oidc.authorizationCodeGrant(provider, currentUrl, {
@@ -239,6 +243,7 @@ export async function createAuth(config) {
         pkceCodeVerifier: flow.verifier,
         idTokenExpected: true,
       });
+      if (!matchesSession()) return deny(res);
       const claims = tokens.claims();
       const subject = claims?.sub;
       if (flows.get(key) !== flow || flow.expires <= Date.now()
