@@ -14,7 +14,7 @@ export function parseAssetBatch(input: string):
     if (row === "") continue;
 
     const fields = /^([A-Za-z0-9_-]{1,64})(?:[ \t]+([1-9][0-9]*))?$/.exec(row);
-    if (!fields || seen.has(fields[1]) || rows.length === 20) {
+    if (!fields || seen.has(fields[1]) || rows.length === 100) {
       return { ok: false, line: index + 1 };
     }
 

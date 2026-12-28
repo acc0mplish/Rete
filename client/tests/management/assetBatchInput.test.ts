@@ -33,11 +33,21 @@ test("reports the first invalid physical line", () => {
   assert.deepEqual(parseAssetBatch("ret-2\r"), { ok: false, line: 1 });
 });
 
-test("accepts twenty IDs and counts skipped lines when reporting overflow", () => {
-  const rows = Array.from({ length: 20 }, (_, index) => ({ id: `asset-${index}`, expected: null }));
+test("accepts 20, 21, and 100 IDs and reports the physical line of the 101st ID", () => {
+  const rows = Array.from({ length: 100 }, (_, index) => ({ id: `asset-${index}`, expected: null }));
+  for (const count of [20, 21, 100]) {
+    const expectedRows = rows.slice(0, count);
+    const input = expectedRows.map(({ id }) => id).join("\n");
+    assert.deepEqual(parseAssetBatch(input), { ok: true, rows: expectedRows });
+  }
+
   const input = rows.map(({ id }) => id).join("\n");
-  assert.deepEqual(parseAssetBatch(input), { ok: true, rows });
-  assert.deepEqual(parseAssetBatch(`${input}\n \t\nasset-20`), { ok: false, line: 22 });
+  assert.deepEqual(parseAssetBatch(`${input}\n \t\nasset-100`), { ok: false, line: 102 });
+});
+
+test("rejects a duplicate across the 20-ID batch boundary on its physical line", () => {
+  const input = Array.from({ length: 20 }, (_, index) => `asset-${index}`).join("\n");
+  assert.deepEqual(parseAssetBatch(`${input}\n \t\nasset-0 2`), { ok: false, line: 22 });
 });
 
 test("compares active and retired generations and gives omission precedence", () => {

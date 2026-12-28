@@ -1,12 +1,14 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import type { AssetBatch, AssetRecord, Inventory, InventoryError, InventoryResult, ManagementSession } from "./contracts.ts";
+import type { AssetRecord, Inventory, InventoryError, InventoryResult, ManagementSession } from "./contracts.ts";
 import { compareAssetGeneration, matchesGeneration, parseAssetBatch } from "./assetBatchInput.ts";
 import type { GenerationFilter } from "./assetBatchInput.ts";
 import { assetBatchLabels } from "./assetBatchLabels.ts";
+import { readAssetBatches, type AssetReadRow } from "./assetBatchRead.ts";
 import { AssetEvidence } from "./AssetEvidence.tsx";
 import { AssetEvidenceFilters } from "./AssetEvidenceFilters.tsx";
 import { AssetFirstReceipt, receiptKind, type ReceiptKind } from "./AssetFirstReceipt.tsx";
+import { AssetReceiptSummary } from "./AssetReceiptSummary.tsx";
 import { matchesAssetEvidence } from "./assetEvidence.ts";
 import type { EventOption, ReportOption } from "./assetEvidence.ts";
 import "./assetBatch.css";
@@ -24,20 +26,13 @@ const STATUS_LABELS = {
   missing: "확인 가능한 기록 없음",
 } satisfies Record<AssetRecord["kind"] | "missing", string>;
 
-interface ResultRow {
-  readonly id: string;
-  readonly expected: number | null;
-  readonly record: AssetRecord | null;
-}
-
 type BatchState =
   | { kind: "idle" | "loading" | "error" }
   | { kind: "invalid"; line: number }
-  | { kind: "ready"; asOf: string; rows: readonly ResultRow[] };
+  | { kind: "ready"; rows: readonly AssetReadRow[] };
 
-function BatchResults({ rows, asOf, session }: {
-  rows: readonly ResultRow[];
-  asOf: string;
+function BatchResults({ rows, session }: {
+  rows: readonly AssetReadRow[];
   session: ManagementSession;
 }) {
   const [event, setEvent] = useState<EventOption>("all");
@@ -45,6 +40,8 @@ function BatchResults({ rows, asOf, session }: {
   const [generation, setGeneration] = useState<GenerationFilter>("all");
   const [receipt, setReceipt] = useState<ReceiptKind | "all">("all");
   const supportsFirstReceipt = session.assetBatchFirstReceiptSupported === true;
+  const multipleBatches = rows.length > 20;
+  const firstRow = rows[0];
   const counts = { planned: 0, active: 0, retired: 0, missing: 0 };
   let mismatches = 0;
   const results = rows.map(row => {
@@ -54,7 +51,7 @@ function BatchResults({ rows, asOf, session }: {
     if (comparison === "mismatch") mismatches++;
     return { ...row, status, comparison };
   });
-  const shown = results.filter(({ record, expected }) =>
+  const shown = results.filter(({ record, expected, asOf }) =>
     matchesAssetEvidence(record, asOf, event, report) && matchesGeneration(record, expected, generation) &&
     (!supportsFirstReceipt || receipt === "all" || receiptKind(record) === receipt));
 
@@ -64,14 +61,18 @@ function BatchResults({ rows, asOf, session }: {
         {STATUS_LABELS.planned} {counts.planned}건 · {STATUS_LABELS.active} {counts.active}건 ·{" "}
         {STATUS_LABELS.retired} {counts.retired}건 · {STATUS_LABELS.missing} {counts.missing}건 · 불일치 {mismatches}건
         <br />
-        조회 기준 시각 <time dateTime={asOf}>{asOf.replace("T", " ").replace("Z", " UTC")}</time>
+        {multipleBatches ? "묶음별 조회 기준 시각은 다를 수 있습니다. 각 행의 조회 기준 시각을 확인하세요." :
+          firstRow && <>조회 기준 시각 <time dateTime={firstRow.asOf}>
+            {firstRow.asOf.replace("T", " ").replace("Z", " UTC")}
+          </time></>}
       </p>
+      {supportsFirstReceipt && <AssetReceiptSummary rows={rows} />}
       <AssetEvidenceFilters event={event} report={report} onEvent={setEvent} onReport={setReport}
         generation={generation} onGeneration={setGeneration}
         {...(supportsFirstReceipt ? { receipt, onReceipt: setReceipt } : {})}
         total={results.length} shown={shown.length} />
       {shown.length > 0 && <ul className="onboarding-list">
-        {shown.map(({ id, expected, record, status, comparison }) => (
+        {shown.map(({ id, expected, record, status, comparison, asOf }) => (
           <li key={id} className="onboarding-row" data-testid="asset-batch-row">
             <strong><bdi className="org-mono">{id}</bdi> · {STATUS_LABELS[status]}</strong>
             <dl>
@@ -83,6 +84,10 @@ function BatchResults({ rows, asOf, session }: {
               {comparison === "mismatch" && <>
                 <dt>불일치 방향</dt><dd>{matchesGeneration(record, expected, "higher")
                   ? "등록 세대가 기대보다 높음" : "등록 세대가 기대보다 낮음"}</dd>
+              </>}
+              {multipleBatches && <>
+                <dt>조회 기준 시각</dt>
+                <dd><time dateTime={asOf}>{asOf.replace("T", " ").replace("Z", " UTC")}</time></dd>
               </>}
               <AssetEvidence record={record} asOf={asOf} />
               {supportsFirstReceipt && record?.kind === "active" && <AssetFirstReceipt record={record} />}
@@ -129,12 +134,9 @@ function AssetBatchForm({ inventory, session, onAccessError }: AssetBatchProps) 
     const origin = activeSession.current;
     current.current = controller;
     setState({ kind: "loading" });
-    let result: InventoryResult<AssetBatch> | undefined;
+    let result: InventoryResult<readonly AssetReadRow[]> | undefined;
     try {
-      result = await inventory.getAssetBatch?.(parsed.rows.map(row => row.id), {
-        scopeRevision: session.scopeRevision, signal: controller.signal,
-        ...(session.assetBatchFirstReceiptSupported === true ? { includeFirstReceipt: true } : {}),
-      });
+      result = await readAssetBatches(inventory, session, parsed.rows, controller.signal);
     } catch {
       result = undefined;
     }
@@ -154,23 +156,7 @@ function AssetBatchForm({ inventory, session, onAccessError }: AssetBatchProps) 
       setState({ kind: "error" });
       return;
     }
-    const { data } = result;
-    if (data.scopeRevision !== session.scopeRevision) {
-      setState({ kind: "idle" });
-      onAccessError({ status: 403, code: "forbidden" });
-      return;
-    }
-    const sites = new Set(session.scope.sites.map(site => site.id));
-    if (data.items.length !== parsed.rows.length ||
-      data.items.some(({ id, record }, index) => id !== parsed.rows[index]?.id || (record && !sites.has(record.siteId)))) {
-      setState({ kind: "error" });
-      return;
-    }
-    setState({
-      kind: "ready",
-      asOf: data.asOf,
-      rows: data.items.map(({ id, record }, index) => ({ id, record, expected: parsed.rows[index]?.expected ?? null })),
-    });
+    setState({ kind: "ready", rows: result.data });
   }
 
   return (
@@ -187,7 +173,8 @@ function AssetBatchForm({ inventory, session, onAccessError }: AssetBatchProps) 
               setInput(event.target.value);
             }} />
         </label>
-        <p id={hintId}>한 줄에 설치본 ID 하나를 입력하세요. 기대 세대는 ID 뒤에 공백 또는 탭으로 구분해 입력할 수 있습니다. 최대 20개.</p>
+        <p id={hintId}>한 줄에 설치본 ID 하나를 입력하세요. 기대 세대는 ID 뒤에 공백 또는 탭으로 구분해 입력할 수 있습니다.
+          최대 100개까지 입력할 수 있으며, 묶음당 최대 20개씩 조회합니다.</p>
         <div><button type="submit" className="org-button" data-testid="asset-batch-read"
           disabled={state.kind === "loading"}>일괄 조회</button></div>
       </form>
@@ -196,7 +183,7 @@ function AssetBatchForm({ inventory, session, onAccessError }: AssetBatchProps) 
       <div role="status">
         {state.kind === "loading" && <p>설치본 기록을 조회하는 중입니다.</p>}
       </div>
-      {state.kind === "ready" && <BatchResults rows={state.rows} asOf={state.asOf} session={session} />}
+      {state.kind === "ready" && <BatchResults rows={state.rows} session={session} />}
     </>
   );
 }
