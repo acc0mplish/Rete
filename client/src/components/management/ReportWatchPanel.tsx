@@ -2,6 +2,7 @@ import { useId, useLayoutEffect, useRef, useState } from "react";
 import type {
   Inventory, InventoryError, ReportControl, ReportWatch, ReportWatchCommand, ReportWatchResult, ReportWatchView, ScopeRevision,
 } from "./contracts.ts";
+import { JournalComparison } from "./JournalComparison.tsx";
 import { WatchAttempts, watchTime } from "./WatchAttempts.tsx";
 import "./reportWatch.css";
 
@@ -19,7 +20,7 @@ type WatchState =
 
 type AttemptsState =
   | { kind: "idle" | "pending" | "unavailable" | "replaced" }
-  | { kind: "ready"; attempts: NonNullable<ReportWatchView["attempts"]>; asOf: string };
+  | { kind: "ready"; attempts: NonNullable<ReportWatchView["attempts"]>; asOf: string; lookup: number };
 
 interface Props {
   readonly control: ReportControl;
@@ -40,6 +41,7 @@ function ReportWatchContent({ control, inventory, scopeRevision, onAccessError, 
   const [state, setState] = useState<WatchState>({ kind: "idle" });
   const [attempts, setAttempts] = useState<AttemptsState>({ kind: "idle" });
   const request = useRef<AbortController | null>(null);
+  const attemptsLookup = useRef(0);
   const content = useId();
   const watch = state.kind === "ready" ? state.watch : null;
 
@@ -90,7 +92,7 @@ function ReportWatchContent({ control, inventory, scopeRevision, onAccessError, 
         }
         setState({ kind: "ready", watch: latest });
         setAttempts(latest?.operationId === watch?.operationId
-          ? { kind: "ready", attempts: rows, asOf } : { kind: "replaced" });
+          ? { kind: "ready", attempts: rows, asOf, lookup: ++attemptsLookup.current } : { kind: "replaced" });
       } else {
         setState({ kind: "ready", watch: latest });
       }
@@ -143,7 +145,12 @@ function ReportWatchContent({ control, inventory, scopeRevision, onAccessError, 
         {attempts.kind === "replaced" && <p role="status">
           보고 확인 작업이 변경되었습니다. {watch ? "현재 작업의 설치본 시도를 다시 조회해 주세요." : "다시 조회해 주세요."}
         </p>}
-        {attempts.kind === "ready" && <WatchAttempts attempts={attempts.attempts} asOf={attempts.asOf} />}
+        {attempts.kind === "ready" && <>
+          <WatchAttempts attempts={attempts.attempts} asOf={attempts.asOf} />
+          {open && watch && <JournalComparison key={attempts.lookup}
+            id={control.id} generation={control.generation} operationId={watch.operationId}
+            attempts={attempts.attempts} />}
+        </>}
         <div className="rm-report-watch-actions">
           {state.kind === "ready" && <>
             {watch && <button type="button" data-testid="watch-attempts-load" disabled={attempts.kind === "pending"}
