@@ -104,6 +104,7 @@ export interface ScopeOptions {
 }
 
 export interface ManagementSession {
+  readonly assetBatchSupported?: true;
   readonly queueEscalationSupported?: true;
   readonly teamBookSupported?: true;
   readonly batchWatchSupported?: true;
@@ -1486,6 +1487,12 @@ export interface AssetLookup {
   readonly record: AssetRecord | null;
 }
 
+export interface AssetBatch {
+  readonly scopeRevision: ScopeRevision;
+  readonly asOf: string;
+  readonly items: readonly { readonly id: string; readonly record: AssetRecord | null }[];
+}
+
 export interface Inventory<Request extends LiveInventoryRequest = InventoryRequest> {
   myLogins?(expected: MyLoginsPage | null, request: {
     readonly scopeRevision: ScopeRevision;
@@ -1505,6 +1512,9 @@ export interface Inventory<Request extends LiveInventoryRequest = InventoryReque
     readonly scopeRevision: ScopeRevision;
     readonly signal: AbortSignal;
   }): Promise<InventoryResult<AssetLookup>>;
+  getAssetBatch?(ids: readonly string[], request: LiveInventoryRequest & {
+    readonly scopeRevision: ScopeRevision;
+  }): Promise<InventoryResult<AssetBatch>>;
   listMemberScopes?(query: MemberScopeQuery, request: {
     readonly scopeRevision: ScopeRevision;
     readonly signal: AbortSignal;

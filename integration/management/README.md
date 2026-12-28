@@ -1,5 +1,7 @@
 # 조직 관리 통합 환경 안내
 
+자산 일괄 조회(PRD-152)는 관리자 전용 `GET /api/management/asset-batch?device=id&device=id`로 1~20개의 고유한 기기 ID를 한 번에 조회한다. ID는 대소문자를 정확히 구분한다. 브라우저에서는 한 줄에 기기 ID와 선택적인 기대 세대를 공백으로 구분해 입력한다. 기대 세대는 API 응답·저장소·감사 기록에 남기지 않는다. 기기 ID가 URL 쿼리에 포함되므로 프록시 접근 로그 노출에 주의한다. 존재하지 않는 기기와 조회 권한 밖 기기는 동일한 `null`로 반환된다.
+
 등록 코드 요약(PRD-151)은 개발용 관리자 전용 `GET /api/management/enrollment-code-summary?device=id&device=id`로 현재 페이지 승인 후보 1~20개의 본인 서명 증명에 연결된 코드 상태만 조회한다. `unavailable`은 본인 확인 근거 없음, `none`은 미발급을 구분한다. 코드 발급·사용·등록이나 원문 재표시는 하지 않는다.
 
 정책 대조(PRD-150)는 관리자 전용 `GET /api/management/clients?policyReport=terminal:different`처럼 `terminal`·`clipboard.text-image` 모듈에 `:same`(일치), `:different`(차이), `:unverified`(미확인)를 지정해 그룹 대조의 로컬·유효 정책 일치·차이·미확인을 조회한다. 기존 `:unknown`은 유효값 미확인, `:unverified`는 최신 이력까지 검증할 수 없는 경우다. 결과는 목록 조회 시점에 다시 확인한 값이며 설치 성공을 보증하지 않는다.

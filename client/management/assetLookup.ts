@@ -1,7 +1,9 @@
-import type { AssetLookup, AssetRecord } from "../src/components/management/contracts.ts";
+import type { AssetBatch, AssetLookup, AssetRecord } from "../src/components/management/contracts.ts";
 import { exactRecord, validCount, validTimestamp } from "./groupHealth.ts";
 
 const LOOKUP_FIELDS = ["scopeRevision", "asOf", "id", "record"];
+const BATCH_FIELDS = ["scopeRevision", "asOf", "items"];
+const BATCH_ITEM_FIELDS = ["id", "record"];
 const PLANNED_FIELDS = ["kind", "siteId", "name"];
 const ACTIVE_FIELDS = [
   ...PLANNED_FIELDS, "generation", "lastReportAt", "suspended", "collectionOutage", "event", "recordedAt",
@@ -44,4 +46,17 @@ export function validAssetLookup(value: unknown, id: string): value is AssetLook
     nonblank(value.scopeRevision) && value.scopeRevision.trim() === value.scopeRevision &&
     validTimestamp(value.asOf) && value.id === id &&
     (value.record === null || validAssetRecord(value.record));
+}
+
+export function validAssetBatch(value: unknown, ids: readonly string[]): value is AssetBatch {
+  if (!exactRecord(value, BATCH_FIELDS) ||
+      !nonblank(value.scopeRevision) || value.scopeRevision.trim() !== value.scopeRevision ||
+      !validTimestamp(value.asOf) || !Array.isArray(value.items) || value.items.length !== ids.length) return false;
+
+  const { items } = value;
+  return ids.every((id, index) => {
+    const item: unknown = items[index];
+    return exactRecord(item, BATCH_ITEM_FIELDS) && item.id === id &&
+      (item.record === null || validAssetRecord(item.record));
+  });
 }

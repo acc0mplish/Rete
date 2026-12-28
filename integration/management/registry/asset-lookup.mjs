@@ -33,6 +33,8 @@ export function createAssetLookup({
     INSERT INTO asset_lookup_audit (organization_id, actor_hash, recorded_at, returned_count)
     VALUES (?, ?, ?, ?)
   `)
+  const readAudit = db.prepare('SELECT * FROM asset_lookup_audit WHERE rowid = ?')
+  const totalChanges = db.prepare('SELECT total_changes() AS count')
 
   function readRecord(id, allowed) {
     const installation = findInstallation.get(id)
@@ -70,7 +72,7 @@ export function createAssetLookup({
     }
   }
 
-  return (member, params) => transact(() => {
+  const assetLookup = (member, params) => transact(() => {
     const { admin, allowed, configured, revision } = scope(member)
     if (!admin) fail(403, 'forbidden')
     const id = params.get('device')
@@ -82,4 +84,42 @@ export function createAssetLookup({
     if (changes !== 1) throw new Error('asset lookup audit insertion failed')
     return { scopeRevision: revision, asOf, id, record }
   })
+
+  function assetBatch(member, params) {
+    try {
+      return transact(() => {
+        const { admin, allowed, configured, revision } = scope(member)
+        if (!admin) fail(403, 'forbidden')
+        if (params.size < 1 || params.size > 20) fail(400, 'invalid-query')
+        const ids = params.getAll('device')
+        if (ids.length !== params.size || new Set(ids).size !== ids.length ||
+            !ids.every(isDeviceId)) fail(400, 'invalid-query')
+
+        const asOf = new Date().toISOString()
+        const items = ids.map(id => ({ id, record: readRecord(id, allowed) }))
+        const actor = actorHash(configured)
+        const before = totalChanges.get().count
+        const expectedAudits = items.map(({ record }) => {
+          const count = record === null ? 0 : 1
+          const inserted = audit.run(organizationId, actor, asOf, count)
+          if (inserted.changes !== 1) fail(503, 'unavailable')
+          return { rowid: inserted.lastInsertRowid, count }
+        })
+
+        // Count trigger writes and verify the saved rows after all inserts.
+        if (totalChanges.get().count - before !== items.length) fail(503, 'unavailable')
+        for (const { rowid, count } of expectedAudits) {
+          const saved = readAudit.get(rowid)
+          if (!saved || saved.organization_id !== organizationId || saved.actor_hash !== actor ||
+              saved.recorded_at !== asOf || saved.returned_count !== count) fail(503, 'unavailable')
+        }
+        return { scopeRevision: revision, asOf, items }
+      })
+    } catch (error) {
+      if (error.status) throw error
+      fail(503, 'unavailable')
+    }
+  }
+
+  return { assetLookup, assetBatch }
 }

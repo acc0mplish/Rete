@@ -418,7 +418,7 @@ export function createRegistry(config) {
         db, scope, transact, devices, authorize: authorizeFieldRecovery,
         readSuspended: allowed => suspended.all().filter(saved => inScope(saved, allowed)),
       }),
-      assetLookup: createAssetLookup({
+      ...createAssetLookup({
         db, organizationId: organization.id, scope, transact, devices, plannedAssets, outages, findBound, inScope,
       }),
       memberScopes: createMemberScopes({
@@ -471,6 +471,7 @@ export function createRegistry(config) {
             bulkPreflightSupported: true, batchWatchSupported: true,
             fieldRecoverySupported: true, fieldRecoveryQueueSupported: true,
             queueEscalationSupported: true,
+            assetBatchSupported: true,
           }),
           ...(enrollmentExceptionSupported ? {
             enrollmentExceptionSupported: true, onboardingExceptionSupported: true,

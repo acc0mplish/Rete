@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 import type {
   AssetLookup as Lookup, AssetRecord, Inventory, InventoryError, InventoryResult, ManagementSession,
 } from "./contracts.ts";
+import { AssetBatchPanel } from "./AssetBatchPanel.tsx";
 import "./onboarding.css";
 import "./assetLookup.css";
 
@@ -17,7 +18,7 @@ const EVENTS: Record<Extract<AssetRecord, { kind: "active" }>["event"], string> 
 };
 
 interface AssetLookupProps {
-  readonly inventory: Pick<Inventory, "getAssetLookup">;
+  readonly inventory: Pick<Inventory, "getAssetLookup" | "getAssetBatch">;
   readonly session: ManagementSession;
   readonly onAccessError: (error: InventoryError) => void;
 }
@@ -182,6 +183,9 @@ export function AssetLookup(props: AssetLookupProps) {
         설치본 ID 조회
       </button>
       <div id={panelId} hidden={!open}>{open && <AssetLookupForm {...props} />}</div>
+      {session.assetBatchSupported === true && inventory.getAssetBatch &&
+        <AssetBatchPanel key={JSON.stringify([session.organization.id, session.principal.id, session.scopeRevision])}
+          inventory={inventory} session={session} onAccessError={props.onAccessError} />}
     </section>
   );
 }

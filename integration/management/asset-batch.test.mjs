@@ -1,0 +1,170 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import test from 'node:test'
+import { createRegistry } from './registry.mjs'
+import { actorHash } from './registry/receipts.mjs'
+
+const asOf = '2026-01-01T00:00:00.000Z'
+const admin = { id: 'admin', role: 'admin', label: 'Admin', issuer: 'fixture', subject: 'a', sites: [] }
+const viewer = { ...admin, id: 'viewer', role: 'viewer', subject: 'v', sites: ['s1'] }
+const sites = ['s1', 's2', 'removed'].map(id => ({ id, label: id }))
+const planned = { id: 'Planned', name: 'Planned fixture', site: 's1' }
+const [active, retired, outside, inconsistent] = ['Active', 'Retired', 'Outside', 'Inconsistent']
+  .map((id, index) => ({
+    id, name: id, site: id === 'Outside' ? 'removed' : 's1',
+    generation: 1, fingerprint: String(index + 1).repeat(64),
+  }))
+
+function fixture(t) {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse(asOf) })
+  const dir = mkdtempSync(join(tmpdir(), 'rete-asset-batch-'))
+  const path = join(dir, 'registry.sqlite')
+  const db = new DatabaseSync(path)
+  t.after(() => {
+    db.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  return {
+    db,
+    run(inspect, overrides = {}) {
+      const registry = createRegistry({
+        db: path, devices: [active], plannedAssets: [planned], sites, members: [admin, viewer],
+        organization: { id: 'org', label: 'Fixture organization' },
+        ...overrides,
+      })
+      try {
+        inspect(registry)
+      } finally {
+        registry.close()
+      }
+    },
+    audit: () => db.prepare('SELECT * FROM asset_lookup_audit ORDER BY rowid').all().map(row => ({ ...row })),
+  }
+}
+
+const batch = (registry, ids, member = admin) =>
+  registry.assetBatch(member, new URLSearchParams(ids.map(id => ['device', id])))
+
+const single = (registry, id) => registry.assetLookup(admin, new URLSearchParams({ device: id }))
+
+const auditRecord = returned_count => ({
+  organization_id: 'org', actor_hash: actorHash(admin), recorded_at: asOf, returned_count,
+})
+
+function activeRecord(device, event) {
+  return {
+    kind: 'active', siteId: device.site, name: device.name, generation: device.generation,
+    lastReportAt: null, suspended: false, collectionOutage: false, event, recordedAt: asOf,
+  }
+}
+
+test('asset batch projects four states in request order and matches single lookup', t => {
+  const f = fixture(t)
+  f.run(() => {}, { devices: [active, retired, outside, inconsistent] })
+  f.run(() => {}, { devices: [active, inconsistent] })
+  f.run(registry => {
+    f.db.prepare('UPDATE assignment SET site = ? WHERE id = ?').run('s2', inconsistent.id)
+    const items = [
+      { id: retired.id, record: { kind: 'retired', siteId: 's1', generation: 1, retiredAt: asOf } },
+      { id: 'active', record: null },
+      { id: planned.id, record: { kind: 'planned', siteId: 's1', name: planned.name } },
+      { id: outside.id, record: null },
+      { id: active.id, record: activeRecord(active, 'registered') },
+      { id: inconsistent.id, record: null },
+    ]
+    const scopeRevision = registry.me(admin).scopeRevision
+    assert.deepEqual(batch(registry, items.map(({ id }) => id)), { scopeRevision, asOf, items })
+    const expectedAudit = items.map(({ record }) => auditRecord(Number(record !== null)))
+    assert.deepEqual(f.audit(), expectedAudit)
+    for (const { id, record } of items) {
+      assert.deepEqual(single(registry, id), { scopeRevision, asOf, id, record })
+    }
+    assert.deepEqual(f.audit(), [...expectedAudit, ...expectedAudit])
+    assert.throws(() => registry.assetLookup(admin, new URLSearchParams('device=Active&device=Planned')),
+      { status: 400, code: 'invalid-query' })
+    assert.deepEqual(f.audit(), [...expectedAudit, ...expectedAudit])
+  }, { devices: [active, inconsistent], sites: sites.slice(0, 2) })
+})
+
+test('asset batch follows the current site and generation after movement and rebinding', t => {
+  const f = fixture(t)
+  const moved = { ...active, site: 's2', name: 'Moved fixture' }
+  const replaced = { ...moved, generation: 2, fingerprint: 'f'.repeat(64) }
+  for (const [device, event] of [[active, 'registered'], [moved, 'moved'], [replaced, 'replaced']]) {
+    f.run(registry => {
+      const items = [{ id: 'missing', record: null }, { id: device.id, record: activeRecord(device, event) }]
+      assert.deepEqual(batch(registry, items.map(({ id }) => id)),
+        { scopeRevision: registry.me(admin).scopeRevision, asOf, items })
+    }, { devices: [device] })
+  }
+  assert.deepEqual(f.audit(), [0, 1, 0, 1, 0, 1].map(auditRecord))
+})
+
+test('asset batch enforces current administrator identity and strict batch bounds', t => {
+  const f = fixture(t)
+  f.run(registry => {
+    assert.equal(registry.me(admin).assetBatchSupported, true)
+    assert.equal(Object.hasOwn(registry.me(viewer), 'assetBatchSupported'), false)
+    assert.throws(() => batch(registry, [active.id], null), { status: 401, code: 'unauthenticated' })
+    assert.throws(() => batch(registry, [active.id], { ...viewer, role: 'admin' }),
+      { status: 403, code: 'forbidden' })
+    for (const member of [{ ...admin, issuer: 'wrong' }, { ...admin, subject: 'wrong' }]) {
+      assert.throws(() => batch(registry, [active.id], member), { status: 403, code: 'no-membership' })
+    }
+
+    const ids = Array.from({ length: 19 }, (_, index) => `fixture-${19 - index}`)
+    ids.splice(9, 0, active.id)
+    const invalid = { status: 400, code: 'invalid-query' }
+    assert.throws(() => batch(registry, []), invalid)
+    assert.throws(() => batch(registry, [...ids, 'overflow']), invalid)
+    for (const query of [
+      'device=', 'device=Active&device=', 'device=Active&device=Active', 'device=Active&generation=1',
+      'device=Active&extra=', 'other=Active', 'device=Active%0A', 'device=x%2Fy',
+      'device=%C3%A9', `device=${'x'.repeat(65)}`,
+    ]) {
+      assert.throws(() => registry.assetBatch(admin, new URLSearchParams(query)), invalid)
+    }
+    assert.deepEqual(f.audit(), [])
+
+    const record = activeRecord(active, 'registered')
+    assert.deepEqual(batch(registry, [active.id]), {
+      scopeRevision: registry.me(admin).scopeRevision, asOf, items: [{ id: active.id, record }],
+    })
+    const items = ids.map(id => ({ id, record: id === active.id ? record : null }))
+    assert.deepEqual(batch(registry, ids), { scopeRevision: registry.me(admin).scopeRevision, asOf, items })
+    assert.deepEqual(f.audit(), [auditRecord(1), ...items.map(item => auditRecord(Number(item.record !== null)))])
+  })
+})
+
+for (const [name, timing, mutation] of [
+  ['blocked insert', 'BEFORE', "SELECT RAISE(ABORT, 'fixture audit failure')"],
+  ['ignored insert', 'BEFORE', 'SELECT RAISE(IGNORE)'],
+  ['deleted insert', 'AFTER', 'DELETE FROM asset_lookup_audit WHERE rowid = NEW.rowid'],
+  ['altered insert', 'AFTER', "UPDATE asset_lookup_audit SET actor_hash = 'wrong' WHERE rowid = NEW.rowid"],
+  ['altered earlier insert', 'AFTER', 'UPDATE asset_lookup_audit SET returned_count = 0 WHERE rowid = NEW.rowid - 1'],
+]) {
+  test(`asset batch rolls back all candidate audits on ${name}`, t => {
+    const f = fixture(t)
+    f.run(registry => {
+      single(registry, active.id)
+      const before = f.audit()
+      f.db.exec(`
+        CREATE TRIGGER break_asset_audit ${timing} INSERT ON asset_lookup_audit
+        WHEN NEW.returned_count = 0 BEGIN ${mutation}; END
+      `)
+      const ids = [active.id, 'missing']
+      assert.throws(() => batch(registry, ids), { status: 503 })
+      assert.deepEqual(f.audit(), before)
+
+      f.db.exec('DROP TRIGGER break_asset_audit')
+      assert.deepEqual(batch(registry, ids).items, [
+        { id: active.id, record: activeRecord(active, 'registered') },
+        { id: 'missing', record: null },
+      ])
+      assert.deepEqual(f.audit(), [...before, auditRecord(1), auditRecord(0)])
+    })
+  })
+}

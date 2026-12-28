@@ -26,6 +26,7 @@ const REPORT_COMMANDS = new Map([
   [`${API}/report-lease`, ['reportLease', 'invalid-report-lease', reportLeaseBody]],
 ]);
 const ASSET_LOOKUP = `${API}/asset-lookup`;
+const ASSET_BATCH = `${API}/asset-batch`;
 const RECEIPTS = `${API}/assignment-receipts`;
 const RECEIPT_DETAIL = `${RECEIPTS}/`;
 const REPORT_CONTROLS = `${API}/report-controls/`;
@@ -128,6 +129,16 @@ const ONBOARDING_AGES = new Set(['all', 'day', 'unknown']);
 const ONBOARDING_REVIEWS = new Set(['all', 'missing', 'pending', 'approved', 'revoked']);
 const ONBOARDING_EXCEPTIONS = new Set(['all', 'none', 'blocked', 'ready', 'scheduled', 'mine']);
 const FIELD_RECOVERY_STATES = new Set(['all', 'none', 'pending', 'confirmed']);
+
+function validAssetBatchQuery(params) {
+  if (params.size < 1 || params.size > 20) return false;
+  const devices = new Set();
+  for (const [key, id] of params) {
+    if (key !== 'device' || !validId(id) || devices.has(id)) return false;
+    devices.add(id);
+  }
+  return true;
+}
 
 function validFieldRecoveryQuery(params) {
   const seen = new Set();
@@ -456,6 +467,11 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
       if (hasBody(req)) return rejectRequest(res, 400, 'invalid-request');
       if (!validOnboardingQuery(params)) return fail(res, 400, 'invalid-query');
       return json(res, 200, registry.onboarding(member, params));
+    }
+    if (path === ASSET_BATCH && req.method === 'GET') {
+      const member = authorizedMember(auth, registry, req, true);
+      if (hasBody(req) || !validAssetBatchQuery(params)) return rejectRequest(res, 400, 'invalid-query');
+      return json(res, 200, registry.assetBatch(member, params));
     }
     if (hasBody(req)) return rejectRequest(res, 400, 'invalid-request');
     if (AUTH_ROUTES.get(path) === req.method) {

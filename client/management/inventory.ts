@@ -53,7 +53,7 @@ import { groupChangesPath, validGroupChangesPage } from "./groupChanges.ts";
 import { groupRecoveriesPath, validGroupRecoveriesPage } from "./groupRecoveries.ts";
 import { groupPreflightPath, validGroupPreflightPage } from "./groupPreflight.ts";
 import { memberScopesPath, validMemberScopePage } from "./memberScopes.ts";
-import { validAssetLookup } from "./assetLookup.ts";
+import { validAssetBatch, validAssetLookup } from "./assetLookup.ts";
 import { groupImpactPreview } from "./groupImpact.ts";
 import { SESSION_REVISION_HEADER, validSessionRevision } from "./sessionIdentity.ts";
 import { teamBookRequest } from "./teamBook.ts";
@@ -294,6 +294,27 @@ export const inventory: Inventory<LiveInventoryRequest> = {
     const result = await get<unknown>("/asset-lookup?" + params, signal, scopeRevision, true);
     if (!result.ok) return result;
     if (!validAssetLookup(result.data, id)) return { ok: false, error: UNAVAILABLE };
+    return checkRevision({ ok: true, data: result.data }, scopeRevision);
+  },
+  async getAssetBatch(ids, { signal, scopeRevision }) {
+    signal?.throwIfAborted();
+    if (!Array.isArray(ids) || ids.length < 1 || ids.length > 20) {
+      return { ok: false, error: { status: 400, code: "invalid-query" } };
+    }
+    const requestedIds: string[] = [...ids];
+    if (new Set(requestedIds).size !== requestedIds.length ||
+        requestedIds.some(id => typeof id !== "string" || !DEVICE_ID.test(id))) {
+      return { ok: false, error: { status: 400, code: "invalid-query" } };
+    }
+    if (typeof scopeRevision !== "string" || !scopeRevision || scopeRevision.trim() !== scopeRevision) {
+      return { ok: false, error: FORBIDDEN };
+    }
+    const params = new URLSearchParams();
+    for (const id of requestedIds) params.append("device", id);
+    const result = await get<unknown>("/asset-batch?" + params, signal, scopeRevision, true);
+    if (!result.ok) return result;
+    signal?.throwIfAborted();
+    if (!validAssetBatch(result.data, requestedIds)) return { ok: false, error: UNAVAILABLE };
     return checkRevision({ ok: true, data: result.data }, scopeRevision);
   },
   ...batchWatchMethods(API, REQUEST_OPTIONS),
