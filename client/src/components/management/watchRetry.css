@@ -1,0 +1,20 @@
+.rm-watch-retry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--klic-component-field-spacing-internal);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.rm-watch-retry > * {
+  min-inline-size: 0;
+}
+
+.rm-watch-retry button,
+.rm-watch-retry [role="button"] {
+  flex-wrap: wrap;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

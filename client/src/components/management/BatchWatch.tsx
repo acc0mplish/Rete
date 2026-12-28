@@ -9,6 +9,9 @@ import { BatchAttemptRow, BatchAttemptSummary } from "./BatchAttempts.tsx";
 import { BatchBuildRow, BatchBuildSummary } from "./BatchBuilds.tsx";
 import { BatchFollowUpRow, BatchFollowUpSummary } from "./BatchFollowUp.tsx";
 import { RecheckBar, RecheckChoice } from "./BatchRecheck.tsx";
+import { RetryNotice } from "./RetryNotice.tsx";
+import { RetryPanel } from "./RetryPanel.tsx";
+import { matchesRetryResult, prepareWatchRetry, retryNoticeKind, type RetryPlan } from "./prepareWatchRetry.ts";
 import { watchTime } from "./WatchAttempts.tsx";
 import { canRecheck, compareRecheck, type RecheckRow } from "./batchRecheck.ts";
 import { filterWatchItems, watchAdvice } from "./batchTriage.ts";
@@ -57,6 +60,8 @@ interface WatchState {
   pending: boolean;
   filters: WatchFilters;
   recheck?: { ids: readonly DeviceId[]; results: readonly RecheckRow[] | null };
+  retryPlan?: RetryPlan;
+  retry?: { plan: RetryPlan; kind: ReturnType<typeof retryNoticeKind> };
 }
 
 const emptyWatch: WatchState = {
@@ -67,8 +72,8 @@ type Action =
   | { type: "edit"; input: string }
   | { type: "filter"; filters: WatchFilters }
   | { type: "toggle-recheck"; id: DeviceId }
-  | { type: "begin"; startId?: string; historyId?: string }
-  | { type: "success"; page: BatchWatchPage; comparison?: readonly RecheckRow[] }
+  | { type: "begin"; startId?: string; historyId?: string; retryPlan?: RetryPlan }
+  | { type: "success"; page: BatchWatchPage; comparison?: readonly RecheckRow[]; retryPlan?: RetryPlan }
   | { type: "failure"; start: boolean; status: keyof typeof messages };
 
 export function canLeaveWatch(state: WatchState) {
@@ -79,37 +84,58 @@ export function batchWatchReducer(state: WatchState = emptyWatch, action: Action
   switch (action.type) {
     case "reset": return emptyWatch;
     case "leave": return canLeaveWatch(state) ? emptyWatch : state;
-    case "discard-attempts": return state.page?.asOf === undefined ? state :
-      { ...state, page: null, recheck: undefined };
+    case "discard-attempts": return {
+      ...state, page: state.page?.asOf === undefined ? state.page : null, retryPlan: undefined,
+      recheck: undefined, retry: state.unconfirmedId ? state.retry : undefined,
+    };
     case "discard": return {
       ...state, page: null, recheck: undefined, pending: false, error: canLeaveWatch(state) ? 404 : null,
+      retryPlan: undefined, retry: state.unconfirmedId ? state.retry : undefined,
     };
-    case "detail-missing": return { ...state, page: null, recheck: undefined, error: 404 };
+    case "detail-missing": return {
+      ...state, page: null, recheck: undefined, error: 404, retryPlan: undefined,
+      retry: state.unconfirmedId ? state.retry : undefined,
+    };
     case "edit": return {
       ...state, input: action.input, page: null, recheck: undefined, error: null,
+      retryPlan: undefined, retry: state.unconfirmedId ? state.retry : undefined,
       filters: action.input.trim() === state.input.trim() ? state.filters : emptyFilters,
     };
-    case "filter": return { ...state, filters: action.filters, recheck: undefined };
+    case "filter": return {
+      ...state, filters: action.filters, recheck: undefined, retryPlan: undefined,
+      retry: state.unconfirmedId ? state.retry : undefined,
+    };
     case "toggle-recheck": {
       const ids = state.recheck?.ids ?? [];
       const selected = ids.includes(action.id) ? ids.filter(id => id !== action.id) : [...ids, action.id];
-      return { ...state, recheck: { ids: selected, results: state.recheck?.results ?? null } };
+      return { ...state, retryPlan: undefined, recheck: { ids: selected, results: state.recheck?.results ?? null } };
     }
-    case "begin": return {
-      ...emptyWatch, pending: true, input: action.startId ?? action.historyId ?? state.input,
-      unconfirmedId: action.startId ?? state.unconfirmedId,
-      filters: action.startId || action.historyId ? emptyFilters : state.filters,
-    };
+    case "begin": {
+      const input = action.startId ?? action.historyId ?? state.input;
+      const keepRetry = !action.startId && (state.unconfirmedId !== null ||
+        (state.retry?.kind === "started" && input.trim() === state.retry.plan.body.operationId));
+      return {
+        ...emptyWatch, pending: true, input,
+        unconfirmedId: action.startId ?? state.unconfirmedId,
+        filters: action.startId || action.historyId ? emptyFilters : state.filters,
+        retry: action.retryPlan ? { plan: action.retryPlan, kind: "unknown" } : keepRetry ? state.retry : undefined,
+      };
+    }
     case "success": return {
       ...state, pending: false, page: action.page,
       filters: action.comparison ? emptyFilters : state.filters,
       recheck: action.comparison ? { ids: [], results: action.comparison } : undefined,
+      retryPlan: action.retryPlan,
+      retry: state.retry && state.unconfirmedId === action.page.operationId
+        ? { ...state.retry, kind: retryNoticeKind(null, false) } : state.retry,
       unconfirmedId: state.unconfirmedId === action.page.operationId ? null : state.unconfirmedId,
     };
     case "failure": return {
       ...state, pending: false, recheck: undefined,
       unconfirmedId: action.start && action.status !== 503 ? null : state.unconfirmedId,
       error: action.start && action.status === 503 ? null : action.status,
+      retry: state.retry && action.start
+        ? { ...state.retry, kind: retryNoticeKind(action.status, action.status === 503) } : state.retry,
     };
   }
 }
@@ -122,6 +148,7 @@ export function settleBatchWatch(result: BatchWatchResult | undefined, request: 
   signal: AbortSignal; scopeRevision: ScopeRevision; operationId: string; start: boolean; summary?: BatchHistoryItem;
   includeAttempts?: boolean; includeFollowUp?: boolean; includeBuilds?: boolean;
   recheck?: { before: BatchWatchPage; ids: readonly DeviceId[] };
+  retry?: RetryPlan;
 }, onAccessError: (error: InventoryError) => void, invalidateHistory?: () => void): Action | null {
   const failure = result && !result.ok ? result.error : null;
   if (failure?.status === 401 || failure?.status === 403) {
@@ -140,7 +167,8 @@ export function settleBatchWatch(result: BatchWatchResult | undefined, request: 
       && (attempts !== undefined) === includeAttempts
       && (followUp !== undefined) === (includeFollowUp || includeBuilds)
       && (builds !== undefined) === includeBuilds;
-    if (matchesMode && (!request.summary || matchesBatchHistoryItem(request.summary, result.data, request.scopeRevision))) {
+    if (matchesMode && (!request.summary || matchesBatchHistoryItem(request.summary, result.data, request.scopeRevision)) &&
+        (!request.retry || matchesRetryResult(request.retry, result.data))) {
       if (!request.recheck) return { type: "success", page: result.data };
       const comparison = compareRecheck(request.recheck.before, result.data, request.recheck.ids);
       if (comparison) return { type: "success", page: result.data, comparison };
@@ -152,7 +180,7 @@ export function settleBatchWatch(result: BatchWatchResult | undefined, request: 
 
 export function BatchWatch({ rows, inventory, scopeRevision, checking, checkingTargets, onAccessError }: {
   readonly rows: readonly Pick<DeviceRow, "id" | "editVersion">[];
-  readonly inventory: Pick<Inventory, "startWatchBatch" | "getWatchBatch" | "listWatchBatches" | "getBatchDevice">;
+  readonly inventory: Pick<Inventory, "startWatchBatch" | "retryWatchBatch" | "getWatchBatch" | "listWatchBatches" | "getBatchDevice">;
   readonly scopeRevision: ScopeRevision;
   readonly checking: boolean;
   readonly checkingTargets: boolean;
@@ -161,7 +189,7 @@ export function BatchWatch({ rows, inventory, scopeRevision, checking, checkingT
   const contentId = useId();
   const [open, setOpen] = useState(false);
   const [state, dispatch] = useReducer(batchWatchReducer, emptyWatch);
-  const { input, unconfirmedId, page, error, pending } = state;
+  const { input, unconfirmedId, page, error, pending, retryPlan, retry } = state;
   const active = useRef<{ controller: AbortController; start: boolean; selected: boolean } | null>(null);
   const fromHistory = useRef(false);
   const resultId = useId();
@@ -170,6 +198,8 @@ export function BatchWatch({ rows, inventory, scopeRevision, checking, checkingT
   const canStart = !checking && !checkingTargets && targets !== null && !unconfirmedId && !!inventory.startWatchBatch;
   const readId = input.trim();
   const canRead = !checking && canReadBatchWatch(readId, unconfirmedId) && !!inventory.getWatchBatch;
+  const canRetry = open && !checking && !checkingTargets && !unconfirmedId &&
+    !!inventory.retryWatchBatch && !!inventory.getWatchBatch;
 
   useLayoutEffect(() => {
     fromHistory.current = false;
@@ -197,7 +227,7 @@ export function BatchWatch({ rows, inventory, scopeRevision, checking, checkingT
   }, [selectionKey, checking, checkingTargets]);
 
   async function query(body: BatchWatchRequest | null, summary?: BatchHistoryItem, invalidateHistory?: () => void,
-    mode?: "attempts" | "followUp" | "builds" | "recheck") {
+    mode?: "attempts" | "followUp" | "builds" | "recheck", plan?: RetryPlan) {
     if (active.current || checking) return;
     let recheck: Parameters<typeof settleBatchWatch>[1]["recheck"];
     if (mode === "recheck") {
@@ -205,30 +235,41 @@ export function BatchWatch({ rows, inventory, scopeRevision, checking, checkingT
       const selected = new Set(state.recheck.ids);
       recheck = { before: page, ids: page.items.filter(item => selected.has(item.id)).map(item => item.id) };
     }
-    const operationId = body?.operationId ?? summary?.operationId ?? recheck?.before.operationId ?? readId;
-    if (body ? !canStart : !inventory.getWatchBatch || !canReadBatchWatch(operationId, unconfirmedId)) return;
+    const operationId = plan?.body.operationId ?? body?.operationId ?? summary?.operationId ??
+      recheck?.before.operationId ?? readId;
+    if (plan ? !canRetry || plan !== retryPlan :
+      body ? !canStart : !inventory.getWatchBatch || !canReadBatchWatch(operationId, unconfirmedId)) return;
     const controller = new AbortController();
     const options = mode === "attempts" ? { includeAttempts: true } :
       mode === "followUp" || mode === "recheck" ? { includeFollowUp: true } :
       mode === "builds" ? { includeBuilds: true } : {};
     const request = { scopeRevision, signal: controller.signal, ...options };
-    const job = { controller, start: body !== null, selected: mode !== undefined };
+    const job = { controller, start: body !== null || plan !== undefined, selected: mode !== undefined };
     active.current = job;
     fromHistory.current = summary !== undefined;
-    dispatch({ type: "begin", startId: body?.operationId, historyId: summary?.operationId });
+    dispatch({ type: "begin", startId: job.start ? operationId : undefined,
+      historyId: summary?.operationId, retryPlan: plan });
     let result: BatchWatchResult | undefined;
     try {
-      result = body ? await inventory.startWatchBatch?.(body, request) :
+      result = plan ? await inventory.retryWatchBatch?.(plan.parentId, plan.body, request) :
+        body ? await inventory.startWatchBatch?.(body, request) :
         await inventory.getWatchBatch?.(operationId, request);
     } catch {
       // The server may already have created a batch.
     }
+    const expectedRetry = plan ?? (operationId === unconfirmedId ? retry?.plan : undefined);
     const action = settleBatchWatch(
-      result, { ...request, operationId, start: job.start, summary, recheck }, onAccessError, invalidateHistory,
+      result, { ...request, operationId, start: job.start, summary, recheck, retry: expectedRetry },
+      onAccessError, invalidateHistory,
     );
     if (active.current !== job) return;
     active.current = null;
-    if (action) dispatch(action);
+    if (!action) return;
+    if (action.type === "success" && recheck && canRetry && typeof globalThis.crypto?.randomUUID === "function") {
+      const candidate = prepareWatchRetry(recheck.before, action.page, recheck.ids, crypto.randomUUID());
+      if (candidate) action.retryPlan = candidate;
+    }
+    dispatch(action);
   }
 
   return <section className="rm-batch-watch" aria-label="다음 정기 보고 일괄 확인">
@@ -265,9 +306,11 @@ export function BatchWatch({ rows, inventory, scopeRevision, checking, checkingT
       </form>
       {pending && <p role="status">확인 중입니다.</p>}
       {!pending && error !== null && <p role="alert">{messages[error]}</p>}
-      {!pending && unconfirmedId && <p role="status">
+      {!pending && unconfirmedId && !retry && <p role="status">
         시작 결과 미확인. 작업 ID <code>{unconfirmedId}</code>로 조회하세요.
       </p>}
+      {!pending && retry && <RetryNotice parentId={retry.plan.parentId}
+        operationId={retry.plan.body.operationId} kind={retry.kind} />}
       {canLeaveWatch(state) && <div>
         <p>작업이 현재 조회 권한 범위를 벗어났을 수 있습니다. 미확인을 해제해도 기존 작업은 취소되지 않으며 새 작업과 겹칠 수 있습니다.</p>
         <button type="button" data-testid="batch-watch-leave" onClick={() => dispatch({ type: "leave" })}>
@@ -290,6 +333,8 @@ export function BatchWatch({ rows, inventory, scopeRevision, checking, checkingT
             onCheck: () => { void query(null, undefined, undefined, "recheck"); },
           } : undefined}
           onFilter={filters => dispatch({ type: "filter", filters })} />}
+        {canRetry && retryPlan && <RetryPanel key={retryPlan.body.operationId} plan={retryPlan}
+          onStart={plan => { void query(null, undefined, undefined, undefined, plan); }} />}
       </div>
     </div>
   </section>;
