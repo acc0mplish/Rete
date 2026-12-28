@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import type { Assignment, AssignmentField, DeviceRow } from "./contracts.ts";
 import { GroupImpact, type GroupImpactAccess } from "./GroupImpact.tsx";
 import { formatDeviceTags, tagChange } from "./tags.ts";
+import { useImeForm } from "./useImeForm.ts";
 import "./assignment.css";
 
 const labels: Record<AssignmentField, string> = { alias: "별칭", group: "그룹", owner: "담당자" };
@@ -17,6 +18,7 @@ export function AssignmentEditor({ rows, bulk, checking, onSave, groupImpact }: 
   onSave: (assignment: Assignment) => void;
   groupImpact?: GroupImpactAccess;
 }) {
+  const imeForm = useImeForm();
   const [draft, setDraft] = useState<(Partial<Record<AssignmentField, string | null>> & { tags?: string }) | null>(null);
   const [review, setReview] = useState<Assignment | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -51,7 +53,7 @@ export function AssignmentEditor({ rows, bulk, checking, onSave, groupImpact }: 
   if (tags) changes.tags = tags;
   const canReview = !invalid && tags !== null && Object.keys(changes).length > 0;
 
-  return <form className="rm-assignment" onSubmit={event => {
+  return <form className="rm-assignment" {...imeForm} onSubmit={event => {
     event.preventDefault();
     if (checking) return;
     if (review) onSave(review);

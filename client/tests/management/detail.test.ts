@@ -167,7 +167,7 @@ test("distinguishes first report pending from an unconfirmed report state", () =
   const first = render({ detail: { kind: "ready", data: unreported, refreshing: false } });
   assert.match(first, /첫 보고 대기 중.*등록 이후 성공한 보고가 없습니다/);
   assert.match(first, /마지막 성공 보고<\/dt><dd>기록 없음<\/dd>/);
-  assert.doesNotMatch(first, /이전 보고 데이터|현재 보고 상태 확인 불가/);
+  assert.doesNotMatch(first, /이전 보고 데이터|현재 보고 상태 확인 불가|feature-permission-step/);
 
   for (const collectionOutage of [null, { site, lastConfirmedAt: null }]) {
     const pending = render({
@@ -264,6 +264,49 @@ test("renders reported feature reasons and server receipt without granting execu
     assert.match(section, /서버 수신 시각 <time dateTime="2026-12-27T00:00:00Z"/i);
     assert.match(section, /보고된 기능 상태는 기능 실행 승인과 무관합니다/);
     assert.doesNotMatch(section, /<button|warning|role="alert"/);
+    if (reportedStatus !== "permission-required") {
+      assert.doesNotMatch(section, /feature-permission-step/);
+    }
+  }
+});
+
+test("adds field permission guidance only to supported features with a permission-required report", () => {
+  for (const profile of ["agent", "controller"] as const) {
+    const expected = [
+      ["terminal", "터미널"],
+      ["clipboard.text-image", "클립보드"],
+    ];
+    if (profile === "agent") expected.push(["core.host", "화면"]);
+    const html = render({ detail: { kind: "ready", refreshing: false, data: {
+      ...device,
+      profile: { kind: "observed", value: profile, observedAt },
+      capabilities: [
+        ...[...expected, ["diagnostic", "진단"]].map(([id, label]) => ({
+          id, label,
+          available: { kind: "observed", value: false, observedAt } as const,
+          reportedStatus: "permission-required" as const,
+        })),
+        {
+          id: "unreported", label: "미보고 기능",
+          available: { kind: "missing", reason: "not-collected", observedAt: null },
+        },
+      ],
+    } } });
+    const section = html.match(/data-testid="reported-features"[^>]*>(.*?)<\/section>/)?.[1] ?? "";
+    const rows = new Map([...section.matchAll(/data-feature-id="([^"]+)"[^>]*>(.*?)<\/div>/g)]
+      .map(([, id, row]) => [id, row] as const));
+    assert.equal(section.match(/data-testid="feature-permission-step"/g)?.length, expected.length);
+    for (const [id, label] of expected) {
+      const row = rows.get(id) ?? "";
+      assert.match(row, /현장 권한 필요<small[^>]*>기기에서 기능에 필요한 권한을 확인하세요\..*feature-permission-step.*<\/small>/);
+      const step = row.match(/<span\b[^>]*data-testid="feature-permission-step"[^>]*>([^<]*)<\/span>/)?.[1] ?? "";
+      assert.ok(step.includes(label), id);
+      assert.match(step, /권한.*확인.*(?:새|다음) 보고.*(?:조회|확인)/);
+    }
+    assert.match(rows.get("diagnostic") ?? "", /현장 권한 필요/);
+    assert.match(rows.get("unreported") ?? "", /미수집/);
+    assert.match(section, /보고된 기능 상태는 기능 실행 승인과 무관합니다/);
+    assert.doesNotMatch(section, /<(?:button|a|form)\b/);
   }
 });
 

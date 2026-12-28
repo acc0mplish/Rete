@@ -4,6 +4,7 @@ import type {
   MemberScopeItem, MemberScopePage, MemberScopeQuery, MemberScopeRole,
 } from "./contracts.ts";
 import { useLoad } from "./useLoad.ts";
+import { useImeForm } from "./useImeForm.ts";
 import { MemberTeamFilter, MemberTeamMembership } from "./MemberTeamFilter.tsx";
 import { MemberNameField } from "./MemberNameField.tsx";
 import { matchesMemberName, validMemberName } from "./memberName.ts";
@@ -133,6 +134,7 @@ export function MemberScopeRow({ item, principalId, sites, deviceScoped, teams }
 }
 
 function MemberScopesList({ inventory, session, onAccessError, deviceReaders }: MemberScopesProps) {
+  const imeForm = useImeForm();
   const [draft, setDraft] = useState<Filters>(EMPTY_FILTERS);
   const [editing, setEditing] = useState(false);
   const [invalidName, setInvalidName] = useState(false);
@@ -210,7 +212,7 @@ function MemberScopesList({ inventory, session, onAccessError, deviceReaders }: 
         <p>팀 표시를 바꾸면 적용하지 않은 조건을 초기화합니다.</p>
         {teamMode && <p>사용자 팀은 구성원 분류입니다. 팀에 사업장 조회 범위를 부여할 수 없으며 기기 그룹과 별개입니다.</p>}
       </div>
-      <form className="onboarding-filters" onSubmit={event => { event.preventDefault(); submit(); }}>
+      <form className="onboarding-filters" {...imeForm} onSubmit={event => { event.preventDefault(); submit(); }}>
         <label>
           내부 ID (완전 일치)
           <input type="search" data-testid="member-scopes-id" value={draft.member ?? ""}

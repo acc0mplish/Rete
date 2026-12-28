@@ -35,6 +35,12 @@ const reportedFeatureGuidance: Partial<Record<ReportedFeatureStatus, string>> = 
   "not-applicable": "기기의 운영체제와 기능 지원 조건을 확인하세요.",
 };
 
+const featurePermissionNames = new Map([
+  ["terminal", "터미널"],
+  ["clipboard.text-image", "클립보드"],
+  ["core.host", "화면"],
+]);
+
 const errorMessages: Record<InventoryError["code"], string> = {
   "invalid-query": "상세 조회 요청을 처리할 수 없습니다.",
   "cursor-expired": "조회 기준이 만료되었습니다. 다시 시도해 주세요.",
@@ -416,11 +422,17 @@ export function DeviceDetail({
                             const guidance = isControllerHost && capability.id === "core.host" && status === "not-applicable"
                               ? "제어 전용 프로필에서는 호스트 기능을 제공하지 않습니다."
                               : reportedFeatureGuidance[status];
+                            const permissionName = status === "permission-required" ? featurePermissionNames.get(capability.id) : undefined;
                             return <>
                               {reportedFeatureLabels[status]}
                               {guidance && (
                                 <small className="mgmt-detail__feature-check">
                                   {guidance}
+                                  {permissionName && (
+                                    <span data-testid="feature-permission-step">
+                                      {` 현장 기기에서 ${permissionName} 접근 권한을 확인하고, 새 보고가 수신되면 다시 조회하세요.`}
+                                    </span>
+                                  )}
                                 </small>
                               )}
                             </>;
