@@ -16,6 +16,7 @@ import {
 } from "./enrollmentException.ts";
 import { validEnrollmentExceptionHistory } from "./exceptionHistory.ts";
 import { fieldRecoveryError, INVALID_FIELD_RECOVERY, validFieldRecovery, validFieldRecoveryCommand } from "./fieldRecovery.ts";
+import { fieldQueuePath, validFieldQueueCursor, validFieldQueuePage } from "./fieldQueue.ts";
 import {
   enrollmentCodeError, enrollmentCodeRequest, freshEnrollmentVerification, INVALID_ENROLLMENT_CODE,
   STALE_ENROLLMENT_CODE, validEnrollmentCode,
@@ -850,6 +851,27 @@ export const inventory: Inventory<LiveInventoryRequest> = {
     signal?.throwIfAborted();
     if (!validEnrollmentExceptionHistory(result.data, id)) return { ok: false, error: UNAVAILABLE };
     return checkRevision({ ok: true, data: result.data }, scopeRevision);
+  },
+  async listFieldRecovery(query, { signal, scopeRevision }) {
+    signal?.throwIfAborted();
+    const filters = { ...query };
+    if (filters.cursor === "" || typeof scopeRevision !== "string" ||
+        !scopeRevision || scopeRevision.trim() !== scopeRevision) {
+      return { ok: false, error: { status: 400, code: "invalid-query" } };
+    }
+    if (filters.cursor !== null && !validFieldQueueCursor(filters.cursor)) {
+      return { ok: false, error: { status: 400, code: "cursor-expired" } };
+    }
+    const path = fieldQueuePath(filters);
+    if (path === null) return { ok: false, error: { status: 400, code: "invalid-query" } };
+    const result = await get<unknown>(path, signal, scopeRevision, true);
+    if (!result.ok) return result;
+    signal?.throwIfAborted();
+    const data = result.data;
+    if (data && typeof data === "object" && "scopeRevision" in data &&
+        typeof data.scopeRevision === "string" && data.scopeRevision.trim() !== "" &&
+        data.scopeRevision !== scopeRevision) return { ok: false, error: FORBIDDEN };
+    return validFieldQueuePage(data, filters) ? { ok: true, data } : { ok: false, error: UNAVAILABLE };
   },
   async listOnboarding(query, { signal, scopeRevision }) {
     const filters = { ...query };

@@ -31,6 +31,7 @@ import { DeviceApprovalHistory } from "./DeviceApprovalHistory.tsx";
 import { ServiceAuditSummary } from "./ServiceAuditSummary.tsx";
 import { SiteReviewQueue } from "./SiteReviewQueue.tsx";
 import { GroupHealth } from "./GroupHealth.tsx";
+import { FieldRecoveryQueue } from "./FieldRecoveryQueue.tsx";
 import { OnboardingQueue } from "./OnboardingQueue.tsx";
 import { RetiredInventory } from "./RetiredInventory.tsx";
 import { SelectedVersions } from "./SelectedVersions.tsx";
@@ -271,6 +272,8 @@ function ConsoleSession({
   const checking = !!blocked || session.kind !== "ready" || session.refreshing;
   const mountPanels = !previewControls && (!checking || backgroundCheck);
   const mountAdminPanels = mountPanels && account?.principal.role === "admin";
+  const showFieldQueue = mountAdminPanels && liveSession &&
+    account?.fieldRecoveryQueueSupported === true && !!inventory.listFieldRecovery;
   // Suspend callbacks during revalidation, but only retire them on a blocking reset.
   const blocking = backgroundCheck ? undefined : blocked;
   const browseSession = useMemo(() => (
@@ -433,10 +436,14 @@ function ConsoleSession({
                 receiptHistory={mountAdminPanels && inventory.listReceipts && inventory.getReceipt && <ReceiptHistory
                   key={JSON.stringify(["ReceiptHistory", sessionKey, refreshVersion])} inventory={inventory}
                   scopeRevision={account.scopeRevision} onAccessError={onSelectionAccessError} />}
-                onboardingQueue={mountAdminPanels && inventory.listOnboarding && (
+                onboardingQueue={mountAdminPanels && (inventory.listOnboarding || showFieldQueue) && <>
+                  {inventory.listOnboarding &&
                     <OnboardingQueue key={JSON.stringify(["OnboardingQueue", sessionKey, refreshVersion])}
-                      inventory={inventory} session={account} onAccessError={onSelectionAccessError} />
-                  )}
+                      inventory={inventory} session={account} onAccessError={onSelectionAccessError} />}
+                  {showFieldQueue && <FieldRecoveryQueue key={JSON.stringify(["FieldRecoveryQueue", sessionKey, refreshVersion])}
+                      inventory={inventory} session={account} onAccessError={onSelectionAccessError}
+                      onBrowseClients={onBrowseClients} checking={checking} />}
+                </>}
                 enrollmentAudit={mountAdminPanels && account.enrollmentAuditSupported === true && inventory.listEnrollmentAudit && (
                   <EnrollmentAudit key={JSON.stringify(["EnrollmentAudit", sessionKey, refreshVersion])}
                     inventory={inventory} session={account} onAccessError={onSelectionAccessError} />

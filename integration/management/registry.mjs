@@ -17,7 +17,10 @@ import {
   createEnrollmentReview, createEnrollmentReviewReader, reconcileEnrollmentReviews, validEnrollmentCandidates,
 } from './registry/enrollment-review.mjs'
 import { createFeatureStore, reconcileFeatures } from './registry/feature-store.mjs'
-import { createFieldRecovery, reconcileFieldRecovery } from './registry/field-recovery.mjs'
+import { createFieldQueue, reconcileFieldQueue } from './registry/field-queue.mjs'
+import {
+  createFieldRecovery, createFieldRecoveryAuthorization, reconcileFieldRecovery,
+} from './registry/field-recovery.mjs'
 import { createGroupChanges, reconcileGroupChanges } from './registry/group-changes.mjs'
 import { readGroupHealth } from './registry/group-health.mjs'
 import { createGroupPreflight } from './registry/group-preflight.mjs'
@@ -185,6 +188,7 @@ function reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidat
     reconcilePolicyObservations(db)
     reconcileReportControl(db)
     reconcileFieldRecovery(db)
+    reconcileFieldQueue(db)
     reconcileReportWatch(db)
     reconcileReportLease(db)
     reconcileBatchWatch(db)
@@ -291,6 +295,7 @@ export function createRegistry(config) {
       WHERE i.active = 1
     `
     const active = db.prepare(bound)
+    const suspended = db.prepare(`${bound} AND c.suspended = 1 ORDER BY i.id COLLATE BINARY`)
     const unreported = db.prepare(`${bound} AND i.received_at IS NULL`)
     const findPreviewTargets = db.prepare(`${bound} AND i.id IN (SELECT value FROM json_each(?))`)
     const findBound = db.prepare(`${bound} AND i.id = ?`)
@@ -330,6 +335,7 @@ export function createRegistry(config) {
         saved.fingerprint === device.fingerprint && allowed.has(saved.site)
     }
 
+    const authorizeFieldRecovery = createFieldRecoveryAuthorization(db)
     const readScopedDevices = allowed => active.all().filter(saved => inScope(saved, allowed))
     const readGroupChanges = createGroupChanges(db, organization.id, readScopedDevices)
     const receiptHistory = createReceiptHistory(db, organization.id, readScopedDevices)
@@ -393,7 +399,13 @@ export function createRegistry(config) {
     })
 
     return {
-      fieldRecovery: createFieldRecovery({ db, scope, transact, findBound, inScope, reportControl }),
+      fieldRecovery: createFieldRecovery({
+        db, scope, transact, findBound, inScope, reportControl, authorize: authorizeFieldRecovery,
+      }),
+      fieldRecoveryQueue: createFieldQueue({
+        db, scope, transact, devices, authorize: authorizeFieldRecovery,
+        readSuspended: allowed => suspended.all().filter(saved => inScope(saved, allowed)),
+      }),
       assetLookup: createAssetLookup({
         db, organizationId: organization.id, scope, transact, devices, plannedAssets, outages, findBound, inScope,
       }),
@@ -445,7 +457,7 @@ export function createRegistry(config) {
           ...(admin && {
             enrollmentAuditSupported: true, reportWatchAuditSupported: true,
             bulkPreflightSupported: true, batchWatchSupported: true,
-            fieldRecoverySupported: true,
+            fieldRecoverySupported: true, fieldRecoveryQueueSupported: true,
           }),
           ...(enrollmentExceptionSupported ? {
             enrollmentExceptionSupported: true, onboardingExceptionSupported: true,

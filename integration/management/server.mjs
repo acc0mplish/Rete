@@ -53,6 +53,7 @@ const ENROLLMENT_AUDIT = `${API}/enrollment-audit`;
 const ENROLLMENT_EXCEPTION_HISTORY = `${API}/enrollment-exception-history/`;
 const SITE_REVIEWS = `${API}/site-reviews/`;
 const SITE_REVIEW_QUEUE = `${API}/site-review-queue`;
+const FIELD_RECOVERY_QUEUE = `${API}/field-recovery-queue`;
 const AUTH_ROUTES = new Map([
   ['/auth/login', 'GET'],
   ['/auth/callback', 'GET'],
@@ -126,6 +127,19 @@ const ONBOARDING_COLLECTIONS = new Set(['all', 'outage', 'unflagged']);
 const ONBOARDING_AGES = new Set(['all', 'day', 'unknown']);
 const ONBOARDING_REVIEWS = new Set(['all', 'missing', 'pending', 'approved', 'revoked']);
 const ONBOARDING_EXCEPTIONS = new Set(['all', 'none', 'blocked', 'ready', 'scheduled', 'mine']);
+const FIELD_RECOVERY_STATES = new Set(['all', 'none', 'pending', 'confirmed']);
+
+function validFieldRecoveryQuery(params) {
+  const seen = new Set();
+  for (const [key, value] of params) {
+    if (!value || seen.has(key)) return false;
+    if (key === 'q' ? !validId(value)
+      : key === 'state' ? !FIELD_RECOVERY_STATES.has(value)
+      : key !== 'site' && key !== 'cursor') return false;
+    seen.add(key);
+  }
+  return true;
+}
 
 function validOnboardingQuery(params) {
   const seen = new Set();
@@ -414,6 +428,13 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
       const member = authorizedMember(auth, registry, req, true);
       if (hasBody(req)) return rejectRequest(res, 400, 'invalid-request');
       return json(res, 200, registry.enrollmentAudit(member, params));
+    }
+    if (path === FIELD_RECOVERY_QUEUE) {
+      if (req.method !== 'GET') return rejectRequest(res, 404, 'not-found');
+      const member = authorizedMember(auth, registry, req, true);
+      if (hasBody(req)) return rejectRequest(res, 400, 'invalid-request');
+      if (!validFieldRecoveryQuery(params)) return fail(res, 400, 'invalid-query');
+      return json(res, 200, registry.fieldRecoveryQueue(member, params));
     }
     if (path === `${API}/onboarding` && req.method === 'GET') {
       const member = authorizedMember(auth, registry, req, true);

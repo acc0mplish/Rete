@@ -1,0 +1,14 @@
+# PRD-136 관리 보고 정지 기기의 현장 회수 목록 (#58 #61 #64 #101)
+조직 관리자는 현재 등록된 보고 정지 기기를 회수 상태·기기 ID·사업장으로 좁히고 전체 대수와 현장 확인 시각을 본다. 읽기 전용. 관리 보고 정지와 접속 차단을 구분한다. 개인 경로와 기존 기기 상세 유지.
+- GET /api/management/field-recovery-queue, registry.fieldRecoveryQueue(member,params:URLSearchParams). 선택 쿼리 q(기기 ID 부분 문자열, ASCII 영숫자 _- 1~64, 대소문자 무시), site(사업장 id), state(all|none|pending|confirmed 기본 all), cursor. 중복·미지원·빈 값 400 invalid-query, 잘못된 커서 400 cursor-expired. /me 관리자 전용 fieldRecoveryQueueSupported?:true.
+- 응답 정확히 {scopeRevision,total,counts:{none,pending,confirmed},items:[{id,name,siteId,generation,state,changedAt}],nextCursor}. 현재 정지 회차만. changedAt은 마지막 회수 사건 UTC 밀리초, none만 null. counts는 q·site 후 state 전 전 페이지 집계. total은 state 후. id 오름차순 20개씩. 기존 onboarding과 같은 서명된 5분 커서, 주체·범위·조건·상태 필터 전 대상 결속·세대·회차·상태·시각에 묶기. 담당자·원시 키 반환 없음.
+- W1 integration/management/registry.mjs, registry/field-recovery.mjs와 새 registry/field-queue.mjs 단독. 기존 관리자 명단·inScope·회수 사건과 감사 일치 검증 공유, 현재 정지 기기만 일괄 조회(N+1 금지). 손상 시 503. 한 트랜잭션과 성공당 STRICT field_recovery_queue_audit(actor_hash,recorded_at,matched_count,returned_count) 1건, matched_count=total, 쓰기 누락·변조·중복 롤백. 개별 read 감사 추가 금지.
+- W2 integration/management/server.mjs, server.test.mjs 단독 HTTPS 관리자 GET 경로·엄격 쿼리·본문 금지·인증 검증.
+- W3 client/src/components/management/contracts.ts, client/management/inventory.ts 및 새 client/management/fieldQueue.ts 단독. export interface FieldQueueQuery {readonly q:string;readonly site:string|null;readonly state:"all"|"none"|"pending"|"confirmed";readonly cursor:string|null}, FieldQueuePage 위 DTO, Inventory.listFieldRecovery?(query:FieldQueueQuery,request:LiveInventoryRequest & {readonly scopeRevision:ScopeRevision}):Promise<InventoryResult<FieldQueuePage>>. 빈 q와 null 생략, 나머지 전송. 정확한 키·합계·상태·순서·시각·커서·조건·권한·취소 검사.
+- W4 client/src/components/management/ManagementShell.tsx와 새 FieldRecoveryQueue.tsx, 필요시 useFieldRecoveryQueue.ts 단독. 기존 onboardingQueue 슬롯에 기존과 나란히 별도 org-card. 관리자 실서버·메서드·플래그만, 명시 펼침 조회. data-testid=field-queue-toggle/search/site/state/apply/reset/counts/row/prev/next/first (각 field-queue- 접두사). KST 시각·기기 ID·이름·등록 세대·사업장·상태, 비어있음·만료·오류·권한 처리. 변경 중 이전 결과 제거, 커서·사이트·scope 대조 및 세션/접기 취소. 가능시 기존 onBrowseClients로 '사업장 전체 기기 보기' 표시. 기존 recoveryStates와 D1·D3 사용. .rm-field-queue, import ./fieldQueue.css.
+- W5 integration/management/field-queue.test.mjs 단독 SQLite 실제 회차·필터·20+1·권한·오래된 핸들·상태 변경·감사 누락 롤백. W6 client/management/fieldQueue.test.ts 단독 실제 어댑터 정상·위변조·권한·취소 ES2022 strict.
+- D1 client/src/components/management/fieldQueueCount.ts export function fieldQueueCount(count:number):string "관리 보고 정지 N대" 필터 전 합. D2 integration/management/README.md 운영 설명. D3 client/src/components/management/fieldQueue.css KLIC. D4 client/tests/management/fieldQueueCount.test.ts 라벨 검증.
+- 메인 320px 합성 OIDC 실기록 전이·집계·검색·재개·조회자 제한 검증.
+
+## 검토 반영
+- 독립 검토 2건 PASS. W4 select 및 input은 기존 onboarding-filters 스타일 적용, 버튼 org-button 활용. W1·W2 미등록 사업장 문자열은 범위 내 일치 0건으로 처리.

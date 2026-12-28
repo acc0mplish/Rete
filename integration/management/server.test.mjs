@@ -861,6 +861,87 @@ test('retired HTTPS route forwards only valid queries from scoped administrators
   }
 });
 
+test('field recovery queue HTTPS route validates administrator scope and query before dispatch', async t => {
+  const { config, browserPort } = await serverFixture(t);
+  const ca = await readFile(config.tls.deviceCa);
+  const admin = { role: 'admin' };
+  const viewer = { role: 'viewer' };
+  const page = {
+    scopeRevision: 'revision', total: 0,
+    counts: { none: 0, pending: 0, confirmed: 0 }, items: [], nextCursor: null,
+  };
+  const fieldRecoveryQueue = t.mock.fn((_member, params) => {
+    if (params.has('cursor')) throw new RequestError(400, 'cursor-expired');
+    return page;
+  });
+  const server = await startServer(config, {
+    createAuth: () => ({ member: req => ({ admin, viewer })[req.headers.cookie] ?? null }),
+    createRegistry: () => ({
+      me: member => ({
+        scopeRevision: 'revision', permissions: { organization: member === admin },
+        ...(member === admin && { fieldRecoveryQueueSupported: true }),
+      }),
+      fieldRecoveryQueue,
+      close() {},
+    }),
+  });
+  t.after(() => server.close());
+  const route = `${API}/field-recovery-queue`;
+  const send = ({ path = route, cookie = 'admin', revision = 'revision', method = 'GET', headers, body } = {}) =>
+    exchange({
+      port: browserPort, ca, servername: 'console.localhost', path, method,
+      headers: {
+        Host: `console.localhost:${browserPort}`, Cookie: cookie,
+        ...(revision !== null && { 'X-Rete-Scope-Revision': revision }),
+        ...headers,
+      },
+    }, body);
+
+  for (const [cookie, status, code] of [['anonymous', 401, 'unauthenticated'], ['viewer', 403, 'forbidden']]) {
+    expectError(await send({ path: route + '?q=', cookie }), status, code);
+  }
+  expectError(await send({ headers: { Authorization: `Bearer ${'a'.repeat(64)}` } }), 401, 'unauthenticated');
+  for (const revision of [null, 'stale', ['revision', 'revision']]) {
+    expectError(await send({ revision }), 403, 'forbidden');
+  }
+  for (const method of ['HEAD', 'POST']) {
+    assert.equal((await send({ method })).status, 404);
+  }
+  for (const query of [
+    'q=', 'q=%C3%A9', 'q=pc%0A', `q=${'a'.repeat(65)}`, 'q=a&%71=b',
+    'site=', 'site=a&site=b', 'state=', 'state=Confirmed', 'state=all&state=none',
+    'cursor=', 'cursor=a&cursor=b', 'limit=20',
+  ]) {
+    expectError(await send({ path: route + '?' + query }), 400, 'invalid-query');
+  }
+  for (const headers of [{ 'Content-Length': 2 }, { 'Transfer-Encoding': 'chunked' }]) {
+    expectError(await send({ headers, body: '{}' }), 400, 'invalid-request');
+  }
+  assert.equal(fieldRecoveryQueue.mock.callCount(), 0);
+
+  for (const cookie of ['admin', 'viewer']) {
+    const response = await send({ path: `${API}/me`, cookie, revision: null });
+    assert.equal(response.status, 200);
+    assert.deepEqual(JSON.parse(response.body), {
+      scopeRevision: 'revision', permissions: { organization: cookie === 'admin' },
+      ...(cookie === 'admin' && { fieldRecoveryQueueSupported: true }),
+    });
+  }
+  const query = { q: 'Pc_1-A', site: '미등록 + &', state: 'confirmed' };
+  for (const filters of [{}, query, { state: 'all' }, { state: 'none' }, { state: 'pending' }]) {
+    const params = new URLSearchParams(filters);
+    const response = await send({ path: params.size ? route + '?' + params : route });
+    assert.equal(response.status, 200);
+    assert.deepEqual(JSON.parse(response.body), page);
+    const [member, forwarded] = fieldRecoveryQueue.mock.calls.at(-1).arguments;
+    assert.equal(member, admin);
+    assert.ok(forwarded instanceof URLSearchParams);
+    assert.deepEqual(Object.fromEntries(forwarded), filters);
+  }
+  expectError(await send({ path: route + '?cursor=opaque%2B%2F%3D' }), 400, 'cursor-expired');
+  assert.equal(fieldRecoveryQueue.mock.calls.at(-1).arguments[1].get('cursor'), 'opaque+/=');
+});
+
 test('onboarding HTTPS route authorizes before forwarding validated filters', async t => {
   const { config, browserPort } = await serverFixture(t);
   const ca = await readFile(config.tls.deviceCa);

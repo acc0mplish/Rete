@@ -3,7 +3,7 @@ import { actorHash } from './receipts.mjs'
 import { fail, isDeviceId } from './validation.mjs'
 
 const actions = ['request', 'confirm']
-const states = ['none', 'pending', 'confirmed']
+export const fieldRecoveryStates = ['none', 'pending', 'confirmed']
 const isRevision = value => typeof value === 'string' && value.length === 64 && /^[0-9a-f]+$/.test(value)
 
 function validateCommand(body) {
@@ -29,6 +29,32 @@ function requireWrite(result) {
 function sameTransition(a, b) {
   return a.action === b.action && a.id === b.id && a.generation === b.generation &&
     a.actor_hash === b.actor_hash && a.recorded_at === b.recorded_at
+}
+
+export function createFieldRecoveryAuthorization(db) {
+  const findAdmin = db.prepare('SELECT actor_hash FROM enrollment_exception_admin WHERE id = ?')
+  return ({ admin, configured }) => {
+    if (!admin) fail(403, 'forbidden')
+    const actor = actorHash(configured)
+    if (findAdmin.get(configured.id)?.actor_hash !== actor) fail(403, 'forbidden')
+    return actor
+  }
+}
+
+export function verifyFieldRecoveryHistory(saved, rows, audits, expected) {
+  if (rows.length > actions.length || rows.length !== audits.length ||
+      (expected && rows.length !== expected.length)) fail(503, 'unavailable')
+  // Each sequence has a distinct action, so equal counts and membership imply a bijection.
+  for (const [index, row] of rows.entries()) {
+    if (row.sequence !== index + 1 || row.action !== actions[index] ||
+        row.id !== saved.id || row.generation !== saved.generation ||
+        !isRevision(row.actor_hash) || !validTimestamp(row.recorded_at) ||
+        !audits.some(audit => sameTransition(row, audit)) ||
+        (expected && !sameTransition(row, expected[index]))) {
+      fail(503, 'unavailable')
+    }
+  }
+  return rows
 }
 
 export function reconcileFieldRecovery(db) {
@@ -60,8 +86,7 @@ export function reconcileFieldRecovery(db) {
   `)
 }
 
-export function createFieldRecovery({ db, scope, transact, findBound, inScope, reportControl }) {
-  const findAdmin = db.prepare('SELECT actor_hash FROM enrollment_exception_admin WHERE id = ?')
+export function createFieldRecovery({ db, scope, transact, findBound, inScope, reportControl, authorize }) {
   const findActor = db.prepare('SELECT id FROM enrollment_exception_admin WHERE actor_hash = ?')
   const readEvents = db.prepare(`
     SELECT sequence, id, generation, action, actor_hash, recorded_at
@@ -91,10 +116,9 @@ export function createFieldRecovery({ db, scope, transact, findBound, inScope, r
   const changes = db.prepare('SELECT total_changes() AS count')
 
   return (member, id, body) => transact(() => {
-    const { configured, admin, allowed, revision: scopeRevision } = scope(member)
-    if (!admin) fail(403, 'forbidden')
-    const actor = actorHash(configured)
-    if (findAdmin.get(configured.id)?.actor_hash !== actor) fail(403, 'forbidden')
+    const access = scope(member)
+    const actor = authorize(access)
+    const { allowed, revision: scopeRevision } = access
     const saved = isDeviceId(id) && findBound.get(id)
     if (!saved || !inScope(saved, allowed)) fail(404, 'not-found')
     if (body !== undefined) validateCommand(body)
@@ -110,21 +134,8 @@ export function createFieldRecovery({ db, scope, transact, findBound, inScope, r
       'field-recovery', controlRevision, count,
     ])).digest('hex')
     function verifiedHistory(expected) {
-      const rows = readEvents.all(binding, round)
-      const audits = readTransitions.all(binding, round)
-      if (rows.length > actions.length || rows.length !== audits.length ||
-          (expected && rows.length !== expected.length)) fail(503, 'unavailable')
-      // Each sequence has a distinct action, so equal counts and membership imply a bijection.
-      for (const [index, row] of rows.entries()) {
-        if (row.sequence !== index + 1 || row.action !== actions[index] ||
-            row.id !== id || row.generation !== generation ||
-            !isRevision(row.actor_hash) || !validTimestamp(row.recorded_at) ||
-            !audits.some(audit => sameTransition(row, audit)) ||
-            (expected && !sameTransition(row, expected[index]))) {
-          fail(503, 'unavailable')
-        }
-      }
-      return rows
+      return verifyFieldRecoveryHistory(saved, readEvents.all(binding, round),
+        readTransitions.all(binding, round), expected)
     }
 
     const expected = verifiedHistory()
@@ -154,7 +165,7 @@ export function createFieldRecovery({ db, scope, transact, findBound, inScope, r
     }))
     return {
       scopeRevision, id, generation, controlRevision, revision: revisionFor(events.length),
-      state: states[events.length], events,
+      state: fieldRecoveryStates[events.length], events,
     }
   })
 }

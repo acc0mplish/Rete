@@ -1,0 +1,17 @@
+.rm-field-queue {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--klic-component-field-spacing-internal);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.rm-field-queue p,
+.rm-field-queue dl dd {
+  margin: 0;
+}
+
+.rm-field-queue button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

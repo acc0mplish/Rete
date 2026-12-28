@@ -104,6 +104,7 @@ export interface ManagementSession {
   readonly enrollmentExceptionSupported?: true;
   readonly enrollmentExceptionHistorySupported?: true;
   readonly fieldRecoverySupported?: true;
+  readonly fieldRecoveryQueueSupported?: true;
   readonly onboardingExceptionSupported?: true;
   readonly organization: Option;
   readonly principal: Option & { readonly role: string };
@@ -351,6 +352,30 @@ export interface ReportControl {
     readonly actor: string;
     readonly recordedAt: string;
   }[];
+}
+
+export interface FieldQueueQuery {
+  readonly q: string;
+  readonly site: string | null;
+  readonly state: "all" | "none" | "pending" | "confirmed";
+  readonly cursor: string | null;
+}
+
+type FieldQueueState = Exclude<FieldQueueQuery["state"], "all">;
+
+export interface FieldQueuePage {
+  readonly scopeRevision: ScopeRevision;
+  readonly total: number;
+  readonly counts: Readonly<Record<FieldQueueState, number>>;
+  readonly items: readonly {
+    readonly id: DeviceId;
+    readonly name: string;
+    readonly siteId: string;
+    readonly generation: number;
+    readonly state: FieldQueueState;
+    readonly changedAt: string | null;
+  }[];
+  readonly nextCursor: string | null;
 }
 
 export interface FieldRecoveryCommand {
@@ -1459,6 +1484,9 @@ export interface Inventory<Request extends LiveInventoryRequest = InventoryReque
   listOnboarding?(query: OnboardingQuery, request: LiveInventoryRequest & {
     readonly scopeRevision: ScopeRevision;
   }): Promise<InventoryResult<OnboardingPage>>;
+  listFieldRecovery?(query: FieldQueueQuery, request: LiveInventoryRequest & {
+    readonly scopeRevision: ScopeRevision;
+  }): Promise<InventoryResult<FieldQueuePage>>;
   getSiteReview?(siteId: string, request: LiveInventoryRequest & {
     readonly scopeRevision: ScopeRevision;
   }): Promise<SiteReviewResult>;
