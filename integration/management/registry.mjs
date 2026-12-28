@@ -31,7 +31,7 @@ import { createPolicyObservations, reconcilePolicyObservations } from './registr
 import { previewPolicy } from './registry/policy-preview.mjs'
 import { createPreflightStore, reconcilePreflight } from './registry/preflight-store.mjs'
 import { createReceiptHistory, reconcileReceiptAudit } from './registry/receipt-history.mjs'
-import { reconcileReceipts } from './registry/receipts.mjs'
+import { actorHash, reconcileReceipts } from './registry/receipts.mjs'
 import { createReportControl, reconcileReportControl } from './registry/report-control.mjs'
 import { createReportLease, reconcileReportLease } from './registry/report-lease.mjs'
 import { validateReportLease } from './registry/report-lease-input.mjs'
@@ -98,6 +98,14 @@ function reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidat
       CREATE TABLE IF NOT EXISTS organization (
         singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
         id TEXT NOT NULL
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS console_login_audit (
+        organization_id TEXT NOT NULL,
+        actor_hash TEXT NOT NULL,
+        action TEXT NOT NULL CHECK (action IN ('read', 'revoke')),
+        recorded_at TEXT NOT NULL,
+        other_count INTEGER NOT NULL CHECK (other_count BETWEEN 0 AND 4095 AND
+          (action = 'read' OR other_count > 0))
       ) STRICT;
       CREATE TABLE IF NOT EXISTS installation (
         id TEXT PRIMARY KEY,
@@ -234,6 +242,10 @@ export function createRegistry(config) {
   const transact = operation => transaction(db, operation)
   try {
     const enrollmentBindings = reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidates)
+    const insertConsoleLoginAudit = db.prepare(`
+      INSERT INTO console_login_audit (organization_id, actor_hash, action, recorded_at, other_count)
+      VALUES (?, ?, ?, ?, ?)
+    `)
     const readEnrollmentAudit = createEnrollmentAudit(db, organization.id)
     const reviewEnrollment = createEnrollmentReview(db, organization.id, enrollmentBindings, plannedAssets)
     const enrollmentProof = createEnrollmentProof(db, reviewEnrollment, transact, scope)
@@ -384,6 +396,14 @@ export function createRegistry(config) {
         operation => transaction(db, operation, 'BEGIN'), targets, desktopBuilds.readIds),
       groupPreflight: createGroupPreflight(db, bound, scope, inScope, outages,
         operation => transaction(db, operation, 'BEGIN')),
+      auditConsoleLogin(member, action, otherCount) {
+        const { configured } = scope(member)
+        transact(() => {
+          const result = insertConsoleLoginAudit.run(organization.id, actorHash(configured),
+            action, new Date().toISOString(), otherCount)
+          if (result.changes !== 1) fail(503, 'unavailable')
+        })
+      },
       me(member) {
         const { configured, admin, allowed, revision } = scope(member)
         const scoped = transaction(db, () => rows(allowed, syncedAt, false), 'BEGIN')

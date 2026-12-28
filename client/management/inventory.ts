@@ -44,6 +44,7 @@ import { validAssetLookup } from "./assetLookup.ts";
 import { groupImpactPreview } from "./groupImpact.ts";
 import { SESSION_REVISION_HEADER, validSessionRevision } from "./sessionIdentity.ts";
 import { teamBookRequest } from "./teamBook.ts";
+import { myLoginsRequest } from "./myLogins.ts";
 import { teamBookAuditPath, validTeamBookAuditCursor, validTeamBookAuditPage } from "./teamBookAudit.ts";
 
 const API = "/api/management";
@@ -242,6 +243,7 @@ async function requestSiteReview(
 }
 
 export const inventory: Inventory<LiveInventoryRequest> = {
+  myLogins: myLoginsRequest(API, REQUEST_OPTIONS, responseError),
   teamBook: teamBookRequest(API, REQUEST_OPTIONS, responseError),
   async listTeamBookAudit(query, { scopeRevision, signal }) {
     signal.throwIfAborted();

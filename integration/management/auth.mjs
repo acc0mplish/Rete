@@ -1,9 +1,10 @@
-import { randomBytes } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { performance } from 'node:perf_hooks';
 import { getCACertificates, setDefaultCACertificates } from 'node:tls';
 import * as oidc from 'openid-client';
 import { requireAdminMfa } from './server/config.mjs';
+import { RequestError } from './server/http.mjs';
 
 const FLOW_COOKIE = '__Host-rete-flow';
 const SESSION_COOKIE = '__Host-rete-session';
@@ -28,12 +29,12 @@ function readCookie(req, name) {
   return value && /^[A-Za-z0-9_-]{43}$/.test(value) ? value : null;
 }
 
-function remember(entries, key, record, capacity) {
+function remember(entries, key, record, capacity, remove = id => entries.delete(id)) {
   const now = Date.now();
   for (const [id, value] of entries) {
-    if (value.expires <= now) entries.delete(id);
+    if (value.expires <= now) remove(id);
   }
-  if (entries.size >= capacity) entries.delete(entries.keys().next().value);
+  if (entries.size >= capacity) remove(entries.keys().next().value);
   entries.set(key, record);
 }
 
@@ -90,20 +91,28 @@ export async function createAuth(config) {
   const callbackUrl = new URL('/auth/callback', origin);
   const flows = new Map();
   const sessions = new Map();
+  const loginGenerations = new Map();
+  const loginsKey = randomBytes(32);
 
-  function currentSession(req) {
-    if (!req.socket?.encrypted) return null;
-    const key = readCookie(req, SESSION_COOKIE);
+  function advanceLogins(subject) {
+    loginGenerations.set(subject, (loginGenerations.get(subject) ?? 0n) + 1n);
+  }
+
+  function removeSession(key) {
     const session = sessions.get(key);
-    if (!session) return null;
-    const nowMonotonic = performance.now();
+    if (!session) return;
+    sessions.delete(key);
+    advanceLogins(session.subject);
+  }
+
+  function validSession(key, session, now, nowMonotonic) {
     const remainingMs = Math.min(
       session.remainingMs,
-      session.expires - Date.now(),
+      session.expires - now,
       Math.ceil(session.monotonicExpiry - nowMonotonic),
     );
     if (remainingMs <= 0) {
-      sessions.delete(key);
+      removeSession(key);
       return null;
     }
     session.remainingMs = remainingMs;
@@ -112,10 +121,54 @@ export async function createAuth(config) {
       issuer === issuerId && subject === session.subject
     ));
     if (adminMfaRequired && member?.role === 'admin' && !session.mfaSatisfied) {
-      sessions.delete(key);
+      removeSession(key);
       return null;
     }
     return member ? { key, member, revision: session.revision, remainingMs } : null;
+  }
+
+  function currentSession(req, now = Date.now(), nowMonotonic = performance.now()) {
+    if (!req.socket?.encrypted) return null;
+    const key = readCookie(req, SESSION_COOKIE);
+    const session = sessions.get(key);
+    return session ? validSession(key, session, now, nowMonotonic) : null;
+  }
+
+  function myLogins(req, expectedRevision, audit) {
+    const now = Date.now();
+    const nowMonotonic = performance.now();
+    const current = currentSession(req, now, nowMonotonic);
+    if (!current) throw new RequestError(401, 'unauthenticated');
+    const revisions = req.headersDistinct?.[SESSION_REVISION_HEADER] ??
+      [req.headers[SESSION_REVISION_HEADER]];
+    if (revisions.length !== 1 || !/^[0-9a-f]{32}$/.test(revisions[0])) {
+      throw new RequestError(400, 'invalid-query');
+    }
+    const stale = () => { throw new RequestError(409, 'stale-logins'); };
+    if (revisions[0] !== current.revision) stale();
+
+    const { subject, startedAt } = sessions.get(current.key);
+    const otherKeys = [];
+    let latestOtherAt = null;
+    for (const [key, session] of sessions) {
+      if (key === current.key || session.subject !== subject ||
+          !validSession(key, session, now, nowMonotonic)) continue;
+      otherKeys.push(key);
+      latestOtherAt = session.startedAt;
+    }
+    const revisionFor = keys => createHmac('sha256', loginsKey).update(JSON.stringify([
+      issuerId, subject, current.key, current.revision, String(loginGenerations.get(subject)), keys,
+    ])).digest('hex');
+    const revision = revisionFor(otherKeys);
+    const otherCount = otherKeys.length;
+    if (expectedRevision === null) {
+      audit('read', otherCount);
+      return { revision, startedAt, otherCount, latestOtherAt, revokedCount: 0 };
+    }
+    if (expectedRevision !== revision || otherCount === 0) stale();
+    audit('revoke', otherCount);
+    for (const key of otherKeys) removeSession(key);
+    return { revision: revisionFor([]), startedAt, otherCount: 0, latestOtherAt: null, revokedCount: otherCount };
   }
 
   function member(req) {
@@ -183,15 +236,18 @@ export async function createAuth(config) {
       const mfaSatisfied = adminMfaRequired && hasMfa(claims.amr);
       if (adminMfaRequired && member.role === 'admin' && !mfaSatisfied) return deny(res);
       const sessionKey = randomBytes(32).toString('base64url');
-      sessions.delete(readCookie(req, SESSION_COOKIE));
+      removeSession(readCookie(req, SESSION_COOKIE));
+      const now = Date.now();
       remember(sessions, sessionKey, {
         subject,
         mfaSatisfied,
         revision: randomBytes(16).toString('hex'),
-        expires: Date.now() + SESSION_MS,
+        startedAt: new Date(now).toISOString(),
+        expires: now + SESSION_MS,
         monotonicExpiry: performance.now() + SESSION_MS,
         remainingMs: SESSION_MS,
-      }, 4096);
+      }, 4096, removeSession);
+      advanceLogins(subject);
       res.setHeader('Set-Cookie', [
         cookie(FLOW_COOKIE, '', 0),
         cookie(SESSION_COOKIE, sessionKey, SESSION_SECONDS),
@@ -211,10 +267,10 @@ export async function createAuth(config) {
       if (!session || revisions.length !== 1 || revisions[0] !== session.revision) {
         return res.writeHead(409).end();
       }
-      sessions.delete(session.key);
+      removeSession(session.key);
     } else {
       flows.delete(readCookie(req, FLOW_COOKIE));
-      sessions.delete(readCookie(req, SESSION_COOKIE));
+      removeSession(readCookie(req, SESSION_COOKIE));
       res.setHeader('Set-Cookie', [cookie(FLOW_COOKIE, '', 0), cookie(SESSION_COOKIE, '', 0)]);
     }
     res.writeHead(204).end();
@@ -243,5 +299,5 @@ export async function createAuth(config) {
     return true;
   }
 
-  return { handle, member, sessionRevision, sessionRemainingMs };
+  return { handle, member, sessionRevision, sessionRemainingMs, myLogins };
 }

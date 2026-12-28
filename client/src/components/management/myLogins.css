@@ -1,0 +1,33 @@
+.rete-my-logins {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--klic-component-field-spacing-internal) var(--klic-component-card-spacing-default);
+  border-bottom: 1px solid var(--klic-component-block-color-border);
+  overflow-wrap: anywhere;
+}
+
+.rete-my-logins section:not([hidden]) {
+  display: grid;
+  gap: var(--klic-component-field-spacing-internal);
+  margin-top: var(--klic-component-field-spacing-internal);
+}
+
+.rete-my-logins :is(p, dl, dd) {
+  margin: 0;
+}
+
+.rete-my-logins dt {
+  font-weight: var(--klic-component-heading-font-weight);
+}
+
+.rete-my-logins dd + dt,
+.rete-my-logins [role="group"] > .rete-ms-actions {
+  margin-top: var(--klic-component-field-spacing-internal);
+}
+
+.rete-my-logins button:disabled {
+  cursor: default;
+  color: var(--klic-component-block-color-muted);
+}

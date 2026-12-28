@@ -14,7 +14,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { createRegistry } from './registry.mjs';
 import { startServer } from './server.mjs';
 import { readConfig, validateConfig } from './server/config.mjs';
-import { BODY_LIMIT, reportBody } from './server/http.mjs';
+import { BODY_LIMIT, reportBody, RequestError } from './server/http.mjs';
 
 const API = '/api/management';
 
@@ -416,7 +416,7 @@ test('report readiness uses a strict, read-only mTLS endpoint', async t => {
   for (const header of ['Cookie', 'Origin', 'Authorization']) {
     expectError(await send({}, { [header]: '' }), 403, 'forbidden');
   }
-  expectError(await send({}, { X: Array(1001).fill('1'), Authorization: 'Bearer synthetic' }),
+  expectError(await send({}, { X: Array(1001).fill('1'), Authorization: `Bearer ${'e'.repeat(64)}` }),
     403, 'forbidden');
   assert.equal((await send({}, { X: '1'.repeat(8192) })).status, 431);
 
@@ -3175,4 +3175,122 @@ test('group impact HTTPS POST requires a current browser administrator and bound
   `);
   expectError(await send(), 503, 'unavailable');
   assert.equal(count.get().count, 1);
+});
+
+test('my logins HTTPS enforces the browser contract and persists only successful audits', async t => {
+  const { config, browserPort } = await serverFixture(t);
+  const member = config.members[0];
+  const cookie = 'test=viewer';
+  const sessionRevision = 'a'.repeat(32);
+  const loginsRevision = 'b'.repeat(64);
+  const nextRevision = 'c'.repeat(64);
+  const startedAt = '2026-01-01T00:00:00.000Z';
+  const latestOtherAt = '2026-01-01T01:00:00.000Z';
+  let otherCount = 2;
+  const server = await startServer(config, {
+    createAuth: () => ({
+      member: req => req.headers.cookie === cookie ? member : null,
+      sessionRevision: () => sessionRevision,
+      myLogins(req, expectedRevision, audit) {
+        assert.equal(req.headers.cookie, cookie);
+        if (expectedRevision !== null && (expectedRevision !== loginsRevision || otherCount === 0)) {
+          throw new RequestError(409, 'stale-logins');
+        }
+        const revokedCount = expectedRevision === null ? 0 : otherCount;
+        audit(expectedRevision === null ? 'read' : 'revoke', otherCount);
+        otherCount -= revokedCount;
+        return {
+          revision: otherCount ? loginsRevision : nextRevision, startedAt, otherCount,
+          latestOtherAt: otherCount ? latestOtherAt : null, revokedCount,
+        };
+      },
+    }),
+    createRegistry,
+  });
+  t.after(() => server.close());
+  const ca = await readFile(config.tls.deviceCa);
+  const route = API + '/my-logins';
+  const send = ({ path = route, method = 'GET', headers, body } = {}) => exchange({
+    port: browserPort, ca, servername: 'console.localhost', path, method,
+    headers: { Host: `console.localhost:${browserPort}`, Cookie: cookie, ...headers },
+  }, body);
+  const me = await send({ path: API + '/me' });
+  assert.equal(me.status, 200);
+  const { scopeRevision } = JSON.parse(me.body);
+  assert.equal(me.headers['x-rete-session-revision'], sessionRevision);
+  const scoped = { 'X-Rete-Scope-Revision': scopeRevision, 'X-Rete-Session-Revision': sessionRevision };
+  const post = { ...scoped, Origin: config.origin, 'X-Rete-Logins-Revision': loginsRevision };
+
+  const db = new DatabaseSync(config.db);
+  t.after(() => db.close());
+  const audit = () => db.prepare('SELECT * FROM console_login_audit ORDER BY rowid').all().map(row => ({ ...row }));
+  expectError(await send({ headers: { ...scoped, Cookie: 'test=missing' } }), 401, 'unauthenticated');
+  expectError(await send({ headers: { ...scoped, Authorization: `Bearer ${'e'.repeat(64)}` } }), 401, 'unauthenticated');
+  expectError(await send({ headers: { ...scoped, 'X-Rete-Scope-Revision': 'stale' } }), 403, 'forbidden');
+  for (const origin of [undefined, 'https://elsewhere.invalid', [config.origin, config.origin]]) {
+    const headers = { ...post, Origin: origin };
+    if (origin === undefined) delete headers.Origin;
+    expectError(await send({ method: 'POST', headers }), 403, 'forbidden');
+  }
+  for (const invalid of [undefined, 'B'.repeat(64), 'b'.repeat(63), [loginsRevision, loginsRevision]]) {
+    const headers = { ...post, 'X-Rete-Logins-Revision': invalid };
+    if (invalid === undefined) delete headers['X-Rete-Logins-Revision'];
+    expectError(await send({ method: 'POST', headers }), 400, 'invalid-query');
+  }
+  expectError(await send({ headers: { ...scoped, 'X-Rete-Logins-Revision': loginsRevision } }), 400, 'invalid-query');
+  expectError(await send({ method: 'POST', headers: { ...post, 'X-Rete-Logins-Revision': nextRevision } }), 409, 'stale-logins');
+  for (const [method, headers] of [['GET', scoped], ['POST', post]]) {
+    for (const suffix of ['?', '?unused=1']) {
+      expectError(await send({ path: route + suffix, method, headers }), 400, 'invalid-query');
+    }
+    for (const framing of [{ 'Content-Length': 2 }, { 'Transfer-Encoding': 'chunked' }]) {
+      expectError(await send({ method, headers: { ...headers, ...framing }, body: '{}' }), 400, 'invalid-query');
+    }
+  }
+  assert.deepEqual(audit(), []);
+
+  const page = { scopeRevision, revision: loginsRevision, startedAt, otherCount: 2, latestOtherAt, revokedCount: 0 };
+  const expectPage = (response, expected) => {
+    assert.equal(response.status, 200);
+    assert.equal(response.headers['cache-control'], 'no-store');
+    assert.equal(response.headers['set-cookie'], undefined);
+    assert.equal(response.headers['x-rete-session-revision'], undefined);
+    assert.deepEqual(JSON.parse(response.body), expected);
+  };
+
+  for (const expression of ["RAISE(ABORT, 'fixture failure')", 'RAISE(IGNORE)']) {
+    db.exec(`CREATE TRIGGER login_fault BEFORE INSERT ON console_login_audit BEGIN SELECT ${expression}; END`);
+    expectError(await send({ headers: scoped }), 503, 'unavailable');
+    expectError(await send({ method: 'POST', headers: post }), 503, 'unavailable');
+    assert.deepEqual(audit(), []);
+    assert.equal(otherCount, 2);
+    db.exec('DROP TRIGGER login_fault');
+  }
+  expectPage(await send({ headers: scoped }), page);
+  db.exec(`
+    CREATE TABLE login_parent (id INTEGER PRIMARY KEY);
+    CREATE TABLE login_child (parent INTEGER REFERENCES login_parent(id) DEFERRABLE INITIALLY DEFERRED);
+    CREATE TRIGGER login_fault AFTER INSERT ON console_login_audit
+    WHEN NEW.action = 'revoke' BEGIN INSERT INTO login_child VALUES (1); END;
+  `);
+  expectError(await send({ method: 'POST', headers: post }), 503, 'unavailable');
+  assert.deepEqual(db.prepare('SELECT * FROM login_child').all(), []);
+  assert.deepEqual(audit().map(row => row.action), ['read']);
+  assert.equal(otherCount, 2);
+  db.exec('DROP TRIGGER login_fault');
+
+  const empty = { ...page, revision: nextRevision, otherCount: 0, latestOtherAt: null };
+  expectPage(await send({ method: 'POST', headers: post }), { ...empty, revokedCount: 2 });
+  expectError(await send({ method: 'POST', headers: post }), 409, 'stale-logins');
+  expectError(await send({ method: 'POST', headers: { ...post, 'X-Rete-Logins-Revision': nextRevision } }), 409, 'stale-logins');
+  expectPage(await send({ headers: scoped }), empty);
+
+  const rows = audit();
+  assert.equal(rows.length, 3);
+  const actorHash = rows[0].actor_hash;
+  assert.match(actorHash, /^[a-f0-9]{64}$/);
+  assert.deepEqual(rows, [['read', 2], ['revoke', 2], ['read', 0]].map(([action, count], i) => ({
+    organization_id: config.organization.id, actor_hash: actorHash,
+    action, recorded_at: new Date(rows[i].recorded_at).toISOString(), other_count: count,
+  })));
 });

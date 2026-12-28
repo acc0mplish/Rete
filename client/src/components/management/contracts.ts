@@ -696,6 +696,18 @@ export type InventoryResult<Value> =
   | { readonly ok: true; readonly data: Value }
   | { readonly ok: false; readonly error: InventoryError };
 
+export interface MyLoginsPage {
+  readonly scopeRevision: ScopeRevision;
+  readonly revision: string;
+  readonly startedAt: string;
+  readonly otherCount: number;
+  readonly latestOtherAt: string | null;
+  readonly revokedCount: number;
+}
+
+export type MyLoginsResult = InventoryResult<MyLoginsPage>
+  | { readonly ok: false; readonly error: { readonly status: 409; readonly code: "stale-logins" } };
+
 export interface TeamBookPage {
   readonly scopeRevision: ScopeRevision;
   readonly asOf: string;
@@ -1174,6 +1186,11 @@ export interface AssetLookup {
 }
 
 export interface Inventory<Request extends LiveInventoryRequest = InventoryRequest> {
+  myLogins?(expected: MyLoginsPage | null, request: {
+    readonly scopeRevision: ScopeRevision;
+    readonly sessionRevision: string;
+    readonly signal: AbortSignal;
+  }): Promise<MyLoginsResult>;
   listTeamBookAudit?(query: TeamBookAuditQuery, request: {
     readonly scopeRevision: ScopeRevision;
     readonly signal: AbortSignal;

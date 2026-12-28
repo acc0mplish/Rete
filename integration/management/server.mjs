@@ -189,6 +189,23 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
     if ((path === API || path.startsWith(`${API}/`)) && hasServiceBearer(req)) {
       return rejectRequest(res, 401, 'unauthenticated');
     }
+    if (path === `${API}/my-logins`) {
+      if (req.method !== 'GET' && req.method !== 'POST') return rejectRequest(res, 404, 'not-found');
+      const member = authorizedMember(auth, registry, req);
+      const write = req.method === 'POST';
+      const revisions = req.headersDistinct['x-rete-logins-revision'];
+      if (req.url !== path || hasBody(req) ||
+          (write ? revisions?.length !== 1 || !/^[0-9a-f]{64}$/.test(revisions[0]) : revisions !== undefined)) {
+        return rejectRequest(res, 400, 'invalid-query');
+      }
+      const origins = req.headersDistinct.origin;
+      if (write && (origins?.length !== 1 || origins[0] !== origin)) {
+        return rejectRequest(res, 403, 'forbidden');
+      }
+      const result = auth.myLogins(req, write ? revisions[0] : null,
+        (action, count) => registry.auditConsoleLogin(member, action, count));
+      return json(res, 200, { scopeRevision: req.headersDistinct['x-rete-scope-revision'][0], ...result });
+    }
     if (path === `${API}/team-book` && (req.method === 'GET' || req.method === 'POST')) {
       const write = req.method === 'POST';
       const member = authorizedMember(auth, registry, req, write);

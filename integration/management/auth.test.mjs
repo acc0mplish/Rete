@@ -13,7 +13,7 @@ import { createAuth } from './auth.mjs';
 
 const origin = 'https://console.localhost:9443';
 
-async function fixture(t, { policy = {}, afterAuthStart } = {}) {
+async function fixture(t, { policy = {}, afterAuthStart, withViewer = false } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'rete-auth-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const cert = join(directory, 'ca.pem');
@@ -94,6 +94,7 @@ async function fixture(t, { policy = {}, afterAuthStart } = {}) {
     oidc: { issuer, ca: cert, clientId: 'test-console', clientSecret: 'test-secret', ...policy },
     members: [configuredMember],
   };
+  if (withViewer) config.members.push({ issuer, subject: 'u2', id: 'm2', role: 'viewer' });
   const pendingAuth = createAuth(config);
   afterAuthStart?.(config.oidc);
   const auth = await pendingAuth;
@@ -345,7 +346,8 @@ async function mfaLogin({ auth, begin, grant }, code, options, { query, headers 
   const flow = await begin();
   const url = grant(flow, code, options);
   return request(auth, 'GET', query ? url + '&' + new URLSearchParams(query) : url, {
-    cookie: flow.browser, ...headers,
+    ...headers,
+    cookie: headers?.cookie ? `${flow.browser}; ${headers.cookie}` : flow.browser,
   });
 }
 
@@ -436,5 +438,180 @@ test('createAuth rejects present non-boolean admin MFA policy values', async (t)
     await assert.rejects(createAuth({
       ...config, oidc: { ...config.oidc, requireAdminMfa },
     }), { message: '조직 로그인 설정을 초기화할 수 없습니다.' }, `policy ${typeof requireAdminMfa}: ${String(requireAdminMfa)}`);
+  }
+});
+
+function myLoginsRequest(auth, browser) {
+  return incoming('GET', '/api/management/my-logins', {
+    cookie: browser.headers.cookie,
+    'x-rete-session-revision': auth.sessionRevision(browser),
+  });
+}
+
+test('my logins isolates accounts and uses login order across wall clock rollback', async (t) => {
+  const setup = await fixture(t, { withViewer: true, policy: { requireAdminMfa: true } });
+  const { auth } = setup;
+  const start = Date.now();
+  let wall = start;
+  t.mock.method(Date, 'now', () => wall);
+  const login = async (code, subject = 'u1') =>
+    signedIn(await mfaLogin(setup, code, { subject, claims: { amr: ['mfa'] } }));
+  const current = await login('current');
+  wall = start + 1_000;
+  const first = await login('first');
+  wall = start - 1_000;
+  const latest = await login('latest');
+  const auditEvents = [];
+  const audit = (action, count) => auditEvents.push([action, count]);
+  const me = myLoginsRequest(auth, current);
+
+  const preview = auth.myLogins(me, null, audit);
+  assert.match(preview.revision, /^[a-f0-9]{64}$/);
+  assert.equal(preview.startedAt, new Date(start).toISOString());
+  assert.equal(preview.otherCount, 2);
+  assert.equal(preview.latestOtherAt, new Date(wall).toISOString());
+  assert.equal(preview.revokedCount, 0);
+
+  const viewer = await login('viewer', 'u2');
+  const otherViewer = await login('viewer-other', 'u2');
+  const viewerRequest = myLoginsRequest(auth, viewer);
+  const viewerPreview = auth.myLogins(viewerRequest, null, audit);
+  assert.equal(viewerPreview.otherCount, 1);
+  assert.equal(auth.myLogins(me, null, audit).revision, preview.revision);
+  assert.notEqual(auth.myLogins(myLoginsRequest(auth, first), null, audit).revision, preview.revision);
+
+  const revoked = auth.myLogins(me, preview.revision, (action, count) => {
+    assert.ok(auth.member(first));
+    assert.ok(auth.member(latest));
+    audit(action, count);
+  });
+  assert.deepEqual(revoked, {
+    ...preview, revision: revoked.revision, otherCount: 0, latestOtherAt: null, revokedCount: 2,
+  });
+  assert.match(revoked.revision, /^[a-f0-9]{64}$/);
+  assert.notEqual(revoked.revision, preview.revision);
+  assert.equal(auth.member(first), null);
+  assert.equal(auth.member(latest), null);
+  assert.ok(auth.member(current));
+  assert.ok(auth.member(incoming('GET', '/', { cookie: current.headers.cookie })));
+  assert.ok(auth.member(viewer));
+  assert.ok(auth.member(otherViewer));
+  assert.equal(auth.myLogins(viewerRequest, viewerPreview.revision, audit).revokedCount, 1);
+  assert.ok(auth.member(current));
+  assert.ok(auth.member(viewer));
+  assert.equal(auth.member(otherViewer), null);
+  assert.deepEqual(auditEvents, [
+    ['read', 2], ['read', 1], ['read', 2], ['read', 2], ['revoke', 2], ['revoke', 1],
+  ]);
+});
+
+test('my logins samples both clocks once and bounds remaining time for every same-account session', async (t) => {
+  const setup = await fixture(t);
+  const { auth } = setup;
+  const start = Date.now();
+  let wall = start;
+  let monotonic = 100;
+  const wallClock = t.mock.method(Date, 'now', () => wall);
+  const monotonicClock = t.mock.method(performance, 'now', () => monotonic);
+  const current = signedIn(await mfaLogin(setup, 'clock-current'));
+  const other = signedIn(await mfaLogin(setup, 'clock-other'));
+  const me = myLoginsRequest(auth, current);
+  wall += 1_799_999;
+  wallClock.mock.resetCalls();
+  monotonicClock.mock.resetCalls();
+  assert.equal(auth.myLogins(me, null, () => {}).otherCount, 1);
+  assert.equal(wallClock.mock.callCount(), 1);
+  assert.equal(monotonicClock.mock.callCount(), 1);
+
+  wall = start - 60_000;
+  assert.equal(auth.sessionRemainingMs(current), 1);
+  assert.equal(auth.sessionRemainingMs(other), 1);
+  monotonic++;
+  assert.equal(auth.member(current), null);
+  assert.equal(auth.member(other), null);
+});
+
+test('my logins rejects stale confirmations even when the original target set returns', async (t) => {
+  const setup = await fixture(t);
+  const { auth } = setup;
+  const start = Date.now();
+  let wall = start;
+  t.mock.method(Date, 'now', () => wall);
+  const login = async (code, headers) =>
+    signedIn(await mfaLogin(setup, code, {}, { headers }));
+  const current = await login('generation-current');
+  const target = await login('generation-target');
+  const me = myLoginsRequest(auth, current);
+  const noAudit = () => assert.fail('rejected operation must not audit');
+  const stale = { status: 409, code: 'stale-logins' };
+  const read = () => auth.myLogins(me, null, () => {});
+  const stalePost = (revision, req = me) =>
+    assert.throws(() => auth.myLogins(req, revision, noAudit), stale);
+
+  const initial = read();
+  const transient = await login('generation-transient');
+  stalePost(initial.revision);
+  const logout = await request(auth, 'POST', '/auth/logout', { ...transient.headers, origin });
+  assert.equal(logout.status, 204);
+  assert.ok(logout.headers['set-cookie']);
+  assert.equal(auth.member(transient), null);
+  stalePost(initial.revision);
+  const afterLogout = read();
+  assert.equal(afterLogout.otherCount, initial.otherCount);
+  assert.equal(afterLogout.latestOtherAt, initial.latestOtherAt);
+
+  wall = start - 60_000;
+  await login('generation-expires');
+  wall += 1_800_000;
+  stalePost(afterLogout.revision);
+  const afterExpiry = read();
+  assert.equal(afterExpiry.otherCount, 1);
+  assert.equal(afterExpiry.latestOtherAt, initial.latestOtherAt);
+
+  wall = start;
+  const replacement = await login('generation-replacement', current.headers);
+  const next = myLoginsRequest(auth, replacement);
+  assert.equal(auth.member(current), null);
+  assert.throws(() => auth.myLogins(me, afterExpiry.revision, noAudit), {
+    status: 401, code: 'unauthenticated',
+  });
+  stalePost(afterExpiry.revision, next);
+  assert.ok(auth.member(target));
+  const confirmed = auth.myLogins(next, null, () => {});
+  const completed = auth.myLogins(next, confirmed.revision, () => {});
+  assert.equal(completed.revokedCount, 1);
+  stalePost(confirmed.revision, next);
+  stalePost(completed.revision, next);
+});
+
+test('my logins rejects invalid session revisions and preserves sessions on audit failure', async (t) => {
+  const setup = await fixture(t);
+  const { auth } = setup;
+  const current = signedIn(await mfaLogin(setup, 'audit-current'));
+  const target = signedIn(await mfaLogin(setup, 'audit-target'));
+  const header = 'x-rete-session-revision';
+  const noAudit = () => assert.fail('rejected operation must not audit');
+  const revision = auth.sessionRevision(current);
+  for (const headers of [{}, { [header]: '' }, { [header]: 'A'.repeat(32) }, { [header]: [revision, revision] }]) {
+    const req = incoming('GET', '/api/management/my-logins', { ...current.headers, ...headers });
+    assert.throws(() => auth.myLogins(req, null, noAudit), { status: 400, code: 'invalid-query' });
+  }
+  const wrong = incoming('GET', '/api/management/my-logins', {
+    ...current.headers, [header]: revision === 'd'.repeat(32) ? 'e'.repeat(32) : 'd'.repeat(32),
+  });
+  assert.throws(() => auth.myLogins(wrong, null, noAudit), { status: 409, code: 'stale-logins' });
+
+  const me = myLoginsRequest(auth, current);
+  const confirmed = auth.myLogins(me, null, () => {});
+  const failure = new Error('synthetic audit failure');
+  for (const [expected, action] of [[null, 'read'], [confirmed.revision, 'revoke']]) {
+    assert.throws(() => auth.myLogins(me, expected, (actualAction, count) => {
+      assert.equal(actualAction, action);
+      assert.equal(count, 1);
+      throw failure;
+    }), error => error === failure);
+    assert.ok(auth.member(current));
+    assert.ok(auth.member(target));
+    assert.deepEqual(auth.myLogins(me, null, () => {}), confirmed);
   }
 });

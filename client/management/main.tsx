@@ -13,6 +13,7 @@ const CLIENTS = "#/manage/clients";
 const UNAVAILABLE: InventoryError = { status: 503, code: "unavailable" };
 const MIN_EXPIRY_RECOVERY_MS = 1_000;
 type SessionDeadline = { deadline: number; expiryRecheck: boolean };
+type ConsoleSession = LoadState<ManagementSession> & { readonly sessionRevision?: string };
 
 // /me is JSON. Object key order is immaterial, but list order and all metadata matter.
 function samePayload(left: unknown, right: unknown): boolean {
@@ -28,7 +29,7 @@ function Console() {
   const [active, setActive] = useState(() => document.visibilityState === "visible");
   const [generation, setGeneration] = useState(0);
   const [checking, setChecking] = useState<"blocking" | "background" | null>("blocking");
-  const [session, setSession] = useState<LoadState<ManagementSession>>({ kind: "loading" });
+  const [session, setSession] = useState<ConsoleSession>({ kind: "loading" });
   const [logoutFailed, setLogoutFailed] = useState(false);
   const [sessionDeadline, setSessionDeadline] = useState<SessionDeadline | null>(null);
   const [expiryWarning, setExpiryWarning] = useState(false);
@@ -127,6 +128,7 @@ function Console() {
         // A fresh wrapper reloads the fleet without resetting unchanged panel inputs.
         setSession(last => ({
           kind: "ready", refreshing: false,
+          sessionRevision: current.revision,
           data: preserve && sameSession && last.kind === "ready" && samePayload(last.data, data)
             ? last.data : data,
         }));
@@ -212,6 +214,7 @@ function Console() {
 
   return <div hidden={!active} inert={!active}>
     <ManagementShell key={generation} inventory={inventory} liveSession={session} onRefreshSession={refresh}
+      sessionRevision={active && !checking && !logoutFailed ? session.sessionRevision : undefined}
       backgroundCheck={checking === "background"}
       sessionExpiryWarning={active && !checking && expiryWarning}
       blocked={checking ? { kind: "checking" } : logoutFailed ? { kind: "error", error: UNAVAILABLE } : undefined}

@@ -13,6 +13,7 @@ import { AssignmentReceiptView, matchesReceipt } from "./AssignmentReceiptView.t
 import type { ReceiptCheck, ReceiptOperation } from "./AssignmentReceiptView.tsx";
 import { DeviceDetail } from "./DeviceDetail.tsx";
 import { LoginView } from "./LoginView.tsx";
+import { MyLogins } from "./MyLogins.tsx";
 import { ManagementHome } from "./ManagementHome.tsx";
 import { deviceReaderTarget, MemberScopes } from "./MemberScopes.tsx";
 import { TeamBookAudit } from "./TeamBookAudit.tsx";
@@ -133,6 +134,7 @@ export function reportSessionAccessError(current: AccessSession | null, origin: 
 }
 
 type LiveSessionProps = {
+  sessionRevision?: string;
   liveSession?: LoadState<ManagementSession>;
   backgroundCheck?: boolean;
   sessionExpiryWarning?: boolean;
@@ -165,13 +167,15 @@ export function ManagementShell(props: ManagementShellProps) {
 
 function ConsoleSession({
   inventory, identity, scenarioControls, blocked, liveSession, backgroundCheck, sessionExpiryWarning,
-  onRefreshSession, onSignIn, onLogout, route, browse, go,
+  onRefreshSession, sessionRevision, onSignIn, onLogout, route, browse, go,
 }: ShellActions & LiveSessionProps & ReturnType<typeof useRoute> & {
   inventory: LiveInventory;
   identity: string;
   scenarioControls?: ReactNode;
   blocked?: LoginState;
 }) {
+  const [myLoginsRefresh, setMyLoginsRefresh] = useState(0);
+  const [staleLoginsSession, setStaleLoginsSession] = useState<string | null>(null);
   const [refreshVersion, setRefreshVersion] = useState(0);
   const [contact, setContact] = useState(false);
   const [accessError, setAccessError] = useState<InventoryError | null>(null);
@@ -183,6 +187,7 @@ function ConsoleSession({
     sessionKey: string;
   } | null>(null);
   const refresh = useCallback(() => {
+    setMyLoginsRefresh(version => version + 1);
     currentBrowse.current = null;
     currentAssetAccess.current = null;
     setAccessError(null);
@@ -241,6 +246,12 @@ function ConsoleSession({
     ? JSON.stringify([identity, account.organization.id, account.principal.id, account.principal.role,
       account.scopeRevision, account.permissions.clients, account.permissions.organization])
     : null;
+  const myLoginsSession = sessionRevision && sessionKey ? JSON.stringify([sessionKey, sessionRevision]) : null;
+  useLayoutEffect(() => {
+    if (myLoginsSession) {
+      setStaleLoginsSession(previous => previous === myLoginsSession ? previous : null);
+    }
+  }, [myLoginsSession]);
   const browseValid = !browse || !!account && browse.sessionKey === sessionKey &&
     canBrowseSite(account, browse.site, browse.group);
   useLayoutEffect(() => {
@@ -377,6 +388,17 @@ function ConsoleSession({
               {account && <button type="button" data-testid="logout" onClick={logout}>로그아웃</button>}
             </div>
           </div>
+          {!previewControls && liveSession && account && !checking && route !== LOGIN &&
+            sessionRevision && myLoginsSession && inventory.myLogins &&
+            <MyLogins key={JSON.stringify([myLoginsSession, myLoginsRefresh])}
+              read={inventory.myLogins} scopeRevision={account.scopeRevision} sessionRevision={sessionRevision}
+              needsRead={staleLoginsSession === myLoginsSession}
+              onRead={() => setStaleLoginsSession(null)}
+              onStale={() => {
+                setStaleLoginsSession(myLoginsSession);
+                refresh();
+              }}
+              onAccessError={onSelectionAccessError} />}
           {liveSession && account && !checking && route !== LOGIN && sessionExpiryWarning &&
             (organizationRoute ? account.permissions.organization : account.permissions.clients) &&
             <p className="rete-ms-session-expiry" data-testid="session-expiry" role="status">
