@@ -1,5 +1,6 @@
 .rm-group-impact,
 .rm-group-impact [data-testid="group-impact-result"],
+.rm-group-impact [data-testid="group-share-summary"],
 .rm-assignment .rm-group-impact-rows {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -22,4 +23,10 @@
 
 .rm-group-impact time {
   font-variant-numeric: tabular-nums;
+}
+
+.rm-group-impact [data-testid="group-impact-read"] {
+  max-inline-size: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }

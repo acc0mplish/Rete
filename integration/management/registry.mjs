@@ -347,6 +347,10 @@ export function createRegistry(config) {
         return serviceRows.all(site, device, device).filter(saved => inScope(saved, allowed))
       },
     }
+    const { teamBook, withShareCounts } = createTeamBook({
+      db, organizationId: organization.id, startup, memberTeams, scope, transact,
+      findBound, inScope, assignments, allSites: new Set(sites.keys()),
+    })
 
     return {
       assetLookup: createAssetLookup({
@@ -355,15 +359,14 @@ export function createRegistry(config) {
       memberScopes: createMemberScopes({
         db, organizationId: organization.id, members, memberTeams, scope, transact, findBound, inScope,
       }),
-      teamBook: createTeamBook({
-        db, organizationId: organization.id, startup, memberTeams, scope, transact,
-        findBound, inScope, assignments, allSites: new Set(sites.keys()),
-      }),
+      teamBook,
       teamBookAudit: createTeamBookAudit({ db, organizationId: organization.id, scope, transact }),
       serviceAuditSummary: createServiceAuditSummary({ db, organizationId: organization.id, scope, transact }),
       ...createServiceInventory({ ...serviceScope, targets, readStatuses: features.readStatuses }),
       ...createServicePolicy({ ...serviceScope, outages, readMany: policyObservations.readMany }),
-      groupImpact: createGroupImpact({ ...serviceScope, scope, devices, findActive, findBound, assignments }),
+      groupImpact: createGroupImpact({
+        ...serviceScope, scope, devices, findActive, findBound, assignments, withShareCounts,
+      }),
       ...createServiceWatches({ db, readers: config.serviceReaders, organizationId: organization.id,
         sites, inScope, transact }),
       ...createBatchWatch({ db, scope, inScope, findBound, assignments, reportWatches, transact, outages }),

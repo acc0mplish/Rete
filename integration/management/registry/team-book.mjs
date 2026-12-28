@@ -90,25 +90,47 @@ export function createTeamBook({
 
   const expiry = row => new Date(row.expires_at_ms).toISOString()
 
-  return (member, body) => {
-    const access = scope(member)
-    if (body !== undefined && !access.admin) fail(403, 'forbidden')
+  function activeSnapshot(onActive) {
     const monotonic = performance.now()
     const now = Date.now()
     if (now < lastWall) clockEpoch++
     lastWall = now
     const asOf = new Date(now).toISOString()
-    const { page, nextSequence } = transact(() => {
-      const active = []
-      for (const grant of grants.all()) {
-        if (invalidated.has(grant.grant_id) || grant.clock_epoch !== clockEpoch ||
-            now >= grant.expires_at_ms || monotonic >= grant.monotonic_deadline || !isCurrent(grant)) {
-          invalidated.add(grant.grant_id)
-        } else {
-          active.push(grant)
-        }
+    const active = []
+    for (const grant of grants.all()) {
+      if (invalidated.has(grant.grant_id) || grant.clock_epoch !== clockEpoch ||
+          now >= grant.expires_at_ms || monotonic >= grant.monotonic_deadline || !isCurrent(grant)) {
+        invalidated.add(grant.grant_id)
+      } else {
+        active.push(grant)
+        onActive?.(grant)
       }
-      for (const grantId of invalidated) requireWrite(remove.run(grantId), 'pruning')
+    }
+    for (const grantId of invalidated) requireWrite(remove.run(grantId), 'pruning')
+    return { active, now, monotonic, asOf }
+  }
+
+  function transactWithPruning(operation) {
+    const result = transact(operation)
+    invalidated.clear()
+    return result
+  }
+
+  function withShareCounts(operation) {
+    return transactWithPruning(() => operation((siteId, targets) => {
+      const counts = new Map(targets.map(({ id }) => [id, 0]))
+      const { asOf } = activeSnapshot(({ id, site_id: site }) => {
+        if (site === siteId && counts.has(id)) counts.set(id, counts.get(id) + 1)
+      })
+      return { asOf, counts }
+    }))
+  }
+
+  function teamBook(member, body) {
+    const access = scope(member)
+    if (body !== undefined && !access.admin) fail(403, 'forbidden')
+    const { page, nextSequence } = transactWithPruning(() => {
+      const { active, now, monotonic, asOf } = activeSnapshot()
 
       let changed
       let ordinal = sequence
@@ -155,7 +177,7 @@ export function createTeamBook({
       }
     })
     sequence = nextSequence
-    invalidated.clear()
     return page
   }
+  return { teamBook, withShareCounts }
 }

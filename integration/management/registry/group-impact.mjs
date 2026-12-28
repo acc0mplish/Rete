@@ -30,7 +30,7 @@ function parse(body) {
 }
 
 export function createGroupImpact({
-  db, readers = [], organizationId, transact, scope, devices, findActive, findBound, assignments,
+  db, readers = [], organizationId, transact, scope, devices, findActive, findBound, assignments, withShareCounts,
 }) {
   const serviceReaders = readers.map(({ organizationId, siteId, groupId, permission, expiresAt }) =>
     ({ organizationId, siteId, groupId, permission, expiresAt }))
@@ -42,10 +42,23 @@ export function createGroupImpact({
       target_count INTEGER NOT NULL CHECK (target_count BETWEEN 1 AND 100),
       changed_count INTEGER NOT NULL CHECK (changed_count BETWEEN 0 AND target_count)
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS group_share_impact_audit (
+      actor_hash TEXT NOT NULL,
+      site_id TEXT NOT NULL,
+      recorded_at TEXT NOT NULL,
+      target_count INTEGER NOT NULL CHECK (target_count BETWEEN 1 AND 100),
+      share_count INTEGER NOT NULL CHECK (share_count BETWEEN 0 AND 100),
+      affected_count INTEGER NOT NULL CHECK (affected_count BETWEEN 0 AND share_count)
+    ) STRICT;
   `)
   const audit = db.prepare(`
     INSERT INTO group_impact_audit (actor_hash, site_id, recorded_at, target_count, changed_count)
     VALUES (?, ?, ?, ?, ?)
+  `)
+  const shareAudit = db.prepare(`
+    INSERT INTO group_share_impact_audit
+      (actor_hash, site_id, recorded_at, target_count, share_count, affected_count)
+    VALUES (?, ?, ?, ?, ?, ?)
   `)
 
   function counts(siteId, group, asOf) {
@@ -65,7 +78,7 @@ export function createGroupImpact({
     return result
   }
 
-  return (member, body) => transact(() => {
+  function preview(member, body, readShares) {
     const { configured, admin, allowed, revision } = scope(member)
     if (!admin) fail(403, 'forbidden')
     const { group, targets } = parse(body)
@@ -84,18 +97,35 @@ export function createGroupImpact({
       }
       return saved.group_label
     })
-    const asOf = new Date().toISOString()
+    const shares = readShares?.(siteId, targets)
+    const asOf = shares?.asOf ?? new Date().toISOString()
     const after = counts(siteId, group, asOf)
     let changedCount = 0
+    let shareCount = 0
+    let affectedCount = 0
     const items = targets.map(({ id, editVersion }, index) => {
       const changed = current[index] !== group
       if (changed) changedCount++
       const before = changed ? counts(siteId, current[index], asOf) : after
-      return { id, editVersion, before, changed }
+      const item = { id, editVersion, before, changed }
+      if (shares) {
+        item.teamShares = shares.counts.get(id)
+        shareCount += item.teamShares
+        if (changed) affectedCount += item.teamShares
+      }
+      return item
     })
-    if (audit.run(actorHash(configured), siteId, asOf, targets.length, changedCount).changes !== 1) {
+    const actor = actorHash(configured)
+    if (audit.run(actor, siteId, asOf, targets.length, changedCount).changes !== 1) {
+      fail(503, 'unavailable')
+    }
+    if (shares && shareAudit.run(actor, siteId, asOf, targets.length, shareCount, affectedCount).changes !== 1) {
       fail(503, 'unavailable')
     }
     return { scopeRevision: revision, asOf, siteId, group, after, items }
-  })
+  }
+
+  return (member, body, includeTeamShares) => includeTeamShares === true
+    ? withShareCounts(readShares => preview(member, body, readShares))
+    : transact(() => preview(member, body))
 }

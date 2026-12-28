@@ -348,14 +348,21 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
     }
     if (req.method === 'POST' && [`${API}/assignments`, `${API}/group-impact`].includes(path)) {
       if (params.size || req.url !== path) return rejectRequest(res, 400, 'invalid-assignment');
+      const impact = path === `${API}/group-impact`;
+      const shareImpact = req.headersDistinct['x-rete-team-book-impact'];
+      if (shareImpact !== undefined && (!impact || shareImpact.length !== 1 || shareImpact[0] !== '1')) {
+        return rejectRequest(res, 400, 'invalid-assignment');
+      }
       const origins = req.headersDistinct.origin;
       if (origins?.length !== 1 || origins[0] !== origin) return rejectRequest(res, 403, 'forbidden');
       authorizedMember(auth, registry, req, true);
-      const impact = path === `${API}/group-impact`;
       const operationId = impact ? undefined : assignmentOperationId(req);
       const body = await assignmentBody(req);
       const member = authorizedMember(auth, registry, req, true);
-      return json(res, 200, impact ? registry.groupImpact(member, body) : registry.assign(member, body, operationId));
+      if (impact) return json(res, 200, shareImpact
+        ? registry.groupImpact(member, body, true)
+        : registry.groupImpact(member, body));
+      return json(res, 200, registry.assign(member, body, operationId));
     }
     if (path === ENROLLMENT_AUDIT && req.method === 'GET') {
       const member = authorizedMember(auth, registry, req, true);

@@ -43,7 +43,7 @@ test("group impact posts normalized scoped targets and validates every response 
   for (payload of [
     null, { ...page, extra: true }, { ...page, scopeRevision: "other" },
     { ...page, asOf: "2026-02-30T00:03:00.000Z" }, { ...page, asOf: "2026-12-27T00:03:00Z" },
-    { ...page, siteId: " " }, { ...page, siteId: "a/b" }, { ...page, group: "Cafe\u0301" },
+    { ...page, siteId: " " }, { ...page, group: "Cafe\u0301" },
     { ...page, items: [...items].reverse() }, { ...page, items: [items[0]] },
     ...[{ id: "pc3" }, { editVersion: "b".repeat(64) }, { changed: 0 }, { extra: true },
       { changed: false }, { before: { ...zero, inventory: 33 } }].map(change => ({
@@ -53,6 +53,11 @@ test("group impact posts normalized scoped targets and validates every response 
       { extra: 0 }].map(change => ({ ...page, after: { ...after, ...change } })),
   ]) {
     assert.deepEqual(await preview(body, request), unavailable);
+  }
+
+  for (const siteId of ["a/b", "  한글/🧪  "]) {
+    payload = { ...page, siteId };
+    assert.deepEqual(await preview(body, request), { ok: true, data: payload });
   }
 
   payload = { ...page, group: null, items: [{ ...items[0], before: after }, { ...items[1], before: zero }] };

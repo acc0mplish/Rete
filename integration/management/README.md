@@ -403,3 +403,13 @@ node integration/management/report.mjs "$TEST_DIR/report.json" --watch-once
 성공한 페이지마다 `team_book_audit_access`에 해당 관리자와 반환 건수를 한 번 기록한다. 일치 기록의 공유·회수 짝은 페이지와 필터 밖까지 검증한다. 기록 손상이나 조회 감사 저장 실패 시 `503 unavailable`을 반환한다.
 
 합성 레지스트리 회귀는 `node --test integration/management/team-book-audit.test.mjs`로 실행한다.
+
+### 그룹 변경 전 팀 주소록 공유 영향
+
+팀 주소록을 지원하는 조직에서 관리자는 단일·일괄 그룹 변경 검토 중 **팀 공유 확인**을 함께 실행할 수 있다. 결과에는 기기별 및 전체 현재 공유 건수와 그룹 변경으로 해제될 예상 건수가 표시된다. 그룹이 그대로인 기기도 현재 건수에는 포함된다. 결과는 `asOf` 시점의 예상치이며 이후 공유·회수·만료로 달라질 수 있다. 별칭·담당자·태그 등 다른 배정 변경도 현재 공유를 무효화할 수 있다.
+
+인증된 관리자 세션으로 기존 `POST /api/management/group-impact` 본문 `{targets:[{id,editVersion}],group}`과 동일 Origin을 사용한다. 한 사업장의 대상을 선택하고 현재 `editVersion`을 보낸다. `X-Rete-Team-Book-Impact: 1`을 한 번 보내면 각 `items` 행에만 `teamShares`가 추가된다. 전체 현재 건수는 모든 행의 `teamShares` 합계이며 최대 100이다. 해제 예상 건수는 `changed: true`인 행의 `teamShares` 합계다. 헤더를 생략하면 기존 응답을 받는다. 잘못된 값, 중복 헤더 또는 `POST /api/management/assignments`에서 이 헤더를 사용하면 `400 invalid-assignment`를 반환한다.
+
+서버는 서비스 조회 범위와 활성 공유를 같은 기준 시각에 평가한다. 성공한 선택 조회는 `group_impact_audit`와 `group_share_impact_audit`에 각 한 행을 기록한다. 두 감사와 DB 변경은 같은 트랜잭션에서 처리된다. 감사 실패 후에도 이미 관측한 만료·시계 역행·결속 무효화는 유효하다. 조회는 배정을 저장하거나 공유를 회수하지 않는다.
+
+합성 레지스트리 회귀는 `node --test integration/management/group-share-impact.test.mjs`로 실행한다.

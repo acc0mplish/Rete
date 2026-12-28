@@ -4,6 +4,9 @@ import type {
 import { exactRecord, validCount, validTimestamp } from "./groupHealth.ts";
 
 const COUNT_KEYS = ["inventory", "policy", "watches"] as const;
+const ITEM_KEYS = ["id", "editVersion", "before", "changed"] as const;
+const SHARE_ITEM_KEYS = [...ITEM_KEYS, "teamShares"] as const;
+const MAX_TEAM_SHARES = 100;
 const INVALID = { ok: false, error: { status: 400, code: "invalid-assignment" } } as const;
 const UNAVAILABLE = { ok: false, error: { status: 503, code: "unavailable" } } as const;
 
@@ -30,17 +33,26 @@ function validCounts(value: unknown): value is GroupImpactCounts {
   return validCount(inventory) && validCount(policy) && validCount(watches) && inventory + policy + watches <= 32;
 }
 
-function validPage(value: unknown, request: GroupImpactRequest, revision: string): value is GroupImpactPage {
+function validPage(
+  value: unknown, request: GroupImpactRequest, revision: string, includeTeamShares: boolean,
+): value is GroupImpactPage {
   if (!exactRecord(value, ["scopeRevision", "asOf", "siteId", "group", "after", "items"])) return false;
   const { scopeRevision, asOf, siteId, group, after, items } = value;
   if (scopeRevision !== revision || !validTimestamp(asOf) ||
-      typeof siteId !== "string" || !/^[\p{L}\p{M}\p{N} _-]{1,64}$/u.test(siteId) || !siteId.trim() ||
+      typeof siteId !== "string" || !siteId.trim() ||
       group !== request.group || !validCounts(after) || (group === null && COUNT_KEYS.some(key => after[key] !== 0)) ||
       !Array.isArray(items) || items.length !== request.targets.length) return false;
 
+  const itemKeys = includeTeamShares ? SHARE_ITEM_KEYS : ITEM_KEYS;
+  let remainingTeamShares = MAX_TEAM_SHARES;
   return request.targets.every(({ id, editVersion }, index) => {
     const item: unknown = items[index];
-    if (!exactRecord(item, ["id", "editVersion", "before", "changed"])) return false;
+    if (!exactRecord(item, itemKeys)) return false;
+    if (includeTeamShares) {
+      const { teamShares } = item;
+      if (!validCount(teamShares) || teamShares > remainingTeamShares) return false;
+      remainingTeamShares -= teamShares;
+    }
     const { before, changed } = item;
     return item.id === id && item.editVersion === editVersion && typeof changed === "boolean" &&
       validCounts(before) && (changed || COUNT_KEYS.every(key => before[key] === after[key]));
@@ -50,13 +62,14 @@ function validPage(value: unknown, request: GroupImpactRequest, revision: string
 export function groupImpactPreview(
   api: string, options: RequestInit, responseError: (status: number, code: unknown) => InventoryError,
 ): NonNullable<Inventory<LiveInventoryRequest>["previewGroupImpact"]> {
-  return async (body, { signal, scopeRevision }) => {
+  return async (body, { signal, scopeRevision, includeTeamShares }) => {
     signal.throwIfAborted();
     if (typeof scopeRevision !== "string" || !scopeRevision || scopeRevision.trim() !== scopeRevision) {
       return { ok: false, error: { status: 403, code: "forbidden" } };
     }
     try {
       if (!validRequest(body)) return INVALID;
+      const withTeamShares = includeTeamShares === true;
       const request = {
         targets: body.targets.map(({ id, editVersion }) => ({ id, editVersion })),
         group: body.group,
@@ -66,6 +79,7 @@ export function groupImpactPreview(
         headers: {
           Accept: "application/json", "Content-Type": "application/json",
           "X-Rete-Scope-Revision": scopeRevision,
+          ...(withTeamShares ? { "X-Rete-Team-Book-Impact": "1" } : {}),
         },
         body: JSON.stringify(request),
       });
@@ -84,7 +98,8 @@ export function groupImpactPreview(
       if (status === 404 && data?.code === "not-found") {
         return { ok: false, error: responseError(status, undefined) };
       }
-      return status === 200 && validPage(data, request, scopeRevision) ? { ok: true, data } : UNAVAILABLE;
+      return status === 200 && validPage(data, request, scopeRevision, withTeamShares)
+        ? { ok: true, data } : UNAVAILABLE;
     } catch {
       signal.throwIfAborted();
       return UNAVAILABLE;

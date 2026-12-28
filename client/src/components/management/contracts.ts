@@ -955,6 +955,7 @@ export interface GroupImpactPage {
   readonly items: readonly (GroupImpactRequest["targets"][number] & {
     readonly before: GroupImpactCounts;
     readonly changed: boolean;
+    readonly teamShares?: number;
   })[];
 }
 
@@ -1202,6 +1203,7 @@ export interface Inventory<Request extends LiveInventoryRequest = InventoryReque
   previewGroupImpact?(body: GroupImpactRequest, request: {
     readonly scopeRevision: ScopeRevision;
     readonly signal: AbortSignal;
+    readonly includeTeamShares?: boolean;
   }): Promise<GroupImpactResult>;
   previewPreflight?(body: BulkPreflightRequest, request: LiveInventoryRequest & {
     readonly scopeRevision: ScopeRevision;
