@@ -86,6 +86,29 @@ test("next connection uses freshly saved quality and rejects unsupported initial
   assert.equal(view.desktopConnectionProfile([high], saved.server, saved.code, "balanced", ["av1High"], true), null);
 });
 
+test("verified policy wins over saved quality and a selected global preset without reading devices", () => {
+  const expected: QualitySettings = { ...quality, fps: 60, bitrateKbps: 9000 };
+  const policy = Object.freeze({ ...expected });
+  const storedQuality = Object.freeze({ ...quality });
+  const devices = Object.freeze([Object.freeze({ ...saved, quality: storedQuality })]);
+  const unreadableDevices = new Proxy(devices, {
+    get() { assert.fail("Verified policy must not read saved devices"); },
+  });
+  const resolve = (list: readonly SavedDevice[], useSaved: boolean, verifiedPolicy?: QualitySettings | null) =>
+    view.desktopConnectionProfile(list, saved.server, saved.code, "balanced", ["h264"], useSaved, verifiedPolicy);
+
+  for (const useSaved of [true, false]) {
+    const baseline = resolve(devices, useSaved);
+    assert.equal(baseline?.source, useSaved ? "device" : "global");
+    assert.deepEqual(resolve(devices, useSaved, null), baseline);
+    assert.deepEqual(resolve(unreadableDevices, useSaved, policy), { source: "policy", quality: expected, stale: false });
+    assert.equal(resolve(unreadableDevices, useSaved, { ...policy, fps: 25 }), null);
+    assert.equal(resolve(unreadableDevices, useSaved, { ...policy, codec: "av1" }), null);
+  }
+  assert.deepEqual(policy, expected);
+  assert.deepEqual(devices, [saved]);
+});
+
 test("SSR shows effective quality, override guidance, fallback, and blocking in both locales", () => {
   const device = view.desktopConnectionProfile([saved], saved.server, saved.code, "balanced", ["h264"], true);
   const global = view.desktopConnectionProfile([saved], saved.server, saved.code, "balanced", ["h264"], false);
@@ -110,8 +133,10 @@ test("SSR shows effective quality, override guidance, fallback, and blocking in 
     assert.match(override, adaptiveOn);
     assert.doesNotMatch(override, adaptiveOff);
     assert.match(override, lang === "en" ? /may replace saved quality/ : /저장 품질이 바뀔 수 있습니다/);
-    const policy = render({ source: "policy", quality, stale: false });
-    assert.match(policy, lang === "en" ? /<strong>Policy quality<\/strong>/ : /<strong>정책 품질<\/strong>/);
+    const policy = render(view.desktopConnectionProfile([saved], saved.server, saved.code, "balanced", ["h264"], false, quality));
+    assert.match(policy, lang === "en" ? /<strong>Organization policy quality<\/strong>/ : /<strong>조직 정책 품질<\/strong>/);
+    assert.match(policy, lang === "en" ? /takes precedence over.*(?:device.*global|global.*device)/i : /(?:기기.*전역|전역.*기기).*우선/);
+    assert.doesNotMatch(policy, /<button\b/);
     assert.match(policy, adaptiveOff);
     assert.doesNotMatch(policy, adaptiveOn);
     const stale = render({ ...global, stale: true });

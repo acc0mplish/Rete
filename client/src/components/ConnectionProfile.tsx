@@ -1,4 +1,4 @@
-import type { Codec, SavedDevice } from "../lib/api";
+import type { Codec, QualitySettings, SavedDevice } from "../lib/api";
 import { bestCodec } from "../lib/codec";
 import { resolveQuality } from "../lib/connection-profile";
 import type { Lang } from "../lib/i18n";
@@ -20,14 +20,19 @@ export function desktopConnectionProfile(
   preset: PresetId,
   decoders: Codec[],
   useSaved: boolean,
+  // Only pass policy the caller has verified for this target.
+  verifiedPolicy?: QualitySettings | null,
 ) {
   const codec = bestCodec(decoders);
   if (!codec) return null;
-  const saved = devices.find((device) => device.server === server && device.code === code)?.quality;
+  const saved = verifiedPolicy == null
+    ? devices.find((device) => device.server === server && device.code === code)?.quality
+    : undefined;
   return resolveQuality({
     fallback: presetSettings(preset, codec),
     decoders,
     saved,
+    policy: verifiedPolicy,
     useSaved,
   });
 }
@@ -38,7 +43,8 @@ const copy = {
   en: {
     device: "Saved device quality",
     global: "Global preset",
-    policy: "Policy quality",
+    policy: "Organization policy quality",
+    policyPriority: "Organization policy takes precedence over saved device quality and the global preset.",
     native: "Native resolution",
     adaptiveOn: "Adaptive on",
     adaptiveOff: "Adaptive off",
@@ -51,7 +57,8 @@ const copy = {
   ko: {
     device: "기기 저장 품질",
     global: "전역 프리셋",
-    policy: "정책 품질",
+    policy: "조직 정책 품질",
+    policyPriority: "조직 정책은 기기 저장 품질과 전역 프리셋보다 우선합니다.",
     native: "원본 해상도",
     adaptiveOn: "적응형 켜짐",
     adaptiveOff: "적응형 꺼짐",
@@ -83,6 +90,7 @@ export function ConnectionProfile({ profile, lang, disabled, canRestore, onUseSa
         {" · "}{quality.fps} fps · {resolution} · {quality.bitrateKbps} kbps · {CODEC_LABEL[quality.codec]}
         {" · "}{quality.adaptive ? messages.adaptiveOn : messages.adaptiveOff}
         {stale && <span>{messages.stale}</span>}
+        {source === "policy" && <span>{" "}{messages.policyPriority}</span>}
       </p>
       {onUseSaved && showToggle && (
         <button type="button" className="text-btn" disabled={disabled} onClick={() => onUseSaved(source !== "device")}>

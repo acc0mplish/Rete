@@ -2,8 +2,10 @@ import type { PolicyAction, PolicyPreviewItem } from "./contracts.ts";
 
 export type RuleSource = "organization" | "group" | "device";
 export type SourceFilter = "all" | RuleSource | "multiple" | "localDeny";
+export type PolicyImpact = "stricter" | "looser" | "unchanged" | "unverified";
 
 const sources: readonly RuleSource[] = ["organization", "group", "device"];
+const restrictionRank: Record<PolicyAction, number> = { allow: 0, approval_required: 1, deny: 2 };
 
 export function ruleSources(item: PolicyPreviewItem): RuleSource[] {
   return sources.filter((source) => item[source] === item.proposed);
@@ -21,6 +23,13 @@ export function localProjection(item: PolicyPreviewItem): {
   const matchingSources: (RuleSource | "local")[] = sources.filter((source) => item[source] === action);
   if (item.local === action) matchingSources.push("local");
   return { action, sources: matchingSources };
+}
+
+export function policyImpact(item: PolicyPreviewItem): PolicyImpact {
+  const projection = localProjection(item);
+  if (projection === null || item.effective === "unknown") return "unverified";
+  if (projection.action === item.effective) return "unchanged";
+  return restrictionRank[projection.action] > restrictionRank[item.effective] ? "stricter" : "looser";
 }
 
 export function localDenialGap(item: PolicyPreviewItem): boolean {

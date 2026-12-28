@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { DeviceRow, PolicyAction, PolicyPreview, PolicyPreviewItem } from "./contracts.ts";
 import { PolicyRuleSourceFields, PolicySourceFilter } from "./PolicyRuleSources.tsx";
-import { matchesRuleSource, type SourceFilter } from "./policyRuleSources.ts";
+import { matchesRuleSource, policyImpact, type PolicyImpact, type SourceFilter } from "./policyRuleSources.ts";
 import "./policyPreviewResults.css";
 
 const actionLabels: Readonly<Record<PolicyAction, string>> = {
@@ -14,12 +14,23 @@ function groupLabelKey(row: DeviceRow) {
   return JSON.stringify([row.site.label, row.group?.label]);
 }
 
+const impactLabels = {
+  stricter: "제한 강화",
+  looser: "제한 완화",
+  unchanged: "동일",
+  unverified: "미확인",
+} as const satisfies Record<PolicyImpact, string>;
+
 const filterLabels = {
   all: "전체",
   different: "차이",
   same: "일치",
   unknown: "미확인",
   conflict: "규칙 충돌",
+  stricter: `로컬 반영 후 ${impactLabels.stricter}`,
+  looser: `로컬 반영 후 ${impactLabels.looser}`,
+  unchanged: `로컬 반영 후 ${impactLabels.unchanged}`,
+  unverified: `로컬 반영 후 ${impactLabels.unverified}`,
 } as const;
 
 type ResultFilter = keyof typeof filterLabels;
@@ -34,9 +45,16 @@ export function filterPolicyResultRows(
   items: readonly PolicyPreviewItem[],
   filter: ResultFilter,
 ) {
-  return rows.map((row, index) => ({ row, item: items[index] })).filter(({ item }) =>
-    filter === "conflict" ? item.conflict : filter === "all" || filter === comparison(item)
-  );
+  return rows.map((row, index) => ({ row, item: items[index] })).filter(({ item }) => {
+    switch (filter) {
+      case "all": return true;
+      case "conflict": return item.conflict;
+      case "different":
+      case "same":
+      case "unknown": return filter === comparison(item);
+      default: return filter === policyImpact(item);
+    }
+  });
 }
 
 export function PolicyPreviewResults({ preview, rows }: {
@@ -64,10 +82,12 @@ export function PolicyPreviewResults({ preview, rows }: {
   const counts: Record<PolicyAction, number> = { deny: 0, approval_required: 0, allow: 0 };
   let conflicts = 0;
   const comparisons = { same: 0, different: 0, unknown: 0 };
+  const impacts: Record<PolicyImpact, number> = { stricter: 0, looser: 0, unchanged: 0, unverified: 0 };
   for (const item of items) {
     counts[item.proposed]++;
     if (item.conflict) conflicts++;
     comparisons[comparison(item)]++;
+    impacts[policyImpact(item)]++;
   }
 
   const sitesByGroupLabel = new Map<string, Set<string>>();
@@ -93,8 +113,12 @@ export function PolicyPreviewResults({ preview, rows }: {
       초안 대비 일치 {comparisons.same}대 · 차이 {comparisons.different}대 · 미확인 {comparisons.unknown}대
     </p>
     {comparisons.same + comparisons.different > 0 && <p>기기 보고 기준으로 대조합니다. 실제 적용 여부와 인증 여부는 확인할 수 없습니다.</p>}
+    <p data-testid="policy-impact-summary" aria-label="로컬 반영 후 예상 영향 요약">
+      로컬 반영 후 {impactLabels.stricter} {impacts.stricter}대 · {impactLabels.looser} {impacts.looser}대 · {impactLabels.unchanged} {impacts.unchanged}대 · {impactLabels.unverified} {impacts.unverified}대
+    </p>
+    <p>기존 로컬 설정을 유지한다고 가정해 마지막 기기 보고 유효값과 비교합니다. 실제 적용 여부는 확인할 수 없습니다.</p>
     <label className="rm-policy-results-filter">
-      초안 대비 결과 필터
+      초안·로컬 반영 결과 필터
       <select data-testid="policy-result-filter" value={filter} onChange={(event) =>
         setSelection({ preview, filter: event.currentTarget.value as ResultFilter, sourceFilter })
       }>
@@ -125,6 +149,7 @@ export function PolicyPreviewResults({ preview, rows }: {
             <dt>예상값</dt><dd data-testid="policy-proposed"><strong>{actionLabels[item.proposed]}</strong></dd>
             <dt>충돌</dt><dd>{item.conflict ? "있음" : "없음"}</dd>
             <PolicyRuleSourceFields item={item} />
+            <dt>기기 보고 유효값 대비</dt><dd data-testid="policy-impact">{impactLabels[policyImpact(item)]}</dd>
             {!item.observation && <>
               <dt>로컬 정책</dt><dd>미확인</dd>
               <dt>실제 적용</dt><dd>미확인</dd>

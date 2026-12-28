@@ -91,7 +91,7 @@ test("renders selected order, rule sources, outcomes, conflicts and unknown poli
   assert.doesNotMatch(html, /data-testid="policy-local-gap"/);
   assert.doesNotMatch(html, /<(button|input|textarea|form)\b|tabindex=|contenteditable=/i);
   assert.equal(html.match(/<select\b/g)?.length, 2);
-  assert.match(html, /<label[^>]*>초안 대비 결과 필터<select data-testid="policy-result-filter"/);
+  assert.match(html, /<label[^>]*>초안·로컬 반영 결과 필터<select data-testid="policy-result-filter"/);
   assert.match(html, /<option value="all" selected="">전체<\/option>/);
   for (const [value, label] of [
     ["different", "차이"], ["same", "일치"], ["unknown", "미확인"], ["conflict", "규칙 충돌"],
@@ -136,6 +136,45 @@ test("renders tied decision sources and a reported local denial that differs fro
   assert.match(match, /data-testid="policy-comparison">일치<\/dd>/);
   assert.doesNotMatch(match + unreported, /data-testid="policy-local-gap"/);
   assert.doesNotMatch(unreported, /data-testid="policy-observation"/);
+});
+
+test("renders all policy impact options, counts and row verdicts", () => {
+  const observation = { version: 42, receivedAt: "2026-12-27T00:26:00.123Z" };
+  const extra = device("installation-d", "site-c", null);
+  const selection = [...rows, extra];
+  const items: PolicyPreview["items"] = [
+    { ...preview.items[0], observation, local: "deny", effective: "allow" },
+    { ...preview.items[2], observation, local: "allow", effective: "deny", id: rows[1].id, groupId: "group-a" },
+    { ...preview.items[2], observation, local: "deny", effective: "deny" },
+    { ...preview.items[2], id: extra.id },
+  ];
+  const expectations = [
+    ["stricter", "제한 강화"],
+    ["looser", "제한 완화"],
+    ["unchanged", "동일"],
+    ["unverified", "미확인"],
+  ] as const;
+
+  const html = render(selection, { ...preview, items });
+  const options = html.match(/<select[^>]*data-testid="policy-result-filter"[^>]*>(.*?)<\/select>/)?.[1];
+  assert.ok(options);
+  assert.ok(options.endsWith(expectations.map(([value, label]) =>
+    `<option value="${value}">로컬 반영 후 ${label}</option>`
+  ).join("")));
+  const summary = html.match(/data-testid="policy-impact-summary"[^>]*>([^<]*)</)?.[1];
+  assert.ok(summary);
+  const renderedRows = html.split('data-testid="policy-row">').slice(1);
+  assert.equal(renderedRows.length, expectations.length);
+
+  for (const [index, [value, label]] of expectations.entries()) {
+    assert.match(summary, new RegExp(`${label} 1대`));
+    assert.match(renderedRows[index], new RegExp(
+      `<dt>기기 보고 유효값 대비</dt><dd[^>]*data-testid="policy-impact"[^>]*>${label}</dd>`
+    ));
+    assert.deepEqual(view.filterPolicyResultRows(selection, items, value), [
+      { row: selection[index], item: items[index] },
+    ]);
+  }
 });
 
 test("shows no local denial gap when the draft also denies", () => {

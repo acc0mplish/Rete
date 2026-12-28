@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { PolicyAction, PolicyPreviewItem } from "../../src/components/management/contracts.ts";
 import {
-  localDenialGap, localProjection, matchesRuleSource, ruleSources,
+  localDenialGap, localProjection, matchesRuleSource, policyImpact, ruleSources,
   type RuleSource, type SourceFilter,
 } from "../../src/components/management/policyRuleSources.ts";
 
@@ -23,6 +23,32 @@ const base: PolicyPreviewItem = {
   local: "unknown",
   effective: "unknown",
 };
+
+test("compares every projected and reported restriction level without mutating the item", () => {
+  const expected = [
+    ["unchanged", "stricter", "stricter"],
+    ["looser", "unchanged", "stricter"],
+    ["looser", "looser", "unchanged"],
+  ] as const;
+  const report = Object.freeze({ ...observation });
+  for (const [projectedIndex, proposed] of priorities.entries()) {
+    for (const [effectiveIndex, effective] of priorities.entries()) {
+      const item = Object.freeze({
+        ...base, organization: proposed, proposed, local: "allow", effective, observation: report,
+      } as const);
+      assert.equal(policyImpact(item), expected[projectedIndex][effectiveIndex], `${proposed} vs ${effective}`);
+    }
+  }
+});
+
+test("preserves local denial and marks missing or unknown reports as unverified", () => {
+  const localDeny = { ...base, observation, local: "deny", effective: "deny" } as const;
+  assert.equal(policyImpact(localDeny), "unchanged");
+  assert.equal(policyImpact({ ...localDeny, effective: "approval_required" }), "stricter");
+  assert.equal(policyImpact({ ...base, local: "deny", effective: "allow" }), "unverified");
+  assert.equal(policyImpact({ ...localDeny, effective: "unknown" }), "unverified");
+  assert.equal(policyImpact({ ...localDeny, local: "unknown" }), "unverified");
+});
 
 test("returns every winning source in organization, group, device order across all rule combinations", () => {
   for (const organization of priorities) {
