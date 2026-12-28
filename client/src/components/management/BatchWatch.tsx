@@ -6,6 +6,9 @@ import type {
 import { BatchDevice, useBatchDevice } from "./BatchDevice.tsx";
 import { BatchHistory, matchesBatchHistoryItem } from "./BatchHistory.tsx";
 import { BatchAttemptRow, BatchAttemptSummary } from "./BatchAttempts.tsx";
+import { AttemptFilters } from "./AttemptFilters.tsx";
+import { attemptEvidence, type AttemptKind } from "./attemptEvidence.ts";
+import { attemptLabels } from "./attemptLabels.ts";
 import { BatchBuildRow, BatchBuildSummary } from "./BatchBuilds.tsx";
 import { BatchVersionRow, BatchVersionSummary } from "./BatchVersions.tsx";
 import { BatchFollowUpRow, BatchFollowUpSummary } from "./BatchFollowUp.tsx";
@@ -393,12 +396,24 @@ function BatchWatchResultView({ page, filters, onFilter, readDevice, onAccessErr
 }) {
   const detailId = useId();
   const device = useBatchDevice(page, readDevice, onAccessError, onDeviceMissing);
+  const [attemptFilter, setAttemptFilter] = useState<{
+    page: BatchWatchPage;
+    kind: AttemptKind | "all";
+    generation: number | null;
+  } | null>(null);
+  const currentAttemptFilter = attemptFilter?.page === page ? attemptFilter : null;
+  if (attemptFilter && !currentAttemptFilter) setAttemptFilter(null);
+  const kind = currentAttemptFilter?.kind ?? "all";
+  const generation = currentAttemptFilter?.generation ?? null;
   function changeFilter(next: WatchFilters) {
     device.close();
     onFilter(next);
   }
 
   const attentionDescriptionId = useId();
+  const evidence = page.attempts === undefined ? undefined : attemptEvidence(page);
+  if (evidence === null) return <p role="alert">설치본 시도 기록이 일치하지 않아 결과를 표시할 수 없습니다.</p>;
+
   const counts = new Map<BatchWatchItem["state"], number>();
   for (const { state } of page.items) counts.set(state, (counts.get(state) ?? 0) + 1);
   const followUp = page.asOf ? page.followUp : undefined;
@@ -408,7 +423,10 @@ function BatchWatchResultView({ page, filters, onFilter, readDevice, onAccessErr
   const selection = followUp && !builds && !versions ? recheck : undefined;
   const buildsByDevice = new Map(builds?.map(({ id, build }) => [id, build]));
   const versionsByDevice = new Map(versions?.map(row => [row.id, row]));
-  const items = filterWatchItems(page.items, filters.state, filters.query, filters.attentionOnly, followUpByDevice);
+  const matchingItems = filterWatchItems(page.items, filters.state, filters.query, filters.attentionOnly, followUpByDevice);
+  const items = evidence ? matchingItems.filter(item =>
+    (kind === "all" || evidence.get(item.id) === kind) && (generation === null || item.generation === generation)
+  ) : matchingItems;
   const attemptsByDevice = new Map(page.attempts?.map(row => [row.id, row]));
   return <>
     <dl data-testid="batch-watch-summary">
@@ -445,7 +463,15 @@ function BatchWatchResultView({ page, filters, onFilter, readDevice, onAccessErr
     <p id={attentionDescriptionId}>{followUp
       ? "원작업에서 제외되거나 미완료된 기기와 현재 보고 상태가 정상 외인 기기를 표시합니다."
       : "후속 점검 대상은 보고 정지, 기존 확인 진행 중, 만료, 중단, 취소 상태입니다."}</p>
-    <button type="button" data-testid="batch-watch-clear" onClick={() => changeFilter(emptyFilters)}>필터 초기화</button>
+    {evidence && <AttemptFilters items={page.items} evidence={evidence} kind={kind} generation={generation}
+      onChange={(nextKind, nextGeneration) => {
+        device.close();
+        setAttemptFilter({ page, kind: nextKind, generation: nextGeneration });
+      }} />}
+    <button type="button" data-testid="batch-watch-clear" onClick={() => {
+      setAttemptFilter(null);
+      changeFilter(emptyFilters);
+    }}>필터 초기화</button>
     <p role="status">
       결과 {items.length}대 / 전체 {page.items.length}대
       {items.length === 0 && " · 선택한 필터에 맞는 기기가 없습니다."}
@@ -457,6 +483,7 @@ function BatchWatchResultView({ page, filters, onFilter, readDevice, onAccessErr
         const followUpRow = followUpByDevice.get(item.id);
         const build = buildsByDevice.get(item.id);
         const version = versionsByDevice.get(item.id);
+        const rowEvidence = evidence?.get(item.id);
         return <li key={item.id} data-testid="batch-watch-row">
           {selection && canRecheck(item, followUpRow) && <RecheckChoice id={item.id}
             checked={selection.ids.includes(item.id)} onToggle={() => selection.onToggle(item.id)} />}
@@ -464,8 +491,14 @@ function BatchWatchResultView({ page, filters, onFilter, readDevice, onAccessErr
             <dt>기기 ID</dt><dd><code>{item.id}</code></dd>
             <dt>개별 확인 작업 ID</dt><dd>{item.watchId === null ? "미생성" : <code>{item.watchId}</code>}</dd>
             <dt>세대</dt><dd>{item.generation}</dd>
+            {rowEvidence !== undefined && <>
+              <dt>설치본 시도 근거</dt>
+              <dd data-testid="batch-attempt-evidence">등록 세대 {item.generation} · {attemptLabels[rowEvidence]}</dd>
+            </>}
             <dt>{followUp ? "원작업 상태" : "상태"}</dt><dd>{labels[item.state]}</dd>
-            <dt>안내</dt><dd>{watchAdvice(item.state)}</dd>
+            <dt>안내</dt><dd>{rowEvidence === "checking"
+              ? "결과 미확인. 반복 실행을 피하고 현장 저널과 예정 순번을 대조하세요."
+              : watchAdvice(item.state)}</dd>
             <dt>종료 시각</dt><dd>{item.finishedAt === null ? "—" : watchTime(item.finishedAt)}</dd>
             <dt>수신 순번</dt><dd>{item.sequence ?? "—"}</dd>
           </dl>

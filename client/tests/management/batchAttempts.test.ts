@@ -31,9 +31,9 @@ const attempt: ReportWatchAttempt = {
 const ordinary: BatchWatchPage = {
   operationId, scopeRevision, startedAt, snapshotHash: "a".repeat(64),
   items: [
-    { id: "matched", generation: 1, state: "received", watchId: "watch-1", finishedAt: asOf, sequence: 42 },
-    { id: "unknown", generation: 1, state: "waiting", watchId: "watch-2", finishedAt: null, sequence: null },
-    { id: "ordinary", generation: 1, state: "received", watchId: "watch-3", finishedAt: asOf, sequence: 43 },
+    { id: "matched", generation: 1, state: "received", watchId: "00000000-0000-4000-8000-000000000001", finishedAt: "2026-12-27T00:00:30.000Z", sequence: 42 },
+    { id: "unknown", generation: 1, state: "waiting", watchId: "00000000-0000-4000-8000-000000000002", finishedAt: null, sequence: null },
+    { id: "ordinary", generation: 1, state: "received", watchId: "00000000-0000-4000-8000-000000000003", finishedAt: asOf, sequence: 43 },
     { id: "excluded", generation: 1, state: "busy", watchId: null, finishedAt: null, sequence: null },
   ],
 };

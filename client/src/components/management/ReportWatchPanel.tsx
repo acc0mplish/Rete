@@ -119,6 +119,7 @@ function ReportWatchContent({ control, inventory, scopeRevision, onAccessError, 
         다음 상태 보고 확인 {open ? "접기" : "펼치기"}
       </button>
       <div id={content} className="rm-report-watch-content" hidden={!open}>
+        <p>현재 등록 세대 {control.generation}</p>
         <p>15분 동안 서버에 수락되는 다음 정기 보고를 확인합니다. 기기에 보고를 요청하거나 보고 주기를 변경하지 않습니다.</p>
         {state.kind === "pending" && <p role="status">확인 중입니다.</p>}
         {state.kind === "unavailable" && <p role="alert">기록을 조회하지 못했습니다.</p>}

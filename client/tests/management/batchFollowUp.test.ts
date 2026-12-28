@@ -25,20 +25,22 @@ const { BatchWatch, BatchWatchResults, batchWatchReducer, settleBatchWatch } =
 const operationId = "d837fafd-7638-4893-a141-28a57b518275";
 const scopeRevision = "scope-1";
 const startedAt = "2026-12-27T00:00:00.000Z";
-const asOf = "2026-12-27T00:02:00.000Z";
+const normalReportAt = "2026-12-27T00:14:00.000Z";
+const asOf = "2026-12-27T00:15:00.000Z";
+const reportedWatchId = "abc3fafd-7638-4893-a141-28a57b518275";
 const ordinary: BatchWatchPage = {
   operationId, scopeRevision, startedAt, snapshotHash: "a".repeat(64),
   items: [
-    { id: "reported", generation: 1, state: "received", watchId: "watch-a", finishedAt: startedAt, sequence: 42 },
+    { id: "reported", generation: 1, state: "received", watchId: reportedWatchId, finishedAt: startedAt, sequence: 42 },
     { id: "excluded", generation: 1, state: "busy", watchId: null, finishedAt: null, sequence: null },
-    { id: "normal", generation: 1, state: "waiting", watchId: "watch-b", finishedAt: null, sequence: null },
-    { id: "expired", generation: 1, state: "expired", watchId: "watch-c", finishedAt: asOf, sequence: null },
+    { id: "normal", generation: 1, state: "received", watchId: "b6b88a61-8f1b-4a82-86ad-7450e8439c16", finishedAt: normalReportAt, sequence: 25 },
+    { id: "expired", generation: 1, state: "expired", watchId: "cb475683-62a2-4ef0-a88a-ded18d212972", finishedAt: asOf, sequence: null },
   ],
 };
 const followUp = [
   { id: "reported", status: "suspended", lastReportAt: asOf, lastSequence: 43 },
-  { id: "excluded", status: "normal", lastReportAt: startedAt, lastSequence: 30 },
-  { id: "normal", status: "normal", lastReportAt: startedAt, lastSequence: 25 },
+  { id: "excluded", status: "normal", lastReportAt: asOf, lastSequence: 30 },
+  { id: "normal", status: "normal", lastReportAt: normalReportAt, lastSequence: 25 },
   { id: "expired", status: "outage", lastReportAt: null, lastSequence: null },
 ] as const satisfies NonNullable<BatchWatchPage["followUp"]>;
 const selected: BatchWatchPage = { ...ordinary, asOf, followUp };
@@ -72,8 +74,8 @@ test("follow-up attention combines original and current status with state and ID
   const { items } = ordinary;
   assert.deepEqual(filterWatchItems(items, "all", "", true, rows), [items[0], items[1], items[3]]);
   assert.deepEqual(filterWatchItems(items, "all", "", true), [items[1], items[3]]);
-  assert.deepEqual(filterWatchItems(items, "received", " WATCH-A ", true, rows), [items[0]]);
-  assert.deepEqual(filterWatchItems(items, "expired", "watch-a", true, rows), []);
+  assert.deepEqual(filterWatchItems(items, "received", ` ${reportedWatchId.toUpperCase()} `, true, rows), [items[0]]);
+  assert.deepEqual(filterWatchItems(items, "expired", reportedWatchId, true, rows), []);
   assert.deepEqual(filterWatchItems(items, "all", "", false, rows), items);
 });
 

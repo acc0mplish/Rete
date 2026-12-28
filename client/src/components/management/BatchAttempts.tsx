@@ -18,6 +18,7 @@ export function BatchAttemptSummary({ asOf, rows }: { readonly asOf: string; rea
       <dt>시도 조회 제외</dt><dd>{excluded}대</dd>
     </dl>
     <p>수신 확인은 정기 보고 수신 여부입니다. 동일 순번 보고 수락은 설치본 시도의 예정 순번과 일치한 경우입니다.</p>
+    {checking > 0 && <p>원작업의 정기 보고가 수신되었더라도 결과 미확인 시도는 현장 설치본의 저널과 예정 보고 순번을 대조해 주세요. 작업을 다시 실행하지 마세요.</p>}
   </div>;
 }
 

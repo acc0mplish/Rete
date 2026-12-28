@@ -1,0 +1,43 @@
+.rm-attempt-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--klic-component-field-spacing-internal);
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+}
+
+.rm-attempt-filters label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--klic-component-field-spacing-internal);
+  flex: 1 1 8rem;
+  min-width: 0;
+  max-width: 100%;
+  font: inherit;
+}
+
+.rm-attempt-filters select {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  padding: var(--klic-component-field-spacing-internal);
+  border: 1px solid var(--klic-component-block-color-border);
+  border-radius: var(--klic-component-card-radius-default);
+  font: inherit;
+  background: transparent;
+  color: inherit;
+}
+
+@media (max-width: 320px) {
+  .rm-attempt-filters {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .rm-attempt-filters label {
+    flex: 1 1 auto;
+  }
+}
