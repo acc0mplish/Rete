@@ -63,9 +63,9 @@ function validTargetId(id: unknown): id is string {
   return typeof id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(id);
 }
 
-export function validBulkPreflightRequest(value: unknown): value is BulkPreflightRequest {
+export function validBulkPreflightRequest(value: unknown, maxTargets = 100): value is BulkPreflightRequest {
   if (!hasKeys(value, ["targets"]) || !Array.isArray(value.targets) ||
-      value.targets.length < 1 || value.targets.length > 100) return false;
+      value.targets.length < 1 || value.targets.length > maxTargets) return false;
 
   const seen = new Set<string>();
   for (const target of value.targets) {

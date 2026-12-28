@@ -2718,11 +2718,12 @@ test('bulk preflight HTTPS POST protects the full bounded request', async t => {
   expectError(await send({ 'Content-Type': 'text/plain' }), 415, 'unsupported-media-type');
   expectError(await send({ 'Content-Length': 32769 }, ' '.repeat(32769)), 413, 'body-too-large');
   expectError(await send({ 'Transfer-Encoding': 'chunked' }, ' '.repeat(32769)), 413, 'body-too-large');
+  const targets = Array.from({ length: 121 }, (_, id) => ({ ...target, id: String(id) }));
   for (const invalid of [
     '{', 'null', '{}', JSON.stringify({ ...body, extra: true }),
     ...[[], [target, target], [{ ...target, name: 'extra' }], [{ ...target, id: '/' }],
       [{ ...target, editVersion: 'bad' }],
-      Array.from({ length: 101 }, (_, id) => ({ ...target, id: String(id) })),
+      targets,
     ].map(targets => JSON.stringify({ targets })),
   ]) {
     expectError(await send({}, invalid), 400, 'invalid-preflight-preview');
@@ -2744,10 +2745,11 @@ test('bulk preflight HTTPS POST protects the full bounded request', async t => {
   assert.equal(previewPreflight.mock.callCount(), 0);
 
   revision = () => 'scope';
-  const result = await send({}, JSON.stringify(body).padEnd(32768));
+  const fullBody = { targets: targets.slice(0, 120) };
+  const result = await send({}, JSON.stringify(fullBody).padEnd(32768));
   assert.equal(result.status, 200);
   assert.deepEqual(JSON.parse(result.body), preview);
-  assert.deepEqual(previewPreflight.mock.calls[0].arguments, [admin, body]);
+  assert.deepEqual(previewPreflight.mock.calls[0].arguments, [admin, fullBody]);
   const optedIn = await send(evidenceHeader);
   assert.equal(optedIn.status, 200);
   assert.deepEqual(JSON.parse(optedIn.body), withEvidence);

@@ -187,6 +187,14 @@
 - 관리자 `POST /api/management/preflight-preview`에 `X-Rete-Version-Evidence: 1`을 한 번 보내면 각 행에 `versionEvidence`가 추가된다. 요청 본문은 그대로이며 빈 값, 중복, 기타 값은 400 `invalid-preflight-preview`다.
 - `versionEvidence`는 `source`, `version`, `target`, `state`, `receivedAt`을 담는다. 마지막 수락 보고의 출처는 `desktop` 또는 `other`다. 상태는 목표와 비교한 `below` 또는 `met`이며 목표가 없으면 `unconfigured`다. 미보고는 `unreported`와 `unknown`을 반환하고 나머지 세 필드는 `null`이다. 정지·장애·지연·미래 시각에도 마지막 수락 보고 값은 유지된다. 손상된 데스크톱 근거는 503이다. 버전 근거는 설치 실행이나 접속을 허가하지 않는다.
 
+#### 최대 120대 설치 전 점검과 후속 조회 (PRD-216)
+
+관리자 `POST /api/management/preflight-preview`만 요청당 고유 기기 1~120대를 허용한다. 121대는 `400 invalid-preflight-preview`로 거부한다. 32 KiB 본문 제한과 권한·세대·선택 검증은 기존대로 적용한다. 정책 미리보기, 편집, 작업 발행 등 다른 API의 상한과 개인 모드는 그대로다.
+
+관리 콘솔은 선택한 대상 전체를 선택 순서대로 단일 요청에 보낸다. 후속 조회도 최초 대상과 순서를 유지하며 최초 제외 대상과 단계 배정을 고정한다. 예를 들어 120대 중 8대를 제외하고 나머지 112대의 OS·아키텍처·목표 버전이 같으면 5대, 20대, 40대, 47대 순으로 검토한다.
+
+구 서버의 설치 전 점검은 요청당 최대 100대다. 101~120대를 한 번에 조회하려면 PRD-216을 지원하는 서버가 필요하다. 점검과 후속 조회는 보고 근거를 검토하는 기능이다. 실제 배포·설치를 실행하거나 호환성·서명을 검증하거나 다음 단계로 자동 확대하지 않는다.
+
 #### OIDC 조직 관리자 다중 인증(MFA)
 
 서버 설정 `server.json`의 `oidc.requireAdminMfa`를 `true`로 설정하고 서버를 재시작하면 등록된 관리자에게 MFA를 요구한다. 생략하거나 `false`로 설정하면 기존 로그인 방식을 유지한다. `null`, 문자열 `"true"` 등 JSON 불리언 이외의 값은 서버 기동 시 거부한다.

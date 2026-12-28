@@ -218,14 +218,14 @@ export async function preflightPreviewBody(req) {
   }
   const code = 'invalid-preflight-preview';
   const body = await readJson(req, 32 * 1024, code);
-  if (!body || Object.keys(body).length !== 1 || !validVersionedTargets(body.targets)) {
+  if (!body || Object.keys(body).length !== 1 || !validVersionedTargets(body.targets, 120)) {
     throw new RequestError(400, code);
   }
   return body;
 }
 
-function validVersionedTargets(targets) {
-  if (!Array.isArray(targets) || targets.length < 1 || targets.length > 100) return false;
+function validVersionedTargets(targets, maxTargets = 100) {
+  if (!Array.isArray(targets) || targets.length < 1 || targets.length > maxTargets) return false;
   const seen = new Set();
   for (const target of targets) {
     if (!target || Object.keys(target).length !== 2 || !validId(target.id) ||

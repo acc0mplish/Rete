@@ -63,13 +63,56 @@ test("bulk preflight posts scoped targets and validates the entire response", as
   }
 
   const calls = fetch.mock.callCount();
-  for (const targets of [[], [body.targets[0], body.targets[0]], [{ id: "pc1", editVersion: "bad" }],
-    Array.from({ length: 101 }, (_, index) => ({ id: String(index), editVersion: "a".repeat(64) }))]) {
+  for (const targets of [[], [body.targets[0], body.targets[0]], [{ id: "pc1", editVersion: "bad" }]]) {
     assert.deepEqual(await inventory.previewPreflight!({ targets }, request), {
       ok: false, error: { status: 400, code: "invalid-preflight-preview" },
     });
   }
   assert.equal(fetch.mock.callCount(), calls);
+});
+
+test("bulk preflight accepts 120 ordered targets and validates the last target in both directions", async t => {
+  const targets = Array.from({ length: 121 }, (_, index) => ({
+    id: `pc${index}`, editVersion: "a".repeat(64),
+  }));
+  const preview = { targets: targets.slice(0, 120) };
+  const items = preview.targets.map(({ id }) => ({ ...never, id }));
+  let payload = { ...page, items };
+  const fetch = t.mock.method(globalThis, "fetch", async (_url: string, _init: RequestInit) => Response.json(payload));
+
+  assert.deepEqual(await inventory.previewPreflight!(preview, request), { ok: true, data: payload });
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.equal(fetch.mock.calls[0].arguments[1].body, JSON.stringify(preview));
+
+  payload = { ...payload, items: [...items.slice(0, -1), { ...items[119], generation: 0 }] };
+  assert.deepEqual(await inventory.previewPreflight!(preview, request), unavailable);
+  payload = { ...payload, items: [...items.slice(0, -1), { ...items[119], id: targets[120].id }] };
+  assert.deepEqual(await inventory.previewPreflight!(preview, request), unavailable);
+
+  const calls = fetch.mock.callCount();
+  for (const invalid of [targets, [...targets.slice(0, 119), { ...targets[119], editVersion: "bad" }],
+    [...targets.slice(0, 119), targets[0]]]) {
+    assert.deepEqual(await inventory.previewPreflight!({ targets: invalid }, request), {
+      ok: false, error: { status: 400, code: "invalid-preflight-preview" },
+    });
+  }
+  assert.equal(fetch.mock.callCount(), calls);
+});
+
+test("starting a batch watch retains its 100-target request limit", async t => {
+  const targets = Array.from({ length: 101 }, (_, index) => ({
+    id: `pc${index}`, editVersion: "a".repeat(64),
+  }));
+  const operationId = "12345678-abcd-4abc-8abc-123456789abc";
+  const fetch = t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 401 }));
+
+  assert.deepEqual(await inventory.startWatchBatch!({ operationId, targets: targets.slice(0, 100) }, request), {
+    ok: false, error: { status: 401, code: "unauthenticated" },
+  });
+  assert.deepEqual(await inventory.startWatchBatch!({ operationId, targets }, request), {
+    ok: false, error: { status: 400, code: "invalid-watch-batch" },
+  });
+  assert.equal(fetch.mock.callCount(), 1);
 });
 
 test("bulk preflight preserves late authorization failures and maps only known request errors", async t => {

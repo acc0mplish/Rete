@@ -14,7 +14,7 @@ export type RolloutPlan = {
 
 export function rolloutPlan(page: BulkPreflightPage): RolloutPlan | null {
   const { asOf, items } = page;
-  if (!validTimestamp(asOf) || !Array.isArray(items) || items.length < 1 || items.length > 100) return null;
+  if (!validTimestamp(asOf) || !Array.isArray(items) || items.length < 1 || items.length > 120) return null;
   const asOfMillis = Date.parse(asOf);
   const seen = new Set<string>();
   for (const item of items) {

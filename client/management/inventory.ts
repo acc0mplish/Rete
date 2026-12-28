@@ -556,7 +556,7 @@ export const inventory: Inventory<LiveInventoryRequest> = {
   },
   async previewPreflight(body, { signal, scopeRevision, includeVersionEvidence, staleOnIdentityMismatch }): Promise<BulkPreflightResult> {
     signal?.throwIfAborted();
-    if (!validBulkPreflightRequest(body)) {
+    if (!validBulkPreflightRequest(body, 120)) {
       return { ok: false, error: { status: 400, code: "invalid-preflight-preview" } };
     }
     const request = { targets: body.targets.map(({ id, editVersion }) => ({ id, editVersion })) };

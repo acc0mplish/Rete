@@ -22,6 +22,7 @@ test("caps stages at 5, 20 and 40, omits empty stages, and preserves every devic
   const boundaries: [number, number[]][] = [
     [1, [1]], [5, [5]], [6, [5, 1]], [25, [5, 20]], [26, [5, 20, 1]],
     [65, [5, 20, 40]], [66, [5, 20, 40, 1]], [100, [5, 20, 40, 35]],
+    [101, [5, 20, 40, 36]], [120, [5, 20, 40, 55]],
   ];
   for (const [count, sizes] of boundaries) {
     const items = Array.from({ length: count }, (_, index) => candidate(index));
@@ -38,7 +39,7 @@ test("caps stages at 5, 20 and 40, omits empty stages, and preserves every devic
     })));
   }
   assert.equal(rolloutPlan(page([])), null);
-  assert.equal(rolloutPlan(page(Array.from({ length: 101 }, (_, index) => candidate(index)))), null);
+  assert.equal(rolloutPlan(page(Array.from({ length: 121 }, (_, index) => candidate(index)))), null);
 });
 
 test("groups by OS, report architecture and target in first-seen order, keeping original indexes", () => {

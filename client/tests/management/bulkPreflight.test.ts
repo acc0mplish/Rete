@@ -49,9 +49,9 @@ const page: BulkPreflightPage = {
   ],
 };
 
-test("requires 1–100 unique targets with valid edit versions and preserves selection order", () => {
-  const rows = Array.from({ length: 101 }, (_, index) => ({ id: `pc-${index}`, editVersion }));
-  assert.deepEqual(view.bulkPreflightTargets(rows.slice(0, 100)), rows.slice(0, 100));
+test("requires 1–120 unique targets with valid edit versions and preserves selection order", () => {
+  const rows = Array.from({ length: 121 }, (_, index) => ({ id: `pc-${index}`, editVersion }));
+  assert.deepEqual(view.bulkPreflightTargets(rows.slice(0, 120)), rows.slice(0, 120));
   assert.deepEqual(view.bulkPreflightTargets([rows[1], rows[0]]), [rows[1], rows[0]]);
   for (const invalid of [
     [], rows, [rows[0], rows[0]], [{ id: "pc" }], [{ id: "pc", editVersion: "b" }],

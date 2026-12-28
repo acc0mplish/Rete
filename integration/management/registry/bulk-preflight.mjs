@@ -23,7 +23,7 @@ function hasKeys(value, keys) {
 
 function targetIds(body) {
   if (!hasKeys(body, ['targets']) || !Array.isArray(body.targets) ||
-      body.targets.length < 1 || body.targets.length > 100) fail(400, 'invalid-preflight-preview')
+      body.targets.length < 1 || body.targets.length > 120) fail(400, 'invalid-preflight-preview')
 
   const ids = new Set()
   for (const target of body.targets) {

@@ -133,15 +133,28 @@ test('only latest binding and sequence within the inclusive age window provide c
     [asOf, '2026-01-01T00:02:00.000Z', null, null, null, null, null])
 })
 
-test('validates entire request, authorization and versions and accepts at most 100 targets', t => {
-  const { registry, devices, body } = fixture(t, 101)
+test('validates entire request, authorization and versions and accepts at most 120 targets', t => {
+  const { registry, devices, body, report } = fixture(t, 121, { versionTargets: { linux: '2.0.0' } })
+  devices.forEach((_, index) => {
+    if (index % 2) report(index, 'linux')
+  })
   const ids = devices.map(device => device.id).reverse()
-  const request = body(ids.slice(0, 100))
-  assert.deepEqual(registry.previewPreflight(admin, request).items.map(item => item.id), ids.slice(0, 100))
-  const [first, second] = request.targets
+  const selected = ids.slice(0, 120)
+  const request = body(selected)
+  const legacy = registry.previewPreflight(admin, request)
+  assert.deepEqual(legacy.items.map(item => item.id), selected)
+  const reported = { source: 'other', version: '1.0.0', target: '2.0.0', state: 'below', receivedAt: asOf }
+  const unreported = { source: 'unreported', version: null, target: null, state: 'unknown', receivedAt: null }
+  assert.deepEqual(registry.previewPreflight(admin, request, true), {
+    ...legacy,
+    items: legacy.items.map((item, index) => ({ ...item, versionEvidence: index % 2 ? reported : unreported })),
+  })
+  const [first] = request.targets
   const invalid = { status: 400, code: 'invalid-preflight-preview' }
+  const oversized = body(ids)
+  assert.throws(() => registry.previewPreflight(admin, oversized, true), invalid)
   for (const malformed of [
-    null, body(ids), { targets: [] }, { targets: [first, first] }, { targets: [first, null] },
+    null, oversized, { targets: [] }, { targets: [first, first] }, { targets: [first, null] },
     { targets: [{ ...first, editVersion: 'short' }] },
     { targets: [{ ...first, editVersion: first.editVersion + '\n' }] },
     { targets: [{ ...first, generation: 1 }] }, { ...request, scopeRevision: 'extra' },
@@ -154,8 +167,11 @@ test('validates entire request, authorization and versions and accepts at most 1
     assert.throws(() => registry.previewPreflight(null, request, includeVersionEvidence),
       { status: 401, code: 'unauthenticated' })
   }
-  registry.assign(admin, { targets: [second], changes: { group: 'Office' } })
-  assert.throws(() => registry.previewPreflight(admin, request), { status: 409, code: 'stale-preflight-preview' })
+  registry.assign(admin, { targets: [request.targets.at(-1)], changes: { group: 'Office' } })
+  for (const includeVersionEvidence of [undefined, true]) {
+    assert.throws(() => registry.previewPreflight(admin, request, includeVersionEvidence),
+      { status: 409, code: 'stale-preflight-preview' })
+  }
   assert.throws(() => registry.previewPreflight(admin, {
     targets: [...request.targets.slice(1), { ...first, id: 'absent' }],
   }), { status: 404, code: 'not-found' })

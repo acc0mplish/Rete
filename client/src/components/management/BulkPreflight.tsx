@@ -18,7 +18,7 @@ import {
 } from "./PreflightVersions.tsx";
 import "./bulkPreflight.css";
 
-const MAX_TARGETS = 100;
+const MAX_TARGETS = 120;
 const STATUS_LABELS = {
   suspended: "보고 정지",
   outage: "수집 장애",
@@ -233,7 +233,7 @@ export function BulkPreflight({ rows, inventory, scopeRevision, onAccessError, o
       </label>
     </div>
     {!targets && <p>{rows.length > MAX_TARGETS
-      ? "설치 전 점검은 최대 100대까지 조회할 수 있습니다."
+      ? `설치 전 점검은 최대 ${MAX_TARGETS}대까지 조회할 수 있습니다.`
       : "선택한 기기 정보를 다시 조회한 뒤 선택해 주세요."}</p>}
     {state.kind === "loading" && <p role="status">설치 전 점검을 조회하는 중입니다.</p>}
     {state.kind === "error" && <p role="alert">{state.message}</p>}
