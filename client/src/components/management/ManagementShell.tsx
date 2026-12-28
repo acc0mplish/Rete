@@ -496,7 +496,8 @@ function ConsoleSession({
                 onboardingQueue={mountAdminPanels && (inventory.listOnboarding || showFieldQueue) && <>
                   {inventory.listOnboarding &&
                     <OnboardingQueue key={JSON.stringify(["OnboardingQueue", sessionKey, refreshVersion])}
-                      inventory={inventory} session={account} onAccessError={onSelectionAccessError} />}
+                      inventory={inventory} session={account} onAccessError={onSelectionAccessError}
+                      onAssetAccessError={onAssetAccessError} />}
                   {showFieldQueue && <FieldRecoveryQueue key={JSON.stringify(["FieldRecoveryQueue", sessionKey, refreshVersion])}
                       inventory={inventory} session={account} onAccessError={onSelectionAccessError}
                       onBrowseClients={onBrowseClients} checking={checking} />}

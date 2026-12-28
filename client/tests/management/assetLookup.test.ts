@@ -74,9 +74,10 @@ test("results compare only recorded generations and preserve simultaneous report
   const render = (record: AssetRecord | null, expected: number | null) =>
     renderToStaticMarkup(createElement(view.AssetLookupResult, { data: { ...data, record }, expected }));
   const markup = render(active, 2);
-  for (const label of ["활성 등록", "현장 기기", " 서울 +&amp; ", "설치본 교체", "첫 보고 대기", "보고 정지", "사업장 보고 수집 장애", ">일치<"]) {
+  for (const label of ["활성 등록", "현장 기기", " 서울 +&amp; ", "설치본 교체", "보고 수신 이력 없음", "보고 정지", "사업장 보고 수집 장애", ">일치<"]) {
     assert.ok(markup.includes(label), label);
   }
+  assert.doesNotMatch(markup, /첫 보고 대기/);
   assert.match(render(active, 1), />불일치</);
   assert.doesNotMatch(render(active, null), /기대 세대 대조/);
   assert.match(render({ ...active, lastReportAt: "2026-12-27T00:00:00.001Z" }, null), /조회 기준 시각보다 늦습니다/);
@@ -84,6 +85,14 @@ test("results compare only recorded generations and preserve simultaneous report
   assert.match(render({ kind: "planned", siteId, name: "설치 예정 자산" }, 2), /설치 예정.*비교 불가/);
   assert.match(render({ kind: "retired", siteId, generation: 2, retiredAt: asOf }, 2), /퇴역.*>일치<.*퇴역 기록이 보존/);
   assert.match(render(null, 2), /확인 가능한 기록 없음.*비교 불가/);
+});
+
+test("an active unsuspended installation without a report shows first-report waiting", () => {
+  const markup = renderToStaticMarkup(createElement(view.AssetLookupResult, {
+    data: { ...data, record: { ...active, suspended: false } }, expected: null,
+  }));
+  assert.match(markup, /첫 보고 대기/);
+  assert.doesNotMatch(markup, /보고 수신 이력 없음|보고 정지/);
 });
 
 test("read sends only exact ID, revision and signal, and validates the exact site ID", async () => {

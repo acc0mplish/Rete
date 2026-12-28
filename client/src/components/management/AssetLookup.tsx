@@ -83,7 +83,8 @@ export function AssetLookupResult({ data, expected }: {
         {record?.kind === "active" && <>
           <dt>마지막 등록 사건</dt><dd>{EVENTS[record.event]} · <Timestamp value={record.recordedAt} /></dd>
           <dt>마지막 보고 수신</dt>
-          <dd>{record.lastReportAt === null ? "첫 보고 대기" : <Timestamp value={record.lastReportAt} />}</dd>
+          <dd>{record.lastReportAt !== null ? <Timestamp value={record.lastReportAt} />
+            : record.suspended ? "보고 수신 이력 없음" : "첫 보고 대기"}</dd>
         </>}
         {record?.kind === "retired" && <><dt>퇴역 시각</dt><dd><Timestamp value={record.retiredAt} /></dd></>}
         {expected !== null && <>

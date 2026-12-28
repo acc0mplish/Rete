@@ -7,6 +7,7 @@ import { EnrollmentReviewPanel } from "./EnrollmentReviewPanel.tsx";
 import { EnrollmentExceptionPanel } from "./EnrollmentExceptionPanel.tsx";
 import { EnrollmentCodeSummaryPanel } from "./EnrollmentCodeSummaryPanel.tsx";
 import { PlannedAudit } from "./PlannedAudit.tsx";
+import { RegistryRecheck } from "./RegistryRecheck.tsx";
 import { OnboardingExceptionCounts, OnboardingExceptionRow, OnboardingExceptionSelect } from "./OnboardingExceptions.tsx";
 import {
   canManageEnrollmentException, canReviewEnrollment, supportsOnboardingException, supportsOnboardingReview,
@@ -107,13 +108,14 @@ interface OnboardingQueueProps {
   readonly inventory: OnboardingReader;
   readonly session: ManagementSession;
   readonly onAccessError: (error: InventoryError) => void;
+  readonly onAssetAccessError?: (error: InventoryError) => void;
 }
 
 type OnboardingSelection =
   | { id: DeviceId; kind: "review" | "exception" }
-  | { id: DeviceId; siteId: OnboardingItem["siteId"]; kind: "audit" };
+  | { id: DeviceId; siteId: OnboardingItem["siteId"]; kind: "audit" | "registry" };
 
-function OnboardingList({ inventory, session, onAccessError, reviewSupported, exceptionSupported }: OnboardingQueueProps & {
+function OnboardingList({ inventory, session, onAccessError, onAssetAccessError, reviewSupported, exceptionSupported }: OnboardingQueueProps & {
   readonly reviewSupported: boolean;
   readonly exceptionSupported: boolean;
 }) {
@@ -138,7 +140,7 @@ function OnboardingList({ inventory, session, onAccessError, reviewSupported, ex
     collection !== filters.collection || activeAge !== filters.age || activeReview !== filters.review ||
     activeException !== filters.exception;
   const expired = failure?.code === "cursor-expired";
-  const showAudit = selection === null || selection.kind === "audit";
+  const showLookups = selection === null || selection.kind === "audit" || selection.kind === "registry";
 
   return (
     <div className="onboarding-list">
@@ -266,12 +268,13 @@ function OnboardingList({ inventory, session, onAccessError, reviewSupported, ex
             const reviewOpen = selection?.id === row.id && selection.kind === "review";
             const exceptionOpen = selection?.id === row.id && selection.kind === "exception";
             const auditOpen = selection?.kind === "audit" && selection.id === row.id && selection.siteId === row.siteId;
+            const registryOpen = selection?.kind === "registry" && selection.id === row.id && selection.siteId === row.siteId;
             return (
               <li key={row.id} className="onboarding-row" data-testid="onboarding-row">
                 <strong>{row.name}</strong>
                 <div>기기 ID {row.id}</div>
                 <div>사업장 {sites.get(row.siteId)}</div>
-                <div>{STAGE_LABELS[row.stage]} · {row.generation === null ? "미등록" : `등록 ${row.generation}세대`}</div>
+                <div>목록 조회 당시 · {STAGE_LABELS[row.stage]} · {row.generation === null ? "미등록" : `등록 ${row.generation}세대`}</div>
                 <div>{COLLECTION_LABELS[row.collectionOutage ? "outage" : "unflagged"]}</div>
                 {row.stage === "awaiting" && filters.age !== undefined && page.asOf &&
                   <OnboardingWait since={row.since} asOf={page.asOf} />}
@@ -280,10 +283,14 @@ function OnboardingList({ inventory, session, onAccessError, reviewSupported, ex
                 )}
                 {filters.exception !== undefined && row.exception !== undefined &&
                   <OnboardingExceptionRow exception={row.exception} />}
-                {showAudit && <PlannedAudit
+                {showLookups && <PlannedAudit
                   inventory={inventory} session={session} onAccessError={onAccessError} row={row}
                   open={auditOpen}
                   onToggle={() => setSelection(auditOpen ? null : { id: row.id, siteId: row.siteId, kind: "audit" })} />}
+                {showLookups && onAssetAccessError && <RegistryRecheck
+                  inventory={inventory} session={session} onAccessError={onAssetAccessError} row={row}
+                  open={registryOpen}
+                  onToggle={() => setSelection(registryOpen ? null : { id: row.id, siteId: row.siteId, kind: "registry" })} />}
                 {row.reviewState !== "missing" && canReviewEnrollment(inventory, session, row) && <>
                   <button type="button" className="org-button" data-testid="enrollment-toggle"
                     aria-expanded={reviewOpen} aria-controls={reviewContent + row.id}
@@ -308,7 +315,8 @@ function OnboardingList({ inventory, session, onAccessError, reviewSupported, ex
                       inventory={inventory} session={session} row={row} onAccessError={onAccessError} />}
                   </div>
                 </>}
-                {row.stage === "suspended" && <div>보고를 재개할 때까지 보고를 수신할 수 없습니다.</div>}
+                {row.stage === "suspended" &&
+                  <div>목록 조회 당시 보고가 정지된 상태였습니다. 보고를 재개할 때까지 보고를 수신할 수 없습니다.</div>}
               </li>
             );
           })}
@@ -332,6 +340,7 @@ export function OnboardingQueue(props: OnboardingQueueProps) {
       !props.session.permissions.organization) return null;
   const reviewSupported = supportsOnboardingReview(props.inventory, props.session);
   const exceptionSupported = supportsOnboardingException(props.session);
+  const { organization, principal, scopeRevision } = props.session;
   return (
     <section className="org-card onboarding-queue" aria-label="등록·첫 보고 대기">
       <button className="org-button" type="button" data-testid="onboarding-toggle"
@@ -339,7 +348,8 @@ export function OnboardingQueue(props: OnboardingQueueProps) {
         등록·첫 보고 대기
       </button>
       <div id={id} hidden={!open}>
-        {open && <OnboardingList key={JSON.stringify([reviewSupported, exceptionSupported])} {...props}
+        {open && <OnboardingList
+          key={JSON.stringify([organization.id, principal.id, scopeRevision, reviewSupported, exceptionSupported])} {...props}
           reviewSupported={reviewSupported} exceptionSupported={exceptionSupported} />}
       </div>
     </section>
