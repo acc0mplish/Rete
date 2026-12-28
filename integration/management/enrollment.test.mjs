@@ -107,6 +107,47 @@ test('existing active binding is observed at migration and orders same-time even
   assert.deepEqual(run([device('s2')], enrollment), migrated)
 })
 
+test('detail keeps the latest 20 recorded transitions across a server clock rollback', t => {
+  const { run } = fixture(t)
+  const start = Date.UTC(2026, 0, 2)
+  t.mock.timers.enable({ apis: ['Date'], now: start })
+  run([device('s1')])
+
+  const moves = []
+  for (let index = 1; index <= 18; index++) {
+    const siteId = index % 2 === 0 ? 's1' : 's2'
+    const time = start + index * 1000
+    t.mock.timers.setTime(time)
+    run([device(siteId)])
+    moves.unshift({ kind: 'moved', generation: 1, siteId, recordedAt: new Date(time).toISOString() })
+  }
+
+  const rollback = start - 60_000
+  const recordedAt = new Date(rollback).toISOString()
+  t.mock.timers.setTime(rollback)
+  const replaced = { kind: 'replaced', generation: 2, siteId: 's2', recordedAt }
+  const retired = { ...replaced, kind: 'retired' }
+  const reactivated = { kind: 'reactivated', generation: 3, siteId: 's1', recordedAt }
+  const query = new URLSearchParams()
+
+  run([device('s2', 2)])
+  run([], registry => {
+    assert.throws(() => registry.detail(admin, 'pc1'), notFound)
+    const { items } = registry.retired(admin, query)
+    assert.equal(items.length, 1)
+    assert.equal(items[0].id, 'pc1')
+    assert.deepEqual(items[0].events, [retired, replaced, ...moves])
+  })
+
+  run([device('s1', 3)], registry => {
+    assert.deepEqual(registry.retired(admin, query).items, [])
+    assert.deepEqual(enrollment(registry), {
+      generation: 3,
+      events: [reactivated, retired, replaced, ...moves.slice(0, 17)],
+    })
+  })
+})
+
 test('detail filters removed sites before applying the history limit', t => {
   const { run } = fixture(t)
   for (let index = 0; index < 24; index++) {

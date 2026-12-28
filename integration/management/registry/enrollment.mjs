@@ -61,7 +61,7 @@ export function createEnrollmentReader(db) {
     SELECT kind, generation, site AS siteId, recorded_at AS recordedAt
     FROM enrollment_event
     WHERE id = ? AND site IN (SELECT value FROM json_each(?))
-    ORDER BY recorded_at DESC, sequence DESC
+    ORDER BY sequence DESC
     LIMIT 20
   `)
   return (id, generation, allowedSites) => ({

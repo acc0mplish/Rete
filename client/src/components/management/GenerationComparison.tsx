@@ -63,10 +63,20 @@ export function GenerationComparison({ generation, events, retired = false }: {
 }) {
   const headingId = useId();
   const reference = events.find(event => event.generation === generation);
+  const transition = events.find(event =>
+    event.generation === generation && (event.kind === "replaced" || event.kind === "reactivated")
+  );
+  let previousTimestamp = Infinity;
+  let timestampsOutOfOrder = false;
   let previous: EnrollmentEvent | undefined;
   for (const event of events) {
     if (event.generation < generation && (!previous || event.generation > previous.generation)) {
       previous = event;
+    }
+    const timestamp = Date.parse(event.recordedAt);
+    if (Number.isFinite(timestamp)) {
+      timestampsOutOfOrder ||= timestamp > previousTimestamp;
+      previousTimestamp = timestamp;
     }
   }
 
@@ -77,6 +87,16 @@ export function GenerationComparison({ generation, events, retired = false }: {
         <GenerationRecord retired={retired} label={`${retired ? "퇴역 당시" : "현재"} 세대 (${generation})`} event={reference} />
         <GenerationRecord retired={retired} label="조회 가능한 이전 세대" event={previous} />
       </div>
+      {transition && (
+        <p>
+          등록 변경 근거: {enrollmentEventLabels[transition.kind]}{" "}
+          <EnrollmentTime value={transition.recordedAt} retired={retired} /> (KST).
+          {" "}등록 기록만으로 이전 키 폐기나 현장 회수를 확인할 수 없습니다.
+        </p>
+      )}
+      {timestampsOutOfOrder && (
+        <p>기록 시각이 순서와 다릅니다. 서버에 저장된 순서로 표시합니다.</p>
+      )}
       <p>
         조회 권한이 있는 사업장의 최근 기록 최대 20건에서 각 세대의 최신 기록을 표시합니다.
         이 범위로 세대의 연속성이나 실제 변경 시각을 알 수 없습니다. 이전 기록이 표시되지 않아도 이전 세대가 있을 수 있습니다.

@@ -279,6 +279,54 @@ test('audit failure rolls back issuance, replacement and consumption', t => {
 const missing = { status: 404, code: 'not-found' }
 const status = (registry, member = admin) => registry.enrollmentCodeStatus(member, asset.id)
 
+test('registration and retirement do not restore enrollment credentials for the same planned ID', t => {
+  const { db, open, close, review, challenge, proof, checkBody, issue } = fixture(t)
+  let registry = open()
+  const pending = registry.enrollmentReview(admin, asset.id)
+  const approve = { action: 'approve', revision: pending.revision, spkiSha256: pending.spkiSha256 }
+  const approved = registry.enrollmentReview(admin, asset.id, approve)
+  const oldProof = proof(registry, approved.revision)
+  const oldCheck = checkBody(issue(registry, oldProof))
+  assert.equal(status(registry).state, 'pending')
+  close(registry)
+
+  const unplanned = { plannedAssets: [], enrollmentCandidates: [] }
+  const device = { ...asset, generation: 1, fingerprint: 'c'.repeat(64) }
+  registry = open({ ...unplanned, devices: [device] })
+  assert.equal(registry.detail(admin, asset.id).device.enrollment.events[0].kind, 'registered')
+  assert.throws(() => registry.enrollmentReview(admin, asset.id), missing)
+  close(registry)
+
+  registry = open(unplanned)
+  const [retired] = registry.retired(admin, new URLSearchParams()).items
+  assert.equal(retired.id, asset.id)
+  assert.deepEqual(retired.events.map(event => event.kind), ['retired', 'registered'])
+  close(registry)
+
+  // Synthetic fixture only: retained installations normally prevent reusing an ID as a planned asset.
+  assert.throws(() => open(), { status: 400, code: 'invalid-planned-assets' })
+  assert.equal(db.prepare('DELETE FROM installation WHERE id = ? AND active = 0').run(asset.id).changes, 1)
+  registry = open()
+  const restored = registry.enrollmentReview(admin, asset.id)
+  assert.equal(restored.state, 'pending')
+  assert.equal(restored.spkiSha256, pending.spkiSha256)
+  assert.notEqual(restored.revision, pending.revision)
+  assert.throws(() => registry.enrollmentReview(admin, asset.id, approve),
+    { status: 409, code: 'stale-enrollment-review' })
+  assert.throws(() => status(registry), missing)
+  assert.throws(() => registry.checkEnrollmentCode(oldCheck), forbidden)
+
+  const freshApproval = review(registry, 'approve')
+  assert.notEqual(freshApproval.revision, approved.revision)
+  assert.throws(() => challenge(registry, approved.revision), { status: 409, code: 'stale-enrollment-proof' })
+  assert.equal(registry.enrollmentProof(admin, asset.id).state, 'none')
+  assert.throws(() => status(registry), missing)
+  const freshProof = proof(registry, freshApproval.revision)
+  assert.throws(() => issue(registry, oldProof), stale)
+  assert.throws(() => registry.checkEnrollmentCode(oldCheck), forbidden)
+  assert.deepEqual(registry.checkEnrollmentCode(checkBody(issue(registry, freshProof))), { consumed: true })
+})
+
 async function getStatus(registry, member = admin) {
   const url = '/api/management/enrollment-code-status/' + asset.id
   const scopeRevision = registry.me(member).scopeRevision
