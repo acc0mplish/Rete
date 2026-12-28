@@ -389,3 +389,17 @@ node integration/management/report.mjs "$TEST_DIR/report.json" --watch-once
 관리자는 같은 URL에 동일 Origin과 같은 scope 헤더를 사용해 JSON 본문(최대 4096바이트)을 POST한다. 공유는 `{action:"share",revision,id,editVersion,teamId}`, 회수는 `{action:"revoke",revision,grantId}`를 보낸다. 공유의 `editVersion`은 현재 기기 상세에서 가져온다. 성공 응답은 갱신된 전체 주소록이다. 팀과 기기 조합마다 활성 공유 하나, 전체 최대 100개를 허용한다. `409 stale-team-book`이 반환되면 목록과 기기 상세를 새로 조회하고, 대상이 맞는지 확인한 뒤 변경을 명시적으로 다시 요청한다.
 
 서버는 조회·공유·회수를 `team_book_audit`에 기록한다. 조회 감사에는 반환 건수가 남는다. 감사 저장에 실패한 요청은 `503 unavailable`로 종료되고 공유·회수 변경은 롤백된다.
+
+### 팀 주소록 공유 이력
+
+조직 관리자는 **조직 정보 > 구성원 > 팀 주소록 공유 이력**에서 명시적 공유와 회수 기록을 조회한다. 기록은 서버 재시작 뒤에도 남으며, 팀 설정이 사라졌거나 기기가 삭제·교체된 경우에도 현재 조직과 조회 가능한 사업장의 당시 기기 ID, 팀 ID, 사업장 ID, 세대를 표시한다. 만료·재시작·배정 변경 이후에도 저장된 이력으로 당시 변경을 확인할 수 있다. 활성 공유는 **팀 주소록**에서 확인한다.
+
+인증된 관리자 세션으로 `GET /api/management/team-book-audit`를 호출한다. 현재 `/me`의 `scopeRevision`을 `X-Rete-Scope-Revision` 헤더로 한 번 보내고 본문은 생략한다. 선택 쿼리 `device`, `team`은 유효한 ID와 완전 일치하며, `action`은 `share` 또는 `revoke`다. 조건은 함께 적용한다. 빈 값, 중복 키, 지원하지 않는 키에는 `400 invalid-query`를 반환한다.
+
+응답은 `{scopeRevision,device,team,action,total,items,nextCursor}`다. 생략한 조건은 `null`이다. `total`은 일치 기록 전체 건수이고 `items`는 최신 삽입 기록부터 최대 20건이다. 각 행에는 `action`, `recordedAt`, `expiresAt`, `id`, `teamId`, `siteId`, `generation`, `grantId`, `actor`가 있다. 시각은 UTC 밀리초 ISO 형식이다. 회수 행에도 최초 공유 당시 예정 기한을 표시한다. `actor`는 조회 관리자 본인이 기록한 변경이면 `self`, 다른 관리자면 `admin`이다.
+
+다음 페이지는 같은 조건과 범위 헤더에 `cursor=<nextCursor>`를 추가해 요청한다. 마지막 페이지의 `nextCursor`는 `null`이다. 커서는 최초 발급부터 5분간 유효하다. 같은 조건에 일치하는 변경 기록이 새로 추가되거나 커서 검증에 실패해 `400 cursor-expired`가 반환되면 커서를 빼고 첫 페이지를 다시 조회한다.
+
+성공한 페이지마다 `team_book_audit_access`에 해당 관리자와 반환 건수를 한 번 기록한다. 일치 기록의 공유·회수 짝은 페이지와 필터 밖까지 검증한다. 기록 손상이나 조회 감사 저장 실패 시 `503 unavailable`을 반환한다.
+
+합성 레지스트리 회귀는 `node --test integration/management/team-book-audit.test.mjs`로 실행한다.

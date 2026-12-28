@@ -1,0 +1,173 @@
+import { useCallback, useId, useState } from "react";
+import type {
+  Inventory, InventoryError, InventoryResult, ManagementSession, TeamBookAuditPage, TeamBookAuditQuery,
+} from "./contracts.ts";
+import { useLoad } from "./useLoad.ts";
+import "./onboarding.css";
+import "./teamBookAudit.css";
+
+type Filters = Omit<TeamBookAuditQuery, "cursor">;
+type AuditItem = TeamBookAuditPage["items"][number];
+const EMPTY_FILTERS: Filters = { device: null, team: null, action: null };
+const PAGE_SIZE = 20;
+const ID_PATTERN = "[A-Za-z0-9_\\-]{1,64}";
+const CURSOR_PATTERN = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
+const UNAVAILABLE = { ok: false, error: { status: 503, code: "unavailable" } } as const;
+const ACTIONS = { share: "공유", revoke: "회수" } as const;
+const KST = new Intl.DateTimeFormat("ko-KR", {
+  timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit",
+  hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+});
+
+interface Props {
+  readonly inventory: Pick<Inventory, "listTeamBookAudit">;
+  readonly session: ManagementSession;
+  readonly onAccessError: (error: InventoryError) => void;
+}
+
+export async function readTeamBookAudit(
+  { inventory, session, onAccessError }: Props,
+  filters: Filters,
+  cursors: readonly (string | null)[],
+  signal: AbortSignal,
+): Promise<InventoryResult<TeamBookAuditPage>> {
+  const result = await inventory.listTeamBookAudit?.(
+    { ...filters, cursor: cursors.at(-1) ?? null }, { scopeRevision: session.scopeRevision, signal },
+  );
+  if (result && !result.ok) {
+    // The shell owns session identity. Closing the panel only retires its results.
+    if (result.error.status === 401 || result.error.status === 403) onAccessError(result.error);
+    return result;
+  }
+  if (!result || signal.aborted) return UNAVAILABLE;
+
+  const page = result.data;
+  const remaining = page.total - (cursors.length - 1) * PAGE_SIZE;
+  if (page.scopeRevision !== session.scopeRevision || page.device !== filters.device ||
+      page.team !== filters.team || page.action !== filters.action ||
+      !Number.isSafeInteger(page.total) || remaining < 0 || (remaining === 0 && cursors.length > 1) ||
+      page.items.length !== Math.min(remaining, PAGE_SIZE)) return UNAVAILABLE;
+
+  const next = page.nextCursor;
+  if (remaining > PAGE_SIZE
+    ? !next || next.length > 512 || !CURSOR_PATTERN.test(next) || cursors.includes(next)
+    : next !== null) return UNAVAILABLE;
+
+  const sites = new Set(session.scope.sites.map(site => site.id));
+  if (page.items.some(item => !sites.has(item.siteId) ||
+      (filters.device !== null && item.id !== filters.device) ||
+      (filters.team !== null && item.teamId !== filters.team) ||
+      (filters.action !== null && item.action !== filters.action))) return UNAVAILABLE;
+
+  return result;
+}
+
+function AuditTime({ value }: { readonly value: string }) {
+  return <time dateTime={value}>{KST.format(new Date(value))} KST</time>;
+}
+
+export function TeamBookAuditRow({ item }: { readonly item: AuditItem }) {
+  return <li className="onboarding-row" data-testid="team-audit-row">
+    <strong>{ACTIONS[item.action]}</strong>
+    <span>기록 시각 <AuditTime value={item.recordedAt} /></span>
+    <span>당시 기기 ID <bdi className="org-mono">{item.id}</bdi> · 세대 {item.generation}</span>
+    <span>당시 팀 ID <bdi className="org-mono">{item.teamId}</bdi></span>
+    <span>당시 사업장 ID <bdi className="org-mono">{item.siteId}</bdi></span>
+    <span>공유 ID <bdi className="org-mono">{item.grantId}</bdi></span>
+    <span>기록 주체 {item.actor === "self" ? "본인" : "다른 관리자"}</span>
+    <span>공유 당시 예정 만료 <AuditTime value={item.expiresAt} /></span>
+  </li>;
+}
+
+function AuditList({ inventory, session, onAccessError }: Props) {
+  const [draft, setDraft] = useState<Filters>(EMPTY_FILTERS);
+  const [editing, setEditing] = useState(false);
+  const [{ filters, cursors, version }, setRequest] = useState({
+    filters: EMPTY_FILTERS, cursors: [null] as readonly (string | null)[], version: 0,
+  });
+  const run = useCallback((signal: AbortSignal) =>
+    readTeamBookAudit({ inventory, session, onAccessError }, filters, cursors, signal),
+  [inventory, session, onAccessError, filters, cursors]);
+  const state = useLoad(String(version), run, editing);
+  const page = !editing && state.kind === "ready" && !state.refreshing ? state.data : null;
+  const error = !editing && state.kind === "error" ? state.error : null;
+  const expired = error?.status === 400 && error.code === "cursor-expired";
+
+  function edit(changes: Partial<Filters>) {
+    setDraft(current => ({ ...current, ...changes }));
+    setEditing(true);
+  }
+
+  function apply(next: Filters) {
+    setDraft(next);
+    setEditing(false);
+    setRequest(current => ({ filters: next, cursors: [null], version: current.version + 1 }));
+  }
+
+  function navigate(back: boolean) {
+    if (!page || (back ? cursors.length === 1 : page.nextCursor === null)) return;
+    setRequest({ filters, cursors: back ? cursors.slice(0, -1) : [...cursors, page.nextCursor], version: version + 1 });
+  }
+
+  return <div className="onboarding-list team-audit-list">
+    <p>명시적으로 공유하거나 회수한 기록입니다. 만료, 서버 재시작, 배정 변경은 회수로 기록하지 않습니다.
+      현재 주소록이나 접근 권한은 이 기록에서 확인할 수 없습니다.</p>
+    <form className="onboarding-filters" onSubmit={event => { event.preventDefault(); apply(draft); }}>
+      <label>기기 ID (완전 일치)
+        <input type="search" data-testid="team-audit-device" value={draft.device ?? ""}
+          maxLength={64} pattern={ID_PATTERN} onChange={event => edit({ device: event.currentTarget.value || null })} />
+      </label>
+      <label>팀 ID (완전 일치)
+        <input type="search" data-testid="team-audit-team" value={draft.team ?? ""}
+          maxLength={64} pattern={ID_PATTERN} onChange={event => edit({ team: event.currentTarget.value || null })} />
+      </label>
+      <label>작업
+        <select data-testid="team-audit-action" value={draft.action ?? ""} onChange={event => {
+          const value = event.currentTarget.value;
+          edit({ action: value === "share" || value === "revoke" ? value : null });
+        }}>
+          <option value="">전체 작업</option>
+          <option value="share">{ACTIONS.share}</option>
+          <option value="revoke">{ACTIONS.revoke}</option>
+        </select>
+      </label>
+      <div className="onboarding-actions">
+        <button className="org-button" type="submit" data-testid="team-audit-apply">적용</button>
+        <button className="org-button" type="button" data-testid="team-audit-reset"
+          onClick={() => apply(EMPTY_FILTERS)}>초기화</button>
+      </div>
+    </form>
+    {error ? <div role="alert">
+      <p>{expired ? "페이지가 만료되었습니다." : "팀 주소록 공유 이력을 불러오지 못했습니다."}</p>
+      {expired ? <button className="org-button" type="button" data-testid="team-audit-first"
+        onClick={() => apply(filters)}>첫 페이지로 돌아가기</button>
+        : <button className="org-button" type="button" onClick={() =>
+          setRequest(current => ({ ...current, version: current.version + 1 }))}>다시 시도</button>}
+    </div> : <p role="status">{editing ? "변경한 조건을 적용해 주세요."
+      : !page ? "팀 주소록 공유 이력을 불러오는 중입니다."
+      : page.total === 0 ? "조건에 맞는 기록이 없습니다."
+      : `전체 ${page.total}건 · ${cursors.length}페이지`}</p>}
+    {page && page.items.length > 0 && <ul className="onboarding-rows">
+      {page.items.map(item => <TeamBookAuditRow key={`${item.grantId}:${item.action}`} item={item} />)}
+    </ul>}
+    <nav className="onboarding-actions" aria-label="팀 주소록 공유 이력 페이지">
+      <button className="org-button" type="button" data-testid="team-audit-prev" onClick={() => navigate(true)}
+        aria-disabled={!page || cursors.length === 1}>이전</button>
+      <button className="org-button" type="button" data-testid="team-audit-next" onClick={() => navigate(false)}
+        aria-disabled={!page?.nextCursor}>다음</button>
+    </nav>
+  </div>;
+}
+
+export function TeamBookAudit(props: Props) {
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  const { session, inventory } = props;
+  if (session.principal.role !== "admin" || !session.permissions.organization || !inventory.listTeamBookAudit) return null;
+
+  return <section className="org-card onboarding-queue team-audit" aria-label="팀 주소록 공유 이력">
+    <button className="org-button" type="button" data-testid="team-audit-toggle" aria-expanded={open}
+      aria-controls={id} onClick={() => setOpen(value => !value)}>팀 주소록 공유 이력</button>
+    <div id={id} hidden={!open}>{open && <AuditList {...props} />}</div>
+  </section>;
+}

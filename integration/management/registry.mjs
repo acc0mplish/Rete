@@ -47,6 +47,7 @@ import { createServiceInventory, reconcileServiceInventory } from './registry/se
 import { createServicePolicy, reconcileServicePolicy } from './registry/service-policy.mjs'
 import { createServiceWatches, reconcileServiceWatches } from './registry/service-watches.mjs'
 import { createTeamBook, reconcileTeamBook } from './registry/team-book.mjs'
+import { createTeamBookAudit, reconcileTeamBookAudit } from './registry/team-book-audit.mjs'
 import { fail, isDeviceId, validateReport, validPlannedAssets, validVersionTargets } from './registry/validation.mjs'
 import { projectVersionTarget } from './registry/versions.mjs'
 import { validId } from './server/config.mjs'
@@ -176,6 +177,7 @@ function reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidat
     reconcileBatchHistory(db)
     reconcileMemberScopes(db)
     reconcileTeamBook(db)
+    reconcileTeamBookAudit(db)
     reconcileReportWatchAudit(db)
     reconcileReviews(db, sites, outages)
     reconcileReportRecovery(db)
@@ -357,6 +359,7 @@ export function createRegistry(config) {
         db, organizationId: organization.id, startup, memberTeams, scope, transact,
         findBound, inScope, assignments, allSites: new Set(sites.keys()),
       }),
+      teamBookAudit: createTeamBookAudit({ db, organizationId: organization.id, scope, transact }),
       serviceAuditSummary: createServiceAuditSummary({ db, organizationId: organization.id, scope, transact }),
       ...createServiceInventory({ ...serviceScope, targets, readStatuses: features.readStatuses }),
       ...createServicePolicy({ ...serviceScope, outages, readMany: policyObservations.readMany }),

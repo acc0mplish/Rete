@@ -1,0 +1,12 @@
+.member-scopes + .team-audit {
+  margin-block-start: var(--klic-component-card-spacing-default);
+}
+
+.team-audit-list p {
+  margin-block: 0;
+}
+
+.team-audit-list .org-mono {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

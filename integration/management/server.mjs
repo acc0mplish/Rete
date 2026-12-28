@@ -205,6 +205,12 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
       if (hasBody(req)) return rejectRequest(res, 400, 'invalid-query');
       return json(res, 200, registry.memberScopes(member, params));
     }
+    if (path === `${API}/team-book-audit`) {
+      if (req.method !== 'GET') return rejectRequest(res, 404, 'not-found');
+      const member = authorizedMember(auth, registry, req, true);
+      if (hasBody(req)) return rejectRequest(res, 400, 'invalid-query');
+      return json(res, 200, registry.teamBookAudit(member, params));
+    }
     if (path === WATCH_BATCHES || path.startsWith(WATCH_BATCH_DETAIL)) {
       return watchBatchRoute(auth, registry, origin, req, res, path);
     }

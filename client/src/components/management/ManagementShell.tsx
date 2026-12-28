@@ -15,6 +15,7 @@ import { DeviceDetail } from "./DeviceDetail.tsx";
 import { LoginView } from "./LoginView.tsx";
 import { ManagementHome } from "./ManagementHome.tsx";
 import { deviceReaderTarget, MemberScopes } from "./MemberScopes.tsx";
+import { TeamBookAudit } from "./TeamBookAudit.tsx";
 import { OrganizationView } from "./OrganizationView.tsx";
 import { BulkPreflight } from "./BulkPreflight.tsx";
 import { PolicyPreviewPanel } from "./PolicyPreviewPanel.tsx";
@@ -394,10 +395,13 @@ function ConsoleSession({
                     <AssetLookup key={JSON.stringify(["AssetLookup", sessionKey, refreshVersion])}
                       inventory={inventory} session={account} onAccessError={onAssetAccessError} />
                   )}
-                memberScopes={mountAdminPanels && inventory.listMemberScopes && (
-                    <MemberScopes key={JSON.stringify(["MemberScopes", sessionKey, refreshVersion])}
-                      inventory={inventory} session={account} onAccessError={onSelectionAccessError} />
-                  )}
+                memberScopes={mountAdminPanels && (inventory.listMemberScopes || (liveSession && inventory.listTeamBookAudit)) && <>
+                  {inventory.listMemberScopes && <MemberScopes key={JSON.stringify(["MemberScopes", sessionKey, refreshVersion])}
+                    inventory={inventory} session={account} onAccessError={onSelectionAccessError} />}
+                  {liveSession && inventory.listTeamBookAudit &&
+                    <TeamBookAudit key={JSON.stringify(["TeamBookAudit", sessionKey, refreshVersion])}
+                      inventory={inventory} session={account} onAccessError={onSelectionAccessError} />}
+                </>}
                 groupHealth={mountAdminPanels && inventory.getGroupHealth && (
                   <GroupHealth key={JSON.stringify(["GroupHealth", sessionKey, refreshVersion])}
                     inventory={inventory} session={account} onAccessError={onSelectionAccessError}

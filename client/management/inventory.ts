@@ -43,6 +43,7 @@ import { validAssetLookup } from "./assetLookup.ts";
 import { groupImpactPreview } from "./groupImpact.ts";
 import { SESSION_REVISION_HEADER, validSessionRevision } from "./sessionIdentity.ts";
 import { teamBookRequest } from "./teamBook.ts";
+import { teamBookAuditPath, validTeamBookAuditCursor, validTeamBookAuditPage } from "./teamBookAudit.ts";
 
 const API = "/api/management";
 const UNAVAILABLE = { status: 503, code: "unavailable" } as const;
@@ -240,6 +241,23 @@ async function requestSiteReview(
 
 export const inventory: Inventory<LiveInventoryRequest> = {
   teamBook: teamBookRequest(API, REQUEST_OPTIONS, responseError),
+  async listTeamBookAudit(query, { scopeRevision, signal }) {
+    signal.throwIfAborted();
+    const filters = { ...query };
+    const path = teamBookAuditPath(filters);
+    if (path === null) return { ok: false, error: { status: 400, code: "invalid-query" } };
+    if (filters.cursor !== null && !validTeamBookAuditCursor(filters.cursor)) {
+      return { ok: false, error: { status: 400, code: "cursor-expired" } };
+    }
+    if (typeof scopeRevision !== "string" || !scopeRevision || scopeRevision.trim() !== scopeRevision) {
+      return { ok: false, error: FORBIDDEN };
+    }
+    const result = await get<unknown>(path, signal, scopeRevision, true);
+    if (!result.ok) return result;
+    signal.throwIfAborted();
+    if (!validTeamBookAuditPage(result.data, filters)) return { ok: false, error: UNAVAILABLE };
+    return checkRevision({ ok: true, data: result.data }, scopeRevision);
+  },
   previewGroupImpact: groupImpactPreview(API, REQUEST_OPTIONS, responseError),
   async getAssetLookup(id, { signal, scopeRevision }) {
     if (typeof id !== "string" || !DEVICE_ID.test(id)) {

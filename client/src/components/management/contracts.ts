@@ -700,6 +700,32 @@ export interface TeamBookPage {
   }[];
 }
 
+export interface TeamBookAuditQuery {
+  readonly device: string | null;
+  readonly team: string | null;
+  readonly action: "share" | "revoke" | null;
+  readonly cursor: string | null;
+}
+
+export interface TeamBookAuditItem {
+  readonly action: NonNullable<TeamBookAuditQuery["action"]>;
+  readonly recordedAt: string;
+  readonly expiresAt: string;
+  readonly id: DeviceId;
+  readonly teamId: string;
+  readonly siteId: string;
+  readonly generation: number;
+  readonly grantId: string;
+  readonly actor: "self" | "admin";
+}
+
+export interface TeamBookAuditPage extends Omit<TeamBookAuditQuery, "cursor"> {
+  readonly scopeRevision: ScopeRevision;
+  readonly total: number;
+  readonly items: readonly TeamBookAuditItem[];
+  readonly nextCursor: string | null;
+}
+
 export type TeamBookCommand =
   | { readonly action: "share"; readonly revision: string; readonly id: DeviceId;
       readonly editVersion: string; readonly teamId: string }
@@ -1135,6 +1161,10 @@ export interface AssetLookup {
 }
 
 export interface Inventory<Request extends LiveInventoryRequest = InventoryRequest> {
+  listTeamBookAudit?(query: TeamBookAuditQuery, request: {
+    readonly scopeRevision: ScopeRevision;
+    readonly signal: AbortSignal;
+  }): Promise<InventoryResult<TeamBookAuditPage>>;
   teamBook?(body: TeamBookCommand | null, request: {
     readonly scopeRevision: ScopeRevision;
     readonly signal: AbortSignal;

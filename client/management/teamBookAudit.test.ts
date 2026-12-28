@@ -1,0 +1,116 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { TeamBookAuditItem, TeamBookAuditPage, TeamBookAuditQuery } from "../src/components/management/contracts.ts";
+import { inventory } from "./inventory.ts";
+import { teamBookAuditPath, validTeamBookAuditPage } from "./teamBookAudit.ts";
+
+const query: TeamBookAuditQuery = { device: "Device_1", team: "team-1", action: null, cursor: null };
+const share: TeamBookAuditItem = {
+  action: "share", recordedAt: "2026-01-01T01:00:00.000Z", expiresAt: "2026-01-01T02:00:00.000Z",
+  id: "Device_1", teamId: "team-1", siteId: "합성 사업장", generation: 2,
+  grantId: "00000000-0000-4000-8000-000000000001", actor: "self",
+};
+const revoke: TeamBookAuditItem = { ...share, action: "revoke", recordedAt: "2026-01-01T01:30:00.000Z", actor: "admin" };
+const page: TeamBookAuditPage = {
+  scopeRevision: "synthetic-scope", device: query.device, team: query.team, action: null,
+  items: [revoke, share], total: 2, nextCursor: null,
+};
+const cursor = "cGFnZQ.c2ln";
+
+test("team book audit serializes only the exact query", () => {
+  assert.equal(teamBookAuditPath({ device: null, team: null, action: null, cursor: null }), "/team-book-audit");
+  assert.equal(teamBookAuditPath({ ...query, action: "revoke", cursor }),
+    "/team-book-audit?device=Device_1&team=team-1&action=revoke&cursor=" + cursor);
+  for (const invalid of [
+    { ...query, site: "synthetic" }, { ...query, device: "" }, { ...query, team: "x&action=share" },
+    { ...query, action: "read" }, { ...query, cursor: "" }, { ...query, team: undefined },
+  ]) assert.equal(teamBookAuditPath(invalid as TeamBookAuditQuery), null);
+});
+
+test("team book audit rejects invalid rows and mismatched filters", () => {
+  assert.ok(validTeamBookAuditPage(page, query));
+  assert.ok(validTeamBookAuditPage({ ...page, action: "revoke", items: [revoke], total: 1 },
+    { ...query, action: "revoke" }));
+  for (const row of [
+    { ...share, actorHash: "synthetic" }, { ...share, actor: "viewer" }, { ...share, action: "read" },
+    { ...share, id: "other" }, { ...share, teamId: "other" }, { ...share, siteId: " " },
+    { ...share, generation: 0 }, { ...share, grantId: "00000000-0000-1000-8000-000000000001" },
+    { ...share, recordedAt: "2026-01-01T01:00:00Z" }, { ...share, expiresAt: revoke.recordedAt },
+    { ...revoke, recordedAt: revoke.expiresAt },
+  ]) assert.equal(validTeamBookAuditPage({ ...page, items: [row], total: 1 }, query), false);
+  for (const invalid of [
+    { ...page, organizationId: "synthetic" }, { ...page, scopeRevision: " " }, { ...page, team: null },
+    { ...page, action: "share" }, { ...page, items: [share, revoke] }, { ...page, items: [share, share] },
+    { ...page, items: [revoke, { ...share, generation: 1 }] },
+  ]) assert.equal(validTeamBookAuditPage(invalid, query), false);
+});
+
+test("team book audit checks 20+1 pagination and opaque cursor shape", () => {
+  const items = Array.from({ length: 20 }, (_, index) => ({
+    ...share, grantId: "00000000-0000-4000-8000-" + String(index).padStart(12, "0"),
+  }));
+  const first = { ...page, items, total: 21, nextCursor: cursor };
+  const later = { ...page, items: [share], total: 21 };
+  assert.ok(validTeamBookAuditPage(first, query));
+  assert.ok(validTeamBookAuditPage(later, { ...query, cursor }));
+  for (const invalid of [
+    { ...first, nextCursor: null }, { ...first, nextCursor: "a.b.c" },
+    { ...first, nextCursor: "a.".padEnd(513, "b") }, { ...first, total: 20 },
+    { ...first, total: Number.MAX_SAFE_INTEGER + 1 }, { ...first, items: items.slice(1) },
+  ]) assert.equal(validTeamBookAuditPage(invalid, query), false);
+  assert.equal(validTeamBookAuditPage({ ...first, total: 41 }, { ...query, cursor }), false);
+  assert.equal(validTeamBookAuditPage({ ...later, items: [], total: 20 }, { ...query, cursor }), false);
+});
+
+test("team book audit uses scoped GET and maps failures", async t => {
+  const signal = new AbortController().signal;
+  const request = { scopeRevision: page.scopeRevision, signal };
+  let response = Response.json(page);
+  const fetch = t.mock.method(globalThis, "fetch", async (url: string, options: RequestInit) => {
+    assert.equal(url, "/api/management/team-book-audit?device=Device_1&team=team-1");
+    assert.equal(options.method ?? "GET", "GET");
+    assert.equal(options.body, undefined);
+    assert.equal(options.credentials, "same-origin");
+    assert.equal(options.cache, "no-store");
+    assert.equal(options.redirect, "error");
+    assert.equal(options.signal, signal);
+    assert.equal(new Headers(options.headers).get("X-Rete-Scope-Revision"), page.scopeRevision);
+    return response;
+  });
+  const list = inventory.listTeamBookAudit!;
+  assert.deepEqual(await list({ ...query, cursor: "malformed" }, request),
+    { ok: false, error: { status: 400, code: "cursor-expired" } });
+  assert.deepEqual(await list(query, { ...request, scopeRevision: "" }),
+    { ok: false, error: { status: 403, code: "forbidden" } });
+  assert.equal(fetch.mock.callCount(), 0);
+  assert.deepEqual(await list(query, request), { ok: true, data: page });
+  response = Response.json({ ...page, scopeRevision: "other" });
+  assert.deepEqual(await list(query, request), { ok: false, error: { status: 403, code: "forbidden" } });
+  response = Response.json({ ...page, total: 0 });
+  assert.deepEqual(await list(query, request), { ok: false, error: { status: 503, code: "unavailable" } });
+  response = Response.json({ code: "cursor-expired" }, { status: 400 });
+  assert.deepEqual(await list(query, request), { ok: false, error: { status: 400, code: "cursor-expired" } });
+});
+
+test("team book audit drops canceled data but forwards received 401 and 403", async t => {
+  const list = inventory.listTeamBookAudit!;
+  let controller = new AbortController();
+  let response = Response.json(page);
+  const fetch = t.mock.method(globalThis, "fetch", async () => {
+    controller.abort();
+    return response;
+  });
+  const request = () => ({ scopeRevision: page.scopeRevision, signal: controller.signal });
+  await assert.rejects(list(query, request()), { name: "AbortError" });
+  await assert.rejects(list(query, request()), { name: "AbortError" });
+  assert.equal(fetch.mock.callCount(), 1);
+
+  for (const [status, code] of [[401, "unauthenticated"], [403, "forbidden"]] as const) {
+    controller = new AbortController();
+    response = new Response(new ReadableStream(), { status });
+    await assert.doesNotReject(async () => {
+      assert.deepEqual(await list(query, request()), { ok: false, error: { status, code } });
+    });
+    assert.equal(controller.signal.aborted, true);
+  }
+});
