@@ -4,6 +4,7 @@ import { createLocalToolPreferences } from "../src/lib/local-tool-preferences.ts
 
 const homeKey = "rete.ui.home.v1";
 const keysKey = "rete.ui.keys.v1";
+const paletteKey = "rete.ui.palette.v1";
 
 function fakeStorage(initial: Record<string, string> = {}) {
   const values = new Map(Object.entries(initial));
@@ -21,12 +22,13 @@ function fakeStorage(initial: Record<string, string> = {}) {
   return { storage, values, failures };
 }
 
-test("missing preferences and unavailable storage default both tools to enabled", () => {
+test("missing preferences and unavailable storage default all tools to enabled", () => {
   const { storage, values } = fakeStorage();
   for (const source of [storage, null]) {
     const preferences = createLocalToolPreferences(source);
     assert.equal(preferences.get("ui.home"), true);
     assert.equal(preferences.get("ui.keys"), true);
+    assert.equal(preferences.get("ui.palette"), true);
   }
   assert.equal(values.size, 0);
 });
@@ -49,6 +51,30 @@ test("each tool persists its own exact key and boolean encoding", () => {
   assert.equal(reopened.get("ui.keys"), false);
   assert.equal(reopened.set("ui.keys", true), true);
   assert.equal(values.get(keysKey), "1");
+});
+
+test("palette persists and refreshes independently of home and shortcut presets", () => {
+  const { storage, values } = fakeStorage({ [homeKey]: "1", [keysKey]: "0" });
+  const preferences = createLocalToolPreferences(storage);
+  assert.equal(preferences.set("ui.palette", false), true);
+  assert.deepEqual([...values], [[homeKey, "1"], [keysKey, "0"], [paletteKey, "0"]]);
+
+  const reopened = createLocalToolPreferences(storage);
+  const snapshots: boolean[] = [];
+  reopened.subscribe(() => snapshots.push(reopened.get("ui.palette")));
+  assert.equal(reopened.get("ui.palette"), false);
+  assert.equal(reopened.get("ui.home"), true);
+  assert.equal(reopened.get("ui.keys"), false);
+
+  values.set(paletteKey, "1");
+  reopened.refresh();
+  reopened.refresh();
+  assert.deepEqual(snapshots, [true]);
+
+  assert.equal(reopened.set("ui.palette", false), true);
+  assert.equal(reopened.set("ui.palette", true), true);
+  assert.deepEqual(snapshots, [true, false, true]);
+  assert.deepEqual([...values], [[homeKey, "1"], [keysKey, "0"], [paletteKey, "1"]]);
 });
 
 test("successful writes and refreshes notify subscribers only when values change", () => {

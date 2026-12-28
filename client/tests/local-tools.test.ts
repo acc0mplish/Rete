@@ -15,6 +15,7 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const controls = [
   ["ui.home", "local-tool-home"],
   ["ui.keys", "local-tool-keys"],
+  ["ui.palette", "local-tool-palette"],
 ] as const;
 
 interface Fixture {
@@ -23,6 +24,7 @@ interface Fixture {
   platform?: string;
   home?: string;
   keys?: string;
+  palette?: string;
   profile?: "full" | "controller" | "agent" | "web-console";
   excluded?: ModuleId[];
   inactiveOwner?: ModuleId;
@@ -64,6 +66,13 @@ function fixtureModules({ kind = "web", profile = "full", excluded = [], inactiv
 const windows = { kind: "desktop", platform: "Win32" } as const;
 const cases: { name: string; fixture: Fixture; expected: LocalTool[] }[] = [
   { name: "web opt-in", fixture: { platform: "Win32", home: "1", keys: "1" }, expected: ["ui.home"] },
+  { name: "palette-only web opt-in", fixture: { palette: "1" }, expected: ["ui.palette"] },
+  {
+    name: "controller profile with all local tools",
+    fixture: { ...windows, profile: "controller", home: "1", keys: "1", palette: "1" },
+    expected: ["ui.home", "ui.keys", "ui.palette"],
+  },
+  { name: "palette requires explicit opt-in", fixture: { palette: "0" }, expected: [] },
   { name: "default web build", fixture: {}, expected: [] },
   { name: "default Windows build", fixture: windows, expected: [] },
   { name: "Windows opt-in", fixture: { ...windows, home: "1", keys: "1" }, expected: ["ui.home", "ui.keys"] },
@@ -82,16 +91,21 @@ const cases: { name: string; fixture: Fixture; expected: LocalTool[] }[] = [
     fixture: { ...windows, desktopBuild: false, keys: "1" },
     expected: [],
   },
-  { name: "excluded web owner", fixture: { home: "1", excluded: ["console.web"] }, expected: [] },
+  { name: "excluded web owner", fixture: { home: "1", palette: "1", excluded: ["console.web"] }, expected: [] },
+  {
+    name: "web owner disabled by default",
+    fixture: { palette: "1", inactiveOwner: "console.web" },
+    expected: [],
+  },
   {
     name: "excluded desktop shell",
-    fixture: { ...windows, home: "1", keys: "1", excluded: ["core.ui-shell"] },
+    fixture: { ...windows, home: "1", keys: "1", palette: "1", excluded: ["core.ui-shell"] },
     expected: [],
   },
   {
     name: "excluded controller",
-    fixture: { ...windows, home: "1", keys: "1", excluded: ["core.controller"] },
-    expected: ["ui.home"],
+    fixture: { ...windows, home: "1", keys: "1", palette: "1", excluded: ["core.controller"] },
+    expected: ["ui.home", "ui.palette"],
   },
   {
     name: "controller registered but disabled by default",
@@ -100,10 +114,14 @@ const cases: { name: string; fixture: Fixture; expected: LocalTool[] }[] = [
   },
   {
     name: "non-interactive agent profile",
-    fixture: { ...windows, profile: "agent", home: "1", keys: "1" },
+    fixture: { ...windows, profile: "agent", home: "1", keys: "1", palette: "1" },
     expected: [],
   },
-  { name: "inactive web-console profile", fixture: { profile: "web-console", home: "1" }, expected: [] },
+  {
+    name: "inactive web-console profile",
+    fixture: { profile: "web-console", home: "1", palette: "1" },
+    expected: [],
+  },
 ];
 
 for (const { name, fixture, expected } of cases) {
@@ -117,6 +135,7 @@ for (const { name, fixture, expected } of cases) {
         "import.meta.env.RETE_DESKTOP": fixture.desktopBuild ?? fixture.kind === "desktop",
         "import.meta.env.VITE_RETE_HOME": JSON.stringify(fixture.home ?? ""),
         "import.meta.env.VITE_RETE_KEYS": JSON.stringify(fixture.keys ?? ""),
+        "import.meta.env.VITE_RETE_PALETTE": JSON.stringify(fixture.palette ?? ""),
       },
       appType: "custom",
       server: { middlewareMode: true, ws: false, watch: null },
@@ -162,7 +181,7 @@ for (const { name, fixture, expected } of cases) {
 test("local-tool candidates stay free, non-advertised, and outside production registration", () => {
   const seed = JSON.parse(readFileSync(new URL("../../crates/rete-module/seeds/ux-candidates.json", import.meta.url), "utf8"));
 
-  const expectedCandidates: [string, number][] = [["ui.home", 143], ["ui.keys", 133]];
+  const expectedCandidates: [string, number][] = [["ui.home", 143], ["ui.keys", 133], ["ui.palette", 126]];
   for (const [id, github] of expectedCandidates) {
     const candidates = seed.candidates.filter((entry: { module: { id: string } }) => entry.module.id === id);
     assert.equal(candidates.length, 1, id);

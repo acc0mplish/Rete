@@ -6,6 +6,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { build, type Plugin } from "vite";
 import type { AppInfo, HostState, SavedDevice, UpdateStatus } from "../src/lib/api.ts";
+import type { PaletteAction } from "../src/lib/palette-actions.ts";
 import type { ModuleId } from "../src/generated/moduleRegistry.ts";
 import type { Session } from "../src/lib/store.ts";
 import { createTestServer } from "./vite-test-cache.ts";
@@ -27,6 +28,7 @@ interface Fixture {
   profile?: "full" | "controller" | "web-console" | "agent";
   excluded?: ModuleId[];
   wall?: boolean;
+  palette?: boolean;
   home?: boolean;
   toolbar?: boolean;
 }
@@ -40,6 +42,11 @@ function fixtureModules({ platform = "web", profile = "full", excluded = [], wal
       if (/^(?:\.\/api|\.\.\/lib\/api)(?:\.ts)?$/.test(source)) return "\0palette-backend";
       if (/^\.\.\/lib\/store(?:\.ts)?$/.test(source)) return "\0palette-ssr-store";
       if (/^\.\.\/lib\/i18n(?:\.ts)?$/.test(source)) return "\0palette-ssr-locale";
+      if (source === "../modules/local-tools") return "\0palette-ssr-local-tools";
+      if (source === "../lib/local-tool-preferences" || source === "virtual:palette-preferences") {
+        return "\0palette-preferences";
+      }
+      if (source === "./CommandPalette" || source === "virtual:palette-command") return "\0palette-command";
       if (wall && /^\.\.\/modules\/ui-registry(?:\.ts)?$/.test(source)) return "\0palette-wall";
     },
     load(id) {
@@ -62,6 +69,30 @@ function fixtureModules({ platform = "web", profile = "full", excluded = [], wal
         return `import { getLang, t } from "/src/lib/i18n.ts";
           export * from "/src/lib/i18n.ts";
           export const useLang = getLang, useT = () => t;`;
+      }
+      if (id === "\0palette-ssr-local-tools") {
+        // SSR uses build availability; read the production client snapshot for this fixture.
+        return `import { localToolEnabled } from "/src/modules/local-tools.ts";
+          export * from "/src/modules/local-tools.ts";
+          export const useLocalToolEnabled = localToolEnabled;`;
+      }
+      if (id === "\0palette-preferences") {
+        return `import { createLocalToolPreferences } from "/src/lib/local-tool-preferences.ts";
+          const values = new Map();
+          const preferences = createLocalToolPreferences({
+            getItem: (key) => values.get(key) ?? null,
+            setItem: (key, value) => values.set(key, value),
+          });
+          export const localToolPreferences = () => preferences;`;
+      }
+      if (id === "\0palette-command") {
+        return `import { createElement } from "react";
+          import { CommandPalette as Actual } from "/src/components/CommandPalette.tsx";
+          export let command;
+          export function CommandPalette(props) {
+            command = props;
+            return createElement(Actual, props);
+          }`;
       }
       if (id === "\0palette-wall") {
         return `import { moduleUiRegistration as actual } from "/src/modules/ui-registry.ts";
@@ -104,6 +135,8 @@ function liveDesktop(
 
 async function withPalette(fixture: Fixture, verify: (view: {
   render: (lang?: "en" | "ko") => string;
+  action: (id: string) => () => void;
+  setPalette: (enabled: boolean) => void;
   store: typeof import("../src/lib/store.ts").store;
 }) => void) {
   const vite = await createTestServer({
@@ -111,7 +144,7 @@ async function withPalette(fixture: Fixture, verify: (view: {
     configFile: false,
     envFile: false,
     plugins: [react(), fixtureModules(fixture)],
-    define: flags(true, fixture.home ?? true, fixture.toolbar ?? true),
+    define: flags(fixture.palette ?? true, fixture.home ?? true, fixture.toolbar ?? true),
     appType: "custom",
     server: { middlewareMode: true, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true, include: [] },
@@ -121,6 +154,11 @@ async function withPalette(fixture: Fixture, verify: (view: {
       typeof import("../src/components/HomePalette.tsx");
     const { store } = await vite.ssrLoadModule("/src/lib/store.ts") as typeof import("../src/lib/store.ts");
     const { setLang } = await vite.ssrLoadModule("/src/lib/i18n.ts") as typeof import("../src/lib/i18n.ts");
+    const { localToolPreferences } = await vite.ssrLoadModule("virtual:palette-preferences") as
+      typeof import("../src/lib/local-tool-preferences.ts");
+    const commands = await vite.ssrLoadModule("virtual:palette-command") as {
+      command?: { actions: PaletteAction[]; onChoose: (action: PaletteAction) => void };
+    };
     store.configureServers({ server: relay } as AppInfo);
     store.setDevices([device, { ...device, server: "unselected.example:443", alias: "Other relay desk" }]);
     store.setHost({ available: true } as HostState);
@@ -130,6 +168,15 @@ async function withPalette(fixture: Fixture, verify: (view: {
     store.goHome();
     verify({
       store,
+      setPalette(enabled) {
+        assert.equal(localToolPreferences().set("ui.palette", enabled), true);
+      },
+      action(id) {
+        const command = commands.command;
+        const action = command?.actions.find((item) => item.id === id);
+        assert.ok(command && action, id);
+        return () => command.onChoose(action);
+      },
       render(lang = "en") {
         setLang(lang);
         return renderToStaticMarkup(createElement(HomePalette, {
@@ -233,6 +280,31 @@ test("HOME off preserves legacy palette and Toolbar hint while Toolbar off remov
   }
 });
 
+test("local palette switch hides the palette and blocks stale commands until re-enabled", async () => {
+  await withPalette({ home: false, toolbar: false }, ({ render, action, setPalette, store }) => {
+    assert.match(render(), /<dialog\b/);
+    const openSession = action("session:live-1");
+    const openSettings = action("settings:server");
+
+    setPalette(false);
+    assert.equal(render(), "");
+    openSession();
+    assert.equal(store.get().view, "home");
+    openSettings();
+    assert.equal(store.get().view, "home");
+
+    setPalette(true);
+    assert.match(render(), /<dialog\b/);
+    action("session:live-1")();
+    assert.equal(store.get().view, "live-1");
+    store.goHome();
+    render();
+    action("settings:server")();
+    assert.equal(store.get().view, "settings");
+    assert.equal(store.get().settingsSection, "server");
+  });
+});
+
 test("desktop profile and synthetic module exclusions govern actual palette visibility", async () => {
   const cases: { fixture: Fixture; visible?: boolean; host?: boolean; updates?: boolean; controller?: boolean }[] = [
     { fixture: { platform: "desktop" }, host: true, updates: true, controller: true },
@@ -241,14 +313,18 @@ test("desktop profile and synthetic module exclusions govern actual palette visi
     { fixture: { excluded: ["core.controller"] } },
     { fixture: { excluded: ["console.web"] }, visible: false },
     { fixture: { platform: "desktop", excluded: ["core.ui-shell"] }, visible: false },
+    { fixture: { palette: false }, visible: false },
     { fixture: { profile: "web-console" }, visible: false },
     { fixture: { profile: "agent" }, visible: false },
   ];
   for (const { fixture, visible = true, host = false, updates = false, controller = false } of cases) {
-    await withPalette(fixture, ({ render }) => {
+    await withPalette(fixture, ({ render, setPalette }) => {
       const markup = render();
       if (!visible) {
         assert.equal(markup, "", JSON.stringify(fixture));
+        setPalette(false);
+        setPalette(true);
+        assert.equal(render(), "", JSON.stringify(fixture));
         return;
       }
       assert.deepEqual(options(markup).sort(), [

@@ -295,6 +295,7 @@ function GeneralPage() {
         </Row>
         {import.meta.env.VITE_RETE_TOOLBAR === "1" && <ToolbarPreferencesRows platform={api.kind} lang={lang} />}
         {(import.meta.env.VITE_RETE_HOME === "1"
+          || import.meta.env.VITE_RETE_PALETTE === "1"
           || (import.meta.env.RETE_DESKTOP && import.meta.env.VITE_RETE_KEYS === "1"))
           && <LocalToolSettings lang={lang} />}
         <ToggleRow

@@ -45,3 +45,20 @@
   font-size: var(--type-caption);
   white-space: nowrap;
 }
+
+@media (max-width: 500px) {
+  .tab[data-session].active:has(.tab-close-device > .tab-active-state) {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .tab[data-session].active .tab-close-device > .tab-active-state {
+    display: none;
+  }
+
+  .tab[data-session].active:has(.tab-close-device > .tab-active-state) .tab-icon {
+    flex-shrink: 1;
+    min-width: 0;
+    overflow: hidden;
+  }
+}

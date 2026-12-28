@@ -101,6 +101,7 @@ export function HomePalette({ onDevice, onSearch }: {
 }) {
   const t = useT();
   const lang = useLang();
+  const paletteEnabled = useLocalToolEnabled("ui.palette");
   const homeEnabled = useLocalToolEnabled("ui.home");
   const state = useStore((s) => s);
   const { sessions } = state;
@@ -115,13 +116,13 @@ export function HomePalette({ onDevice, onSearch }: {
   useSyncExternalStore(subscribe, snapshot, snapshot);
 
   const context = toolContext(state, false);
-  if (state.view !== "home" || !homeTools(context).length) return null;
+  if (!paletteEnabled || state.view !== "home" || !homeTools(context).length) return null;
   return (
     <CommandPalette actions={actionsFor(state, t, lang, homeEnabled)} lang={lang} blocked={context.blocked}
       relay={state.selectedServer}
       onChoose={(chosen) => {
         const current = store.get();
-        if (current.view !== "home" || toolContext(current, false).blocked ||
+        if (!localToolEnabled("ui.palette") || current.view !== "home" || toolContext(current, false).blocked ||
           current.selectedServer !== state.selectedServer) return;
         const action = currentPaletteAction(actionsFor(current, t, lang, homeEnabled), chosen);
         if (!action) return;

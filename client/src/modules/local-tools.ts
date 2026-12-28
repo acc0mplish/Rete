@@ -13,6 +13,11 @@ function ownerEnabled(id: ModuleId): boolean {
 export function localToolAvailable(tool: LocalTool): boolean {
   if (BUILD_PROFILE !== "full" && BUILD_PROFILE !== "controller") return false;
 
+  if (tool === "ui.palette") {
+    return import.meta.env.VITE_RETE_PALETTE === "1"
+      && ownerEnabled(api.kind === "web" ? "console.web" : "core.ui-shell");
+  }
+
   if (tool === "ui.home") {
     return import.meta.env.VITE_RETE_HOME === "1"
       && ownerEnabled(api.kind === "web" ? "console.web" : "core.ui-shell");
@@ -31,6 +36,7 @@ export function localToolEnabled(tool: LocalTool): boolean {
 }
 
 export const useLocalToolEnabled = import.meta.env.VITE_RETE_HOME === "1"
+  || import.meta.env.VITE_RETE_PALETTE === "1"
   || (import.meta.env.RETE_DESKTOP && import.meta.env.VITE_RETE_KEYS === "1")
   ? function useEnabledLocalTool(tool: LocalTool): boolean {
       const available = localToolAvailable(tool);

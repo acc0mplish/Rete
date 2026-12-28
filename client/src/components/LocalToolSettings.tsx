@@ -8,6 +8,16 @@ type ToolMessages = readonly [title: string, description: string];
 export function LocalToolSettings({ lang }: { lang: Language }) {
   return (
     <>
+      {import.meta.env.VITE_RETE_PALETTE === "1" && localToolAvailable("ui.palette") && (
+        <LocalToolRow
+          tool="ui.palette"
+          lang={lang}
+          testId="local-tool-palette"
+          messages={lang === "ko"
+            ? ["명령 팔레트 표시", "홈에서 명령 팔레트와 열기 단축키를 사용합니다."]
+            : ["Show command palette", "Enable the command palette and its opening shortcut on Home."]}
+        />
+      )}
       {import.meta.env.VITE_RETE_HOME === "1" && localToolAvailable("ui.home") && (
         <LocalToolRow
           tool="ui.home"

@@ -67,6 +67,20 @@ export function TitleBar({ onOpenParkedTabs }: ParkedTabsProps) {
 /** 拖动多远才算拖动（不然就只是点一下） */
 const DRAG_THRESHOLD = 4;
 
+function revealActiveTab(strip: HTMLElement) {
+  if (strip.querySelector(".tab.dragging")) return;
+  const active = strip.querySelector(".tab.active");
+  if (!active) return;
+  const left = strip.getBoundingClientRect().left + strip.clientLeft;
+  const right = left + strip.clientWidth;
+  const bounds = active.getBoundingClientRect();
+  if (bounds.left < left || bounds.width > strip.clientWidth) {
+    strip.scrollLeft += bounds.left - left;
+  } else if (bounds.right > right) {
+    strip.scrollLeft += bounds.right - right;
+  }
+}
+
 function TabStrip({ onOpenParkedTabs }: ParkedTabsProps) {
   const t = useT();
   const allSessions = useStore((s) => s.sessions);
@@ -92,6 +106,7 @@ function TabStrip({ onOpenParkedTabs }: ParkedTabsProps) {
   const web = api.kind === "web";
   const newTip = t(web ? "connect.title" : "tabs.newTip");
   const strip = useGlassNav(view);
+  const tabOrder = closeEnabled ? JSON.stringify(sessions.map(({ id }) => id)) : undefined;
 
   // 标签放不下时可以用滚轮横向滚动；切换后把当前标签滚到看得见的地方
   useEffect(() => {
@@ -105,8 +120,23 @@ function TabStrip({ onOpenParkedTabs }: ParkedTabsProps) {
     return () => el.removeEventListener("wheel", wheel);
   }, []);
   useEffect(() => {
-    strip.current?.querySelector(".tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [view, sessions.length]);
+    const el = strip.current;
+    if (!el) return;
+    if (!closeEnabled) {
+      el.querySelector(".tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      return;
+    }
+    revealActiveTab(el);
+    if (typeof ResizeObserver === "undefined") return;
+    let width = el.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (el.clientWidth === width) return;
+      width = el.clientWidth;
+      revealActiveTab(el);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [view, sessions.length, closeEnabled, tabOrder]);
 
   /** 按下会话标签：切过去，按住拖动就排序 */
   const press = (e: ReactPointerEvent<HTMLElement>, id: string) => {
@@ -157,6 +187,7 @@ function TabStrip({ onOpenParkedTabs }: ParkedTabsProps) {
       window.removeEventListener("pointercancel", up);
       el.style.transform = "";
       el.classList.remove("dragging");
+      if (dragging && closeEnabled && strip.current) revealActiveTab(strip.current);
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
@@ -305,7 +336,8 @@ function SessionTab({
         <span className="tab-title">{tabName}</span>
         {(activeDetails || relayNumber) && (
           <span className="tab-close-device" aria-hidden="true">
-            {activeDetails ? `${fmtCode(s.code)} · ${connectionState}` : null}
+            {activeDetails && fmtCode(s.code)}
+            {activeDetails && <span className="tab-active-state"> · {connectionState}</span>}
             {activeDetails && relayNumber ? " · " : null}
             {relayNumber}
           </span>

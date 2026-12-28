@@ -1,8 +1,9 @@
-export type LocalTool = "ui.home" | "ui.keys";
+export type LocalTool = "ui.home" | "ui.keys" | "ui.palette";
 
 const STORAGE_KEYS: Record<LocalTool, string> = {
   "ui.home": "rete.ui.home.v1",
   "ui.keys": "rete.ui.keys.v1",
+  "ui.palette": "rete.ui.palette.v1",
 };
 
 type PreferencesStorage = Pick<Storage, "getItem" | "setItem">;
@@ -51,6 +52,7 @@ export function createLocalToolPreferences(storage: PreferencesStorage | null, o
       if (observeAllOnSubscribe) {
         get("ui.home");
         get("ui.keys");
+        get("ui.palette");
       }
       const subscription = () => listener();
       listeners.add(subscription);
@@ -88,7 +90,7 @@ export function localToolPreferences() {
   browserPreferences = preferences;
   window.addEventListener("storage", (event) => {
     if (event.storageArea && event.storageArea !== storage) return;
-    if (event.key === null || event.key === STORAGE_KEYS["ui.home"] || event.key === STORAGE_KEYS["ui.keys"]) {
+    if (event.key === null || Object.values(STORAGE_KEYS).includes(event.key)) {
       preferences.refresh();
     }
   });
