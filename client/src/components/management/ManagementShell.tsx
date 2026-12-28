@@ -574,6 +574,7 @@ function ClientWorkspace({
     if ("feature" in filter) return { ...scoped, feature: filter.feature, featureStatus: filter.featureStatus };
     if ("policyReport" in filter) return { ...scoped, policyReport: filter.policyReport, assignmentGap: filter.assignmentGap };
     if ("assignmentGap" in filter) return { ...scoped, assignmentGap: filter.assignmentGap };
+    if (filter.reportMode === "suspended") return { ...scoped, reportMode: filter.reportMode };
     return {
       ...scoped,
       status: filter.status,

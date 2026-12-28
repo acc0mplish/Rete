@@ -58,9 +58,9 @@ function fixture(t, ids) {
       registry.assign(admin, { targets: [{ id, editVersion }], changes: { group } })
       return registry.detail(admin, id).device.group.id
     },
-    suspend(id) {
+    controlReport(id, action) {
       const { revision } = registry.detail(admin, id).device.reportControl
-      registry.controlReport(admin, id, { action: 'suspend', revision })
+      registry.controlReport(admin, id, { action, revision })
     },
     audits: () => sql.prepare('SELECT * FROM group_recovery_impact_audit ORDER BY rowid').all().map(row => ({ ...row })),
   }
@@ -126,7 +126,7 @@ test('impact covers all current report states and respects group and site scope'
   f.at(asOf + 1)
   f.report('future', 1)
   f.report('suspended', 1)
-  f.suspend('suspended')
+  f.controlReport('suspended', 'suspend')
   f.at(asOf)
 
   const states = { normal: 1, delayed: 1, longUnreported: 1, never: 1, suspended: 1, pending: 1 }
@@ -136,6 +136,33 @@ test('impact covers all current report states and respects group and site scope'
   assert.deepEqual(f.impact({ site: 'empty' }).impact, impact(0))
   f.assign('never', 'Destination')
   assert.deepEqual(f.impact({ group }).impact, impact(5, { ...states, never: 0 }))
+})
+
+test('suspended report impact matches the scoped client list before and after resuming', t => {
+  const f = fixture(t, ['suspended', 'delayed', 'other-group', 'outside'])
+  const group = f.assign('suspended', 'Fleet')
+  f.assign('delayed', 'Fleet')
+  f.assign('other-group', 'Support')
+  f.assign('outside', 'Fleet')
+  f.report('delayed', 1)
+  f.at(gap)
+  f.report('suspended', 1)
+  for (const id of ['suspended', 'other-group', 'outside']) f.controlReport(id, 'suspend')
+
+  const list = () => f.registry.list(admin, new URLSearchParams({ site, group, reportMode: 'suspended' }))
+  const before = f.impact({ group }).impact
+  const suspended = list()
+  assert.deepEqual(before, impact(2, { suspended: 1, delayed: 1 }))
+  assert.equal(suspended.total, before.suspended)
+  assert.deepEqual(suspended.items.map(row => row.id), ['suspended'])
+
+  f.at(gap + 1)
+  f.controlReport('suspended', 'resume')
+  const after = f.impact({ group }).impact
+  const resumed = list()
+  assert.deepEqual(after, impact(2, { normal: 1, delayed: 1 }))
+  assert.equal(resumed.total, after.suspended)
+  assert.deepEqual(resumed.items, [])
 })
 
 test('impact spans the evidence cap and 24-hour boundary', t => {

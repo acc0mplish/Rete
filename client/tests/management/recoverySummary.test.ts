@@ -59,6 +59,26 @@ test("current delayed and long-unreported counts exclude suspended and pending d
   });
 });
 
+test("suspended and pending devices alone produce no recovery targets", () => {
+  assert.deepEqual(recoverySummary({
+    ...page,
+    counts: { observing: 0, confirmed: 0 },
+    items: [],
+    impact: { total: 2, normal: 0, delayed: 0, longUnreported: 0, never: 0, suspended: 1, pending: 1 },
+  }), { late: 0, never: 0, matching: 0, hidden: 0, targets: [] });
+});
+
+test("the suspended device can resume normally while confirmed history remains independent", () => {
+  const impact = { total: 20, normal: 19, delayed: 0, longUnreported: 0, never: 0, suspended: 1, pending: 0 };
+  const expected = { late: 0, never: 0, matching: 19, hidden: 0, targets: [] };
+
+  assert.deepEqual(recoverySummary({ ...page, impact }), expected);
+  assert.deepEqual(recoverySummary({
+    ...page,
+    impact: { ...impact, normal: 20, suspended: 0 },
+  }), expected);
+});
+
 test("the 20-row limit applies to the selected phase while current impact stays group-wide", () => {
   const observing = recoveryItems("observing", 22);
   const confirmed = recoveryItems("confirmed", 7);

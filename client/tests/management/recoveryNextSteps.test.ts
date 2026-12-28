@@ -42,6 +42,18 @@ const page: GroupRecoveriesPage = {
 
 const unexpected = () => assert.fail("rendering must not invoke an action");
 const browse = /data-testid="group-recovery-browse-/;
+const recount = /현재 상태를 다시 조회하므로 대수가 달라질 수 있습니다/g;
+const suspendedButton = /<button\b[^>]*data-testid="group-recovery-browse-suspended"[^>]*>보고 정지 기기 보기 \(1대\)<\/button>/;
+const clock = /data-testid="group-recovery-clock"/;
+
+const emptyPage: GroupRecoveriesPage = {
+  ...page, phase: null, counts: { observing: 0, confirmed: 0 }, items: [],
+  impact: { ...impact, total: 30, delayed: 0, longUnreported: 0, never: 0, suspended: 0, pending: 0 },
+};
+const suspendedPage: GroupRecoveriesPage = {
+  ...emptyPage, impact: { ...impact, total: 31, delayed: 0, longUnreported: 0, never: 0, pending: 0 },
+};
+
 function render(result: GroupRecoveriesPage, onBrowseClients?: OrganizationViewProps["onBrowseClients"]) {
   return renderToStaticMarkup(createElement(view.GroupRecoveriesResults, {
     page: result, onFollow: unexpected, onBrowseClients,
@@ -50,7 +62,8 @@ function render(result: GroupRecoveriesPage, onBrowseClients?: OrganizationViewP
 
 function nextSteps(html: string) {
   const start = html.indexOf('data-testid="group-recovery-next"');
-  assert.ok(start > html.indexOf('data-testid="group-recovery-impact"'), "next steps follow current impact");
+  const impactStart = html.indexOf('data-testid="group-recovery-impact"');
+  assert.ok(impactStart >= 0 && start > impactStart, "next steps follow current impact");
   const end = html.indexOf("첫 수신 조회 범위", start);
   assert.ok(end > start, "next steps precede the receipt history");
   return html.slice(start, end);
@@ -62,30 +75,58 @@ test("results distinguish current delays, first reports still due and hidden evi
   assert.match(next, /지연[^0-9]*5대/);
   assert.match(next, /최초 미보고[^0-9]*4대/);
   assert.match(next, /최근 24시간 수신 근거 27대 중 미표시 7대/);
-  assert.match(next, /현재 상태를 다시 조회하므로 대수가 달라질 수 있습니다/);
+  assert.equal([...next.matchAll(recount)].length, 1);
+  assert.match(next, suspendedButton);
+  assert.match(next, clock);
   assert.equal([...html.matchAll(/data-testid="group-recovery-row"/g)].length, 20);
   const buttons = [...next.matchAll(/<button\b([^>]*data-testid="group-recovery-browse-([^"]+)"[^>]*)>/g)];
-  assert.deepEqual(buttons.map(button => button[2]), ["delayed", "long-unreported", "never-reported"]);
+  assert.deepEqual(buttons.map(button => button[2]).filter(status => status !== "suspended"),
+    ["delayed", "long-unreported", "never-reported"]);
+  assert.equal(buttons.filter(button => button[2] === "suspended").length, 1);
   for (const [, attributes] of buttons) {
     assert.match(attributes, /\btype="button"/);
     assert.match(attributes, /\bclass="[^"]*\borg-button\b/);
   }
 });
 
-test("results omit browse actions without a callback or when all current targets are zero", () => {
-  assert.doesNotMatch(nextSteps(render(page)), /group-recovery-browse-|대수가 달라질 수 있습니다/);
-  const emptyPage: GroupRecoveriesPage = {
-    ...page, phase: null, counts: { observing: 0, confirmed: 0 }, items: [],
-  };
-  const zero = nextSteps(render({
+test("suspended devices alone get a browse action and one recount notice", () => {
+  const next = nextSteps(render(suspendedPage, unexpected));
+  assert.match(next, /지연[^0-9]*0대/);
+  assert.match(next, suspendedButton);
+  assert.equal([...next.matchAll(/data-testid="group-recovery-browse-/g)].length, 1);
+  assert.equal([...next.matchAll(recount)].length, 1);
+  assert.doesNotMatch(next, clock);
+});
+
+test("pending receipts alone get clock guidance without a browse action or link", () => {
+  const next = nextSteps(render({
     ...emptyPage,
-    impact: { ...impact, total: 34, delayed: 0, longUnreported: 0, never: 0 },
+    impact: { ...impact, total: 33, delayed: 0, longUnreported: 0, never: 0, suspended: 0 },
   }, unexpected));
+  assert.match(next, /지연[^0-9]*0대/);
+  assert.match(next, clock);
+  for (const text of [/조회 시각/, /3대/, /서버 시각/, /수집 기록/, /재조회|다시 조회/]) {
+    assert.match(next, text);
+  }
+  assert.doesNotMatch(next, /group-recovery-browse-|<a\b|대수가 달라질 수 있습니다/);
+});
+
+test("results keep guidance but omit browse actions without a callback", () => {
+  const next = nextSteps(render(page));
+  assert.match(next, /보고 정지/);
+  assert.match(next, clock);
+  assert.doesNotMatch(next, /group-recovery-browse-|대수가 달라질 수 있습니다/);
+});
+
+test("results omit browse actions when all targets are zero and retain first report actions", () => {
+  const zero = nextSteps(render(emptyPage, unexpected));
   assert.doesNotMatch(zero, browse);
+  assert.doesNotMatch(zero, clock);
+  assert.equal([...zero.matchAll(recount)].length, 0);
 
   const onlyNever = nextSteps(render({
     ...emptyPage,
-    impact: { ...impact, total: 38, delayed: 0, longUnreported: 0 },
+    impact: { ...impact, total: 34, delayed: 0, longUnreported: 0, suspended: 0, pending: 0 },
   }, unexpected));
   assert.deepEqual([...onlyNever.matchAll(/data-testid="group-recovery-browse-([^"]+)"/g)].map(match => match[1]),
     ["never-reported"]);
@@ -97,7 +138,7 @@ test("outage, device-specific and legacy results omit next steps", () => {
     { ...page, device: page.items[0].id, impact: undefined, counts: { observing: 0, confirmed: 1 }, items: page.items.slice(0, 1) },
     { ...page, impact: undefined },
   ]) {
-    assert.doesNotMatch(render(result, unexpected), /data-testid="group-recovery-(next|browse-)/);
+    assert.doesNotMatch(render(result, unexpected), /data-testid="group-recovery-(next|browse-|clock)/);
   }
 });
 
@@ -105,6 +146,6 @@ test("rendering results with browse actions issues no request", context => {
   const fetch = context.mock.method(globalThis, "fetch", () => {
     throw new Error("unexpected request during render");
   });
-  assert.match(nextSteps(render(page, unexpected)), browse);
+  assert.match(nextSteps(render(page, unexpected)), suspendedButton);
   assert.equal(fetch.mock.callCount(), 0);
 });
