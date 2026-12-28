@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useState } from "react";
 import { moduleText, type ModuleLang } from "../lib/module-i18n";
-import { overlayPathFrom, overlayPaths, relayPort, symptomFrom, symptoms, type OverlayPath, type Symptom } from "../lib/private-relay";
+import { overlayPathFrom, overlayPaths, relayAddressKind, relayPort, symptomFrom, symptoms, type OverlayPath, type Symptom } from "../lib/private-relay";
 import "./privateRelayCheck.css";
 
 export function PrivateRelayCheck({ address, lang, web }: {
@@ -13,6 +13,8 @@ export function PrivateRelayCheck({ address, lang, web }: {
   const [symptom, setSymptom] = useState<Symptom>("unknown");
   const [overlayPath, setOverlayPath] = useState<OverlayPath>("unknown");
   const port = relayPort(address);
+  const addressKind = relayAddressKind(address);
+  const literalDns = symptom === "dns" && (addressKind === "ipv4" || addressKind === "ipv6");
 
   useLayoutEffect(() => {
     setSymptom("unknown");
@@ -33,6 +35,7 @@ export function PrivateRelayCheck({ address, lang, web }: {
         <>
           <p>{moduleText(web ? "privateRelay.web" : "privateRelay.desktop", lang)}</p>
           <p>{moduleText("privateRelay.port", lang)} {port}</p>
+          {addressKind !== null && <p>{moduleText(`privateRelay.address.${addressKind}`, lang)}</p>}
           <p>{moduleText("privateRelay.paths", lang)}</p>
           <label htmlFor={symptomId}>{moduleText("privateRelay.symptom", lang)}</label>
           <select id={symptomId} value={symptom} onChange={(event) => {
@@ -42,7 +45,7 @@ export function PrivateRelayCheck({ address, lang, web }: {
               <option key={option} value={option}>{moduleText(`privateRelay.option.${option}`, lang)}</option>
             ))}
           </select>
-          <p aria-live="polite">{moduleText(`privateRelay.advice.${symptom}`, lang)}</p>
+          <p aria-live="polite">{moduleText(literalDns ? "privateRelay.advice.literalDns" : `privateRelay.advice.${symptom}`, lang)}</p>
           <label htmlFor={overlayId}>{moduleText("privateRelay.overlayLabel", lang)}</label>
           <select id={overlayId} value={overlayPath} onChange={(event) => {
             setOverlayPath(overlayPathFrom(event.currentTarget.value));

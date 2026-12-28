@@ -1,6 +1,9 @@
 import { validServer } from "./server-config.ts";
 
-export const symptoms = ["unknown", "offline", "signedOut", "dns", "timeout", "trust", "direct", "udpBlocked"] as const;
+export const symptoms = [
+  "unknown", "offline", "signedOut", "dns", "timeout", "trust", "direct", "udpBlocked",
+  "management", "relayAuth", "version", "policy",
+] as const;
 export type Symptom = (typeof symptoms)[number];
 
 export function symptomFrom(value: string): Symptom {
@@ -45,4 +48,14 @@ export function relayPort(address: string): number | null {
     (label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label),
   );
   return validName ? port : null;
+}
+
+export function relayAddressKind(address: string): "name" | "ipv4" | "ipv6" | null {
+  if (relayPort(address) === null) return null;
+
+  const value = address.trim();
+  if (value.startsWith("[")) return "ipv6";
+
+  const host = value.slice(0, value.lastIndexOf(":"));
+  return /^[0-9]+(?:\.[0-9]+){3}$/.test(host) ? "ipv4" : "name";
 }

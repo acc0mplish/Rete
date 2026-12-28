@@ -29,7 +29,7 @@ after(async () => {
 
 function copy(key: ModuleMsgKey, lang: ModuleLang): string {
   const message = moduleText(key, lang);
-  assert.ok(message, `Missing ${lang} translation for ${key}`);
+  assert.ok(message?.trim(), `Missing ${lang} translation for ${key}`);
   return renderToStaticMarkup(message);
 }
 
@@ -44,7 +44,11 @@ function renderCheck(address: string, lang: ModuleLang, web: boolean) {
   return { html, body };
 }
 
-const symptomChoices = ["unknown", "offline", "signedOut", "dns", "timeout", "trust", "direct", "udpBlocked"] as const;
+const recoveryChoices = ["management", "relayAuth", "version", "policy"] as const;
+const symptomChoices = [
+  "unknown", "offline", "signedOut", "dns", "timeout", "trust", "direct", "udpBlocked",
+  ...recoveryChoices,
+] as const;
 const overlayChoices = ["unknown", "direct", "peerRelay", "derp"] as const;
 
 function readOptions(markup: string) {
@@ -65,10 +69,28 @@ for (const lang of ["en", "ko"] as const) {
 }
 
 const validAddresses = [
-  { address: " w6-relay.invalid.:443 ", host: "w6-relay.invalid", port: 443 },
-  { address: "192.0.2.123:3478", host: "192.0.2.123", port: 3478 },
-  { address: "[2001:db8::154]:8443", host: "2001:db8::154", port: 8443 },
-];
+  { address: " w6-relay.invalid.:443 ", host: "w6-relay.invalid", port: 443, kind: "name" },
+  { address: "192.0.2.123:3478", host: "192.0.2.123", port: 3478, kind: "ipv4" },
+  { address: "[2001:db8::154]:8443", host: "2001:db8::154", port: 8443, kind: "ipv6" },
+] as const;
+
+test("private relay recovery guidance is distinct and translated in English and Korean", () => {
+  const groups: ModuleMsgKey[][] = [
+    symptomChoices.map((choice) => `privateRelay.option.${choice}` as const),
+    [...symptomChoices.map((choice) => `privateRelay.advice.${choice}` as const), "privateRelay.advice.literalDns"],
+    validAddresses.map(({ kind }) => `privateRelay.address.${kind}` as const),
+  ];
+
+  for (const keys of groups) {
+    const english = keys.map((key) => copy(key, "en"));
+    const korean = keys.map((key) => copy(key, "ko"));
+    assert.equal(new Set(english).size, keys.length, "Duplicate English guidance");
+    assert.equal(new Set(korean).size, keys.length, "Duplicate Korean guidance");
+    keys.forEach((key, index) => {
+      assert.notEqual(korean[index], english[index], `Identical English and Korean copy for ${key}`);
+    });
+  }
+});
 
 const invalidAddresses = [
   { address: "w6-user@w6-relay.invalid:443", hidden: ["w6-user", "w6-relay.invalid"] },
@@ -85,13 +107,19 @@ for (const lang of ["en", "ko"] as const) {
     const context = web ? "web" : "desktop";
 
     test(`private relay renders ${lang} ${context} guidance and defaults to unknown`, () => {
-      for (const { address, host, port } of validAddresses) {
+      for (const { address, host, port, kind } of validAddresses) {
         const { html, body } = renderCheck(address, lang, web);
         assert.ok(!html.includes(host), `Rendered synthetic host ${host}`);
         assert.ok(body.includes(copy(web ? "privateRelay.web" : "privateRelay.desktop", lang)));
         assert.ok(!body.includes(copy(web ? "privateRelay.desktop" : "privateRelay.web", lang)));
         assert.ok(body.includes(copy("privateRelay.paths", lang)));
-        assert.ok(body.replace(/<[^>]+>/g, "").includes(`${copy("privateRelay.port", lang)} ${port}`));
+        const paragraphs = [...body.matchAll(/<p\b[^>]*>(.*?)<\/p>/gs)].map(([, content]) => content);
+        const portIndex = paragraphs.indexOf(`${copy("privateRelay.port", lang)} ${port}`);
+        assert.ok(portIndex >= 0, "Missing relay port paragraph");
+        const addressGuidance = validAddresses.map(({ kind }) => copy(`privateRelay.address.${kind}`, lang));
+        const expectedGuidance = copy(`privateRelay.address.${kind}`, lang);
+        assert.equal(paragraphs[portIndex + 1], expectedGuidance);
+        assert.deepEqual(paragraphs.filter((paragraph) => addressGuidance.includes(paragraph)), [expectedGuidance]);
 
         const selects = [...body.matchAll(/<select\b[^>]*\sid="([^"]+)"[^>]*>(.*?)<\/select>/gs)];
         assert.equal(selects.length, 2);
