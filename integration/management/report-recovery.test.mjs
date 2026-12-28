@@ -16,6 +16,7 @@ const outside = { ...viewer, id: 'outside', subject: 'outside', sites: ['b'] }
 const forbidden = { status: 403, code: 'forbidden' }
 const stale = { status: 409, code: 'invalid-sequence' }
 const missing = { status: 404, code: 'not-found' }
+const unavailable = { status: 503, code: 'unavailable' }
 
 const iso = offset => new Date(start + offset).toISOString()
 const detail = (registry, member = admin) => registry.detail(member, pc.id).device
@@ -337,5 +338,74 @@ test('report recovery write failure rolls back the whole accepted-report transac
   assert.deepEqual(after.recentReports[0], {
     sequence: 3, receivedAt: iso(gap + 1), os: 'linux', version: '1.0.3',
   })
+  recovery(reopened, 0, gap, gap + 1)
+})
+
+for (const [name, table, operation, statement] of [
+  ['deletes saved evidence', 'report_recovery', 'UPDATE',
+    'DELETE FROM report_recovery WHERE binding = NEW.binding'],
+  ['changes a saved timestamp', 'report_recovery', 'UPDATE',
+    `UPDATE report_recovery SET confirmed_at = '${iso(gap)}' WHERE binding = NEW.binding`],
+  ['adds a side write without changing evidence', 'report_recovery', 'UPDATE',
+    'UPDATE report_recovery SET sequence = sequence WHERE binding = NEW.binding'],
+  ['deletes evidence during installation update', 'installation', 'UPDATE',
+    'DELETE FROM report_recovery'],
+  ['deletes evidence during first receipt insert', 'first_receipt', 'INSERT',
+    'DELETE FROM report_recovery WHERE binding = NEW.binding'],
+]) {
+  test(`trigger that ${name} rolls back the report and allows retry after restart`, t => {
+    const f = fixture(t)
+    const registry = f.open()
+    const first = table === 'first_receipt'
+    if (!first) establish(f, registry)
+    const sequence = first ? 1 : 3
+    const received = first ? 0 : gap + 1
+    f.at(received)
+    const before = observation(registry)
+    const frontendBuild = { profile: 'full', terminal: true, clipboard: true }
+    f.sql(`
+      CREATE TRIGGER damage_recovery AFTER ${operation} ON ${table}
+      BEGIN ${statement}; END;
+    `)
+    assert.throws(() => submit(registry, sequence, pc, { frontendBuild }), unavailable)
+    assert.deepEqual(observation(registry), before)
+
+    f.sql('DROP TRIGGER damage_recovery')
+    f.close(registry)
+    const reopened = f.open()
+    assert.deepEqual(observation(reopened), before)
+    accept(reopened, sequence, pc, { frontendBuild })
+    const device = detail(reopened)
+    assert.deepEqual(device.recentReports[0], {
+      sequence, receivedAt: iso(received), os: 'linux', version: `1.0.${sequence}`,
+    })
+    assert.deepEqual(device.frontendBuild, { ...frontendBuild, receivedAt: iso(received) })
+    if (first) {
+      absent(device)
+      f.at(gap)
+      accept(reopened, 2)
+      recovery(reopened, 0, gap)
+    } else {
+      recovery(reopened, 0, gap, received)
+    }
+  })
+}
+
+test('persisted evidence at the delay boundary cannot become falsely confirmed', t => {
+  const f = fixture(t)
+  const registry = f.open()
+  establish(f, registry)
+  f.close(registry)
+  f.sql(`UPDATE report_recovery SET previous_at = '${iso(1)}'`)
+  const reopened = f.open()
+  f.at(gap + 1)
+  assert.throws(() => submit(reopened, 3), unavailable)
+  assert.throws(() => detail(reopened), unavailable)
+
+  f.sql(`UPDATE report_recovery SET previous_at = '${iso(0)}'`)
+  assert.equal(detail(reopened).lastReportAt, iso(gap))
+  assert.deepEqual(detail(reopened).recentReports.map(report => report.sequence), [2, 1])
+  recovery(reopened, 0, gap)
+  accept(reopened, 3)
   recovery(reopened, 0, gap, gap + 1)
 })

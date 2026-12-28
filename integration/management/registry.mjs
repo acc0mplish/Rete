@@ -752,6 +752,7 @@ export function createRegistry(config) {
           fieldReturn.beforeReport(saved)
           const { binding } = saved
           const receivedAt = new Date().toISOString()
+          const recheckRecovery = reportRecovery.write(saved, body.sequence, receivedAt)
           requireReportWrite(updateReport.run(body.sequence, body.os, body.version, receivedAt, body.id))
           reportCertificates.write(binding, body.sequence, receivedAt, certificateExpiresAt)
           const reportedFeatures = Object.hasOwn(body, 'features') ? body.features : undefined
@@ -766,9 +767,9 @@ export function createRegistry(config) {
           desktopBuilds.write(binding, body.sequence, desktopBuild)
           preflight.write(binding, body.sequence, reportedPreflight)
           policyObservations.write(binding, body.sequence, observation)
-          reportRecovery.write(saved, body.sequence, receivedAt)
           reportWatches.received(saved, body.sequence, receivedAt)
           if (saved.received_at === null) firstReceipt.write(saved, body.sequence, receivedAt)
+          recheckRecovery?.()
           return { accepted: true }
         })
       },

@@ -1,4 +1,6 @@
+import { assertRecoveryEvidence } from './recovery-evidence.mjs'
 import { requireReportWrite } from './report-write.mjs'
+import { fail } from './validation.mjs'
 
 export const reportDelayMs = 180_000
 
@@ -42,6 +44,13 @@ export function createReportRecovery(db, outages) {
       sequence = excluded.sequence, received_at = excluded.received_at,
       previous_at = excluded.previous_at, first_at = excluded.first_at, confirmed_at = excluded.confirmed_at
   `)
+  const findWritten = db.prepare(`
+    SELECT binding, control_revision, outage_generation, sequence, received_at,
+      previous_at, first_at, confirmed_at
+    FROM report_recovery WHERE binding = ?
+  `)
+  findWritten.setReadBigInts(true)
+  const totalChanges = db.prepare('SELECT total_changes() AS count')
   const remove = db.prepare('DELETE FROM report_recovery WHERE binding = ?')
   const exists = db.prepare('SELECT 1 FROM report_recovery WHERE binding = ?')
 
@@ -52,8 +61,10 @@ export function createReportRecovery(db, outages) {
   }
 
   function current(saved, generation) {
-    return find.get(saved.binding, saved.report_control_revision ?? 0, generation,
+    const evidence = find.get(saved.binding, saved.report_control_revision ?? 0, generation,
       saved.sequence, saved.received_at)
+    if (evidence) assertRecoveryEvidence(evidence, saved.received_at)
+    return evidence
   }
 
   return {
@@ -84,8 +95,23 @@ export function createReportRecovery(db, outages) {
           confirmedAt = evidence.confirmedAt ?? receivedAt
         }
       }
-      requireReportWrite(save.run(saved.binding, saved.report_control_revision ?? 0, generation, sequence, receivedAt,
-        previousAt, firstAt, confirmedAt))
+      const { binding } = saved
+      const revision = BigInt(saved.report_control_revision ?? 0)
+      const writtenSequence = BigInt(sequence)
+      const verify = () => {
+        const row = findWritten.get(binding)
+        if (!row || row.binding !== binding || row.control_revision !== revision ||
+            row.outage_generation !== generation || row.sequence !== writtenSequence ||
+            row.received_at !== receivedAt || row.previous_at !== previousAt ||
+            row.first_at !== firstAt || row.confirmed_at !== confirmedAt) fail(503, 'unavailable')
+      }
+      const before = totalChanges.get().count
+      const result = save.run(binding, revision, generation, writtenSequence, receivedAt,
+        previousAt, firstAt, confirmedAt)
+      if (totalChanges.get().count - before !== 1 || result.changes !== 1) fail(503, 'unavailable')
+      requireReportWrite(result)
+      verify()
+      return verify
     },
     remove(binding) {
       remove.run(binding)

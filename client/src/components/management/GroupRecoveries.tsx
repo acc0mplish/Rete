@@ -4,6 +4,7 @@ import type {
   InventoryError, InventoryResult, OrganizationViewProps, ScopeRevision,
 } from "./contracts.ts";
 import { RecoveryNextSteps } from "./RecoveryNextSteps.tsx";
+import { recoveryInterval } from "./recoveryInterval.ts";
 import "./groupRecoveries.css";
 
 const PHASES = {
@@ -121,8 +122,14 @@ export function GroupRecoveriesResults({ page, onFollow, onBrowseClients }: {
                 <dt>등록 세대</dt><dd>{generation}</dd>
                 <dt>지연 전 마지막 수신</dt><dd><ReceiptTime value={recovery.previousAt} /></dd>
                 <dt>첫 수신</dt><dd><ReceiptTime value={recovery.firstAt} /></dd>
+                <dt>지연 전부터 첫 수신까지</dt>
+                <dd data-testid="group-recovery-gap">{recoveryInterval(recovery.previousAt, recovery.firstAt)}</dd>
                 {recovery.confirmedAt !== null && <>
                   <dt>두 번째 수신</dt><dd><ReceiptTime value={recovery.confirmedAt} /></dd>
+                  {recovery.phase === "confirmed" && <>
+                    <dt>첫 수신부터 두 번째까지</dt>
+                    <dd data-testid="group-recovery-interval">{recoveryInterval(recovery.firstAt, recovery.confirmedAt)}</dd>
+                  </>}
                 </>}
                 <dt>최근 수신</dt><dd><ReceiptTime value={lastReportAt} /></dd>
               </dl>
