@@ -1,0 +1,64 @@
+section.rm-group-review {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--klic-component-field-spacing-internal);
+  min-inline-size: 0;
+  padding: var(--klic-component-field-spacing-internal);
+  border: 1px solid var(--klic-component-block-color-border);
+  border-radius: var(--klic-component-card-radius-default);
+  overflow-wrap: anywhere;
+}
+
+section.rm-group-review details > summary {
+  min-inline-size: 0;
+  min-block-size: var(--klic-component-button-size-default-height);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+section.rm-group-review p {
+  min-inline-size: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+section.rm-group-review button {
+  box-sizing: border-box;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: var(--klic-component-button-size-default-height);
+  padding-inline: var(--klic-component-field-spacing-internal);
+  border: 1px solid var(--klic-component-input-border-default);
+  border-radius: var(--klic-component-card-radius-default);
+  background: var(--klic-component-card-background-default);
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+section.rm-group-review details > summary:focus-visible,
+section.rm-group-review button:focus-visible {
+  outline: 2px solid var(--klic-component-interaction-focus-color);
+  outline-offset: 2px;
+}
+
+.rm-group-impact-rows > li:focus {
+  outline: 2px solid var(--klic-component-interaction-focus-color);
+  outline-offset: 2px;
+}
+
+@media (max-width: 320px) {
+  section.rm-group-review details > summary,
+  section.rm-group-review p,
+  section.rm-group-review button {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  section.rm-group-review button {
+    inline-size: 100%;
+  }
+}

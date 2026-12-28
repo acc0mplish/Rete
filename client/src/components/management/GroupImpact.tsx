@@ -3,6 +3,7 @@ import type {
   DeviceRow, GroupImpactCounts, GroupImpactPage, GroupImpactRequest, GroupImpactResult,
   Inventory, InventoryError, ScopeRevision,
 } from "./contracts.ts";
+import { GroupReview } from "./GroupReview.tsx";
 import { watchTime } from "./WatchAttempts.tsx";
 import "./groupImpact.css";
 
@@ -60,6 +61,12 @@ export function GroupImpactResults({ page, siteLabel, includeTeamShares }: {
   siteLabel: string;
   includeTeamShares?: boolean;
 }) {
+  const rowRefs = useRef(new Map<string, HTMLLIElement>());
+
+  function jumpToRow(id: string) {
+    rowRefs.current.get(id)?.focus();
+  }
+
   return <div data-testid="group-impact-result">
     <p>조회 범위 · {siteLabel} · 예정 그룹 {page.group ?? "미지정"} · {page.items.length}대</p>
     <p>기준 시각 {watchTime(page.asOf)}</p>
@@ -70,8 +77,12 @@ export function GroupImpactResults({ page, siteLabel, includeTeamShares }: {
       <p>저장 전 기준 시각에 그룹 변경만 가정한 예상치입니다. 조회 후 공유가 추가·회수·만료될 수 있습니다.</p>
       <p>그룹이 같아도 별칭·담당자·태그 등 다른 분류 항목을 변경하면 공유가 해제될 수 있습니다.</p>
     </div>}
+    <GroupReview page={page} includeTeamShares={includeTeamShares === true} onJump={jumpToRow} />
     <ul className="rm-group-impact-rows">
-      {page.items.map(item => <li key={item.id} data-testid="group-impact-row">
+      {page.items.map(item => <li key={item.id} data-testid="group-impact-row" tabIndex={-1} ref={node => {
+        if (node) rowRefs.current.set(item.id, node);
+        else rowRefs.current.delete(item.id);
+      }}>
         <strong>{item.id} · {item.changed ? "그룹 변경" : "변경 없음"}</strong>
         <p>현재 · <Counts counts={item.before} /></p>
         <p>변경 후 · <Counts counts={page.after} /></p>
