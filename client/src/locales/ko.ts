@@ -1,7 +1,11 @@
 // Korean strings for M0-25 module-boundary UI. Keys mirror moduleStrings in en.ts.
 // Chinese strings were removed (#39); new strings are en source plus ko only.
 import type { Msg, MsgKey } from "../lib/i18n.ts";
-import type { ModuleMsgKey } from "./en.ts";
+import en, { type ModuleMsgKey } from "./en.ts";
+import { koControls } from "./koControls.ts";
+import { koDisplay } from "./koDisplay.ts";
+import { koMedia } from "./koMedia.ts";
+import { koSession } from "./koSession.ts";
 
 export const koModuleStrings: Record<ModuleMsgKey, string> = {
   "relayGuide.summary": "중계 연결 점검",
@@ -159,8 +163,14 @@ export const koModuleStrings: Record<ModuleMsgKey, string> = {
   "about.defaultServer": "기본 서버",
 };
 
-// Missing entries use the English source copy.
-export const ko: Partial<Record<MsgKey, Msg>> = {
+// Complete Korean dictionary for the client UI.
+export const ko: Record<MsgKey, Msg> = {
+  ...koSession,
+  ...koControls,
+  ...koMedia,
+  ...koDisplay,
+  "app.title": en["app.title"],
+
   "common.connecting": "연결 중…",
   "common.disconnected": "연결 끊김",
   "common.disconnect": "연결 끊기",

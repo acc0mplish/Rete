@@ -4,6 +4,10 @@ import { test } from "node:test";
 import { getLang, langFromTag, setLang, t, type MsgKey } from "../src/lib/i18n.ts";
 import en from "../src/locales/en.ts";
 import { ko } from "../src/locales/ko.ts";
+import { koControls } from "../src/locales/koControls.ts";
+import { koDisplay } from "../src/locales/koDisplay.ts";
+import { koMedia } from "../src/locales/koMedia.ts";
+import { koSession } from "../src/locales/koSession.ts";
 import { moduleText } from "../src/lib/module-i18n.ts";
 
 test("Korean tags resolve to ko and unsupported tags fall back to en", () => {
@@ -95,7 +99,7 @@ test("explicit locale choices survive reload and take precedence over driver upd
   }
 });
 
-test("Korean navigation, errors, fallback and module lookup", () => {
+test("Korean navigation, errors, branding and module lookup", () => {
   const before = getLang();
   try {
     setLang("ko");
@@ -106,7 +110,7 @@ test("Korean navigation, errors, fallback and module lookup", () => {
     assert.match(t("problem.incompatible", { server: 3, client: 2 }), /Rete를 업데이트/);
     assert.match(t("problem.incompatible", { server: 1, client: 2 }), /서버를 업데이트/);
     assert.equal(t("session.typed", { n: 5 }), "문자 5개 입력됨");
-    assert.equal(t("annotation.pen"), en["annotation.pen"]);
+    assert.equal(t("annotation.pen"), "펜");
     assert.equal(t("app.title"), en["app.title"]);
     assert.equal(moduleText("managementTrust.retry", getLang()), "다시 시도");
     setLang("en");
@@ -166,7 +170,22 @@ test("monitor layout and display controls have explicit English and Korean copy"
   }
 });
 
-test("Korean translations preserve English placeholders", () => {
+test("Korean base keys match English and new dictionaries have no overlap", () => {
+  assert.deepEqual(Object.keys(ko).sort(), Object.keys(en).sort());
+  const seen = new Set<string>();
+  for (const [dictionary, count] of [
+    [koSession, 63], [koControls, 63], [koMedia, 73], [koDisplay, 71],
+  ] as const) {
+    assert.equal(Object.keys(dictionary).length, count);
+    for (const [key, message] of Object.entries(dictionary)) {
+      assert.ok(!seen.has(key), `duplicate Korean key: ${key}`);
+      assert.equal(ko[key as MsgKey], message, key);
+      seen.add(key);
+    }
+  }
+});
+
+test("Korean translations are non-empty and preserve English placeholders", () => {
   const placeholders = (text: string) => [...text.matchAll(/\{(\w+)\}/g)].map((match) => match[1]).sort();
   const args = { n: 42, server: 3, client: 2, peer: 1, ours: 2, screen: true, input: false };
   const before = getLang();
@@ -183,6 +202,49 @@ test("Korean translations preserve English placeholders", () => {
         assert.ok(t(key, args).includes(String(args.n)), key);
         assert.doesNotMatch(t(key, args), /\{n\}/, key);
       }
+    }
+  } finally {
+    setLang(before);
+  }
+});
+
+test("Remote files and terminal exit preserve parameters in both languages", () => {
+  const before = getLang();
+  const names = "report.txt, archive.zip";
+  try {
+    for (const lang of ["en", "ko"] as const) {
+      setLang(lang);
+      for (const n of [1, 2]) {
+        const files = t("session.remoteFiles", { n, names });
+        assert.match(files, new RegExp(`\\b${n}\\b`));
+        assert.ok(files.includes(names), files);
+      }
+      const noCode = t("terminal.exited");
+      assert.doesNotMatch(noCode, /\d|undefined/);
+      for (const code of [0, 17]) {
+        const exited = t("terminal.exited", { code });
+        assert.notEqual(exited, noCode);
+        assert.match(exited, new RegExp(`\\b${code}\\b`));
+      }
+    }
+  } finally {
+    setLang(before);
+  }
+});
+
+test("Capture errors, USB permissions and display recovery have localized guidance", () => {
+  const before = getLang();
+  try {
+    for (const [lang, capture, permission, recovery] of [
+      ["en", /capture this window/, /No permission/, /reconnect/],
+      ["ko", /캡처/, /권한/, /다시 연결/],
+    ] as const) {
+      setLang(lang);
+      assert.match(t("apps.failed"), capture);
+      const usb = t("camera.permissionHere");
+      assert.match(usb, permission);
+      assert.match(usb, /vhci-hcd/);
+      assert.match(t("extension.privacy"), recovery);
     }
   } finally {
     setLang(before);
