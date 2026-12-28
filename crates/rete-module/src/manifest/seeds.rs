@@ -814,6 +814,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             tombstone_extension_id: None,
             protocol_variants: Vec::new(),
             commands: vec![
+                "verify_app_owner".to_owned(),
                 "console_url".to_owned(),
                 "set_language".to_owned(),
                 "set_theme".to_owned(),

@@ -1,0 +1,27 @@
+import { invoke } from "@tauri-apps/api/core";
+import { useState, type ReactNode } from "react";
+import { createAppLockController } from "../lib/appLockController";
+import { getLang, useLang } from "../lib/i18n";
+import { AppLockBoundary } from "./AppLockBoundary";
+
+export default function ManagedAppLock({ children, idleMs }: { children: ReactNode; idleMs: number }) {
+  const lang = useLang();
+  const [controller] = useState(() => createAppLockController(
+    {
+      moduleEnabled: true,
+      userIdleMs: null,
+      orgMaxIdleMs: idleMs,
+      verifierReady: true,
+      recoveryReady: true,
+    },
+    async () => (await invoke<boolean>("verify_app_owner")) === true,
+    async () => {
+      window.alert(getLang() === "ko"
+        ? "본인 확인을 다시 눌러 재시도하세요. macOS 인증 창에서 계정 암호를 선택할 수 있습니다. 계속 실패하면 관리자에게 문의하세요."
+        : "Select Verify identity to retry. You can choose your macOS account password in the system prompt. If verification still fails, contact your administrator.");
+    },
+    () => Math.floor(performance.now()),
+  ));
+
+  return <AppLockBoundary controller={controller} lang={lang}>{children}</AppLockBoundary>;
+}

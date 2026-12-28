@@ -1019,6 +1019,7 @@ enum ModuleRegistryBindings {
             tombstoneExtensionId: nil,
             protocolVariants: [],
             commands: [
+                "verify_app_owner",
                 "console_url",
                 "set_language",
                 "set_theme",

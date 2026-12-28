@@ -26,6 +26,8 @@
 #[path = "config/i18n.rs"]
 mod i18n;
 pub(crate) use config::env_compat;
+#[cfg(rete_managed_app_lock)]
+mod app_lock;
 #[cfg(not(feature = "profile-controller"))]
 #[path = "host/audit.rs"]
 mod audit;
@@ -1829,6 +1831,8 @@ pub fn run() {
             play_remote_sound: AtomicBool::new(settings.play_remote_sound),
         })
         .invoke_handler(tauri::generate_handler![
+            #[cfg(rete_managed_app_lock)]
+            app_lock::verify_app_owner,
             console_url,
             set_language,
             set_theme,

@@ -118,8 +118,15 @@ test("AV1 High selection or encoder use disables viewing aids with localized sta
   }
 });
 
-test("main and QualityPanel lazily include view-filter JS and CSS only with the flag", async () => {
+for (const appLockMs of [null, 60_000]) {
+  test(`main and QualityPanel lazily include view-filter JS and CSS only with the flag (lock ${appLockMs ?? "off"})`, async () => {
+    await checkViewFilterBuild(appLockMs);
+  });
+}
+
+async function checkViewFilterBuild(appLockMs: number | null) {
   const bundledImports = new Set([
+    "./components/ManagedAppLock",
     "./components/ViewFilter", "./ViewFilter", "./viewFilter.css",
     "../lib/view-filter", "../lib/view-lens", "./view-filter.ts",
     "virtual:rete-module-routes",
@@ -131,7 +138,10 @@ test("main and QualityPanel lazily include view-filter JS and CSS only with the 
       envFile: false,
       plugins: [react(), routes("full")],
       logLevel: "silent",
-      define: { "import.meta.env.VITE_RETE_VIEW_FILTER": JSON.stringify(enabled ? "1" : "0") },
+      define: {
+        __RETE_APP_LOCK_MS__: JSON.stringify(appLockMs),
+        "import.meta.env.VITE_RETE_VIEW_FILTER": JSON.stringify(enabled ? "1" : "0"),
+      },
       build: {
         write: false,
         minify: false,
@@ -150,13 +160,24 @@ test("main and QualityPanel lazily include view-filter JS and CSS only with the 
     }
     assert.equal(styles.includes("data-rete-view-filter"), enabled);
     assert.equal(styles.includes(".view-filter-controls"), enabled);
+    const lazyChunks = (component: string, expected: boolean) => {
+      const files = output.flatMap((item) =>
+        item.type === "chunk" && item.moduleIds.some((id) => id.endsWith(`/src/components/${component}.tsx`))
+          ? [item.fileName] : []);
+      assert.equal(files.length, expected ? 1 : 0, component);
+      return files;
+    };
+    const filter = lazyChunks("ViewFilter", enabled);
+    const lock = lazyChunks("ManagedAppLock", appLockMs !== null);
+    if (enabled && appLockMs !== null) assert.notEqual(filter[0], lock[0]);
     for (const name of ["main", "QualityPanel"]) {
       const entry = output.find((item) => item.type === "chunk" && item.isEntry && item.name === name);
       assert.ok(entry?.type === "chunk", name);
-      assert.equal(entry.dynamicImports.length > 0, enabled, name);
+      const expected = name === "main" ? [...filter, ...lock] : [...filter];
+      assert.deepEqual([...entry.dynamicImports].sort(), expected.sort(), name);
     }
   }
-});
+}
 
 test("computed CSS overrides pause both aids after activation without a retry loop", async (t) => {
   const vite = await viewServer(fixtures[0], [{

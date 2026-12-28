@@ -7,6 +7,7 @@ fn main() {
     // Match client/src-tauri/src/lib.rs: profile-agent wins when both
     // profile features are enabled, so BASE_PROFILE and the stubs agree.
     let profile = rete_entitlement::resolve_base_profile_from_features(controller, agent);
+    managed_app_lock_build(agent);
     let base_tauri_config = base_identity_build(profile);
     white_label_build(base_tauri_config);
     // Media Foundation 延迟加载：Windows N/KN 版（未装媒体功能包）没有 mfplat.dll，
@@ -128,6 +129,40 @@ fn main() {
         profile_info_plist_build(profile);
     }
     tauri_build::build()
+}
+
+fn managed_app_lock_build(agent: bool) {
+    const SETTING: &str = "RETE_APP_LOCK_IDLE_SECONDS";
+    println!("cargo:rustc-check-cfg=cfg(rete_managed_app_lock)");
+    println!("cargo:rerun-if-env-changed={SETTING}");
+    let Some(raw) = std::env::var_os(SETTING) else {
+        return;
+    };
+    assert!(
+        raw.to_str().is_some_and(|value| {
+            !value.starts_with('0')
+                && value.bytes().all(|byte| byte.is_ascii_digit())
+                && value
+                    .parse::<u32>()
+                    .is_ok_and(|seconds| (1..=86400).contains(&seconds))
+        }),
+        "{SETTING} must be a canonical decimal integer from 1 to 86400"
+    );
+    assert!(
+        !agent && std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos"),
+        "{SETTING} requires a macOS full or controller build"
+    );
+
+    let source = "src/app_lock.m";
+    println!("cargo:rerun-if-changed={source}");
+    cc::Build::new()
+        .std("gnu11")
+        .flag("-fobjc-arc")
+        .flag("-fblocks")
+        .file(source)
+        .compile("rete_app_lock");
+    println!("cargo:rustc-link-lib=framework=LocalAuthentication");
+    println!("cargo:rustc-cfg=rete_managed_app_lock");
 }
 
 /// Points the effective Tauri configuration at the profile's macOS Info.plist

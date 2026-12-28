@@ -935,6 +935,7 @@
       "tombstone_extension_id": null,
       "protocol_variants": [],
       "commands": [
+        "verify_app_owner",
         "console_url",
         "set_language",
         "set_theme",

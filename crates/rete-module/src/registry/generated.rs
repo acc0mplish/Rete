@@ -1028,6 +1028,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         tombstone_extension_id: None,
         protocol_variants: &[],
         commands: &[
+            "verify_app_owner",
             "console_url",
             "set_language",
             "set_theme",

@@ -1097,6 +1097,7 @@ object ModuleRegistryBindings {
             tombstoneExtensionId = null,
             protocolVariants = emptyList(),
             commands = listOf(
+                "verify_app_owner",
                 "console_url",
                 "set_language",
                 "set_theme",

@@ -93,6 +93,8 @@ import {
 import type { ApplicationWindow } from "./application-window";
 import { ViewScroll } from "./scroll-style";
 
+declare const __RETE_APP_LOCK_MS__: number | null | undefined;
+
 /** waiting = 对方掉线了，等它重新上线（服务器会通知，见 hostOnline） */
 export type SessionState = "connecting" | "live" | "reconnecting" | "waiting" | "closed";
 export type DesktopMode = "desktop" | "viewOnly" | "application" | "extension";
@@ -2748,6 +2750,7 @@ export class RemoteSession implements GamepadTarget {
    * 放出去之后主窗口里还要留下至少一个，没在看的要对方还能多发一路
    */
   canPopOut(index: number): boolean {
+    if (typeof __RETE_APP_LOCK_MS__ !== "undefined" && __RETE_APP_LOCK_MS__ !== null) return false;
     if (this.application) return index === 0 && !!this.appWindow && this.state === "live" && !this.isPopped(0);
     if (this.extension || this.sid === null || !this.displays[index] || this.state !== "live" || this.isPopped(index)
       || this.popouts.size + this.opening.size >= Math.min(this.maxStreams, MAX_STREAMS) - 1) return false;

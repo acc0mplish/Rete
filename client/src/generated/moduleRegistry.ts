@@ -853,6 +853,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     tombstoneExtensionId: null,
     protocolVariants: [],
     commands: [
+      "verify_app_owner",
       "console_url",
       "set_language",
       "set_theme",

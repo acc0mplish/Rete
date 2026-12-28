@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import { appLockLimit } from "./src/lib/appLockBuild.ts";
 import { parseManagedQuality } from "./src/lib/managed-quality.ts";
 import {
   activeRouteSpecs,
@@ -19,6 +20,17 @@ import { buildBrandingForVite, readBuildEnv } from "./scripts/white-label.mjs";
 // console.web-owned frontend modules (platforms.local = ["Web"]); the web
 // console build leaves this unset and keeps the real web backend/UI.
 const desktop = !!process.env.TAURI_ENV_PLATFORM;
+
+const appLockIdleSeconds = process.env.RETE_APP_LOCK_IDLE_SECONDS;
+const appLockSelection = appLockIdleSeconds === undefined ? null : parseBuildSelection(process.env);
+const appLockMs = appLockSelection
+  ? appLockLimit(
+      appLockIdleSeconds,
+      process.env.TAURI_ENV_PLATFORM,
+      appLockSelection.profile,
+      excludedModuleIds(appLockSelection),
+    )
+  : null;
 
 const managedQuality = parseManagedQuality(process.env.RETE_MANAGED_QUALITY);
 if (managedQuality !== null) {
@@ -278,6 +290,7 @@ export default defineConfig({
   plugins: [react(), reteModuleRoutes()],
   define: {
     "import.meta.env.RETE_DESKTOP": desktop,
+    __RETE_APP_LOCK_MS__: JSON.stringify(appLockMs),
     __RETE_MANAGED_QUALITY__: JSON.stringify(managedQuality),
     ...(whiteLabelBranding ? { __RETE_BRANDING__: JSON.stringify(whiteLabelBranding) } : {}),
   },

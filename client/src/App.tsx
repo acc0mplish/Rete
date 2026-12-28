@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { GridView } from "./components/GridView";
 import { HomeView } from "./components/HomeView";
@@ -27,7 +27,13 @@ markPlatform();
 /** 远程终端的标签页（和 xterm.js 一起用到时才加载，见 lib/actions.ts 的 openTerminal） */
 const TerminalView = lazy(() => loadModuleEntry<TerminalEntry>("terminal").then((m) => ({ default: m.View })));
 
-export function App() {
+export function App({ children }: { children?: ReactNode } = {}) {
+  // Keep native close confirmation active even when the lock unmounts the session UI.
+  useLayoutEffect(() => api.frame?.onCloseRequested(allowClose), []);
+  return children === undefined ? <AppContent /> : children;
+}
+
+export function AppContent() {
   // 语言切换时整个界面重新渲染
   useLang();
   // Web only: insecure pages or older browsers without WebCodecs cannot decode video.
@@ -107,8 +113,6 @@ function Main() {
     const unUpdate = api.updates?.onChanged(store.setUpdate);
     void api.updates?.status().then(store.setUpdate);
     void supportedWebDecoders().then(store.setWebDecoders);
-    // 关闭窗口（标题栏的关闭按钮、任务栏、Alt+F4、macOS 的红灯）：有会话时先确认
-    const unClose = api.frame?.onCloseRequested(allowClose);
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
       const { view, confirm } = store.get();
@@ -153,7 +157,6 @@ function Main() {
       unLang();
       unHost?.();
       unUpdate?.();
-      unClose?.();
       unWinFs();
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("contextmenu", noMenu);
