@@ -10,6 +10,7 @@ import { ShareReaders } from "./ShareReaders.tsx";
 import { deviceExpiryLabel } from "./deviceExpiryLabel.ts";
 import { filterDeviceShares, isShareDue } from "./deviceShares.ts";
 import type { DeviceShareFilter } from "./deviceShares.ts";
+import { invalidateTeamBooks, subscribeTeamBookInvalidation } from "./teamBookInvalidation.ts";
 import "./teamBook.css";
 import "./deviceShares.css";
 
@@ -19,6 +20,7 @@ type ReaderSelection = { snapshot: Snapshot; grantId: string };
 type Confirmation = { action: "share"; teamId: string } | { action: "revoke"; grantId: string };
 const initialShareFilter: DeviceShareFilter = { query: "", soon: false };
 const ignoreReaderInvalidation = () => {};
+const invalidatedMessage = "팀 주소록이 변경되었습니다. 다시 조회해 주세요.";
 
 const formatExpiry = new Intl.DateTimeFormat("ko-KR", {
   dateStyle: "short", timeStyle: "medium", timeZone: "Asia/Seoul",
@@ -80,6 +82,8 @@ function TeamBookPanel({ inventory, session, target, onAccessError, onReaderAcce
   const request = useRef<AbortController | null>(null);
   const current = useRef<Snapshot | null>(null);
   const sequence = useRef(0);
+  const invalidationOwner = useRef({});
+  const invalidationGeneration = useRef(0);
 
   const isReaderSnapshotCurrent = useCallback(() => snapshot !== null &&
     current.current === snapshot && !document.hidden && performance.now() < snapshot.deadline, [snapshot]);
@@ -95,14 +99,14 @@ function TeamBookPanel({ inventory, session, target, onAccessError, onReaderAcce
       ? null : { snapshot, grantId });
   }
 
-  function clearSnapshot() {
+  const clearSnapshot = useCallback(() => {
     current.current = null;
     setSnapshot(null);
     setTeamId("");
     setShareFilter(initialShareFilter);
     setConfirmation(null);
     setReaderSelection(null);
-  }
+  }, []);
 
   function expire() {
     clearSnapshot();
@@ -119,7 +123,16 @@ function TeamBookPanel({ inventory, session, target, onAccessError, onReaderAcce
       request.current = null;
       current.current = null;
     };
-  }, [inventory, session]);
+  }, [clearSnapshot, inventory, session]);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    return subscribeTeamBookInvalidation(invalidationOwner.current, () => {
+      invalidationGeneration.current += 1;
+      clearSnapshot();
+      setMessage(invalidatedMessage);
+    });
+  }, [clearSnapshot, open]);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -152,6 +165,7 @@ function TeamBookPanel({ inventory, session, target, onAccessError, onReaderAcce
     if (request.current || document.hidden || !inventory.teamBook) return;
     const controller = new AbortController();
     const startedAt = performance.now();
+    const generation = invalidationGeneration.current;
     request.current = controller;
     clearSnapshot();
     setMessage("");
@@ -164,10 +178,16 @@ function TeamBookPanel({ inventory, session, target, onAccessError, onReaderAcce
     } catch {
       result = null;
     }
+    if (command && result?.ok) invalidateTeamBooks(invalidationOwner.current);
     if (request.current !== controller) return;
     request.current = null;
     setBusy(false);
     if (controller.signal.aborted || document.hidden) return;
+    if (result && !result.ok && (result.error.status === 401 || result.error.status === 403)) {
+      onAccessError(result.error);
+      return;
+    }
+    if (generation !== invalidationGeneration.current) return;
     if (result?.ok && result.data.scopeRevision === session.scopeRevision) {
       const deadline = teamBookDeadline(result.data, startedAt);
       if (!(performance.now() < deadline)) {
@@ -177,8 +197,6 @@ function TeamBookPanel({ inventory, session, target, onAccessError, onReaderAcce
       const next = { page: result.data, deadline, sequence: ++sequence.current };
       current.current = next;
       setSnapshot(next);
-    } else if (result && !result.ok && (result.error.status === 401 || result.error.status === 403)) {
-      onAccessError(result.error);
     } else {
       setMessage(result && !result.ok && result.error.status === 409
         ? "공유 정보가 변경되었습니다. 다시 조회해 주세요."
@@ -228,7 +246,9 @@ function TeamBookPanel({ inventory, session, target, onAccessError, onReaderAcce
       {open && <div className="rete-team-book-content">
         <p>공유는 최대 1시간 유지되며 서버가 재시작되면 만료됩니다.</p>
         {busy && <p role="status">팀 주소록을 확인하는 중입니다.</p>}
-        {message && <p role="alert">{message}</p>}
+        {message && <p role="alert" data-testid={message === invalidatedMessage ? "team-book-invalidated" : undefined}>
+          {message}
+        </p>}
         {!busy && <button type="button" className="rm-assignment-button" onClick={() => void load(null)}>다시 조회</button>}
         {snapshot && target === null &&
           <TeamBookSearch key={snapshot.sequence} rows={rows} asOf={snapshot.page.asOf} />}

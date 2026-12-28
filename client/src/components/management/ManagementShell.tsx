@@ -36,6 +36,7 @@ import { OnboardingQueue } from "./OnboardingQueue.tsx";
 import { RetiredInventory } from "./RetiredInventory.tsx";
 import { SelectedVersions } from "./SelectedVersions.tsx";
 import { TeamBook, teamBookTarget } from "./TeamBook.tsx";
+import { invalidateTeamBooks } from "./teamBookInvalidation.ts";
 import {
   FEATURE_UNAVAILABLE, REPORT_MODE_UNAVAILABLE, matchesFeaturePage, matchesReportModePage,
   policyFilterBlocked, shouldClearAssignmentSelection, shouldClearPolicySelection, shouldClearVersionSourceSelection, validatePolicyPage,
@@ -826,6 +827,7 @@ function ClientWorkspace({
     } catch {
       result = { status: 503 };
     }
+    if ("updated" in result) invalidateTeamBooks();
     if (saving.current !== saveRequest) return;
     saving.current = null;
     if ("status" in result && (result.status === 401 || result.status === 403)) {
@@ -860,6 +862,7 @@ function ClientWorkspace({
     const { check, reload } = resolveReceiptCheck(receiptCheck, result);
     setReceiptCheck({ ...receiptCheck, check });
     if (reload) {
+      invalidateTeamBooks();
       setSaveState(null);
       reloadAssignments();
     }
