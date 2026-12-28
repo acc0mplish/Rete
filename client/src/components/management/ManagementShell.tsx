@@ -598,7 +598,11 @@ function ClientWorkspace({
 
   useLayoutEffect(() => {
     if (!policyBlocked) return;
-    setFilters(previous => ({ ...previous, policyReport: null }));
+    setFilters(previous => ({
+      ...previous,
+      ...(previous.policyReport != null && { policyReport: null }),
+      ...(previous.desktopChange != null && { desktopChange: null }),
+    }));
     setCursors(FIRST_PAGE);
     clear();
   }, [policyBlocked, clear]);
@@ -612,7 +616,7 @@ function ClientWorkspace({
 
   useLayoutEffect(() => {
     if (mismatch) {
-      if (filters.assignmentGap != null || filters.versionSource != null) clear();
+      if (filters.assignmentGap != null || filters.versionSource != null || filters.desktopChange != null) clear();
       onAccessError(FORBIDDEN);
       return;
     }

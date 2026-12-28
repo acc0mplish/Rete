@@ -9,6 +9,8 @@ import { FeatureFilter, FeatureReport } from "./FeatureFilter.tsx";
 import { ReportModeFilter } from "./ReportModeFilter.tsx";
 import { VersionSourceFilter } from "./VersionSourceFilter.tsx";
 import { PolicyReportFilter } from "./PolicyReportFilter.tsx";
+import { DesktopChangeFilter } from "./DesktopChangeFilter.tsx";
+import { DESKTOP_CHANGE_LABELS } from "./filterLabels.ts";
 import { AssignmentGapFilter } from "./AssignmentGapFilter.tsx";
 import { GroupVersionReview } from "./GroupVersionReview.tsx";
 import { DeviceNextStep } from "./DeviceGuidance.tsx";
@@ -204,6 +206,12 @@ function DeviceTable({ data, filters, selection, activeDeviceId, onOpenDevice, o
                     </span>
                   )}
                   {data.featureFilters && <FeatureReport report={row.featureReport} feature={filters.feature} />}
+                  {policyAvailable && filters.desktopChange && data.desktopChange === filters.desktopChange &&
+                    row.desktopChange === filters.desktopChange && (
+                      <span className="rm-list-secondary" data-testid="device-desktop-change">
+                        {DESKTOP_CHANGE_LABELS[filters.desktopChange]}
+                      </span>
+                    )}
                   {showGuidance && (
                     <DeviceNextStep row={row} outage={outageForSite(data.collection, row.site)}
                       selectedFeature={data.featureFilters === true ? filters.feature : null}
@@ -357,7 +365,7 @@ function ClientList(props: HomeProps) {
   const groupConflict = filters.group !== null && assignmentGap === "group";
   const filtering = Boolean(filters.q || filters.site || filters.group || filters.os || filters.status ||
     filters.reportMode || filters.versionState || filters.versionSource || filters.feature || filters.featureStatus ||
-    (props.policyAvailable && filters.policyReport) || assignmentGap);
+    (props.policyAvailable && (filters.policyReport || filters.desktopChange)) || assignmentGap);
   const resetInMessage = data?.items.length === 0 || (page.kind === "error" && page.error.code === "invalid-query");
   const selectedCount = data ? pageSelection(data.items, selection.ids).count : 0;
   const totalSelected = selection.totalSelected ?? selectedCount;
@@ -419,6 +427,8 @@ function ClientList(props: HomeProps) {
             onChange={policyReport => onFiltersChange({ ...filters, policyReport })} />}
           {props.assignmentGapAvailable && <AssignmentGapFilter value={assignmentGap}
             onChange={assignmentGap => onFiltersChange({ ...filters, assignmentGap })} />}
+          {props.policyAvailable && <DesktopChangeFilter value={filters.desktopChange}
+            onChange={desktopChange => onFiltersChange({ ...filters, desktopChange })} />}
           {filtering && !resetInMessage && <button type="button" onClick={resetFilters}>조건 초기화</button>}
         </div>
         <ActiveFilterSummary items={activeFilters(filters, scope, props.policyAvailable === true,

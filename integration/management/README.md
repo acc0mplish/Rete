@@ -2,6 +2,8 @@
 
 이 문서는 별도 실행하는 조직 관리 통합 환경의 설치·운영 기준이다. 개인용 데스크톱·웹 루트의 기본 진입점, 빌드, 배포는 바꾸지 않는다. 기준 계약은 `docs/prd/PRD-5-live.md` §3·§5이며, 이 환경은 Node.js 26.x ESM, 단일 프로세스, HTTPS 루프백, SQLite로 동작한다.
 
+데스크톱 변경 조회(PRD-124)는 관리자 전용 `GET /api/management/clients?desktopChange=version|profile|terminal|microphone|incomparable`으로 사용한다. 같은 바인딩과 같은 OS의 최근 승인 보고 두 건을 비교하며 중지·지연 보고도 포함한다. `version`(메타데이터 포함 버전 문자열), `profile`, `terminalExcluded`, `microphoneExcluded`의 차이를 구분하고, 보고가 부족하거나 OS가 다르면 `incomparable`로 본다. 다른 필터는 함께 교집합으로 적용되며, 이 결과는 설치 성공이나 현재 권한 상태를 뜻하지 않는다.
+
 ## 1. 구성 요소와 경로
 
 | 구성 | 위치 | 실행/산출 (별도 표시 없으면 저장소 루트) |

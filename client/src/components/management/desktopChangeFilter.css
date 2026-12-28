@@ -1,0 +1,12 @@
+.rm-desktop-change-filter {
+  display: grid;
+  justify-items: start;
+  gap: var(--klic-component-field-spacing-internal);
+  flex-basis: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.rm-list-filters .rm-desktop-change-filter select {
+  max-width: 100%;
+}

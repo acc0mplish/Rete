@@ -1,5 +1,5 @@
-import { ASSIGNMENT_UNAVAILABLE, MAX_PAGE_SIZE, POLICY_UNAVAILABLE, VERSION_SOURCES, VERSION_SOURCE_UNAVAILABLE,
-  clientQuery, matchesAssignmentPage, matchesPolicyPage, matchesVersionSourcePage } from "./contracts.ts";
+import { ASSIGNMENT_UNAVAILABLE, DESKTOP_CHANGE_UNAVAILABLE, MAX_PAGE_SIZE, POLICY_UNAVAILABLE, VERSION_SOURCES, VERSION_SOURCE_UNAVAILABLE,
+  clientQuery, matchesAssignmentPage, matchesDesktopChangePage, matchesPolicyPage, matchesVersionSourcePage } from "./contracts.ts";
 import type {
   ClientFilters, ClientPage, DeviceRow, FeatureStatus, Inventory, InventoryError, InventoryResult, LiveInventoryRequest,
   ScopeRevision, VersionSource,
@@ -50,11 +50,13 @@ export function matchesReportModePage(filters: ClientFilters, page: ClientPage):
 }
 
 export function policyFilterBlocked(filters: ClientFilters, policyAvailable: boolean): boolean {
-  return filters.policyReport != null && !policyAvailable;
+  return !policyAvailable && (filters.policyReport != null || filters.desktopChange != null);
 }
 
 export function validatePolicyPage(filters: ClientFilters, result: InventoryResult<ClientPage>): InventoryResult<ClientPage> {
-  return result.ok && !matchesPolicyPage(filters, result.data) ? POLICY_UNAVAILABLE : result;
+  if (!result.ok) return result;
+  if (!matchesDesktopChangePage(filters, result.data)) return DESKTOP_CHANGE_UNAVAILABLE;
+  return matchesPolicyPage(filters, result.data) ? result : POLICY_UNAVAILABLE;
 }
 
 export function shouldClearAssignmentSelection(filters: ClientFilters, error: InventoryError): boolean {
@@ -66,7 +68,8 @@ export function shouldClearVersionSourceSelection(filters: ClientFilters, error:
 }
 
 export function shouldClearPolicySelection(filters: ClientFilters, error: InventoryError): boolean {
-  return filters.policyReport != null || (error.status === 503 && error.policyMismatch === true);
+  return filters.policyReport != null || filters.desktopChange != null ||
+    (error.status === 503 && (error.policyMismatch === true || error.desktopChangeMismatch === true));
 }
 
 export function selectionFailureAction(filters: ClientFilters, error: InventoryError) {

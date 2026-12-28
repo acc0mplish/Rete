@@ -26,6 +26,7 @@ import { createOnboardingReader } from './registry/onboarding.mjs'
 import { validateOutages } from './registry/outages.mjs'
 import { createPageReader } from './registry/page.mjs'
 import { createPolicyChanges } from './registry/policy-changes.mjs'
+import { createDesktopChanges } from './registry/desktop-changes.mjs'
 import { policyObservationEligible, readPolicyEvidence } from './registry/policy-filter.mjs'
 import { createPolicyObservations, reconcilePolicyObservations } from './registry/policy-observation.mjs'
 import { previewPolicy } from './registry/policy-preview.mjs'
@@ -341,8 +342,12 @@ export function createRegistry(config) {
     const readPolicyChanges = (ids, allowed, module, condition, asOf) => policyChanges(
       findPreviewTargets.all(JSON.stringify(ids)).filter(saved => inScope(saved, allowed)), module, condition, asOf,
     )
+    const desktopChanges = createDesktopChanges(db)
+    const readDesktopChanges = (ids, allowed, condition) => desktopChanges(
+      findPreviewTargets.all(JSON.stringify(ids)).filter(saved => inScope(saved, allowed)), condition,
+    )
     const readPage = createPageReader(rows, plannedAssets, outages, versionTargets !== null, features.readStatuses,
-      readPolicyReports, desktopBuilds.readIds, readPolicyChanges)
+      readPolicyReports, desktopBuilds.readIds, readPolicyChanges, readDesktopChanges)
     const latestEnrollmentEvents = db.prepare(`
       SELECT e.id, CAST(e.sequence AS TEXT) AS sequence, e.kind, e.site, e.generation, e.recorded_at
       FROM json_each(?) AS target

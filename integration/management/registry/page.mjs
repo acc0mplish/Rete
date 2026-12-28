@@ -8,7 +8,7 @@ import { versionStates } from './versions.mjs'
 const states = ['normal', 'delayed', 'long-unreported', 'never-reported', 'pending']
 const queryKeys = new Set([
   'q', 'site', 'group', 'os', 'status', 'reportMode', 'versionState', 'feature', 'featureStatus',
-  'sort', 'direction', 'cursor', 'limit', 'policyReport', 'assignmentGap', 'versionSource',
+  'sort', 'direction', 'cursor', 'limit', 'policyReport', 'assignmentGap', 'versionSource', 'desktopChange',
 ])
 const collator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
 const cursorLifetime = 5 * 60_000
@@ -19,6 +19,10 @@ export function validReportMode(mode) {
 
 export function validVersionSource(source) {
   return source === null || ['desktop', 'other', 'unreported'].includes(source)
+}
+
+export function validDesktopChange(change) {
+  return change === null || ['version', 'profile', 'terminal', 'microphone', 'incomparable'].includes(change)
 }
 
 export function validAssignmentGap(gap) {
@@ -59,6 +63,7 @@ function parseQuery(params, hasVersionTargets) {
   const assignmentGap = params.get('assignmentGap')
   const versionState = params.get('versionState')
   const versionSource = params.get('versionSource')
+  const desktopChange = params.get('desktopChange')
   const feature = params.get('feature')
   const featureStatus = params.get('featureStatus')
   const sort = params.get('sort') ?? 'name'
@@ -71,6 +76,7 @@ function parseQuery(params, hasVersionTargets) {
       (status !== null && !states.includes(status)) ||
       !validReportMode(reportMode) ||
       !validVersionSource(versionSource) ||
+      !validDesktopChange(desktopChange) ||
       !validPolicyReport(policyReport) ||
       !validAssignmentGap(assignmentGap) ||
       (versionState !== null && (!hasVersionTargets || !versionStates.includes(versionState))) ||
@@ -85,6 +91,7 @@ function parseQuery(params, hasVersionTargets) {
     ...(versionState === null ? {} : { versionState }),
     ...(policyReport === null ? {} : { policyReport }),
     ...(assignmentGap === null ? {} : { assignmentGap }),
+    ...(desktopChange === null ? {} : { desktopChange }),
     reportMode, feature, featureStatus, versionSource,
   }
 }
@@ -112,7 +119,7 @@ function matchesSearch(q, values) {
 }
 
 export function createPageReader(rows, plannedAssets, outages, hasVersionTargets, readFeatureStatuses,
-  readPolicyReports, readDesktopBuildIds, readPolicyChanges) {
+  readPolicyReports, readDesktopBuildIds, readPolicyChanges, readDesktopChanges) {
   const key = randomBytes(32)
   const sign = payload => createHmac('sha256', key).update(payload).digest()
 
@@ -136,7 +143,8 @@ export function createPageReader(rows, plannedAssets, outages, hasVersionTargets
 
   return ({ revision, allowed, admin }, params) => {
     const { cursor, ...query } = parseQuery(params, hasVersionTargets)
-    if (!admin && (query.policyReport !== undefined || query.assignmentGap !== undefined)) fail(403, 'forbidden')
+    if (!admin && (query.policyReport !== undefined || query.assignmentGap !== undefined ||
+        query.desktopChange !== undefined)) fail(403, 'forbidden')
     const now = Date.now()
     const binding = createHash('sha256').update(JSON.stringify([revision, query])).digest('hex')
     const previous = cursor === null ? null : readCursor(cursor, binding, now)
@@ -175,6 +183,12 @@ export function createPageReader(rows, plannedAssets, outages, hasVersionTargets
         sourceScope = sourceScope.filter(row => (reported.get(row.id)?.effective ?? 'unknown') === action)
       }
     }
+    let desktopChangeEvidence
+    if (query.desktopChange !== undefined) {
+      const matching = readDesktopChanges(sourceScope.map(row => row.id), allowed, query.desktopChange)
+      sourceScope = sourceScope.filter(row => matching.has(row.id))
+      desktopChangeEvidence = [...matching].sort(([left], [right]) => binaryCompare(left, right))
+    }
     const desktopIds = readDesktopBuildIds(sourceScope.filter(row => row.lastReportAt !== null).map(row => row.id))
     const versionSourceCounts = { desktop: 0, other: 0, unreported: 0 }
     const sourceRows = sourceScope.map(row => {
@@ -210,6 +224,7 @@ export function createPageReader(rows, plannedAssets, outages, hasVersionTargets
     const snapshot = createHash('sha256')
       .update(JSON.stringify([versionSourceCounts, versionSources, reportModes, scoped, collection,
         ...(policyChangeEvidence === undefined ? [] : [policyChangeEvidence]),
+        ...(desktopChangeEvidence === undefined ? [] : [desktopChangeEvidence]),
       ])).digest('hex')
     if (previous && previous.snapshot !== snapshot) fail(400, 'cursor-expired')
     const featureMatching = query.featureStatus === null
@@ -229,7 +244,7 @@ export function createPageReader(rows, plannedAssets, outages, hasVersionTargets
     for (const row of versionMatching) counts[row.reportState]++
     const planned = query.assignmentGap === undefined && query.policyReport === undefined && query.reportMode === null &&
       query.feature === null && query.versionState === undefined && query.versionSource === null &&
-      query.group === null && query.os === null
+      query.desktopChange === undefined && query.group === null && query.os === null
       ? plannedAssets.filter(asset =>
         allowed.has(asset.site) && (query.site === null || asset.site === query.site) &&
         matchesSearch(query.q, [asset.name, asset.id]),
@@ -244,7 +259,14 @@ export function createPageReader(rows, plannedAssets, outages, hasVersionTargets
       const payload = Buffer.from(JSON.stringify([binding, asOf, end, snapshot])).toString('base64url')
       nextCursor = `${payload}.${sign(payload).toString('base64url')}`
     }
-    const items = matching.slice(offset, end)
+    let items = matching.slice(offset, end)
+    if (query.policyReport !== undefined || query.desktopChange !== undefined) {
+      items = items.map(row => ({
+        ...row,
+        ...(query.policyReport === undefined ? {} : { policyReport: query.policyReport }),
+        ...(query.desktopChange === undefined ? {} : { desktopChange: query.desktopChange }),
+      }))
+    }
     return {
       asOf, scopeRevision: revision, collection, siteDiagnostics, counts, planned, reportModeCounts, featureFilters: true,
       ...(featureCounts ? { featureCounts } : {}),
@@ -253,8 +275,9 @@ export function createPageReader(rows, plannedAssets, outages, hasVersionTargets
       ...(query.versionSource === null ? {} : { versionSource: query.versionSource }),
       ...(query.policyReport === undefined ? {} : { policyReport: query.policyReport }),
       ...(query.assignmentGap === undefined ? {} : { assignmentGap: query.assignmentGap }),
+      ...(query.desktopChange === undefined ? {} : { desktopChange: query.desktopChange }),
       total: matching.length,
-      items: query.policyReport === undefined ? items : items.map(row => ({ ...row, policyReport: query.policyReport })),
+      items,
       nextCursor,
     }
   }

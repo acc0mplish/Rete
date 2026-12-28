@@ -20,8 +20,9 @@ export function reconcileDesktopBuild(db) {
 
 export function createDesktopBuildStore(db) {
   const current = `
-    SELECT a.id, b.desktop_build, i.os, i.version, i.received_at AS receivedAt,
-      (f.binding IS NOT NULL OR front.binding IS NOT NULL OR h.feature_modules IS NOT NULL
+    SELECT a.id, a.binding, b.desktop_build, i.os, i.version, i.received_at AS receivedAt,
+      (b.sequence IS NOT i.sequence OR i.received_at IS NULL
+        OR f.binding IS NOT NULL OR front.binding IS NOT NULL OR h.feature_modules IS NOT NULL
         OR h.binding IS NULL OR h.os IS NOT i.os OR h.version IS NOT i.version
         OR h.received_at IS NOT i.received_at
         OR EXISTS (
@@ -30,14 +31,16 @@ export function createDesktopBuildStore(db) {
         )) AS conflict
     FROM assignment AS a
     JOIN installation AS i ON i.id = a.id AND i.generation = a.generation
-    JOIN report_desktop_build AS b ON b.binding = a.binding AND b.sequence = i.sequence
+    JOIN report_desktop_build AS b ON b.binding = a.binding
     LEFT JOIN report_features AS f ON f.binding = b.binding AND f.sequence = b.sequence
     LEFT JOIN report_frontend_build AS front ON front.binding = b.binding AND front.sequence = b.sequence
     LEFT JOIN report_history AS h ON h.binding = b.binding AND h.sequence = b.sequence
-    WHERE i.active = 1 AND i.received_at IS NOT NULL
+    WHERE i.active = 1
   `
-  const find = db.prepare(`${current} AND a.id = ? AND a.site = ? AND a.generation = ? AND i.sequence = ?`)
-  const findMany = db.prepare(`${current} AND a.id IN (SELECT value FROM json_each(?))`)
+  const reported = `${current} AND b.sequence = i.sequence AND i.received_at IS NOT NULL`
+  const find = db.prepare(`${reported} AND a.id = ? AND a.site = ? AND a.generation = ? AND i.sequence = ?`)
+  const findMany = db.prepare(`${reported} AND a.id IN (SELECT value FROM json_each(?))`)
+  const findBindings = db.prepare(`${current} AND a.binding IN (SELECT value FROM json_each(?))`)
   const save = db.prepare(`
     INSERT INTO report_desktop_build (binding, sequence, desktop_build) VALUES (?, ?, ?)
     ON CONFLICT(binding) DO UPDATE SET sequence = excluded.sequence, desktop_build = excluded.desktop_build
@@ -70,6 +73,10 @@ export function createDesktopBuildStore(db) {
         validate(snapshot)
         return snapshot.id
       }))
+    },
+    readBindings(bindings) {
+      return new Map(findBindings.all(JSON.stringify(bindings)).map(snapshot =>
+        [snapshot.binding, { ...validate(snapshot), receivedAt: snapshot.receivedAt }]))
     },
     write(binding, sequence, desktopBuild) {
       if (desktopBuild !== undefined) {

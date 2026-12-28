@@ -47,7 +47,7 @@ function readFeatureModules(stored) {
   return entries.length ? Object.fromEntries(entries) : undefined
 }
 
-function readDesktopBuild(stored, featureModules, report) {
+export function readDesktopBuild(stored, featureModules, report) {
   if (stored === null) return null
   let build
   try {
@@ -62,17 +62,17 @@ function readDesktopBuild(stored, featureModules, report) {
   return build
 }
 
-function verifyLatestDesktopReport(latest, entry, stored, { sequence, received_at, desktopBuild }) {
+export function verifyLatestDesktopReport(latest, build, stored, { sequence, received_at, desktopBuild }) {
   // A site move clears observations but preserves the sequence to reject replays.
   if (received_at === null && sequence >= 0 && !latest && desktopBuild == null) return
   if (!latest || latest.sequence !== sequence || sequence <= 0 || latest.receivedAt !== received_at) {
     fail(503, 'unavailable')
   }
   if (stored === null) return
-  if (desktopBuild == null && entry.build === null) return
+  if (desktopBuild == null && build === null) return
   const { receivedAt, ...current } = desktopBuild ?? {}
-  if (entry.build === null || !validDesktopBuild(current) ||
-      Object.keys(entry.build).some(key => entry.build[key] !== current[key])) {
+  if (build === null || !validDesktopBuild(current) ||
+      Object.keys(build).some(key => build[key] !== current[key])) {
     fail(503, 'unavailable')
   }
 }
@@ -200,7 +200,7 @@ export function createReports(db) {
       )
       if (policyContext) verifyLatestPolicyReport(recentReports[0], policyHistory[0]?.observation, policyContext)
       if (desktopContext) {
-        verifyLatestDesktopReport(recentReports[0], desktopHistory[0], rows[0]?.desktop_build, desktopContext)
+        verifyLatestDesktopReport(recentReports[0], desktopHistory[0]?.build, rows[0]?.desktop_build, desktopContext)
       }
       return {
         recentReports,

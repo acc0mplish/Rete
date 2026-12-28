@@ -1,4 +1,4 @@
-import type { AssignmentGap, FeatureId, FeatureStatus, PolicyReport, ReportMode } from "./contracts.ts";
+import type { AssignmentGap, DesktopChange, FeatureId, FeatureStatus, PolicyReport, ReportMode } from "./contracts.ts";
 
 export const FEATURE_LABELS: Readonly<Record<FeatureId, string>> = {
   terminal: "터미널",
@@ -41,4 +41,12 @@ export const ASSIGNMENT_GAP_OPTIONS = [
 export const REPORT_MODE_LABELS: Readonly<Record<ReportMode, string>> = {
   accepting: "수락 중",
   suspended: "정지",
+};
+
+export const DESKTOP_CHANGE_LABELS: Readonly<Record<DesktopChange, string>> = {
+  version: "버전 변경",
+  profile: "프로필 변경",
+  terminal: "터미널 제외 설정 변경",
+  microphone: "마이크 제외 설정 변경",
+  incomparable: "비교 불가",
 };
