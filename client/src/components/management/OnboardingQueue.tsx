@@ -6,6 +6,7 @@ import type {
 import { EnrollmentReviewPanel } from "./EnrollmentReviewPanel.tsx";
 import { EnrollmentExceptionPanel } from "./EnrollmentExceptionPanel.tsx";
 import { EnrollmentCodeSummaryPanel } from "./EnrollmentCodeSummaryPanel.tsx";
+import { PlannedAudit } from "./PlannedAudit.tsx";
 import { OnboardingExceptionCounts, OnboardingExceptionRow, OnboardingExceptionSelect } from "./OnboardingExceptions.tsx";
 import {
   canManageEnrollmentException, canReviewEnrollment, supportsOnboardingException, supportsOnboardingReview,
@@ -108,11 +109,15 @@ interface OnboardingQueueProps {
   readonly onAccessError: (error: InventoryError) => void;
 }
 
+type OnboardingSelection =
+  | { id: DeviceId; kind: "review" | "exception" }
+  | { id: DeviceId; siteId: OnboardingItem["siteId"]; kind: "audit" };
+
 function OnboardingList({ inventory, session, onAccessError, reviewSupported, exceptionSupported }: OnboardingQueueProps & {
   readonly reviewSupported: boolean;
   readonly exceptionSupported: boolean;
 }) {
-  const [selection, setSelection] = useState<{ id: DeviceId; kind: "review" | "exception" } | null>(null);
+  const [selection, setSelection] = useState<OnboardingSelection | null>(null);
   const reviewContent = useId();
   const exceptionContent = useId();
   const [q, setQuery] = useState("");
@@ -133,6 +138,7 @@ function OnboardingList({ inventory, session, onAccessError, reviewSupported, ex
     collection !== filters.collection || activeAge !== filters.age || activeReview !== filters.review ||
     activeException !== filters.exception;
   const expired = failure?.code === "cursor-expired";
+  const showAudit = selection === null || selection.kind === "audit";
 
   return (
     <div className="onboarding-list">
@@ -259,6 +265,7 @@ function OnboardingList({ inventory, session, onAccessError, reviewSupported, ex
           {page.items.map(row => {
             const reviewOpen = selection?.id === row.id && selection.kind === "review";
             const exceptionOpen = selection?.id === row.id && selection.kind === "exception";
+            const auditOpen = selection?.kind === "audit" && selection.id === row.id && selection.siteId === row.siteId;
             return (
               <li key={row.id} className="onboarding-row" data-testid="onboarding-row">
                 <strong>{row.name}</strong>
@@ -273,6 +280,10 @@ function OnboardingList({ inventory, session, onAccessError, reviewSupported, ex
                 )}
                 {filters.exception !== undefined && row.exception !== undefined &&
                   <OnboardingExceptionRow exception={row.exception} />}
+                {showAudit && <PlannedAudit
+                  inventory={inventory} session={session} onAccessError={onAccessError} row={row}
+                  open={auditOpen}
+                  onToggle={() => setSelection(auditOpen ? null : { id: row.id, siteId: row.siteId, kind: "audit" })} />}
                 {row.reviewState !== "missing" && canReviewEnrollment(inventory, session, row) && <>
                   <button type="button" className="org-button" data-testid="enrollment-toggle"
                     aria-expanded={reviewOpen} aria-controls={reviewContent + row.id}

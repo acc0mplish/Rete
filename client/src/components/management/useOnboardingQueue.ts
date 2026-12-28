@@ -10,7 +10,7 @@ import { useLoad } from "./useLoad.ts";
 
 export type OnboardingReader = Pick<Inventory,
   "listOnboarding" | "enrollmentReview" | "enrollmentProof" | "issueEnrollmentCode" | "enrollmentCodeStatus" |
-  "enrollmentCodeSummary" | "enrollmentException" | "enrollmentExceptionHistory">;
+  "enrollmentCodeSummary" | "enrollmentException" | "enrollmentExceptionHistory" | "listEnrollmentAudit">;
 
 const ONBOARDING_PAGE_SIZE = 20;
 type OnboardingFilters = Required<Pick<OnboardingQuery, "q" | "site" | "stage" | "collection">> &

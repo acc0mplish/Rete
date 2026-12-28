@@ -11,16 +11,23 @@ interface ApprovalReaderProps {
   readonly onAccessError: (error: InventoryError) => void;
 }
 
-function ApprovalList({ id, inventory, session, onAccessError }: ApprovalReaderProps) {
+export function ApprovalList({ id, inventory, session, onAccessError, siteId }: ApprovalReaderProps & {
+  readonly siteId?: string;
+}) {
   const { page, failure, previous, next, pageNumber, first } = useEnrollmentAudit(
-    inventory, session, onAccessError, false, { ...EMPTY_AUDIT_FILTERS, device: id },
+    inventory, session, onAccessError, false, { ...EMPTY_AUDIT_FILTERS, device: id, site: siteId ?? null },
   );
   const sites = new Map(session.scope.sites.map(({ id, label }) => [id, label.trim() ? `${label.trim()} (${id})` : id]));
   const expired = failure?.code === "cursor-expired";
+  const planned = siteId !== undefined;
 
   return (
     <div className="onboarding-list device-approval-list">
-      <p>기기 ID로 조회한 이력입니다. 승인 기록에는 설치 세대가 없어 어느 세대에 해당하는지 확인할 수 없습니다.</p>
+      {planned ? (
+        <p>기기 ID와 현재 사업장으로 조회한 이력입니다. 기록에는 설치 세대가 없어 현재 후보, 승인 효력, 등록 완료를 확인할 수 없습니다.</p>
+      ) : (
+        <p>기기 ID로 조회한 이력입니다. 승인 기록에는 설치 세대가 없어 어느 세대에 해당하는지 확인할 수 없습니다.</p>
+      )}
       <p>지문은 끝 12자리만 표시합니다.</p>
       {failure ? (
         <div role="alert">
@@ -41,9 +48,9 @@ function ApprovalList({ id, inventory, session, onAccessError }: ApprovalReaderP
         </ul>
       )}
       <nav className="onboarding-actions" aria-label="기기 사전 승인 내역 페이지">
-        <button className="org-button" type="button" data-testid="device-approval-prev"
+        <button className="org-button" type="button" data-testid={planned ? "planned-audit-prev" : "device-approval-prev"}
           aria-disabled={!page || pageNumber === 1} onClick={previous}>이전</button>
-        <button className="org-button" type="button" data-testid="device-approval-next"
+        <button className="org-button" type="button" data-testid={planned ? "planned-audit-next" : "device-approval-next"}
           aria-disabled={!page?.nextCursor} onClick={next}>다음</button>
       </nav>
     </div>
