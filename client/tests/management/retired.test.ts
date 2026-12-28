@@ -11,6 +11,9 @@ import type * as RetiredLoader from "../../src/components/management/useRetiredI
 
 let vite: ViteDevServer | undefined;
 let RetiredInventory: typeof RetiredView.RetiredInventory;
+let RetiredList: typeof RetiredView.RetiredList;
+let RetiredHistory: typeof RetiredView.RetiredHistory;
+let buildRetiredFilters: typeof RetiredLoader.buildRetiredFilters;
 let scopeRetiredPage: typeof RetiredLoader.scopeRetiredPage;
 
 before(async () => {
@@ -21,8 +24,10 @@ before(async () => {
     server: { middlewareMode: true, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true, include: [] },
   });
-  ({ RetiredInventory } = await vite.ssrLoadModule("/src/components/management/RetiredInventory.tsx"));
-  ({ scopeRetiredPage } = await vite.ssrLoadModule("/src/components/management/useRetiredInventory.ts"));
+  ({ RetiredInventory, RetiredList, RetiredHistory } =
+    await vite.ssrLoadModule("/src/components/management/RetiredInventory.tsx"));
+  ({ buildRetiredFilters, scopeRetiredPage } =
+    await vite.ssrLoadModule("/src/components/management/useRetiredInventory.ts"));
 });
 
 after(async () => {
@@ -62,6 +67,55 @@ test("retired inventory starts collapsed when the adapter is missing", () => {
   }));
   assert.match(markup, /<button[^>]*data-testid="retired-toggle"[^>]*aria-expanded="false"/);
   assert.doesNotMatch(markup, /data-testid="retired-search"/);
+});
+
+test("retired form presents date inputs, filter semantics and applied conditions", () => {
+  const html = renderToStaticMarkup(createElement(RetiredList, {
+    session,
+    inventory: { listRetired: async () => assert.fail("SSR must not query") },
+    onAccessError: () => assert.fail("SSR must not report an access error"),
+  }));
+  assert.match(html, /<input[^>]*type="date"[^>]*data-testid="retired-from"/);
+  assert.match(html, /<input[^>]*type="date"[^>]*data-testid="retired-to"/);
+  assert.match(html, /UTC\+09:00.*시작일과 종료일을 모두 포함.*등록 이력/);
+  assert.match(html, /data-testid="retired-applied">.*시작일 제한 없음.*종료일 제한 없음/);
+});
+
+test("retired drafts omit blank dates and block invalid ranges before applying", () => {
+  assert.deepEqual(buildRetiredFilters("", "", "", ""), { q: "", site: null });
+  assert.deepEqual(buildRetiredFilters("device", "allowed", "2024-02-29", ""), {
+    q: "device", site: "allowed", retiredFrom: "2024-02-29",
+  });
+  assert.deepEqual(buildRetiredFilters("", "", "", "2026-12-27"), {
+    q: "", site: null, retiredTo: "2026-12-27",
+  });
+  assert.ok(buildRetiredFilters("", "", "2024-02-29", "2024-02-29"));
+  assert.equal(buildRetiredFilters("", "", "2025-02-29", ""), null);
+  assert.equal(buildRetiredFilters("", "", " ", ""), null);
+  assert.equal(buildRetiredFilters("", "", "2026-12-28", "2026-12-27"), null);
+});
+
+test("retired history and generation comparison both use fixed UTC+09:00", () => {
+  const row = page.items[0]!;
+  const recordedAt = "1988-07-01T14:30:00Z";
+  const html = renderToStaticMarkup(createElement(RetiredHistory, {
+    row: { ...row, events: [{ kind: "retired", generation: 2, siteId: "allowed", recordedAt }] },
+    sites: new Map([["allowed", "사업장"]]),
+  }));
+  const dates = Array.from(html.matchAll(/<time dateTime="1988-07-01T14:30:00Z">([^<]+)<\/time>/g),
+    match => match[1]);
+  assert.deepEqual(dates, ["88. 7. 1. 오후 11:30:00", "88. 7. 1. 오후 11:30:00"]);
+});
+
+test("generation comparison uses fixed UTC+09:00 only for retired installations", async () => {
+  const { GenerationComparison } = await vite!.ssrLoadModule("/src/components/management/GenerationComparison.tsx");
+  const events = page.items[0]!.events.map(event => ({ ...event, recordedAt: "1988-07-01T14:30:00Z" }));
+  const times = (retired?: boolean) => {
+    const html = renderToStaticMarkup(createElement(GenerationComparison, { generation: 2, events, retired }));
+    return Array.from(html.matchAll(/<time [^>]*>([^<]+)<\/time>/g), match => match[1]);
+  };
+  assert.deepEqual(times(), ["88. 7. 2. 오전 12:30:00", "88. 7. 2. 오전 12:30:00"]);
+  assert.deepEqual(times(true), ["88. 7. 1. 오후 11:30:00", "88. 7. 1. 오후 11:30:00"]);
 });
 
 test("retired history excludes events from sites outside the session", () => {

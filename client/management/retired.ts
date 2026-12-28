@@ -2,16 +2,43 @@ import type { EnrollmentEvent, RetiredPage, RetiredQuery } from "../src/componen
 
 const PAGE_SIZE = 20;
 const MAX_CURSOR_LENGTH = 512;
+const DAY_MS = 86_400_000;
+const KST_OFFSET_MS = 9 * 3_600_000;
 const DEVICE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const EVENT_KINDS = new Set<EnrollmentEvent["kind"]>([
   "registered", "moved", "replaced", "retired", "reactivated", "baseline",
 ]);
 
-export function retiredPath({ q, site, cursor }: RetiredQuery): string {
+type RetiredDates = Pick<RetiredQuery, "retiredFrom" | "retiredTo">;
+
+function dateStart(value: string): number {
+  if (typeof value !== "string" || value.length !== 10 ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith("0000")) return NaN;
+  const timestamp = value + "T00:00:00.000Z";
+  const time = Date.parse(timestamp);
+  return Number.isFinite(time) && new Date(time).toISOString() === timestamp
+    ? time - KST_OFFSET_MS : NaN;
+}
+
+function retiredBounds({ retiredFrom, retiredTo }: RetiredDates): [number, number] {
+  return [
+    retiredFrom === undefined ? -Infinity : dateStart(retiredFrom),
+    retiredTo === undefined ? Infinity : dateStart(retiredTo) + DAY_MS,
+  ];
+}
+
+export function validRetiredDates(query: RetiredDates): boolean {
+  const [start, end] = retiredBounds(query);
+  return start < end;
+}
+
+export function retiredPath({ q, site, cursor, retiredFrom, retiredTo }: RetiredQuery): string {
   const params = new URLSearchParams();
   if (q !== "") params.set("q", q);
   if (site !== null) params.set("site", site);
   if (cursor !== null) params.set("cursor", cursor);
+  if (retiredFrom !== undefined) params.set("retiredFrom", retiredFrom);
+  if (retiredTo !== undefined) params.set("retiredTo", retiredTo);
   return params.size ? "/retired?" + params : "/retired";
 }
 
@@ -32,6 +59,8 @@ function validGeneration(value: number): boolean {
 }
 
 export function validRetiredPage(data: RetiredPage, query: RetiredQuery): boolean {
+  const [start, end] = retiredBounds(query);
+  if (!(start < end)) return false;
   if (!nonempty(data?.scopeRevision) || Object.keys(data).length !== 4 ||
       !Number.isSafeInteger(data.total) || !Array.isArray(data.items) ||
       data.items.length > PAGE_SIZE || data.items.length > data.total) return false;
@@ -56,6 +85,9 @@ export function validRetiredPage(data: RetiredPage, query: RetiredQuery): boolea
         !validGeneration(row.generation) || !nonempty(row.siteId) ||
         (query.site !== null && row.siteId !== query.site) || !validTimestamp(row.retiredAt) ||
         !Array.isArray(row.events) || row.events.length < 1 || row.events.length > PAGE_SIZE) return false;
+
+    const retiredTime = Date.parse(row.retiredAt);
+    if (retiredTime < start || retiredTime >= end) return false;
 
     const first = row.events[0];
     if (first?.kind !== "retired" || first.generation !== row.generation ||

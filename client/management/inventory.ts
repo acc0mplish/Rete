@@ -30,7 +30,7 @@ import { validPolicyPreview } from "./policyPreview.ts";
 import { validPolicyEvidence } from "./policyEvidence.ts";
 import { validPolicyHistory } from "./policyHistory.ts";
 import { validReportModePage } from "./reportMode.ts";
-import { retiredPath, validRetiredPage } from "./retired.ts";
+import { retiredPath, validRetiredDates, validRetiredPage } from "./retired.ts";
 import { onboardingPath, validOnboardingPage } from "./onboarding.ts";
 import { receiptHistoryPath, validReceiptPage } from "./receiptHistory.ts";
 import { serviceAuditSummaryPath, validServiceAuditSummary } from "./serviceAuditSummary.ts";
@@ -755,13 +755,17 @@ export const inventory: Inventory<LiveInventoryRequest> = {
     return validOnboardingPage(result.data, filters) ? result : { ok: false, error: UNAVAILABLE };
   },
   async listRetired(query, { signal, scopeRevision }) {
-    const result = await get<RetiredPage>(retiredPath(query), signal, scopeRevision);
+    const filters = { ...query };
+    if (!validRetiredDates(filters)) {
+      return { ok: false, error: { status: 400, code: "invalid-query" } };
+    }
+    const result = await get<RetiredPage>(retiredPath(filters), signal, scopeRevision);
     if (!result.ok) return result;
     const revision = result.data?.scopeRevision;
     if (typeof revision === "string" && revision.trim() !== "" && revision !== scopeRevision) {
       return { ok: false, error: FORBIDDEN };
     }
-    return validRetiredPage(result.data, query) ? result : { ok: false, error: UNAVAILABLE };
+    return validRetiredPage(result.data, filters) ? result : { ok: false, error: UNAVAILABLE };
   },
   async listClients(query: FeatureQuery, { signal, scopeRevision }) {
     const params = new URLSearchParams({

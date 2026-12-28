@@ -824,6 +824,11 @@ test('retired HTTPS route forwards only valid queries from scoped administrators
   for (const invalid of [
     'q=', 'q=abc&%71=def', 'site=', 'site=a&site=b', 'q=%C3%A9', 'collection=all',
     'stage=awaiting&collection=all&age=day',
+    'retiredFrom=', 'retiredTo=', 'retiredFrom=0000-01-01', 'retiredTo=2025-02-29',
+    'retiredFrom=2024-04-31', 'retiredTo=2024-2-29', 'retiredFrom=%202024-02-29',
+    'retiredFrom=2024-02-29&%72etiredFrom=2024-02-29',
+    'retiredTo=2024-02-29&retiredTo=2024-03-01',
+    'retiredFrom=2024-03-01&retiredTo=2024-02-29',
     `q=${'x'.repeat(65)}`, 'cursor=', 'cursor=a&cursor=b', 'limit=20',
   ]) {
     expectError(await read('?' + invalid, 'admin'), 400, 'invalid-query');
@@ -843,6 +848,16 @@ test('retired HTTPS route forwards only valid queries from scoped administrators
   assert.deepEqual(member, { role: 'admin' });
   assert.ok(params instanceof URLSearchParams);
   assert.deepEqual(Object.fromEntries(params), query);
+
+  for (const dates of [
+    { retiredFrom: '0001-01-01' }, { retiredTo: '9999-12-31' },
+    { retiredFrom: '2024-02-29', retiredTo: '2024-02-29' },
+    { retiredFrom: '2024-02-29', retiredTo: '2024-03-01' },
+  ]) {
+    const filters = { ...query, ...dates };
+    assert.equal((await read('?' + new URLSearchParams(filters), 'admin')).status, 200);
+    assert.deepEqual(Object.fromEntries(retired.mock.calls.at(-1).arguments[1]), filters);
+  }
 });
 
 test('onboarding HTTPS route authorizes before forwarding validated filters', async t => {
@@ -890,6 +905,7 @@ test('onboarding HTTPS route authorizes before forwarding validated filters', as
     '?stage=awaiting&collection=all&age=all&%61ge=day', '?stage=awaiting&age=day',
     '?collection=all&age=all', '?stage=planned&collection=all&age=day',
     '?stage=suspended&collection=all&age=unknown',
+    '?retiredFrom=2024-02-29', '?stage=planned&retiredTo=2024-03-01',
   ]) {
     expectError(await read(query), 400, 'invalid-query');
   }

@@ -3,9 +3,22 @@ import { fail } from './validation.mjs'
 
 const pageSize = 20
 const cursorLifetime = 5 * 60_000
-const queryKeys = new Set(['q', 'site', 'cursor'])
+const queryKeys = new Set(['q', 'site', 'cursor', 'retiredFrom', 'retiredTo'])
+const dayMilliseconds = 24 * 60 * 60_000
 
-function parseQuery(params) {
+function koreanMidnight(date) {
+  if (date === null) return null
+  if (date.length !== 10 || !/^\d{4}-\d{2}-\d{2}$/.test(date) || date.startsWith('0000')) {
+    fail(400, 'invalid-query')
+  }
+  const utcMidnight = Date.parse(`${date}T00:00:00Z`)
+  if (!Number.isFinite(utcMidnight) || new Date(utcMidnight).toISOString().slice(0, 10) !== date) {
+    fail(400, 'invalid-query')
+  }
+  return utcMidnight - 9 * 60 * 60_000
+}
+
+export function parseRetiredQuery(params) {
   const seen = new Set()
   for (const [key, value] of params) {
     if (!queryKeys.has(key) || seen.has(key) || value === '') fail(400, 'invalid-query')
@@ -13,7 +26,10 @@ function parseQuery(params) {
   }
   const q = params.get('q') ?? ''
   if (q.length > 64 || /[^A-Za-z0-9_-]/.test(q)) fail(400, 'invalid-query')
-  return { q: q.toLowerCase(), site: params.get('site'), cursor: params.get('cursor') }
+  const from = koreanMidnight(params.get('retiredFrom'))
+  const to = koreanMidnight(params.get('retiredTo'))
+  if (from !== null && to !== null && from > to) fail(400, 'invalid-query')
+  return { q: q.toLowerCase(), site: params.get('site'), cursor: params.get('cursor'), from, to }
 }
 
 function digest(value) {
@@ -67,10 +83,16 @@ export function createRetiredReader(db) {
 
   return ({ revision, allowed, admin }, params) => {
     if (!admin) fail(403, 'forbidden')
-    const { q, site, cursor } = parseQuery(params)
+    const { q, site, cursor, from, to } = parseRetiredQuery(params)
     const allowedSites = JSON.stringify([...allowed])
-    const matching = list.all(allowedSites, site, site, q)
-    const binding = digest([revision, q, site, matching])
+    const rows = list.all(allowedSites, site, site, q)
+    const dateFiltered = from !== null || to !== null
+    const matching = dateFiltered ? rows.filter(({ retiredAt }) => {
+      const instant = Date.parse(retiredAt)
+      return Number.isFinite(instant) && (from === null || instant >= from)
+        && (to === null || instant < to + dayMilliseconds)
+    }) : rows
+    const binding = digest(dateFiltered ? [revision, q, site, matching, from, to] : [revision, q, site, matching])
     const now = Date.now()
     const { issuedAt, offset } = cursor === null
       ? { issuedAt: now, offset: 0 }

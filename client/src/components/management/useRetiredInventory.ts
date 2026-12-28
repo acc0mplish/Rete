@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import { validRetiredDates } from "../../../management/retired.ts";
 import type {
   Inventory, InventoryError, InventoryResult, ManagementSession, RetiredPage, RetiredQuery,
 } from "./contracts.ts";
@@ -7,8 +8,19 @@ import { useLoad } from "./useLoad.ts";
 export type RetiredReader = Pick<Inventory, "listRetired">;
 
 const RETIRED_PAGE_SIZE = 20;
-const EMPTY_FILTERS = { q: "", site: null };
+type RetiredFilters = Omit<RetiredQuery, "cursor">;
+const EMPTY_FILTERS: RetiredFilters = { q: "", site: null };
 const UNAVAILABLE = { ok: false, error: { status: 503, code: "unavailable" } } as const;
+
+export function buildRetiredFilters(q: string, site: string, retiredFrom: string, retiredTo: string) {
+  const filters: RetiredFilters = {
+    q,
+    site: site || null,
+    ...(retiredFrom === "" ? {} : { retiredFrom }),
+    ...(retiredTo === "" ? {} : { retiredTo }),
+  };
+  return validRetiredDates(filters) ? filters : null;
+}
 
 export function scopeRetiredPage(
   page: RetiredPage,
@@ -45,7 +57,7 @@ export function useRetiredInventory(
   onAccessError: (error: InventoryError) => void,
 ) {
   const [request, setRequest] = useState({
-    filters: EMPTY_FILTERS as Omit<RetiredQuery, "cursor">,
+    filters: EMPTY_FILTERS,
     cursors: [null] as readonly (string | null)[],
     version: 0,
   });
@@ -66,7 +78,7 @@ export function useRetiredInventory(
   const failure = state.kind === "error" ? state.error : null;
 
   const page = state.kind === "ready" && !state.refreshing ? state.data : null;
-  function apply(next: Omit<RetiredQuery, "cursor">) {
+  function apply(next: RetiredFilters) {
     setRequest(current => ({ filters: next, cursors: [null], version: current.version + 1 }));
   }
   function previous() {
@@ -78,9 +90,10 @@ export function useRetiredInventory(
     setRequest({ filters, cursors: [...cursors, page.nextCursor], version: version + 1 });
   }
   return {
-    page, failure, version, apply, previous, next,
+    page, failure, version, filters, apply, previous, next,
     pageNumber: cursors.length,
     reset: () => apply(EMPTY_FILTERS),
     first: () => apply(filters),
+    retry: () => setRequest(current => ({ ...current, version: current.version + 1 })),
   };
 }

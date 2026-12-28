@@ -22,6 +22,16 @@
   align-items: end;
 }
 
+.retired-filter-note {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.retired-filters input[type="date"]::-webkit-date-and-time-value {
+  min-inline-size: 0;
+  text-align: start;
+}
+
 .retired-filters label,
 .retired-generation-filter {
   display: grid;

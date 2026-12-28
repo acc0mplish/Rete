@@ -171,6 +171,8 @@ export interface RetiredQuery {
   readonly q: string;
   readonly site: string | null;
   readonly cursor: string | null;
+  readonly retiredFrom?: string;
+  readonly retiredTo?: string;
 }
 
 export interface RetiredInstallation {

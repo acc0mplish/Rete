@@ -15,7 +15,21 @@ const formatTime = new Intl.DateTimeFormat("ko-KR", {
   dateStyle: "short", timeStyle: "medium", timeZone: "Asia/Seoul",
 });
 
-function GenerationRecord({ label, event }: { label: string; event?: EnrollmentEvent }) {
+const retiredTime = new Intl.DateTimeFormat("ko-KR", {
+  dateStyle: "short", timeStyle: "medium", timeZone: "Etc/GMT-9",
+});
+
+export function EnrollmentTime({ value, retired }: { value: string; retired: boolean }) {
+  const timestamp = Date.parse(value);
+  const formatter = retired ? retiredTime : formatTime;
+  return <time dateTime={value}>{Number.isFinite(timestamp) ? formatter.format(timestamp) : value}</time>;
+}
+
+function GenerationRecord({ label, event, retired }: {
+  label: string;
+  event?: EnrollmentEvent;
+  retired: boolean;
+}) {
   if (!event) {
     return (
       <div className="generation-comparison__record">
@@ -25,7 +39,6 @@ function GenerationRecord({ label, event }: { label: string; event?: EnrollmentE
     );
   }
 
-  const timestamp = Date.parse(event.recordedAt);
   return (
     <div className="generation-comparison__record">
       <strong>{label}</strong>
@@ -37,11 +50,7 @@ function GenerationRecord({ label, event }: { label: string; event?: EnrollmentE
         <dt>사업장 ID</dt>
         <dd>{event.siteId}</dd>
         <dt>기록 시각 (KST)</dt>
-        <dd>
-          <time dateTime={event.recordedAt}>
-            {Number.isFinite(timestamp) ? formatTime.format(timestamp) : event.recordedAt}
-          </time>
-        </dd>
+        <dd><EnrollmentTime value={event.recordedAt} retired={retired} /></dd>
       </dl>
     </div>
   );
@@ -65,8 +74,8 @@ export function GenerationComparison({ generation, events, retired = false }: {
     <section className="generation-comparison" data-testid="generation-comparison" aria-labelledby={headingId}>
       <h3 id={headingId}>등록 세대 대조</h3>
       <div className="generation-comparison__records">
-        <GenerationRecord label={`${retired ? "퇴역 당시" : "현재"} 세대 (${generation})`} event={reference} />
-        <GenerationRecord label="조회 가능한 이전 세대" event={previous} />
+        <GenerationRecord retired={retired} label={`${retired ? "퇴역 당시" : "현재"} 세대 (${generation})`} event={reference} />
+        <GenerationRecord retired={retired} label="조회 가능한 이전 세대" event={previous} />
       </div>
       <p>
         조회 권한이 있는 사업장의 최근 기록 최대 20건에서 각 세대의 최신 기록을 표시합니다.

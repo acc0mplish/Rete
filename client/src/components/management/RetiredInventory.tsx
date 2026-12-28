@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
 import type { EnrollmentEvent, InventoryError, ManagementSession, RetiredInstallation } from "./contracts.ts";
-import { GenerationComparison } from "./GenerationComparison.tsx";
-import { useRetiredInventory } from "./useRetiredInventory.ts";
+import { GenerationComparison, EnrollmentTime } from "./GenerationComparison.tsx";
+import { buildRetiredFilters, useRetiredInventory } from "./useRetiredInventory.ts";
 import type { RetiredReader } from "./useRetiredInventory.ts";
 import "./retired.css";
 
@@ -13,14 +13,6 @@ const EVENT_LABELS: Record<EnrollmentEvent["kind"], string> = {
   reactivated: "재편입",
   baseline: "기준 기록",
 };
-const formatTime = new Intl.DateTimeFormat("ko-KR", {
-  dateStyle: "short", timeStyle: "medium", timeZone: "Asia/Seoul",
-});
-
-function RetiredTime({ value }: { value: string }) {
-  const timestamp = Date.parse(value);
-  return <time dateTime={value}>{Number.isFinite(timestamp) ? formatTime.format(timestamp) : value}</time>;
-}
 
 type GenerationFilter = "all" | "current" | "older";
 
@@ -59,7 +51,7 @@ export function RetiredHistory({ row, sites }: {
           {events.map((event, index) => (
             <li key={index}>
               {EVENT_LABELS[event.kind]} · {sites.get(event.siteId)} · {event.generation}세대
-              {" · "}<RetiredTime value={event.recordedAt} />
+              {" · "}<EnrollmentTime retired value={event.recordedAt} />
             </li>
           ))}
         </ol>
@@ -75,7 +67,7 @@ function RetiredRow({ row, sites }: { row: RetiredInstallation; sites: ReadonlyM
     <li className="retired-row" data-testid="retired-row">
       <strong>{row.id}</strong>
       <div>{sites.get(row.siteId)} · {row.generation}세대</div>
-      <div>퇴역 <RetiredTime value={row.retiredAt} /></div>
+      <div>퇴역 <EnrollmentTime retired value={row.retiredAt} /></div>
       <button className="org-button" type="button" data-testid="retired-events"
         aria-expanded={open} aria-controls={id} aria-label={`${row.id} 등록 이력`}
         onClick={() => setOpen(value => !value)}>
@@ -94,11 +86,17 @@ interface RetiredInventoryProps {
   readonly onAccessError: (error: InventoryError) => void;
 }
 
-function RetiredList({ inventory, session, onAccessError }: RetiredInventoryProps) {
+export function RetiredList({ inventory, session, onAccessError }: RetiredInventoryProps) {
   const [q, setQuery] = useState("");
   const [site, setSite] = useState("");
+  const [retiredFrom, setRetiredFrom] = useState("");
+  const [retiredTo, setRetiredTo] = useState("");
+  const dateHelpId = useId();
+  const dateErrorId = useId();
+  const draft = buildRetiredFilters(q, site, retiredFrom, retiredTo);
+  const dateDescription = draft ? dateHelpId : `${dateHelpId} ${dateErrorId}`;
   const {
-    page, failure, pageNumber, version, apply, reset, first, previous, next,
+    page, failure, pageNumber, version, filters, apply, reset, first, retry, previous, next,
   } = useRetiredInventory(inventory, session, onAccessError);
   const sites = new Map(session.scope.sites.map(option => [option.id, option.label.trim() || option.id]));
   const expired = failure?.code === "cursor-expired";
@@ -107,7 +105,7 @@ function RetiredList({ inventory, session, onAccessError }: RetiredInventoryProp
     <div className="retired-list">
       <form className="retired-filters" onSubmit={event => {
         event.preventDefault();
-        apply({ q, site: site || null });
+        if (draft) apply(draft);
       }}>
         <label>
           기기 ID
@@ -122,20 +120,46 @@ function RetiredList({ inventory, session, onAccessError }: RetiredInventoryProp
             {Array.from(sites, ([id, label]) => <option key={id} value={id}>{label}</option>)}
           </select>
         </label>
+        <label>
+          퇴역 시작일
+          <input type="date" data-testid="retired-from" value={retiredFrom}
+            aria-describedby={dateDescription} aria-invalid={!draft}
+            onChange={event => setRetiredFrom(event.target.value)} />
+        </label>
+        <label>
+          퇴역 종료일
+          <input type="date" data-testid="retired-to" value={retiredTo}
+            aria-describedby={dateDescription} aria-invalid={!draft}
+            onChange={event => setRetiredTo(event.target.value)} />
+        </label>
+        <p id={dateHelpId} className="retired-filter-note">
+          마지막 퇴역일을 한국 시간(KST, UTC+09:00)으로 조회합니다. 시작일과 종료일을 모두 포함합니다.
+          등록 이력은 조회 권한 범위에서 날짜 조건과 관계없이 표시합니다.
+        </p>
+        {!draft && <p id={dateErrorId} className="retired-filter-note" role="alert">
+          날짜는 0001년부터 9999년까지 입력할 수 있습니다. 시작일은 종료일 이하여야 합니다.
+        </p>}
         <div className="retired-actions">
           <button className="org-button" type="submit" data-testid="retired-apply">적용</button>
           <button className="org-button" type="button" data-testid="retired-reset" onClick={() => {
             setQuery("");
             setSite("");
+            setRetiredFrom("");
+            setRetiredTo("");
             reset();
           }}>초기화</button>
         </div>
       </form>
 
+      <p className="retired-filter-note" data-testid="retired-applied">
+        적용된 조건 · 기기 ID {filters.q || "전체"} · 사업장 {sites.get(filters.site ?? "") ?? "전체"}
+        {" · "}시작일 {filters.retiredFrom ?? "제한 없음"} · 종료일 {filters.retiredTo ?? "제한 없음"}
+      </p>
+
       {failure ? (
         <div role="alert">
           <p>{expired ? "목록 페이지가 만료되었습니다." : "퇴역 기기를 조회할 수 없습니다."}</p>
-          <button className="org-button" type="button" onClick={first}>
+          <button className="org-button" type="button" onClick={expired ? first : retry}>
             {expired ? "첫 페이지로 돌아가기" : "다시 시도"}
           </button>
         </div>

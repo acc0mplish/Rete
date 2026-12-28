@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:https';
 import { pathToFileURL } from 'node:url';
 import { parseBatchDevice } from './registry/batch-device.mjs';
+import { parseRetiredQuery } from './registry/retired.mjs';
 import { validServiceAuditSummaryQuery } from './registry/service-audit-summary.mjs';
 import { createEnrollmentCodeLimiter, enrollmentCodeRoutes } from './server/enrollment-code.mjs';
 import { readConfig, resolveUi, validId, validateConfig } from './server/config.mjs';
@@ -120,14 +121,14 @@ const ONBOARDING_STAGES = new Set(['planned', 'awaiting', 'suspended']);
 const ONBOARDING_COLLECTIONS = new Set(['all', 'outage', 'unflagged']);
 const ONBOARDING_AGES = new Set(['all', 'day', 'unknown']);
 
-function validEnrollmentQuery(params, onboarding) {
+function validOnboardingQuery(params) {
   const seen = new Set();
   for (const [key, value] of params) {
     if (!value || seen.has(key)) return false;
     if (key === 'q' ? !validId(value)
-      : key === 'stage' ? !onboarding || !ONBOARDING_STAGES.has(value)
-      : key === 'collection' ? !onboarding || !ONBOARDING_COLLECTIONS.has(value)
-      : key === 'age' ? !onboarding || !ONBOARDING_AGES.has(value)
+      : key === 'stage' ? !ONBOARDING_STAGES.has(value)
+      : key === 'collection' ? !ONBOARDING_COLLECTIONS.has(value)
+      : key === 'age' ? !ONBOARDING_AGES.has(value)
       : key !== 'site' && key !== 'cursor') return false;
     seen.add(key);
   }
@@ -389,7 +390,7 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
     if (path === `${API}/onboarding` && req.method === 'GET') {
       const member = authorizedMember(auth, registry, req, true);
       if (hasBody(req)) return rejectRequest(res, 400, 'invalid-request');
-      if (!validEnrollmentQuery(params, true)) return fail(res, 400, 'invalid-query');
+      if (!validOnboardingQuery(params)) return fail(res, 400, 'invalid-query');
       return json(res, 200, registry.onboarding(member, params));
     }
     if (hasBody(req)) return rejectRequest(res, 400, 'invalid-request');
@@ -413,7 +414,7 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
     }
     if (path === `${API}/retired`) {
       const member = authorizedMember(auth, registry, req, true);
-      if (!validEnrollmentQuery(params, false)) return fail(res, 400, 'invalid-query');
+      parseRetiredQuery(params);
       return json(res, 200, registry.retired(member, params));
     }
     if (path === RECEIPTS) {

@@ -124,3 +124,127 @@ test('invalidates altered, expired, differently scoped and stale cursors', t => 
     assert.throws(() => read(registry, { cursor }), expired)
   })
 })
+
+test('filters the last retirement by inclusive Korean leap-day boundaries and keeps scoped history', t => {
+  const { run, sql } = fixture(t)
+  run([device(1), device(2), device(3), device(4), device(5, 's2'), device(6), device(12)])
+  run([])
+  sql(`
+    UPDATE enrollment_event SET recorded_at = CASE id
+      WHEN 'Device_1' THEN '2024-02-28T14:59:59.999Z'
+      WHEN 'Device_2' THEN '2024-02-28T15:00:00.000Z'
+      WHEN 'Device_3' THEN '2024-02-29T14:59:59.999Z'
+      WHEN 'Device_4' THEN '2024-02-29T15:00:00.000Z'
+      WHEN 'Device_12' THEN '2024-02-29T00:00:00.001Z'
+      ELSE '2024-02-29T00:00:00.000Z'
+    END WHERE kind = 'retired';
+    UPDATE enrollment_event SET recorded_at = '2024-02-01T00:00:00.000Z'
+    WHERE kind = 'registered';
+  `)
+  run([device(6, 's1', 2)], registry => {
+    const day = '2024-02-29'
+    const dates = { retiredFrom: day, retiredTo: day }
+    const ids = query => read(registry, query).items.map(row => row.id)
+    assert.deepEqual(ids(dates), ['Device_3', 'Device_12', 'Device_5', 'Device_2'])
+    assert.deepEqual(ids({ retiredFrom: day }), ['Device_4', ...ids(dates)])
+    assert.deepEqual(ids({ retiredTo: day }), [...ids(dates), 'Device_1'])
+    assert.deepEqual(ids({ ...dates, q: 'dEVICE_1', site: 's1' }), ['Device_12'])
+    assert.deepEqual(ids({ ...dates, site: 's2' }), ['Device_5'])
+    assert.deepEqual(ids({ ...dates, q: 'Device_12', site: 's2' }), [])
+
+    const [row] = read(registry, { ...dates, q: 'Device_2' }).items
+    assert.deepEqual(row.events, [
+      { kind: 'retired', generation: 1, siteId: 's1', recordedAt: '2024-02-28T15:00:00.000Z' },
+      { kind: 'registered', generation: 1, siteId: 's1', recordedAt: '2024-02-01T00:00:00.000Z' },
+    ])
+    assert.throws(() => read(registry, dates, null), { status: 401, code: 'unauthenticated' })
+    assert.throws(() => read(registry, dates, viewer), { status: 403, code: 'forbidden' })
+  })
+  run([device(6, 's1', 2)], registry => {
+    assert.deepEqual(read(registry, { retiredTo: '2024-02-29', site: 's2' }).items, [])
+  }, sites.slice(0, 1))
+})
+
+test('rejects invalid retirement dates and accepts the supported year limits', t => {
+  const { run, sql } = fixture(t)
+  run([device(1), device(2), device(3)])
+  run([])
+  sql(`
+    UPDATE enrollment_event SET recorded_at = CASE id
+      WHEN 'Device_1' THEN '0000-12-31T15:00:00.000Z'
+      WHEN 'Device_2' THEN '1900-02-28T15:00:00.000Z'
+      ELSE '9999-12-31T14:59:59.999Z'
+    END WHERE kind = 'retired';
+  `)
+  run([], registry => {
+    for (const key of ['retiredFrom', 'retiredTo']) {
+      for (const value of [
+        '', ' 2024-02-29', '2024-02-29 ', '2024-02-29\n', '2024-2-29', '24-02-29',
+        '2024-02-29T00:00:00Z', '2024-00-01', '2024-01-00', '2024-04-31',
+        '2024-13-01', '2023-02-29', '1900-02-29', '0000-12-31', '10000-01-01',
+      ]) {
+        assert.throws(() => read(registry, { [key]: value }), invalidQuery, JSON.stringify([key, value]))
+      }
+      const duplicates = [[key, '2024-02-29'], [key, '2024-02-29']]
+      assert.throws(() => read(registry, duplicates), invalidQuery)
+    }
+    assert.throws(() => read(registry, { retiredFrom: '2024-03-01', retiredTo: '2024-02-29' }), invalidQuery)
+    for (const [day, id] of [
+      ['0001-01-01', 'Device_1'],
+      ['1900-03-01', 'Device_2'],
+      ['9999-12-31', 'Device_3'],
+    ]) {
+      assert.deepEqual(
+        read(registry, { retiredFrom: day, retiredTo: day }).items.map(row => row.id),
+        [id],
+      )
+    }
+    assert.equal(read(registry, { retiredFrom: '2000-02-29', retiredTo: '9999-12-31' }).total, 1)
+  })
+})
+
+test('applies the retirement window before totals and paging and binds both dates to the cursor', t => {
+  const { run, sql } = fixture(t)
+  const fleet = Array.from({ length: 23 }, (_, index) => device(index))
+  run(fleet)
+  run([])
+  sql(`
+    UPDATE enrollment_event SET recorded_at = CASE id
+      WHEN 'Device_21' THEN '2024-02-28T14:59:59.999Z'
+      WHEN 'Device_22' THEN '2024-02-29T15:00:00.000Z'
+      ELSE '2024-02-29T00:00:00.000Z'
+    END WHERE kind = 'retired';
+  `)
+  run([], registry => {
+    const dates = { retiredFrom: '2024-02-29', retiredTo: '2024-02-29' }
+    const first = read(registry, dates)
+    assert.equal(first.total, 21)
+    assert.deepEqual(first.items.map(row => row.id), fleet.slice(1, 21).reverse().map(row => row.id))
+    assert.ok(first.nextCursor)
+    const second = read(registry, { ...dates, cursor: first.nextCursor })
+    assert.equal(second.total, 21)
+    assert.deepEqual(second.items.map(row => row.id), ['Device_0'])
+    assert.equal(second.nextCursor, null)
+  })
+  sql("UPDATE enrollment_event SET recorded_at = '2024-02-29T00:00:00.000Z' WHERE kind = 'retired'")
+  run([], registry => {
+    const dates = { retiredFrom: '2024-02-29', retiredTo: '2024-02-29' }
+    const baseline = read(registry, dates)
+    const noDates = read(registry)
+    assert.ok(baseline.nextCursor)
+    assert.ok(noDates.nextCursor)
+    for (const query of [
+      {},
+      { retiredFrom: dates.retiredFrom },
+      { retiredTo: dates.retiredTo },
+      { ...dates, retiredFrom: '2024-02-28' },
+      { ...dates, retiredTo: '2024-03-01' },
+    ]) {
+      const sameRows = read(registry, query)
+      assert.equal(sameRows.total, baseline.total)
+      assert.deepEqual(sameRows.items, baseline.items)
+      assert.throws(() => read(registry, { ...query, cursor: baseline.nextCursor }), expired)
+    }
+    assert.throws(() => read(registry, { ...dates, cursor: noDates.nextCursor }), expired)
+  })
+})
