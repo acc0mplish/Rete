@@ -50,9 +50,10 @@ function row(id: number, record: AssetRecord | null, expected: number | null = 3
   return { id: `synthetic-${id}`, record, expected, asOf };
 }
 
-function renderSummary(rows: readonly AssetReadRow[]): string {
+function renderSummary(rows: readonly AssetReadRow[], reviewCount: number): string {
   const html = renderToStaticMarkup(createElement(view.AssetReceiptSummary, { rows }));
   assert.match(html, /data-testid="asset-batch-receipt-summary"/);
+  assert.match(html, new RegExp(`data-testid="asset-batch-review-count">확인 필요 ${reviewCount}대<`));
   return html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
 }
 
@@ -79,7 +80,7 @@ test("summarizes 100 assets in five exclusive categories", () => {
     row(97, retired),
     row(98, waiting),
     row(99, unknown),
-  ]);
+  ], 5);
   assertCounts(summary, 100, [1, 2, 95, 1, 1]);
   assert.match(summary, /과거/);
   assert.match(summary, /현재\s*상태/);
@@ -93,5 +94,5 @@ test("counts inactive records before comparing generations and mismatches before
     row(2, retired, null),
     row(3, waiting, 4),
     row(4, unknown, null),
-  ]), 5, [3, 2, 0, 0, 0]);
+  ], 5), 5, [3, 2, 0, 0, 0]);
 });

@@ -158,3 +158,29 @@ test("filters render labeled selects, selected options, reset, and a zero-result
   assert.match(status[3], /(?:일치|조건|해당)[^<>]*(?:없|찾지 못)/);
   assert.match(html, /현재 연결.*작업 실행.*교체 후 수신.*확인할 수 없/);
 });
+
+test("receipt review checkbox requires receipt support and both review props", () => {
+  const base = {
+    event: "all", report: "all", generation: "all",
+    onEvent: () => {}, onReport: () => {}, onGeneration: () => {},
+    total: 3, shown: 3,
+  } as const;
+  const receipt = { receipt: "all", onReceipt: () => {} } as const;
+  const review = { reviewOnly: true, onReviewOnly: () => {} };
+  const render = (props: Partial<Parameters<typeof filters.AssetEvidenceFilters>[0]>) =>
+    renderToStaticMarkup(createElement(filters.AssetEvidenceFilters, { ...base, ...props }));
+  const checkbox = /<input\b[^>]*data-testid="asset-batch-review"[^>]*>/;
+
+  for (const props of [review, receipt, { ...receipt, reviewOnly: true }, { ...receipt, onReviewOnly: review.onReviewOnly }]) {
+    assert.doesNotMatch(render(props), checkbox);
+  }
+
+  for (const reviewOnly of [false, true]) {
+    const html = render({ ...receipt, ...review, reviewOnly });
+    const input = html.match(checkbox);
+    assert.ok(input);
+    assert.match(input[0], /\btype="checkbox"/);
+    assert.equal(/\bchecked=""/.test(input[0]), reviewOnly);
+    assert.match(html, /첫 수신 대조가 필요한 설치본만/);
+  }
+});

@@ -5,6 +5,7 @@ import { compareAssetGeneration, matchesGeneration, parseAssetBatch } from "./as
 import type { GenerationFilter } from "./assetBatchInput.ts";
 import { assetBatchLabels } from "./assetBatchLabels.ts";
 import { readAssetBatches, type AssetReadRow } from "./assetBatchRead.ts";
+import { receiptReviewReason } from "./assetReceiptReview.ts";
 import { AssetException } from "./AssetException.tsx";
 import { AssetEvidence } from "./AssetEvidence.tsx";
 import { AssetEvidenceFilters } from "./AssetEvidenceFilters.tsx";
@@ -30,7 +31,7 @@ const STATUS_LABELS = {
 type BatchState =
   | { kind: "idle" | "loading" | "error" }
   | { kind: "invalid"; line: number }
-  | { kind: "ready"; rows: readonly AssetReadRow[] };
+  | { kind: "ready"; rows: readonly AssetReadRow[]; requestId: number };
 
 function BatchResults({ rows, inventory, session, onAccessError }: AssetBatchProps & {
   rows: readonly AssetReadRow[];
@@ -39,8 +40,10 @@ function BatchResults({ rows, inventory, session, onAccessError }: AssetBatchPro
   const [report, setReport] = useState<ReportOption>("all");
   const [generation, setGeneration] = useState<GenerationFilter>("all");
   const [receipt, setReceipt] = useState<ReceiptKind | "all">("all");
-  const exceptionKey = JSON.stringify([event, report, generation, receipt]);
+  const [reviewOnly, setReviewOnly] = useState(false);
+  const exceptionKey = JSON.stringify([event, report, generation, receipt, reviewOnly]);
   const supportsFirstReceipt = session.assetBatchFirstReceiptSupported === true;
+  const reviewActive = supportsFirstReceipt && reviewOnly;
   const multipleBatches = rows.length > 20;
   const firstRow = rows[0];
   const counts = { planned: 0, active: 0, retired: 0, missing: 0 };
@@ -50,11 +53,12 @@ function BatchResults({ rows, inventory, session, onAccessError }: AssetBatchPro
     const comparison = compareAssetGeneration(row.record, row.expected);
     counts[status]++;
     if (comparison === "mismatch") mismatches++;
-    return { ...row, status, comparison };
+    return { ...row, status, comparison, reviewReason: reviewActive ? receiptReviewReason(row) : null };
   });
-  const shown = results.filter(({ record, expected, asOf }) =>
+  const shown = results.filter(({ record, expected, asOf, reviewReason }) =>
     matchesAssetEvidence(record, asOf, event, report) && matchesGeneration(record, expected, generation) &&
-    (!supportsFirstReceipt || receipt === "all" || receiptKind(record) === receipt));
+    (!supportsFirstReceipt || receipt === "all" || receiptKind(record) === receipt) &&
+    (!reviewActive || reviewReason !== null));
 
   return (
     <>
@@ -70,10 +74,10 @@ function BatchResults({ rows, inventory, session, onAccessError }: AssetBatchPro
       {supportsFirstReceipt && <AssetReceiptSummary rows={rows} />}
       <AssetEvidenceFilters event={event} report={report} onEvent={setEvent} onReport={setReport}
         generation={generation} onGeneration={setGeneration}
-        {...(supportsFirstReceipt ? { receipt, onReceipt: setReceipt } : {})}
+        {...(supportsFirstReceipt ? { receipt, onReceipt: setReceipt, reviewOnly, onReviewOnly: setReviewOnly } : {})}
         total={results.length} shown={shown.length} />
       {shown.length > 0 && <ul className="onboarding-list">
-        {shown.map(({ id, expected, record, status, comparison, asOf }) => (
+        {shown.map(({ id, expected, record, status, comparison, asOf, reviewReason }) => (
           <li key={id} className="onboarding-row" data-testid="asset-batch-row">
             <strong><bdi className="org-mono">{id}</bdi> · {STATUS_LABELS[status]}</strong>
             <dl>
@@ -82,6 +86,9 @@ function BatchResults({ rows, inventory, session, onAccessError }: AssetBatchPro
               <dt>기대 세대</dt><dd>{expected ?? "—"}</dd>
               <dt>등록 세대</dt><dd>{record && record.kind !== "planned" ? record.generation : "—"}</dd>
               <dt>대조 결과</dt><dd>{assetBatchLabels[comparison]}</dd>
+              {reviewReason !== null && <>
+                <dt>확인 사유</dt><dd data-testid="asset-batch-review-reason">{reviewReason}</dd>
+              </>}
               {comparison === "mismatch" && <>
                 <dt>불일치 방향</dt><dd>{matchesGeneration(record, expected, "higher")
                   ? "등록 세대가 기대보다 높음" : "등록 세대가 기대보다 낮음"}</dd>
@@ -109,6 +116,7 @@ function BatchResults({ rows, inventory, session, onAccessError }: AssetBatchPro
 function AssetBatchForm({ inventory, session, onAccessError }: AssetBatchProps) {
   const [input, setInput] = useState("");
   const [state, setState] = useState<BatchState>({ kind: "idle" });
+  const requestSequence = useRef(0);
   const current = useRef<AbortController | null>(null);
   const activeSession = useRef<object | null>(null);
   const hintId = useId();
@@ -134,6 +142,7 @@ function AssetBatchForm({ inventory, session, onAccessError }: AssetBatchProps) 
     }
 
     const controller = new AbortController();
+    const requestId = ++requestSequence.current;
     const origin = activeSession.current;
     current.current = controller;
     setState({ kind: "loading" });
@@ -159,7 +168,7 @@ function AssetBatchForm({ inventory, session, onAccessError }: AssetBatchProps) 
       setState({ kind: "error" });
       return;
     }
-    setState({ kind: "ready", rows: result.data });
+    setState({ kind: "ready", rows: result.data, requestId });
   }
 
   return (
@@ -186,7 +195,7 @@ function AssetBatchForm({ inventory, session, onAccessError }: AssetBatchProps) 
       <div role="status">
         {state.kind === "loading" && <p>설치본 기록을 조회하는 중입니다.</p>}
       </div>
-      {state.kind === "ready" && <BatchResults rows={state.rows} inventory={inventory}
+      {state.kind === "ready" && <BatchResults key={state.requestId} rows={state.rows} inventory={inventory}
         session={session} onAccessError={onAccessError} />}
     </>
   );

@@ -25,21 +25,26 @@ const receiptLabels: Record<ReceiptKind | "all", string> = {
 };
 
 export function AssetEvidenceFilters({
-  event, report, generation, receipt, onEvent, onReport, onGeneration, onReceipt, total, shown,
+  event, report, generation, receipt, reviewOnly, onEvent, onReport, onGeneration, onReceipt, onReviewOnly, total, shown,
 }: {
   readonly event: EventOption;
   readonly report: ReportOption;
   readonly generation: GenerationFilter;
   readonly receipt?: ReceiptKind | "all";
+  readonly reviewOnly?: boolean;
   readonly onEvent: (value: EventOption) => void;
   readonly onReport: (value: ReportOption) => void;
   readonly onGeneration: (value: GenerationFilter) => void;
   readonly onReceipt?: (value: ReceiptKind | "all") => void;
+  readonly onReviewOnly?: (value: boolean) => void;
   readonly total: number;
   readonly shown: number;
 }) {
   const reportHintId = useId();
   const generationHintId = useId();
+  const reviewHintId = useId();
+  const supportsReceiptFilter = receipt !== undefined && onReceipt !== undefined;
+  const showReview = supportsReceiptFilter && reviewOnly !== undefined && onReviewOnly !== undefined;
   return (
     <div className="rm-asset-evidence">
       <label>등록 사건
@@ -69,7 +74,7 @@ export function AssetEvidenceFilters({
           {generationFilters.map(option => <option key={option} value={option}>{generationLabels[option]}</option>)}
         </select>
       </label>
-      {receipt !== undefined && onReceipt && <label>첫 보고
+      {supportsReceiptFilter && <label>첫 보고
         <select data-testid="asset-batch-first-filter" value={receipt} onChange={change => {
           const value = change.currentTarget.value;
           const option = receiptOptions.find(option => option === value);
@@ -78,11 +83,18 @@ export function AssetEvidenceFilters({
           {receiptOptions.map(option => <option key={option} value={option}>{receiptLabels[option]}</option>)}
         </select>
       </label>}
+      {showReview && <label style={{ display: "flex", alignItems: "center" }}>
+        <input type="checkbox" data-testid="asset-batch-review" checked={reviewOnly}
+          aria-describedby={reviewHintId} style={{ accentColor: "var(--klic-component-block-color-accent)" }}
+          onChange={change => onReviewOnly(change.currentTarget.checked)} />
+        첫 수신 대조가 필요한 설치본만
+      </label>}
       <button type="button" className="org-button" data-testid="asset-batch-reset" onClick={() => {
         onEvent("all");
         onReport("all");
         onGeneration("all");
         onReceipt?.("all");
+        onReviewOnly?.(false);
       }}>필터 초기화</button>
       <p role="status" data-testid="asset-batch-visible">
         전체 {total}건 중 {shown}건{shown === 0 && " · 조건에 맞는 기록이 없습니다."}
@@ -92,6 +104,7 @@ export function AssetEvidenceFilters({
         수신 기록으로 현재 연결 상태, 작업 실행 여부, 교체 후 수신 여부를 확인할 수 없습니다.
       </p>
       <p id={generationHintId}>세대 대조로 이전 키 폐기를 확인할 수 없습니다.</p>
+      {showReview && <p id={reviewHintId}>선택하면 다른 필터 조건도 함께 적용됩니다.</p>}
     </div>
   );
 }
