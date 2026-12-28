@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
+import { policyChangeLabel } from '../policy-change-label.mjs';
 import { fail, json, rejectRequest } from './http.mjs';
 
 export const SERVICE_INVENTORY_PATH = '/api/service/v1/inventory';
@@ -30,10 +31,13 @@ export function validateServiceReaders(readers, organizationId, siteIds, validId
   for (const reader of readers) {
     if (!reader || typeof reader !== 'object' || Array.isArray(reader)) throw invalid();
     const hasFeatureFilter = Object.hasOwn(reader, 'featureFilter');
-    if (Reflect.ownKeys(reader).length !== fields.length + Number(hasFeatureFilter) ||
+    const hasPolicyChangeFilter = Object.hasOwn(reader, 'policyChangeFilter');
+    if (Reflect.ownKeys(reader).length !== fields.length + Number(hasFeatureFilter) + Number(hasPolicyChangeFilter) ||
         !fields.every(field => Object.prototype.propertyIsEnumerable.call(reader, field)) ||
         (hasFeatureFilter && (reader.permission !== inventoryPermission || reader.featureFilter !== true ||
           !Object.prototype.propertyIsEnumerable.call(reader, 'featureFilter'))) ||
+        (hasPolicyChangeFilter && (reader.permission !== policyPermission || reader.policyChangeFilter !== true ||
+          !Object.prototype.propertyIsEnumerable.call(reader, 'policyChangeFilter'))) ||
         !validId(reader.id) || ids.has(reader.id) || reader.organizationId !== organizationId ||
         !siteIds.has(reader.siteId) || typeof reader.groupId !== 'string' || !hex.test(reader.groupId) ||
         !permissions.has(reader.permission) ||
@@ -76,12 +80,23 @@ function policyEvidence(observation) {
 
 export function servicePolicyRoute(registry, readers, now = Date.now) {
   return serviceReadRoute(readers, policyPermission, now, async (principal, params) => {
+    const change = params.get('change');
+    const label = policyChangeLabel(params.get('module'), change);
     const { total, items, nextCursor } = await registry.servicePolicy(principal, params);
+    if (change !== null && label === null) {
+      throw new Error('Invalid policy change response');
+    }
     return {
       total,
-      items: items.map(({ id, generation, terminal, clipboard }) => ({
-        id, generation, terminal: policyEvidence(terminal), clipboard: policyEvidence(clipboard),
-      })),
+      items: items.map(item => {
+        const { id, generation, terminal, clipboard } = item;
+        const evidence = { id, generation, terminal: policyEvidence(terminal), clipboard: policyEvidence(clipboard) };
+        if (label === null) return evidence;
+        if (!Object.hasOwn(item, 'change') || item.change !== label) {
+          throw new Error('Invalid policy change response');
+        }
+        return { ...evidence, change: label };
+      }),
       nextCursor,
     };
   }, principal => registry.servicePolicyDenied(principal));

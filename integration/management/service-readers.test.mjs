@@ -124,6 +124,7 @@ test('service reader configuration validates its shape, scope, expiry and unique
   validate([reader]);
   validate([{ ...reader, featureFilter: true }]);
   validate([reader, watch, policy]);
+  validate([reader, watch, { ...policy, policyChangeFilter: true }]);
   for (const readers of [
     null,
     Array(1),
@@ -139,6 +140,12 @@ test('service reader configuration validates its shape, scope, expiry and unique
     ...[false, 'true', 1, null, undefined].map(featureFilter => [{ ...reader, featureFilter }]),
     [{ ...watch, featureFilter: true }],
     [{ ...policy, featureFilter: true }],
+    [{ ...reader, policyChangeFilter: true }],
+    [{ ...watch, policyChangeFilter: true }],
+    [{ ...policy, policyChangeFilter: true, featureFilter: true }],
+    [{ ...policy, policyChangeFilter: true, [Symbol('extra')]: true }],
+    [Object.defineProperty({ ...policy }, 'policyChangeFilter', { value: true })],
+    ...[false, 'true', 1, null, undefined].map(policyChangeFilter => [{ ...policy, policyChangeFilter }]),
     [{ ...reader, id: 'bad id' }],
     [{ ...reader, organizationId: 'other' }],
     [{ ...reader, siteId: 'other' }],
@@ -315,7 +322,7 @@ test('policy evidence forwards the scoped query and exposes only the requested D
         items: [
           { ...items[0], sequence: 10, terminal: { ...terminal, sequence: 10 },
             clipboard: { ...clipboard, module: 'clipboard.text-image' } },
-          { ...items[1], groupId: principal.groupId },
+          { ...items[1], groupId: principal.groupId, change: 'terminal:lower' },
         ],
         nextCursor: 'next',
         extra: true,
@@ -325,6 +332,44 @@ test('policy evidence forwards the scoped query and exposes only the requested D
   assert.deepEqual(await request(route, { authorization }, 'GET', params), {
     status: 200, body: { total: 3, items, nextCursor: 'next' },
   });
+});
+
+test('policy evidence forwards explicit change opt-in and returns only the matching change label', async () => {
+  const { reader, principal, authorization } = fixture('policy-evidence:read', 'policy-reader');
+  const params = new URLSearchParams('module=clipboard.text-image&change=incomparable&device=sample&cursor=opaque');
+  const change = 'clipboard.text-image:incomparable';
+  const item = { id: 'sample', generation: 1, terminal: null, clipboard: null };
+  const route = servicePolicyRoute({
+    servicePolicy(actual, query) {
+      assert.deepEqual(actual, { ...principal, policyChangeFilter: true });
+      assert.equal(query, params);
+      return { total: 1, items: [{ ...item, change, previous: { sequence: 2 }, groupId: principal.groupId }],
+        nextCursor: null, settings: true };
+    },
+  }, [{ ...reader, policyChangeFilter: true }], () => 0);
+  assert.deepEqual(await request(route, { authorization }, 'GET', params), {
+    status: 200, body: { total: 1, items: [{ ...item, change }], nextCursor: null },
+  });
+});
+
+test('policy evidence rejects the whole page when any requested change label is missing or wrong', async () => {
+  const { reader, authorization } = fixture('policy-evidence:read', 'policy-reader');
+  const params = new URLSearchParams('module=terminal&change=lower');
+  const item = { id: 'sample', generation: 1, terminal: null, clipboard: null };
+  for (const incorrect of [
+    item,
+    { ...item, change: 'terminal:changed' },
+    { ...item, change: 'clipboard.text-image:lower' },
+    { ...item, change: ['terminal:lower'] },
+    Object.assign(Object.create({ change: 'terminal:lower' }), item),
+  ]) {
+    const route = servicePolicyRoute({
+      servicePolicy: () => ({ total: 2, items: [{ ...item, change: 'terminal:lower' }, incorrect], nextCursor: null }),
+    }, [{ ...reader, policyChangeFilter: true }], () => 0);
+    assert.deepEqual(await request(route, { authorization }, 'GET', params), {
+      status: 503, body: { code: 'unavailable' },
+    });
+  }
 });
 
 test('policy evidence audits rejected envelopes and skips audit for disabled routes and methods', async () => {

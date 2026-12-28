@@ -1,13 +1,14 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { reportState } from './bulk-preflight.mjs'
-import { policyObservationEligible } from './policy-filter.mjs'
+import { createPolicyChanges } from './policy-changes.mjs'
+import { isPolicyChangeCondition, policyObservationEligible } from './policy-filter.mjs'
 import { fail, isDeviceId } from './validation.mjs'
 
 const permission = 'policy-evidence:read'
 const pageSize = 20
 const cursorLifetime = 5 * 60_000
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
-const queryKeys = new Set(['device', 'cursor', 'module', 'comparison'])
+const queryKeys = new Set(['device', 'cursor', 'module', 'comparison', 'change'])
 const moduleFields = new Map([['terminal', 'terminal'], ['clipboard.text-image', 'clipboard']])
 const comparisons = new Set(['different', 'same', 'unknown'])
 
@@ -39,9 +40,14 @@ function parseQuery(params) {
   if (device !== null && !isDeviceId(device)) fail(400, 'invalid-query')
   const module = params.get('module')
   const comparison = params.get('comparison')
-  if ((module !== null || comparison !== null) &&
+  const change = params.get('change')
+  if (change !== null) {
+    if (!moduleFields.has(module) || comparison !== null || !isPolicyChangeCondition(change)) {
+      fail(400, 'invalid-query')
+    }
+  } else if ((module !== null || comparison !== null) &&
       (!moduleFields.has(module) || !comparisons.has(comparison))) fail(400, 'invalid-query')
-  return { device, cursor: params.get('cursor'), module, comparison }
+  return { device, cursor: params.get('cursor'), module, comparison, change }
 }
 
 function projectObservation(observation) {
@@ -51,15 +57,21 @@ function projectObservation(observation) {
 }
 
 export function createServicePolicy({ db, readers = [], organizationId, sites, outages, transact, rows, readMany }) {
-  const configured = new Map(readers.map(({ id, organizationId, siteId, groupId, permission, expiresAt }) =>
-    [id, { id, organizationId, siteId, groupId, permission, expiresAt }]))
+  const configured = new Map(readers.map(config => {
+    const { id, organizationId, siteId, groupId, permission, expiresAt } = config
+    return [id, {
+      reader: { id, organizationId, siteId, groupId, permission, expiresAt },
+      policyChangeFilter: Object.hasOwn(config, 'policyChangeFilter') && config.policyChangeFilter === true,
+    }]
+  }))
   const key = randomBytes(32)
   const sign = payload => createHmac('sha256', key).update(payload).digest()
   const insertAudit = db.prepare('INSERT INTO service_policy_audit VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
   const findOutage = db.prepare('SELECT active, generation, last_confirmed_at FROM site_review_outage WHERE site = ?')
+  const findPolicyChanges = createPolicyChanges(db, outages)
 
   function identify(principal) {
-    const reader = configured.get(principal?.id)
+    const reader = configured.get(principal?.id)?.reader
     if (reader && typeof reader.expiresAt === 'string' &&
         /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(reader.expiresAt) &&
         reader.organizationId === organizationId && sites.has(reader.siteId) &&
@@ -94,7 +106,7 @@ export function createServicePolicy({ db, readers = [], organizationId, sites, o
   }
 
   function read(reader, params, now) {
-    const { device, cursor, module, comparison } = parseQuery(params)
+    const { device, cursor, module, comparison, change } = parseQuery(params)
     const matching = rows(reader.siteId, device)
       .filter(saved => digest([reader.siteId, saved.group_label]) === reader.groupId)
     const asOf = new Date(now).toISOString()
@@ -109,19 +121,29 @@ export function createServicePolicy({ db, readers = [], organizationId, sites, o
       terminal: projectObservation(terminal.get(id)),
       clipboard: projectObservation(clipboard.get(id)),
     }))
-    const binding = digest([reader, device, module, comparison, currentOutage, projected, matching.map(saved => [
+    const evidence = [reader, device, module, comparison, currentOutage, projected, matching.map(saved => [
       saved.binding, saved.sequence, saved.report_control_revision, saved.report_suspended,
       saved.received_at,
       saved.received_at > asOf ? 'future' : reportState(saved, asOf, outages.get(saved.site)),
-    ])])
+    ])]
+    let selected
+    if (change !== null) {
+      const changed = currentOutage?.active === 1
+        ? new Set(change === 'incomparable' ? matching.map(saved => saved.id) : [])
+        : findPolicyChanges(matching, module, change, asOf)
+      selected = projected.filter(row => changed.has(row.id))
+      evidence.push(change, selected.map(row => row.id))
+    } else {
+      selected = module === null ? projected : projected.filter(row => {
+        const observation = row[moduleFields.get(module)]
+        const state = observation === null ? 'unknown' : observation.different ? 'different' : 'same'
+        return state === comparison
+      })
+    }
+    const binding = digest(evidence)
     const { issuedAt, offset } = cursor === null
       ? { issuedAt: now, offset: 0 }
       : readCursor(cursor, binding, now)
-    const selected = module === null ? projected : projected.filter(row => {
-      const observation = row[moduleFields.get(module)]
-      const state = observation === null ? 'unknown' : observation.different ? 'different' : 'same'
-      return state === comparison
-    })
     const end = offset + pageSize
     const items = selected.slice(offset, end)
     let nextCursor = null
@@ -129,7 +151,11 @@ export function createServicePolicy({ db, readers = [], organizationId, sites, o
       const payload = Buffer.from(JSON.stringify([binding, issuedAt, end])).toString('base64url')
       nextCursor = `${payload}.${sign(payload).toString('base64url')}`
     }
-    return { total: selected.length, items, nextCursor }
+    return {
+      total: selected.length,
+      items: change === null ? items : items.map(row => ({ ...row, change: `${module}:${change}` })),
+      nextCursor,
+    }
   }
 
   return {
@@ -147,6 +173,12 @@ export function createServicePolicy({ db, readers = [], organizationId, sites, o
         if (Date.parse(reader.expiresAt) <= now) {
           audit(now, reader, 'denied')
           return { error: 'unauthenticated' }
+        }
+        if (params instanceof URLSearchParams && params.has('change') &&
+            (!configured.get(reader.id).policyChangeFilter ||
+             !Object.hasOwn(principal, 'policyChangeFilter') || principal.policyChangeFilter !== true)) {
+          audit(now, reader, 'denied')
+          return { error: 'denied' }
         }
         let result
         try {
