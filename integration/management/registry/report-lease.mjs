@@ -1,3 +1,4 @@
+import { prepareLeaseWrite } from './lease-write.mjs'
 import { requireReportWrite } from './report-write.mjs'
 
 const leaseDuration = 60_000
@@ -54,6 +55,7 @@ function response(lease, state = lease.state) {
 }
 
 export function createReportLease(db) {
+  const writeLease = prepareLeaseWrite(db)
   const waiting = db.prepare(`
     SELECT * FROM report_watch WHERE binding = ? AND id = ? AND generation = ? AND state = 'waiting'
   `)
@@ -77,8 +79,10 @@ export function createReportLease(db) {
 
   function transition(lease, state, now) {
     const startedAt = state === 'started' ? now : lease.started_at
-    requireReportWrite(update.run(state, startedAt, lease.operation_id, lease.attempt, lease.state))
-    requireReportWrite(audit.run(lease.operation_id, lease.attempt, state, now))
+    writeLease({ ...lease, state, started_at: startedAt, recorded_at: now }, () => {
+      requireReportWrite(update.run(state, startedAt, lease.operation_id, lease.attempt, lease.state))
+      return audit.run(lease.operation_id, lease.attempt, state, now)
+    })
   }
 
   function settle(watch, lease, now) {
@@ -130,9 +134,24 @@ export function createReportLease(db) {
       const attempt = (lease?.attempt ?? 0) + 1
       if (attempt > maxAttempts) return idle
       const expiresAt = reportLeaseDeadline(now, watch)
-      requireReportWrite(insert.run(watch.operation_id, attempt, saved.id, saved.generation, saved.binding,
-        body.requestId, body.sequence, now, expiresAt))
-      requireReportWrite(audit.run(watch.operation_id, attempt, 'leased', now))
+      writeLease({
+        operation_id: watch.operation_id,
+        attempt,
+        id: saved.id,
+        generation: saved.generation,
+        binding: saved.binding,
+        request_id: body.requestId,
+        sequence: body.sequence,
+        state: 'leased',
+        claimed_at: now,
+        started_at: null,
+        expires_at: expiresAt,
+        recorded_at: now,
+      }, () => {
+        requireReportWrite(insert.run(watch.operation_id, attempt, saved.id, saved.generation, saved.binding,
+          body.requestId, body.sequence, now, expiresAt))
+        return audit.run(watch.operation_id, attempt, 'leased', now)
+      })
       return { state: 'leased', operationId: watch.operation_id, attempt, expiresAt }
     },
 

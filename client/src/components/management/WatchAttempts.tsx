@@ -24,6 +24,11 @@ export function watchTime(value: string) {
   return <time dateTime={value}>{timestamps.format(new Date(value))} (KST)</time>;
 }
 
+export function hasReachedAttemptLimit(attempts: readonly ReportWatchAttempt[]) {
+  const latest = attempts.at(-1);
+  return latest?.attempt === 3 && latest.state === "expired";
+}
+
 export function WatchAttempts({ attempts, asOf }: {
   readonly attempts: readonly ReportWatchAttempt[];
   readonly asOf: string;
@@ -52,5 +57,8 @@ export function WatchAttempts({ attempts, asOf }: {
           </>}
         </li>)}
       </ul>}
+    {hasReachedAttemptLimit(attempts) && <p data-testid="watch-attempt-limit">
+      같은 확인 작업의 점유 3회 한도에 도달했습니다. 현장 설치본의 저널과 예정 보고 순번을 수동으로 대조해 주세요.
+    </p>}
   </section>;
 }

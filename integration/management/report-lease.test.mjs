@@ -379,3 +379,113 @@ test('ignored lease audit rolls back claim, start, watch cancellation and report
   assert.equal(f.watch().watch.state, 'received')
   assert.deepEqual(states(f), ['received'])
 })
+
+const leaseKey = 'operation_id = NEW.operation_id AND attempt = NEW.attempt'
+const leaseFaults = [
+  ['deletes the lease', 'lease', `DELETE FROM report_lease WHERE ${leaseKey}`],
+  ['changes the lease sequence', 'lease',
+    `UPDATE report_lease SET sequence = sequence + 1 WHERE ${leaseKey}`],
+  ['deletes the audit row', 'audit', 'DELETE FROM report_lease_audit WHERE ordinal = NEW.ordinal'],
+  ['changes the audit timestamp', 'audit',
+    `UPDATE report_lease_audit SET recorded_at = '${iso(-1)}' WHERE ordinal = NEW.ordinal`],
+  ['inserts an extra audit row', 'audit',
+    `INSERT INTO report_lease_audit (operation_id, attempt, state, recorded_at)
+      VALUES (NEW.operation_id, NEW.attempt, 'fault-extra', NEW.recorded_at)`],
+]
+
+function assertLeaseRollback(f, run, trigger) {
+  const snapshot = () => ['installation', 'report_watch', 'report_watch_audit',
+    'report_lease', 'report_lease_audit'].map(f.rows)
+  const before = snapshot()
+  f.inspect.exec(trigger)
+  try {
+    assert.throws(run, error => error instanceof Error && error.status === undefined)
+    assert.deepEqual(snapshot(), before)
+  } finally {
+    f.inspect.exec('DROP TRIGGER fault_lease_write')
+  }
+  f.reopen()
+  assert.deepEqual(snapshot(), before)
+}
+
+for (const [path, attempt, state] of [
+  ['claim', 1, 'leased'],
+  ['start', 1, 'started'],
+  ['cancel', 1, 'closed'],
+  ['accept report', 1, 'received'],
+  ['expire and claim again', 1, 'expired'],
+  ['claim after expiry', 2, 'leased'],
+  ['expire after start ACK', 1, 'checking'],
+]) {
+  for (const [fault, target, sql] of leaseFaults) {
+    test(`${path} rolls back when an AFTER trigger ${fault}`, t => {
+      const f = fixture(t)
+      const { operationId } = f.writeWatch()
+      const request = claim()
+      const first = leased(operationId, 1, path === 'claim' ? 61_000 : 60_000)
+      const startBody = start(request, first)
+      const history = []
+      if (path !== 'claim') {
+        assert.deepEqual(f.lease(request), first)
+        history.push([operationId, 1, 'leased'])
+      }
+      if (state === 'received' || state === 'checking') {
+        assert.deepEqual(f.lease(startBody), { ...first, state: 'started' })
+        history.push([operationId, 1, 'started'])
+      }
+      const replacement = claim()
+      const replacing = state === 'expired' || attempt === 2
+      f.time(replacing || state === 'checking' ? 60_000 : 1_000)
+
+      const run = {
+        claim: () => f.lease(request),
+        start: () => f.lease(startBody),
+        cancel: () => f.writeWatch('cancel', operationId).state,
+        'accept report': () => f.report(1),
+        'expire and claim again': () => f.lease(replacement),
+        'claim after expiry': () => f.lease(replacement),
+        'expire after start ACK': () => f.lease(replacement),
+      }[path]
+
+      const event = target === 'audit' || state === 'leased' ? 'INSERT' : 'UPDATE'
+      const table = target === 'audit' ? 'report_lease_audit' : 'report_lease'
+      assertLeaseRollback(f, run, `CREATE TRIGGER fault_lease_write AFTER ${event} ON ${table}
+        WHEN NEW.attempt = ${attempt} AND NEW.state = '${state}'
+        BEGIN ${sql}; END;`)
+
+      const next = leased(operationId, 2, 120_000)
+      const expected = {
+        claim: first,
+        start: { ...first, state: 'started' },
+        cancel: 'cancelled',
+        'accept report': { accepted: true },
+        'expire and claim again': next,
+        'claim after expiry': next,
+        'expire after start ACK': idle,
+      }[path]
+      assert.deepEqual(run(), expected)
+
+      f.reopen()
+      assert.deepEqual(states(f), replacing ? ['expired', 'leased'] : [state])
+      if (replacing) {
+        assert.deepEqual(f.lease(replacement), next)
+        history.push([operationId, 1, 'expired'], [operationId, 2, 'leased'])
+      } else {
+        const replay = state === 'leased' ? first : idle
+        assert.deepEqual(f.lease(request), replay)
+        history.push([operationId, 1, state])
+      }
+      if (state === 'started' || state === 'checking') assert.deepEqual(f.lease(startBody), idle)
+      if (state === 'checking') assert.deepEqual(f.lease(claim(2)), idle)
+      assert.equal(f.watch().watch.state,
+        state === 'closed' ? 'cancelled' : state === 'received' ? 'received' : 'waiting')
+      if (state === 'received') {
+        assert.equal(f.watch().watch.sequence, 1)
+        assert.equal(f.rows('installation').find(row => row.id === pc.id).sequence, 1)
+      }
+      assert.deepEqual(f.audit(), history)
+      assert.equal(f.rows('report_lease_audit').at(-1).recorded_at,
+        iso(replacing || state === 'checking' ? 60_000 : 1_000))
+    })
+  }
+}
