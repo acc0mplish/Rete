@@ -2,6 +2,7 @@ import { createHash, generateKeyPairSync, randomBytes, sign, timingSafeEqual } f
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:https';
 import { basename } from 'node:path';
+import { adminMfaClaims } from './amr.mjs';
 
 const issuer = 'https://localhost:9445';
 const discoveryPath = '/.well-known/openid-configuration';
@@ -171,6 +172,7 @@ function createProvider(config, tls) {
     const claims = {
       iss: issuer, sub: grant.subject, aud: config.clientId,
       iat: now, exp: now + 300, nonce: grant.nonce,
+      ...adminMfaClaims(config.testAdminMfa, grant.subject),
     };
     const payload = `${encode({ alg: 'RS256', kid, typ: 'JWT' })}.${encode(claims)}`;
     const signature = sign('RSA-SHA256', Buffer.from(payload), privateKey).toString('base64url');

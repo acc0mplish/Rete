@@ -105,6 +105,28 @@
 - 관리자 `POST /api/management/preflight-preview`에 `X-Rete-Version-Evidence: 1`을 한 번 보내면 각 행에 `versionEvidence`가 추가된다. 요청 본문은 그대로이며 빈 값, 중복, 기타 값은 400 `invalid-preflight-preview`다.
 - `versionEvidence`는 `source`, `version`, `target`, `state`, `receivedAt`을 담는다. 마지막 수락 보고의 출처는 `desktop` 또는 `other`다. 상태는 목표와 비교한 `below` 또는 `met`이며 목표가 없으면 `unconfigured`다. 미보고는 `unreported`와 `unknown`을 반환하고 나머지 세 필드는 `null`이다. 정지·장애·지연·미래 시각에도 마지막 수락 보고 값은 유지된다. 손상된 데스크톱 근거는 503이다. 버전 근거는 설치 실행이나 접속을 허가하지 않는다.
 
+#### OIDC 조직 관리자 다중 인증(MFA)
+
+서버 설정 `server.json`의 `oidc.requireAdminMfa`를 `true`로 설정하고 서버를 재시작하면 등록된 관리자에게 MFA를 요구한다. 생략하거나 `false`로 설정하면 기존 로그인 방식을 유지한다. `null`, 문자열 `"true"` 등 JSON 불리언 이외의 값은 서버 기동 시 거부한다.
+
+MFA는 IdP가 수행한다. 콘솔은 서명과 신원을 검증한 ID 토큰의 `amr` 배열에 소문자 `mfa`가 정확히 포함돼야 관리자 로그인을 허용한다. 모든 원소는 공백·제어 문자·서식 문자가 없는 비어 있지 않은 문자열이어야 한다. 근거가 없거나 형식이 잘못되면 로그인을 거부한다. `["pwd", "otp"]`만으로는 통과할 수 없다. [OpenID Connect Core의 ID 토큰 클레임](https://openid.net/specs/openid-connect-core-1_0.html#IDToken)과 [RFC 8176의 인증 방식 값](https://www.rfc-editor.org/rfc/rfc8176.html#section-2)을 참고한다.
+
+운영 적용 전 IdP가 MFA 정책을 충족한 경우에만 `mfa`를 발급하는지 확인한다. 별도로 등록한 관리자 계정으로 로그인을 시험하고 IdP 계정과 MFA 복구 절차를 확인한다. 기존 HTTPS, nonce, PKCE, 세션 쿠키 및 로그아웃 요건은 유지한다. 개인 모드, 일반 구성원 로그인, 서비스 자격 증명, 기기 mTLS에는 이 정책을 적용하지 않는다.
+
+**로컬 인수 시험**은 4절의 절대 경로 `TEST_DIR`과 MFA 정책을 켠 서버를 사용한다. 먼저 같은 디렉터리의 `provider.json`에서 최상위 `testAdminMfa`를 생략하거나 `false`로 설정하고 시험 IdP를 기동한 뒤 저장소 루트에서 실행한다.
+
+```sh
+python3 integration/management/tests/acceptance/admin_mfa.py --config "$TEST_DIR/server.json" --expect-admin deny --chrome
+```
+
+이어서 `provider.json`에 `"testAdminMfa": true`를 설정하고 시험 IdP를 재시작한다. 이 설정은 `u1`의 서명된 ID 토큰에만 합성 근거 `"amr": ["pwd", "mfa"]`를 추가한다. 실제 MFA 절차는 수행하지 않는다.
+
+```sh
+python3 integration/management/tests/acceptance/admin_mfa.py --config "$TEST_DIR/server.json" --expect-admin allow --chrome
+```
+
+두 시험 모두 조회자 `u2`의 로그인 허용과 미가입 계정 `outsider`의 차단을 확인한다.
+
 ### 3.2 보고 도구 설정
 
 ```json

@@ -13,7 +13,7 @@ import { createAuth } from './auth.mjs';
 
 const origin = 'https://console.localhost:9443';
 
-async function fixture(t) {
+async function fixture(t, { policy = {}, afterAuthStart } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'rete-auth-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const cert = join(directory, 'ca.pem');
@@ -69,7 +69,9 @@ async function fixture(t) {
     const now = Math.floor(Date.now() / 1000);
     const encode = (data) => Buffer.from(JSON.stringify(data)).toString('base64url');
     const input = encode({ alg: 'RS256', kid: 'test' }) + '.' + encode({
-      iss: issuer, sub: grant.subject, aud: 'test-console', iat: now, exp: now + 120, nonce: grant.nonce,
+      iss: grant.issuer ?? issuer, sub: grant.subject, aud: 'test-console',
+      iat: now, exp: now + 120, nonce: grant.nonce,
+      ...grant.claims,
     });
     const signature = sign('sha256', Buffer.from(input), privateKey);
     if (grant.tamper) signature[0] ^= 1;
@@ -89,10 +91,12 @@ async function fixture(t) {
   const configuredMember = { issuer, subject: 'u1', id: 'm1', role: 'admin' };
   const config = {
     origin,
-    oidc: { issuer, ca: cert, clientId: 'test-console', clientSecret: 'test-secret' },
+    oidc: { issuer, ca: cert, clientId: 'test-console', clientSecret: 'test-secret', ...policy },
     members: [configuredMember],
   };
-  const auth = await createAuth(config);
+  const pendingAuth = createAuth(config);
+  afterAuthStart?.(config.oidc);
+  const auth = await pendingAuth;
 
   async function begin() {
     const response = await request(auth, 'GET', '/auth/login');
@@ -335,4 +339,102 @@ test('session remaining time follows both clocks without increasing after rollba
   monotonic++;
   assert.equal(auth.member(monotonicExpiry), null);
   assert.equal(auth.sessionRemainingMs(monotonicExpiry), null);
+});
+
+async function mfaLogin({ auth, begin, grant }, code, options, { query, headers } = {}) {
+  const flow = await begin();
+  const url = grant(flow, code, options);
+  return request(auth, 'GET', query ? url + '&' + new URLSearchParams(query) : url, {
+    cookie: flow.browser, ...headers,
+  });
+}
+
+function signedIn(response) {
+  assert.equal(response.status, 302);
+  assert.equal(response.headers.location, '/');
+  const cookie = checkCookie(response.headers['set-cookie'][1], '__Host-rete-session', 1800);
+  return incoming('GET', '/api/management/me', { cookie });
+}
+
+test('admin MFA requires exact evidence from a valid signed ID token for a registered identity', async (t) => {
+  const harness = await fixture(t, {
+    policy: { requireAdminMfa: true },
+    afterAuthStart: (settings) => { settings.requireAdminMfa = false; },
+  });
+  const { auth, config, configuredMember } = harness;
+  const wrongIssuer = 'https://other.localhost';
+  config.members.push({ ...configuredMember, issuer: wrongIssuer, subject: 'other-issuer' });
+
+  const approved = await mfaLogin(harness, 'approved', { claims: { amr: ['pwd', 'mfa'] } });
+  assert.equal(auth.member(signedIn(approved)), configuredMember);
+
+  const generic = forbidden(await request(auth, 'GET', '/auth/callback'));
+  const validClaims = { amr: ['pwd', 'mfa'] };
+  for (const [name, options, requestOptions] of [
+    ['missing', {}],
+    ['string', { claims: { amr: 'mfa' } }],
+    ['object', { claims: { amr: { method: 'mfa' } } }],
+    ['null', { claims: { amr: null } }],
+    ['empty-array', { claims: { amr: [] } }],
+    ['empty-entry', { claims: { amr: ['mfa', ''] } }],
+    ['non-string-entry', { claims: { amr: ['mfa', 1] } }],
+    ['mixed-case', { claims: { amr: ['Mfa'] } }],
+    ['uppercase', { claims: { amr: ['MFA'] } }],
+    ['padded', { claims: { amr: [' mfa '] } }],
+    ['whitespace-entry', { claims: { amr: ['mfa', 'p wd'] } }],
+    ['control-entry', { claims: { amr: ['mfa', 'pwd\u0000'] } }],
+    ['methods-without-mfa', { claims: { amr: ['pwd', 'otp'] } }],
+    ['acr-only', { claims: { acr: 'mfa' } }],
+    ['query-only', {}, { query: { amr: 'mfa' } }],
+    ['header-only', {}, { headers: { amr: 'mfa' } }],
+    ['invalid-signature', { claims: validClaims, tamper: true }],
+    ['wrong-token-issuer', { claims: validClaims, issuer: wrongIssuer }],
+    ['membership-issuer-mismatch', { claims: validClaims, subject: 'other-issuer' }],
+    ['unregistered-subject', { claims: validClaims, subject: 'outsider' }],
+  ]) {
+    await t.test(name, async () => {
+      const rejected = await mfaLogin(harness, name, options, requestOptions);
+      assert.equal(forbidden(rejected), generic);
+      assert.equal(rejected.headers['set-cookie'], undefined);
+    });
+  }
+});
+
+test('active admin MFA allows viewers and revokes their non-MFA sessions on promotion', async (t) => {
+  const harness = await fixture(t, { policy: { requireAdminMfa: true } });
+  const { auth, configuredMember } = harness;
+  configuredMember.role = 'viewer';
+  const unchecked = signedIn(await mfaLogin(harness, 'viewer'));
+  const checked = signedIn(await mfaLogin(harness, 'viewer-mfa', { claims: { amr: ['mfa'] } }));
+  assert.equal(auth.member(unchecked), configuredMember);
+  assert.ok(auth.sessionRevision(unchecked));
+  configuredMember.role = 'admin';
+  assert.equal(auth.sessionRevision(unchecked), null);
+  assert.equal(auth.member(unchecked), null);
+  assert.equal(auth.sessionRemainingMs(unchecked), null);
+  assert.equal(auth.member(checked), configuredMember);
+  configuredMember.role = 'viewer';
+  assert.equal(auth.member(unchecked), null);
+  assert.equal(auth.member(checked), configuredMember);
+});
+
+test('omitted and false admin MFA policies preserve existing signed login behavior', async (t) => {
+  for (const [name, policy] of [['omitted', {}], ['false', { requireAdminMfa: false }]]) {
+    await t.test(name, async (t) => {
+      const harness = await fixture(t, { policy });
+      const { auth, config, configuredMember } = harness;
+      config.oidc.requireAdminMfa = true;
+      const browser = signedIn(await mfaLogin(harness, 'legacy-admin'));
+      assert.equal(auth.member(browser), configuredMember);
+    });
+  }
+});
+
+test('createAuth rejects present non-boolean admin MFA policy values', async (t) => {
+  const { config } = await fixture(t);
+  for (const requireAdminMfa of [undefined, null, 'true', 'false', 0, 1, [], {}]) {
+    await assert.rejects(createAuth({
+      ...config, oidc: { ...config.oidc, requireAdminMfa },
+    }), { message: '조직 로그인 설정을 초기화할 수 없습니다.' }, `policy ${typeof requireAdminMfa}: ${String(requireAdminMfa)}`);
+  }
 });

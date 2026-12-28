@@ -263,6 +263,55 @@ test('zero browser port fails before registry mutation', async t => {
   assert.equal(createRegistry.mock.callCount(), 0);
 });
 
+test('administrator MFA startup configuration accepts omission and booleans only', async t => {
+  for (const requireAdminMfa of [false, true]) {
+    const config = fixture(tmpdir());
+    const defaults = validateConfig(config);
+    config.oidc.requireAdminMfa = requireAdminMfa;
+    assert.deepEqual(validateConfig(config), defaults);
+  }
+
+  const createAuth = t.mock.fn();
+  const createRegistry = t.mock.fn();
+  for (const requireAdminMfa of [undefined, null, 'true', 'false', 0, 1, [], {}]) {
+    const config = fixture(tmpdir());
+    config.oidc.requireAdminMfa = requireAdminMfa;
+    await assert.rejects(startServer(config, { createAuth, createRegistry }),
+      /Invalid configuration: oidc\.requireAdminMfa/);
+  }
+  assert.equal(createAuth.mock.callCount(), 0);
+  assert.equal(createRegistry.mock.callCount(), 0);
+});
+
+test('startup shares the validated OIDC policy and member scopes across auth and registry', async t => {
+  const { config } = await serverFixture(t);
+  const admin = { ...config.members[0], role: 'admin', sites: ['s1'] };
+  config.members[0] = admin;
+  config.oidc.requireAdminMfa = true;
+  const issuer = config.oidc.issuer;
+  const createAuth = t.mock.fn(() => ({}));
+  const createRegistry = t.mock.fn(() => ({ close() {} }));
+
+  const starting = startServer(config, { createAuth, createRegistry });
+  config.oidc.requireAdminMfa = false;
+  config.oidc.issuer = 'https://localhost:9445/changed';
+  admin.role = 'viewer';
+  admin.sites.length = 0;
+  config.members.push({ ...admin, id: 'late', subject: 'late' });
+  const server = await starting;
+  t.after(() => server.close());
+
+  assert.equal(createAuth.mock.callCount(), 1);
+  assert.equal(createRegistry.mock.callCount(), 1);
+  for (const dependency of [createAuth, createRegistry]) {
+    const [received] = dependency.mock.calls[0].arguments;
+    assert.equal(received.oidc.requireAdminMfa, true);
+    assert.equal(received.oidc.issuer, issuer);
+    assert.deepEqual(received.members.map(member => [member.id, member.role, member.sites]),
+      [[admin.id, 'admin', ['s1']]]);
+  }
+});
+
 test('server startup snapshots validated member teams before yielding', async t => {
   const { config } = await serverFixture(t);
   const viewer = config.members[0];

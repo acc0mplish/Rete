@@ -470,6 +470,15 @@ async function stop(server) {
 
 export async function startServer(config, dependencies = {}) {
   const { browserPort, browserHost, reportHost } = validateConfig(config);
+  config = {
+    ...config,
+    oidc: {
+      ...config.oidc,
+      ...(Object.hasOwn(config.oidc, 'requireAdminMfa') ? { requireAdminMfa: config.oidc.requireAdminMfa } : {}),
+    },
+    members: config.members.map(member => ({ ...member, sites: [...member.sites] })),
+    sites: config.sites.map(site => ({ ...site })),
+  };
   const serviceReaders = Object.freeze((config.serviceReaders ?? []).map(reader => Object.freeze({ ...reader })));
   const memberTeams = config.memberTeams?.map(({ id, label, memberIds }) => ({ id, label, memberIds: [...memberIds] }));
   const [cert, key, ca, ui] = await Promise.all([

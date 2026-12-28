@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { performance } from 'node:perf_hooks';
 import { getCACertificates, setDefaultCACertificates } from 'node:tls';
 import * as oidc from 'openid-client';
+import { requireAdminMfa } from './server/config.mjs';
 
 const FLOW_COOKIE = '__Host-rete-flow';
 const SESSION_COOKIE = '__Host-rete-session';
@@ -50,13 +51,23 @@ function httpsUrl(value) {
   return url;
 }
 
+function hasMfa(amr) {
+  return Array.isArray(amr) && amr.includes('mfa') &&
+    amr.every(value => typeof value === 'string' && value.length > 0 &&
+      !/[\s\p{White_Space}\p{Cc}\p{Cf}]/u.test(value));
+}
+
 export async function createAuth(config) {
-  const settings = config.oidc;
   let origin;
   let provider;
+  let issuerId;
+  let adminMfaRequired;
   try {
+    adminMfaRequired = requireAdminMfa(config.oidc);
+    const settings = { ...config.oidc };
+    issuerId = settings.issuer;
     origin = httpsUrl(config.origin).origin;
-    const issuer = httpsUrl(settings.issuer);
+    const issuer = httpsUrl(issuerId);
     if (!settings.clientSecret) throw new Error();
     const ca = await readFile(settings.ca, 'utf8');
     setDefaultCACertificates([...getCACertificates('default'), ca]);
@@ -68,7 +79,7 @@ export async function createAuth(config) {
       { timeout: 5, execute: [oidc.enableNonRepudiationChecks] },
     );
     const metadata = provider.serverMetadata();
-    if (metadata.issuer !== settings.issuer) throw new Error();
+    if (metadata.issuer !== issuerId) throw new Error();
     for (const endpoint of [metadata.authorization_endpoint, metadata.token_endpoint, metadata.jwks_uri]) {
       httpsUrl(endpoint);
     }
@@ -98,8 +109,12 @@ export async function createAuth(config) {
     session.remainingMs = remainingMs;
     session.monotonicExpiry = Math.min(session.monotonicExpiry, nowMonotonic + remainingMs);
     const member = config.members.find(({ issuer, subject }) => (
-      issuer === settings.issuer && subject === session.subject
+      issuer === issuerId && subject === session.subject
     ));
+    if (adminMfaRequired && member?.role === 'admin' && !session.mfaSatisfied) {
+      sessions.delete(key);
+      return null;
+    }
     return member ? { key, member, revision: session.revision, remainingMs } : null;
   }
 
@@ -160,14 +175,18 @@ export async function createAuth(config) {
       const claims = tokens.claims();
       const subject = claims?.sub;
       if (flows.get(key) !== flow || flow.expires <= Date.now()
-        || claims?.iss !== settings.issuer || typeof subject !== 'string'
-        || !config.members.some((entry) => entry.issuer === claims.iss && entry.subject === subject)) {
+        || claims?.iss !== issuerId || typeof subject !== 'string') {
         return deny(res);
       }
+      const member = config.members.find(entry => entry.issuer === issuerId && entry.subject === subject);
+      if (!member) return deny(res);
+      const mfaSatisfied = adminMfaRequired && hasMfa(claims.amr);
+      if (adminMfaRequired && member.role === 'admin' && !mfaSatisfied) return deny(res);
       const sessionKey = randomBytes(32).toString('base64url');
       sessions.delete(readCookie(req, SESSION_COOKIE));
       remember(sessions, sessionKey, {
         subject,
+        mfaSatisfied,
         revision: randomBytes(16).toString('hex'),
         expires: Date.now() + SESSION_MS,
         monotonicExpiry: performance.now() + SESSION_MS,

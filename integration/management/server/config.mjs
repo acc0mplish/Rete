@@ -16,6 +16,13 @@ function requireField(condition, field) {
   if (!condition) throw new Error(`Invalid configuration: ${field}`);
 }
 
+export function requireAdminMfa(settings) {
+  if (!Object.hasOwn(settings, 'requireAdminMfa')) return false;
+  const value = settings.requireAdminMfa;
+  requireField(typeof value === 'boolean', 'oidc.requireAdminMfa');
+  return value;
+}
+
 function httpsUrl(value, field) {
   // Check raw syntax before URL can repair slashes or discard empty credentials.
   requireField(nonempty(value) && !/[\s\\?#\x00-\x1f\x7f]/.test(value), field);
@@ -61,6 +68,7 @@ export function validateConfig(config) {
   pathField(config.ui, 'ui');
 
   requireField(object(config.oidc), 'oidc');
+  requireAdminMfa(config.oidc);
   const issuer = httpsUrl(config.oidc.issuer, 'oidc.issuer');
   requireField(issuer.hostname.replace(/\.$/, '') !== origin.hostname, 'oidc.issuer');
   requireField(nonempty(config.oidc.clientId) && nonempty(config.oidc.clientSecret), 'oidc credentials');
