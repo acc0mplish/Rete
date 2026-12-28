@@ -9,6 +9,7 @@ import { createBatchWatch, reconcileBatchWatch } from './registry/batch-watch.mj
 import { createBulkPreflight, reportState } from './registry/bulk-preflight.mjs'
 import { createDesktopBuildStore, reconcileDesktopBuild } from './registry/desktop-build.mjs'
 import { createEnrollmentAudit, reconcileEnrollmentAudit } from './registry/enrollment-audit.mjs'
+import { createEnrollmentException, reconcileEnrollmentExceptions } from './registry/enrollment-exception.mjs'
 import { createEnrollmentCode } from './registry/enrollment-code.mjs'
 import { createEnrollmentProof } from './registry/enrollment-proof.mjs'
 import { createEnrollmentReader, readEnrollmentBindings, reconcileEnrollment } from './registry/enrollment.mjs'
@@ -94,7 +95,7 @@ function readinessState(saved, localSequence) {
   return 'ahead'
 }
 
-function reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidates) {
+function reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidates, members) {
   return transaction(db, () => {
     db.exec(`
       CREATE TABLE IF NOT EXISTS organization (
@@ -200,7 +201,10 @@ function reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidat
     const bindings = reconcileEnrollmentReviews(db, config.organization.id, plannedAssets, enrollmentCandidates)
     reconcileEnrollmentAudit(db)
     reconcileAssetLookup(db)
-    return bindings
+    const exceptionBindings = reconcileEnrollmentExceptions(
+      db, config.organization.id, plannedAssets, enrollmentCandidates, members,
+    )
+    return { enrollmentBindings: bindings, exceptionBindings }
   })
 }
 
@@ -244,7 +248,10 @@ export function createRegistry(config) {
   const db = new DatabaseSync(config.db)
   const transact = operation => transaction(db, operation)
   try {
-    const enrollmentBindings = reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidates)
+    const { enrollmentBindings, exceptionBindings } = reconcile(
+      db, config, sites, outages, plannedAssets, enrollmentCandidates, members,
+    )
+    const enrollmentExceptions = createEnrollmentException(db, organization.id, exceptionBindings)
     const insertConsoleLoginAudit = db.prepare(`
       INSERT INTO console_login_audit (organization_id, actor_hash, action, recorded_at, other_count)
       VALUES (?, ?, ?, ?, ?)
@@ -419,8 +426,12 @@ export function createRegistry(config) {
         })
       },
       me(member) {
-        const { configured, admin, allowed, revision } = scope(member)
-        const scoped = transaction(db, () => rows(allowed, syncedAt, false), 'BEGIN')
+        const access = scope(member)
+        const { configured, admin, allowed, revision } = access
+        const { scoped, enrollmentExceptionSupported } = transaction(db, () => ({
+          scoped: rows(allowed, syncedAt, false),
+          enrollmentExceptionSupported: enrollmentExceptions.supported(access),
+        }), 'BEGIN')
         return {
           organization: { ...organization },
           principal: { id: configured.id, label: configured.label, role: configured.role },
@@ -432,6 +443,7 @@ export function createRegistry(config) {
             enrollmentAuditSupported: true, reportWatchAuditSupported: true,
             bulkPreflightSupported: true, batchWatchSupported: true,
           }),
+          ...(enrollmentExceptionSupported ? { enrollmentExceptionSupported: true } : {}),
           ...(admin && enrollmentBindings.size > 0 ? {
             enrollmentReviewSupported: true, enrollmentProofSupported: true, onboardingReviewSupported: true,
           } : {}),
@@ -582,6 +594,9 @@ export function createRegistry(config) {
         const { page, error } = transaction(db, () => readEnrollmentAudit(access, params))
         if (error) fail(400, error)
         return page
+      },
+      enrollmentException(member, id, body) {
+        return transact(() => enrollmentExceptions.access(scope(member), id, body))
       },
       enrollmentReview(member, id, body) {
         return transaction(db, () => reviewEnrollment(scope(member), id, body),

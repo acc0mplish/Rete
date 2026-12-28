@@ -169,13 +169,20 @@ async function readBody(req, limit, invalidCode) {
   });
 }
 
-async function readJson(req, limit, invalidCode) {
+async function readJson(req, limit, invalidCode, flatFieldCount) {
   if (Number(req.headers['content-length']) > limit) {
     throw new RequestError(413, 'body-too-large');
   }
   const bytes = await readBody(req, limit, invalidCode);
   try {
-    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    const source = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    const body = JSON.parse(source);
+    // Flat commands have one colon outside quoted strings per field, including duplicates.
+    if (flatFieldCount !== undefined &&
+        source.match(/"(?:[^"\\]|\\.)*"|:/gs)?.filter(token => token === ':').length !== flatFieldCount) {
+      throw new SyntaxError('Unexpected JSON field count');
+    }
+    return body;
   } catch {
     throw new RequestError(400, invalidCode);
   }
@@ -296,6 +303,22 @@ export async function enrollmentReviewBody(req) {
 
 function isHex32(value) {
   return typeof value === 'string' && value.length === 64 && /^[0-9a-f]{64}$/.test(value);
+}
+
+export async function enrollmentExceptionBody(req) {
+  if (req.headersDistinct['content-type']?.length !== 1 || !hasJsonType(req)) {
+    throw new RequestError(415, 'unsupported-media-type');
+  }
+  const invalid = 'invalid-enrollment-exception';
+  const body = await readJson(req, BODY_LIMIT, invalid, 3);
+  if (!body || typeof body !== 'object' || Array.isArray(body) ||
+      Object.keys(body).length !== 3 || !isHex32(body.revision)) {
+    throw new RequestError(400, invalid);
+  }
+  if (body.reason === null && body.retry === null) return body;
+  if (['identity', 'approval', 'network', 'installation', 'other'].includes(body.reason) &&
+      ['blocked', 'ready', 'scheduled'].includes(body.retry)) return body;
+  throw new RequestError(400, invalid);
 }
 
 function isCanonicalBase64Url(value, byteLength) {

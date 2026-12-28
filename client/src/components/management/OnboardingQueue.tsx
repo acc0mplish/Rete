@@ -4,7 +4,10 @@ import type {
   OnboardingPage, OnboardingReview, OnboardingStage,
 } from "./contracts.ts";
 import { EnrollmentReviewPanel } from "./EnrollmentReviewPanel.tsx";
-import { canReviewEnrollment, supportsOnboardingReview, useOnboardingQueue } from "./useOnboardingQueue.ts";
+import { EnrollmentExceptionPanel } from "./EnrollmentExceptionPanel.tsx";
+import {
+  canManageEnrollmentException, canReviewEnrollment, supportsOnboardingReview, useOnboardingQueue,
+} from "./useOnboardingQueue.ts";
 import type { OnboardingReader } from "./useOnboardingQueue.ts";
 import "./onboarding.css";
 
@@ -105,8 +108,9 @@ interface OnboardingQueueProps {
 function OnboardingList({ inventory, session, onAccessError, reviewSupported }: OnboardingQueueProps & {
   readonly reviewSupported: boolean;
 }) {
-  const [selection, setSelection] = useState<DeviceId | null>(null);
+  const [selection, setSelection] = useState<{ id: DeviceId; kind: "review" | "exception" } | null>(null);
   const reviewContent = useId();
+  const exceptionContent = useId();
   const [q, setQuery] = useState("");
   const [site, setSite] = useState("");
   const [stage, setStage] = useState<OnboardingStage | null>(null);
@@ -228,33 +232,49 @@ function OnboardingList({ inventory, session, onAccessError, reviewSupported }: 
 
       {!dirty && page && page.items.length > 0 && (
         <ul className="onboarding-rows">
-          {page.items.map(row => (
-            <li key={row.id} className="onboarding-row" data-testid="onboarding-row">
-              <strong>{row.name}</strong>
-              <div>기기 ID {row.id}</div>
-              <div>사업장 {sites.get(row.siteId)}</div>
-              <div>{STAGE_LABELS[row.stage]} · {row.generation === null ? "미등록" : `등록 ${row.generation}세대`}</div>
-              <div>{COLLECTION_LABELS[row.collectionOutage ? "outage" : "unflagged"]}</div>
-              {row.stage === "awaiting" && filters.age !== undefined && page.asOf &&
-                <OnboardingWait since={row.since} asOf={page.asOf} />}
-              {row.reviewState !== undefined && (
-                <div data-testid="onboarding-review-state">조회 당시 사전 승인 상태 · {REVIEW_LABELS[row.reviewState]}</div>
-              )}
-              {row.reviewState !== "missing" && canReviewEnrollment(inventory, session, row) && <>
-                <button type="button" className="org-button" data-testid="enrollment-toggle"
-                  aria-expanded={selection === row.id} aria-controls={reviewContent + row.id}
-                  onClick={() => setSelection(selection === row.id ? null : row.id)}>
-                  공개키 사전 승인 {selection === row.id ? "접기" : "펼치기"}
-                </button>
-                <div id={reviewContent + row.id} hidden={selection !== row.id}>
-                  {selection === row.id && <EnrollmentReviewPanel
-                    key={JSON.stringify([session.organization.id, session.principal.id, session.scopeRevision, row.siteId])}
-                    inventory={inventory} session={session} row={row} onAccessError={onAccessError} />}
-                </div>
-              </>}
-              {row.stage === "suspended" && <div>보고를 재개할 때까지 보고를 수신할 수 없습니다.</div>}
-            </li>
-          ))}
+          {page.items.map(row => {
+            const reviewOpen = selection?.id === row.id && selection.kind === "review";
+            const exceptionOpen = selection?.id === row.id && selection.kind === "exception";
+            return (
+              <li key={row.id} className="onboarding-row" data-testid="onboarding-row">
+                <strong>{row.name}</strong>
+                <div>기기 ID {row.id}</div>
+                <div>사업장 {sites.get(row.siteId)}</div>
+                <div>{STAGE_LABELS[row.stage]} · {row.generation === null ? "미등록" : `등록 ${row.generation}세대`}</div>
+                <div>{COLLECTION_LABELS[row.collectionOutage ? "outage" : "unflagged"]}</div>
+                {row.stage === "awaiting" && filters.age !== undefined && page.asOf &&
+                  <OnboardingWait since={row.since} asOf={page.asOf} />}
+                {row.reviewState !== undefined && (
+                  <div data-testid="onboarding-review-state">조회 당시 사전 승인 상태 · {REVIEW_LABELS[row.reviewState]}</div>
+                )}
+                {row.reviewState !== "missing" && canReviewEnrollment(inventory, session, row) && <>
+                  <button type="button" className="org-button" data-testid="enrollment-toggle"
+                    aria-expanded={reviewOpen} aria-controls={reviewContent + row.id}
+                    onClick={() => setSelection(reviewOpen ? null : { id: row.id, kind: "review" })}>
+                    공개키 사전 승인 {reviewOpen ? "접기" : "펼치기"}
+                  </button>
+                  <div id={reviewContent + row.id} hidden={!reviewOpen}>
+                    {reviewOpen && <EnrollmentReviewPanel
+                      key={JSON.stringify([session.organization.id, session.principal.id, session.scopeRevision, row.siteId])}
+                      inventory={inventory} session={session} row={row} onAccessError={onAccessError} />}
+                  </div>
+                </>}
+                {canManageEnrollmentException(inventory, session, row) && <>
+                  <button type="button" className="org-button" data-testid="enrollment-exception-toggle"
+                    aria-expanded={exceptionOpen} aria-controls={exceptionContent + row.id}
+                    onClick={() => setSelection(exceptionOpen ? null : { id: row.id, kind: "exception" })}>
+                    등록 예외 {exceptionOpen ? "접기" : "펼치기"}
+                  </button>
+                  <div id={exceptionContent + row.id} hidden={!exceptionOpen}>
+                    {exceptionOpen && <EnrollmentExceptionPanel
+                      key={JSON.stringify([session.organization.id, session.principal.id, session.scopeRevision, row.siteId])}
+                      inventory={inventory} session={session} row={row} onAccessError={onAccessError} />}
+                  </div>
+                </>}
+                {row.stage === "suspended" && <div>보고를 재개할 때까지 보고를 수신할 수 없습니다.</div>}
+              </li>
+            );
+          })}
         </ul>
       )}
 

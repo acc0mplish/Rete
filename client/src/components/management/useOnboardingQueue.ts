@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type {
   EnrollmentCode, EnrollmentCodeRequest, EnrollmentCodeResult, EnrollmentCodeStatus,
+  EnrollmentException, EnrollmentExceptionCommand, EnrollmentExceptionResult,
   EnrollmentProof, EnrollmentProofCommand, EnrollmentProofResult,
   EnrollmentReview, EnrollmentReviewCommand, EnrollmentReviewResult, Inventory, InventoryError,
   InventoryResult, ManagementSession, OnboardingItem, OnboardingPage, OnboardingQuery,
@@ -8,7 +9,8 @@ import type {
 import { useLoad } from "./useLoad.ts";
 
 export type OnboardingReader = Pick<Inventory,
-  "listOnboarding" | "enrollmentReview" | "enrollmentProof" | "issueEnrollmentCode" | "enrollmentCodeStatus">;
+  "listOnboarding" | "enrollmentReview" | "enrollmentProof" | "issueEnrollmentCode" | "enrollmentCodeStatus" |
+  "enrollmentException">;
 
 const ONBOARDING_PAGE_SIZE = 20;
 type OnboardingFilters = Required<Omit<OnboardingQuery, "cursor" | "age" | "review">> &
@@ -97,6 +99,84 @@ export function supportsOnboardingReview(inventory: OnboardingReader, session: M
 export function canReviewEnrollment(inventory: OnboardingReader, session: ManagementSession, row: OnboardingItem) {
   return supportsEnrollmentReview(inventory, session) &&
     row.stage === "planned" && row.generation === null && session.scope.sites.some(site => site.id === row.siteId);
+}
+
+export function canManageEnrollmentException(inventory: OnboardingReader, session: ManagementSession, row: OnboardingItem) {
+  return !!inventory.enrollmentException && session.enrollmentExceptionSupported === true &&
+    session.principal.role === "admin" && session.permissions.organization &&
+    row.stage === "planned" && row.generation === null && session.scope.sites.some(site => site.id === row.siteId);
+}
+
+type ExceptionState =
+  | { kind: "loading" | "missing" | "unavailable" | "stale" | "unconfirmed" | "denied" }
+  | { kind: "ready"; data: EnrollmentException };
+
+export function useEnrollmentException(
+  inventory: OnboardingReader, session: ManagementSession, row: OnboardingItem,
+  onAccessError: (error: InventoryError) => void,
+) {
+  const [state, setState] = useState<ExceptionState>({ kind: "loading" });
+  const active = useRef<AbortController | null>(null);
+  const current = useRef<EnrollmentException | null>(null);
+  const { id, siteId } = row;
+  const { scopeRevision, principal } = session;
+  const supported = canManageEnrollmentException(inventory, session, row);
+
+  const query = useCallback(async (body: EnrollmentExceptionCommand | null) => {
+    if (active.current || !supported || !inventory.enrollmentException) return;
+    if (body && current.current?.revision !== body.revision) return;
+
+    const controller = new AbortController();
+    active.current = controller;
+    current.current = null;
+    setState({ kind: "loading" });
+    let result: EnrollmentExceptionResult = UNAVAILABLE;
+    try {
+      result = await inventory.enrollmentException(id, body, { scopeRevision, signal: controller.signal });
+    } catch {
+      // A write may have committed before the response was lost.
+    }
+    if (!result.ok && (result.error.status === 401 || result.error.status === 403)) {
+      if (active.current === controller) {
+        active.current = null;
+        setState({ kind: "denied" });
+      }
+      onAccessError(result.error);
+      return;
+    }
+    if (active.current !== controller) return;
+    active.current = null;
+
+    if (result.ok) {
+      const data = result.data;
+      if (data.scopeRevision === scopeRevision && data.id === id && data.siteId === siteId &&
+          (!body || (data.revision !== body.revision && data.reason === body.reason && data.retry === body.retry &&
+            data.ownerId === (body.reason === null ? null : principal.id)))) {
+        current.current = data;
+        setState({ kind: "ready", data });
+        return;
+      }
+    } else if (result.error.status === 409) {
+      setState({ kind: "stale" });
+      return;
+    } else if (result.error.status === 404) {
+      setState({ kind: "missing" });
+      return;
+    }
+    setState({ kind: body ? "unconfirmed" : "unavailable" });
+  }, [id, siteId, inventory, session, supported, scopeRevision, principal.id, onAccessError]);
+
+  useLayoutEffect(() => {
+    void query(null);
+    return () => {
+      const controller = active.current;
+      active.current = null;
+      current.current = null;
+      controller?.abort();
+    };
+  }, [query]);
+
+  return { state, query };
 }
 
 export function matchesEnrollmentReview(

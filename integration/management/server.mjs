@@ -8,7 +8,8 @@ import { validServiceAuditSummaryQuery } from './registry/service-audit-summary.
 import { createEnrollmentCodeLimiter, enrollmentCodeRoutes } from './server/enrollment-code.mjs';
 import { readConfig, resolveUi, validId, validateConfig } from './server/config.mjs';
 import {
-  assignmentBody, assignmentOperationId, decodeSiteId, enrollmentProofBody, enrollmentReviewBody, fail, headers, json,
+  assignmentBody, assignmentOperationId, decodeSiteId, enrollmentExceptionBody, enrollmentProofBody, enrollmentReviewBody,
+  fail, headers, json,
   policyPreviewBody, preflightPreviewBody,
   rejectRequest, reportBody,
   reportControlBody, reportLeaseBody, reportReadinessBody, reportWatchBody, RequestError, serveStatic, siteReviewBody, target, teamBookBody,
@@ -45,6 +46,7 @@ const ADMIN_DEVICE_ROUTES = [
   [`${API}/report-watches/`, 'reportWatch', 'invalid-watch', reportWatchBody],
   [`${API}/enrollment-reviews/`, 'enrollmentReview', 'invalid-enrollment-review', enrollmentReviewBody],
   [`${API}/enrollment-proofs/`, 'enrollmentProof', 'invalid-enrollment-proof', enrollmentProofBody],
+  [`${API}/enrollment-exceptions/`, 'enrollmentException', 'invalid-enrollment-exception', enrollmentExceptionBody],
 ];
 const ENROLLMENT_AUDIT = `${API}/enrollment-audit`;
 const SITE_REVIEWS = `${API}/site-reviews/`;

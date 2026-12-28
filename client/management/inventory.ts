@@ -1,6 +1,6 @@
 import type {
   AssignmentReceipt, BatchHistoryResult, BulkPreflightResult, ClientPage, ClientQuery, DeviceRecord, EnrollmentAuditPage,
-  EnrollmentCodeResult, EnrollmentProofResult,
+  EnrollmentCodeResult, EnrollmentExceptionResult, EnrollmentProofResult,
   EnrollmentReviewResult, Inventory,
   InventoryError, InventoryResult,
   LiveInventoryRequest, ManagementSession, OnboardingPage, PolicyPreviewResult, ReceiptPage, ReportControlResult,
@@ -11,6 +11,9 @@ import { ASSIGNMENT_UNAVAILABLE, CERTIFICATE_STATE_UNAVAILABLE, DESKTOP_CHANGE_U
 import { enrollmentReviewError, validEnrollmentReview, validEnrollmentReviewCommand } from "./enrollmentReview.ts";
 import { enrollmentProofCommand, enrollmentProofError, validEnrollmentProof } from "./enrollmentProof.ts";
 import { enrollmentAuditPath, validEnrollmentAuditPage } from "./enrollmentAudit.ts";
+import {
+  enrollmentExceptionError, INVALID_ENROLLMENT_EXCEPTION, validEnrollmentException, validEnrollmentExceptionCommand,
+} from "./enrollmentException.ts";
 import {
   enrollmentCodeError, enrollmentCodeRequest, freshEnrollmentVerification, INVALID_ENROLLMENT_CODE,
   STALE_ENROLLMENT_CODE, validEnrollmentCode,
@@ -746,6 +749,47 @@ export const inventory: Inventory<LiveInventoryRequest> = {
       return { ok: false, error: FORBIDDEN };
     }
     return validEnrollmentAuditPage(result.data, filters) ? result : { ok: false, error: UNAVAILABLE };
+  },
+  async enrollmentException(id, body, { signal, scopeRevision }): Promise<EnrollmentExceptionResult> {
+    signal?.throwIfAborted();
+    if (typeof id !== "string" || !DEVICE_ID.test(id)) {
+      return { ok: false, error: { status: 404, code: "not-found" } };
+    }
+    try {
+      if (body !== null && !validEnrollmentExceptionCommand(body)) {
+        return { ok: false, error: INVALID_ENROLLMENT_EXCEPTION };
+      }
+      const command = body === null ? null : { revision: body.revision, reason: body.reason, retry: body.retry };
+      const headers = new Headers({ Accept: "application/json", "X-Rete-Scope-Revision": scopeRevision });
+      const options: RequestInit = { ...REQUEST_OPTIONS, headers, signal, method: "GET" };
+      if (command !== null) {
+        headers.set("Content-Type", "application/json");
+        options.method = "POST";
+        options.referrerPolicy = "strict-origin";
+        options.body = JSON.stringify(command);
+      }
+      const response = await fetch(API + "/enrollment-exceptions/" + id, options);
+      if (!response.ok) {
+        const { status } = response;
+        const errorBody = await response.json().catch(() => null);
+        if (status !== 401 && status !== 403) signal?.throwIfAborted();
+        if (status === 400 || status === 409) {
+          const error = enrollmentExceptionError(status, errorBody);
+          if (error !== null) return { ok: false, error };
+          return { ok: false, error: UNAVAILABLE };
+        }
+        return { ok: false, error: responseError(status, errorBody?.code) };
+      }
+      const data: unknown = await response.json();
+      signal?.throwIfAborted();
+      if (response.status !== 200 || !validEnrollmentException(data, id, command)) {
+        return { ok: false, error: UNAVAILABLE };
+      }
+      return checkRevision({ ok: true, data }, scopeRevision);
+    } catch {
+      signal?.throwIfAborted();
+      return { ok: false, error: UNAVAILABLE };
+    }
   },
   async listOnboarding(query, { signal, scopeRevision }) {
     const filters = { ...query };

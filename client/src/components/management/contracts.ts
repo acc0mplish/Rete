@@ -101,6 +101,7 @@ export interface ManagementSession {
   readonly enrollmentProofSupported?: true;
   readonly enrollmentCodeSupported?: true;
   readonly enrollmentAuditSupported?: true;
+  readonly enrollmentExceptionSupported?: true;
   readonly organization: Option;
   readonly principal: Option & { readonly role: string };
   readonly permissions: { readonly clients: boolean; readonly organization: boolean };
@@ -230,6 +231,20 @@ export interface EnrollmentAuditPage {
 }
 
 export type OnboardingStage = "planned" | "awaiting" | "suspended";
+
+export interface EnrollmentExceptionCommand {
+  readonly revision: string;
+  readonly reason: "identity" | "approval" | "network" | "installation" | "other" | null;
+  readonly retry: "blocked" | "ready" | "scheduled" | null;
+}
+
+export interface EnrollmentException extends EnrollmentExceptionCommand {
+  readonly scopeRevision: ScopeRevision;
+  readonly id: DeviceId;
+  readonly siteId: string;
+  readonly ownerId: string | null;
+  readonly changedAt: string | null;
+}
 export type OnboardingCollection = "all" | "outage" | "unflagged";
 export type OnboardingAge = "all" | "day" | "unknown";
 export type OnboardingReview = "all" | "missing" | "pending" | "approved" | "revoked";
@@ -866,6 +881,10 @@ export type EnrollmentProofResult = InventoryResult<EnrollmentProof>
   | { readonly ok: false; readonly error: { readonly status: 400; readonly code: "invalid-enrollment-proof" }
     | { readonly status: 409; readonly code: "stale-enrollment-proof" } };
 
+export type EnrollmentExceptionResult = InventoryResult<EnrollmentException>
+  | { readonly ok: false; readonly error: { readonly status: 400; readonly code: "invalid-enrollment-exception" }
+    | { readonly status: 409; readonly code: "stale-enrollment-exception" } };
+
 export type EnrollmentCodeResult = InventoryResult<EnrollmentCode>
   | { readonly ok: false; readonly error: { readonly status: 400; readonly code: "invalid-enrollment-code" }
     | { readonly status: 409; readonly code: "stale-enrollment-code" } };
@@ -1376,6 +1395,8 @@ export interface Inventory<Request extends LiveInventoryRequest = InventoryReque
     request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<InventoryResult<EnrollmentCodeStatus>>;
   listEnrollmentAudit?(query: EnrollmentAuditQuery,
     request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<InventoryResult<EnrollmentAuditPage>>;
+  enrollmentException?(id: DeviceId, body: EnrollmentExceptionCommand | null,
+    request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<EnrollmentExceptionResult>;
   listOnboarding?(query: OnboardingQuery, request: LiveInventoryRequest & {
     readonly scopeRevision: ScopeRevision;
   }): Promise<InventoryResult<OnboardingPage>>;
