@@ -357,7 +357,7 @@ export function DeviceDetail({
             )}
             {!refreshing && <RegistrationEvidence device={device} />}
 
-            {device.preflight && (
+            {!refreshing && device.preflight && (
               <PlatformChecks os={device.os} preflight={device.preflight}
                 historical={historicalReport || reportUncertain || reportSuspended}
                 receivedAt={<Timestamp value={device.preflight.receivedAt} />} />

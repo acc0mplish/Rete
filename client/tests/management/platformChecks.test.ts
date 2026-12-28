@@ -53,10 +53,10 @@ const windows: PlatformPreflight = {
   tray: "stopped", session: "signed-out",
 };
 
-function render(overrides: Partial<DeviceRecord> = {}) {
+function render(overrides: Partial<DeviceRecord> = {}, refreshing = false) {
   return renderToStaticMarkup(createElement(DeviceDetail, {
     id: device.id,
-    detail: { kind: "ready", data: { ...device, ...overrides }, refreshing: false },
+    detail: { kind: "ready", data: { ...device, ...overrides }, refreshing },
     layout: "panel",
     onClose: () => {},
     onRetry: () => {},
@@ -142,6 +142,53 @@ function unattendedLimit(overrides: Partial<DeviceRecord>) {
 
 const macos = { ...common, space: "enough", screen: "granted", input: "granted" } as const;
 const linux = { ...common, space: "enough", session: "wayland", capture: "available", input: "available" } as const;
+
+const windowsService = { ...windows, install: "system", service: "running" } as const;
+const waylandWaiting = { ...linux, capture: "approval-required", input: "approval-required" } as const;
+const platformDiagnostics = /data-testid="(?:platform-checks|unattended-limit|(?:windows|linux)-report-next|preflight-(?:install|service|tray|session|space|capture|input))"/;
+const portalApprovalField = /data-testid="preflight-(?:capture|input)">포털 승인 대기/;
+
+for (const [label, report, field, next] of [
+  ["Windows service", { preflight: windowsService }, /data-testid="preflight-service">실행 중/, "windows-report-next"],
+  ["Linux Wayland", { os: "linux", preflight: waylandWaiting }, portalApprovalField, "linux-report-next"],
+] as const) {
+  test(`hides ${label} diagnostics during detail refresh and restores them when settled`, () => {
+    function assertVisible(html: string) {
+      assert.match(html, /data-testid="platform-checks"/);
+      assert.match(html, /data-testid="unattended-limit"/);
+      assert.ok(html.includes(`data-testid="${next}"`));
+      assert.match(html, field);
+    }
+
+    assertVisible(render(report));
+    const refreshing = render(report, true);
+    assert.match(refreshing, /role="status">기기 상세를 새로고침하는 중입니다/);
+    assert.doesNotMatch(refreshing, platformDiagnostics);
+    const settled = render(report);
+    assert.doesNotMatch(settled, /기기 상세를 새로고침하는 중입니다/);
+    assertVisible(settled);
+  });
+}
+
+test("omits stale Wayland diagnostics when the refreshed report omits preflight", () => {
+  assert.match(render({ os: "linux", preflight: waylandWaiting }), portalApprovalField);
+  assert.doesNotMatch(render({ os: "linux", preflight: waylandWaiting }, true), platformDiagnostics);
+  assert.doesNotMatch(render({ os: "linux" }), platformDiagnostics);
+});
+
+test("shows current X11 fields and guidance after refreshing a Wayland report", () => {
+  assert.match(render({ os: "linux", preflight: waylandWaiting }), portalApprovalField);
+  assert.doesNotMatch(render({ os: "linux", preflight: waylandWaiting }, true), platformDiagnostics);
+  const report = { os: "linux", preflight: { ...linux, session: "x11" } } as const;
+  const html = checks(report);
+  assert.match(html, /data-testid="preflight-session">X11/);
+  assert.match(html, /data-testid="preflight-capture">사용 가능으로 보고됨/);
+  assert.match(html, /data-testid="preflight-input">사용 가능으로 보고됨/);
+  assert.doesNotMatch(html, portalApprovalField);
+  const guidance = unattendedLimit(report);
+  assert.match(guidance, /X11/);
+  assert.doesNotMatch(guidance, /Wayland/);
+});
 
 test("distinguishes Windows service and installation reports from unattended support", () => {
   const system = unattendedLimit({ preflight: { ...windows, install: "system", service: "running" } });

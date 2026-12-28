@@ -16,6 +16,11 @@ const preflight = {
   session: 'wayland', capture: 'approval-required', input: 'unknown',
 }
 const frontendBuild = { profile: 'full', terminal: true, clipboard: false }
+const windowsService = {
+  arch: 'x64', requiredMiB: 128, space: 'enough',
+  install: 'system', service: 'running', tray: 'stopped', session: 'active',
+}
+const policyObservation = { terminal: { version: 7, local: 'allow', effective: 'approval_required' } }
 const report = (sequence, evidence = {}) => ({
   id: device.id, generation: device.generation, sequence, os: 'linux', version: '1.0.0', ...evidence,
 })
@@ -96,6 +101,107 @@ for (const [transition, devices] of [
     }, devices)
   })
 }
+
+const linuxReport = { preflight: { ...preflight, capture: 'blocked' }, policyObservation }
+const historyUpdate = change => `
+  UPDATE report_history SET ${change} WHERE binding = NEW.binding AND sequence = NEW.sequence;
+`
+const currentUpdate = change => `UPDATE report_preflight SET ${change} WHERE binding = NEW.binding;`
+
+for (const [fault, event, statement, evidence = linuxReport, seed = true] of [
+  ['Windows install rewrite', 'AFTER INSERT ON report_preflight',
+    currentUpdate("preflight = json_set(preflight, '$.install', 'user', '$.service', 'not-applicable')"),
+    { os: 'windows', preflight: windowsService }, false],
+  ['Wayland portal rewrite', 'AFTER UPDATE ON report_preflight',
+    currentUpdate("preflight = json_set(preflight, '$.capture', 'available')")],
+  ['unsafe current sequence', 'AFTER UPDATE ON report_preflight',
+    currentUpdate('sequence = 9223372036854775807')],
+  ['history evidence rewrite', 'AFTER INSERT ON report_history',
+    historyUpdate("preflight = json_set(preflight, '$.capture', 'available')")],
+  ['missing latest history', 'AFTER INSERT ON report_history',
+    'DELETE FROM report_history WHERE binding = NEW.binding AND sequence = NEW.sequence;'],
+  ['history sequence rewrite', 'AFTER INSERT ON report_history',
+    historyUpdate('sequence = 9223372036854775807')],
+  ['history timestamp rewrite', 'AFTER INSERT ON report_history',
+    historyUpdate("received_at = '2000-01-01T00:00:00.000Z'")],
+  ['history OS rewrite', 'AFTER INSERT ON report_history', historyUpdate("os = 'windows'")],
+  ['history version rewrite', 'AFTER INSERT ON report_history', historyUpdate("version = '9.0.0'")],
+  ['history origin rewrite', 'AFTER INSERT ON report_history', historyUpdate("preflight_origin = 'legacy'")],
+  ['SQL NULL for omitted history evidence', 'AFTER INSERT ON report_history', historyUpdate('preflight = NULL'), {}],
+  ['ignored omission delete', 'BEFORE DELETE ON report_preflight', 'SELECT RAISE(IGNORE);', {}],
+  ['late current rewrite', 'AFTER INSERT ON report_policy_observation',
+    currentUpdate("preflight = json_set(preflight, '$.capture', 'available')")],
+  ['late installation OS rewrite', 'AFTER INSERT ON report_policy_observation',
+    "UPDATE installation SET os = 'windows' WHERE id = 'pc1';"],
+  ['late installation version rewrite', 'AFTER INSERT ON report_policy_observation',
+    "UPDATE installation SET version = '9.0.0' WHERE id = 'pc1';"],
+]) {
+  test(`${fault} rejects the report, rolls back all writes and allows the same sequence`, t => {
+    const { open, sql } = fixture(t)
+    const snapshot = () => sql(db => ({
+      installation: db.prepare('SELECT * FROM installation ORDER BY id').all(),
+      current: db.prepare('SELECT * FROM report_preflight ORDER BY binding').all(),
+      history: db.prepare('SELECT * FROM report_history ORDER BY binding, sequence').all(),
+    }))
+    const next = report(seed ? 2 : 1, { version: '2.0.0', ...evidence })
+    open(registry => {
+      if (seed) {
+        assert.deepEqual(registry.report(device.fingerprint, report(1, { preflight })), { accepted: true })
+      }
+      const before = snapshot()
+      sql(db => db.exec(`CREATE TRIGGER test_preflight_drift ${event} BEGIN ${statement} END;`))
+      assert.throws(() => registry.report(device.fingerprint, next), { status: 503, code: 'unavailable' })
+      assert.deepEqual(snapshot(), before)
+
+      sql(db => db.exec('DROP TRIGGER test_preflight_drift'))
+      assert.deepEqual(registry.report(device.fingerprint, next), { accepted: true })
+      const { installation: [saved], current, history } = snapshot()
+      assert.deepEqual([saved.sequence, saved.os, saved.version], [next.sequence, next.os, next.version])
+      assert.deepEqual(history.slice(0, -1), before.history)
+      const latest = history.at(-1)
+      assert.deepEqual(
+        [latest.sequence, latest.received_at, latest.os, latest.version, latest.preflight_origin, latest.preflight],
+        [next.sequence, saved.received_at, next.os, next.version, 'reported', JSON.stringify(next.preflight ?? null)],
+      )
+      assert.deepEqual(current.map(({ binding, sequence, preflight }) => [binding, sequence, preflight]),
+        next.preflight ? [[latest.binding, next.sequence, latest.preflight]] : [])
+    })
+  })
+}
+
+test('Windows system service and tray share one sequence and preserve history after sign-out', t => {
+  const { open, sql } = fixture(t)
+  const serviceReport = report(1, { os: 'windows', preflight: windowsService })
+  const trayReport = { ...serviceReport, preflight: { ...windowsService, tray: 'running' } }
+  const signedOut = { ...windowsService, session: 'signed-out' }
+  const readHistory = registry => registry.detail(admin, device.id, false, false, false, false, true).device
+
+  const first = open(registry => {
+    assert.deepEqual(registry.report(device.fingerprint, serviceReport), { accepted: true })
+    const accepted = readHistory(registry)
+    assert.throws(() => registry.report(device.fingerprint, trayReport), { status: 409, code: 'invalid-sequence' })
+    const afterDuplicate = readHistory(registry)
+    assert.deepEqual(afterDuplicate.preflight, accepted.preflight)
+    assert.deepEqual(afterDuplicate.recentReports, accepted.recentReports)
+    assert.deepEqual(afterDuplicate.preflightHistory, accepted.preflightHistory)
+    assert.deepEqual(accepted.preflight, { ...windowsService, receivedAt: accepted.lastReportAt })
+    assert.equal(accepted.preflightHistory.length, 1)
+    return accepted.preflightHistory[0]
+  })
+
+  open(registry => {
+    assert.deepEqual(registry.report(device.fingerprint, { ...serviceReport, sequence: 2, preflight: signedOut }),
+      { accepted: true })
+    const actual = readHistory(registry)
+    assert.equal(actual.id, device.id)
+    const saved = sql(db => db.prepare('SELECT generation, sequence FROM installation WHERE id = ?').get(device.id))
+    assert.deepEqual([saved.generation, saved.sequence], [device.generation, 2])
+    assert.deepEqual(actual.preflight, { ...signedOut, receivedAt: actual.lastReportAt })
+    assert.deepEqual(actual.preflightHistory, [{
+      sequence: 2, preflight: { ...signedOut, receivedAt: actual.lastReportAt },
+    }, first])
+  })
+})
 
 for (const [operation, evidence] of [
   ['UPDATE', { preflight: { ...preflight, space: 'insufficient' } }],

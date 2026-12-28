@@ -774,13 +774,15 @@ export function createRegistry(config) {
           const stored = findBound.get(body.id)
           if (!stored || stored.binding !== binding || stored.generation !== saved.generation ||
               stored.fingerprint !== saved.fingerprint || stored.site !== saved.site ||
-              stored.sequence !== body.sequence || stored.received_at !== receivedAt) {
+              stored.sequence !== body.sequence || stored.received_at !== receivedAt ||
+              stored.os !== body.os || stored.version !== body.version) {
             fail(503, 'unavailable')
           }
           const certificate = reportCertificates.read(stored, receivedAt)
           if (certificateExpiresAt === undefined ? certificate !== null : certificate?.expiresAt !== certificateExpiresAt) {
             fail(503, 'unavailable')
           }
+          preflight.verify(binding, body.sequence, receivedAt, body.os, body.version, reportedPreflight)
           return { accepted: true }
         })
       },
