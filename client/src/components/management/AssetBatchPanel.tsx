@@ -3,6 +3,10 @@ import type { FormEvent } from "react";
 import type { AssetBatch, AssetRecord, Inventory, InventoryError, InventoryResult, ManagementSession } from "./contracts.ts";
 import { compareAssetGeneration, parseAssetBatch } from "./assetBatchInput.ts";
 import { assetBatchLabels } from "./assetBatchLabels.ts";
+import { AssetEvidence } from "./AssetEvidence.tsx";
+import { AssetEvidenceFilters } from "./AssetEvidenceFilters.tsx";
+import { matchesAssetEvidence } from "./assetEvidence.ts";
+import type { EventOption, ReportOption } from "./assetEvidence.ts";
 import "./assetBatch.css";
 
 interface AssetBatchProps {
@@ -34,6 +38,8 @@ function BatchResults({ rows, asOf, session }: {
   asOf: string;
   session: ManagementSession;
 }) {
+  const [event, setEvent] = useState<EventOption>("all");
+  const [report, setReport] = useState<ReportOption>("all");
   const counts = { planned: 0, active: 0, retired: 0, missing: 0 };
   let mismatches = 0;
   const results = rows.map(row => {
@@ -43,6 +49,7 @@ function BatchResults({ rows, asOf, session }: {
     if (comparison === "mismatch") mismatches++;
     return { ...row, status, comparison };
   });
+  const shown = results.filter(({ record }) => matchesAssetEvidence(record, asOf, event, report));
 
   return (
     <>
@@ -52,8 +59,10 @@ function BatchResults({ rows, asOf, session }: {
         <br />
         조회 기준 시각 <time dateTime={asOf}>{asOf.replace("T", " ").replace("Z", " UTC")}</time>
       </p>
-      <ul className="onboarding-list">
-        {results.map(({ id, expected, record, status, comparison }) => (
+      <AssetEvidenceFilters event={event} report={report} onEvent={setEvent} onReport={setReport}
+        total={results.length} shown={shown.length} />
+      {shown.length > 0 && <ul className="onboarding-list">
+        {shown.map(({ id, expected, record, status, comparison }) => (
           <li key={id} className="onboarding-row" data-testid="asset-batch-row">
             <strong><bdi className="org-mono">{id}</bdi> · {STATUS_LABELS[status]}</strong>
             <dl>
@@ -62,6 +71,7 @@ function BatchResults({ rows, asOf, session }: {
               <dt>기대 세대</dt><dd>{expected ?? "—"}</dd>
               <dt>등록 세대</dt><dd>{record && record.kind !== "planned" ? record.generation : "—"}</dd>
               <dt>대조 결과</dt><dd>{assetBatchLabels[comparison]}</dd>
+              <AssetEvidence record={record} asOf={asOf} />
             </dl>
             {record?.kind === "active" && <>
               {record.suspended && <p className="org-notice org-notice--warn">보고 정지</p>}
@@ -69,7 +79,7 @@ function BatchResults({ rows, asOf, session }: {
             </>}
           </li>
         ))}
-      </ul>
+      </ul>}
     </>
   );
 }
@@ -170,8 +180,8 @@ function AssetBatchForm({ inventory, session, onAccessError }: AssetBatchProps) 
       {state.kind === "error" && <p role="alert">설치본 기록을 불러오지 못했습니다. 다시 조회해 주세요.</p>}
       <div role="status">
         {state.kind === "loading" && <p>설치본 기록을 조회하는 중입니다.</p>}
-        {state.kind === "ready" && <BatchResults rows={state.rows} asOf={state.asOf} session={session} />}
       </div>
+      {state.kind === "ready" && <BatchResults rows={state.rows} asOf={state.asOf} session={session} />}
     </>
   );
 }
