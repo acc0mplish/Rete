@@ -5,9 +5,12 @@ import type { Lang } from "../lib/i18n";
 import { CODEC_LABEL, presetSettings, type PresetId } from "../lib/presets";
 import { moduleUiRegistration } from "../modules/ui-registry";
 
-export function profilesRegistered(platform: "web" | "desktop") {
-  const module = platform === "web" ? "console.web" : "core.ui-shell";
-  return moduleUiRegistration(module)?.manifest.defaultEnabled === true;
+export function profilesRegistered(
+  platform: "web" | "desktop", profile: string, excluded: readonly string[],
+): boolean {
+  if (profile !== "full" && profile !== "controller") return false;
+  const owners = ["core.controller", platform === "web" ? "console.web" : "core.ui-shell"] as const;
+  return owners.every((id) => !excluded.includes(id) && moduleUiRegistration(id)?.manifest.defaultEnabled === true);
 }
 
 export function desktopConnectionProfile(

@@ -1,5 +1,6 @@
 // 一个表单、一个提交入口。切换标签时保留草稿，切换目标时绝不复用上一台设备的配对码。
 import { useEffect, useRef, useState } from "react";
+import { BUILD_PROFILE, EXCLUDED_MODULE_IDS } from "virtual:rete-module-routes";
 import { cancelConnect, openSession, openTerminal, resetDraft } from "../lib/actions";
 import { watchLocalScreen } from "../lib/local-screen";
 import { api } from "../lib/api";
@@ -161,7 +162,8 @@ export function ConnectCard() {
   const decoders = useStore((s) => s.decoders);
   const codec = bestCodec(decoders);
   const known = useStore((s) => s.devices.find((d) => d.server === relay.server && d.code === code));
-  const profiles = import.meta.env.VITE_RETE_PROFILES === "1" && mode === "desktop" && profilesRegistered(api.kind);
+  const profiles = import.meta.env.VITE_RETE_PROFILES === "1" && mode === "desktop"
+    && profilesRegistered(api.kind, BUILD_PROFILE, EXCLUDED_MODULE_IDS);
   const choice = useProfileChoice(profiles, relay.server, code);
   const useSaved = import.meta.env.VITE_RETE_PROFILES === "1" && (choice?.useSaved ?? true);
   const savedProfile = import.meta.env.VITE_RETE_PROFILES === "1" && profiles

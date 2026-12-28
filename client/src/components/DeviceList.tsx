@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { BUILD_PROFILE, EXCLUDED_MODULE_IDS } from "virtual:rete-module-routes";
 import {
   forgetDevice, openSession, openTerminal, renameDevice, resetDraft, restoreDevice, setAutoHostMute, setAutoPrivacy,
 } from "../lib/actions";
@@ -127,7 +128,8 @@ export function DeviceList() {
   const preset = useStore((s) => s.draft.preset);
   const decoders = useStore((s) => s.decoders);
   const codec = bestCodec(decoders);
-  const profiles = import.meta.env.VITE_RETE_PROFILES === "1" && profilesRegistered(api.kind);
+  const profiles = import.meta.env.VITE_RETE_PROFILES === "1"
+    && profilesRegistered(api.kind, BUILD_PROFILE, EXCLUDED_MODULE_IDS);
   const search = useRef<HTMLInputElement>(null);
   const searchComposing = useRef(false);
   const { query, updateQuery, shown, grid, palette } = useDeviceSearch(devices, relay.server, search);

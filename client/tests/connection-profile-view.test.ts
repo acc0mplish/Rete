@@ -33,13 +33,38 @@ const saved: SavedDevice = {
   server: "relay.example", code: "123456", name: "Test device", os: "", alias: null, resume: null, hostKey: null, lastUsed: 0, quality,
 };
 
-test("registered platforms resolve saved quality only for the exact relay and code", () => {
-  for (const platform of ["web", "desktop"] as const) assert.equal(view.profilesRegistered(platform), true);
+test("profiles require a controller build and both applicable modules", () => {
+  const cases: {
+    profile: Parameters<typeof View.profilesRegistered>[1];
+    excluded: Parameters<typeof View.profilesRegistered>[2];
+    web: boolean;
+    desktop: boolean;
+  }[] = [
+    { profile: "full", excluded: [], web: true, desktop: true },
+    { profile: "controller", excluded: [], web: true, desktop: true },
+    { profile: "agent", excluded: [], web: false, desktop: false },
+    { profile: "web-console", excluded: [], web: false, desktop: false },
+    { profile: "full", excluded: ["core.controller"], web: false, desktop: false },
+    { profile: "full", excluded: ["console.web"], web: false, desktop: true },
+    { profile: "controller", excluded: ["core.ui-shell"], web: true, desktop: false },
+    { profile: "controller", excluded: ["console.web", "core.ui-shell"], web: false, desktop: false },
+  ];
+  for (const { profile, excluded, web, desktop } of cases) {
+    assert.equal(view.profilesRegistered("web", profile, excluded), web, `web: ${profile} / ${excluded}`);
+    assert.equal(view.profilesRegistered("desktop", profile, excluded), desktop, `desktop: ${profile} / ${excluded}`);
+  }
+});
 
+test("registered platforms resolve saved quality only for the exact relay and code", () => {
+  const otherQuality: QualitySettings = { ...quality, fps: 60, bitrateKbps: 8000 };
+  const otherDevice = { ...saved, code: "111111", quality: otherQuality };
+  const otherRelay = { ...saved, server: "second.example", quality: { ...otherQuality, fps: 120 } };
   const resolve = (server: string, code: string) =>
-    view.desktopConnectionProfile([saved], server, code, "balanced", ["h264", "av1"], true);
+    view.desktopConnectionProfile([otherDevice, otherRelay, saved], server, code, "balanced", ["h264", "av1"], true);
 
   assert.deepEqual(resolve(saved.server, saved.code), { source: "device", quality, stale: false });
+  assert.deepEqual(resolve(otherDevice.server, otherDevice.code), { source: "device", quality: otherQuality, stale: false });
+  assert.deepEqual(resolve(otherRelay.server, otherRelay.code), { source: "device", quality: otherRelay.quality, stale: false });
   assert.equal(resolve("other.example", saved.code)?.source, "global");
   assert.equal(resolve(saved.server, "654321")?.source, "global");
 });
@@ -55,6 +80,9 @@ test("next connection uses freshly saved quality and rejects unsupported initial
   assert.deepEqual(resolve([updated], true), { source: "device", quality: override.quality, stale: false });
   const high = { ...saved, quality: { ...quality, codec: "av1High" as const } };
   assert.deepEqual(resolve([high], true), { source: "global", quality: override.quality, stale: true });
+  const obsolete = { ...saved, quality: { ...quality, fps: 25 } };
+  assert.deepEqual(resolve([obsolete], true), { source: "global", quality: override.quality, stale: true });
+  assert.deepEqual(resolve([obsolete], false), override);
   assert.equal(view.desktopConnectionProfile([high], saved.server, saved.code, "balanced", ["av1High"], true), null);
 });
 

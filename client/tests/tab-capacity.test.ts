@@ -26,6 +26,7 @@ async function capacityFixture(buildEnabled: boolean) {
       enforce: "pre",
       resolveId(id, importer) {
         if (id === "capacity-ssr-react") return "\0capacity-ssr-react";
+        if (id === "virtual:rete-module-routes") return "\0capacity-routes";
         if (!importer?.includes("/src/")) return;
         if (id === "./api" || id === "../lib/api") return "\0capacity-api";
         if (id === "./tab-close" || id === "../lib/tab-close") return "\0capacity-gate";
@@ -39,6 +40,8 @@ async function capacityFixture(buildEnabled: boolean) {
       },
       load(id) {
         switch (id) {
+          case "\0capacity-routes":
+            return 'export const BUILD_PROFILE = "full"; export const EXCLUDED_MODULE_IDS = [];';
           case "\0capacity-api":
             return 'export const api = { kind: "web" };';
           case "\0capacity-gate":
