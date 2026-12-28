@@ -94,3 +94,14 @@
 .retired-history > :is(p, ol) {
   margin: 0;
 }
+
+.retired-share-audit {
+  margin-block-start: var(--klic-component-field-spacing-internal);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.retired-share-audit .org-button {
+  max-inline-size: 100%;
+  white-space: normal;
+}

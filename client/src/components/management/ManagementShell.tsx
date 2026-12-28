@@ -518,7 +518,7 @@ function ConsoleSession({
                 )}
                 retiredInventory={mountAdminPanels && (
                     <RetiredInventory key={JSON.stringify(["RetiredInventory", sessionKey])} inventory={inventory} session={account}
-                      onAccessError={onSelectionAccessError} />
+                      enableShareAudit={!!liveSession} onAccessError={onSelectionAccessError} />
                   )} />
               : login({ kind: "forbidden" })
             : !browseValid ? login({ kind: "checking" }) : account.permissions.clients

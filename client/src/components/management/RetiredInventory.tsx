@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
-import type { EnrollmentEvent, InventoryError, ManagementSession, RetiredInstallation } from "./contracts.ts";
+import type { EnrollmentEvent, Inventory, InventoryError, ManagementSession, RetiredInstallation } from "./contracts.ts";
 import { GenerationComparison, EnrollmentTime } from "./GenerationComparison.tsx";
+import { RetiredShareAudit } from "./RetiredShareAudit.tsx";
 import { buildRetiredFilters, useRetiredInventory, validRetiredGeneration } from "./useRetiredInventory.ts";
 import type { RetiredReader } from "./useRetiredInventory.ts";
 import "./retired.css";
@@ -60,7 +61,10 @@ export function RetiredHistory({ row, sites }: {
   );
 }
 
-function RetiredRow({ row, sites }: { row: RetiredInstallation; sites: ReadonlyMap<string, string> }) {
+function RetiredRow({ row, sites, inventory, session, onAccessError, enableShareAudit }: RetiredInventoryProps & {
+  row: RetiredInstallation;
+  sites: ReadonlyMap<string, string>;
+}) {
   const [open, setOpen] = useState(false);
   const id = useId();
   return (
@@ -74,19 +78,26 @@ function RetiredRow({ row, sites }: { row: RetiredInstallation; sites: ReadonlyM
         {open ? "이력 닫기" : "이력 보기"}
       </button>
       <div id={id} hidden={!open}>
-        {open && <RetiredHistory row={row} sites={sites} />}
+        {open && <>
+          <RetiredHistory row={row} sites={sites} />
+          {enableShareAudit && <RetiredShareAudit
+            key={JSON.stringify([session.principal.id, session.organization.id, session.scopeRevision,
+              row.id, row.siteId, row.generation])}
+            row={row} inventory={inventory} session={session} onAccessError={onAccessError} />}
+        </>}
       </div>
     </li>
   );
 }
 
 interface RetiredInventoryProps {
-  readonly inventory: RetiredReader;
+  readonly inventory: RetiredReader & Pick<Inventory, "listTeamBookAudit">;
   readonly session: ManagementSession;
   readonly onAccessError: (error: InventoryError) => void;
+  readonly enableShareAudit?: boolean;
 }
 
-export function RetiredList({ inventory, session, onAccessError }: RetiredInventoryProps) {
+export function RetiredList({ inventory, session, onAccessError, enableShareAudit = false }: RetiredInventoryProps) {
   const [q, setQuery] = useState("");
   const [site, setSite] = useState("");
   const [retiredFrom, setRetiredFrom] = useState("");
@@ -189,7 +200,8 @@ export function RetiredList({ inventory, session, onAccessError }: RetiredInvent
       {page && page.items.length > 0 && (
         <ul className="retired-rows" key={version}>
           {page.items.map(row => (
-            <RetiredRow key={JSON.stringify([row.id, row.generation, row.retiredAt])} row={row} sites={sites} />
+            <RetiredRow key={JSON.stringify([row.id, row.generation, row.retiredAt])} row={row} sites={sites}
+              inventory={inventory} session={session} onAccessError={onAccessError} enableShareAudit={enableShareAudit} />
           ))}
         </ul>
       )}

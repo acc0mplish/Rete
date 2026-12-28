@@ -1,0 +1,10 @@
+# PRD-250 퇴역 기기의 주소록 공유·회수 이력 대조 (#58 #63 #64)
+
+조직 관리자가 등록 이력에서 퇴역 당시 사업장과 마지막 등록 세대가 같은 팀 주소록 변경 기록만 별도로 확인한다. 관리자 직접 공유·회수 기록이며 지금의 권한, 자동 해제 또는 물리 회수 증거가 아니다. 현재 등록 기기·개인 주소록·인증·서버 스키마 변경 없음.
+
+- W1 client/src/components/management/RetiredShareAudit.tsx 신설 단독. named RetiredShareAudit props {row:RetiredInstallation, inventory:Pick<Inventory,"listTeamBookAudit">, session:ManagementSession, onAccessError:(error:InventoryError)=>void}. 관리자·organization 권한·메서드·사업장 범위 확인. 명시적인 '퇴역 세대 공유 이력' 버튼 data-testid retired-share-toggle, aria-expanded/controls. 열 때만 useLoad와 W2 readRetiredShares 호출. 조건은 고정하고 최근 최대 20건과 전체 건수, 초과 시 조직 팀 주소록 공유 이력의 검색 조건 안내. TeamBookAuditRow 재사용, currentGeneration 전달 금지. 기록 없음·실패·재시도·접기·지연 응답 폐기, 권한 및 대상 변경 시 이전 데이터 즉시 폐기. data-testid retired-share-panel. retired-share-audit 클래스와 기존 org-button, onboarding-rows 사용. 한계 안내.
+- W2 client/src/components/management/retiredShares.ts 신설 단독. export async function readRetiredShares({inventory,session,onAccessError,row},signal:AbortSignal) W1 동일 props, 기존 readTeamBookAudit 재사용. device=row.id, generation=row.generation, site=row.siteId, team/action=null, cursors=[null] 고정. 호출 전 권한·범위·양의 안전 정수·유효 ID·지원 메서드·취소 검사, 위반 시 요청 없이 unavailable. 기존 401/403 전달과 응답 검증 유지. 직접 API 작성 금지.
+- W3 client/src/components/management/{RetiredInventory,ManagementShell}.tsx 및 retired.css 단독. 실서비스 liveSession일 때만 RetiredInventory에 enableShareAudit boolean prop 전달, 기본 false. inventory 타입 RetiredReader & Pick<Inventory,"listTeamBookAudit">. 열린 RetiredRow의 RetiredHistory 아래 W1 장착, key에 주체·조직·scopeRevision·기기·사업장·퇴역 세대 포함. 기존 필터·페이지·행 닫을 때 분리. KLIC 320px 대응. 팀 기능이 현재 비활성이어도 기존 조직 감사 조회 가능 조건과 동일하게 유지.
+- W4 client/tests/management/retiredShares.test.ts 신규 단독. Vite SSR로 W2의 고정 요청, 회수·공유 정상, 다른 사업장·세대·기기나 조건 위조 실패, 권한·미지원·취소·잘못된 입력 무요청, 401/403 전달 검증. W1 닫힌 SSR 및 비관리자 비노출 확인.
+- W5 integration/management/README.md 단독. 관리자 사용 경로, 고정 조건과 최대 20건, 수동 기록의 한계, 이력으로 권한을 되살리지 않는다는 점 명시.
+- 메인. 실제 임시 OIDC 관리자에서 같은 ID를 교체하고 퇴역한 합성 이력으로 320px, 범위·권한·열기 전 무요청·기존 세대 제외·접기 확인. 계정·운영 데이터나 외부망 사용 금지.
