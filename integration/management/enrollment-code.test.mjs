@@ -308,6 +308,57 @@ test('audit failure rolls back issuance, replacement and consumption', t => {
   assert.deepEqual(registry.checkEnrollmentCode(checkBody(issue(registry, second, other))), { consumed: true })
 })
 
+for (const [fault, [timing, mutation]] of Object.entries({
+  ignore: ['BEFORE', 'SELECT RAISE(IGNORE)'],
+  delete: ['AFTER', 'DELETE FROM enrollment_code_audit WHERE rowid = NEW.rowid'],
+  alter: ['AFTER', "UPDATE enrollment_code_audit SET recorded_at = 'altered' WHERE rowid = NEW.rowid"],
+  extra: ['AFTER', 'INSERT INTO audit_side_effect VALUES (1)'],
+})) {
+  for (const result of ['issued', 'consumed', 'failed']) {
+    test(`${result} audit ${fault} rolls back and allows retry`, t => {
+      const { db, open, review, proof, checkBody, issue } = fixture(t)
+      const registry = open()
+      const { revision } = review(registry, 'approve')
+      const original = checkBody(issue(registry, proof(registry, revision)))
+      const replacement = proof(registry, revision, other)
+      const check = body => registry.checkEnrollmentCode(body)
+      const attempt = {
+        issued: () => issue(registry, replacement, other),
+        consumed: () => check(original),
+        failed: () => check({}),
+      }[result]
+
+      db.exec(`
+        CREATE TABLE audit_side_effect (value INTEGER NOT NULL) STRICT;
+        CREATE TRIGGER break_code_audit ${timing} INSERT ON enrollment_code_audit
+        WHEN NEW.result = '${result}'
+        BEGIN ${mutation}; END;
+      `)
+      const snapshot = () => [
+        db.prepare('SELECT * FROM enrollment_code ORDER BY rowid').all(),
+        db.prepare('SELECT * FROM enrollment_code_audit ORDER BY rowid').all(),
+        db.prepare('SELECT * FROM enrollment_code_clock').all(),
+        db.prepare('SELECT * FROM audit_side_effect').all(),
+      ]
+      const before = snapshot()
+      t.mock.timers.tick(1)
+      assert.throws(attempt, { status: 503, code: 'unavailable' })
+      assert.deepEqual(snapshot(), before)
+      db.exec('DROP TRIGGER break_code_audit')
+
+      let active = original
+      if (result === 'issued') active = checkBody(attempt())
+      if (result === 'failed') assert.throws(attempt, invalid)
+      assert.equal(db.prepare('SELECT result FROM enrollment_code_audit ORDER BY rowid DESC LIMIT 1').get().result,
+        result === 'failed' ? 'failed' : 'issued')
+      if (result === 'issued') assert.throws(() => check(original), forbidden)
+      assert.deepEqual(check(active), { consumed: true })
+      assert.equal(db.prepare('SELECT result FROM enrollment_code_audit ORDER BY rowid DESC LIMIT 1').get().result, 'consumed')
+      assert.throws(() => check(active), forbidden)
+    })
+  }
+}
+
 const missing = { status: 404, code: 'not-found' }
 const status = (registry, member = admin) => registry.enrollmentCodeStatus(member, asset.id)
 

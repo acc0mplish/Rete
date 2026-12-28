@@ -22,6 +22,12 @@
 
 등록 코드 요약(PRD-151)은 개발용 관리자 전용 `GET /api/management/enrollment-code-summary?device=id&device=id`로 현재 페이지 승인 후보 1~20개의 본인 서명 증명에 연결된 코드 상태만 조회한다. `unavailable`은 본인 확인 근거 없음, `none`은 미발급을 구분한다. 코드 발급·사용·등록이나 원문 재표시는 하지 않는다.
 
+개발 등록 코드(PRD-221)는 승인된 대상에 대해 관리자가 발급하고 개발용 검증 API에서 한 번 소비한다. 원문은 발급 성공 응답에서만 한 번 표시하며, 저장하거나 로그에 남기지 않는다. 운영 등록과 운영 자격 증명 발급은 별도 절차다.
+
+발급·소비 성공(`issued`, `consumed`)과 등록부에서 판정한 실패(`failed`)는 로컬 SQLite의 `enrollment_code_audit`에 기록한다. 발급·소비 변경과 감사 기록은 같은 트랜잭션에서 저장하고 대조한다. 저장 또는 대조 오류 시 해당 트랜잭션을 롤백하고 `503 unavailable`을 반환한다. 오류가 해소되면 관리자 상태 조회(`GET /api/management/enrollment-code-status/:id`)로 현재 승인 근거와 코드 상태를 확인한 뒤, 여전히 유효한 요청만 수동으로 다시 시도한다. 소비된 코드는 재사용할 수 없다.
+
+개발용 `POST /api/development/v1/enrollment-code-check`는 등록부 전체에서 최근 60초 동안 최대 5회 시도할 수 있다. 본문 검증에 실패하거나 코드 소비가 롤백된 시도도 한도에 포함된다. `429 rate-limited`를 받으면 한도에 여유가 생길 때까지 기다린 뒤 코드가 여전히 유효한지 확인한다.
+
 정책 대조(PRD-150)는 관리자 전용 `GET /api/management/clients?policyReport=terminal:different`처럼 `terminal`·`clipboard.text-image` 모듈에 `:same`(일치), `:different`(차이), `:unverified`(미확인)를 지정해 그룹 대조의 로컬·유효 정책 일치·차이·미확인을 조회한다. 기존 `:unknown`은 유효값 미확인, `:unverified`는 최신 이력까지 검증할 수 없는 경우다. 결과는 목록 조회 시점에 다시 확인한 값이며 설치 성공을 보증하지 않는다.
 
 정책 일치 집계(PRD-149)는 관리자 전용 `GET /api/management/group-health?site=ID&policy=1`로 단일 `group` 지정 또는 `breakdown=1` 조합에서 터미널·클립보드의 로컬 선택과 유효값이 일치·차이·미확인인 건수를 집계한다. 정상 외 상태이거나 비교 근거가 없으면 미확인으로 보며, 차이는 정책 위반이나 설치 성공 판정을 뜻하지 않는다.

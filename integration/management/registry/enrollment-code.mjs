@@ -2,6 +2,7 @@ import { createHash, createPublicKey, randomBytes, timingSafeEqual, verify } fro
 import { actorHash } from './receipts.mjs'
 import { fail, isDeviceId } from './validation.mjs'
 import { createCodeClock, createCodeReaders, iso, lifetimeMs, prepareSchema } from './enrollment-code-status.mjs'
+import { createCodeWrites } from './enrollment-code-writes.mjs'
 
 const issueFields = ['revision', 'verifiedAt']
 const checkFields = ['id', 'organizationId', 'siteId', 'revision', 'code', 'publicKey', 'signature']
@@ -105,9 +106,12 @@ function initializeEnrollmentCode({
     INSERT INTO enrollment_code (id, actor_hash, revision, verified_at, organization_id, site_id,
       spki_sha256, digest, issued_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `)
-  const audit = db.prepare(`
-    INSERT INTO enrollment_code_audit (organization_id, site_id, id, actor_hash, result, recorded_at) VALUES (?, ?, ?, ?, ?, ?)
+  const findConsumed = db.prepare(`
+    SELECT 1 FROM enrollment_code
+    WHERE id = ? AND actor_hash = ? AND revision = ? AND verified_at = ?
+      AND digest IS NULL AND consumed_at = ?
   `)
+  const { record, writeOne } = createCodeWrites(db)
 
   function observe(now) {
     if (!clockForward(now)) {
@@ -151,10 +155,6 @@ function initializeEnrollmentCode({
     if (!current(saved)) invalidate.run(saved.id)
   }
 
-  function record(result, now, review = null, actor = null) {
-    return audit.run(review?.organizationId ?? null, review?.siteId ?? null, review?.id ?? null, actor, result, iso(now))
-  }
-
   function issueEnrollmentCode(member, id, body) {
     const access = scope(member)
     if (!access.admin) fail(403, 'forbidden')
@@ -189,9 +189,15 @@ function initializeEnrollmentCode({
       const code = randomBytes(16).toString('hex')
       const expires = now + lifetimeMs
       const response = { id, organizationId, siteId, revision, verifiedAt, code, issuedAt: iso(now), expiresAt: iso(expires) }
-      invalidate.run(id)
-      insert.run(id, actor, revision, verifiedAt, organizationId, siteId, spkiSha256, digest(response, spkiSha256), now, expires)
+      const codeDigest = digest(response, spkiSha256)
+      if (findActive.get(id)) writeOne(invalidate, id)
+      writeOne(insert, id, actor, revision, verifiedAt, organizationId, siteId, spkiSha256, codeDigest, now, expires)
       record('issued', now, review, actor)
+      const saved = findActive.get(id)
+      if (!saved || saved.actor_hash !== actor || saved.revision !== revision || saved.verified_at !== verifiedAt ||
+          saved.organization_id !== organizationId || saved.site_id !== siteId || saved.spki_sha256 !== spkiSha256 ||
+          saved.issued_at !== now || saved.expires_at !== expires || saved.consumed_at !== null ||
+          saved.detached !== 0 || !codeDigest.equals(saved.digest)) fail(503, 'unavailable')
       return response
     })
     if (result === undefined) fail(404, 'not-found')
@@ -214,8 +220,10 @@ function initializeEnrollmentCode({
         record('failed', now)
         return false
       }
-      if (consume.run(now, saved.id).changes !== 1 ||
-          record('consumed', now, body, saved.actor_hash).changes !== 1) fail(503, 'unavailable')
+      writeOne(consume, now, saved.id)
+      record('consumed', now, body, saved.actor_hash)
+      if (findActive.get(saved.id) ||
+          !findConsumed.get(saved.id, saved.actor_hash, saved.revision, saved.verified_at, now)) fail(503, 'unavailable')
       return true
     })
     if (!parsed) fail(400, 'invalid-enrollment-code')
