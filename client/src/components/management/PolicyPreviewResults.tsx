@@ -1,5 +1,7 @@
 import { useState } from "react";
 import type { DeviceRow, PolicyAction, PolicyPreview, PolicyPreviewItem } from "./contracts.ts";
+import { PolicyRuleSourceFields, PolicySourceFilter } from "./PolicyRuleSources.tsx";
+import { matchesRuleSource, type SourceFilter } from "./policyRuleSources.ts";
 import "./policyPreviewResults.css";
 
 const actionLabels: Readonly<Record<PolicyAction, string>> = {
@@ -41,11 +43,16 @@ export function PolicyPreviewResults({ preview, rows }: {
   readonly preview: PolicyPreview;
   readonly rows: readonly DeviceRow[];
 }) {
-  const [selection, setSelection] = useState<{ preview: PolicyPreview; filter: ResultFilter }>({
-    preview, filter: "all",
+  const [selection, setSelection] = useState<{
+    preview: PolicyPreview;
+    filter: ResultFilter;
+    sourceFilter: SourceFilter;
+  }>({
+    preview, filter: "all", sourceFilter: "all",
   });
   const filter = selection.preview === preview ? selection.filter : "all";
-  if (selection.preview !== preview) setSelection({ preview, filter });
+  const sourceFilter = selection.preview === preview ? selection.sourceFilter : "all";
+  if (selection.preview !== preview) setSelection({ preview, filter, sourceFilter });
 
   const { items } = preview;
   if (rows.length !== items.length || rows.some((row, index) =>
@@ -72,7 +79,9 @@ export function PolicyPreviewResults({ preview, rows }: {
     sitesByGroupLabel.set(key, sites);
   }
 
-  const visibleRows = filterPolicyResultRows(rows, items, filter);
+  const visibleRows = filterPolicyResultRows(rows, items, filter).filter(({ item }) =>
+    matchesRuleSource(item, sourceFilter)
+  );
 
   return <section className="rm-policy-results" aria-label="정책 미리보기 결과" data-testid="policy-results">
     <h4>정책 미리보기 결과</h4>
@@ -87,13 +96,16 @@ export function PolicyPreviewResults({ preview, rows }: {
     <label className="rm-policy-results-filter">
       초안 대비 결과 필터
       <select data-testid="policy-result-filter" value={filter} onChange={(event) =>
-        setSelection({ preview, filter: event.currentTarget.value as ResultFilter })
+        setSelection({ preview, filter: event.currentTarget.value as ResultFilter, sourceFilter })
       }>
         {Object.entries(filterLabels).map(([value, label]) =>
           <option key={value} value={value}>{label}</option>
         )}
       </select>
     </label>
+    <PolicySourceFilter items={items} value={sourceFilter} onChange={(sourceFilter) =>
+      setSelection({ preview, filter, sourceFilter })
+    } />
     <p aria-live="polite">
       필터 결과 {visibleRows.length}대{visibleRows.length === 0 && " · 표시할 기기가 없습니다."}
     </p>
@@ -112,6 +124,7 @@ export function PolicyPreviewResults({ preview, rows }: {
             <dt>기기 규칙</dt><dd>{item.device === null ? "없음" : actionLabels[item.device]}</dd>
             <dt>예상값</dt><dd data-testid="policy-proposed"><strong>{actionLabels[item.proposed]}</strong></dd>
             <dt>충돌</dt><dd>{item.conflict ? "있음" : "없음"}</dd>
+            <PolicyRuleSourceFields item={item} />
             {!item.observation && <>
               <dt>로컬 정책</dt><dd>미확인</dd>
               <dt>실제 적용</dt><dd>미확인</dd>

@@ -43,8 +43,10 @@ def check_results(results, expect, items, group_labels):
             "실제 적용": "미확인",
         }
         for label, value in fields.items():
-            expect(row.get_by_text(label, exact=True).locator("xpath=following-sibling::dd[1]")).to_have_text(value)
+            field = row.locator("dt").and_(row.get_by_text(label, exact=True))
+            expect(field.locator("xpath=following-sibling::dd[1]")).to_have_text(value)
         expect(row.get_by_test_id("policy-proposed")).to_have_text("거부" if group_match else "허용")
+        expect(row.get_by_test_id("policy-sources")).to_have_text("그룹" if group_match else "조직")
 
     require(results.evaluate("""element => {
         const root = document.documentElement;

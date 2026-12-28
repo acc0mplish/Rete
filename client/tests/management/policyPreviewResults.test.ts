@@ -85,8 +85,12 @@ test("renders selected order, rule sources, outcomes, conflicts and unknown poli
   assert.match(renderedRows[1], /기기 규칙<\/dt><dd>거부<\/dd>/);
   assert.match(renderedRows[1], /data-testid="policy-proposed"><strong>거부<\/strong>/);
   assert.match(renderedRows[2], /data-testid="policy-proposed"><strong>허용<\/strong><\/dd><dt>충돌<\/dt><dd>없음<\/dd>/);
+  for (const [index, source] of ["그룹", "기기", "조직"].entries()) {
+    assert.match(renderedRows[index], new RegExp(`data-testid="policy-sources">${source}</dd>`));
+  }
+  assert.doesNotMatch(html, /data-testid="policy-local-gap"/);
   assert.doesNotMatch(html, /<(button|input|textarea|form)\b|tabindex=|contenteditable=/i);
-  assert.equal(html.match(/<select\b/g)?.length, 1);
+  assert.equal(html.match(/<select\b/g)?.length, 2);
   assert.match(html, /<label[^>]*>초안 대비 결과 필터<select data-testid="policy-result-filter"/);
   assert.match(html, /<option value="all" selected="">전체<\/option>/);
   for (const [value, label] of [
@@ -94,7 +98,54 @@ test("renders selected order, rule sources, outcomes, conflicts and unknown poli
   ]) {
     assert.ok(html.includes(`<option value="${value}">${label}</option>`));
   }
+  const sourceOptions = html.match(/<select[^>]*data-testid="policy-source-filter"[^>]*>(.*?)<\/select>/)?.[1];
+  assert.ok(sourceOptions);
+  assert.match(sourceOptions, /<option value="all" selected="">전체<\/option>/);
+  assert.deepEqual(
+    Array.from(sourceOptions.matchAll(/<option value="([^"]+)"[^>]*>([^<]+)<\/option>/g), ([, value, label]) => [value, label]),
+    [
+      ["all", "전체"], ["organization", "조직"], ["group", "그룹"],
+      ["device", "기기"], ["multiple", "여러 출처"], ["localDeny", "로컬 거부 차이"],
+    ],
+  );
   assert.match(html, /aria-live="polite">필터 결과 3대<\/p>/);
+});
+
+test("renders tied decision sources and a reported local denial that differs from the draft", () => {
+  const observation = { version: 42, receivedAt: "2026-12-27T00:26:00.123Z" };
+  const html = render(rows, {
+    ...preview,
+    items: [
+      {
+        ...preview.items[0], organization: "approval_required", device: "approval_required", conflict: false,
+        local: "deny", effective: "deny", observation,
+      },
+      {
+        ...preview.items[1], organization: "approval_required", device: null,
+        proposed: "approval_required", conflict: false,
+        local: "allow", effective: "approval_required", observation,
+      },
+      { ...preview.items[2], organization: "approval_required", proposed: "approval_required" },
+    ],
+  });
+  const [gap, match, unreported] = html.split('data-testid="policy-row">').slice(1);
+  const sources = gap.match(/data-testid="policy-sources">([^<]+)<\/dd>/)?.[1];
+  assert.match(sources ?? "", /^조직\W+그룹\W+기기$/u);
+  assert.match(gap, /data-testid="policy-local-gap">[^<]*로컬 거부[^<]*승인 필요/);
+  assert.match(gap, /data-testid="policy-comparison">차이<\/dd>/);
+  assert.match(match, /data-testid="policy-comparison">일치<\/dd>/);
+  assert.doesNotMatch(match + unreported, /data-testid="policy-local-gap"/);
+  assert.doesNotMatch(unreported, /data-testid="policy-observation"/);
+});
+
+test("shows no local denial gap when the draft also denies", () => {
+  const item = {
+    ...preview.items[1], local: "deny", effective: "deny",
+    observation: { version: 42, receivedAt: "2026-12-27T00:26:00.123Z" },
+  } as const;
+  const html = render([rows[1]], { ...preview, items: [item] });
+  assert.match(html, /data-testid="policy-comparison">일치<\/dd>/);
+  assert.doesNotMatch(html, /data-testid="policy-local-gap"/);
 });
 
 test("compares the draft with the reported effective action and preserves unknown rows", () => {
@@ -176,6 +227,6 @@ test("replaces all results with reload guidance when selection count, identity, 
   ]) {
     const html = render(selection);
     assert.match(html, /role="status">.*다시 조회해 주세요/);
-    assert.doesNotMatch(html, /data-testid="policy-(results|row|proposed|result-filter)"|installation-/);
+    assert.doesNotMatch(html, /data-testid="policy-(results|row|proposed|result-filter|source-filter|sources|local-gap)"|installation-/);
   }
 });
