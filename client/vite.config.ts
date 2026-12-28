@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import { parseManagedQuality } from "./src/lib/managed-quality.ts";
 import {
   activeRouteSpecs,
   excludedModuleIds,
@@ -18,6 +19,21 @@ import { buildBrandingForVite, readBuildEnv } from "./scripts/white-label.mjs";
 // console.web-owned frontend modules (platforms.local = ["Web"]); the web
 // console build leaves this unset and keeps the real web backend/UI.
 const desktop = !!process.env.TAURI_ENV_PLATFORM;
+
+const managedQuality = parseManagedQuality(process.env.RETE_MANAGED_QUALITY);
+if (managedQuality !== null) {
+  if (process.env.VITE_RETE_PROFILES !== "1") {
+    throw new Error("RETE_MANAGED_QUALITY requires VITE_RETE_PROFILES=1");
+  }
+  const { profile, excludeModules } = parseBuildSelection(process.env);
+  if (profile !== "full" && profile !== "controller") {
+    throw new Error("RETE_MANAGED_QUALITY requires the full or controller build profile");
+  }
+  const uiModule = desktop ? "core.ui-shell" : "console.web";
+  if (excludeModules.includes("core.controller") || excludeModules.includes(uiModule)) {
+    throw new Error(`RETE_MANAGED_QUALITY requires core.controller and ${uiModule}`);
+  }
+}
 
 // White-label builds emit one validated plan before Vite runs. Base builds
 // leave the plan unset and keep the base branding fallback.
@@ -262,6 +278,7 @@ export default defineConfig({
   plugins: [react(), reteModuleRoutes()],
   define: {
     "import.meta.env.RETE_DESKTOP": desktop,
+    __RETE_MANAGED_QUALITY__: JSON.stringify(managedQuality),
     ...(whiteLabelBranding ? { __RETE_BRANDING__: JSON.stringify(whiteLabelBranding) } : {}),
   },
   // 相对路径：网页版放在反向代理的子路径下（例如 https://example.com/rete/）也能用

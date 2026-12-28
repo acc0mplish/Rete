@@ -2,6 +2,7 @@ import type { Codec, QualitySettings, SavedDevice } from "../lib/api";
 import { bestCodec } from "../lib/codec";
 import { resolveQuality } from "../lib/connection-profile";
 import type { Lang } from "../lib/i18n";
+import { managedQuality } from "../lib/managed-quality";
 import { CODEC_LABEL, presetSettings, type PresetId } from "../lib/presets";
 import { moduleUiRegistration } from "../modules/ui-registry";
 
@@ -25,14 +26,15 @@ export function desktopConnectionProfile(
 ) {
   const codec = bestCodec(decoders);
   if (!codec) return null;
-  const saved = verifiedPolicy == null
+  const policy = managedQuality(server) ?? verifiedPolicy;
+  const saved = policy == null
     ? devices.find((device) => device.server === server && device.code === code)?.quality
     : undefined;
   return resolveQuality({
     fallback: presetSettings(preset, codec),
     decoders,
     saved,
-    policy: verifiedPolicy,
+    policy,
     useSaved,
   });
 }

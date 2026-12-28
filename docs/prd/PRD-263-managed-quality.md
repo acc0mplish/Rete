@@ -1,0 +1,12 @@
+# PRD-263 조직 배포본의 데스크톱 초기 연결 품질 (#127 #65)
+조직 빌드 담당자가 지정한 전용 중계로 연결하는 모든 기기에 한 가지 초기 품질을 적용한다. 같은 제어 코드라도 다른 중계는 개인 설정 유지. 공유 중계나 혼용 계정에는 적용 금지. 초기 프로필 우선권만 다루며 세션 내 변경 제한, 서명된 원격 정책 발행·회수, 네트워크 접근 통제가 아니다. 정책은 배포본에 보이는 공개 설정이며 기기 코드·키·인증 정보·런타임 사용자 입력은 포함하지 않는다. 개인 빌드 기본 동작 보존.
+- W1 client/src/lib/managed-quality.ts만. export type ManagedQuality = {server:string, quality:QualitySettings}, export function parseManagedQuality(raw:string|undefined): ManagedQuality|null, export function managedQuality(server:string): QualitySettings|null. undefined만 미지정, JSON 엄격 키 {server, quality:{fps,bitrateKbps,maxShort,adaptive,codec}}. 포트 포함 ASCII DNS 또는 IPv4 형식만, host 라벨 1~63, 포트 정규 십진수, 사용자정보·URL·공백·경로 거부. 기존 resolveQuality(policy, 고정 지원 4 codec)로 품질 검증 재사용. 잘못된 설정은 원문 없이 throw. managedQuality는 typeof __RETE_MANAGED_QUALITY__ 가드(모듈 내 declare const, Vite define 검증 객체 또는 null), server 정확히 일치 시 품질 복사. 모듈 평가 중 build define 참조 없이 호출 시만. 다른 서버 null.
+- W2 client/vite.config.ts만. W1 parseManagedQuality(process.env.RETE_MANAGED_QUALITY) 직접 사용, define __RETE_MANAGED_QUALITY__ JSON.stringify. 설정 제공 시 process.env.VITE_RETE_PROFILES === "1" 필수, 기존 parseBuildSelection으로 full/controller 및 core.controller와 해당 플랫폼 UI 제외 없음 강제. 웹/데스크톱 모두 지원. 잘못되면 빌드 중단. 미설정 OFF 빌드 트리셰이킹 유지. .env 자동 로딩 및 파일 읽기 추가 금지.
+- W3 client/src/components/ConnectionProfile.tsx만. desktopConnectionProfile 인자 생략/null이라도 실제 managedQuality(server)가 있으면 모든 명시 인자보다 우선. 기존 한영 표시 및 기기 목록 미열람, 미지원 코덱 하위 복귀 금지. 연결 카드와 목록의 모든 렌더·클릭 경로를 확인한다.
+- W4 client/src/lib/actions.ts만. VITE_RETE_PROFILES === "1" 및 desktop 모드, 관리 중계인 경우 openSession 실제 신규 연결 직전(기존 세션 포커스 허용, 부작용 전) resolveQuality로 최신 디코더 재검사 후 settings 정책값으로 대체, 불가하면 연결하지 않는다. 최근 다시 열기 포함. rememberSession은 해당 데스크톱 quality:null, rememberQuality도 해당 데스크톱은 저장 생략해 기존 개인값 보존. 개인과 다른 모드 그대로. OFF 제거 보존.
+- W5 client/tests/managed-quality.test.ts만. W1 파서 잘못된 입력·누출·정상·미설정, vite createServer configFile:false define으로 W1 실제 대상 조회 매칭·다른 중계·복사 불변 검증. Node --test.
+- W6 integration/management/README.md만. 설정 예시와 조직 전용 중계 범위, 가시성·재빌드·개인 저장 보호·한계, 원격 정책과 구별. 별도 과금 없음.
+- 메인 실제 Vite 환경과 Chrome으로 우선권·표시·개인 대상·저장 보호, OFF 및 잘못된 설정 빌드, 별도 독립 리뷰와 하네스 확인. #65 원격 정책 운영 조건은 별도 유지.
+
+## 사전 검토 반영
+W4 명시 중계 재열기에서 targetFor가 중계 선택을 바꾸기 전에 opts.server 또는 현재 selectedServer의 정책·디코더를 검사한다. 기존 활성 세션 포커스는 허용. 실제 신규 세션 직전 대상 재검사. 저장 보호는 양쪽 콜백 모두 변경 가능한 mode 대신 initialMode === "desktop" 기준. 데스크톱↔보기 전용 모드 전환과 지원 불가 중계 선택 보존을 메인이 확인한다.

@@ -1,9 +1,11 @@
 // 跨组件的操作：连接、我的设备、重新打开关闭的会话、关闭窗口（先确认）、对本机的操作、全屏。
-import { api, toProblem, type HostAction, type QualitySettings, type SavedDevice } from "./api";
+import { api, toProblem, type Codec, type HostAction, type QualitySettings, type SavedDevice } from "./api";
 import { extensionResolution, followsScreen, type ExtensionChoice } from "./connection-form";
+import { resolveQuality } from "./connection-profile";
 import * as devices from "./devices";
 import { pageFullscreen } from "./keyboard-lock";
 import { localScreen } from "./local-screen";
+import { managedQuality } from "./managed-quality";
 import { OS } from "./platform";
 import { RemoteSession, type DesktopMode } from "./session";
 import { emptyDraft, isDesktop, selectedRelay, store, type Session } from "./store";
@@ -43,6 +45,11 @@ function matchingDesktop(st: ReturnType<typeof store.get>, id: devices.DeviceId,
     : undefined;
 }
 
+function initialQuality(server: string, fallback: QualitySettings, decoders: readonly Codec[]) {
+  const policy = managedQuality(server);
+  return policy ? resolveQuality({ fallback, decoders, policy, useSaved: false })?.quality ?? null : fallback;
+}
+
 function allowTabOpen(st: ReturnType<typeof store.get>, code: string, opts: OpenOptions, mode?: DesktopMode): boolean {
   const server = opts.server ?? st.selectedServer;
   if (st.savingServers || !server || !st.servers.some((relay) => relay.server === server)) return false;
@@ -63,6 +70,15 @@ function allowTabOpen(st: ReturnType<typeof store.get>, code: string, opts: Open
 export async function openSession(code: string, settings: QualitySettings, opts: OpenOptions & { mode?: DesktopMode; extension?: ExtensionChoice } = {}): Promise<void> {
   const mode = opts.mode ?? "desktop";
   const limited = import.meta.env.VITE_RETE_TABS === "1" && tabsEnabled();
+  if (import.meta.env.VITE_RETE_PROFILES === "1" && mode === "desktop") {
+    const current = store.get();
+    const server = opts.server ?? current.selectedServer;
+    if (server) {
+      const existing = matchingDesktop(current, { server, code }, mode);
+      // Check before targetFor can switch relays, but allow focusing an active session.
+      if ((!existing || existing.state === "closed") && !initialQuality(server, settings, current.decoders)) return;
+    }
+  }
   let target = limited ? null : targetFor(opts);
   if (!limited && !target) return;
   let st = store.get();
@@ -99,6 +115,11 @@ export async function openSession(code: string, settings: QualitySettings, opts:
     return;
   }
   if (st.draft.busy) return;
+  if (import.meta.env.VITE_RETE_PROFILES === "1" && mode === "desktop") {
+    const quality = initialQuality(target.server, settings, store.get().decoders);
+    if (!quality) return;
+    settings = quality;
+  }
   // 从主页发起新连接，不沿用旧标签里临时切换的播放、被控端静音或防窥。标签内重连仍保留本次选择。
   if (dup) store.remove(dup.id);
   if (st.view !== "home") store.setView("home");
@@ -257,7 +278,8 @@ export function rememberSession(s: RemoteSession) {
     name: s.hostName,
     os: s.hostOs,
     resume: s.resumeToken,
-    quality: s.settings,
+    quality: import.meta.env.VITE_RETE_PROFILES === "1" && s.initialMode === "desktop" && managedQuality(s.server)
+      ? null : s.settings,
     hostKey: s.hostKey,
     mouse: s.mode === "desktop" ? s.mouseMode : undefined,
     swapCtrlCommand: s.swapCtrlCommand,
@@ -281,6 +303,7 @@ function rememberTerminal(s: TerminalSession) {
 
 /** 画质改了：下次用同样的画质连（只更新已经记下的） */
 function rememberQuality(s: RemoteSession) {
+  if (import.meta.env.VITE_RETE_PROFILES === "1" && s.initialMode === "desktop" && managedQuality(s.server)) return;
   setDevices(devices.patchDevice(store.get().devices, s, { quality: s.settings }));
 }
 
