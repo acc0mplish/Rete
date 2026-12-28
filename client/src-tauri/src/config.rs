@@ -1268,10 +1268,14 @@ fn put_autostart(doc: &mut DocumentMut, on: bool) {
 
 /// 保存选的界面语言（托盘菜单、控制台里切换的）
 pub fn save_language(lang: Lang) -> Result<()> {
+    let mut edited = false;
     edit(|doc| {
         put_language(doc, lang);
+        edited = true;
         Ok(())
-    })
+    })?;
+    anyhow::ensure!(edited, "language settings are not writable");
+    Ok(())
 }
 
 /// Write `language` with a comment when explicitly selected, since the template omits it.
@@ -2548,6 +2552,58 @@ mod tests {
             assert_eq!(again.matches(note).count(), 1);
             assert_eq!(again.matches("language = ").count(), 1);
         }
+    }
+
+    #[test]
+    fn language_save_roundtrips_and_reports_unavailable_paths() {
+        struct Fixture {
+            root: PathBuf,
+            previous_path: Option<PathBuf>,
+            previous_cache: Option<String>,
+        }
+
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                TEST_PATH.with(|path| path.replace(self.previous_path.take()));
+                *last() = self.previous_cache.take();
+                let _ = std::fs::remove_dir_all(&self.root);
+            }
+        }
+
+        let _lock = TEST_FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let root = std::env::temp_dir().join(format!(
+            "rete-language-save-{:016x}",
+            rand::random::<u64>()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        let fixture = Fixture {
+            root,
+            previous_path: TEST_PATH.with(|path| path.replace(None)),
+            previous_cache: last().clone(),
+        };
+
+        assert!(save_language(Lang::Ko).is_err());
+
+        let file = fixture.root.join(FILE_NAME);
+        std::fs::write(&file, "server = \"relay.example.com:7383\"\nautostart = false\n")
+            .unwrap();
+        TEST_PATH.with(|path| path.replace(Some(file.clone())));
+        for lang in [Lang::Ko, Lang::En, Lang::Ko] {
+            save_language(lang).unwrap();
+            let text = std::fs::read_to_string(&file).unwrap();
+            let settings = parse(&text).unwrap();
+            assert_eq!(settings.language, Some(lang));
+            assert_eq!(settings.server, "relay.example.com:7383");
+            assert!(!settings.autostart);
+            assert_eq!(text.matches("language = ").count(), 1);
+        }
+
+        TEST_PATH.with(|path| path.replace(Some(file.join(FILE_NAME))));
+        assert!(save_language(Lang::En).is_err());
+        assert_eq!(
+            parse(&std::fs::read_to_string(file).unwrap()).unwrap().language,
+            Some(Lang::Ko)
+        );
     }
 
     #[test]

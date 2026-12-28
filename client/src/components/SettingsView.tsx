@@ -254,8 +254,8 @@ function GeneralPage() {
   const web = api.kind === "web";
 
   async function changeLanguage(next: Lang) {
+    if (languageSaving) return;
     setLanguageSaving(true);
-    setLanguageSaveFailed(false);
     const saved = await selectLanguage(next, api);
     setLanguageSaveFailed(!saved);
     setLanguageSaving(false);
@@ -285,6 +285,17 @@ function GeneralPage() {
             <option value="en" lang="en">English</option>
             <option value="ko" lang="ko">한국어</option>
           </GlassSelect>
+          {languageSaveFailed && (
+            <button
+              type="button"
+              className="ghost-btn small"
+              data-testid="language-save-retry"
+              disabled={languageSaving}
+              onClick={() => void changeLanguage(lang)}
+            >
+              {t("settings.languageSaveRetry")}
+            </button>
+          )}
         </Row>
         <Row title={t("toolbar.position")} desc={
           import.meta.env.VITE_RETE_TOOLBAR === "1" && toolbarPreferencesAvailable(api.kind)

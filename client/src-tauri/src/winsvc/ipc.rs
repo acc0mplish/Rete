@@ -599,6 +599,11 @@ impl AgentLink {
         let _ = self.tx.send(msg);
     }
 
+    /// Returns whether the language preference entered the local send queue.
+    pub fn queue_language(&self, lang: crate::i18n::Lang) -> bool {
+        self.tx.send(ToAgent::SetLanguage { lang }).is_ok()
+    }
+
     #[cfg(not(feature = "test-no-terminal"))]
     pub fn read_terminal(
         &self,

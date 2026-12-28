@@ -328,7 +328,8 @@ export const ko: Record<MsgKey, Msg> = {
   "toolbar.right": "오른쪽",
 
   "settings.language": "언어",
-  "settings.languageSaveFailed": "이 기기에 언어 설정을 저장하지 못했습니다. 콘솔을 닫거나 새로고침할 때까지 적용됩니다.",
+  "settings.languageSaveFailed": "현재 창의 언어는 변경됐지만 일부 환경설정이 저장되지 않았을 수 있습니다. ‘언어 저장 다시 시도’를 누른 뒤 재시작해 설정을 확인하세요.",
+  "settings.languageSaveRetry": "언어 저장 다시 시도",
   "settings.preferences": "콘솔 환경설정",
   "settings.playRemoteSound": "연결할 때 원격 소리 재생",
   "settings.playRemoteSoundHint": "새 연결에 적용됩니다. 도구 모음에서 원격 스피커에 영향 없이 현재 세션의 재생 여부를 바꿀 수 있습니다.",

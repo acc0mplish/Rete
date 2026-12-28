@@ -551,39 +551,6 @@ fn apply_theme(app: &AppHandle, theme: theme::Theme) {
 }
 
 #[cfg(not(feature = "profile-agent"))]
-/// 切换界面语言（托盘菜单或控制台），记进配置文件：选过一次之后不再跟随系统语言。
-fn set_lang(app: &AppHandle, lang: Lang) {
-    let state = app.state::<AppState>();
-    if i18n::set(lang) {
-        info!(?lang, "switching UI language");
-    }
-    // 选的和现在的一样也记下：可能只是碰巧和系统语言一样，用户选的是它
-    save_language(&state, lang);
-    // 总是通知状态循环刷新托盘菜单：勾选项被点击时系统会自动翻转勾选状态，需要重建菜单恢复
-    state.hub.send_modify(|_| {});
-}
-
-#[cfg(not(feature = "profile-agent"))]
-/// 把选的界面语言记进 config.toml。Windows 安装版：配置文件由服务里的被控端维护，经命名管道交给它写
-/// （它也换成这个语言：它写进配置文件的说明按这个语言写）
-fn save_language(state: &AppState, lang: Lang) {
-    #[cfg(windows)]
-    if state.service_mode {
-        if let Some(Hosting::Service(link)) = &state.services.lock().unwrap().host {
-            link.send(winsvc::ipc::ToAgent::SetLanguage { lang });
-        }
-        return;
-    }
-    #[cfg(not(windows))]
-    let _ = state;
-    std::thread::spawn(move || {
-        if let Err(e) = config::save_language(lang) {
-            warn!("can't save the UI language: {e:#}");
-        }
-    });
-}
-
-#[cfg(not(feature = "profile-agent"))]
 /// 把更新的设置记进 config.toml。Windows 安装版：配置文件由服务里的被控端维护，经命名管道交给它写
 fn save_update_prefs(state: &AppState) {
     let (channel, check, proxy) = {
@@ -1219,8 +1186,37 @@ async fn set_relays(
 #[cfg(not(feature = "profile-agent"))]
 /// 主窗口切换界面语言
 #[tauri::command]
-fn set_language(app: AppHandle, lang: Lang) {
-    set_lang(&app, lang);
+async fn set_language(app: AppHandle, lang: Lang) -> Result<(), Problem> {
+    let state = app.state::<AppState>();
+    if i18n::set(lang) {
+        info!(?lang, "switching UI language");
+    }
+    state.hub.send_modify(|_| {});
+
+    #[cfg(windows)]
+    if state.service_mode {
+        if let Some(Hosting::Service(link)) = &state.services.lock().unwrap().host {
+            if link.queue_language(lang) {
+                return Ok(());
+            }
+        }
+        return Err(Problem::failed(
+            "couldn't queue the language preference for the Rete service",
+        ));
+    }
+
+    // Save explicit choices even when they match the current language.
+    match tauri::async_runtime::spawn_blocking(move || config::save_language(lang)).await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(e)) => {
+            warn!("can't save the UI language: {e:#}");
+            Err(Problem::failed("couldn't save the language preference"))
+        }
+        Err(e) => {
+            warn!("language save task failed: {e}");
+            Err(Problem::failed("couldn't save the language preference"))
+        }
+    }
 }
 
 #[cfg(not(feature = "profile-agent"))]

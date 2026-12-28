@@ -183,11 +183,45 @@ fn headline(st: &AppStatus, lang: Lang) -> String {
 }
 
 /// 有要用户处理的事：菜单里提示，点一下打开主窗口（主窗口的主页上说明了怎么办）
-fn needs_attention(st: &AppStatus) -> bool {
+fn attention_label(st: &AppStatus, lang: Lang) -> Option<String> {
     if st.service.is_some_and(|s| !s.connected && !s.running) {
-        return true;
+        return Some(tray_text!(
+            lang,
+            "⚠ Host service is stopped. Open Rete",
+            "⚠ 호스트 서비스가 중지되었습니다. Rete 열기"
+        ));
     }
-    (host_known(st) && st.host.pairing_locked) || st.missing_permissions.is_some()
+    if let Some(missing) = st.missing_permissions {
+        return Some(match (missing.screen, missing.input) {
+            (true, true) => tray_text!(
+                lang,
+                "⚠ Screen recording and input permissions are missing. Open Rete",
+                "⚠ 화면 기록 및 입력 권한이 필요합니다. Rete 열기"
+            ),
+            (true, false) => tray_text!(
+                lang,
+                "⚠ Screen recording permission is missing. Open Rete",
+                "⚠ 화면 기록 권한이 필요합니다. Rete 열기"
+            ),
+            (false, true) => tray_text!(
+                lang,
+                "⚠ Input permission is missing. Open Rete",
+                "⚠ 입력 권한이 필요합니다. Rete 열기"
+            ),
+            (false, false) => tray_text!(
+                lang,
+                "⚠ Something needs your attention, open Rete",
+                "⚠ 확인이 필요합니다. Rete 열기"
+            ),
+        });
+    }
+    (host_known(st) && st.host.pairing_locked).then(|| {
+        tray_text!(
+            lang,
+            "⚠ Pairing is paused. Open Rete",
+            "⚠ 페어링이 일시 중지되었습니다. Rete 열기"
+        )
+    })
 }
 
 fn build_menu(app: &AppHandle, st: &AppStatus, lang: Lang) -> tauri::Result<Menu<Wry>> {
@@ -203,16 +237,8 @@ fn build_menu(app: &AppHandle, st: &AppStatus, lang: Lang) -> tauri::Result<Menu
     }
     menu.append(&PredefinedMenuItem::separator(app)?)?;
 
-    if needs_attention(st) {
-        menu.append(&item(
-            app,
-            "attention",
-            tray_text!(
-                lang,
-                "⚠ Something needs your attention, open Rete",
-                "⚠ 확인이 필요합니다. Rete 열기"
-            ),
-        )?)?;
+    if let Some(text) = attention_label(st, lang) {
+        menu.append(&item(app, "attention", text)?)?;
     }
     menu.append(&item(
         app,
@@ -522,13 +548,82 @@ mod tests {
 
         // 初次建菜单时还没发起录屏请求，不该自行探测辅助功能。
         let mut st = AppStatus::default();
-        assert!(!needs_attention(&st));
+        assert!(attention_label(&st, Lang::En).is_none());
         for (screen, input) in [(false, false), (false, true), (true, false), (true, true)] {
             st.missing_permissions = Permissions::missing(Granted { screen, input });
-            assert_eq!(needs_attention(&st), !screen || !input);
+            assert_eq!(attention_label(&st, Lang::En).is_some(), !screen || !input);
             if let Some(missing) = st.missing_permissions {
                 assert_eq!((missing.screen, missing.input), (!screen, !input));
             }
+        }
+    }
+
+    #[test]
+    fn stopped_service_takes_priority_and_disconnection_hides_stale_pairing() {
+        let mut st = AppStatus::default();
+        st.host.pairing_locked = true;
+        st.service = Some(crate::status::ServiceStatus {
+            connected: false,
+            running: false,
+            elsewhere: false,
+            autostart: true,
+        });
+        st.missing_permissions = Some(crate::status::Permissions {
+            screen: true,
+            input: true,
+        });
+        assert_eq!(
+            attention_label(&st, Lang::En).as_deref(),
+            Some("⚠ Host service is stopped. Open Rete")
+        );
+        assert_eq!(
+            attention_label(&st, Lang::Ko).as_deref(),
+            Some("⚠ 호스트 서비스가 중지되었습니다. Rete 열기")
+        );
+
+        st.missing_permissions = None;
+        st.service.as_mut().unwrap().running = true;
+        assert_eq!(attention_label(&st, Lang::En), None);
+        assert_eq!(attention_label(&st, Lang::Ko), None);
+
+        st.service.as_mut().unwrap().connected = true;
+        assert_eq!(
+            attention_label(&st, Lang::En).as_deref(),
+            Some("⚠ Pairing is paused. Open Rete")
+        );
+        assert_eq!(
+            attention_label(&st, Lang::Ko).as_deref(),
+            Some("⚠ 페어링이 일시 중지되었습니다. Rete 열기")
+        );
+    }
+
+    #[test]
+    fn missing_permission_labels_take_priority_over_paused_pairing() {
+        let mut st = AppStatus::default();
+        st.host.pairing_locked = true;
+        for (screen, input, en, ko) in [
+            (
+                true,
+                true,
+                "⚠ Screen recording and input permissions are missing. Open Rete",
+                "⚠ 화면 기록 및 입력 권한이 필요합니다. Rete 열기",
+            ),
+            (
+                true,
+                false,
+                "⚠ Screen recording permission is missing. Open Rete",
+                "⚠ 화면 기록 권한이 필요합니다. Rete 열기",
+            ),
+            (
+                false,
+                true,
+                "⚠ Input permission is missing. Open Rete",
+                "⚠ 입력 권한이 필요합니다. Rete 열기",
+            ),
+        ] {
+            st.missing_permissions = Some(crate::status::Permissions { screen, input });
+            assert_eq!(attention_label(&st, Lang::En).as_deref(), Some(en));
+            assert_eq!(attention_label(&st, Lang::Ko).as_deref(), Some(ko));
         }
     }
 
