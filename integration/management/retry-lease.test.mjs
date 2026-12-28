@@ -5,6 +5,7 @@ import { reconcileReportLease, reportLeaseDeadline } from './registry/report-lea
 import { createRetryLeaseCheck } from './registry/retry-lease.mjs'
 
 const at = seconds => new Date(Date.UTC(2026, 0, 1) + seconds * 1000).toISOString()
+const baselineSequence = 2
 const parent = {
   watch_id: '11111111-1111-4111-8111-111111111111',
   id: 'pc1',
@@ -31,12 +32,15 @@ function fixture(t, states) {
     const claimedAt = at(index * 65)
     const expiresAt = reportLeaseDeadline(claimedAt, parent)
     lease.run(parent.watch_id, attempt, parent.id, parent.generation, parent.binding,
-      `request-${attempt}`, attempt, state, claimedAt, expiresAt)
+      `33333333-3333-4333-8333-33333333333${attempt}`, baselineSequence + attempt, state, claimedAt, expiresAt)
     audit.run(parent.watch_id, attempt, 'leased', claimedAt)
     audit.run(parent.watch_id, attempt, state, state === 'expired' ? expiresAt : claimedAt)
   })
   const checkLease = createRetryLeaseCheck(db)
-  return { db, check: (row, finishedAt) => checkLease(row, parent.expires_at, finishedAt) }
+  return {
+    db,
+    check: (row, finishedAt, baseline = baselineSequence) => checkLease(row, parent.expires_at, finishedAt, baseline),
+  }
 }
 
 for (const count of [0, 1, 2, 3]) {
@@ -53,6 +57,12 @@ test('retry rejects first claim before parent start', t => {
   const { check } = fixture(t, ['expired', 'closed'])
   assert.throws(() => check({ ...parent, started_at: at(1) }, parent.expires_at),
     { status: 409, code: 'stale-watch-batch' })
+})
+
+test('retry accepts distinct attempts with the same sequence above baseline', t => {
+  const { db, check } = fixture(t, ['expired', 'closed'])
+  db.prepare('UPDATE report_lease SET sequence = ? WHERE attempt = 2').run(baselineSequence + 1)
+  assert.doesNotThrow(() => check(parent, parent.expires_at))
 })
 
 test('retry rejects a claim after early cancellation but allows equality', t => {
@@ -75,6 +85,17 @@ test('retry rejects invalid parent finish even without leases', t => {
   }
 })
 
+test('retry requires a nonnegative safe integer baseline even without leases', t => {
+  const { db, check } = fixture(t, [])
+  assert.doesNotThrow(() => check(parent, parent.expires_at, 0))
+  for (const baseline of [null, -1, 0.5, '2', Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(() => check(parent, parent.expires_at, baseline), { status: 409, code: 'stale-watch-batch' })
+  }
+  const checkLease = createRetryLeaseCheck(db)
+  assert.throws(() => checkLease(parent, parent.expires_at, parent.expires_at),
+    { status: 409, code: 'stale-watch-batch' })
+})
+
 const corruptions = [
   ['leases only', 'DELETE FROM report_lease_audit'],
   ['audits only', 'DELETE FROM report_lease'],
@@ -85,6 +106,12 @@ const corruptions = [
   ['device mismatch', "UPDATE report_lease SET id = 'pc2' WHERE attempt = 2"],
   ['generation mismatch', 'UPDATE report_lease SET generation = 2 WHERE attempt = 2'],
   ['binding mismatch', "UPDATE report_lease SET binding = 'other' WHERE attempt = 2"],
+  ['malformed request ID', "UPDATE report_lease SET request_id = 'invalid' WHERE attempt = 1"],
+  ['non-v4 request ID', "UPDATE report_lease SET request_id = '33333333-3333-1333-8333-333333333332' WHERE attempt = 2"],
+  ['zero sequence', 'UPDATE report_lease SET sequence = 0 WHERE attempt = 2'],
+  ['positive sequence below baseline', 'UPDATE report_lease SET sequence = ? WHERE attempt = 1', baselineSequence - 1],
+  ['sequence equal to baseline', 'UPDATE report_lease SET sequence = ? WHERE attempt = 2', baselineSequence],
+  ['unsafe sequence', 'UPDATE report_lease SET sequence = 9007199254740992 WHERE attempt = 2'],
   ['start recorded', 'UPDATE report_lease SET started_at = claimed_at WHERE attempt = 2'],
   ['checking state', "UPDATE report_lease SET state = 'checking' WHERE attempt = 2; UPDATE report_lease_audit SET state = 'checking' WHERE ordinal = 4"],
   ['audit state mismatch', "UPDATE report_lease_audit SET state = 'expired' WHERE ordinal = 4"],

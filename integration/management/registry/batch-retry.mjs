@@ -108,7 +108,13 @@ export function createBatchRetry({
         const saved = selected.map((row, index) => {
           const target = targets[index]
           const bound = current(access, row.id)
-          const watch = latest.get(row.binding)
+          let watch
+          try {
+            watch = latest.get(row.binding)
+          } catch (error) {
+            if (error.code === 'ERR_OUT_OF_RANGE') stale()
+            throw error
+          }
           if (!deviceRead.get(parentId, actor, asOf, row.id, row.generation) ||
               watch?.operation_id !== row.watch_id || watch.baseline_sequence !== bound.sequence) stale()
           const { item, status, lastReportAt, lastSequence } = readDevice(access, parent, hash, row, bound, now)
@@ -116,7 +122,7 @@ export function createBatchRetry({
               status !== target.status || reportState(bound, asOf) !== target.status ||
               lastSequence !== target.lastSequence ||
               (lastReportAt !== null && lastReportAt > item.finishedAt)) stale()
-          checkRetryLease(row, now, item.finishedAt)
+          checkRetryLease(row, now, item.finishedAt, watch.baseline_sequence)
           return bound
         })
 

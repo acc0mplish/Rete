@@ -149,6 +149,22 @@ for (const [parentState, cancelled, unstartedState] of [
   })
 }
 
+for (const [label, sql, value] of [
+  ['invalid lease request ID', 'UPDATE report_lease SET request_id = ? WHERE operation_id = ?', 'invalid'],
+  ['lease sequence equal to the watch baseline', 'UPDATE report_lease SET sequence = ? WHERE operation_id = ?', 2],
+]) {
+  test(`retry rejects ${label} without writes`, t => {
+    const f = fixture(t, { leaseState: 'leased' })
+    const body = f.request([third, second])
+    const { watchId, lastSequence } = body.targets[1]
+    assert.equal(lastSequence, 2)
+    assert.deepEqual(f.rows('report_lease').map(row => [row.operation_id, row.state, row.sequence]),
+      [[watchId, 'expired', 3]])
+    assert.equal(f.inspect.prepare(sql).run(value, watchId).changes, 1)
+    rejectsWithoutWrites(f, () => f.retry(body), stale)
+  })
+}
+
 test('retry stores the ordered subset, link and audits, then replays after restart and fresh receipt', t => {
   const f = fixture(t)
   const body = f.request()

@@ -1,3 +1,4 @@
+import { isOperationId } from './receipts.mjs'
 import { reportLeaseDeadline } from './report-lease.mjs'
 import { fail } from './validation.mjs'
 
@@ -11,7 +12,7 @@ function timestamp(value) {
 
 export function createRetryLeaseCheck(db) {
   const findLeases = db.prepare(`
-    SELECT attempt, id, generation, binding, state, claimed_at, started_at, expires_at
+    SELECT attempt, id, generation, binding, request_id, sequence, state, claimed_at, started_at, expires_at
     FROM report_lease WHERE operation_id = ? ORDER BY attempt LIMIT 4
   `)
   const findAudit = db.prepare(`
@@ -19,7 +20,8 @@ export function createRetryLeaseCheck(db) {
     FROM report_lease_audit WHERE operation_id = ? ORDER BY ordinal LIMIT 7
   `)
 
-  return (row, now, finishedAt) => {
+  return (row, now, finishedAt, baselineSequence) => {
+    if (!Number.isSafeInteger(baselineSequence) || baselineSequence < 0) stale()
     if (!timestamp(now) || !timestamp(row.started_at) || !timestamp(row.expires_at) ||
         !timestamp(finishedAt) || finishedAt < row.started_at || finishedAt > row.expires_at ||
         finishedAt > now) stale()
@@ -41,6 +43,8 @@ export function createRetryLeaseCheck(db) {
       const ended = audit[index * 2 + 1]
       if (attempt !== index + 1 || lease.id !== row.id || lease.generation !== row.generation ||
           lease.binding !== row.binding || lease.started_at !== null ||
+          !isOperationId(lease.request_id) || !Number.isSafeInteger(lease.sequence) ||
+          lease.sequence <= baselineSequence ||
           (state !== 'expired' && (state !== 'closed' || index !== leases.length - 1)) ||
           !timestamp(claimedAt) || claimedAt < previousEnd || claimedAt > finishedAt ||
           !timestamp(expiresAt) || claimedAt >= expiresAt || expiresAt !== reportLeaseDeadline(claimedAt, row) ||

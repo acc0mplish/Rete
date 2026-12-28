@@ -15,6 +15,7 @@ const iso = offset => new Date(epoch + offset).toISOString()
 const idle = { state: 'idle' }
 const forbidden = { status: 403, code: 'forbidden' }
 const invalid = { status: 400, code: 'invalid-report-lease' }
+const unavailable = { status: 503, code: 'unavailable' }
 
 function fixture(t) {
   t.mock.timers.enable({ apis: ['Date'], now: epoch })
@@ -68,6 +69,115 @@ const start = (request, { operationId, attempt }) => ({ ...request, action: 'sta
 const leased = (operationId, attempt = 1, deadline = 60_000) =>
   ({ state: 'leased', operationId, attempt, expiresAt: iso(deadline) })
 const states = f => f.rows('report_lease').map(row => row.state)
+const leaseSnapshot = f => ['installation', 'report_watch', 'report_watch_audit',
+  'report_lease', 'report_lease_audit'].map(f.rows)
+
+function assertHistoryRejected(f, ...commands) {
+  const before = leaseSnapshot(f)
+  for (const restart of [false, true]) {
+    if (restart) f.reopen()
+    assert.deepEqual(leaseSnapshot(f), before)
+    for (const body of commands) {
+      assert.throws(() => f.lease(body), unavailable)
+      assert.deepEqual(leaseSnapshot(f), before)
+    }
+  }
+}
+
+test('waiting audit mismatch blocks the first lease across restart', t => {
+  const f = fixture(t)
+  f.writeWatch()
+  f.inspect.exec("UPDATE report_watch_audit SET actor = 'wrong-actor'")
+  assertHistoryRejected(f, claim())
+})
+
+for (const [fault, sql] of [
+  ['waiting audit timestamp mismatch',
+    `UPDATE report_watch_audit SET recorded_at = '${iso(1)}'`],
+  ['missing active lease audit', 'DELETE FROM report_lease_audit WHERE attempt = 2'],
+  ['noncanonical lease audit timestamp',
+    "UPDATE report_lease_audit SET recorded_at = '2026-05-01T12:01:00Z' WHERE attempt = 2"],
+  ['orphan audit',
+    `INSERT INTO report_lease_audit (operation_id, attempt, state, recorded_at)
+      SELECT operation_id, 3, 'leased', recorded_at FROM report_lease_audit WHERE attempt = 2`],
+  ['prior start audit',
+    `INSERT INTO report_lease_audit (operation_id, attempt, state, recorded_at)
+      SELECT operation_id, attempt, 'started', recorded_at FROM report_lease_audit WHERE attempt = 2`],
+  ['start timestamp on an active lease',
+    `UPDATE report_lease SET started_at = '${iso(60_000)}' WHERE attempt = 2`],
+  ['missing previous attempt', 'DELETE FROM report_lease WHERE attempt = 1'],
+  ['missing previous expiry audit',
+    "DELETE FROM report_lease_audit WHERE attempt = 1 AND state = 'expired'"],
+  ['lease binding mismatch', "UPDATE report_lease SET binding = 'wrong-binding' WHERE attempt = 2"],
+]) {
+  test(`${fault} blocks replay, start and replacement across restart`, t => {
+    const f = fixture(t)
+    const { operationId } = f.writeWatch()
+    assert.deepEqual(f.lease(claim()), leased(operationId))
+    f.time(60_000)
+    const request = claim()
+    const active = leased(operationId, 2, 120_000)
+    assert.deepEqual(f.lease(request), active)
+    f.inspect.exec(sql)
+    f.time(61_000)
+    assertHistoryRejected(f, request, start(request, active))
+    f.time(120_000)
+    assertHistoryRejected(f, claim())
+  })
+}
+
+test('missing latest expiry audit commits checking and blocks replacement across restart', t => {
+  const f = fixture(t)
+  const { operationId } = f.writeWatch()
+  const request = claim()
+  const active = leased(operationId)
+  assert.deepEqual(f.lease(request), active)
+  f.time(60_000)
+  assert.deepEqual(f.lease(start(request, active)), idle)
+  assert.deepEqual(states(f), ['expired'])
+  f.inspect.exec("DELETE FROM report_lease_audit WHERE state = 'expired'")
+
+  assert.deepEqual(f.lease(claim()), idle)
+  assert.deepEqual(states(f), ['checking'])
+  assert.deepEqual(f.audit(), [[operationId, 1, 'leased'], [operationId, 1, 'checking']])
+  const before = leaseSnapshot(f)
+  f.reopen()
+  assert.deepEqual(f.lease(claim()), idle)
+  assert.deepEqual(leaseSnapshot(f), before)
+})
+
+test('missing first lease audit rolls back expiry and replacement until history is repaired', t => {
+  const f = fixture(t)
+  const { operationId } = f.writeWatch()
+  const request = claim()
+  const first = leased(operationId)
+  assert.deepEqual(f.lease(request), first)
+  const [audit] = f.rows('report_lease_audit')
+  f.inspect.prepare('DELETE FROM report_lease_audit WHERE ordinal = ?').run(audit.ordinal)
+  f.time(1_000)
+  assertHistoryRejected(f, request, start(request, first))
+
+  f.time(60_000)
+  const replacement = claim()
+  assertHistoryRejected(f, replacement)
+  assert.deepEqual(states(f), ['leased'])
+  assert.deepEqual(f.audit(), [])
+
+  f.inspect.prepare(`INSERT INTO report_lease_audit (ordinal, operation_id, attempt, state, recorded_at)
+    VALUES (?, ?, ?, ?, ?)`).run(audit.ordinal, audit.operation_id, audit.attempt, audit.state, audit.recorded_at)
+  f.reopen()
+  const next = leased(operationId, 2, 120_000)
+  assert.deepEqual(f.lease(replacement), next)
+  const startBody = start(replacement, next)
+  assert.deepEqual(f.lease(startBody), { ...next, state: 'started' })
+  assert.deepEqual(f.lease(startBody), idle)
+  f.reopen()
+  assert.deepEqual(f.lease(startBody), idle)
+  assert.deepEqual(f.audit(), [
+    [operationId, 1, 'leased'], [operationId, 1, 'expired'],
+    [operationId, 2, 'leased'], [operationId, 2, 'started'],
+  ])
+})
 
 test('validates the exact body, authenticated binding, generation, sequence and suspension', t => {
   const f = fixture(t)

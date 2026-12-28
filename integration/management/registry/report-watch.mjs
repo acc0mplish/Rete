@@ -36,6 +36,8 @@ export function reconcileReportWatch(db) {
       recorded_at TEXT NOT NULL,
       sequence INTEGER
     ) STRICT;
+    CREATE INDEX IF NOT EXISTS report_watch_audit_operation_ordinal
+      ON report_watch_audit(operation_id, ordinal);
   `)
 }
 

@@ -1,5 +1,7 @@
+import { createLeaseHistoryCheck } from './lease-history.mjs'
 import { prepareLeaseWrite } from './lease-write.mjs'
 import { requireReportWrite } from './report-write.mjs'
+import { fail } from './validation.mjs'
 
 const leaseDuration = 60_000
 const maxAttempts = 3
@@ -56,6 +58,7 @@ function response(lease, state = lease.state) {
 
 export function createReportLease(db) {
   const writeLease = prepareLeaseWrite(db)
+  const checkHistory = createLeaseHistoryCheck(db, reportLeaseDeadline)
   const waiting = db.prepare(`
     SELECT * FROM report_watch WHERE binding = ? AND id = ? AND generation = ? AND state = 'waiting'
   `)
@@ -109,50 +112,64 @@ export function createReportLease(db) {
     return lease?.state
   }
 
+  function request(saved, body, now) {
+    const watch = waiting.get(saved.binding, saved.id, saved.generation)
+    if (!watch) return idle
+    const lease = latest.get(watch.operation_id)
+    const state = settle(watch, lease, now)
+
+    if (state !== 'leased' && (body.action !== 'claim' || (lease && state !== 'expired') ||
+        used.get(saved.id, saved.generation, body.requestId))) return idle
+
+    if (now < watch.started_at || now >= watch.expires_at ||
+        body.sequence <= watch.baseline_sequence || body.sequence <= saved.sequence) return idle
+
+    if (state === 'leased') {
+      if (body.requestId !== lease.request_id || body.sequence !== lease.sequence) return idle
+      if (body.action === 'claim') {
+        checkHistory(watch, saved, now)
+        return response(lease)
+      }
+      if (body.operationId !== lease.operation_id || body.attempt !== lease.attempt) return idle
+      checkHistory(watch, saved, now)
+      transition(lease, 'started', now)
+      return response(lease, 'started')
+    }
+
+    const attempt = (lease?.attempt ?? 0) + 1
+    if (attempt > maxAttempts) return idle
+    const expiresAt = reportLeaseDeadline(now, watch)
+    checkHistory(watch, saved, now)
+    writeLease({
+      operation_id: watch.operation_id,
+      attempt,
+      id: saved.id,
+      generation: saved.generation,
+      binding: saved.binding,
+      request_id: body.requestId,
+      sequence: body.sequence,
+      state: 'leased',
+      claimed_at: now,
+      started_at: null,
+      expires_at: expiresAt,
+      recorded_at: now,
+    }, () => {
+      requireReportWrite(insert.run(watch.operation_id, attempt, saved.id, saved.generation, saved.binding,
+        body.requestId, body.sequence, now, expiresAt))
+      return audit.run(watch.operation_id, attempt, 'leased', now)
+    })
+    return { state: 'leased', operationId: watch.operation_id, attempt, expiresAt }
+  }
+
   return {
     settle,
     request(saved, body, now) {
-      const watch = waiting.get(saved.binding, saved.id, saved.generation)
-      if (!watch) return idle
-      const lease = latest.get(watch.operation_id)
-      const state = settle(watch, lease, now)
-
-      if (state !== 'leased' && (body.action !== 'claim' || (lease && state !== 'expired') ||
-          used.get(saved.id, saved.generation, body.requestId))) return idle
-
-      if (now < watch.started_at || now >= watch.expires_at ||
-          body.sequence <= watch.baseline_sequence || body.sequence <= saved.sequence) return idle
-
-      if (state === 'leased') {
-        if (body.requestId !== lease.request_id || body.sequence !== lease.sequence) return idle
-        if (body.action === 'claim') return response(lease)
-        if (body.operationId !== lease.operation_id || body.attempt !== lease.attempt) return idle
-        transition(lease, 'started', now)
-        return response(lease, 'started')
+      try {
+        return request(saved, body, now)
+      } catch (error) {
+        if (error.code === 'ERR_OUT_OF_RANGE') fail(503, 'unavailable')
+        throw error
       }
-
-      const attempt = (lease?.attempt ?? 0) + 1
-      if (attempt > maxAttempts) return idle
-      const expiresAt = reportLeaseDeadline(now, watch)
-      writeLease({
-        operation_id: watch.operation_id,
-        attempt,
-        id: saved.id,
-        generation: saved.generation,
-        binding: saved.binding,
-        request_id: body.requestId,
-        sequence: body.sequence,
-        state: 'leased',
-        claimed_at: now,
-        started_at: null,
-        expires_at: expiresAt,
-        recorded_at: now,
-      }, () => {
-        requireReportWrite(insert.run(watch.operation_id, attempt, saved.id, saved.generation, saved.binding,
-          body.requestId, body.sequence, now, expiresAt))
-        return audit.run(watch.operation_id, attempt, 'leased', now)
-      })
-      return { state: 'leased', operationId: watch.operation_id, attempt, expiresAt }
     },
 
     finish(watch, state, now, sequence) {
