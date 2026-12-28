@@ -1,7 +1,7 @@
 import { validTimestamp } from "../../../management/groupHealth.ts";
 import type { DesktopBuild, DeviceRecord, FeatureId, RecentReport, ReportedFeatureStatus } from "./contracts.ts";
 
-type ComparisonReason = "missing" | "gap" | "clock" | "changed";
+export type ComparisonReason = "missing" | "gap" | "clock" | "changed";
 type ComparisonRow = {
   id: FeatureId;
   roles: readonly string[] | null;
@@ -25,20 +25,37 @@ const ROLES = {
   "test-no-mic": FULL_ROLES,
 } as const satisfies Record<string, Readonly<Record<FeatureId, readonly string[]>>>;
 
-function cellProfile(build: DesktopBuild): keyof typeof ROLES | null {
+function cellProfile(build: Omit<DesktopBuild, "receivedAt">): keyof typeof ROLES | null {
   const { profile, terminalExcluded, microphoneExcluded } = build;
   if (!terminalExcluded && !microphoneExcluded) return profile;
   if (profile !== "full" || (terminalExcluded && microphoneExcluded)) return null;
   return terminalExcluded ? "test-no-terminal" : "test-no-mic";
 }
 
-function comparisonReason(latest: RecentReport, previous: RecentReport | undefined): ComparisonReason | null {
+export function comparisonReason(latest: RecentReport, previous: RecentReport | undefined): ComparisonReason | null {
   if (!previous) return "missing";
   if (latest.sequence - previous.sequence !== 1) return "gap";
   if (!validTimestamp(latest.receivedAt) || !validTimestamp(previous.receivedAt) ||
       previous.receivedAt > latest.receivedAt) return "clock";
   if (latest.os !== previous.os || latest.version !== previous.version) return "changed";
   return null;
+}
+
+export function compareBuildRoles(
+  build: Omit<DesktopBuild, "receivedAt">,
+  modules?: Readonly<Partial<Record<FeatureId, ReportedFeatureStatus>>>,
+): { cell: string | null; rows: readonly ComparisonRow[] } {
+  const profile = cellProfile(build);
+  return {
+    cell: profile === null ? null : `${profile}-${build.os}`,
+    rows: FEATURES.map(id => {
+      const roles = profile === null ? null : ROLES[profile][id];
+      const status = modules?.[id] ?? null;
+      const mismatch = roles !== null &&
+        (roles.length === 0 ? status === "available" : status === "not-included");
+      return { id, roles, status, mismatch };
+    }),
+  };
 }
 
 export function compareBuild(device: DeviceRecord): {
@@ -54,17 +71,9 @@ export function compareBuild(device: DeviceRecord): {
   const candidate = recentReports?.[1];
   const history = candidate && featureHistory?.find(entry => entry.sequence === candidate.sequence);
   const reason = comparisonReason(latest, candidate) ?? (history ? null : "missing");
-  const profile = cellProfile(desktopBuild);
   return {
-    cell: profile === null ? null : `${profile}-${desktopBuild.os}`,
+    ...compareBuildRoles(desktopBuild, reason === null ? history?.modules : undefined),
     previous: reason === null ? candidate ?? null : null,
     reason,
-    rows: FEATURES.map(id => {
-      const roles = profile === null ? null : ROLES[profile][id];
-      const status = reason === null ? history?.modules[id] ?? null : null;
-      const mismatch = roles !== null &&
-        (roles.length === 0 ? status === "available" : status === "not-included");
-      return { id, roles, status, mismatch };
-    }),
   };
 }

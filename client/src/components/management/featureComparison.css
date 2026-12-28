@@ -1,0 +1,19 @@
+.mgmt-feature-comparison {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.mgmt-feature-comparison ul {
+  margin: 0;
+  padding: 0;
+}
+
+.mgmt-feature-comparison dl dd {
+  margin: 0;
+}
+
+.mgmt-feature-comparison li + li {
+  margin-block-start: var(--klic-component-field-spacing-internal);
+  padding-block-start: var(--klic-component-field-spacing-internal);
+  border-block-start: 1px solid var(--klic-component-block-color-border);
+}
