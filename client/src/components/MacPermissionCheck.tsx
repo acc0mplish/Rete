@@ -3,25 +3,35 @@ import { t, useLang } from "../lib/i18n";
 import "./macPermissionCheck.css";
 
 type Permissions = { screen: boolean; input: boolean };
+type PermissionPane = keyof Permissions;
 type CheckState =
   | { kind: "idle" | "checking" | "unavailable" }
   | { kind: "complete"; permissions: Permissions; checkedAt: Date };
 
-export function MacPermissionCheck({ check, viewOnly }: {
+export function MacPermissionCheck({ check, viewOnly, onReview }: {
   check: () => Promise<Permissions | null>;
   viewOnly: boolean;
+  onReview?: (pane: PermissionPane) => Promise<void>;
 }) {
   const lang = useLang();
   const titleId = useId();
   const pending = useRef<symbol | null>(null);
+  const pendingReview = useRef<{ superseded: boolean } | null>(null);
   const [state, setState] = useState<CheckState>({ kind: "idle" });
+  const [reviewing, setReviewing] = useState(false);
+  const [reviewFailed, setReviewFailed] = useState(false);
 
-  useEffect(() => () => { pending.current = null; }, []);
+  useEffect(() => () => {
+    pending.current = null;
+    pendingReview.current = null;
+  }, []);
 
   async function runCheck() {
     if (pending.current !== null) return;
     const request = Symbol();
     pending.current = request;
+    if (pendingReview.current) pendingReview.current.superseded = true;
+    setReviewFailed(false);
     setState({ kind: "checking" });
 
     let permissions: Permissions | null;
@@ -35,6 +45,26 @@ export function MacPermissionCheck({ check, viewOnly }: {
     setState(permissions
       ? { kind: "complete", permissions, checkedAt: new Date() }
       : { kind: "unavailable" });
+  }
+
+  async function runReview(pane: PermissionPane) {
+    if (!onReview || pending.current || pendingReview.current ||
+        state.kind !== "complete" || state.permissions[pane]) return;
+    const request = { superseded: false };
+    pendingReview.current = request;
+    setReviewing(true);
+    setReviewFailed(false);
+
+    let failed = false;
+    try {
+      await onReview(pane);
+    } catch {
+      failed = true;
+    }
+    if (pendingReview.current !== request) return;
+    pendingReview.current = null;
+    setReviewing(false);
+    if (!request.superseded) setReviewFailed(failed);
   }
 
   const checking = state.kind === "checking";
@@ -76,10 +106,25 @@ export function MacPermissionCheck({ check, viewOnly }: {
                           {t(state.permissions[kind] ? "macPermission.passed" : "macPermission.unknown")}
                         </span>
                         {!state.permissions[kind] && <div className="row-desc">{t(`macPermission.${kind}Hint`)}</div>}
+                        {onReview && !state.permissions[kind] && (
+                          <button
+                            className="ghost-btn small mac-permission-button mac-permission-review-button"
+                            type="button"
+                            data-testid={`mac-review-${kind}`}
+                            disabled={reviewing}
+                            onClick={() => runReview(kind)}
+                          >
+                            {t(kind === "screen" ? "macPermission.reviewScreen" : "macPermission.reviewInput")}
+                          </button>
+                        )}
                       </dd>
                     </div>
                   ))}
                 </dl>
+                {onReview && (!state.permissions.screen || !state.permissions.input) && (
+                  <div className="row-desc mac-permission-review-hint">{t("macPermission.reviewHint")}</div>
+                )}
+                {onReview && reviewFailed && <div className="row-desc">{t("macPermission.reviewFailed")}</div>}
               </div>
             )}
           </div>

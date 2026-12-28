@@ -64,12 +64,61 @@ test("guides users to check system settings only if the app still reports denial
   assert.doesNotMatch(html, /허용하세요|권한을 부여하세요|두 권한이 허용된 것으로 보고/);
 });
 
+const reportGuidance = {
+  granted: {
+    granted: /^두 권한이 허용/,
+    denied: /^현장 사용자가 입력/,
+    "restart-required": /재실행/,
+    unknown: /^현장 사용자가 입력/,
+  },
+  denied: {
+    granted: /화면 기록/,
+    denied: /화면 기록/,
+    "restart-required": /재실행/,
+    unknown: /화면 기록/,
+  },
+  "restart-required": {
+    granted: /재실행/,
+    denied: /재실행/,
+    "restart-required": /재실행/,
+    unknown: /재실행/,
+  },
+  unknown: {
+    granted: /화면 기록/,
+    denied: /화면 기록/,
+    "restart-required": /재실행/,
+    unknown: /화면 기록/,
+  },
+} satisfies Record<Extract<PlatformPreflight, { screen: string }>["screen"],
+  Record<Extract<PlatformPreflight, { screen: string }>["input"], RegExp>>;
+
+const statuses = Object.keys(reportGuidance) as (keyof typeof reportGuidance)[];
+
+for (const screen of statuses) {
+  for (const input of statuses) {
+    for (const historical of [false, true]) {
+      const report = historical ? "historical" : "current";
+      test(`shows read-only ${report} macOS guidance for screen=${screen}, input=${input}`, () => {
+        const html = render("macos", { ...mac, screen, input }, historical);
+        const guidance = html.match(/data-testid="mac-local-guidance"[^>]*>(.*?)<\/div>/s)?.[1];
+        assert.ok(guidance);
+        const next = guidance.match(/<p\b[^>]*data-testid="mac-report-next"[^>]*>(.*?)<\/p>/s)?.[1];
+        assert.ok(next);
+        assert.match(next, historical ? /^이전 보고/ : reportGuidance[screen][input]);
+        assert.match(next, /수동으로 다시 확인/);
+        assert.match(next, /관리자 화면의 동작으로.*로컬 점검이 실행되지 않습니다/);
+        assert.doesNotMatch(html, /<(?:button|a)\b|\brole="(?:button|link)"/i);
+      });
+    }
+  }
+}
+
 test("omits macOS local guidance from Windows and Linux preflight", () => {
   const windows = render("windows", {
     ...common, install: "system", service: "running", tray: "running", session: "active",
   });
   const linux = render("linux", { ...common, session: "wayland", capture: "available", input: "blocked" });
   for (const html of [windows, linux]) {
-    assert.doesNotMatch(html, /mac-local-guidance|조직에 자동 보고되지 않습니다/);
+    assert.doesNotMatch(html, /mac-local-guidance|mac-report-next|조직에 자동 보고되지 않습니다/);
   }
 });

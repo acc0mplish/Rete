@@ -55,19 +55,24 @@ for (const { lang, action, scope, restriction } of [
   test(`macOS permission check starts idle with accessible ${lang} guidance`, () => {
     i18n.setLang(lang);
     let calls = 0;
+    let reviewCalls = 0;
     const check = async () => {
       calls++;
       return { screen: true, input: true };
     };
+    const onReview: NonNullable<Parameters<typeof view.MacPermissionCheck>[0]["onReview"]> = async () => {
+      reviewCalls++;
+    };
     for (const viewOnly of [true, false]) {
-      const html = renderToStaticMarkup(createElement(view.MacPermissionCheck, { check, viewOnly }));
+      const html = renderToStaticMarkup(createElement(view.MacPermissionCheck, { check, viewOnly, onReview }));
       assert.match(html, /<button\b[^>]*type="button"[^>]*data-testid="mac-permission-check"[^>]*>/);
-      assert.doesNotMatch(html, /\bdisabled=|mac-permission-result|<time\b/);
+      assert.doesNotMatch(html, /\bdisabled=|mac-permission-result|mac-review-(screen|input)|mac-permission-review-hint|<time\b/);
       assert.match(html, /role="status" aria-atomic="true"/);
       assert.ok(html.includes(action));
       assert.ok(html.includes(scope));
       assert.equal(html.includes(restriction), viewOnly);
     }
     assert.equal(calls, 0);
+    assert.equal(reviewCalls, 0);
   });
 }

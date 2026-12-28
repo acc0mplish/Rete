@@ -718,6 +718,18 @@ enum PermissionPane {
     Screen,
     /// 辅助功能
     Input,
+    #[cfg(all(
+        target_os = "macos",
+        feature = "profile-full",
+        not(feature = "profile-controller")
+    ))]
+    ReviewScreen,
+    #[cfg(all(
+        target_os = "macos",
+        feature = "profile-full",
+        not(feature = "profile-controller")
+    ))]
+    ReviewInput,
 }
 
 #[cfg(not(feature = "profile-agent"))]
@@ -859,6 +871,9 @@ fn do_action(app: &AppHandle, action: Action) {
             host::macos::open_privacy_settings(match pane {
                 PermissionPane::Screen => host::macos::PrivacyPane::ScreenRecording,
                 PermissionPane::Input => host::macos::PrivacyPane::Accessibility,
+                #[cfg(all(feature = "profile-full", not(feature = "profile-controller")))]
+                // Review panes require the IPC window and host checks in app_action.
+                PermissionPane::ReviewScreen | PermissionPane::ReviewInput => return,
             });
         }
         #[cfg(not(feature = "profile-controller"))]
@@ -1500,15 +1515,55 @@ async fn read_terminal(
 #[cfg(not(feature = "profile-agent"))]
 /// 主窗口里对本机和 Rete 本身的操作（见 [`Action`]）
 #[tauri::command]
-fn app_action(app: AppHandle, window: tauri::WebviewWindow, action: Action) {
+fn app_action(app: AppHandle, window: tauri::WebviewWindow, action: Action) -> Result<(), Problem> {
     // 可能允许免本机确认的共享方式只在本机主窗口里设置。
     #[cfg(target_os = "linux")]
     if matches!(action, Action::SetWaylandMode { .. }) && window.label() != CONSOLE {
-        return;
+        return Ok(());
+    }
+    #[cfg(all(
+        target_os = "macos",
+        feature = "profile-full",
+        not(feature = "profile-controller")
+    ))]
+    if let Action::OpenPermission { pane } = action {
+        use host::macos::PrivacyPane;
+
+        let review_pane = match pane {
+            PermissionPane::ReviewScreen => Some(PrivacyPane::ScreenRecording),
+            PermissionPane::ReviewInput => Some(PrivacyPane::Accessibility),
+            PermissionPane::Screen | PermissionPane::Input => None,
+        };
+        if let Some(review_pane) = review_pane {
+            let hosting = app
+                .state::<AppState>()
+                .services
+                .lock()
+                .unwrap()
+                .host
+                .is_some();
+            authorize_permission_review(window.label(), hosting)?;
+            host::macos::review_privacy_settings(review_pane);
+            return Ok(());
+        }
     }
     #[cfg(not(target_os = "linux"))]
     let _ = window;
     do_action(&app, action);
+    Ok(())
+}
+
+#[cfg(all(
+    target_os = "macos",
+    feature = "profile-full",
+    not(any(feature = "profile-agent", feature = "profile-controller"))
+))]
+fn authorize_permission_review(window_label: &str, hosting: bool) -> Result<(), Problem> {
+    if window_label == CONSOLE && hosting {
+        Ok(())
+    } else {
+        Err(Problem::NoSession)
+    }
 }
 
 #[cfg(not(feature = "profile-agent"))]
@@ -2309,6 +2364,91 @@ pub(crate) fn enable_dpi_awareness() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn open_permission_deserializes_only_known_panes() {
+        let parse = |pane| {
+            serde_json::from_value::<Action>(
+                serde_json::json!({ "cmd": "openPermission", "pane": pane }),
+            )
+        };
+        assert!(matches!(
+            parse("screen"),
+            Ok(Action::OpenPermission {
+                pane: PermissionPane::Screen
+            })
+        ));
+        assert!(matches!(
+            parse("input"),
+            Ok(Action::OpenPermission {
+                pane: PermissionPane::Input
+            })
+        ));
+        #[cfg(all(
+            target_os = "macos",
+            feature = "profile-full",
+            not(feature = "profile-controller")
+        ))]
+        {
+            assert!(matches!(
+                parse("reviewScreen"),
+                Ok(Action::OpenPermission {
+                    pane: PermissionPane::ReviewScreen
+                })
+            ));
+            assert!(matches!(
+                parse("reviewInput"),
+                Ok(Action::OpenPermission {
+                    pane: PermissionPane::ReviewInput
+                })
+            ));
+        }
+        #[cfg(not(all(
+            target_os = "macos",
+            feature = "profile-full",
+            not(feature = "profile-controller")
+        )))]
+        for pane in ["reviewScreen", "reviewInput"] {
+            assert!(parse(pane).is_err());
+        }
+        assert!(parse("unknown").is_err());
+        for payload in [
+            serde_json::json!({ "cmd": "openPermission" }),
+            serde_json::json!({ "cmd": "reviewPermission", "pane": "screen" }),
+            serde_json::json!({ "cmd": "unknown", "pane": "screen" }),
+        ] {
+            assert!(serde_json::from_value::<Action>(payload).is_err());
+        }
+    }
+
+    #[cfg(all(
+        target_os = "macos",
+        feature = "profile-full",
+        not(any(feature = "profile-agent", feature = "profile-controller"))
+    ))]
+    #[test]
+    fn review_permission_requires_console_and_running_host() {
+        assert!(authorize_permission_review(CONSOLE, true).is_ok());
+        for (label, hosting) in [(CONSOLE, false), ("viewer", true), ("viewer", false)] {
+            assert!(matches!(
+                authorize_permission_review(label, hosting),
+                Err(Problem::NoSession)
+            ));
+        }
+    }
+
+    #[test]
+    fn tray_does_not_parse_permission_review_payloads() {
+        let hub = status::new_hub();
+        for id in [
+            "reviewScreen",
+            "reviewInput",
+            r#"{"cmd":"openPermission","pane":"reviewScreen"}"#,
+            r#"{"cmd":"openPermission","pane":"reviewInput"}"#,
+        ] {
+            assert!(tray::toggle_action(&hub.borrow(), id).is_none());
+        }
+    }
 
     #[test]
     fn host_state_default_and_false_preserve_host_view_json() {

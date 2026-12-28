@@ -544,7 +544,16 @@ function HostPage({ host }: { host: HostState }) {
       )}
 
       {OS === "mac" && host.available && running && typeof checkMacPermissions === "function" && (
-        <MacPermissionCheck check={() => checkMacPermissions.call(localHost)} viewOnly={host.viewOnly === true} />
+        <MacPermissionCheck
+          check={() => checkMacPermissions.call(localHost)}
+          viewOnly={host.viewOnly === true}
+          onReview={localHost && typeof localHost.run === "function"
+            ? (pane) => localHost.run({
+                cmd: "openPermission",
+                pane: pane === "input" ? "reviewInput" : "reviewScreen",
+              })
+            : undefined}
+        />
       )}
 
       {host.privacySettings && (

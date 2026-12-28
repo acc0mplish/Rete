@@ -347,7 +347,7 @@ export type HostAction =
   | { cmd: "startService" }
   | { cmd: "setPauseAwdl"; on: boolean }
   | { cmd: "repairAwdl" }
-  | { cmd: "openPermission"; pane: "screen" | "input" }
+  | { cmd: "openPermission"; pane: "screen" | "input" | "reviewScreen" | "reviewInput" }
   | { cmd: "uninstall" }
   | { cmd: "quit" };
 

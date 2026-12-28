@@ -137,6 +137,18 @@ pub fn open_privacy_settings(pane: PrivacyPane) {
     }
 }
 
+/// Opens the selected privacy pane without checking or requesting permissions.
+pub fn review_privacy_settings(pane: PrivacyPane) {
+    open_pane(review_privacy_anchor(pane));
+}
+
+fn review_privacy_anchor(pane: PrivacyPane) -> &'static str {
+    match pane {
+        PrivacyPane::ScreenRecording => "Privacy_ScreenCapture",
+        PrivacyPane::Accessibility => "Privacy_Accessibility",
+    }
+}
+
 fn open_pane(anchor: &str) {
     let url = format!("x-apple.systempreferences:com.apple.preference.security?{anchor}");
     // 在后台等 open 退出（不等的话会留下僵尸进程），不阻塞菜单事件
@@ -371,6 +383,18 @@ pub fn raise_thread_qos() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn review_privacy_settings_maps_to_fixed_anchors() {
+        assert_eq!(
+            review_privacy_anchor(PrivacyPane::ScreenRecording),
+            "Privacy_ScreenCapture"
+        );
+        assert_eq!(
+            review_privacy_anchor(PrivacyPane::Accessibility),
+            "Privacy_Accessibility"
+        );
+    }
 
     #[test]
     fn automatic_input_prompt_waits_for_screen_and_only_runs_once() {

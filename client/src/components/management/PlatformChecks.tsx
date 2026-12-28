@@ -121,6 +121,22 @@ function PlatformFields({ preflight }: { preflight: PlatformPreflight }) {
   );
 }
 
+function macReportNext({ screen, input }: Extract<PlatformPreflight, { screen: string }>, historical: boolean) {
+  if (historical) {
+    return "이전 보고입니다. 현장 사용자가 현재 앱에서 두 권한을 수동으로 다시 확인하세요.";
+  }
+  if (screen === "restart-required" || input === "restart-required") {
+    return "재실행 필요 상태가 보고됐습니다. 현장 사용자가 현재 앱에서 권한을 확인하고, 앱에서도 재실행이 필요하다고 표시되면 재실행한 뒤 수동으로 다시 확인하세요.";
+  }
+  if (screen !== "granted") {
+    return "현장 사용자가 화면 기록 권한부터 확인한 뒤 입력 제어 권한을 확인하세요. 권한을 변경했다면 앱에서 수동으로 다시 확인하세요.";
+  }
+  if (input !== "granted") {
+    return "현장 사용자가 입력 제어 권한을 확인하세요. 권한을 변경했다면 앱에서 수동으로 다시 확인하세요.";
+  }
+  return "두 권한이 허용된 것으로 보고됐습니다. 현재 상태가 필요하면 현장 사용자가 앱에서 수동으로 다시 확인하세요.";
+}
+
 export function PlatformChecks({ os, preflight, historical, receivedAt }: {
   os: DeviceOs;
   preflight: PlatformPreflight;
@@ -151,6 +167,10 @@ export function PlatformChecks({ os, preflight, historical, receivedAt }: {
           {!historical && macPreflight.screen === "granted" && macPreflight.input === "granted" && (
             <p>두 권한이 허용된 것으로 보고됐어도 현재 앱의 상태가 필요하면 현장에서 다시 확인하세요.</p>
           )}
+          <p data-testid="mac-report-next">
+            {macReportNext(macPreflight, historical)}
+            {" "}관리자 화면의 동작으로 현장 기기의 로컬 점검이 실행되지 않습니다.
+          </p>
         </div>
       )}
       <dl className="mgmt-detail__fields">

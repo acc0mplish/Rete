@@ -26,3 +26,8 @@
 .mac-permission-results .row-status {
   margin-block-start: 2px;
 }
+
+.mac-permission-review-button,
+.mac-permission-review-hint {
+  margin-block-start: var(--klic-component-field-spacing-internal, .5rem);
+}
