@@ -1465,6 +1465,7 @@ export interface MemberScopeQuery {
   readonly team?: string;
   readonly name?: string;
   readonly grant?: string;
+  readonly unassigned?: true;
 }
 
 export type MemberScopeItem = {
