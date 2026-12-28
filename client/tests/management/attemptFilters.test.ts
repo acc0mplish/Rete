@@ -71,6 +71,7 @@ test("attempt results show whole-page filter counts and keep same-sequence check
   assert.match(html, /<dt>수신 확인<\/dt><dd>1대<\/dd>/);
   assert.match(html, /<dt>동일 순번 보고 수락<\/dt><dd>0대<\/dd>/);
   assert.match(html, /<dt>결과 미확인<\/dt><dd>1대<\/dd>/);
+  assert.match(html, /data-testid="batch-manual-count"[^>]*>수동 대조 1대</);
   assert.match(html, /결과 3대 \/ 전체 3대/);
   const rows = html.split('data-testid="batch-watch-row"').slice(1);
   assert.equal(rows.length, 3);
@@ -78,6 +79,8 @@ test("attempt results show whole-page filter counts and keep same-sequence check
     assert.match(rows[index], /data-testid="batch-attempt-evidence"/);
     assert.ok(rows[index].includes(attemptLabels[kind]));
   }
+  assert.match(rows[0], /<dt>상태<\/dt><dd>수신 확인<\/dd>/);
+  assert.match(rows[0], /<dt>안내<\/dt><dd>결과 미확인[^<]*저널[^<]*대조/);
 });
 
 test("controlled evidence and generation selections coexist with whole-page counts", () => {
@@ -91,6 +94,30 @@ test("controlled evidence and generation selections coexist with whole-page coun
   assert.match(selectMarkup(html, "kind"), /value="checking" selected="">결과 미확인[^<]*1대/);
   assert.match(selectMarkup(html, "generation"), /value="2" selected="">[^<]*1대/);
   assert.match(selectMarkup(html, "generation"), /value="10"[^>]*>[^<]*2대/);
+  const description = html.match(/<p\b[^>]*>([^<]*후속 점검[^<]*)<\/p>/)?.[1] ?? "";
+  assert.match(description, /결과 미확인/);
+  assert.match(description, /세 번째 점유 시작 전 만료/);
+  assert.match(description, /상태, 검색어, 시도 근거, 등록 세대 조건도 모두 적용/);
+});
+
+test("attempt results show manual guidance after the third lease expires before starting", () => {
+  const html = render({
+    ...selected,
+    asOf: "2026-12-27T00:04:00.000Z",
+    attempts: selected.attempts!.map((row, index) => index === 1 ? {
+      ...row,
+      attempts: [0, 1, 2].map(minute => ({
+        attempt: minute + 1, sequence: 43, state: "expired" as const, startedAt: null,
+        claimedAt: `2026-12-27T00:0${minute}:00.000Z`,
+        expiresAt: `2026-12-27T00:0${minute + 1}:00.000Z`,
+      })),
+    } : row),
+  });
+  assert.match(html, /data-testid="batch-manual-count"[^>]*>수동 대조 2대</);
+  assert.match(html, /후속 점검 대상[^<]*결과 미확인[^<]*세 번째 점유[^<]*만료[^<]*재실행 대상이 아닙니다/);
+  const rows = html.split('data-testid="batch-watch-row"').slice(1);
+  assert.equal(rows.length, 3);
+  assert.match(rows[1], /<dt>안내<\/dt><dd>점유 3회 한도[^<]*저널[^<]*수동으로 대조/);
 });
 
 test("ordinary and follow-up pages retain existing controls without attempt evidence", () => {
@@ -103,7 +130,7 @@ test("ordinary and follow-up pages retain existing controls without attempt evid
   };
   for (const page of [ordinary, followUp]) {
     const html = render(page);
-    assert.doesNotMatch(html, /data-testid="batch-attempt-(kind|generation|evidence)"|batch-attempts-summary/);
+    assert.doesNotMatch(html, /data-testid="batch-attempt-(kind|generation|evidence)"|batch-attempts-summary|batch-manual-count|수동 대조/);
     for (const control of ["filter", "search", "attention", "clear"]) {
       assert.ok(html.includes(`data-testid="batch-watch-${control}"`));
     }

@@ -1,4 +1,5 @@
-import type { BatchDeviceDetail, BatchWatchItem, DeviceId } from "./contracts.ts";
+import { validReportWatchOperationId } from "../../../management/reportWatch.ts";
+import type { BatchDeviceDetail, BatchWatchItem, BatchWatchPage, DeviceId } from "./contracts.ts";
 
 type WatchState = BatchWatchItem["state"];
 type WatchGroup = "excluded" | "waiting" | "received" | "unfinished";
@@ -31,12 +32,25 @@ export function watchAdvice(state: WatchState): string {
   return advice[state];
 }
 
+export function manualAttemptIds(rows: NonNullable<BatchWatchPage["attempts"]>): ReadonlySet<DeviceId> {
+  const ids = new Set<DeviceId>();
+  for (const { id, watchId, attempts } of rows) {
+    if (!validReportWatchOperationId(watchId)) continue;
+    const latest = attempts.at(-1);
+    if (latest?.state === "checking" || (latest?.attempt === 3 && latest.state === "expired")) {
+      ids.add(id);
+    }
+  }
+  return ids;
+}
+
 export function filterWatchItems(
   items: readonly BatchWatchItem[],
   state: WatchState | "all",
   query: string,
   attentionOnly: boolean,
   followUp?: ReadonlyMap<DeviceId, Pick<BatchDeviceDetail, "status">>,
+  manual?: ReadonlySet<DeviceId>,
 ): BatchWatchItem[] {
   const search = query.trim().toLowerCase();
   return items.filter(item => {
@@ -44,7 +58,7 @@ export function filterWatchItems(
     const group = watchGroup(item.state);
     const current = followUp?.get(item.id);
     if (attentionOnly && group !== "excluded" && group !== "unfinished"
-      && (!current || current.status === "normal")) return false;
+      && (!current || current.status === "normal") && !manual?.has(item.id)) return false;
     return !search
       || item.id.toLowerCase().includes(search)
       || (item.watchId?.toLowerCase().includes(search) ?? false);

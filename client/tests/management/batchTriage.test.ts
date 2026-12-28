@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { BatchWatchItem } from "../../src/components/management/contracts.ts";
-import { filterWatchItems, watchAdvice, watchGroup } from "../../src/components/management/batchTriage.ts";
+import type { BatchWatchItem, BatchWatchPage, ReportWatchAttempt } from "../../src/components/management/contracts.ts";
+import { filterWatchItems, manualAttemptIds, watchAdvice, watchGroup } from "../../src/components/management/batchTriage.ts";
 
 const expected = {
   busy: ["excluded", /진행 중인 확인 작업/],
@@ -48,4 +48,54 @@ test("상태, 후속 점검, ID 검색을 함께 적용하고 입력을 보존�
   assert.deepEqual(filterWatchItems(items, "waiting", "abc", false), [waiting]);
   assert.deepEqual(filterWatchItems(items, "all", "null", false), []);
   assert.deepEqual(items, original);
+});
+
+function attemptHistory(count: number, latestState: ReportWatchAttempt["state"] = "expired"): ReportWatchAttempt[] {
+  const start = Date.parse("2026-12-28T01:00:00.000Z");
+  return Array.from({ length: count }, (_, index) => {
+    const claimedAt = start + index * 60_000;
+    const state = index === count - 1 ? latestState : "expired";
+    return {
+      attempt: index + 1,
+      state,
+      sequence: 42,
+      claimedAt: new Date(claimedAt).toISOString(),
+      startedAt: state === "expired" ? null : new Date(claimedAt + 1_000).toISOString(),
+      expiresAt: new Date(claimedAt + 60_000).toISOString(),
+    };
+  });
+}
+
+test("최신 설치본 시도에서 결과 미확인과 3회 점유 만료만 수동 대조에 포함한다", () => {
+  const rows = [
+    { id: "checking", watchId: "10000000-0000-4000-8000-000000000001", attempts: attemptHistory(1, "checking") },
+    { id: "expired-3", watchId: "10000000-0000-4000-8000-000000000002", attempts: attemptHistory(3) },
+    { id: "expired-1", watchId: "10000000-0000-4000-8000-000000000003", attempts: attemptHistory(1) },
+    { id: "expired-2", watchId: "10000000-0000-4000-8000-000000000004", attempts: attemptHistory(2) },
+    { id: "malformed", watchId: "watch-invalid", attempts: attemptHistory(1, "checking") },
+    { id: "excluded", watchId: null, attempts: attemptHistory(1, "checking") },
+    { id: "started", watchId: "10000000-0000-4000-8000-000000000005", attempts: attemptHistory(3, "started") },
+    { id: "received", watchId: "10000000-0000-4000-8000-000000000006", attempts: attemptHistory(3, "received") },
+    { id: "none", watchId: "10000000-0000-4000-8000-000000000007", attempts: [] },
+  ] satisfies NonNullable<BatchWatchPage["attempts"]>;
+
+  assert.deepEqual(manualAttemptIds(rows), new Set(["checking", "expired-3"]));
+});
+
+test("수동 대조와 기존 후속 점검을 합치고 상태와 검색을 함께 적용한다", () => {
+  const checking = item("device-1", "received", "12abcdef-0000-4000-8000-000000000008");
+  const expired = item("device-2", "waiting", "10000000-0000-4000-8000-000000000009");
+  const existing = item("device-3", "expired", "10000000-0000-4000-8000-000000000010");
+  const other = item("device-4", "waiting", "10000000-0000-4000-8000-000000000011");
+  const items = Object.freeze([checking, expired, existing, other]);
+  const manual = manualAttemptIds([
+    { id: checking.id, watchId: checking.watchId, attempts: attemptHistory(1, "checking") },
+    { id: expired.id, watchId: expired.watchId, attempts: attemptHistory(3) },
+  ]);
+
+  assert.deepEqual(filterWatchItems(items, "all", "", true, undefined, manual), [checking, expired, existing]);
+  assert.deepEqual(filterWatchItems(items, "received", "  ABCDEF  ", true, undefined, manual), [checking]);
+  assert.deepEqual(filterWatchItems(items, "waiting", "device-", true, undefined, manual), [expired]);
+  assert.deepEqual(filterWatchItems(items, "waiting", "ABCDEF", true, undefined, manual), []);
+  assert.deepEqual(filterWatchItems(items, "all", "", true), [existing]);
 });

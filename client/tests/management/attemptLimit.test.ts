@@ -27,6 +27,7 @@ const asOf = "2026-12-28T01:45:01.000Z";
 const watchLimit = /data-testid="watch-attempt-limit"/;
 const batchLimit = /data-testid="batch-attempt-limit"/;
 const button = /<button\b|role="button"/i;
+const watchId = (suffix: number) => `00000000-0000-4000-8000-${String(suffix).padStart(12, "0")}`;
 
 function attemptHistory(count: number, latestState: ReportWatchAttempt["state"] = "expired"): ReportWatchAttempt[] {
   return Array.from({ length: count }, (_, index) => {
@@ -76,25 +77,28 @@ test("SSR keeps third-attempt checking, started, and received separate from the 
 test("SSR counts only qualifying devices in a mixed batch", () => {
   const otherRows: AttemptRow[] = [
     { id: "excluded", watchId: null, attempts: [] },
-    { id: "unattempted", watchId: "watch-empty", attempts: [] },
-    { id: "first-expired", watchId: "watch-first", attempts: attemptHistory(1) },
-    { id: "second-expired", watchId: "watch-second", attempts: attemptHistory(2) },
-    { id: "checking", watchId: "watch-checking", attempts: attemptHistory(3, "checking") },
-    { id: "started", watchId: "watch-started", attempts: attemptHistory(3, "started") },
-    { id: "received", watchId: "watch-received", attempts: attemptHistory(3, "received") },
+    { id: "unattempted", watchId: watchId(1), attempts: [] },
+    { id: "first-expired", watchId: watchId(2), attempts: attemptHistory(1) },
+    { id: "second-expired", watchId: watchId(3), attempts: attemptHistory(2) },
+    { id: "checking", watchId: watchId(4), attempts: attemptHistory(3, "checking") },
+    { id: "started", watchId: watchId(5), attempts: attemptHistory(3, "started") },
+    { id: "received", watchId: watchId(6), attempts: attemptHistory(3, "received") },
   ];
   const withoutLimit = renderToStaticMarkup(createElement(BatchAttemptSummary, { rows: otherRows, asOf }));
   assert.doesNotMatch(withoutLimit, batchLimit);
+  assert.match(withoutLimit, /data-testid="batch-manual-count"[^>]*>수동 대조 1대</);
   assert.doesNotMatch(withoutLimit, button);
 
   const cappedRows: AttemptRow[] = [
-    { id: "third-expired-a", watchId: "watch-capped-a", attempts: attemptHistory(3) },
-    { id: "third-expired-b", watchId: "watch-capped-b", attempts: attemptHistory(3) },
+    { id: "third-expired-a", watchId: watchId(7), attempts: attemptHistory(3) },
+    { id: "third-expired-b", watchId: watchId(8), attempts: attemptHistory(3) },
   ];
   const rows = [cappedRows[0], ...otherRows, cappedRows[1]];
   const summary = renderToStaticMarkup(createElement(BatchAttemptSummary, { rows, asOf }));
   assert.match(summary, /시도 조회 제외<\/dt><dd>1대/);
   assert.match(summary, /결과 미확인<\/dt><dd>1대/);
+  assert.match(summary, /data-testid="batch-manual-count"[^>]*>수동 대조 3대</);
+  assert.match(summary, /수동 대조 대상[^<]*저널[^<]*예정 보고 순번[^<]*다시 실행하지 마세요/);
   const limitNotice = summary.match(/data-testid="batch-attempt-limit"[^>]*>([^<]*)/)?.[1] ?? "";
   assert.match(limitNotice, /2\s*대/);
   assert.match(limitNotice, /저널.*예정 보고 순번.*수동/);

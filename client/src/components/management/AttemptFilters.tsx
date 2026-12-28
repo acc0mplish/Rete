@@ -57,7 +57,8 @@ export function AttemptFilters({ items, evidence, kind, generation, onChange }: 
     </div>
     <p id={descriptionId}>
       시도 근거는 기기별 최근 시도를 기준으로 합니다. 옵션별 대수는 전체 기기 기준입니다.
-      후속 점검 여부는 기존 조건으로 별도 판단합니다.
+      후속 점검만 선택하면 기존 점검 대상과 개별 확인 작업의 최근 시도가 결과 미확인이거나 세 번째 점유 시작 전 만료된 기기를 포함합니다.
+      선택한 상태, 검색어, 시도 근거, 등록 세대 조건도 모두 적용됩니다.
     </p>
   </>;
 }

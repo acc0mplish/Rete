@@ -20,7 +20,7 @@ import { RetryPanel } from "./RetryPanel.tsx";
 import { matchesRetryResult, prepareWatchRetry, retryNoticeKind, type RetryPlan } from "./prepareWatchRetry.ts";
 import { watchTime } from "./WatchAttempts.tsx";
 import { canRecheck, compareRecheck, type RecheckRow } from "./batchRecheck.ts";
-import { filterWatchItems, watchAdvice } from "./batchTriage.ts";
+import { filterWatchItems, manualAttemptIds, watchAdvice } from "./batchTriage.ts";
 import "./batchWatch.css";
 import "./batchRecheck.css";
 
@@ -429,7 +429,10 @@ function BatchWatchResultView({ page, filters, onFilter, readDevice, onAccessErr
   const selection = followUp && !builds && !versions ? recheck : undefined;
   const buildsByDevice = new Map(builds?.map(({ id, build }) => [id, build]));
   const versionsByDevice = new Map(versions?.map(row => [row.id, row]));
-  const triagedItems = filterWatchItems(page.items, filters.state, filters.query, filters.attentionOnly, followUpByDevice);
+  const manual = evidence && page.attempts ? manualAttemptIds(page.attempts) : undefined;
+  const triagedItems = filterWatchItems(
+    page.items, filters.state, filters.query, filters.attentionOnly, followUpByDevice, manual,
+  );
   const matchingItems = currentStatus === "all" ? triagedItems :
     triagedItems.filter(item => followUpByDevice.get(item.id)?.status === currentStatus);
   const items = evidence ? matchingItems.filter(item =>
@@ -474,7 +477,9 @@ function BatchWatchResultView({ page, filters, onFilter, readDevice, onAccessErr
     </label>
     <p id={attentionDescriptionId}>{followUp
       ? "원작업에서 제외되거나 미완료된 기기와 현재 보고 상태가 정상 외인 기기를 표시합니다."
-      : "후속 점검 대상은 보고 정지, 기존 확인 진행 중, 만료, 중단, 취소 상태입니다."}</p>
+      : "후속 점검 대상은 보고 정지, 기존 확인 진행 중, 만료, 중단, 취소 상태입니다."}
+      {evidence && " 설치본 시도 결과 미확인과 세 번째 점유가 시작 전에 만료된 기기도 포함합니다. 이 기기는 수동 대조 대상이며 재실행 대상이 아닙니다."}
+    </p>
     {evidence && <AttemptFilters items={page.items} evidence={evidence} kind={kind} generation={generation}
       onChange={(nextKind, nextGeneration) => {
         device.close();
@@ -511,6 +516,7 @@ function BatchWatchResultView({ page, filters, onFilter, readDevice, onAccessErr
             <dt>{followUp ? "원작업 상태" : "상태"}</dt><dd>{labels[item.state]}</dd>
             <dt>안내</dt><dd>{rowEvidence === "checking"
               ? "결과 미확인. 반복 실행을 피하고 현장 저널과 예정 순번을 대조하세요."
+              : manual?.has(item.id) ? "점유 3회 한도 도달. 현장 설치본 저널과 예정 보고 순번을 수동으로 대조하세요."
               : followUpRow?.status === "outage" ? "재확인 전에 사업장 수집 경로를 점검하세요."
               : watchAdvice(item.state)}</dd>
             <dt>종료 시각</dt><dd>{item.finishedAt === null ? "—" : watchTime(item.finishedAt)}</dd>
