@@ -30,7 +30,9 @@
 
 발급·소비 성공(`issued`, `consumed`)과 등록부에서 판정한 실패(`failed`)는 로컬 SQLite의 `enrollment_code_audit`에 기록한다. 발급·소비 변경과 감사 기록은 같은 트랜잭션에서 저장하고 대조한다. 저장 또는 대조 오류 시 해당 트랜잭션을 롤백하고 `503 unavailable`을 반환한다. 오류가 해소되면 관리자 상태 조회(`GET /api/management/enrollment-code-status/:id`)로 현재 승인 근거와 코드 상태를 확인한 뒤, 여전히 유효한 요청만 수동으로 다시 시도한다. 소비된 코드는 재사용할 수 없다.
 
-개발용 `POST /api/development/v1/enrollment-code-check`는 등록부 전체에서 최근 60초 동안 최대 5회 시도할 수 있다. 본문 검증에 실패하거나 코드 소비가 롤백된 시도도 한도에 포함된다. `429 rate-limited`를 받으면 한도에 여유가 생길 때까지 기다린 뒤 코드가 여전히 유효한지 확인한다.
+개발용 `POST /api/development/v1/enrollment-code-check`는 등록부 전체에서 최근 60초 동안 최대 5회 시도할 수 있다. 한도 기록을 저장하고 대조할 수 없으면 본문을 읽거나 코드를 소비하기 전에 `503 unavailable`을 반환한다. 한도에 기록된 시도는 본문 검증에 실패하거나 코드 소비가 롤백되어도 집계에 남는다. 한도에 도달하면 `429 rate-limited`를 반환한다. 한도에 여유가 생길 때까지 기다린 뒤 코드가 여전히 유효한지 확인한다.
+
+브라우저는 표시를 시작할 때 남은 시간과 단조 시계 기준점을 고정한다. 벽시계가 앞으로 보정되면 코드가 더 일찍 숨겨질 수 있고, 뒤로 보정되거나 멈춰도 처음 정한 표시 기한은 늘어나지 않는다. 화면에서 코드를 숨기는 시점과 별개로 서버는 발급 후 10분 만료와 1회 사용을 적용한다.
 
 정책 대조(PRD-150)는 관리자 전용 `GET /api/management/clients?policyReport=terminal:different`처럼 `terminal`·`clipboard.text-image` 모듈에 `:same`(일치), `:different`(차이), `:unverified`(미확인)를 지정해 그룹 대조의 로컬·유효 정책 일치·차이·미확인을 조회한다. 기존 `:unknown`은 유효값 미확인, `:unverified`는 최신 이력까지 검증할 수 없는 경우다. 결과는 목록 조회 시점에 다시 확인한 값이며 설치 성공을 보증하지 않는다.
 

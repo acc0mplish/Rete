@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { displayRemaining } from "./enrollmentDisplayWindow.ts";
 import { EnrollmentCodeStatusPanel } from "./EnrollmentCodeStatusPanel.tsx";
 import type { EnrollmentCodePanelProps } from "./EnrollmentCodeStatusPanel.tsx";
 import {
@@ -39,23 +40,36 @@ function IssueCode({ verifiedAt, ...props }: EnrollmentCodePanelProps & {
   const data = state.kind === "visible" ? state.data : null;
   const fresh = enrollmentCodeWindow(verifiedAt, now);
   useLayoutEffect(() => {
-    if (state.kind !== "idle" && !data) return;
+    if (state.kind !== "idle") return;
     const instant = Date.now();
-    if (data && !enrollmentCodeWindow(data.issuedAt, instant)) {
-      issue.current?.hide();
-      return;
-    }
-    const start = Date.parse(data?.issuedAt ?? verifiedAt);
-    const end = Date.parse(data?.expiresAt ?? verifiedAt) + (data ? 0 : ENROLLMENT_CODE_LIFETIME);
+    const start = Date.parse(verifiedAt);
+    const end = start + ENROLLMENT_CODE_LIFETIME;
     const boundary = instant < start ? start : end;
     const delay = boundary > instant ? Math.min(1_000, boundary - instant) : 1_000;
-    const timer = window.setTimeout(() => {
-      const next = Date.now();
-      if (data && !enrollmentCodeWindow(data.issuedAt, next)) issue.current?.hide();
-      else setNow(next);
-    }, delay);
+    const timer = window.setTimeout(() => setNow(Date.now()), delay);
     return () => window.clearTimeout(timer);
-  }, [state.kind, data, verifiedAt, now]);
+  }, [state.kind, verifiedAt, now]);
+
+  useLayoutEffect(() => {
+    if (!data) return;
+    const current = issue.current;
+    const expiresAt = Date.parse(data.expiresAt);
+    const initialWall = Date.now();
+    const initialMono = performance.now();
+    const initialRemaining = displayRemaining(expiresAt, initialWall, initialMono, initialWall, initialMono);
+    if (!initialRemaining || !enrollmentCodeWindow(data.issuedAt, initialWall)) {
+      current?.hide();
+      return;
+    }
+
+    const poll = () => {
+      const remaining = displayRemaining(expiresAt, initialWall, initialMono, Date.now(), performance.now());
+      if (remaining > 0) timer = window.setTimeout(poll, Math.min(1_000, remaining));
+      else flushSync(() => current?.hide());
+    };
+    let timer = window.setTimeout(poll, Math.min(1_000, initialRemaining));
+    return () => window.clearTimeout(timer);
+  }, [data]);
 
   return <section className="enrollment-code" aria-label="시험용 일회용 등록 코드">
     <p>개발 환경 시험용 코드입니다. 발급 후 10분간 유효하며 화면에는 한 번만 표시됩니다.

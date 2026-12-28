@@ -178,6 +178,84 @@ test('installation rejects credentials and malformed input and masks failures be
   assert.equal(calls, 2);
 });
 
+test('quota storage and clock failures leave enrollment untouched and allow a repaired retry', async t => {
+  const table = 'development_enrollment_rate_limit';
+  const faults = [
+    ['ignored insert', 'BEFORE INSERT', 'SELECT RAISE(IGNORE)', false],
+    ['ignored update', 'BEFORE UPDATE', 'SELECT RAISE(IGNORE)'],
+    ['deleted insert', 'AFTER INSERT', `DELETE FROM ${table}`, false],
+    ['deleted update', 'AFTER UPDATE', `DELETE FROM ${table}`],
+    ['changed attempts', 'AFTER UPDATE', `UPDATE ${table} SET attempts = '[99000]'`],
+    ['changed observation', 'AFTER UPDATE', `UPDATE ${table} SET observed_at = 100001`],
+    ['aborted write', 'BEFORE UPDATE', "SELECT RAISE(ABORT, 'fixture failure')"],
+  ];
+  const invalidStates = [
+    [-1, '[0]'], [Number.MAX_SAFE_INTEGER + 1, '[99000]'],
+    [99_000, '{'], [99_000, '{}'], [99_000, '[]'],
+    [99_000, '[99000,99000,99000,99000,99000,99000]'],
+    [99_000, '[99000,98000]'], [99_000, '[-1]'], [99_000, '[98999.5]'],
+    [99_000, '["99000"]'], [99_000, '[99001]'], [99_000, '[39000]'],
+    [99_000, '[ 99000 ]'],
+  ];
+  const cases = [
+    ...faults.map(([name, event, statement, seed = true]) => [name, ({ db }) => {
+      db.exec(`CREATE TRIGGER fault ${event} ON ${table} BEGIN ${statement}; END`);
+      return () => db.exec('DROP TRIGGER fault');
+    }, seed]),
+    ...invalidStates.map(([observedAt, attempts]) => [
+      `invalid stored state ${observedAt} ${attempts}`,
+      ({ write }) => {
+        write.run(observedAt, attempts);
+        return () => write.run(99_000, '[99000]');
+      }, true,
+    ]),
+    ...[-1, 99_999.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1, '100000'].map(value => [
+      `invalid ${typeof value} clock ${value}`,
+      ({ setTime }) => {
+        setTime(value);
+        return () => setTime(100_000);
+      }, true,
+    ]),
+  ];
+  for (const [name, inject, seed] of cases) {
+    await t.test(name, async t => {
+      const path = database(t);
+      let time = 100_000;
+      const limiter = createEnrollmentCodeLimiter(path, () => time);
+      t.after(limiter.close);
+      const db = new DatabaseSync(path);
+      t.after(() => db.close());
+      const rows = db.prepare(`SELECT CAST(observed_at AS TEXT) AS observed_at, attempts FROM ${table}`);
+      const write = db.prepare(`UPDATE ${table} SET observed_at = ?, attempts = ?`);
+      if (seed) db.prepare(`INSERT INTO ${table} VALUES (1, ?, ?)`).run(99_000, '[99000]');
+      const repair = inject({ db, write, setTime: value => { time = value; } });
+      const before = rows.all();
+      let consumed = 0;
+      const routes = enrollmentCodeRoutes({
+        enrollmentCodesCurrent,
+        checkEnrollmentCode() { consumed++; return { consumed: true }; },
+      }, origin, limiter);
+      const body = installBody();
+      const failed = await exchange(routes, checkPath, { body });
+      expect(failed, 503, 'unavailable');
+      assert.deepEqual(failed.body, { code: 'unavailable' });
+      assert.equal(failed.read(), false);
+      assert.equal(consumed, 0);
+      assert.deepEqual(rows.all(), before);
+
+      repair();
+      const retried = await exchange(routes, checkPath, { body });
+      expect(retried, 200);
+      assert.deepEqual(retried.body, { consumed: true });
+      assert.equal(retried.read(), true);
+      assert.equal(consumed, 1);
+      assert.deepEqual(rows.all().map(({ observed_at, attempts }) => [observed_at, attempts]), [
+        ['100000', seed ? '[99000,100000]' : '[100000]'],
+      ]);
+    });
+  }
+});
+
 test('six overlapping requests share one bucket and exact rolling expiry survives restart and rollback', async t => {
   const path = database(t);
   let time = 100_000;

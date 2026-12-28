@@ -17,6 +17,23 @@ function hasBodyFraming(req) {
   return encoding || (length && (length.length !== 1 || length[0] !== '0'));
 }
 
+function validTimestamp(value) {
+  return Number.isSafeInteger(value) && value >= 0;
+}
+
+function readAttempts(state) {
+  const { observed_at: observedAt, attempts: stored } = state;
+  const attempts = JSON.parse(stored);
+  if (!validTimestamp(observedAt) || !Array.isArray(attempts) ||
+      attempts.length < 1 || attempts.length > ATTEMPT_LIMIT ||
+      JSON.stringify(attempts) !== stored || attempts.some((at, index) =>
+        !validTimestamp(at) || at > observedAt || observedAt - at >= WINDOW_MS ||
+        (index > 0 && at < attempts[index - 1]))) {
+    throw new RequestError(503, 'unavailable');
+  }
+  return attempts;
+}
+
 export function createEnrollmentCodeLimiter(path, now = Date.now) {
   const db = new DatabaseSync(path);
   try {
@@ -40,12 +57,20 @@ export function createEnrollmentCodeLimiter(path, now = Date.now) {
           // Hold the writer lock across the registry's separate read and the quota update.
           if (!isCurrent()) throw new RequestError(404, 'not-found');
           const state = read.get();
+          const currentTime = now();
+          if (!validTimestamp(currentTime)) throw new RequestError(503, 'unavailable');
+          const previousAttempts = state ? readAttempts(state) : [];
           // Preserve quota across clock rollback until wall time catches up.
-          const observedAt = Math.max(now(), state?.observed_at ?? 0);
-          const attempts = state ? JSON.parse(state.attempts).filter(at => observedAt - at < WINDOW_MS) : [];
+          const observedAt = Math.max(currentTime, state?.observed_at ?? 0);
+          const attempts = previousAttempts.filter(at => observedAt - at < WINDOW_MS);
           const allowed = attempts.length < ATTEMPT_LIMIT;
           if (allowed) attempts.push(observedAt);
-          save.run(observedAt, JSON.stringify(attempts));
+          const stored = JSON.stringify(attempts);
+          if (save.run(observedAt, stored).changes !== 1) throw new RequestError(503, 'unavailable');
+          const saved = read.get();
+          if (saved?.observed_at !== observedAt || saved.attempts !== stored) {
+            throw new RequestError(503, 'unavailable');
+          }
           db.exec('COMMIT');
           return allowed;
         } catch (error) {
@@ -85,7 +110,14 @@ export function enrollmentCodeRoutes(registry, origin, limiter, authorize) {
   }
 
   async function check(req, res) {
-    if (!limiter.take(isCurrent)) return rejectRequest(res, 429, 'rate-limited');
+    let allowed;
+    try {
+      allowed = limiter.take(isCurrent);
+    } catch (error) {
+      if (error instanceof RequestError && error.status === 404) throw error;
+      throw new RequestError(503, 'unavailable');
+    }
+    if (!allowed) return rejectRequest(res, 429, 'rate-limited');
     if (req.url !== CHECK_PATH) return rejectRequest(res, 400, INVALID);
     const { cookie, origin: suppliedOrigin, authorization } = req.headersDistinct;
     if (cookie || suppliedOrigin || authorization) return rejectRequest(res, 403, 'forbidden');
