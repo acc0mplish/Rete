@@ -567,7 +567,10 @@ function ClientWorkspace({
     const result = await inventory.getDevice(id, {
       ...request,
       ...(policyAvailable && { includePolicy: true, includePolicyHistory: true }),
-      ...(canAssign && { includeDesktopHistory: true, includeReportCertificate: true, includePreflightHistory: true }),
+      ...(canAssign && {
+        includeDesktopHistory: true, includeReportCertificate: true, includePreflightHistory: true,
+        includeFieldReturn: true,
+      }),
     });
     if (!result.ok) return result;
     return result.data.scopeRevision === account.scopeRevision
@@ -582,8 +585,9 @@ function ClientWorkspace({
       (!policyAvailable || detail.refreshing || detail.data === invalidatedPolicyDetail);
     const hideDesktopHistory = detail.data.desktopHistory !== undefined && (!canAssign || detail.refreshing);
     const hidePreflightHistory = detail.data.preflightHistory !== undefined && (!canAssign || detail.refreshing);
+    const hideFieldReturn = detail.data.fieldReturn !== undefined && (!canAssign || detail.refreshing);
     const hideReportCertificate = detail.data.reportCertificate !== undefined && (!canAssign || detail.refreshing);
-    if (hidePolicy || hideDesktopHistory || hidePreflightHistory || hideReportCertificate) {
+    if (hidePolicy || hideDesktopHistory || hidePreflightHistory || hideReportCertificate || hideFieldReturn) {
       const data = { ...detail.data };
       if (hidePolicy) {
         delete data.policyEvidence;
@@ -591,6 +595,7 @@ function ClientWorkspace({
       }
       if (hideDesktopHistory) delete data.desktopHistory;
       if (hidePreflightHistory) delete data.preflightHistory;
+      if (hideFieldReturn) delete data.fieldReturn;
       if (hideReportCertificate) delete data.reportCertificate;
       displayedDetail = { ...detail, data };
     }

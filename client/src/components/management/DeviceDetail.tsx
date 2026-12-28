@@ -11,6 +11,7 @@ import { PreflightHistory } from "./PreflightHistory.tsx";
 import { PolicyEvidencePanel } from "./PolicyEvidencePanel.tsx";
 import { PolicyHistory } from "./PolicyHistory.tsx";
 import { ReportRecoveryEvidence } from "./ReportRecoveryEvidence.tsx";
+import { FieldReturnEvidence } from "./FieldReturnEvidence.tsx";
 import { formatDeviceTags } from "./tags.ts";
 import { DetailNextStep } from "./DeviceGuidance.tsx";
 import { FeatureHistory, reportedFeatureLabels } from "./FeatureHistory.tsx";
@@ -333,6 +334,10 @@ export function DeviceDetail({
               </dl>
               <ReportRecoveryEvidence device={device} />
             </section>
+
+            {!refreshing && device.fieldReturn && (
+              <FieldReturnEvidence evidence={device.fieldReturn} />
+            )}
 
             {!refreshing && device.reportCertificate !== undefined && (
               <ReportCertificatePanel certificate={device.reportCertificate} />

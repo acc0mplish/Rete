@@ -628,7 +628,15 @@ export interface ReportCertificate {
   readonly asOf: string;
 }
 
+export interface FieldReturn {
+  readonly requestedAt: string;
+  readonly confirmedAt: string | null;
+  readonly resumedAt: string;
+  readonly firstReport: { readonly sequence: number; readonly receivedAt: string } | null;
+}
+
 export interface DeviceRecord extends DeviceRow {
+  readonly fieldReturn?: FieldReturn | null;
   readonly reportCertificate?: ReportCertificate | null;
   readonly policyEvidence?: PolicyEvidence;
   readonly policyHistory?: readonly PolicyHistoryEntry[];
@@ -1559,6 +1567,7 @@ export interface Inventory<Request extends LiveInventoryRequest = InventoryReque
     readonly includePolicyHistory?: true;
     readonly includeDesktopHistory?: true;
     readonly includePreflightHistory?: true;
+    readonly includeFieldReturn?: true;
     readonly includeReportCertificate?: true;
   }): Promise<InventoryResult<{
     readonly scopeRevision: ScopeRevision;

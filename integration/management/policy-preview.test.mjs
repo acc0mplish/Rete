@@ -39,7 +39,8 @@ function fixture(t, count = 2) {
 }
 
 test('preview exposes only fresh, selected-module observations for opted-in administrators', t => {
-  const { registry, db, devices: [device], detail, draft, open } = fixture(t)
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  const { registry, devices: [device], detail, draft, open } = fixture(t)
   const report = { id: device.id, generation: device.generation, sequence: 1, os: 'linux', version: '1.2.3' }
   const observed = { version: 2, local: 'allow', effective: 'approval_required' }
   registry.report(device.fingerprint, { ...report, policyObservation: { terminal: observed } })
@@ -73,10 +74,7 @@ test('preview exposes only fresh, selected-module observations for opted-in admi
   })
   assert.deepEqual(registry.previewPolicy(admin, body, true), legacy)
   registry.controlReport(admin, device.id, { action: 'resume', revision: suspended.revision })
-  const writer = new DatabaseSync(db)
-  t.after(() => writer.close())
-  writer.prepare('UPDATE installation SET received_at = ? WHERE id = ?')
-    .run(new Date(Date.parse(receivedAt) - 181_000).toISOString(), device.id)
+  t.mock.timers.tick(181_000)
   assert.equal(detail(device.id).reportState, 'delayed')
   assert.deepEqual(registry.previewPolicy(admin, body, true), legacy)
 

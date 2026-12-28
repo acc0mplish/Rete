@@ -21,6 +21,7 @@ import { createFieldQueue, reconcileFieldQueue } from './registry/field-queue.mj
 import {
   createFieldRecovery, createFieldRecoveryAuthorization, reconcileFieldRecovery,
 } from './registry/field-recovery.mjs'
+import { createFieldReturn, reconcileFieldReturn } from './registry/field-return.mjs'
 import { createGroupChanges, reconcileGroupChanges } from './registry/group-changes.mjs'
 import { readGroupHealth } from './registry/group-health.mjs'
 import { createGroupPreflight } from './registry/group-preflight.mjs'
@@ -189,6 +190,7 @@ function reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidat
     reconcilePolicyObservations(db)
     reconcileReportControl(db)
     reconcileFieldRecovery(db)
+    reconcileFieldReturn(db)
     reconcileFieldQueue(db)
     reconcileReportWatch(db)
     reconcileReportLease(db)
@@ -337,6 +339,7 @@ export function createRegistry(config) {
     }
 
     const authorizeFieldRecovery = createFieldRecoveryAuthorization(db)
+    const fieldReturn = createFieldReturn(db)
     const readScopedDevices = allowed => active.all().filter(saved => inScope(saved, allowed))
     const readGroupChanges = createGroupChanges(db, organization.id, readScopedDevices)
     const receiptHistory = createReceiptHistory(db, organization.id, readScopedDevices)
@@ -507,13 +510,16 @@ export function createRegistry(config) {
           readGroupRecoveries(scope(member), params, readScopedDevices, outages, reportRecovery), 'BEGIN')
       },
       detail(member, id, includePolicy = false, includePolicyHistory = false, includeDesktopHistory = false,
-        includeReportCertificate = false, includePreflightHistory = false) {
-        const { allowed, revision, admin } = scope(member)
+        includeReportCertificate = false, includePreflightHistory = false, includeFieldReturn = false) {
+        const access = scope(member)
+        const { allowed, revision, admin } = access
         if (includePolicyHistory === true && includePolicy !== true) fail(400, 'invalid-query')
         if (!admin && (includePolicy === true || includeDesktopHistory === true ||
-            includeReportCertificate === true || includePreflightHistory === true)) fail(403, 'forbidden')
+            includeReportCertificate === true || includePreflightHistory === true ||
+            includeFieldReturn === true)) fail(403, 'forbidden')
         const approved = devices.get(id)
         return transaction(db, () => {
+          const fieldReturnActor = includeFieldReturn === true ? authorizeFieldRecovery(access) : undefined
           const saved = approved && findBound.get(id)
           if (!saved || !inScope(saved, allowed)) fail(404, 'not-found')
           const asOf = new Date().toISOString()
@@ -561,6 +567,7 @@ export function createRegistry(config) {
               ...(recovery && { reportRecovery: recovery }),
               ...(policyEvidence && { policyEvidence }),
               ...(includeReportCertificate === true && { reportCertificate: reportCertificates.read(saved, asOf) }),
+              ...(includeFieldReturn === true && { fieldReturn: fieldReturn.read(saved, fieldReturnActor) }),
               ...(admin && {
                 enrollment: readEnrollment(id, saved.generation, allowed),
                 reportControl: reportControl.read(saved),
@@ -568,7 +575,7 @@ export function createRegistry(config) {
               }),
             },
           }
-        }, 'BEGIN')
+        }, includeFieldReturn === true ? 'BEGIN IMMEDIATE' : 'BEGIN')
       },
       assign(member, body, operationId) {
         return transaction(db, () => assignments.assign(scope(member), body, operationId))
@@ -633,6 +640,7 @@ export function createRegistry(config) {
           if (!saved || !inScope(saved, allowed)) fail(404, 'not-found')
           const control = reportControl.write(saved, configured.id, body)
           if (control.suspended) reportWatches.suspended(saved, control.events[0].recordedAt)
+          else fieldReturn.resume(saved, control.events[0].recordedAt)
           reportRecovery.remove(saved.binding)
           return control
         })
@@ -705,6 +713,7 @@ export function createRegistry(config) {
           const saved = requireReportBinding(fingerprint, body)
           if (saved.report_suspended) fail(403, 'forbidden')
           if (body.sequence <= saved.sequence) fail(409, 'invalid-sequence')
+          fieldReturn.beforeReport(saved)
           const { binding } = saved
           const receivedAt = new Date().toISOString()
           requireReportWrite(updateReport.run(body.sequence, body.os, body.version, receivedAt, body.id))
@@ -715,6 +724,7 @@ export function createRegistry(config) {
           const reportedPreflight = Object.hasOwn(body, 'preflight') ? body.preflight : undefined
           reports.write(binding, body.sequence, receivedAt, body.os, body.version,
             reportedFeatures?.modules, observation, desktopBuild, reportedPreflight)
+          fieldReturn.report(saved, body.sequence, receivedAt)
           features.write(binding, body.sequence, reportedFeatures,
             Object.hasOwn(body, 'frontendBuild') ? body.frontendBuild : undefined)
           desktopBuilds.write(binding, body.sequence, desktopBuild)

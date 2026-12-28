@@ -356,11 +356,10 @@ test('queue identifies current owner by issuer, subject and ID across registry r
 for (const collectionOutages of [[], outage]) {
   const cause = collectionOutages.length ? 'collection-outage' : 'report-delay'
   test(`review queue recalculates ${cause} against report sequence and control history`, t => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
     const fleet = fixture(t)
     const registry = fleet.open({ collectionOutages })
-    const ageReport = () => fleet.inspect(db => db.prepare(
-      'UPDATE installation SET received_at = ? WHERE id = ?',
-    ).run('2020-01-01T00:00:00.000Z', devices[0].id))
+    const ageReport = () => t.mock.timers.tick(901_000)
     report(registry, devices[0], 1)
     ageReport()
     const claimed = write(registry, other, 'claim', write(registry, admin, 'acknowledge', read(registry)))
