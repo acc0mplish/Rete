@@ -1,0 +1,13 @@
+.rm-preflight-change-filter {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: var(--klic-component-field-spacing-internal);
+  flex-basis: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.rm-list-filters .rm-preflight-change-filter select {
+  max-width: 100%;
+}

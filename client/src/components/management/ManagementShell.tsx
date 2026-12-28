@@ -618,6 +618,7 @@ function ClientWorkspace({
       ...previous,
       ...(previous.policyReport != null && { policyReport: null }),
       ...(previous.desktopChange != null && { desktopChange: null }),
+      ...(previous.preflightChange != null && { preflightChange: null }),
       ...(previous.certificateState != null && { certificateState: null }),
     }));
     setCursors(FIRST_PAGE);
@@ -634,7 +635,7 @@ function ClientWorkspace({
   useLayoutEffect(() => {
     if (mismatch) {
       if (filters.assignmentGap != null || filters.versionSource != null ||
-        filters.desktopChange != null || filters.certificateState != null) clear();
+        filters.desktopChange != null || filters.preflightChange != null || filters.certificateState != null) clear();
       onAccessError(FORBIDDEN);
       return;
     }
@@ -815,16 +816,18 @@ function ClientWorkspace({
     !!inventory.startWatchBatch && !!inventory.getWatchBatch;
   const selectionAvailable = assignmentGapAvailable || policyAvailable || preflightAvailable || batchWatchAvailable;
   const total = page.kind === "ready" ? page.data.total : 0;
+  const canToggleSelection = (filters.certificateState == null && filters.preflightChange == null) ||
+    (policyAvailable && !checkingTargets);
   const selection = {
     ids: selectedIds,
     totalSelected: selected.length,
     onToggle: (deviceId: DeviceId) => {
-      if (filters.certificateState == null || (policyAvailable && !checkingTargets)) {
+      if (canToggleSelection) {
         toggle(items.filter(row => row.id === deviceId));
       }
     },
     onTogglePage: () => {
-      if (filters.certificateState == null || (policyAvailable && !checkingTargets)) toggle(items);
+      if (canToggleSelection) toggle(items);
     },
     onSelectAll: selectionAvailable ? () => {
       if (id === null && !checkingTargets && !saving.current && total > 0 && total <= MAX_SELECTION) void collect();

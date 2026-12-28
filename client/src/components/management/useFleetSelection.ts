@@ -38,13 +38,13 @@ export function useFleetSelection(
       ? previous : { selected: [], message });
   }, [cancel]);
 
-  const certificateFiltered = filters.certificateState != null;
-  const snapshot = certificateFiltered && origin
-    ? JSON.stringify([origin.asOf, origin.total, origin.selectionCursor])
+  const snapshotFiltered = filters.certificateState != null || filters.preflightChange != null;
+  const snapshot = snapshotFiltered && origin
+    ? JSON.stringify([origin.scopeRevision, origin.asOf, origin.total, origin.selectionCursor])
     : null;
   const previousSnapshot = useRef<string | null>(null);
   useLayoutEffect(() => {
-    if (!certificateFiltered) {
+    if (!snapshotFiltered) {
       previousSnapshot.current = null;
       return;
     }
@@ -54,7 +54,7 @@ export function useFleetSelection(
     }
     if (previousSnapshot.current !== null && previousSnapshot.current !== snapshot) clear();
     previousSnapshot.current = snapshot;
-  }, [certificateFiltered, snapshot, cancel, clear]);
+  }, [snapshotFiltered, snapshot, cancel, clear]);
 
   const apply = (update: (previous: readonly DeviceRow[]) => readonly DeviceRow[]) => {
     setSelection(({ selected }) => {
@@ -66,7 +66,7 @@ export function useFleetSelection(
     if (!pending.current && rows.length > 0) apply(previous => toggleSelection(previous, rows));
   };
   const collect = async () => {
-    if (pending.current || (certificateFiltered && !origin)) return;
+    if (pending.current || (snapshotFiltered && !origin)) return;
     const controller = new AbortController();
     pending.current = controller;
     setCollecting(true);
@@ -103,7 +103,7 @@ export function useFleetSelection(
     }
 
     const collected = result.data;
-    if (certificateFiltered) {
+    if (snapshotFiltered) {
       apply(() => collected);
       return;
     }

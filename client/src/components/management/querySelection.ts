@@ -1,5 +1,5 @@
-import { ASSIGNMENT_UNAVAILABLE, CERTIFICATE_STATE_UNAVAILABLE, DESKTOP_CHANGE_UNAVAILABLE, MAX_PAGE_SIZE, POLICY_UNAVAILABLE, VERSION_SOURCES, VERSION_SOURCE_UNAVAILABLE,
-  clientQuery, matchesAssignmentPage, matchesCertificateStatePage, matchesDesktopChangePage, matchesPolicyPage, matchesVersionSourcePage } from "./contracts.ts";
+import { ASSIGNMENT_UNAVAILABLE, CERTIFICATE_STATE_UNAVAILABLE, DESKTOP_CHANGE_UNAVAILABLE, MAX_PAGE_SIZE, POLICY_UNAVAILABLE, PREFLIGHT_CHANGE_UNAVAILABLE, VERSION_SOURCES, VERSION_SOURCE_UNAVAILABLE,
+  clientQuery, matchesAssignmentPage, matchesCertificateStatePage, matchesDesktopChangePage, matchesPolicyPage, matchesPreflightChangePage, matchesVersionSourcePage } from "./contracts.ts";
 import type {
   ClientFilters, ClientPage, DeviceRow, FeatureStatus, Inventory, InventoryError, InventoryResult, LiveInventoryRequest,
   ScopeRevision, VersionSource,
@@ -50,11 +50,13 @@ export function matchesReportModePage(filters: ClientFilters, page: ClientPage):
 }
 
 export function policyFilterBlocked(filters: ClientFilters, policyAvailable: boolean): boolean {
-  return !policyAvailable && (filters.policyReport != null || filters.desktopChange != null || filters.certificateState != null);
+  return !policyAvailable && (filters.policyReport != null || filters.desktopChange != null ||
+    filters.preflightChange != null || filters.certificateState != null);
 }
 
 export function validatePolicyPage(filters: ClientFilters, result: InventoryResult<ClientPage>): InventoryResult<ClientPage> {
   if (!result.ok) return result;
+  if (!matchesPreflightChangePage(filters, result.data)) return PREFLIGHT_CHANGE_UNAVAILABLE;
   if (!matchesCertificateStatePage(filters, result.data)) return CERTIFICATE_STATE_UNAVAILABLE;
   if (!matchesDesktopChangePage(filters, result.data)) return DESKTOP_CHANGE_UNAVAILABLE;
   return matchesPolicyPage(filters, result.data) ? result : POLICY_UNAVAILABLE;
@@ -69,9 +71,10 @@ export function shouldClearVersionSourceSelection(filters: ClientFilters, error:
 }
 
 export function shouldClearPolicySelection(filters: ClientFilters, error: InventoryError): boolean {
-  return filters.policyReport != null || filters.desktopChange != null || filters.certificateState != null ||
+  return filters.policyReport != null || filters.desktopChange != null ||
+    filters.preflightChange != null || filters.certificateState != null ||
     (error.status === 503 && (error.policyMismatch === true || error.desktopChangeMismatch === true ||
-      error.certificateStateMismatch === true));
+      error.preflightChangeMismatch === true || error.certificateStateMismatch === true));
 }
 
 export function selectionFailureAction(filters: ClientFilters, error: InventoryError) {
@@ -93,12 +96,15 @@ export async function collectSelection(
   const rows: DeviceRow[] = [];
   const ids = new Set<string>();
   const cursors = new Set<string>();
-  const certificateFiltered = snapshot.certificateState != null;
-  const selectionPage = certificateFiltered ? origin : undefined;
-  if (certificateFiltered && (!selectionPage || !matchesCertificateStatePage(snapshot, selectionPage))) {
-    return CERTIFICATE_STATE_UNAVAILABLE;
+  const snapshotFiltered = snapshot.certificateState != null || snapshot.preflightChange != null;
+  const snapshotUnavailable = snapshot.preflightChange != null ? PREFLIGHT_CHANGE_UNAVAILABLE : CERTIFICATE_STATE_UNAVAILABLE;
+  const selectionPage = snapshotFiltered ? origin : undefined;
+  if (snapshotFiltered && !selectionPage) return snapshotUnavailable;
+  if (selectionPage) {
+    if (selectionPage.scopeRevision !== scopeRevision) return FORBIDDEN;
+    const validated = validatePolicyPage(snapshot, { ok: true, data: selectionPage });
+    if (!validated.ok) return validated;
   }
-  if (selectionPage && selectionPage.scopeRevision !== scopeRevision) return FORBIDDEN;
   const selectionCursor = selectionPage?.selectionCursor;
   let cursor = selectionCursor ?? null;
   if (cursor !== null) cursors.add(cursor);
@@ -135,9 +141,9 @@ export async function collectSelection(
     if (!matchesReportModePage(snapshot, data)) return REPORT_MODE_UNAVAILABLE;
     if (snapshot.versionState != null && data.versionCounts === undefined) return INVALID_QUERY;
     if (!matchesFeaturePage(snapshot, data)) return FEATURE_UNAVAILABLE;
-    if (certificateFiltered && (data.selectionCursor !== selectionCursor ||
-      data.asOf !== asOf || data.total !== total)) return CERTIFICATE_STATE_UNAVAILABLE;
-    if (page === 0 && !certificateFiltered) {
+    if (snapshotFiltered && (data.selectionCursor !== selectionCursor ||
+      data.asOf !== asOf || data.total !== total)) return snapshotUnavailable;
+    if (page === 0 && !snapshotFiltered) {
       asOf = data.asOf;
       total = data.total;
     }

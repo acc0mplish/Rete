@@ -5,7 +5,7 @@ import { pipeline } from 'node:stream/promises';
 import { parseWatchRetry } from '../registry/parse-watch-retry.mjs';
 import { validFeatureQuery } from '../registry/features.mjs';
 import {
-  validAssignmentGap, validCertificateState, validDesktopChange, validReportMode, validVersionSource,
+  validAssignmentGap, validCertificateState, validDesktopChange, validPreflightChange, validReportMode, validVersionSource,
 } from '../registry/page.mjs';
 import { validPolicyReport } from '../registry/policy-filter.mjs';
 import { validateReportLease } from '../registry/report-lease-input.mjs';
@@ -37,7 +37,7 @@ const CSP = [
 const CLIENT_QUERY_KEYS = new Set([
   'q', 'site', 'group', 'os', 'status', 'sort', 'direction', 'cursor', 'limit', 'versionState',
   'feature', 'featureStatus', 'reportMode', 'policyReport', 'assignmentGap', 'versionSource', 'desktopChange',
-  'certificateState',
+  'preflightChange', 'certificateState',
 ]);
 const SORT_FIELDS = ['name', 'lastReportAt', 'version'];
 
@@ -95,6 +95,7 @@ export function validClientQuery(params) {
     validReportMode(params.get('reportMode')) &&
     validVersionSource(params.get('versionSource')) &&
     validDesktopChange(params.get('desktopChange')) &&
+    validPreflightChange(params.get('preflightChange')) &&
     validCertificateState(params.get('certificateState')) &&
     validAssignmentGap(params.get('assignmentGap')) &&
     validPolicyReport(params.get('policyReport')) &&

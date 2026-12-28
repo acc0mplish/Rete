@@ -31,8 +31,15 @@ export function createPreflightStore(db) {
     ON CONFLICT(binding) DO UPDATE SET sequence = excluded.sequence, preflight = excluded.preflight
   `)
   const remove = db.prepare('DELETE FROM report_preflight WHERE binding = ?')
+  const findBindings = db.prepare(`
+    SELECT p.binding, CAST(p.sequence AS TEXT) AS sequence, p.preflight
+    FROM json_each(?) AS target JOIN report_preflight AS p ON p.binding = target.value
+  `)
 
   return {
+    readBindings(bindings) {
+      return new Map(findBindings.all(JSON.stringify(bindings)).map(row => [row.binding, row]))
+    },
     read(id, site, generation, sequence) {
       const snapshot = find.get(id, site, generation, sequence)
       if (snapshot) return { ...JSON.parse(snapshot.preflight), receivedAt: snapshot.receivedAt }

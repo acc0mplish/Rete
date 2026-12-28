@@ -1,0 +1,16 @@
+# PRD-140 플랫폼 점검 변화·재실행 필요 검색 (#61 #66 #67 #68 #69 #71 #101)
+관리자가 기기 목록에서 최근 두 보고의 플랫폼 점검 변화와 macOS 재실행 필요 보고를 찾고 상세 이력으로 확인한다. 지연·관리 보고 정지·수집 장애도 수락된 과거 근거로 검색 가능하다. 실제 권한·설치 성공·재실행 여부를 확정하지 않는다. 개인·조회자·서비스 경로 유지.
+- GET /api/management/clients?preflightChange=space|windows|macos|linux|restart|incomparable. 최근 두 건 모두 점검 존재, 동일 OS, 순번 차 1, 수신 시각 비역행일 때만 변화 비교. version 변경 허용. space는 space 또는 requiredMiB 변경, windows는 install/service/tray/session, macos는 screen/input, linux는 session/capture/input 중 하나 이상 변경. arch 단독은 제외. 비교 불가(미보고·누락·공백·OS 전환·시각 역행)는 incomparable. restart는 독립적으로 최신 macOS screen 또는 input이 restart-required일 때만(첫 보고도 포함). 원문 노출 없음.
+- 관리자만, 조회자 403. 빈 값·중복·기타 400 invalid-query. 기존 desktopChange처럼 다른 조건과 교집합, 지정 시만 page와 각 item에 동일 preflightChange, planned=0. 필터 후 집계, 목록과 검색 결과 전체 선택 시점 일치. 기본 계약 유지.
+- W1 integration/management/registry/{preflight-changes.mjs,reports.mjs,preflight-store.mjs} 단독. export function createPreflightChanges(db) returns (candidates,condition)=>Map(id,[binding,sequence]) in preflight-changes.mjs. PRD-124 desktop-changes.mjs처럼 허용 대상별 최신 두 건과 현재 근거 일괄 조회, 기기별 반복 SQL 금지. PRD-139 readPreflightReport/verifyLatestPreflightReport 공유. SQL NULL 이행·미보고·이동 및 순번·시각·OS·버전·현재 점검 일치 검증, 손상 시 503. 비교 불가와 손상 구분.
+- W2 integration/management/registry.mjs, registry/page.mjs 및 server/http.mjs 단독. W1 연결, 허용 목록·권한·검증·집계·DTO·필터 및 정렬한 결속과 순번 커서 바인딩. 기존 desktopChange 다음 필터, certificateState 고정 시각 및 조합 유지. 기존 미지정 호환.
+- W3 integration/management/preflight-changes.test.mjs 단독. 실제 SQLite 6조건·동시 변화·OS·누락·미보고·공백·시각·정지·이동·손상·다른 조건 교집합·권한·커서·validClientQuery 회귀.
+- W4 client/src/components/management/{contracts.ts,querySelection.ts,ManagementShell.tsx} 및 client/management/inventory.ts 단독. export const PREFLIGHT_CHANGES=["space","windows","macos","linux","restart","incomparable"] as const 및 PreflightChange 타입. optional preflightChange 필터·page·row, null 필터 생략, URL, 응답 일치·planned 검증·수집 선택 전 페이지 검증 및 권한 상실·오류 시 초기화. desktopChange와 동일한 policyAvailable 관리자 범위.
+- W5 client/src/components/management/{ManagementHome.tsx,PreflightChangeFilter.tsx,preflightChangeFilter.css} 단독. 관리자 policyAvailable에서만 KLIC 320px select data-testid=preflight-change-filter aria-label="플랫폼 점검 변화" 및 aria-describedby. 기본 빈 값·초기화·필터 교집합, 행 data-testid=device-preflight-change. 기준과 한계 안내. export function PreflightChangeFilter({value,onChange}) value?:PreflightChange|null, onChange:(value:PreflightChange|null)=>void. D1 라벨. list.css 폭 제한 고려.
+- W6 client/management/preflightChangeFilter.test.ts 단독. 실제 listClients 및 collectSelection 미지정·오류·응답 위조·전체 선택 다중 페이지와 권한 변경 회귀. ES2022 strict.
+- D1 client/src/components/management/filterLabels.ts export const PREFLIGHT_CHANGE_LABELS:Readonly<Record<PreflightChange,string>> 여섯 한글 라벨. D2 client/src/components/management/activeFilters.ts policyAvailable 칩과 해제. D3 integration/management/README.md 운영 안내. D4 client/tests/management/preflightChangeFilter.test.ts Vite SSR 필터 검사.
+- 메인 합성 OIDC·mTLS 320px Chrome 검색·선택·상세·조회자/미리보기 제외 검증.
+
+## 검토 반영
+- W1·W3 legacy SQL NULL이지만 현재 점검이 유효한 경우 restart는 현재 관측값 기준이며 incomparable에도 포함. 비교용 과거 이력으로 보간하지 않는다.
+- W2·W4·W6 preflightChange 단독에도 selectionCursor 발급·검증. certificateState 조합은 하나의 커서 공유, 둘 다 없으면 기존 응답 유지. W4 useFleetSelection.ts 소유권 추가. 전체 선택은 최초 목록 스냅샷으로 고정하고 근거 변경 시 거부 및 초기화. W3·W6 변경·미지정·단독·조합 검증.

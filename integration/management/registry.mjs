@@ -32,6 +32,7 @@ import { validateOutages } from './registry/outages.mjs'
 import { createPageReader } from './registry/page.mjs'
 import { createPolicyChanges } from './registry/policy-changes.mjs'
 import { createDesktopChanges } from './registry/desktop-changes.mjs'
+import { createPreflightChanges } from './registry/preflight-changes.mjs'
 import { policyObservationEligible, readPolicyEvidence } from './registry/policy-filter.mjs'
 import { createPolicyObservations, reconcilePolicyObservations } from './registry/policy-observation.mjs'
 import { previewPolicy } from './registry/policy-preview.mjs'
@@ -364,11 +365,16 @@ export function createRegistry(config) {
     const readDesktopChanges = (ids, allowed, condition) => desktopChanges(
       findPreviewTargets.all(JSON.stringify(ids)).filter(saved => inScope(saved, allowed)), condition,
     )
+    const preflightChanges = createPreflightChanges(db)
+    const readPreflightChanges = (ids, allowed, condition) => preflightChanges(
+      findPreviewTargets.all(JSON.stringify(ids)).filter(saved => inScope(saved, allowed)), condition,
+    )
     const readMatchingCertificates = (ids, allowed, condition, asOf) => reportCertificates.matching(
       findPreviewTargets.all(JSON.stringify(ids)).filter(saved => inScope(saved, allowed)), condition, asOf,
     )
     const readPage = createPageReader(rows, plannedAssets, outages, versionTargets !== null, features.readStatuses,
-      readPolicyReports, desktopBuilds.readIds, readPolicyChanges, readDesktopChanges, readMatchingCertificates)
+      readPolicyReports, desktopBuilds.readIds, readPolicyChanges, readDesktopChanges, readMatchingCertificates,
+      readPreflightChanges)
     const latestEnrollmentEvents = db.prepare(`
       SELECT e.id, CAST(e.sequence AS TEXT) AS sequence, e.kind, e.site, e.generation, e.recorded_at
       FROM json_each(?) AS target

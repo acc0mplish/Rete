@@ -78,7 +78,7 @@ export function verifyLatestDesktopReport(latest, build, stored, { sequence, rec
   }
 }
 
-function readPreflightReport(stored, origin, { sequence, receivedAt, os, version }, id, generation) {
+export function readPreflightReport(stored, origin, { sequence, receivedAt, os, version }, id, generation) {
   try {
     validateReport({ id, generation, sequence, os, version })
   } catch (error) {
@@ -106,9 +106,9 @@ function readPreflightReport(stored, origin, { sequence, receivedAt, os, version
   return { ...preflight, receivedAt }
 }
 
-function verifyLatestPreflightReport(latest, preflight, { sequence, received_at, os, version, preflight: current }) {
+export function verifyLatestPreflightReport(latest, preflight, { sequence, received_at, os, version, preflight: current }) {
   if (received_at === null && Number.isSafeInteger(sequence) && sequence >= 0 &&
-      !latest && current == null) return
+      os === null && version === null && !latest && current == null) return
   if (!latest || latest.sequence !== sequence || latest.receivedAt !== received_at ||
       latest.os !== os || latest.version !== version ||
       latest.preflight_origin === 'restored') fail(503, 'unavailable')

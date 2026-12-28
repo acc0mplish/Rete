@@ -1,4 +1,4 @@
-import type { AssignmentGap, CertificateState, DesktopChange, FeatureId, FeatureStatus, PolicyReport, ReportMode } from "./contracts.ts";
+import type { AssignmentGap, CertificateState, DesktopChange, FeatureId, FeatureStatus, PolicyReport, PreflightChange, ReportMode } from "./contracts.ts";
 
 export const FEATURE_LABELS: Readonly<Record<FeatureId, string>> = {
   terminal: "터미널",
@@ -57,4 +57,13 @@ export const CERTIFICATE_STATE_LABELS: Readonly<Record<CertificateState, string>
   later: "30일 초과",
   unknown: "시간 확인 필요",
   missing: "미수집",
+};
+
+export const PREFLIGHT_CHANGE_LABELS: Readonly<Record<PreflightChange, string>> = {
+  space: "설치 공간 변화",
+  windows: "Windows 점검 변화",
+  macos: "macOS 권한 변화",
+  linux: "Linux 세션·권한 변화",
+  restart: "macOS 재실행 필요",
+  incomparable: "비교 불가",
 };

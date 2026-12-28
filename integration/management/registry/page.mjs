@@ -9,7 +9,7 @@ const states = ['normal', 'delayed', 'long-unreported', 'never-reported', 'pendi
 const queryKeys = new Set([
   'q', 'site', 'group', 'os', 'status', 'reportMode', 'versionState', 'feature', 'featureStatus',
   'sort', 'direction', 'cursor', 'limit', 'policyReport', 'assignmentGap', 'versionSource', 'desktopChange',
-  'certificateState',
+  'preflightChange', 'certificateState',
 ])
 const collator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
 const cursorLifetime = 5 * 60_000
@@ -24,6 +24,10 @@ export function validVersionSource(source) {
 
 export function validDesktopChange(change) {
   return change === null || ['version', 'profile', 'terminal', 'microphone', 'incomparable'].includes(change)
+}
+
+export function validPreflightChange(change) {
+  return change === null || ['space', 'windows', 'macos', 'linux', 'restart', 'incomparable'].includes(change)
 }
 
 export function validCertificateState(state) {
@@ -69,6 +73,7 @@ function parseQuery(params, hasVersionTargets) {
   const versionState = params.get('versionState')
   const versionSource = params.get('versionSource')
   const desktopChange = params.get('desktopChange')
+  const preflightChange = params.get('preflightChange')
   const certificateState = params.get('certificateState')
   const feature = params.get('feature')
   const featureStatus = params.get('featureStatus')
@@ -83,6 +88,7 @@ function parseQuery(params, hasVersionTargets) {
       !validReportMode(reportMode) ||
       !validVersionSource(versionSource) ||
       !validDesktopChange(desktopChange) ||
+      !validPreflightChange(preflightChange) ||
       !validCertificateState(certificateState) ||
       !validPolicyReport(policyReport) ||
       !validAssignmentGap(assignmentGap) ||
@@ -99,6 +105,7 @@ function parseQuery(params, hasVersionTargets) {
     ...(policyReport === null ? {} : { policyReport }),
     ...(assignmentGap === null ? {} : { assignmentGap }),
     ...(desktopChange === null ? {} : { desktopChange }),
+    ...(preflightChange === null ? {} : { preflightChange }),
     ...(certificateState === null ? {} : { certificateState }),
     reportMode, feature, featureStatus, versionSource,
   }
@@ -127,7 +134,8 @@ function matchesSearch(q, values) {
 }
 
 export function createPageReader(rows, plannedAssets, outages, hasVersionTargets, readFeatureStatuses,
-  readPolicyReports, readDesktopBuildIds, readPolicyChanges, readDesktopChanges, readMatchingCertificates) {
+  readPolicyReports, readDesktopBuildIds, readPolicyChanges, readDesktopChanges, readMatchingCertificates,
+  readPreflightChanges) {
   const key = randomBytes(32)
   const sign = payload => createHmac('sha256', key).update(payload).digest()
 
@@ -160,9 +168,10 @@ export function createPageReader(rows, plannedAssets, outages, hasVersionTargets
 
   return ({ revision, allowed, admin }, params) => {
     const { cursor, ...query } = parseQuery(params, hasVersionTargets)
-    const { certificateState } = query
+    const { certificateState, preflightChange } = query
+    const hasSelectionCursor = certificateState !== undefined || preflightChange !== undefined
     if (!admin && (query.policyReport !== undefined || query.assignmentGap !== undefined ||
-        query.desktopChange !== undefined || certificateState !== undefined)) fail(403, 'forbidden')
+        query.desktopChange !== undefined || hasSelectionCursor)) fail(403, 'forbidden')
     const now = Date.now()
     const binding = queryBinding(revision, query)
     const previous = cursor === null ? null : readCursor(cursor, binding, now)
@@ -207,6 +216,12 @@ export function createPageReader(rows, plannedAssets, outages, hasVersionTargets
       sourceScope = sourceScope.filter(row => matching.has(row.id))
       desktopChangeEvidence = [...matching].sort(([left], [right]) => binaryCompare(left, right))
     }
+    let preflightChangeEvidence
+    if (preflightChange !== undefined) {
+      const matching = readPreflightChanges(sourceScope.map(row => row.id), allowed, preflightChange)
+      sourceScope = sourceScope.filter(row => matching.has(row.id))
+      preflightChangeEvidence = [...matching].sort(([left], [right]) => binaryCompare(left, right))
+    }
     let certificateEvidence
     if (certificateState !== undefined) {
       const matching = readMatchingCertificates(sourceScope.map(row => row.id), allowed, certificateState, asOf)
@@ -249,6 +264,7 @@ export function createPageReader(rows, plannedAssets, outages, hasVersionTargets
       .update(JSON.stringify([versionSourceCounts, versionSources, reportModes, scoped, collection,
         ...(policyChangeEvidence === undefined ? [] : [policyChangeEvidence]),
         ...(desktopChangeEvidence === undefined ? [] : [desktopChangeEvidence]),
+        ...(preflightChangeEvidence === undefined ? [] : [preflightChangeEvidence]),
         ...(certificateEvidence === undefined ? [] : [certificateEvidence]),
       ])).digest('hex')
     if (previous && previous.snapshot !== snapshot) fail(400, 'cursor-expired')
@@ -269,7 +285,7 @@ export function createPageReader(rows, plannedAssets, outages, hasVersionTargets
     for (const row of versionMatching) counts[row.reportState]++
     const planned = query.assignmentGap === undefined && query.policyReport === undefined && query.reportMode === null &&
       query.feature === null && query.versionState === undefined && query.versionSource === null &&
-      query.desktopChange === undefined && certificateState === undefined && query.group === null && query.os === null
+      query.desktopChange === undefined && !hasSelectionCursor && query.group === null && query.os === null
       ? plannedAssets.filter(asset =>
         allowed.has(asset.site) && (query.site === null || asset.site === query.site) &&
         matchesSearch(query.q, [asset.name, asset.id]),
@@ -281,11 +297,12 @@ export function createPageReader(rows, plannedAssets, outages, hasVersionTargets
     const end = offset + query.limit
     const nextCursor = end < matching.length ? writeCursor(binding, asOf, end, snapshot) : null
     let items = matching.slice(offset, end)
-    if (query.policyReport !== undefined || query.desktopChange !== undefined || certificateState !== undefined) {
+    if (query.policyReport !== undefined || query.desktopChange !== undefined || hasSelectionCursor) {
       items = items.map(row => ({
         ...row,
         ...(query.policyReport === undefined ? {} : { policyReport: query.policyReport }),
         ...(query.desktopChange === undefined ? {} : { desktopChange: query.desktopChange }),
+        ...(preflightChange === undefined ? {} : { preflightChange }),
         ...(certificateState === undefined ? {} : { certificateState }),
       }))
     }
@@ -298,10 +315,11 @@ export function createPageReader(rows, plannedAssets, outages, hasVersionTargets
       ...(query.policyReport === undefined ? {} : { policyReport: query.policyReport }),
       ...(query.assignmentGap === undefined ? {} : { assignmentGap: query.assignmentGap }),
       ...(query.desktopChange === undefined ? {} : { desktopChange: query.desktopChange }),
-      ...(certificateState === undefined ? {} : {
-        certificateState,
+      ...(preflightChange === undefined ? {} : { preflightChange }),
+      ...(certificateState === undefined ? {} : { certificateState }),
+      ...(hasSelectionCursor ? {
         selectionCursor: writeCursor(queryBinding(revision, { ...query, limit: 100 }), asOf, 0, snapshot),
-      }),
+      } : {}),
       total: matching.length,
       items,
       nextCursor,
