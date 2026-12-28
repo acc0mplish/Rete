@@ -336,6 +336,46 @@ python3 integration/management/tests/acceptance/check.py --config "$TEST_DIR/ser
 
 - 보고 도구, 서버, 시험 IdP는 Ctrl-C 또는 SIGTERM으로 중지한다. 보고 도구가 종료되면 전송이 멈춘다.
 
+### macOS 프로필 빌드와 관리 보고 대조 (PRD-206)
+
+macOS에서 Rust·Cargo와 Xcode Command Line Tools를 준비한다. 네이티브 빌드는 `client/src-tauri/Info.plist`도 생성하므로, 검증할 소스가 있는 전용 임시 체크아웃을 사용한다. 그 루트에서 §4의 의존성 설치를 마친 뒤 다음 명령으로 세 프로필을 순차 빌드한다. Vite 출력과 Cargo 타깃은 프로필별 새 경로를 사용한다.
+
+```sh
+(
+  set -eu
+  profiles=$(mktemp -d /tmp/rete-profile-reports.XXXXXXXX)
+  for profile in full controller agent; do
+    out="$profiles/$profile"
+    mkdir "$out"
+    (
+      cd client
+      TAURI_ENV_PLATFORM=macos RETE_PROFILE=$profile node scripts/build-profile.mjs --out "$out/ui"
+    )
+    (
+      cd client/src-tauri
+      TAURI_CONFIG=$(python3 -c 'import json, sys; print(json.dumps({"build": {"frontendDist": sys.argv[1]}}))' "$out/ui")
+      export TAURI_CONFIG
+      export CARGO_TARGET_DIR="$out/target"
+      cargo build --locked --bin rete --no-default-features --features "profile-$profile"
+      cp "$CARGO_TARGET_DIR/debug/rete.d" "$out/rete.d"
+      "$CARGO_TARGET_DIR/debug/rete" --print-desktop-build > "$out/desktop-build.json"
+    )
+  done
+  printf 'Profiles directory: %s\n' "$profiles"
+)
+```
+
+§4의 `setup.py`와 관리 UI 빌드 명령으로 새 `TEST_DIR`을 준비한다. 같은 절의 명령으로 시험 IdP와 관리 서버를 별도 터미널에서 기동한다. 수동 보고를 시작하면 최초 미보고 검증에 사용할 수 없으므로 인수 시험을 먼저 실행한다. `PROFILES_DIR`에는 위에서 출력한 절대 경로를 지정한다.
+
+```sh
+python3 integration/management/tests/acceptance/profile_reports.py \
+  --config "$TEST_DIR/server.json" --profiles "$PROFILES_DIR" --chrome
+```
+
+세 프로필의 실제 macOS 빌드 JSON, Cargo 의존 파일의 네이티브 소스 경계, Vite 청크 목록과 실제 JS 파일을 대조한다. 임시 OIDC·mTLS 환경에서 관리자 로그인과 최초 미보고를 확인하고, 프런트엔드 빌드 보고와 합성 기능 상태 두 회차의 갱신을 화면과 API에서 확인한다. 이어 데스크톱 빌드 보고 후 관리자 상세에서 현재 빌드와 직전 기능 보고의 비교 셀, 세 행, 차이 없음 표시를 확인한다.
+
+디버그 빌드와 합성 기능 상태의 검증이다. 실제 OS 권한 확인·변경, 기능 실행, 서명·배포, 개인 모드 변경은 범위 밖이다. 시험이 끝나면 IdP와 서버를 중지하고 임시 산출물과 시험 인증서·설정을 폐기한다.
+
 ### 관리자 변경 후 접근 재확인 (PRD-180)
 
 저장소 루트에서 Node.js 26.x, npm, Python 3, OpenSSL, Python Playwright, Chrome을 준비하고 로컬 포트 9443~9445를 비운다.

@@ -37,7 +37,7 @@ function projectBuild(manifest) {
 
 export async function readFrontendBuild(path) {
   return projectBuild(await readManifest(path, 'module-chunks.json', 1024 * 1024,
-    'Invalid frontend build manifest file'));
+    'Invalid frontend build manifest file', { verifyAfterRead: true }));
 }
 
 export async function readDesktopBuild(path, os) {
