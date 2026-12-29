@@ -1,0 +1,19 @@
+.mgmt-policy-freshness {
+  margin-block-start: var(--klic-component-field-spacing-internal);
+  padding: var(--klic-component-field-spacing-internal);
+  border: 1px solid var(--klic-component-block-color-border);
+  border-radius: var(--klic-component-card-radius-default);
+  background: var(--klic-component-card-background-default);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.mgmt-policy-freshness__fields {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: var(--klic-component-field-spacing-internal);
+}
+
+.mgmt-policy-freshness__fields dd {
+  margin: 0;
+}

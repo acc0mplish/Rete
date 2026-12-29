@@ -1,5 +1,7 @@
 import { useId } from "react";
 import type { Ref } from "react";
+import { visiblePolicyFreshness, type PolicyFreshnessProjection, type PolicyFreshnessScope } from "../../../management/policyFreshness.ts";
+import { PolicyFreshness } from "./PolicyFreshness.tsx";
 import { PolicyReceiptTime } from "./PolicyHistory.tsx";
 import type { PolicyAction, PolicyEvidence, PolicyModule } from "./contracts.ts";
 
@@ -14,12 +16,18 @@ const actionLabels: Record<PolicyAction, string> = {
   deny: "거부",
 };
 
-export function PolicyEvidencePanel({ evidence, parseTimestamp, headingRef }: {
+export function PolicyEvidencePanel({ evidence, parseTimestamp, headingRef, freshness }: {
   evidence: PolicyEvidence;
+  freshness?: {
+    projection: PolicyFreshnessProjection | null;
+    scope: PolicyFreshnessScope;
+    lastReportAt: string | null;
+  };
   headingRef?: Ref<HTMLHeadingElement>;
   parseTimestamp: (value: string) => number;
 }) {
   const headingId = useId();
+  const projection = freshness && visiblePolicyFreshness(freshness.projection, freshness.scope, freshness.lastReportAt);
 
   return (
     <section className="mgmt-detail__section mgmt-detail__policy-evidence"
@@ -45,6 +53,7 @@ export function PolicyEvidencePanel({ evidence, parseTimestamp, headingRef }: {
           </div>
         );
       })}
+      {projection && <PolicyFreshness projection={projection} />}
     </section>
   );
 }
