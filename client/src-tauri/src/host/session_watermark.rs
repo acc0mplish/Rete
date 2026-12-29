@@ -105,11 +105,19 @@ pub fn lookup(
     if !verifier.may_verify {
         return None;
     }
+    unique_trace(records, verifier.organization, number).map(|record| record.session_reference)
+}
+
+fn unique_trace(
+    records: &[ApprovedTrace],
+    organization: NonZeroU32,
+    number: NonZeroU32,
+) -> Option<&ApprovedTrace> {
     let mut matches = records
         .iter()
-        .filter(|record| record.organization == verifier.organization && record.number == number);
+        .filter(|record| record.organization == organization && record.number == number);
     let record = matches.next()?;
-    matches.next().is_none().then_some(record.session_reference)
+    matches.next().is_none().then_some(record)
 }
 
 pub struct BgraFrame<'a> {
@@ -127,6 +135,9 @@ pub enum Composition {
 
 #[path = "session_watermark_render.rs"]
 mod render;
+
+#[path = "session_watermark_pipeline.rs"]
+pub mod pipeline;
 
 /// An error leaves the frame untouched. Required policy callers must discard it.
 /// This routine neither applies nor verifies OS capture protection.

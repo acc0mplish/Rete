@@ -1,0 +1,31 @@
+.watermark-status {
+  min-inline-size: 0;
+}
+
+.watermark-status-panel {
+  display: grid;
+  gap: var(--klic-semantic-space-field-internal);
+  box-sizing: border-box;
+  padding: var(--klic-component-block-container-padding);
+  border: 1px solid var(--klic-component-block-color-border);
+  border-radius: var(--klic-component-block-surface-radius);
+  background: var(--klic-component-block-color-panel);
+  color: var(--klic-component-block-color-text);
+  font-family: var(--klic-component-text-body-font-family), system-ui, sans-serif;
+  font-size: var(--klic-component-block-typography-body-font-size);
+  overflow-wrap: anywhere;
+}
+
+.watermark-status-panel[data-blocked="true"] {
+  background: var(--klic-component-block-color-warning-surface);
+  color: var(--klic-component-block-color-warning);
+}
+
+.watermark-status-copy {
+  display: grid;
+  gap: var(--klic-semantic-space-field-internal);
+}
+
+.watermark-status-copy p {
+  margin: 0;
+}
