@@ -1,3 +1,4 @@
+import { createAssignmentTimeline } from './support-assignment-timeline.mjs'
 import { createSupportQueue } from './support-queue.mjs'
 import { createSyntheticSupport } from './support-session.mjs'
 import { supportRevision } from './support-lifecycle.mjs'
@@ -10,11 +11,20 @@ export function createSupportAssignment({
   db, registry, organizationId, synthetic, verifyContext, resolveTarget, now, monotonicNow,
 }) {
   if (synthetic !== true || typeof verifyContext !== 'function' || typeof resolveTarget !== 'function') forbidden()
-  let command
+  let command, review
+  const queueDb = {
+    get isTransaction() { return db.isTransaction },
+    prepare: sql => db.prepare(sql),
+    exec(sql) {
+      // Reviewed calls share an outer transaction with timeline projection.
+      if (!review || !['BEGIN', 'BEGIN IMMEDIATE', 'COMMIT', 'ROLLBACK'].includes(sql)) db.exec(sql)
+    },
+  }
   const queue = createSupportQueue({
-    db, registry, organizationId, synthetic,
+    db: queueDb, registry, organizationId, synthetic,
     verifyContext(principal) {
       const context = verifyContext(principal)
+      if (review) review.context = context
       if (command) checkCommand(context)
       return context
     },
@@ -29,6 +39,7 @@ export function createSupportAssignment({
     CREATE INDEX IF NOT EXISTS support_assignment_pending
       ON support_assignment_claim(device_id, stopped);
   `))
+  const timeline = createAssignmentTimeline(db)
   const pending = db.prepare('SELECT id FROM support_assignment_claim WHERE device_id = ? AND stopped = 0')
   const byId = db.prepare('SELECT * FROM support_assignment_claim WHERE id = ?')
   const byClaim = db.prepare('SELECT * FROM support_assignment_claim WHERE binding = ? AND revision = ?')
@@ -90,8 +101,8 @@ export function createSupportAssignment({
     }
   }
 
-  function mutate(principal, input, pin, stop) {
-    if (command) stale()
+  function mutate(principal, input, pin, stop, reviewed = false) {
+    if (command || (review && !reviewed)) stale()
     // Queue validates the same command snapshot it authorizes.
     if (!input || ![Object.prototype, null].includes(Object.getPrototypeOf(input))) stale()
     const snapshot = Object.create(null, Object.getOwnPropertyDescriptors(input))
@@ -100,6 +111,7 @@ export function createSupportAssignment({
     }
     command = { input: snapshot, pin, stop }
     try {
+      if (reviewed) return queue.mutateReviewed(principal, snapshot)
       const result = queue.mutate(principal, snapshot)
       return command.created ? { ...result, assignmentId: command.created } : result
     } finally {
@@ -107,21 +119,36 @@ export function createSupportAssignment({
     }
   }
 
+  function reviewed(operation, begin) {
+    if (review || command) stale()
+    return supportTransaction(db, () => {
+      review = {}
+      try {
+        const result = operation()
+        const { role, actor } = review.context
+        return timeline.project(result, role === 'operator' ? identity(actor) : null)
+      } finally {
+        review = undefined
+      }
+    }, begin)
+  }
+
   function evidence(principal, id, role, stopping = false, stopCommand) {
-    if (command || typeof id !== 'string') stale()
+    if (review || command || typeof id !== 'string') stale()
     const entry = byId.get(id)
     if (!entry || entry.stopped) stale()
     const pin = JSON.parse(entry.pin)
     const { target } = pin
     const generation = 1
     const actor = (kind, id) => ({ organizationId, generation, kind, id, siteIds: new Set([pin.site]) })
+    const guarded = guardedEvidenceDatabase(db, () => {
+      const current = byId.get(id)
+      if (!current || current.stopped || current.pin !== entry.pin) stale()
+      auth.live(pin, principal, role, stopping)
+      if (stopCommand) checkStopCommand(pin, stopCommand)
+    })
     const support = createSyntheticSupport({
-      db: guardedEvidenceDatabase(db, () => {
-        const current = byId.get(id)
-        if (!current || current.stopped || current.pin !== entry.pin) stale()
-        auth.live(pin, principal, role, stopping)
-        if (stopCommand) checkStopCommand(pin, stopCommand)
-      }),
+      db: guarded,
       organizationId, generation, now, monotonicNow,
       sessions: [{
         id, siteId: pin.site, operatorId: pin.operatorId, hostId: target.hostId,
@@ -129,23 +156,31 @@ export function createSupportAssignment({
         grant: { id, expiresAt: target.expiresAt, operations: target.operations },
       }],
     })
-    return { pin, support, operator: actor('operator', pin.operatorId), host: actor('host', target.hostId) }
+    return { pin, support, guarded, operator: actor('operator', pin.operatorId), host: actor('host', target.hostId) }
+  }
+
+  function consent(principal, id, role, operation) {
+    const { support, pin, guarded, operator, host } = evidence(principal, id, role)
+    return guarded.withTimeline(() => timeline.capture(pin), () => operation(support, role === 'user' ? host : operator))
   }
 
   return Object.freeze({
-    list: (principal, site) => queue.list(principal, site),
+    list(principal, site) {
+      if (review || command) stale()
+      return queue.list(principal, site)
+    },
     mutate: (principal, input) => mutate(principal, input),
+    listReviewed: (principal, site) => reviewed(() => queue.listReviewed(principal, site), 'BEGIN'),
+    mutateReviewed: (principal, input) => reviewed(() => mutate(principal, input, undefined, undefined, true)),
+
     requestConsent(principal, id, action) {
-      const { support, operator } = evidence(principal, id, 'operator')
-      return support.requestConsent(operator, id, action)
+      return consent(principal, id, 'operator', (support, actor) => support.requestConsent(actor, id, action))
     },
     decideConsent(principal, id, requestId, action, decision) {
-      const { support, host } = evidence(principal, id, 'user')
-      return support.decideConsent(host, id, requestId, action, decision)
+      return consent(principal, id, 'user', (support, actor) => support.decideConsent(actor, id, requestId, action, decision))
     },
     consumeConsent(principal, id, requestId, action) {
-      const { support, operator } = evidence(principal, id, 'operator')
-      return support.consumeConsent(operator, id, requestId, action)
+      return consent(principal, id, 'operator', (support, actor) => support.consumeConsent(actor, id, requestId, action))
     },
     receiveStop(principal, id) {
       const { support, operator, host } = evidence(principal, id, 'host', true)

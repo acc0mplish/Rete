@@ -13,6 +13,8 @@ const copy = {
     "waiting-host": "호스트 확인 대기", "waiting-stop": "호스트 종료 확인 대기", retired: "이전 등록",
     open: "배정 요청", claim: "담당 배정", "controller-ack": "제어기 확인",
     "host-ack": "호스트 확인", revoke: "배정 회수", offboard: "담당자 제외", "host-stop": "호스트 종료 확인",
+    "consent-requested": "사용자 동의 요청", "consent-approved": "사용자 동의 승인",
+    "consent-denied": "사용자 동의 거절", "consent-consumed": "사용자 동의 사용",
     actions: { claim: "담당 맡기", "controller-ack": "제어기 확인 기록", revoke: "배정 회수", offboard: "담당자 제외" },
   },
   en: {
@@ -25,6 +27,8 @@ const copy = {
     open: "Request opened", claim: "Operator assigned", "controller-ack": "Controller acknowledged",
     "host-ack": "Host acknowledged", revoke: "Assignment revoked", offboard: "Operator offboarded",
     "host-stop": "Host stop confirmed",
+    "consent-requested": "User consent requested", "consent-approved": "User consent approved",
+    "consent-denied": "User consent declined", "consent-consumed": "User consent used",
     actions: { claim: "Claim assignment", "controller-ack": "Record controller acknowledgment",
       revoke: "Revoke assignment", offboard: "Offboard operator" },
   },

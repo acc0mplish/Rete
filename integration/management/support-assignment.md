@@ -42,6 +42,20 @@ original host's trusted binding context. Legacy #93 claims have no pinned
 identities or linked #82 stop evidence and cannot authorize through this
 assembly. Standalone synthetic stores should keep their existing test scope.
 
+Use `listReviewed` and `mutateReviewed` as the SupportQueue callbacks. Review
+mutations return the updated timeline within the same SQLite transaction as the
+queue write. Dispatchers see consent events on verified bindings in their
+current site scope, including retired bindings. Operators see consent events
+only for their own current claim on an active binding. A move never copies
+events into the destination binding. Offboarding removes operator access.
+
+Each recorded consent write is captured in the proof transaction. A denied
+request replay that performs no SQLite write adds no event. Queue receipts and
+consent writes are ordered by UTC timestamp, then by queue revision and
+persistent consent sequence. Only event kind and timestamp leave the store.
+Legacy proof rows cannot establish the sequence of past decisions and have
+no inferred timeline entries.
+
 The integration tests use temporary on-disk SQLite registry fixtures and
 synthetic principals. They cover writer contention, stale claim revisions,
 consent separation, one-time consumption, wrong stop IDs and receipts,
@@ -49,5 +63,7 @@ reopen, site moves, and offboarding. Run from the repository root:
 
 ```sh
 node --test integration/management/support-assignment.test.mjs \
-  integration/management/support-assignment-restart.test.mjs
+  integration/management/support-assignment-restart.test.mjs \
+  integration/management/support-assignment-timeline.test.mjs \
+  integration/management/support-assignment-timeline-restart.test.mjs
 ```

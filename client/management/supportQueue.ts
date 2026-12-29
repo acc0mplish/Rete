@@ -1,5 +1,6 @@
 export type SupportAction = "claim" | "controller-ack" | "revoke" | "offboard";
-export type SupportEvent = SupportAction | "open" | "host-ack" | "host-stop";
+export type SupportEvent = SupportAction | "open" | "host-ack" | "host-stop"
+  | "consent-requested" | "consent-approved" | "consent-denied" | "consent-consumed";
 
 export interface ReviewedAssignment {
   deviceId: string;

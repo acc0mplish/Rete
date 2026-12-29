@@ -86,14 +86,25 @@ export function createSupportAuthorization({ db, registry, organizationId, verif
 // #82 owns its transaction and clock commit hooks. Run the live gate after
 // BEGIN IMMEDIATE on the same connection, including during session initialization.
 export function guardedEvidenceDatabase(db, guard) {
+  let capture, dispose
   return {
+    withTimeline(install, operation) {
+      capture = install
+      try {
+        return operation()
+      } finally {
+        capture = dispose = undefined
+      }
+    },
     get isTransaction() { return db.isTransaction },
     prepare: sql => db.prepare(sql),
     exec(sql) {
+      if (sql === 'COMMIT') dispose?.()
       db.exec(sql)
       if (sql === 'BEGIN IMMEDIATE') {
         try {
           guard()
+          dispose = capture?.()
         } catch (error) {
           db.exec('ROLLBACK')
           throw error
