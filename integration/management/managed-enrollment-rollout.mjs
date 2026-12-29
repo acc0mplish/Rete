@@ -3,7 +3,12 @@ import { DatabaseSync } from 'node:sqlite'
 import { approver, enrollmentFixture, operator } from './enrollment-fleet-fixture.mjs'
 import { enrollmentRoutes } from './enrollment-fleet.mjs'
 import { signedBootstrap, start, syntheticKey } from './installer-trust-fixture.mjs'
+import { captureEnrollmentIntent } from './enrollment-resume.mjs'
 import { createManagedEnrollment } from './managed-enrollment.mjs'
+
+export function createRestartableEnrollment(options, saveIntent) {
+  return createManagedEnrollment({ ...options, ...captureEnrollmentIntent(options, saveIntent) })
+}
 
 export function offlineEnrollmentFixture(t) {
   const fleet = enrollmentFixture(t, 2, { clock: start })
