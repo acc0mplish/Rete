@@ -4,6 +4,12 @@ import { createSyntheticCaptureCapability } from "../../src/lib/capture-access.t
 import { loadOcrEntry } from "../../src/modules/ocr-entry.ts";
 
 const { default: ScreenOcr } = await loadOcrEntry();
+const profile = {
+  current: () => ({
+    enabled: true, organizationAllows: true, licenseAllows: true, localRecognitionAvailable: true,
+  }),
+  subscribe: () => () => {},
+};
 const scope = { sessionId: "fixture", surfaceId: "synthetic", grantId: "local" };
 const canvas = document.querySelector("canvas");
 const ctx = canvas.getContext("2d");
@@ -35,7 +41,7 @@ let fail = false;
 let wait = false;
 let signal;
 const options = {
-  scope, capability, audit: event => audit.push(event),
+  scope, capability, profile, audit: event => audit.push(event),
   recognizer: {
     async recognize(image, jobSignal) {
       signal = jobSignal;

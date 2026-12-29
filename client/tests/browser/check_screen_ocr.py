@@ -115,16 +115,16 @@ async def exercise(context, files, expect):
     await expect(status).to_have_text("OCR action failed.")
     await expect(sample).to_be_visible()
     assert await sample.evaluate("canvas => canvas.toDataURL()") == original
-    await page.evaluate("screenOcrFixture.render('ko', false)")
+    await page.evaluate("screenOcrFixture.render('ko')")
     korean = page.get_by_role("region", name="로컬 화면 문자 인식", exact=True)
-    await expect(korean.get_by_role("status")).to_have_text(
-        "이 플랫폼에서 오프라인 문자 인식을 사용할 수 없습니다."
-    )
-    await expect(korean.get_by_role("checkbox")).to_be_disabled()
+    await expect(korean).to_be_visible()
     assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    await page.evaluate("screenOcrFixture.render('ko', false)")
+    await expect(korean).to_have_count(0)
     assert await page.evaluate("[localStorage.length, sessionStorage.length]") == [0, 0]
     data = await page.evaluate("screenOcrFixture.inspect()")
     assert data["copies"] == 1
+    assert data["reads"] == [[24, 12, 255]] * 3
     assert all(set(event) == {"action", "decision", "outcome"} for event in data["audit"])
     assert "Rete synthetic" not in json.dumps(data["audit"])
     assert not violations and not await page.evaluate("window.ocrFixtureCspViolation")

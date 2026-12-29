@@ -1,8 +1,10 @@
 import {
-  captureDenial, syntheticCaptureGrant,
+  captureDenial, createSyntheticCaptureCapability, invalidateCaptureCapability,
+  onCaptureInvalidated, syntheticCaptureGrant,
   type CaptureCapability, type CaptureDenial, type CaptureScope,
 } from "./capture-access.ts";
 import type { Region } from "./capture-annotation.ts";
+import { ocrProfileDenial, type OcrProfileSource } from "./ocr-profile.ts";
 
 export type OcrAction = "recognize" | "copy";
 export type OcrDenial = CaptureDenial | "optIn" | "recognizer" | "clipboard" | "region" |
@@ -14,8 +16,70 @@ export type OcrAudit = Readonly<{
   outcome: OcrOutcome;
 }>;
 
+// Only the profile boundary can issue a production OCR capability. The original
+// grant still owns the canvas, capture decisions and clipboard decisions.
+const profiled = new WeakSet<CaptureCapability>();
+
+export function observeOcrCapability(
+  original: CaptureCapability,
+  profile: OcrProfileSource,
+  publish: (capability: CaptureCapability | undefined) => void,
+): (() => void) | undefined {
+  const built = import.meta.env?.VITE_RETE_SCREEN_OCR === "1";
+  if (!built) return;
+
+  const grant = syntheticCaptureGrant(original);
+  if (!grant) return;
+  let scoped: CaptureCapability | undefined;
+  let observing = false;
+  const allowed = () => observing && syntheticCaptureGrant(original) === grant &&
+    ocrProfileDenial(built, profile) === undefined;
+
+  function revoke() {
+    const revoked = scoped;
+    scoped = undefined;
+    if (revoked) {
+      invalidateCaptureCapability(revoked);
+      publish(undefined);
+    }
+  }
+
+  const refresh = () => {
+    if (!allowed()) {
+      revoke();
+    } else if (!scoped) {
+      const capability: CaptureCapability = createSyntheticCaptureCapability({
+        ...grant,
+        current: () => scoped === capability && allowed() ? grant.current() : undefined,
+      });
+      profiled.add(capability);
+      scoped = capability;
+      publish(capability);
+    }
+  };
+
+  let unsubscribe: () => void;
+  try {
+    unsubscribe = profile.subscribe(refresh);
+  } catch {
+    return;
+  }
+  if (typeof unsubscribe !== "function") return;
+  observing = true;
+  const detach = onCaptureInvalidated(original, revoke);
+  refresh();
+  return () => {
+    observing = false;
+    detach();
+    revoke();
+    try { unsubscribe(); } catch { /* The capability has already been withdrawn. */ }
+  };
+}
+
 export function ocrAuthority(capability: CaptureCapability | undefined, scope: CaptureScope | undefined) {
-  const grant = capability && syntheticCaptureGrant(capability);
+  const grant = capability && (!import.meta.env || profiled.has(capability))
+    ? syntheticCaptureGrant(capability)
+    : undefined;
   const source = grant?.canvas;
   const width = source?.width;
   const height = source?.height;

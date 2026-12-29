@@ -20,6 +20,7 @@ BUNDLE = """
 import { build } from 'vite';
 const result = await build({
   configFile: false, envFile: false, publicDir: false, logLevel: 'silent',
+  define: { 'import.meta.env.VITE_RETE_SCREEN_OCR': '"1"' },
   build: { write: false, modulePreload: false, target: 'esnext',
     rolldownOptions: { input: process.argv[1],
       output: { entryFileNames: 'fixture.js' } } }

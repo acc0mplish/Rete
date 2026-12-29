@@ -1,5 +1,13 @@
 import { createSyntheticCaptureCapability } from "../../src/lib/capture-access.ts";
+import { observeOcrCapability } from "../../src/lib/ocr-policy.ts";
 import { bindScreenOcr, platformOcrAdapter } from "../../src/lib/screen-ocr.ts";
+
+export const approvedProfile = {
+  current: () => ({
+    enabled: true, organizationAllows: true, licenseAllows: true, localRecognitionAvailable: true,
+  }),
+  subscribe: () => () => {},
+};
 
 export function createEngineRecognizer(inspect = value => value) {
   return platformOcrAdapter({
@@ -43,7 +51,9 @@ window.runScreenOcrEngineFixture = async () => {
   const recognizer = createEngineRecognizer();
   const region = { x: 0, y: 0, width: canvas.width, height: canvas.height };
   let view;
-  const binding = bindScreenOcr({ scope, capability, recognizer }, next => { view = next; });
+  let approved;
+  const stop = observeOcrCapability(capability, approvedProfile, next => { approved = next; });
+  const binding = bindScreenOcr({ scope, capability: approved, recognizer }, next => { view = next; });
   try {
     binding.setOptIn(true);
     if (await binding.recognize(region) !== "recognized" || view.text !== expected) return false;
@@ -55,6 +65,7 @@ window.runScreenOcrEngineFixture = async () => {
     return await binding.recognize(region) === "consent" && view.text === "";
   } finally {
     binding.dispose();
+    stop?.();
     view = undefined;
   }
 };

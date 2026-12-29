@@ -1,6 +1,7 @@
 import { createSyntheticCaptureCapability } from "../../src/lib/capture-access.ts";
+import { observeOcrCapability } from "../../src/lib/ocr-policy.ts";
 import { bindScreenOcr } from "../../src/lib/screen-ocr.ts";
-import { createEngineRecognizer } from "./screen-ocr-engine.js";
+import { approvedProfile, createEngineRecognizer } from "./screen-ocr-engine.js";
 
 const koreanFont = 'bold 54px "Apple SD Gothic Neo"';
 const samples = [
@@ -64,7 +65,9 @@ async function checkSample(sample) {
     },
   };
   let view;
-  const binding = bindScreenOcr({ scope, capability, recognizer, clipboard }, next => { view = next; });
+  let approved;
+  const stop = observeOcrCapability(capability, approvedProfile, next => { approved = next; });
+  const binding = bindScreenOcr({ scope, capability: approved, recognizer, clipboard }, next => { view = next; });
 
   async function interrupt(outcome, stop) {
     const arrived = Promise.withResolvers();
@@ -137,6 +140,7 @@ async function checkSample(sample) {
         value === expectedAudit[index][field]));
   } finally {
     binding.dispose();
+    stop?.();
   }
 }
 

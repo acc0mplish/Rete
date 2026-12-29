@@ -1,4 +1,4 @@
-// Optional local entry. Callers mount it only after loading an enabled build.
+// The compile-time branch keeps the OCR implementation out of excluded artifacts.
 export const loadOcrEntry = import.meta.env.VITE_RETE_SCREEN_OCR === "1"
-  ? () => import("../components/ScreenOcr")
+  ? () => import("../components/ScreenOcrBoundary")
   : null;
