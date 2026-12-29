@@ -11,7 +11,9 @@ import {
   type RemoteNotice,
   type UpdateProblem,
 } from "./api";
-import { t } from "./i18n";
+import { getLang, t } from "./i18n";
+import { moduleText } from "./module-i18n";
+import { relayDiagnosis } from "./relay-diagnostics";
 import type { Session } from "./store";
 
 /** 本机产生的提示 */
@@ -43,6 +45,9 @@ export const RECOVERS: Record<RecoveredNotice["kind"], SessionNotice["kind"]> = 
 export type SessionNotice = Exclude<RemoteNotice, RecoveredNotice> | LocalNotice;
 
 export function problemText(p: Problem): string {
+  if (p.kind === "failed" && relayDiagnosis(p) === "transport") {
+    return moduleText("relayGuide.transport", getLang());
+  }
   const { kind, ...params } = p;
   return t(`problem.${kind}` as const, params);
 }

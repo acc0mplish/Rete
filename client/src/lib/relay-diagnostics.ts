@@ -2,10 +2,15 @@ import type { Problem } from "./api";
 import type { OverlayPath, Symptom } from "./private-relay.ts";
 import { validServer } from "./server-config.ts";
 
+const UNSUPPORTED_RELAY_TRANSPORT_DETAIL =
+  "전송 방식이 포함된 중계 주소는 지원하지 않습니다. TCP 443 전용 모드는 호환성 검토 전까지 사용할 수 없습니다. UDP가 허용된 환경에서 중계 주소를 호스트:포트 형식으로 입력하세요.";
+
 export function relayDiagnosis(
   problem: Problem | null | undefined,
-): "dns" | "udp" | "trust" | "version" | "response" | "lost" | "unknown" | null {
+): "dns" | "udp" | "trust" | "version" | "response" | "lost" | "transport" | "unknown" | null {
   switch (problem?.kind) {
+    case "failed":
+      return problem.detail === UNSUPPORTED_RELAY_TRANSPORT_DETAIL ? "transport" : null;
     case "certMismatch":
       return "trust";
     case "incompatible":
@@ -31,7 +36,7 @@ export function relayDiagnosis(
 
 export function lastRelayFailure(problem: Problem | null | undefined) {
   const diagnosis = relayDiagnosis(problem);
-  return diagnosis === "unknown" ? null : diagnosis;
+  return diagnosis === "unknown" || diagnosis === "transport" ? null : diagnosis;
 }
 
 export function relayFollowUp(

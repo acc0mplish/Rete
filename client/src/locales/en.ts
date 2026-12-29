@@ -929,6 +929,7 @@ export const moduleStrings = {
   "relayGuide.desktop": "Management HTTPS, UDP/QUIC from this desktop to the relay, and direct connections between devices are separate. A TCP-only network cannot carry this relay connection.",
   "relayGuide.web": "Management HTTPS to the web console, outbound UDP/QUIC from the console to the relay, and direct connections between devices are separate. A TCP-only network cannot carry this relay connection.",
   "relayGuide.scheme": "Enter host:port or [IPv6]:port without a URL scheme.",
+  "relayGuide.transport": "This relay requires UDP/QUIC and does not support a TCP 443-only transport. It will not switch automatically. Enter the relay as host:port or [IPv6]:port without a transport scheme.",
   "relayGuide.port443": "The relay uses UDP on port 443 too. It does not switch to TCP.",
 
   "tailAddressDraft.open": "Draft a Tailscale address",

@@ -19,6 +19,7 @@ export const koModuleStrings: Record<ModuleMsgKey, string> = {
   "relayGuide.desktop": "관리용 HTTPS, 이 데스크톱에서 중계 서버로 가는 UDP/QUIC, 기기 간 직접 연결은 각각 별개입니다. TCP만 허용하는 네트워크에서는 이 중계 연결을 사용할 수 없습니다.",
   "relayGuide.web": "웹 콘솔에 접속하는 관리용 HTTPS, 콘솔에서 중계 서버로 나가는 UDP/QUIC, 기기 간 직접 연결은 각각 별개입니다. TCP만 허용하는 네트워크에서는 이 중계 연결을 사용할 수 없습니다.",
   "relayGuide.scheme": "URL 스킴 없이 host:port 또는 [IPv6]:port 형식으로 입력하세요.",
+  "relayGuide.transport": "이 중계 서버는 UDP/QUIC가 필요하며 TCP 443 전용 전송은 지원하지 않습니다. 자동으로 전환되지 않습니다. 전송 스킴 없이 host:port 또는 [IPv6]:port 형식으로 입력하세요.",
   "relayGuide.port443": "중계 연결은 443 포트에서도 UDP를 사용합니다. TCP로 전환하지 않습니다.",
 
   "tailAddressDraft.open": "Tailscale 주소 초안 작성",
