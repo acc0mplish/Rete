@@ -27,10 +27,19 @@ const MAX_LOOKAHEAD_MS = 40;
 const MAX_OFFSET_PX = 40;
 
 export class CursorEcho {
+  private enabled = false;
   private context: CursorContext | undefined;
   private latest: CursorSample | undefined;
   private previous: CursorSample | undefined;
   private predictionSample: CursorSample | undefined;
+
+  setEnabled(enabled: boolean): void {
+    const next = enabled === true;
+    if (this.enabled === next) return;
+
+    this.enabled = next;
+    this.resetPrediction();
+  }
 
   setContext(context: CursorContext): void {
     const old = this.context;
@@ -39,8 +48,7 @@ export class CursorEcho {
     }
     if (!old || old.surface !== context.surface || old.mode !== context.mode ||
         old.clicking !== context.clicking || old.dragging !== context.dragging) {
-      this.previous = undefined;
-      this.predictionSample = undefined;
+      this.resetPrediction();
     }
     this.context = { ...context };
   }
@@ -89,8 +97,13 @@ export class CursorEcho {
     return { received, displayed, predicted: true };
   }
 
+  private resetPrediction(): void {
+    this.previous = undefined;
+    this.predictionSample = undefined;
+  }
+
   private canPredict(): boolean {
     const context = this.context;
-    return context?.mode === "absolute" && !context.clicking && !context.dragging;
+    return this.enabled && context?.mode === "absolute" && !context.clicking && !context.dragging;
   }
 }

@@ -6,6 +6,7 @@ const absolute = { surface: "a", mode: "absolute", clicking: false, dragging: fa
 
 function movingCursor() {
   const echo = new CursorEcho();
+  echo.setEnabled(true);
   echo.setContext(absolute);
   echo.receive({ surface: "a", capturedMs: 0, x: 0, y: 0 });
   echo.receive({ surface: "a", capturedMs: 10, x: 10, y: 0 });
@@ -16,6 +17,41 @@ function assertBaseline(echo: CursorEcho, now: number, x: number) {
   const position = { x, y: 0 };
   assert.deepEqual(echo.display(now), { received: position, displayed: position, predicted: false });
 }
+
+test("prediction defaults off and requires literal true", () => {
+  const echo = new CursorEcho();
+  echo.setContext(absolute);
+  echo.receive({ surface: "a", capturedMs: 0, x: 0, y: 0 });
+  echo.receive({ surface: "a", capturedMs: 10, x: 10, y: 0 });
+  assertBaseline(echo, 15, 10);
+
+  echo.setEnabled(1 as unknown as boolean);
+  echo.receive({ surface: "a", capturedMs: 20, x: 20, y: 0 });
+  echo.receive({ surface: "a", capturedMs: 30, x: 30, y: 0 });
+  assertBaseline(echo, 35, 30);
+});
+
+test("toggles preserve received position and require two fresh samples to predict again", () => {
+  const echo = movingCursor();
+  echo.setEnabled(true);
+  assert.equal(echo.display(15)?.predicted, true);
+
+  echo.setEnabled(false);
+  assertBaseline(echo, 15, 10);
+  echo.receive({ surface: "a", capturedMs: 20, x: 20, y: 0 });
+  echo.setEnabled(false);
+  assertBaseline(echo, 25, 20);
+
+  echo.setEnabled(true);
+  assertBaseline(echo, 25, 20);
+  echo.receive({ surface: "a", capturedMs: 30, x: 30, y: 0 });
+  assertBaseline(echo, 35, 30);
+  echo.setEnabled(true);
+  echo.receive({ surface: "a", capturedMs: 40, x: 40, y: 0 });
+  assert.deepEqual(echo.display(45), {
+    received: { x: 40, y: 0 }, displayed: { x: 45, y: 0 }, predicted: true,
+  });
+});
 
 test("display extrapolates independently of received position and caps time and distance", () => {
   const echo = movingCursor();
@@ -87,6 +123,7 @@ function metrics(errors: number[]) {
 
 test("synthetic delayed trace reports baseline and prediction error by phase", (t) => {
   const echo = new CursorEcho();
+  echo.setEnabled(true);
   echo.setContext(absolute);
   const delays = [30, 40, 50];
   const packets = Array.from({ length: 37 }, (_, index) => {
