@@ -12,6 +12,7 @@ const switches = [
   ["ui.history", "rete.ui.history.v1"],
   ["ui.workspace", "rete.ui.workspace.v1"],
   ["ui.snippets", "rete.ui.snippets.v1"],
+  ["ui.power-state", "rete.ui.power-state.v1"],
 ] as const;
 
 function storageFixture() {
@@ -128,7 +129,7 @@ test("browser preferences refresh observed switches on other tabs' storage event
     const preferences = localToolPreferences();
     const changes: boolean[][] = [];
     const snapshot = () => switches.map(([tool]) => preferences.get(tool));
-    assert.deepEqual(snapshot(), [false, false, false, false]);
+    assert.deepEqual(snapshot(), switches.map(() => false));
     const unsubscribe = preferences.subscribe(() => changes.push(snapshot()));
 
     for (const [tool] of switches) assert.equal(otherTab.set(tool, true), true);
@@ -136,7 +137,7 @@ test("browser preferences refresh observed switches on other tabs' storage event
     dispatch("unrelated");
     assert.deepEqual(changes, []);
     for (const [, key] of switches) dispatch(key);
-    assert.deepEqual(changes, [[true, true, true, true]]);
+    assert.deepEqual(changes, [switches.map(() => true)]);
     for (const [index, [tool, key]] of switches.entries()) {
       assert.equal(otherTab.set(tool, false), true);
       dispatch(key);
@@ -144,11 +145,11 @@ test("browser preferences refresh observed switches on other tabs' storage event
     }
     for (const [tool] of switches) assert.equal(otherTab.set(tool, true), true);
     dispatch(null);
-    assert.deepEqual(changes.at(-1), [true, true, true, true]);
+    assert.deepEqual(changes.at(-1), switches.map(() => true));
 
     values.clear();
     dispatch(null);
-    assert.deepEqual(changes.at(-1), [false, false, false, false]);
+    assert.deepEqual(changes.at(-1), switches.map(() => false));
     const changeCount = changes.length;
     unsubscribe();
     assert.equal(otherTab.set("ui.history", true), true);

@@ -49,6 +49,16 @@ export function LocalToolSettings({ lang }: { lang: Language }) {
             : ["Use viewport minimap", "Show the visible area of the remote screen on a minimap."]}
         />
       )}
+      {import.meta.env.VITE_RETE_LOCAL_POWER === "1" && localToolAvailable("ui.power-state") && (
+        <LocalToolRow
+          tool="ui.power-state"
+          lang={lang}
+          testId="local-tool-power-state"
+          messages={lang === "ko"
+            ? ["이 기기의 배터리 상태 표시", "세션 도구 모음에 이 기기의 배터리 상태만 표시합니다."]
+            : ["Show battery status on this device", "Show only the local battery status in the session toolbar."]}
+        />
+      )}
       {import.meta.env.VITE_RETE_LOCAL_HISTORY === "1" && localToolAvailable("ui.history") && (
         <LocalToolRow
           tool="ui.history"

@@ -14,6 +14,7 @@ const features = [
   ["ui.history", "VITE_RETE_LOCAL_HISTORY", "local-tool-history"],
   ["ui.workspace", "VITE_RETE_WORKSPACE_LAYOUT", "local-tool-workspace"],
   ["ui.snippets", "VITE_RETE_LOCAL_SNIPPETS", "local-tool-snippets"],
+  ["ui.power-state", "VITE_RETE_LOCAL_POWER", "local-tool-power-state"],
 ] as const;
 
 type Tool = typeof features[number][0];

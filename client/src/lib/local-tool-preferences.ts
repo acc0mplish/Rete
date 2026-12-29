@@ -1,11 +1,12 @@
 export type LocalTool = "ui.home" | "ui.keys" | "ui.palette"
-  | "ui.minimap" | "ui.history" | "ui.workspace" | "ui.snippets";
+  | "ui.minimap" | "ui.power-state" | "ui.history" | "ui.workspace" | "ui.snippets";
 
 const STORAGE_KEYS: Record<LocalTool, string> = {
   "ui.home": "rete.ui.home.v1",
   "ui.keys": "rete.ui.keys.v1",
   "ui.palette": "rete.ui.palette.v1",
   "ui.minimap": "rete.ui.minimap.v1",
+  "ui.power-state": "rete.ui.power-state.v1",
   "ui.history": "rete.ui.history.v1",
   "ui.workspace": "rete.ui.workspace.v1",
   "ui.snippets": "rete.ui.snippets.v1",

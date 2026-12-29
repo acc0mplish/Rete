@@ -31,6 +31,8 @@ export function localToolAvailable(tool: LocalTool): boolean {
   switch (tool) {
     case "ui.minimap":
       return import.meta.env.VITE_RETE_MINIMAP === "1" && interactiveOwnerEnabled();
+    case "ui.power-state":
+      return import.meta.env.VITE_RETE_LOCAL_POWER === "1" && interactiveOwnerEnabled();
     case "ui.history":
       return import.meta.env.VITE_RETE_LOCAL_HISTORY === "1" && interactiveOwnerEnabled();
     case "ui.workspace":

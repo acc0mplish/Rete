@@ -3,6 +3,7 @@ import { api } from "../lib/api";
 import { useT } from "../lib/i18n";
 import { store, useStore } from "../lib/store";
 import { TOOLBAR_EDGES, watchToolbarEdge } from "../lib/toolbar";
+import { useLocalToolEnabled } from "../modules/local-tools";
 import { IconExpand, IconShrink, IconToolbar } from "./Icons";
 import { Popover } from "./Popover";
 import { useToolbarPreferences } from "./ToolbarPreferences";
@@ -16,6 +17,7 @@ export function SessionToolbar({ fullscreen, popout = false, application = false
 }) {
   const edge = useStore((st) => fullscreen ? st.toolbarEdge : application ? "top" : undefined);
   const preferences = useToolbarPreferences(api.kind, fullscreen);
+  const powerStateEnabled = useLocalToolEnabled("ui.power-state");
   const pinned = fullscreen && preferences?.autoHide === false;
   const bar = useRef<HTMLElement>(null);
   // 在全屏中切换连接时鼠标还在工具栏上，先显示新工具栏。
@@ -39,7 +41,10 @@ export function SessionToolbar({ fullscreen, popout = false, application = false
     <>
       {edge && !pinned && <div className="hot-edge" data-edge={edge} />}
       <header ref={bar} className={classes.join(" ")} data-edge={edge}>
-        {children}{LocalPower && <Suspense fallback={null}><LocalPower toolbar={bar} /></Suspense>}
+        {children}
+        {LocalPower && powerStateEnabled && (
+          <Suspense fallback={null}><LocalPower toolbar={bar} /></Suspense>
+        )}
       </header>
     </>
   );

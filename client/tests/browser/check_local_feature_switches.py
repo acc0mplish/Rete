@@ -1,4 +1,4 @@
-"""Smoke-check PRD-372 Settings in Chrome using installed Vite and Playwright."""
+"""Smoke-check PRD-372 and PRD-373 Settings in Chrome using Vite and Playwright."""
 
 import asyncio
 import os
@@ -11,8 +11,8 @@ from playwright.async_api import async_playwright, expect
 
 
 CLIENT = Path(__file__).resolve().parents[2]
-TOOLS = ("minimap", "history", "workspace", "snippets")
-FLAGS = ("MINIMAP", "LOCAL_HISTORY", "WORKSPACE_LAYOUT", "LOCAL_SNIPPETS")
+TOOLS = ("minimap", "history", "workspace", "snippets", "power-state")
+FLAGS = ("MINIMAP", "LOCAL_HISTORY", "WORKSPACE_LAYOUT", "LOCAL_SNIPPETS", "LOCAL_POWER")
 TIMEOUT_MS = 5_000
 VITE_SERVER = r"""
 import { createServer } from "node:http";
@@ -140,20 +140,25 @@ async def exercise(context, origin):
         await toggle(page, tool).uncheck()
         await expect(toggle(peer, tool)).not_to_be_checked()
 
-    key = "rete.ui.history.v1"
-    control = toggle(page, "history")
     warning = page.get_by_role("alert").filter(has_text="This preference could not be saved.")
-    await page.evaluate(DENY_WRITE, key)
-    await control.click()
-    await expect(warning).to_be_visible()
-    await expect(control).not_to_be_checked()
-    await expect(toggle(peer, "history")).not_to_be_checked()
-    assert await page.evaluate("(key) => localStorage.getItem(key)", key) == "0"
-    await page.evaluate("window.restorePreferenceWrites()")
-    await control.check()
-    await expect(warning).to_have_count(0)
-    await expect(toggle(peer, "history")).to_be_checked()
-    await control.uncheck()
+    for tool in ("history", "power-state"):
+        key = f"rete.ui.{tool}.v1"
+        control = toggle(page, tool)
+        await page.evaluate(DENY_WRITE, key)
+        await control.click()
+        await expect(warning).to_be_visible()
+        await expect(control).not_to_be_checked()
+        await expect(toggle(peer, tool)).not_to_be_checked()
+        assert await page.evaluate("(key) => localStorage.getItem(key)", key) == "0"
+        if tool == "power-state":
+            await page.reload()
+            await expect(control).not_to_be_checked()
+        else:
+            await page.evaluate("window.restorePreferenceWrites()")
+        await control.check()
+        await expect(warning).to_have_count(0)
+        await expect(toggle(peer, tool)).to_be_checked()
+        await control.uncheck()
     await page.reload()
     await check_rows(page, "en", False)
     assert not failures, failures
