@@ -126,6 +126,8 @@ pub mod status;
 mod sysinfo;
 #[path = "config/theme.rs"]
 mod theme;
+#[cfg(any(test, rete_managed_otp_policy))]
+mod totp;
 #[cfg(not(feature = "profile-agent"))]
 mod tray;
 #[cfg(all(
