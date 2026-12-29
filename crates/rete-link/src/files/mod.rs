@@ -330,3 +330,16 @@ impl FilesAccept {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod transfer_abort;
+#[cfg(test)]
+mod transfer_boundaries;
+#[cfg(test)]
+mod transfer_fixture;
+#[cfg(test)]
+mod transfer_full_channel;
+#[cfg(test)]
+mod transfer_policy;
+#[cfg(test)]
+mod transfer_recovery;

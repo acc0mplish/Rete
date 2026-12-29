@@ -62,7 +62,8 @@ type Page = Result<(Vec<FileEntry>, Option<u32>), FileError>;
 struct Slot {
     /// 文件流到了时取走（只能有一条）
     opener: Option<Opener>,
-    tx: mpsc::Sender<Delivery>,
+    tx: mpsc::Sender<Bytes>,
+    failure: oneshot::Sender<FileError>,
     /// 这条流该有多少字节的内容
     expected: u64,
 }
@@ -70,8 +71,6 @@ struct Slot {
 /// 文件流上来的
 enum Delivery {
     Data(Bytes),
-    /// 内容都到了
-    End,
     Error(FileError),
 }
 
@@ -157,9 +156,9 @@ pub(super) fn listing(
 }
 
 pub(super) fn failed(inner: &Inner, fetch: u32, error: FileError) {
-    let slot = inner.remote.lock().unwrap().slots.remove(&fetch);
-    if let Some(s) = slot {
-        let _ = s.tx.try_send(Delivery::Error(error));
+    let mut remote = inner.remote.lock().unwrap();
+    if let Some(s) = remote.slots.remove(&fetch) {
+        let _ = s.failure.send(error);
     }
 }
 
@@ -169,7 +168,7 @@ pub(super) fn close(inner: &Inner) {
     r.cleared = true;
     r.lists.clear();
     for (_, s) in r.slots.drain() {
-        let _ = s.tx.try_send(Delivery::Error(FileError::Closed));
+        let _ = s.failure.send(FileError::Closed);
     }
     r.permits.close();
     if !*inner.closed.borrow() {
@@ -310,16 +309,49 @@ pub struct RemoteFile {
 /// 正在取的一次
 struct Active {
     fetch: u32,
-    rx: mpsc::Receiver<Delivery>,
+    rx: mpsc::Receiver<Bytes>,
+    failure: oneshot::Receiver<FileError>,
     /// `buf` 第一个字节在文件里的位置
     at: u64,
     buf: Bytes,
     /// 额度给到了哪里
     granted: u64,
-    _permit: OwnedSemaphorePermit,
+    permit: OwnedSemaphorePermit,
+}
+
+impl Active {
+    async fn next(&mut self, inner: &Inner, limit: usize, size: u64) -> Result<usize, FileError> {
+        if self.buf.is_empty() {
+            self.buf = tokio::select! {
+                biased;
+                error = &mut self.failure => return Err(error.unwrap_or(FileError::Closed)),
+                data = self.rx.recv() => data.ok_or(FileError::Closed)?,
+            };
+        }
+        let n = limit.min(self.buf.len());
+        // Commit the final read under the same lock as Failed and close.
+        let final_read = self.at + n as u64 == size;
+        let mut remote = final_read.then(|| inner.remote.lock().unwrap());
+        match self.failure.try_recv() {
+            Ok(error) => return Err(error),
+            Err(oneshot::error::TryRecvError::Closed) => return Err(FileError::Closed),
+            Err(oneshot::error::TryRecvError::Empty) => {}
+        }
+        if let Some(remote) = remote.as_mut() {
+            remote.slots.remove(&self.fetch).ok_or(FileError::Closed)?;
+        }
+        Ok(n)
+    }
 }
 
 impl RemoteFile {
+    #[cfg(test)]
+    pub(super) fn queue_full(&self) -> bool {
+        self.active
+            .as_ref()
+            .is_some_and(|a| a.rx.len() == a.rx.max_capacity())
+    }
+
     pub fn size(&self) -> u64 {
         self.size
     }
@@ -344,6 +376,15 @@ impl RemoteFile {
             return Ok(0);
         }
         loop {
+            if self.inner.is_closed()
+                || self
+                    .active
+                    .as_ref()
+                    .is_some_and(|a| a.permit.semaphore().is_closed())
+            {
+                self.cancel();
+                return Err(FileError::Closed);
+            }
             if self.active.as_ref().is_some_and(|a| a.at != self.pos) {
                 self.cancel();
             }
@@ -351,38 +392,30 @@ impl RemoteFile {
                 self.start().await?;
             }
             let a = self.active.as_mut().expect("started above");
-            if !a.buf.is_empty() {
-                let n = out.len().min(a.buf.len());
-                out[..n].copy_from_slice(&a.buf[..n]);
-                let _ = a.buf.split_to(n);
-                a.at += n as u64;
-                self.pos += n as u64;
-                self.retries = 0;
-                if self.pos >= self.size {
-                    // 读完了：让出同时取的名额（本机程序可能还开着这个文件）
-                    let done = self.active.take().expect("reading from it");
-                    self.inner.remote.lock().unwrap().slots.remove(&done.fetch);
+            let error = match a.next(&self.inner, out.len(), self.size).await {
+                Err(error) => error,
+                Ok(n) => {
+                    out[..n].copy_from_slice(&a.buf[..n]);
+                    let _ = a.buf.split_to(n);
+                    a.at += n as u64;
+                    self.pos += n as u64;
+                    self.retries = 0;
+                    if self.pos >= self.size {
+                        // Release the transfer slot after reading all bytes, even while the file remains open.
+                        self.active = None;
+                        return Ok(n);
+                    }
+                    let a = self.active.as_mut().expect("reading from it");
+                    // Replenish the window after half its credit is consumed.
+                    if a.granted < self.size && a.granted - a.at < WINDOW / 2 {
+                        a.granted = (a.at + WINDOW).min(self.size);
+                        self.inner.send(FileMsg::Credit {
+                            fetch: a.fetch,
+                            until: a.granted,
+                        });
+                    }
                     return Ok(n);
                 }
-                let a = self.active.as_mut().expect("reading from it");
-                // 读走了一半的额度：再给一个窗口
-                if a.granted < self.size && a.granted - a.at < WINDOW / 2 {
-                    a.granted = (a.at + WINDOW).min(self.size);
-                    self.inner.send(FileMsg::Credit {
-                        fetch: a.fetch,
-                        until: a.granted,
-                    });
-                }
-                return Ok(n);
-            }
-            let error = match a.rx.recv().await {
-                Some(Delivery::Data(b)) => {
-                    a.buf = b;
-                    continue;
-                }
-                // 流结束了却还没到末尾（不会：收的一方核对过长度），或者取用被收掉了
-                Some(Delivery::End) | None => FileError::Closed,
-                Some(Delivery::Error(e)) => e,
             };
             self.cancel();
             // 连接出了问题（直连断了）、对方忙：从这里再取
@@ -420,9 +453,13 @@ impl RemoteFile {
             return Err(FileError::Closed);
         }
         let (tx, rx) = mpsc::channel((WINDOW as usize).div_ceil(rete_proto::files::CHUNK) + 4);
+        let (failure, terminal) = oneshot::channel();
         let until = (self.pos + WINDOW).min(self.size);
         let fetch = {
             let mut r = self.inner.remote.lock().unwrap();
+            if permit.semaphore().is_closed() {
+                return Err(FileError::Closed);
+            }
             if !r.offers.contains(&self.clip) {
                 return Err(FileError::Expired);
             }
@@ -433,6 +470,7 @@ impl RemoteFile {
                 Slot {
                     opener: Some(self.inner.keys.opener(fetch)),
                     tx,
+                    failure,
                     expected: self.size - self.pos,
                 },
             );
@@ -450,10 +488,11 @@ impl RemoteFile {
         self.active = Some(Active {
             fetch,
             rx,
+            failure: terminal,
             at: self.pos,
             buf: Bytes::new(),
             granted: until,
-            _permit: permit,
+            permit,
         });
         Ok(())
     }
@@ -517,35 +556,57 @@ async fn receive(inner: Arc<Inner>, mut recv: RecvStream) {
         return stop(recv, reset::CANCELLED);
     };
     let max = SessionLane::File.max_frame_size();
-    let mut got = 0u64;
+    let mut remaining = expected;
+    let mut last = Bytes::new();
     let outcome = loop {
-        match read_packet(&mut recv, max).await {
+        let packet = tokio::select! {
+            _ = tx.closed() => return stop(recv, reset::CANCELLED),
+            packet = async {
+                if remaining == 0 {
+                    tokio::time::timeout(STREAM_TIMEOUT, read_packet(&mut recv, max))
+                        .await
+                        .unwrap_or_else(|_| Err(WireError::Io(
+                            std::io::ErrorKind::TimedOut.into(),
+                        )))
+                } else {
+                    read_packet(&mut recv, max).await
+                }
+            } => packet,
+        };
+        match packet {
             Ok(Some(mut frame)) => {
                 if opener.open(&mut frame).is_err() {
                     debug!(fetch, "a clipboard file frame failed authentication");
                     break Delivery::Error(FileError::Io);
                 }
-                got += frame.len() as u64;
-                if got > expected {
+                if frame.is_empty() || frame.len() as u64 > remaining {
                     break Delivery::Error(FileError::Io);
                 }
-                if tx.send(Delivery::Data(Bytes::from(frame))).await.is_err() {
-                    // 读的一方不要了
+                remaining -= frame.len() as u64;
+                let bytes = Bytes::from(frame);
+                // Callers can publish as soon as they receive the advertised byte count.
+                if remaining == 0 {
+                    last = bytes;
+                } else if tx.send(bytes).await.is_err() {
                     return stop(recv, reset::CANCELLED);
                 }
             }
-            Ok(None) if got == expected => break Delivery::End,
-            // 截短了
+            Ok(None) if remaining == 0 => break Delivery::Data(last),
             Ok(None) => break Delivery::Error(FileError::Io),
             Err(WireError::Io(e)) => break Delivery::Error(stream_error(e)),
             Err(_) => break Delivery::Error(FileError::Io),
         }
     };
-    if !matches!(outcome, Delivery::End) {
-        stop(recv, reset::CANCELLED);
+    match outcome {
+        Delivery::Error(error) => {
+            failed(&inner, fetch, error);
+            stop(recv, reset::CANCELLED);
+        }
+        Delivery::Data(last) => {
+            // Keep the slot live until the reader commits its final bytes.
+            let _ = tx.send(last).await;
+        }
     }
-    inner.remote.lock().unwrap().slots.remove(&fetch);
-    let _ = tx.send(outcome).await;
 }
 
 /// 读文件流出错了：中转说太大了是 [`FileError::TooLarge`]；给的一方读不下去了（原因随后在 `Failed` 里）是
