@@ -386,7 +386,7 @@ export function createRegistry(config) {
       db, organizationId: organization.id, rollout, token, scope, transact, readScopedDevices, checkActiveBinding, outages,
     })
     const relayAlerts = createRelayAlerts({
-      db, organizationId: organization.id, scope, transact, devices, outages, readScopedDevices, checkActiveBinding,
+      db, organizationId: organization.id, members, scope, transact, devices, outages, readScopedDevices, checkActiveBinding,
     })
     const readGroupChanges = createGroupChanges(db, organization.id, readScopedDevices)
     const readGroupPolicy = createGroupPolicyReader(db)

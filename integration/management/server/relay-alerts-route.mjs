@@ -1,11 +1,13 @@
 import { json, rejectRequest } from './http.mjs';
 import { hasBody, relayNoticesRoute } from './relay-notices-route.mjs';
+import { relayOwnersRoute } from './relay-owners-route.mjs';
 export { hasBody };
 
 const relayRoutes = new Map([
   ['/api/management/relay-alerts', relayAlertsRoute],
   ['/api/management/relay-incidents', relayAlertsRoute],
   ['/api/management/relay-notices', relayNoticesRoute],
+  ['/api/management/relay-owners', relayOwnersRoute],
 ]);
 
 export function relayRouteFor(path) {

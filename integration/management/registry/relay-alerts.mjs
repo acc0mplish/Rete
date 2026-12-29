@@ -3,6 +3,7 @@ import { createRelayAlertStore, createRelayReadAudit, currentRelayDevice } from 
 import { createRelayIncidentStore } from './relay-incident-store.mjs'
 import { createRelayIncidentReader } from './relay-incidents.mjs'
 import { createRelayNotices } from './relay-notices.mjs'
+import { createRelayOwners } from './relay-owners.mjs'
 import { fail } from './validation.mjs'
 
 const windowMs = 300_000
@@ -35,7 +36,7 @@ function observationTime(sample, saved, pool) {
 }
 
 export function createRelayAlerts({
-  db, organizationId, scope, transact, devices, outages, readScopedDevices, checkActiveBinding,
+  db, organizationId, members, scope, transact, devices, outages, readScopedDevices, checkActiveBinding,
 }) {
   const { samples, incidents, readIncidents, notices } = transact(() => {
     const withinTransaction = operation => operation()
@@ -51,6 +52,9 @@ export function createRelayAlerts({
   })
   const { find, remove, save } = samples
   const audit = createRelayReadAudit(db, organizationId)
+  const owners = createRelayOwners({
+    db, organizationId, members, scope, transact, readScopedDevices, checkActiveBinding, incidents,
+  })
 
   function writeSample(binding, sequence, receivedAt, observation) {
     if (!observation) {
@@ -124,6 +128,8 @@ export function createRelayAlerts({
       relayIncidents: readIncidents,
       relayNotices: notices.read,
       ackRelayNotice: notices.ack,
+      relayOwners: owners.read,
+      assignRelayOwner: owners.assign,
     },
   }
 }
