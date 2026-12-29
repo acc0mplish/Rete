@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { bindScreenOcr, type OcrOptions } from "../lib/screen-ocr";
-import type { OcrView } from "../lib/ocr-result";
+import { bindScreenOcr, type OcrEditorView, type OcrOptions } from "../lib/screen-ocr";
+import OcrResultEditor from "./OcrResultEditor";
 import type { OcrOutcome } from "../lib/ocr-policy";
 import "./screenOcr.css";
 
@@ -15,7 +15,6 @@ const labels = {
     recognize: "Recognize region",
     copy: "Copy text",
     cancel: "Cancel",
-    result: "Recognized text",
     working: "Working…",
     status: {
       inactive: "Sample authority is unavailable or expired.",
@@ -49,7 +48,6 @@ const labels = {
     recognize: "영역 인식",
     copy: "텍스트 복사",
     cancel: "취소",
-    result: "인식된 텍스트",
     working: "처리 중…",
     status: {
       inactive: "표본 권한이 없거나 만료되었습니다.",
@@ -75,6 +73,7 @@ const labels = {
   },
 } satisfies Record<"en" | "ko", { status: Record<OcrOutcome, string> } & Record<string, unknown>>;
 
+const emptyView: OcrEditorView = { pending: false, text: "", hasResult: false, editorKey: 0 };
 const coordinates = ["x", "y", "width", "height"] as const;
 
 export default function ScreenOcr({ lang, scope, capability, recognizer, clipboard, audit }: OcrOptions & {
@@ -85,7 +84,7 @@ export default function ScreenOcr({ lang, scope, capability, recognizer, clipboa
   const form = useRef<HTMLFormElement>(null);
   const binding = useRef<ReturnType<typeof bindScreenOcr> | undefined>(undefined);
   const [optedIn, setOptedIn] = useState(false);
-  const [view, setView] = useState<OcrView>({ pending: false, text: "" });
+  const [view, setView] = useState(emptyView);
 
   useLayoutEffect(() => {
     const current = bindScreenOcr({
@@ -94,7 +93,7 @@ export default function ScreenOcr({ lang, scope, capability, recognizer, clipboa
     }, setView);
     binding.current = current;
     setOptedIn(false);
-    setView({ pending: false, text: "" });
+    setView(emptyView);
     form.current?.reset();
     return () => {
       binding.current = undefined;
@@ -134,7 +133,7 @@ export default function ScreenOcr({ lang, scope, capability, recognizer, clipboa
       </label>
       <form ref={form} onSubmit={recognize}>
         <fieldset disabled={!optedIn || view.pending} onChange={() => {
-          if (view.text) binding.current?.cancel();
+          if (view.hasResult || view.pending) binding.current?.cancel();
         }}>
           <legend>{copy.region}</legend>
           <div className="rete-screen-ocr-coordinates">
@@ -147,16 +146,15 @@ export default function ScreenOcr({ lang, scope, capability, recognizer, clipboa
           <button type="submit">{copy.recognize}</button>
         </fieldset>
       </form>
-      {view.text && <label>{copy.result}<textarea readOnly value={view.text} rows={3}
-        onCopy={(event) => event.preventDefault()}
-        onCut={(event) => event.preventDefault()}
-        onDragStart={(event) => event.preventDefault()} /></label>}
+      {view.hasResult && <OcrResultEditor key={view.editorKey} lang={lang} text={view.text}
+        canEdit={() => binding.current?.canEdit() === true}
+        onEdit={(text) => binding.current?.edit(text)} />}
       <div className="rete-screen-ocr-actions">
-        <button type="button" disabled={!view.text || view.pending}
+        <button type="button" disabled={!view.text.trim() || view.pending}
           onClick={(event) => { if (event.nativeEvent.isTrusted) void binding.current?.copy(); }}>
           {copy.copy}
         </button>
-        <button type="button" disabled={!view.pending && !view.text}
+        <button type="button" disabled={!view.pending && !view.hasResult}
           onClick={() => binding.current?.cancel()}>{copy.cancel}</button>
       </div>
       <p role="status">{view.pending ? copy.working : status ? copy.status[status] : ""}</p>

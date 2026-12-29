@@ -51,3 +51,9 @@
   outline: 2px solid var(--klic-component-interaction-focus-color, var(--primary, Highlight));
   outline-offset: 2px;
 }
+
+.rete-screen-ocr-editor {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--ocr-gap);
+}

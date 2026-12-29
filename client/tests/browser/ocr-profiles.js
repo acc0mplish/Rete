@@ -48,21 +48,21 @@ let pending;
 let mode;
 let language = "en";
 const audit = [];
-function delay(job, signal, image) {
-  return new Promise(resolve => { pending = { resolve: () => resolve(job), signal, image }; });
+function delay(action, job, signal, image) {
+  return new Promise(resolve => { pending = { action, resolve: () => resolve(job), signal, image }; });
 }
 const commit = () => { copies++; };
 const options = {
   profile, scope, capability, audit: event => audit.push(event),
   recognizer: {
     async recognize(image, signal) {
-      if (mode === "read") return delay("Stale synthetic text", signal, image);
+      if (mode === "read") return delay("read", "Stale synthetic text", signal, image);
       return language === "ko" ? "로컬 문자 인식" : "Rete OCR";
     },
   },
   clipboard: {
     async prepare(signal) {
-      return mode === "copy" ? delay(commit, signal) : commit;
+      return mode === "copy" ? delay("copy", commit, signal) : commit;
     },
   },
 };
@@ -92,6 +92,6 @@ window.ocrProfiles = {
     mode = undefined;
     return { aborted, pixelsCleared };
   },
-  inspect: () => ({ reads, copies, audit, pending: !!pending }),
+  inspect: () => ({ reads, copies, audit, pendingAction: pending?.action ?? null }),
 };
 render("en", false);

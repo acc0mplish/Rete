@@ -37,6 +37,9 @@ const audit = [];
 const reads = [];
 let copies = 0;
 let delayed;
+let delayedCopy;
+let waitCopy = false;
+let expectedText = syntheticText;
 let fail = false;
 let wait = false;
 let signal;
@@ -53,8 +56,9 @@ const options = {
   },
   clipboard: {
     async prepare() {
+      if (waitCopy) await new Promise(resolve => { delayedCopy = resolve; });
       return text => {
-        if (text !== syntheticText) throw new Error("Unexpected fixture text");
+        if (text !== expectedText) throw new Error("Unexpected fixture text");
         copies++;
       };
     },
@@ -70,10 +74,13 @@ function render(lang, available = true) {
 
 window.screenOcrFixture = {
   render,
-  change(key, value) {
+  change(key, value, notify = true) {
     state = { ...state, [key]: value };
-    for (const listener of listeners) listener();
+    if (notify) for (const listener of listeners) listener();
   },
+  expectCopy(text) { expectedText = text; },
+  holdCopy() { waitCopy = true; },
+  finishCopy() { waitCopy = false; delayedCopy?.(); delayedCopy = undefined; },
   mode(mode) { wait = mode === "wait"; fail = mode === "fail"; },
   complete() { delayed?.(syntheticText); delayed = undefined; },
   inspect() { return { audit, reads, copies, aborted: signal?.aborted }; },

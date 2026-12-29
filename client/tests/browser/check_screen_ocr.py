@@ -3,6 +3,8 @@ import asyncio
 import json
 from pathlib import Path
 
+from check_ocr_edit import exercise_editor
+
 CLIENT = Path(__file__).resolve().parents[2]
 ORIGIN = "https://rete-screen-ocr.invalid"
 BUNDLE = """
@@ -83,23 +85,23 @@ async def exercise(context, files, expect):
     original = await sample.evaluate("canvas => canvas.toDataURL()")
     read = panel.get_by_role("button", name="Recognize region")
     copy = panel.get_by_role("button", name="Copy text")
+    result = panel.get_by_role("textbox", name="Recognized text", exact=True)
     status = panel.get_by_role("status")
     await expect(read).to_be_disabled()
     await panel.get_by_role("checkbox").check()
     for label, value in [("Left", "2"), ("Top", "1"), ("Width", "24"), ("Height", "12")]:
-        await panel.get_by_label(label, exact=True).fill(value)
+        await panel.get_by_role("textbox", name=label, exact=True).fill(value)
 
     await page.evaluate("screenOcrFixture.change('copyPolicy', 'deny')")
     await read.click()
-    await expect(panel.get_by_label("Recognized text")).to_have_value("<b>Rete synthetic</b>")
+    await expect(result).to_have_value("<b>Rete synthetic</b>")
     await expect(panel.locator("b")).to_have_count(0)
     await copy.click()
-    await expect(status).to_contain_text("Clipboard approval")
+    await expect(status).to_have_text("Clipboard approval or a local clipboard writer is unavailable.")
     await page.evaluate("screenOcrFixture.change('copyPolicy', 'allow')")
     data = await page.evaluate("screenOcrFixture.inspect()")
     assert data["reads"] == [[24, 12, 255]] and data["copies"] == 0
-    await copy.click()
-    await expect(status).to_have_text("Text copied.")
+    await exercise_editor(page, panel, expect, "en")
 
     await page.evaluate("screenOcrFixture.mode('wait')")
     await read.click()
@@ -107,7 +109,7 @@ async def exercise(context, files, expect):
     await panel.get_by_role("button", name="Cancel").click()
     await page.evaluate("screenOcrFixture.complete()")
     await expect(status).to_have_text("OCR cancelled.")
-    await expect(panel.get_by_label("Recognized text")).to_have_count(0)
+    await expect(result).to_have_count(0)
     assert (await page.evaluate("screenOcrFixture.inspect()"))["aborted"]
 
     await page.evaluate("screenOcrFixture.mode('fail')")
@@ -118,13 +120,16 @@ async def exercise(context, files, expect):
     await page.evaluate("screenOcrFixture.render('ko')")
     korean = page.get_by_role("region", name="로컬 화면 문자 인식", exact=True)
     await expect(korean).to_be_visible()
+    await page.evaluate("screenOcrFixture.mode('normal')")
+    await korean.get_by_role("button", name="영역 인식").click()
+    await exercise_editor(page, korean, expect, "ko")
     assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     await page.evaluate("screenOcrFixture.render('ko', false)")
     await expect(korean).to_have_count(0)
     assert await page.evaluate("[localStorage.length, sessionStorage.length]") == [0, 0]
     data = await page.evaluate("screenOcrFixture.inspect()")
-    assert data["copies"] == 1
-    assert data["reads"] == [[24, 12, 255]] * 3
+    assert data["copies"] == 2
+    assert data["reads"] == [[24, 12, 255]] * 5
     assert all(set(event) == {"action", "decision", "outcome"} for event in data["audit"])
     assert "Rete synthetic" not in json.dumps(data["audit"])
     assert not violations and not await page.evaluate("window.ocrFixtureCspViolation")

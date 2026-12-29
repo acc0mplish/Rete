@@ -2,6 +2,7 @@ import { onCaptureInvalidated, type CaptureCapability, type CaptureScope } from 
 import type { Region } from "./capture-annotation.ts";
 import { ocrAuthority, validOcrRegion, type OcrAction, type OcrAudit, type OcrOutcome } from "./ocr-policy.ts";
 import { createOcrAudit, type OcrClipboard, type OcrView } from "./ocr-result.ts";
+import { MAX_OCR_TEXT_LENGTH, normalizeOcrText } from "./ocr-edit.ts";
 
 export type LocalRecognizer = Readonly<{
   recognize(image: ImageData, signal: AbortSignal): Promise<string>;
@@ -33,26 +34,33 @@ export type OcrOptions = Readonly<{
   audit?: (event: OcrAudit) => void;
 }>;
 
-const MAX_TEXT_LENGTH = 32_768;
+export type OcrEditorView = OcrView & { readonly hasResult: boolean; readonly editorKey: number };
 
 export function bindScreenOcr({ scope, capability, recognizer, clipboard, audit: auditSink }: OcrOptions,
-                              publish: (view: OcrView) => void) {
+                              publish: (view: OcrEditorView) => void) {
   const authority = ocrAuthority(capability, scope && { ...scope });
   const audit = createOcrAudit();
   const doc = authority.source?.ownerDocument;
   let observing = false;
   let optedIn = false;
   let disposed = false;
-  let text = "";
+  let text: string | undefined;
+  let editorKey = 0;
   let request: { action: OcrAction; controller: AbortController; stop?: OcrOutcome } | undefined;
   let unsubscribe: (() => void) | undefined;
 
   function report(status?: OcrOutcome) {
-    if (!disposed) publish({ pending: !!request && !request.stop, text, status });
+    const pending = !!request && !request.stop;
+    if (!disposed) publish({
+      pending, text: pending ? "" : text ?? "", hasResult: !pending && text !== undefined, editorKey, status,
+    });
   }
 
   function stop(reason: OcrOutcome, clear: boolean) {
-    if (clear) text = "";
+    if (clear) {
+      text = undefined;
+      editorKey++;
+    }
     if (request && !request.stop) {
       request.stop = reason;
       request.controller.abort();
@@ -101,20 +109,21 @@ export function bindScreenOcr({ scope, capability, recognizer, clipboard, audit:
     if (request && !request.stop) return finish(action, "busy", false);
     const blocked = denial(action);
     if (blocked) {
-      if (authority.denial("recognize")) text = "";
+      if (authority.denial("recognize")) text = undefined;
       return finish(action, blocked);
     }
     const selection = region && { ...region };
     if (action === "recognize" && (!selection ||
         !validOcrRegion(selection, authority.width ?? 0, authority.height ?? 0))) {
-      text = "";
+      text = undefined;
       return finish(action, "region");
     }
-    if (action === "copy" && !text) return finish(action, "noResult");
+    if (action === "copy" && !text?.trim()) return finish(action, "noResult");
 
     const job: NonNullable<typeof request> = { action, controller: new AbortController() };
     request = job;
-    if (action === "recognize") text = "";
+    editorKey++;
+    if (action === "recognize") text = undefined;
     report();
     let outcome: OcrOutcome = "failed";
     let image: ImageData | undefined;
@@ -132,16 +141,17 @@ export function bindScreenOcr({ scope, capability, recognizer, clipboard, audit:
         const value = await recognizer!.recognize(image, job.controller.signal);
         const revoked = recheck();
         if (revoked) outcome = revoked;
-        else if (typeof value !== "string" || value.length > MAX_TEXT_LENGTH) outcome = "failed";
+        else if (typeof value !== "string" || value.length > MAX_OCR_TEXT_LENGTH) outcome = "failed";
         else if (!value.trim()) outcome = "empty";
         else {
-          text = value;
+          text = normalizeOcrText(value);
           outcome = "recognized";
         }
       } else {
         const commit = await clipboard!.prepare(job.controller.signal);
         const revoked = recheck();
         if (revoked) outcome = revoked;
+        else if (!text?.trim()) outcome = "noResult";
         else {
           commit(text);
           outcome = recheck() ?? "copied";
@@ -158,14 +168,30 @@ export function bindScreenOcr({ scope, capability, recognizer, clipboard, audit:
       request = undefined;
       const revoked = authority.denial("recognize");
       if (revoked) {
-        text = "";
+        text = undefined;
         outcome = revoked;
       }
     }
     return job.stop ?? finish(action, outcome, current);
   }
 
+  function canEdit() {
+    const blocked = denial("recognize");
+    if (blocked) stop(blocked, true);
+    return !blocked && text !== undefined && (!request || !!request.stop);
+  }
+
   return {
+    canEdit,
+    edit(value: string) {
+      if (request?.action === "copy" && !request.stop) {
+        stop(denial("copy") ?? "cancelled", true);
+        return;
+      }
+      if (!canEdit() || value.length > MAX_OCR_TEXT_LENGTH) return;
+      text = normalizeOcrText(value);
+      report();
+    },
     audit: audit.snapshot,
     setOptIn(value: boolean) {
       optedIn = value === true;
