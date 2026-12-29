@@ -92,3 +92,32 @@ test('verified query bounds its window and rows, excludes other scopes, and reje
     .run(scope.organization, scope.id, scope.generation)
   assert.throws(() => operator.query(null, query), { status: 503, code: 'unavailable' })
 })
+
+test('expiry invalidates a preview even when its projected rows are unchanged', t => {
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  const day = 86_400_000
+  let time = 0
+  const now = () => time
+  const store = createDeviceAuditStore(db, { now })
+  const scope = { organization: 'synthetic', id: 'device', generation: 1 }
+  db.exec('BEGIN IMMEDIATE')
+  const record = makeAuditRecord()
+  const { next, head } = store.collect(scope, {
+    id: scope.id, generation: scope.generation, first: 1, records: [record],
+  })
+  db.exec('COMMIT')
+  time = day
+  const operator = createAuditOperator({ db, now, verifyContext: () => ({
+    ...scope, actor: { id: 'admin', issuer: 'synthetic', subject: 'operator', role: 'admin' },
+    site: 'site', group: null, teamId: null, binding: 'binding', revision: 'revision',
+    permissionRevision: 'permission', canQuery: true, canExport: true,
+  }) })
+  const query = { id: scope.id, generation: scope.generation, from: day, until: day + 1 }
+  const preview = operator.query(null, query)
+  assert.deepEqual(preview.rows, [])
+  assert.equal(store.expire(scope, { days: 1, checkpoint: { next, head } }).expired, 1)
+  assert.deepEqual(operator.query(null, query).rows, [])
+  const result = operator.export(null, preview)
+  assert.deepEqual(result, { status: 'denied', correlationId: result.correlationId })
+})

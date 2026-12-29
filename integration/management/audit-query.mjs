@@ -55,7 +55,7 @@ export function prepareAuditQuery(db) {
     if (rows.length > maxRows) fail(400, 'query-limit')
     return {
       rows: Object.freeze(rows),
-      version: JSON.stringify([verified.anchor.next, verified.next, verified.head, rows]),
+      version: JSON.stringify([verified.anchor.next, verified.anchor.head, verified.next, verified.head, rows]),
     }
   }
 }
