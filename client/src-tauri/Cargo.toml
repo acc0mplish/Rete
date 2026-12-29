@@ -32,6 +32,8 @@ test-no-mic = ["rete-link/test-no-mic", "rete-link/console"]
 m1-fixture-intake = []
 # Default-off SESSION 2 wire release flag (PRD-2 section 8 release rule).
 session2 = ["rete-link/session2", "rete-proto/session2"]
+# Local synthetic BGRA composition only.
+session-watermark-preview = []
 
 [build-dependencies]
 rete-entitlement = { path = "../../crates/rete-entitlement" }

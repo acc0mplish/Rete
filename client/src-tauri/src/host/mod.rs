@@ -79,6 +79,8 @@ mod power;
 pub(crate) mod sck;
 #[cfg(not(feature = "profile-agent"))]
 mod session;
+#[cfg(all(feature = "session-watermark-preview", not(feature = "profile-agent")))]
+pub mod session_watermark;
 #[cfg(feature = "profile-agent")]
 #[path = "module_gate/agent_session.rs"]
 mod session;
