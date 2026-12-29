@@ -52,6 +52,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(target_os = "macos")]
 use std::time::Duration;
 
+// The caller that owns admission and epoch updates is wired separately.
+#[allow(dead_code)]
+pub(super) mod session_hold;
+
 /// 有会话期间保持亮屏、不睡眠。所有的都丢掉了才放开
 pub struct Awake(());
 
@@ -153,6 +157,8 @@ mod imp {
             Ok(h) => {
                 if let Err(e) = unsafe { PowerSetRequest(h, PowerRequestSystemRequired) } {
                     warn!("can't keep the computer awake: {e}");
+                    let _ = unsafe { CloseHandle(h) };
+                    return SystemRequest(0);
                 }
                 SystemRequest(h.0 as usize)
             }
@@ -160,6 +166,12 @@ mod imp {
                 warn!("can't create a power request: {e}");
                 SystemRequest(0)
             }
+        }
+    }
+
+    impl SystemRequest {
+        pub(super) fn acquired(&self) -> bool {
+            self.0 != 0
         }
     }
 
@@ -335,6 +347,12 @@ mod imp {
         SystemRequest(create(NO_IDLE_SLEEP, "Rete: a remote terminal is open"))
     }
 
+    impl SystemRequest {
+        pub(super) fn acquired(&self) -> bool {
+            self.0.is_some()
+        }
+    }
+
     impl Drop for SystemRequest {
         fn drop(&mut self) {
             if let Some(id) = self.0.take() {
@@ -504,6 +522,18 @@ pub fn stay_up() -> StayUp {
         #[cfg(any(windows, target_os = "macos"))]
         _request: imp::system_request(),
     }
+}
+
+/// Construct a denied-by-default hold for a trusted local session lifecycle.
+#[cfg(any(windows, target_os = "macos"))]
+#[allow(dead_code)]
+pub(super) fn new_session_hold(
+    binding: session_hold::Binding,
+) -> session_hold::SessionHold<StayUp, impl FnMut() -> Option<StayUp>> {
+    session_hold::SessionHold::new(binding, || {
+        let hold = stay_up();
+        hold._request.acquired().then_some(hold)
+    })
 }
 
 /// 有虚拟显示器期间（macOS，见 `virtual_display`）：接着外接电源时合上盖子也不睡眠（见模块说明）。丢掉时放开

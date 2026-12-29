@@ -9,10 +9,15 @@ export interface SessionPowerLease {
 }
 
 export interface SessionPowerAdapter {
+  authority?: {
+    read(): SessionPowerContext | null;
+    subscribe(onChange: () => void): () => void;
+  };
   /** Issue a distinct session-bound lease. Rejection must leave no lease outstanding.
+   * Check isCurrent after any synchronous callbacks just before dispatch.
    * The host must independently expire leases at session end, including on client loss.
    */
-  acquire(scope: SessionPowerScope): Promise<SessionPowerLease>;
+  acquire(scope: SessionPowerScope, isCurrent: () => boolean): Promise<SessionPowerLease>;
 }
 
 type Phase = "idle" | "requesting" | "held" | "releasing" | "acquireFailed" | "releaseFailed";
@@ -97,6 +102,27 @@ export function createSessionPower(adapter?: SessionPowerAdapter) {
     publish();
   }
 
+  const authority = adapter?.authority;
+  let readRevision = 0;
+  // A superseded read must be ignored. A current read failure disconnects.
+  function readAuthority() {
+    const revision = ++readRevision;
+    let next: SessionPowerContext | null;
+    try {
+      next = authority?.read() ?? null;
+    } catch {
+      next = null;
+    }
+    return ended || revision !== readRevision ? undefined : next;
+  }
+  function refreshContext() {
+    if (!authority || ended) return;
+    const next = readAuthority();
+    if (next !== undefined) void applyContext(next);
+  }
+  const unsubscribeAuthority = authority?.subscribe(refreshContext);
+  refreshContext();
+
   return {
     getSnapshot: () => snapshot,
     subscribe(listener: () => void) {
@@ -104,16 +130,30 @@ export function createSessionPower(adapter?: SessionPowerAdapter) {
       return () => { listeners.delete(listener); };
     },
     update(next: SessionPowerContext | null) {
-      if (!ended) return applyContext(next);
+      if (!ended && !authority) return applyContext(next);
     },
     end() {
       if (ended) return;
       ended = true;
-      return applyContext(null);
+      const cleanup = applyContext(null);
+      try {
+        unsubscribeAuthority?.();
+      } catch {
+        // A retained authority listener is inert once ended.
+      }
+      return cleanup;
     },
     async request() {
       if (!adapter || !context || ended || context.access !== "allowed" || attempt) return;
       const scope = context.scope;
+      if (authority) {
+        const next = readAuthority();
+        if (next === undefined || attempt) return;
+        if (next?.access !== "allowed" || !samePowerScope(scope, next.scope)) {
+          void applyContext(next);
+          return;
+        }
+      }
       const current: Attempt = { cancelled: false };
       attempt = current;
       phase = "requesting";
@@ -128,13 +168,15 @@ export function createSessionPower(adapter?: SessionPowerAdapter) {
 
       let lease: SessionPowerLease;
       try {
-        lease = await adapter.acquire(scope);
+        lease = await adapter.acquire(scope, () => !ended && attempt === current && !current.cancelled);
       } catch {
+        refreshContext();
         attempt = undefined;
         phase = current.cancelled ? "idle" : "acquireFailed";
         publish();
         return;
       }
+      refreshContext();
       current.lease = lease;
       if (current.cancelled) return release(lease);
       phase = "held";

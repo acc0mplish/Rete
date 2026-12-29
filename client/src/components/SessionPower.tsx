@@ -9,6 +9,7 @@ const strings = {
   en: {
     title: "Remote host power",
     allowed: "Hold sleep for this session only.",
+    setting: "The host’s persistent Prevent automatic sleeping setting is separate.",
     excluded: "Session sleep hold is excluded.",
     denied: "Your organization disallows session sleep hold.",
     unsupported: "Host sleep hold is unavailable.",
@@ -31,6 +32,7 @@ const strings = {
   ko: {
     title: "원격 호스트 전원",
     allowed: "이 세션 동안만 호스트 절전을 보류합니다.",
+    setting: "호스트의 영구 설정인 자동 잠자기 방지는 별도로 관리됩니다.",
     excluded: "세션 절전 보류 기능이 제외되었습니다.",
     denied: "조직에서 세션 절전 보류를 허용하지 않습니다.",
     unsupported: "호스트 절전 보류를 사용할 수 없습니다.",
@@ -59,19 +61,20 @@ export default function SessionPower({ controller }: { controller?: SessionPower
   const { availability, phase, hostPower } = useSyncExternalStore(
     source.subscribe, source.getSnapshot, source.getSnapshot,
   );
-  if (!controller) return null;
+  const canRequest = availability === "allowed" && (phase === "idle" || phase === "acquireFailed");
 
   return (
     <section className="session-power-panel" aria-labelledby={id}>
       <style>{styles}</style>
       <strong id={id}>{copy.title}</strong>
+      <div>{copy.setting}</div>
       {hostPower && <div>{copy[hostPower.state]} · {hostPower.percent}%</div>}
       <div role="status">
         <div>{copy[availability]}</div>
         {phase !== "idle" && <div>{copy[phase]}</div>}
       </div>
-      {availability === "allowed" && (phase === "idle" || phase === "acquireFailed") && (
-        <button type="button" onClick={() => void source.request()}>{copy.request}</button>
+      {availability !== "disconnected" && phase !== "held" && (
+        <button type="button" disabled={!canRequest} onClick={() => void source.request()}>{copy.request}</button>
       )}
       {(phase === "requesting" || phase === "held") && (
         <button type="button" onClick={() => void source.cancel()}>
