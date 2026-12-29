@@ -36,6 +36,7 @@ import { createRecoveryImpactAudit, reconcileRecoveryImpactAudit } from './regis
 import { createMemberScopes, reconcileMemberScopes } from './registry/member-scopes.mjs'
 import { indexMemberTeams, validMemberTeams } from './registry/member-teams.mjs'
 import { createOnboardingReader } from './registry/onboarding.mjs'
+import { createOperatorAccess } from './registry/operator-access.mjs'
 import { validateOutages } from './registry/outages.mjs'
 import { createPageReader } from './registry/page.mjs'
 import { createPolicyChanges } from './registry/policy-changes.mjs'
@@ -348,6 +349,9 @@ export function createRegistry(config, dependencies = {}) {
     const findPreviewTargets = db.prepare(`${bound} AND i.id IN (SELECT value FROM json_each(?))`)
     const readPreviewTargets = createPreviewTargets({ db, findPreviewTargets, inScope, assignments, checkActiveBinding, outages })
     const findBound = db.prepare(`${bound} AND i.id = ?`)
+    const auditQueries = deviceAudits && createOperatorAccess({
+      db, organizationId: organization.id, scope, findBound, inScope, checkActiveBinding, assignments,
+    })
     const updateReport = db.prepare(`
       UPDATE installation SET sequence = ?, os = ?, version = ?, received_at = ? WHERE id = ?
     `)
@@ -471,6 +475,7 @@ export function createRegistry(config, dependencies = {}) {
     })
 
     return {
+      auditQueries,
       fieldRecovery: createFieldRecovery({
         db, scope, transact, findBound, inScope, reportControl, authorize: authorizeFieldRecovery,
       }),
@@ -525,6 +530,7 @@ export function createRegistry(config, dependencies = {}) {
           principal: { id: configured.id, label: configured.label, role: configured.role },
           permissions: { clients: true, organization: admin },
           scopeRevision: revision,
+          ...(auditQueries && admin ? { deviceAuditExportSupported: true } : {}),
           ...(teamBookConfigured && (admin || memberTeams.membership.has(configured.id))
             ? { teamBookSupported: true } : {}),
           ...(admin && {
@@ -879,6 +885,7 @@ export function createRegistry(config, dependencies = {}) {
         })
       },
       close() {
+        auditQueries?.close()
         db.close()
       },
     }

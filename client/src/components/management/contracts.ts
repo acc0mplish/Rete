@@ -106,6 +106,7 @@ export interface ScopeOptions {
 }
 
 export interface ManagementSession {
+  readonly deviceAuditExportSupported?: true;
   readonly assetBatchSupported?: true;
   readonly assetBatchFirstReceiptSupported?: true;
   readonly queueEscalationSupported?: true;

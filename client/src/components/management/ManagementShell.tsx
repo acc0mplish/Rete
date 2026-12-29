@@ -9,6 +9,7 @@ import type {
 } from "./contracts.ts";
 import { AssignmentEditor } from "./AssignmentEditor.tsx";
 import { AssetLookup } from "./AssetLookup.tsx";
+import { AuditExportPanel } from "./AuditExportPanel.tsx";
 import { AssignmentReceiptView, matchesReceipt } from "./AssignmentReceiptView.tsx";
 import type { ReceiptCheck, ReceiptOperation } from "./AssignmentReceiptView.tsx";
 import { DeviceDetail } from "./DeviceDetail.tsx";
@@ -962,6 +963,11 @@ function ClientWorkspace({
   const detailEditor = id !== null && detail.kind === "ready" && detail.data.editVersion
     ? editor([detail.data], false) : null;
   const reportChecking = checking || (detail.kind === "ready" && detail.refreshing);
+  const auditDevice = canAssign && sessionRefresh && sessionRevision && !reportChecking &&
+    account.deviceAuditExportSupported === true && detail.kind === "ready" && detail.data.id === id &&
+    detail.data !== invalidatedPolicyDetail &&
+    account.scope.sites.some(site => site.id === detail.data.site.id) ? detail.data : null;
+  const auditGeneration = auditDevice?.enrollment?.generation;
   const control = canAssign && detail.kind === "ready" ? detail.data.reportControl : undefined;
   const deviceReaders = useMemo(() => {
     if (!canAssign || reportChecking || !inventory.listMemberScopes || detail.kind !== "ready") return undefined;
@@ -1075,6 +1081,10 @@ function ClientWorkspace({
     {id !== null && <DetailOverlay key={id} id={id} detail={displayedDetail} assignmentEditor={<>{feedback}{detailEditor}</>}
       canComparePreflight={preflightAvailable && !checking}
       assignmentReceipt={receipt} reportControl={<div hidden={reportChecking} inert={reportChecking}>
+        {auditDevice && auditGeneration !== undefined && Number.isSafeInteger(auditGeneration) && auditGeneration > 0 &&
+          <AuditExportPanel key={JSON.stringify([sessionRevision, auditDevice.id, auditDevice.site.id,
+            auditDevice.group?.id, auditGeneration, detailVersion])} id={auditDevice.id} generation={auditGeneration}
+            route={route} scopeRevision={account.scopeRevision} onAccessError={onSelectionAccessError} />}
         {teamBook}
         {shareAuditTarget && <TeamBookAudit key={JSON.stringify([shareAuditTarget, detailVersion, sessionRevision])}
           fixedDevice={{ id: shareAuditTarget.device, generation: shareAuditTarget.generation }}

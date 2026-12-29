@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { parseBatchDevice } from './registry/batch-device.mjs';
 import { parseRetiredQuery } from './registry/retired.mjs';
 import { validServiceAuditSummaryQuery } from './registry/service-audit-summary.mjs';
+import { auditQueryRouteFor } from './server/audit-queries.mjs';
 import { createEnrollmentCodeLimiter, enrollmentCodeRoutes } from './server/enrollment-code.mjs';
 import { enrollmentHoldRouteFor, requireCurrentSession } from './server/enrollment-hold-route.mjs';
 import { readConfig, resolveUi, validId, validateConfig } from './server/config.mjs';
@@ -233,6 +234,8 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
     const enrollmentRoute = enrollmentCodes(path);
     if (enrollmentRoute) return enrollmentRoute(req, res);
     if (REPORT_COMMANDS.has(path)) return rejectRequest(res, 404, 'not-found');
+    const auditQueryRoute = auditQueryRouteFor(path);
+    if (auditQueryRoute) return auditQueryRoute(auth, registry, origin, req, res, path);
     const serviceRoute = serviceRoutes.get(path);
     if (serviceRoute) return serviceRoute(req, res, params);
     if (path === TRUST_ROLLOUT_PATH) {
