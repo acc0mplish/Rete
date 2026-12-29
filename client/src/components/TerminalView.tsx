@@ -7,6 +7,7 @@ import { t, useT } from "../lib/i18n";
 import { pageFullscreen } from "../lib/keyboard-lock";
 import { sessionStateText } from "../lib/messages";
 import { OS } from "../lib/platform";
+import type { SessionPowerOwner } from "../lib/session-power-owner";
 import type { SessionPowerBinding } from "../lib/session-power-binding";
 import { store, useSession, useSessionTitle, useStore } from "../lib/store";
 import { FONT_SIZES, termErrorText, type TerminalSession } from "../lib/terminal";
@@ -30,7 +31,11 @@ function TermHost({ s }: { s: TerminalSession }) {
   return <div ref={ref} className="term-stage-host" inert={s.termState === "choosing"} />;
 }
 
-export function TerminalView({ s, powerBinding }: { s: TerminalSession; powerBinding?: SessionPowerBinding | null }) {
+export function TerminalView({ s, powerBinding, powerOwner }: {
+  s: TerminalSession;
+  powerBinding?: SessionPowerBinding | null;
+  powerOwner?: SessionPowerOwner;
+}) {
   useT();
   useSession(s);
   const immersive = useStore((st) => st.immersive);
@@ -47,10 +52,18 @@ export function TerminalView({ s, powerBinding }: { s: TerminalSession; powerBin
   const rttClass = rtt == null ? "" : rtt < 60 ? "good" : rtt < 150 ? "ok" : "bad";
   const live = s.state === "live";
   const number = s.number;
-  const closed = s.state === "closed";
+  const previousOwner = useRef<SessionPowerOwner | undefined>(undefined);
+  const previousBinding = useRef<SessionPowerBinding | undefined>(undefined);
   useLayoutEffect(() => {
-    if (closed && powerBinding?.controllerFor(s)) void powerBinding.end();
-  }, [closed, powerBinding, s]);
+    const direct = !powerOwner && powerBinding?.controllerFor(s) ? powerBinding : undefined;
+    if (previousOwner.current !== powerOwner) void previousOwner.current?.end();
+    if (previousBinding.current !== direct) void previousBinding.current?.end();
+    previousOwner.current = powerOwner;
+    previousBinding.current = direct;
+    powerOwner?.watch(s);
+    if (s.state !== "live") void direct?.end();
+    return () => { void direct?.controllerFor(s)?.cancel(); };
+  }, [s.state, powerBinding, powerOwner, s]);
 
   const fullscreen = async () => {
     await toggleFullscreen();
@@ -59,7 +72,9 @@ export function TerminalView({ s, powerBinding }: { s: TerminalSession; powerBin
 
   return (
     <div className={`session-view terminal-view ${immersive ? "immersive" : ""}`}>
-      <SessionToolbar fullscreen={immersive} powerOwner={{ session: s, binding: live ? powerBinding : null }}>
+      <SessionToolbar fullscreen={immersive}
+        sessionPower={live && powerOwner ? { session: s, owner: powerOwner } : undefined}
+        powerOwner={live && !powerOwner ? { session: s, binding: powerBinding } : undefined}>
         <div className="addr">
           <div className="addr-title">
             <span className={`dot ${s.state}`} />

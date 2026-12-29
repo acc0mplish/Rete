@@ -3,6 +3,17 @@ import {
 } from "./session-power-adapter.ts";
 import { samePowerScope, type SessionPowerScope } from "./session-power-policy.ts";
 
+export type SessionLifecycle = {
+  readonly state: string;
+  subscribe(listener: () => void): () => void;
+};
+
+function lifecycle(session: object): SessionLifecycle | undefined {
+  const candidate = session as Partial<SessionLifecycle>;
+  return typeof candidate.state === "string" && typeof candidate.subscribe === "function"
+    ? candidate as SessionLifecycle : undefined;
+}
+
 let nextBindingId = 0;
 
 /**
@@ -13,10 +24,10 @@ let nextBindingId = 0;
 export function bindSessionPower(
   session: object,
   scope: SessionPowerScope,
-  authority: SessionPowerAuthority,
+  authority?: SessionPowerAuthority,
   transport?: SessionPowerTransport,
 ) {
-  if (!transport) return null;
+  if (!authority || !transport) return null;
 
   const expected = Object.freeze({ ...scope });
   let replaced = false;
@@ -32,19 +43,20 @@ export function bindSessionPower(
 
   return Object.freeze({
     id: ++nextBindingId,
+    lifecycle: lifecycle(session),
     controllerFor(current: object) {
       return current === session ? controller : undefined;
     },
     async end() {
       await controller.end();
-      if (controller.getSnapshot().phase !== "releasing") return;
-      await new Promise<void>(resolve => {
+      if (controller.getSnapshot().phase === "releasing") await new Promise<void>(resolve => {
         const unsubscribe = controller.subscribe(() => {
           if (controller.getSnapshot().phase === "releasing") return;
           unsubscribe();
           resolve();
         });
       });
+      return controller.getSnapshot().phase !== "releaseFailed";
     },
     retryRelease: controller.retryRelease,
   });
