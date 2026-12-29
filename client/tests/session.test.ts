@@ -2379,6 +2379,72 @@ const layoutReport = (state: string, monitors: typeof twoDisplays = []) => ({
   type: "virtualLayout", status: { monitors, state, actual: [] },
 });
 
+test("Saved virtual display layout preserves a different host layout and rechecks conflicts after reconnect", async () => {
+  const h = sessionHarness(async () => granted);
+  const s = h.create("desktop", undefined, { virtualDisplay: custom, virtualLayout: twoDisplays });
+  const hostLayout = [twoDisplays[0]];
+  const patches: object[] = [];
+  s.onDisplaySettingsChange = (patch: object) => patches.push(plain(patch));
+  const sent = () => h.calls.filter(c => c[0] === "virtualLayout" || c[0] === "virtualDisplay");
+
+  await s.start();
+  h.event(windowsHello);
+  assert.equal(s.virtualLayoutConflict, false);
+  h.event(layoutReport("ready", hostLayout));
+  h.event(displayReport("prepared"));
+  assert.equal(s.virtualLayoutConflict, true);
+  assert.deepEqual(plain(s.virtualLayout.monitors), hostLayout);
+  assert.deepEqual(sent(), []);
+  assert.deepEqual(patches, []);
+
+  h.event(layoutReport("prepared"));
+  assert.equal(s.virtualLayoutConflict, true);
+  assert.deepEqual(sent(), []);
+  assert.deepEqual(patches, []);
+
+  h.event({ type: "closed", retry: true, reason: { kind: "serverLost" } });
+  await s.start();
+  h.event(windowsHello);
+  assert.equal(s.virtualLayoutConflict, false);
+  h.event(layoutReport("prepared"));
+  h.event(displayReport("prepared"));
+  assert.equal(s.virtualLayoutConflict, false);
+  assert.deepEqual(sent(), [["virtualLayout", 7, twoDisplays]]);
+  assert.deepEqual(patches, []);
+});
+
+for (const state of ["shared", "applying"]) {
+  test(`A ${state} layout received before sid blocks automatic restore even if cleared, until the user applies a layout`, async () => {
+    const h = sessionHarness();
+    const s = h.create("desktop", undefined, { virtualDisplay: custom, virtualLayout: twoDisplays });
+    const hostLayout = [twoDisplays[0]];
+    const patches: object[] = [];
+    s.onDisplaySettingsChange = (patch: object) => patches.push(plain(patch));
+    const sent = () => h.calls.filter(c => c[0] === "virtualLayout" || c[0] === "virtualDisplay");
+
+    const opening = s.start();
+    h.event(windowsHello);
+    assert.equal(s.sid, null);
+    h.event(layoutReport(state, hostLayout));
+    h.event(displayReport("prepared"));
+    h.event(layoutReport("prepared"));
+    assert.equal(s.sid, null);
+    assert.deepEqual(sent(), []);
+    assert.deepEqual(patches, []);
+
+    h.resolve();
+    await opening;
+    assert.equal(s.virtualLayoutConflict, true);
+    assert.deepEqual(sent(), []);
+    assert.deepEqual(patches, []);
+
+    s.configureVirtualLayout(hostLayout);
+    assert.equal(s.virtualLayoutConflict, false);
+    assert.deepEqual(sent(), [["virtualLayout", 7, hostLayout]]);
+    assert.deepEqual(patches, [{ virtualLayout: hostLayout }]);
+  });
+}
+
 test("虚拟屏布局需要独占普通桌面，早到的能力只恢复一次，不重放旧单屏设置", async () => {
   const h = sessionHarness();
   const s = h.create("desktop", undefined, { virtualDisplay: custom, virtualLayout: twoDisplays });

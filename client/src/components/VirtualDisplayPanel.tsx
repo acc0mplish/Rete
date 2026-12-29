@@ -9,6 +9,11 @@ import { ExtensionPositionPicker } from "../modules/lazy";
 import { ViewerFitControls, ViewerFitSupportNote } from "./ViewerFitControls";
 import { toolbarModuleEnabled } from "./toolbarModules";
 
+const layoutConflictMessage = {
+  en: "The reported display layout changed, so the saved layout was not applied automatically. Review the current screens before applying a layout manually.",
+  ko: "보고된 화면 배치가 변경되어 저장된 배치를 자동으로 적용하지 않았습니다. 수동으로 적용하기 전에 현재 화면 구성을 확인하세요.",
+};
+
 export function VirtualDisplaySupportNote({ s }: { s: RemoteSession }) {
   const lang = useLang();
   if (s.hostPlatform !== "windows" || s.state !== "live" || s.mode !== "desktop"
@@ -100,6 +105,11 @@ export function VirtualDisplayPanel({ s }: { s: RemoteSession }) {
         s.configureVirtualDisplay({ ...size, scale, follow: mode === "local" });
       }}>
       <strong>{t("virtual.title")}</strong>
+      {s.virtualLayoutConflict && (
+        <div className="field-hint" role="status" data-testid="virtual-layout-conflict">
+          {layoutConflictMessage[lang]}
+        </div>
+      )}
       {layout && <div className="virtual-list">
         {list.map((d, i) => (
           <button type="button" key={i} className={`dd-item${index === i ? " active" : ""}`} aria-pressed={index === i}

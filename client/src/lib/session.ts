@@ -311,6 +311,7 @@ export class RemoteSession implements GamepadTarget {
   privacyWanted = false;
   virtualDisplay: VirtualDisplayStatus | null = null;
   virtualLayout: VirtualLayoutStatus | null = null;
+  virtualLayoutConflict = false;
   /** 用户的选择和被控端的报告分开。每次连接只恢复一次，不用读回值覆盖偏好。 */
   private virtualDisplayChoice: VirtualDisplaySettings | null = null;
   private virtualLayoutChoice: VirtualMonitor[] = [];
@@ -1126,6 +1127,10 @@ export class RemoteSession implements GamepadTarget {
         if (this.mode !== "desktop") return;
         this.layoutRequested = false;
         this.virtualLayout = ev.status;
+        if (this.restoreLayoutPending && ev.status?.monitors.length
+          && !sameLayoutSettings(this.virtualLayoutChoice, ev.status.monitors)) {
+          this.virtualLayoutConflict = true;
+        }
         this.viewerFit?.reportLayout(ev.status);
         this.syncVirtualDisplay(ev.status ? this.virtualDisplay : null);
         break;
@@ -2098,6 +2103,7 @@ export class RemoteSession implements GamepadTarget {
 
   private resetVirtualDisplays(resetConnection = true) {
     this.reconcileViewerFit(resetConnection);
+    if (resetConnection) this.virtualLayoutConflict = false;
     this.virtualLayout = null;
     this.layoutRequested = false;
     this.restoreLayoutPending = !!this.virtualLayoutChoice?.length;
@@ -2113,6 +2119,7 @@ export class RemoteSession implements GamepadTarget {
 
   configureVirtualLayout(monitors: VirtualMonitor[]) {
     if (this.sid === null || !this.layoutEditable || !validVirtualLayout(monitors)) return;
+    this.virtualLayoutConflict = false;
     this.restoreLayoutPending = false;
     this.virtualLayoutChoice = monitors;
     this.restoreDisplayPending = !monitors.length && !!this.virtualDisplayChoice;
@@ -2139,6 +2146,7 @@ export class RemoteSession implements GamepadTarget {
     this.stopDisplayFollow?.();
     this.stopDisplayFollow = undefined;
     this.virtualDisplay = status;
+    if (this.virtualLayoutConflict) return;
     const choice = this.virtualDisplayChoice;
     const sid = this.sid;
     // 新被控端先报告布局能力。恢复时只比较请求，不因读回值、共享状态变化或 DPI 失败反复重建。
@@ -2165,7 +2173,7 @@ export class RemoteSession implements GamepadTarget {
     // 跟随只在当前标签生效。首次恢复后，等被控端确认了用户的选择才随屏幕变化。
     if (!this.foreground || (!this.restoreDisplayPending && (!last.follow || last.scale !== choice.scale))) return;
     this.stopDisplayFollow = watchLocalScreen((screen) => {
-      if (!this.foreground || !this.virtualDisplayEditable || this.virtualDisplay !== status
+      if (this.virtualLayoutConflict || !this.foreground || !this.virtualDisplayEditable || this.virtualDisplay !== status
         || this.sid !== sid || this.virtualDisplayChoice !== choice) return;
       const size = extensionResolution({ local: true, width: "", height: "" }, screen);
       if (size) apply({ ...choice, ...size });
