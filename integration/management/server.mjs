@@ -678,6 +678,8 @@ async function stop(server) {
 
 export async function startServer(config, dependencies = {}) {
   const syntheticDeviceAudits = dependencies.syntheticDeviceAudits === true;
+  const registryDependencies = Object.hasOwn(dependencies, 'trustCheckpointProvider')
+    ? { trustCheckpointProvider: dependencies.trustCheckpointProvider } : {};
   const { browserPort, browserHost, reportHost, trustRollout } = validateConfig(config);
   config = {
     ...config,
@@ -742,7 +744,7 @@ export async function startServer(config, dependencies = {}) {
     const { memberTeams: _memberTeams, ...registryConfig } = config;
     registry = await createRegistry({
       ...registryConfig, syntheticDeviceAudits, serviceReaders, ...(memberTeams === undefined ? {} : { memberTeams }),
-    });
+    }, registryDependencies);
     if (config.developmentEnrollmentCodes === true) enrollmentLimit = createEnrollmentCodeLimiter(config.db);
     const serviceRoutes = new Map([
       [SERVICE_INVENTORY_PATH, serviceInventoryRoute(registry, serviceReaders)],

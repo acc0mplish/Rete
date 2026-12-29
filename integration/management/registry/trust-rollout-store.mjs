@@ -1,12 +1,13 @@
 import { createOrganizationGuard } from './binding-integrity.mjs'
+import { validKeyId } from './trust-rollout-config.mjs'
 import { fail } from './validation.mjs'
 
 export const unavailable = () => fail(503, 'unavailable')
 export const classifications = Object.freeze(['target', 'previous', 'unexpected'])
 
-const keyId = value => typeof value === 'string' && value.length === 32 && /^[0-9a-f]+$/.test(value)
 const positiveInteger = value => Number.isSafeInteger(value) && value > 0
 const columns = ['singleton', 'organization_id', 'startup', 'active', 'revision', 'previous_key_id', 'target_key_id']
+const requiredTables = ['trust_rollout_state', 'trust_rollout_observation', 'trust_rollout_read_audit']
 const sameState = (left, right) => columns.every(column => left[column] === right[column])
 
 export function guarded(operation) {
@@ -35,9 +36,18 @@ function stateReader(db, organizationId) {
         ![0, 1].includes(state.active)) unavailable()
     const { revision, previous_key_id: previous, target_key_id: target } = state
     if (revision === null ? state.active !== 0 || previous !== null || target !== null :
-        !positiveInteger(revision) || !keyId(previous) || !keyId(target) || previous === target) unavailable()
+        !positiveInteger(revision) || !validKeyId(previous) || !validKeyId(target) || previous === target) unavailable()
     return state
   }
+}
+
+export function readCheckpointState(db, organizationId) {
+  createOrganizationGuard(db, organizationId)()
+  const integrity = db.prepare('PRAGMA integrity_check(1)').get()
+  if (integrity?.integrity_check !== 'ok') unavailable()
+  const physicalTable = db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?")
+  if (!requiredTables.every(name => physicalTable.get(name))) unavailable()
+  return stateReader(db, organizationId)()
 }
 
 function createCheckedWrite(db) {
@@ -58,8 +68,7 @@ export function reconcileRolloutStore(db, organizationId, rollout, startup) {
     WHERE type IN ('table', 'view') AND lower(name) GLOB 'trust_rollout_*'
   `).all()
   const fresh = tables.length === 0
-  const required = ['trust_rollout_state', 'trust_rollout_observation', 'trust_rollout_read_audit']
-  if (!fresh && !required.every(name => tables.some(row => row.type === 'table' && row.name === name))) unavailable()
+  if (!fresh && !requiredTables.every(name => tables.some(row => row.type === 'table' && row.name === name))) unavailable()
   if (fresh) db.exec(`
     CREATE TABLE trust_rollout_state (
       singleton INTEGER PRIMARY KEY CHECK (singleton = 1),

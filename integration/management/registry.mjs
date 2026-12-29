@@ -73,7 +73,8 @@ import { createServiceWatches, reconcileServiceWatches } from './registry/servic
 import { createTeamBook, reconcileTeamBook } from './registry/team-book.mjs'
 import { createTeamBookAudit, reconcileTeamBookAudit } from './registry/team-book-audit.mjs'
 import { parseTrustRollout } from './registry/trust-rollout-config.mjs'
-import { createTrustRollout, reconcileTrustRollout } from './registry/trust-rollout.mjs'
+import { readTrustCheckpoint } from './registry/trust-checkpoint.mjs'
+import { createTrustRollout, reconcileTrustRollout, verifyTrustRolloutCheckpoint } from './registry/trust-rollout.mjs'
 import { fail, isDeviceId, readinessState, validateReadiness, validateReport,
   validPlannedAssets, validVersionTargets } from './registry/validation.mjs'
 import { projectVersionTarget } from './registry/versions.mjs'
@@ -108,8 +109,9 @@ function reportTransaction(transact, operation) {
 }
 
 function reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidates, members, rollout, startup,
-  scope, transact, enrollmentCodesEnabled) {
+  scope, transact, enrollmentCodesEnabled, checkpoint) {
   return transact(() => {
+    verifyTrustRolloutCheckpoint(db, config.organization.id, rollout, checkpoint)
     const checkInstallations = beginBindingCheck(db, config.organization.id)
     const devices = config.devices.map(device => ({ ...device }))
     const enrollmentBefore = readEnrollmentBindings(db)
@@ -264,7 +266,7 @@ function deviceRow(device, site, saved, asOf, outage, versionTargets) {
   return row
 }
 
-export function createRegistry(config) {
+export function createRegistry(config, dependencies = {}) {
   const rollout = parseTrustRollout(config)
   if (!validVersionTargets(config.versionTargets)) fail(400, 'invalid-version-targets')
   const targets = Object.assign(Object.create(null), config.versionTargets)
@@ -285,6 +287,7 @@ export function createRegistry(config) {
   const memberTeams = indexMemberTeams(config.memberTeams)
   const teamBookConfigured = config.memberTeams !== undefined
   const organization = { id: config.organization.id, label: config.organization.label }
+  const checkpoint = readTrustCheckpoint(dependencies, organization.id)
   const syncedAt = new Date().toISOString()
   const startup = randomBytes(32).toString('hex')
   const db = new DatabaseSync(config.db)
@@ -296,7 +299,7 @@ export function createRegistry(config) {
       reviewEnrollment, readEnrollmentReviews, enrollmentProof, enrollmentCodes,
     } = reconcile(
       db, config, sites, outages, plannedAssets, enrollmentCandidates, members, rollout, startup,
-      scope, transact, enrollmentCodesEnabled,
+      scope, transact, enrollmentCodesEnabled, checkpoint,
     )
     const deviceAudits = config.syntheticDeviceAudits === true ? createDeviceAuditStore(db) : null
     const holdContext = { db, organizationId: organization.id, store, scope }

@@ -1,11 +1,24 @@
 import { isOperationId } from './receipts.mjs'
+import { checkTrustCheckpoint } from './trust-checkpoint.mjs'
 import { createTrustRolloutAudit } from './trust-rollout-audit.mjs'
 import { validTrustObservation } from './trust-rollout-config.mjs'
 import { createTrustRolloutReader } from './trust-rollout-read.mjs'
-import { createRolloutStore, guarded, reconcileRolloutStore, timestamp, unavailable } from './trust-rollout-store.mjs'
+import {
+  createRolloutStore, guarded, readCheckpointState, reconcileRolloutStore, timestamp, unavailable,
+} from './trust-rollout-store.mjs'
 import { fail } from './validation.mjs'
 
 const reconciled = new WeakMap()
+
+export function verifyTrustRolloutCheckpoint(db, organizationId, rollout, checkpoint) {
+  if (!checkpoint) return
+  guarded(() => {
+    if (!rollout || rollout.organizationId !== organizationId) unavailable()
+    const state = readCheckpointState(db, organizationId)
+    checkTrustCheckpoint(checkpoint, state.revision, state.previous_key_id, state.target_key_id)
+    checkTrustCheckpoint(checkpoint, rollout.revision, rollout.previousKeyId, rollout.targetKeyId)
+  })
+}
 
 export function reconcileTrustRollout(db, organizationId, rollout, startup, checkRoster) {
   return guarded(() => {
