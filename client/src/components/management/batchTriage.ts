@@ -1,8 +1,10 @@
 import { validReportWatchOperationId } from "../../../management/reportWatch.ts";
 import type { BatchDeviceDetail, BatchWatchItem, BatchWatchPage, DeviceId } from "./contracts.ts";
+import { followUpCounts } from "./followUpStatus.ts";
 
 type WatchState = BatchWatchItem["state"];
 type WatchGroup = "excluded" | "waiting" | "received" | "unfinished";
+type ImpactPair = { state: WatchState; status: BatchDeviceDetail["status"]; count: number };
 
 const groups = {
   busy: "excluded",
@@ -30,6 +32,24 @@ export function watchGroup(state: WatchState): WatchGroup {
 
 export function watchAdvice(state: WatchState): string {
   return advice[state];
+}
+
+export function batchImpact(page: BatchWatchPage): readonly ImpactPair[] | null {
+  const { attempts, followUp, items } = page;
+  if (attempts !== undefined || !followUp || !followUpCounts(page)) return null;
+
+  const pairs = new Map<string, ImpactPair>();
+  for (const [index, { state }] of items.entries()) {
+    const { status } = followUp[index];
+    const key = `${state}:${status}`;
+    const pair = pairs.get(key);
+    if (pair) {
+      pair.count += 1;
+    } else {
+      pairs.set(key, { state, status, count: 1 });
+    }
+  }
+  return [...pairs.values()];
 }
 
 export function manualAttemptIds(rows: NonNullable<BatchWatchPage["attempts"]>): ReadonlySet<DeviceId> {

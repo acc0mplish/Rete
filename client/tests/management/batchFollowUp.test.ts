@@ -69,6 +69,66 @@ test("SSR renders manual follow-up and separates original results from current r
   assert.doesNotMatch(render(ordinary), /batch-follow-up-(summary|row)|현재 보고 상태가 정상 외/);
 });
 
+test("SSR groups the whole batch by original result and current report status", () => {
+  const additionalId = "second-suspended-report";
+  const items = [...ordinary.items, { ...ordinary.items[0], id: additionalId }];
+  const page: BatchWatchPage = {
+    ...selected, items, followUp: [...followUp, { ...followUp[0], id: additionalId }],
+  };
+  const html = render(page);
+  const impactIndex = html.indexOf('data-testid="batch-impact"');
+  const summaryIndex = html.indexOf('data-testid="batch-follow-up-summary"');
+  assert.ok(summaryIndex >= 0 && impactIndex > summaryIndex, "impact follows the follow-up summary");
+  const impact = html.slice(impactIndex);
+  assert.match(impact, /원작업과 현재 보고 상태 대조/);
+  assert.match(impact.replace(/<[^>]+>/g, " "), /전체 대상\s*5대/);
+  assert.match(impact, /다른 필터는 유지/);
+  assert.match(impact, /<button\b(?=[^>]*\bdata-testid="batch-impact-all")(?=[^>]*\baria-pressed="true")[^>]*>/);
+
+  const pairs = [...impact.matchAll(/<button\b(?=[^>]*\bdata-testid="batch-impact-pair")([^>]*)>(.*?)<\/button>/g)];
+  assert.deepEqual(pairs.map(([, , label]) => label.replace(/<[^>]+>/g, "").trim()), [
+    "원작업 수신 확인 · 현재 보고 정지 · 2대",
+    "원작업 기존 확인 진행 중 · 현재 보고 정상 · 1대",
+    "원작업 수신 확인 · 현재 보고 정상 · 1대",
+    "원작업 만료됨 · 현재 수집 장애 · 1대",
+  ]);
+  for (const [, attributes] of pairs) {
+    assert.match(attributes, /\baria-pressed="false"/);
+  }
+});
+
+test("SSR preserves the impact comparison in build and version follow-up views", () => {
+  const builds = ordinary.items.map(({ id }) => ({ id, build: null }));
+  const versions = followUp.map(({ id }) => ({
+    id, baselineSequence: null, baseline: null, latest: null,
+  }));
+  for (const page of [{ ...selected, builds }, { ...selected, versions }]) {
+    assert.match(render(page), /data-testid="batch-impact"/);
+  }
+});
+
+test("SSR hides the comparison without valid follow-up evidence", () => {
+  for (const page of [ordinary, attempts]) {
+    assert.doesNotMatch(render(page), /data-testid="batch-impact(?:-pair|-all)?"/);
+  }
+
+  const invalidPages: Record<string, BatchWatchPage> = {
+    "missing timestamp": { ...selected, asOf: undefined },
+    "incomplete follow-up": { ...selected, followUp: followUp.slice(1) },
+    "duplicate device": {
+      ...selected,
+      items: [ordinary.items[0], ordinary.items[0], ...ordinary.items.slice(2)],
+      followUp: [followUp[0], followUp[0], ...followUp.slice(2)],
+    },
+    "out-of-order follow-up": { ...selected, followUp: [followUp[1], followUp[0], ...followUp.slice(2)] },
+  };
+  for (const [reason, page] of Object.entries(invalidPages)) {
+    const html = render(page);
+    assert.match(html, /role="alert"/, reason);
+    assert.doesNotMatch(html, /data-testid="batch-impact(?:-pair|-all)?"/, reason);
+  }
+});
+
 test("follow-up attention combines original and current status with state and ID filters", () => {
   const rows = new Map(followUp.map(row => [row.id, row]));
   const { items } = ordinary;

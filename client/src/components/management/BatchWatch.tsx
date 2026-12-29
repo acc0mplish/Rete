@@ -12,6 +12,7 @@ import { attemptLabels } from "./attemptLabels.ts";
 import { BatchBuildRow, BatchBuildSummary } from "./BatchBuilds.tsx";
 import { BatchVersionRow, BatchVersionSummary } from "./BatchVersions.tsx";
 import { BatchFollowUpRow, BatchFollowUpSummary, CurrentStatusFilter } from "./BatchFollowUp.tsx";
+import { BatchImpact } from "./BatchImpact.tsx";
 import { followUpCounts, type StatusFilter } from "./followUpStatus.ts";
 import { ReceiptTimingFilter, timingLabels } from "./BatchReceiptTiming.tsx";
 import { receiptTiming, receiptTimingCounts, type ReceiptTiming } from "./batchReceiptTiming.ts";
@@ -22,7 +23,7 @@ import { RetryPanel } from "./RetryPanel.tsx";
 import { matchesRetryResult, prepareWatchRetry, retryNoticeKind, type RetryPlan } from "./prepareWatchRetry.ts";
 import { watchTime } from "./WatchAttempts.tsx";
 import { canRecheck, compareRecheck, type RecheckRow } from "./batchRecheck.ts";
-import { filterWatchItems, manualAttemptIds, watchAdvice } from "./batchTriage.ts";
+import { batchImpact, filterWatchItems, manualAttemptIds, watchAdvice } from "./batchTriage.ts";
 import "./batchWatch.css";
 import "./batchRecheck.css";
 
@@ -431,6 +432,7 @@ function BatchWatchResultView({ page, filters, onFilter, readDevice, onAccessErr
   const counts = new Map<BatchWatchItem["state"], number>();
   for (const { state } of page.items) counts.set(state, (counts.get(state) ?? 0) + 1);
   const followUp = page.asOf ? page.followUp : undefined;
+  const impact = followUp ? batchImpact(page) : null;
   const followUpByDevice = new Map(followUp?.map(row => [row.id, row]));
   const timingCounts = followUp ? receiptTimingCounts(page) : null;
   const timingByDevice = new Map<DeviceId, ReceiptTiming>();
@@ -469,6 +471,11 @@ function BatchWatchResultView({ page, filters, onFilter, readDevice, onAccessErr
     </dl>
     {page.asOf && page.attempts && <BatchAttemptSummary asOf={page.asOf} rows={page.attempts} />}
     {page.asOf && followUp && <BatchFollowUpSummary asOf={page.asOf} items={page.items} rows={followUpByDevice} />}
+    {impact && <BatchImpact pairs={impact} total={page.items.length} labels={labels}
+      state={filters.state} status={currentStatus} onSelect={(state, value) => {
+        setStatusSelection({ page, value });
+        changeFilter({ ...filters, state });
+      }} />}
     {builds && <BatchBuildSummary items={page.items} rows={followUpByDevice} builds={buildsByDevice} />}
     {versions && <BatchVersionSummary rows={versions} />}
     <label>{followUp ? "원작업 보고 확인 상태" : "보고 확인 상태"}
