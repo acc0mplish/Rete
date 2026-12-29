@@ -192,6 +192,70 @@ test('asset batch fails closed on corrupt first receipt with no committed batch 
   })
 })
 
+const unavailable = { status: 503, code: 'unavailable' }
+
+for (const corruption of [
+  'changed organization', 'missing organization',
+  'missing active certificate history', 'missing retired certificate history',
+]) {
+  test(`asset batch rejects ${corruption} during runtime and recovers without partial audits`, t => {
+    const f = fixture(t)
+    const namedActive = { ...active, name: 'ActiveDisplayName' }
+    f.run(() => {}, { devices: [namedActive, retired] })
+    f.run(registry => {
+      report(registry, 1)
+      const items = [
+        { id: planned.id, record: { kind: 'planned', siteId: planned.site, name: planned.name } },
+        { id: namedActive.name, record: null },
+        { id: active.id, record: { ...activeRecord(namedActive, 'registered'), lastReportAt: asOf } },
+        { id: retired.id, record: { kind: 'retired', siteId: retired.site, generation: 1, retiredAt: asOf } },
+      ]
+      const ids = items.map(({ id }) => id)
+      const scopeRevision = registry.me(admin).scopeRevision
+      assert.deepEqual(batch(registry, ids), { scopeRevision, asOf, items })
+      const before = f.audit()
+
+      const organizationCorrupt = corruption.endsWith('organization')
+      const fingerprint = corruption === 'missing retired certificate history' ? retired.fingerprint : active.fingerprint
+      if (corruption === 'changed organization') {
+        f.db.exec("UPDATE organization SET id = 'other-org' WHERE singleton = 1")
+      } else if (corruption === 'missing organization') {
+        f.db.exec('DELETE FROM organization WHERE singleton = 1')
+      } else {
+        assert.equal(f.db.prepare('DELETE FROM used_certificate WHERE fingerprint = ?').run(fingerprint).changes, 1)
+      }
+
+      for (const includeFirstReceipt of [false, true]) {
+        assert.throws(() => batch(registry, ids, viewer, includeFirstReceipt), { status: 403, code: 'forbidden' })
+        assert.throws(() => batch(registry, [active.id, active.id], admin, includeFirstReceipt),
+          { status: 400, code: 'invalid-query' })
+        assert.throws(() => batch(registry, ids, admin, includeFirstReceipt), unavailable)
+        assert.deepEqual(f.audit(), before)
+        if (organizationCorrupt) {
+          for (const id of [planned.id, namedActive.name]) {
+            assert.throws(() => batch(registry, [id], admin, includeFirstReceipt), unavailable)
+            assert.deepEqual(f.audit(), before)
+          }
+        }
+      }
+
+      if (organizationCorrupt) {
+        f.db.exec("INSERT INTO organization VALUES (1, 'org') ON CONFLICT(singleton) DO UPDATE SET id = excluded.id")
+      } else {
+        f.db.prepare('INSERT INTO used_certificate VALUES (?)').run(fingerprint)
+      }
+
+      assert.deepEqual(batch(registry, ids), { scopeRevision, asOf, items })
+      const withFirstReceipt = items.map(item => item.record?.kind === 'active'
+        ? { ...item, record: { ...item.record, firstReceipt: { generation: 1, sequence: 1, receivedAt: asOf } } }
+        : item)
+      assert.deepEqual(batch(registry, ids, admin, true), { scopeRevision, asOf, items: withFirstReceipt })
+      const expectedAudit = [1, 0, 1, 1].map(auditRecord)
+      assert.deepEqual(f.audit(), [...before, ...expectedAudit, ...expectedAudit])
+    }, { devices: [namedActive] })
+  })
+}
+
 for (const [name, timing, mutation] of [
   ['blocked insert', 'BEFORE', "SELECT RAISE(ABORT, 'fixture audit failure')"],
   ['ignored insert', 'BEFORE', 'SELECT RAISE(IGNORE)'],

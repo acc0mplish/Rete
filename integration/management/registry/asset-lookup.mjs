@@ -1,3 +1,4 @@
+import { createActiveBindingGuard, createOrganizationGuard } from './binding-integrity.mjs'
 import { actorHash } from './receipts.mjs'
 import { fail, isDeviceId } from './validation.mjs'
 
@@ -23,8 +24,11 @@ export function createAssetLookup({
   db, organizationId, scope, transact, devices, plannedAssets, outages, findBound, inScope, firstReceipt,
 }) {
   const planned = new Map(plannedAssets.map(asset => [asset.id, asset]))
-  const findInstallation = db.prepare('SELECT active, generation FROM installation WHERE id = ?')
+  const checkOrganization = createOrganizationGuard(db, organizationId)
+  const checkBinding = createActiveBindingGuard(db, organizationId)
+  const findInstallation = db.prepare('SELECT active, generation, fingerprint FROM installation WHERE id = ?')
   const findAssignment = db.prepare('SELECT 1 FROM assignment WHERE id = ?')
+  const findOutage = db.prepare('SELECT active FROM site_review_outage WHERE site = ?')
   const findEvent = db.prepare(`
     SELECT kind, generation, site, recorded_at
     FROM enrollment_event WHERE id = ? ORDER BY sequence DESC LIMIT 1
@@ -52,6 +56,7 @@ export function createAssetLookup({
 
     if (installation.active === 0) {
       if (approved || findAssignment.get(id) || event.kind !== 'retired') return null
+      checkBinding(installation)
       return { kind: 'retired', siteId: event.site, generation: event.generation, retiredAt: event.recorded_at }
     }
 
@@ -59,6 +64,9 @@ export function createAssetLookup({
     if (!approved || !saved || !inScope(saved, allowed) || saved.site !== event.site ||
         !activeEvents.has(event.kind) ||
         (saved.received_at !== null && !isUtcTimestamp(saved.received_at))) return null
+    checkBinding(saved)
+    const outage = findOutage.get(saved.site)
+    if (outage?.active !== 0 && outage?.active !== 1) fail(503, 'unavailable')
     return {
       kind: 'active',
       siteId: saved.site,
@@ -66,7 +74,7 @@ export function createAssetLookup({
       generation: saved.generation,
       lastReportAt: saved.received_at,
       suspended: saved.report_suspended === 1,
-      collectionOutage: outages.has(saved.site),
+      collectionOutage: outages.has(saved.site) || outage.active === 1,
       event: event.kind,
       recordedAt: event.recorded_at,
       ...(includeFirstReceipt === true && { firstReceipt: firstReceipt.read(saved) }),
@@ -107,6 +115,7 @@ export function createAssetLookup({
     const id = params.get('device')
     if (params.size !== 1 || !isDeviceId(id)) fail(400, 'invalid-query')
 
+    checkOrganization()
     const asOf = new Date().toISOString()
     const record = readRecord(id, allowed)
     saveAudits([{ record }], configured, asOf)
@@ -121,6 +130,7 @@ export function createAssetLookup({
     if (ids.length !== params.size || new Set(ids).size !== ids.length ||
         !ids.every(isDeviceId)) fail(400, 'invalid-query')
 
+    checkOrganization()
     const asOf = new Date().toISOString()
     const items = ids.map(id => ({ id, record: readRecord(id, allowed, includeFirstReceipt) }))
     saveAudits(items, configured, asOf)

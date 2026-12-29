@@ -11,9 +11,14 @@ function readRows(db, sql, onError = unavailable) {
   }
 }
 
-function checkOrganization(db, organizationId, onError) {
-  const rows = readRows(db, 'SELECT singleton, id FROM organization LIMIT 2', onError)
+const organizationSql = 'SELECT singleton, id FROM organization LIMIT 2'
+
+function validateOrganization(rows, organizationId, onError) {
   if (rows.length !== 1 || rows[0].singleton !== 1 || rows[0].id !== organizationId) onError()
+}
+
+function checkOrganization(db, organizationId, onError) {
+  validateOrganization(readRows(db, organizationSql, onError), organizationId, onError)
 }
 
 function sameBinding(saved, expected, active) {
@@ -21,22 +26,37 @@ function sameBinding(saved, expected, active) {
     saved.fingerprint === expected.fingerprint
 }
 
+export function createOrganizationGuard(db, organizationId) {
+  let organization
+  try {
+    organization = db.prepare(organizationSql)
+  } catch {
+    unavailable()
+  }
+  return function checkCurrentOrganization() {
+    let rows
+    try {
+      rows = organization.all()
+    } catch {
+      unavailable()
+    }
+    validateOrganization(rows, organizationId, unavailable)
+  }
+}
+
 export function createActiveBindingGuard(db, organizationId) {
-  const organization = db.prepare('SELECT singleton, id FROM organization LIMIT 2')
+  const checkCurrentOrganization = createOrganizationGuard(db, organizationId)
   const certificate = db.prepare('SELECT 1 FROM used_certificate WHERE fingerprint = ?')
 
   return function checkActiveBinding(saved) {
-    let rows
+    checkCurrentOrganization()
     let used
     try {
-      rows = organization.all()
       used = certificate.get(saved.fingerprint)
     } catch {
       unavailable()
     }
-    if (rows.length !== 1 || rows[0].singleton !== 1 || rows[0].id !== organizationId || !used) {
-      unavailable()
-    }
+    if (!used) unavailable()
   }
 }
 

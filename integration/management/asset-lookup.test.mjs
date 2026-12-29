@@ -200,6 +200,68 @@ test('asset lookup revalidates identity and administrator role before strict que
   }, { devices: [device] })
 })
 
+for (const [fault, mutate, restore] of [
+  ['changed', "UPDATE organization SET id = 'other-org' WHERE singleton = 1",
+    "UPDATE organization SET id = 'org' WHERE singleton = 1"],
+  ['deleted', 'DELETE FROM organization WHERE singleton = 1', "INSERT INTO organization VALUES (1, 'org')"],
+]) {
+  test(`asset lookup rejects a ${fault} organization while the registry is running`, t => {
+    const { db, run } = fixture(t)
+    const asset = { ...planned, id: 'Asset_2' }
+    const records = [
+      [device.id, active(device, 'registered')],
+      [asset.id, { kind: 'planned', siteId: asset.site, name: asset.name }],
+      ['missing', null],
+    ]
+    run(registry => {
+      for (const [id, record] of records) expectRecord(registry, record, id)
+      const before = auditRows(db)
+      const expectedAudits = [1, 1, 0].map(auditRecord)
+      assert.deepEqual(before, expectedAudits)
+
+      db.exec(mutate)
+      assert.throws(() => lookup(registry, device.id, null), { status: 401, code: 'unauthenticated' })
+      assert.throws(() => lookup(registry, device.id, { ...viewer, role: 'admin' }),
+        { status: 403, code: 'forbidden' })
+      assert.throws(() => registry.assetLookup(admin, new URLSearchParams('device=x&device=x')),
+        { status: 400, code: 'invalid-query' })
+      for (const [id] of records) {
+        assert.throws(() => lookup(registry, id), { status: 503, code: 'unavailable' })
+      }
+      assert.deepEqual(auditRows(db), before)
+
+      db.exec(restore)
+      for (const [id, record] of records) expectRecord(registry, record, id)
+      assert.deepEqual(auditRows(db), [...before, ...expectedAudits])
+    }, { devices: [device], plannedAssets: [asset] })
+  })
+}
+
+for (const kind of ['active', 'retired']) {
+  test(`asset lookup rejects missing certificate usage for a ${kind} installation and permits retry`, t => {
+    const { db, run } = fixture(t)
+    const retired = kind === 'retired'
+    if (retired) run(() => {}, { devices: [device] })
+    const record = retired
+      ? { kind: 'retired', siteId: site, generation: 1, retiredAt: time }
+      : active(device, 'registered')
+    run(registry => {
+      expectRecord(registry, record)
+      const before = auditRows(db)
+      assert.deepEqual(before, [auditRecord(1)])
+
+      const removed = db.prepare('DELETE FROM used_certificate WHERE fingerprint = ?').run(device.fingerprint)
+      assert.equal(removed.changes, 1)
+      assert.throws(() => lookup(registry), { status: 503, code: 'unavailable' })
+      assert.deepEqual(auditRows(db), before)
+
+      db.prepare('INSERT INTO used_certificate (fingerprint) VALUES (?)').run(device.fingerprint)
+      expectRecord(registry, record)
+      assert.deepEqual(auditRows(db), [...before, auditRecord(1)])
+    }, { devices: retired ? [] : [device] })
+  })
+}
+
 for (const [name, timing, mutation] of [
   ['ignored insert', 'BEFORE', 'SELECT RAISE(IGNORE)'],
   ['deleted insert', 'AFTER', 'DELETE FROM asset_lookup_audit WHERE rowid = NEW.rowid'],
