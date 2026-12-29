@@ -1,9 +1,12 @@
 //! Trusted room coordination. Keep these APIs in the host and web backend.
 //! A participant ingress binds authenticated membership and sends typed intents.
 
+mod fanout;
 mod intents;
+mod presence;
 mod sync;
 
+pub use fanout::{ViewerClosed, ViewerFrames};
 pub use intents::{Intent, MemberPermissions};
 pub use sync::{Replica, ReplicaCursor, SyncError};
 
@@ -86,69 +89,10 @@ pub struct Room {
     doc: LoroDoc,
     members: BTreeMap<MemberId, Member>,
     writes: u32,
+    fanout: fanout::Fanout,
 }
 
 impl Room {
-    pub fn new(id: RoomId, gates: RoomGates) -> Result<Self, RoomError> {
-        gates.check()?;
-        Ok(Self {
-            id,
-            doc: LoroDoc::new(),
-            members: BTreeMap::new(),
-            writes: 0,
-        })
-    }
-
-    /// Admit or replace a connection. Replacement rotates the generation and
-    /// preserves the rate window, but retires all pending coordination.
-    pub fn admit(
-        &mut self,
-        member: MemberId,
-        permissions: MemberPermissions,
-        gates: RoomGates,
-        now: Instant,
-    ) -> Result<Membership, RoomError> {
-        gates.check()?;
-        if self.members.contains_key(&member) {
-            self.retire(member)?;
-        } else if self.members.len() >= MAX_MEMBERS {
-            return Err(RoomError::Capacity);
-        }
-        let state = self.members.entry(member).or_insert(Member {
-            generation: 0,
-            permissions,
-            active: false,
-            last_sequence: 0,
-            window: now,
-            attempts: 0,
-        });
-        state.generation = state.generation.checked_add(1).ok_or(RoomError::Capacity)?;
-        state.active = true;
-        state.permissions = permissions;
-        state.last_sequence = 0;
-        Ok(Membership {
-            room: self.id,
-            member,
-            generation: state.generation,
-        })
-    }
-
-    /// Retire only the authenticated generation, even if room gates closed.
-    pub fn disconnect(&mut self, membership: Membership) -> Result<(), RoomError> {
-        self.member_mut(membership)?;
-        self.retire(membership.member)
-    }
-
-    fn member_mut(&mut self, membership: Membership) -> Result<&mut Member, RoomError> {
-        if membership.room != self.id {
-            return Err(RoomError::WrongRoom);
-        }
-        self.members
-            .get_mut(&membership.member)
-            .filter(|state| state.active && state.generation == membership.generation)
-            .ok_or(RoomError::Membership)
-    }
-
     /// Trusted host ordering. Moving a request grants no input authority.
     pub fn move_request(
         &mut self,
@@ -156,7 +100,7 @@ impl Room {
         from: usize,
         to: usize,
     ) -> Result<(), RoomError> {
-        gates.check()?;
+        self.update_viewer_gates(gates)?;
         let queue = self.doc.get_movable_list(QUEUE);
         if from >= queue.len() || to >= queue.len() {
             return Err(RoomError::Invalid);
@@ -169,7 +113,7 @@ impl Room {
 
     /// Trusted host removal, including cleanup when membership is revoked.
     pub fn remove_request(&mut self, gates: RoomGates, member: MemberId) -> Result<(), RoomError> {
-        gates.check()?;
+        self.update_viewer_gates(gates)?;
         let at = self.request_index(member).ok_or(RoomError::Invalid)?;
         self.delete_request(at)?;
         self.doc.commit();
@@ -198,3 +142,11 @@ impl Room {
 mod room_tests;
 #[cfg(test)]
 mod sync_tests;
+
+#[cfg(test)]
+mod fanout_tests;
+#[cfg(test)]
+mod relay_tests;
+
+#[cfg(test)]
+mod gate_tests;

@@ -101,7 +101,7 @@ impl Room {
         intent: Intent,
         now: Instant,
     ) -> Result<(), RoomError> {
-        gates.check()?;
+        self.update_viewer_gates(gates)?;
         let state = self.member_mut(membership)?;
         state.charge(now)?;
         if !state.permissions.allows(&intent) {

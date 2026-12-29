@@ -44,7 +44,7 @@ impl Room {
         cursor: Option<&ReplicaCursor>,
         writer: &mut W,
     ) -> Result<(), SyncError> {
-        gates.check()?;
+        self.update_viewer_gates(gates)?;
         let initial = VersionVector::default();
         let version = match cursor {
             Some(cursor) if cursor.room == self.id => &cursor.version,
