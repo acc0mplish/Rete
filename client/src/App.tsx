@@ -15,6 +15,7 @@ import { api } from "./lib/api";
 import { supportedWebDecoders } from "./lib/codec";
 import { entitlementView } from "./lib/entitlement";
 import { setLang, useLang } from "./lib/i18n";
+import type { SessionChatLiveBinding } from "./lib/session-chat-surface";
 import { markPlatform } from "./lib/platform";
 import { isDesktop, observeServer, store, useStore, type Session } from "./lib/store";
 import { requestTabClose, tabsEnabled } from "./lib/tab-close";
@@ -22,26 +23,27 @@ import { setEntitlementFallback } from "./lib/theme";
 import { watchVisibility } from "./lib/visibility";
 import { loadModuleEntry, type TerminalEntry } from "./modules/runtime";
 import { useLocalToolEnabled } from "./modules/local-tools";
+import { loadSessionChatEntry } from "./modules/session-chat-entry";
 markPlatform();
+const loadChatHost = loadSessionChatEntry;
+const ChatHost = loadChatHost && lazy(() => loadChatHost().then((m) => ({ default: m.SessionChatHost })));
 const WorkspaceLayout = import.meta.env.VITE_RETE_WORKSPACE_LAYOUT === "1"
   ? lazy(() => import("./components/WorkspaceLayout")) : null;
 
 /** 远程终端的标签页（和 xterm.js 一起用到时才加载，见 lib/actions.ts 的 openTerminal） */
 const TerminalView = lazy(() => loadModuleEntry<TerminalEntry>("terminal").then((m) => ({ default: m.View })));
 
-export function App({ children }: { children?: ReactNode } = {}) {
+type AppContentProps = { sessionChat?: SessionChatLiveBinding };
+
+export function App({ children, sessionChat }: AppContentProps & { children?: ReactNode } = {}) {
   // Keep native close confirmation active even when the lock unmounts the session UI.
   useLayoutEffect(() => api.frame?.onCloseRequested(allowClose), []);
-  return children === undefined ? <AppContent /> : children;
+  return children === undefined ? <AppContent sessionChat={sessionChat} /> : children;
 }
 
-export function AppContent() {
-  // 语言切换时整个界面重新渲染
-  useLang();
-  // Web only: insecure pages or older browsers without WebCodecs cannot decode video.
-  // Desktop builds fold RETE_DESKTOP so console.web-owned files stay out of the bundle.
+export function AppContent({ sessionChat }: AppContentProps = {}) {
   const unsupported = import.meta.env.RETE_DESKTOP ? null : webUnsupported();
-  return unsupported ? <WebUnsupported reason={unsupported} /> : <Main />;
+  return unsupported ? <WebUnsupported reason={unsupported} /> : <Main sessionChat={sessionChat} />;
 }
 
 /**
@@ -75,12 +77,14 @@ function shortcut(e: KeyboardEvent): boolean {
   return true;
 }
 
-function Main() {
+function Main({ sessionChat }: AppContentProps) {
+  const lang = useLang();
   const [parkedTargets, setParkedTargets] = useState<readonly Session[] | null>(null);
   const view = useStore((s) => s.view);
   const sessions = useStore((s) => s.sessions);
   const immersive = useStore((s) => s.immersive);
   const workspaceEnabled = useLocalToolEnabled("ui.workspace");
+  useLayoutEffect(() => ChatHost && sessionChat ? sessionChat.mount(window) : undefined, [sessionChat]);
   useEffect(() => {
     const unVisibility = watchVisibility(document, store.setConsoleHidden, api.frame?.visibilityWindow());
     const unLang = api.onLangChanged(setLang);
@@ -175,29 +179,12 @@ function Main() {
   }, [immersive]);
 
   const active = sessions.find((s) => s.id === view);
-
   return (
     <div className={`app ${immersive ? "immersive" : ""}`}>
       <WallpaperProvider visible={!active && !immersive}>
         {!immersive && <TitleBar onOpenParkedTabs={import.meta.env.VITE_RETE_TABS === "1" ? setParkedTargets : undefined} />}
-        <main className="main">
-          {view === "settings" ? (
-            <SettingsView />
-          ) : view === "grid" && sessions.some(isDesktop) ? (
-            <GridView />
-          ) : active?.kind === "terminal" ? (
-            <Suspense fallback={null}>
-              <TerminalView key={active.id} s={active} />
-            </Suspense>
-          ) : active ? (
-            <SessionView key={active.id} s={active} />
-          ) : (
-            <>
-              {WorkspaceLayout && workspaceEnabled && <Suspense fallback={null}><WorkspaceLayout home /></Suspense>}
-              <HomeView />
-            </>
-          )}
-        </main>
+        <main className="main">{renderMainView(view, sessions, active, workspaceEnabled)}</main>
+        {ChatHost && sessionChat && <Suspense fallback={null}><ChatHost binding={sessionChat} lang={lang} /></Suspense>}
       </WallpaperProvider>
       <ConfirmDialog />
       {import.meta.env.VITE_RETE_TABS === "1" && (
@@ -210,4 +197,15 @@ function Main() {
       <Popouts />
     </div>
   );
+}
+
+function renderMainView(view: string, sessions: Session[], active: Session | undefined, workspaceEnabled: boolean) {
+  if (view === "settings") return <SettingsView />;
+  if (view === "grid" && sessions.some(isDesktop)) return <GridView />;
+  if (active?.kind === "terminal") return <Suspense fallback={null}><TerminalView key={active.id} s={active} /></Suspense>;
+  if (active) return <SessionView key={active.id} s={active} />;
+  return <>
+    {WorkspaceLayout && workspaceEnabled && <Suspense fallback={null}><WorkspaceLayout home /></Suspense>}
+    <HomeView />
+  </>;
 }

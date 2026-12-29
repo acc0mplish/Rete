@@ -9,3 +9,6 @@ export default function SessionChatEntry(props: SessionChatProps) {
   const { available } = useSyncExternalStore(chat.subscribe, chat.getSnapshot, chat.getSnapshot);
   return available ? <SessionChat {...props} /> : null;
 }
+
+export { default as SessionChatHost } from "../../components/SessionChatHost";
+export { createSessionChatSurface } from "../../lib/session-chat-surface";

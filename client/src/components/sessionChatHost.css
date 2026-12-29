@@ -1,0 +1,15 @@
+.session-chat-host {
+  flex: 0 1 auto;
+  min-block-size: 0;
+  max-block-size: 45%;
+  min-inline-size: 0;
+  inline-size: min(100%, 34rem);
+  align-self: center;
+  overflow: auto;
+  z-index: 1;
+  padding: .5rem;
+}
+
+.session-chat-host > p {
+  margin: 0;
+}
