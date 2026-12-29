@@ -2,6 +2,7 @@ import type { DeviceId, EnrollmentCode, EnrollmentCodeRequest } from "../src/com
 
 export const INVALID_ENROLLMENT_CODE = { status: 400, code: "invalid-enrollment-code" } as const;
 export const STALE_ENROLLMENT_CODE = { status: 409, code: "stale-enrollment-code" } as const;
+const STALE_SESSION = { status: 409, code: "stale-session" } as const;
 
 const LIFETIME_MS = 600_000;
 const REQUEST_FIELDS = ["revision", "verifiedAt"];
@@ -55,5 +56,6 @@ export function enrollmentCodeError(status: number, value: unknown) {
   if (!exactRecord(value, ["code"])) return null;
   if (status === 400 && value.code === INVALID_ENROLLMENT_CODE.code) return INVALID_ENROLLMENT_CODE;
   if (status === 409 && value.code === STALE_ENROLLMENT_CODE.code) return STALE_ENROLLMENT_CODE;
+  if (status === 409 && value.code === STALE_SESSION.code) return STALE_SESSION;
   return null;
 }

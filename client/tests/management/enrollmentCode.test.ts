@@ -10,6 +10,7 @@ import {
 import type { EnrollmentCodeState, OnboardingReader } from "../../src/components/management/useOnboardingQueue.ts";
 
 const verifiedAt = "2026-12-27T00:00:00.000Z";
+const sessionRevision = "a".repeat(32);
 const data: EnrollmentCode = {
   id: "planned", organizationId: "org", siteId: "site", revision: "a".repeat(64), verifiedAt,
   issuedAt: "2026-12-27T00:01:00.000Z", expiresAt: "2026-12-27T00:11:00.000Z",
@@ -38,6 +39,7 @@ const session: ManagementSession = {
 function setup(
   reply: () => Promise<EnrollmentCodeResult> = async () => ({ ok: true, data }),
   now = Date.parse(data.issuedAt),
+  active: { revision: string | undefined } = { revision: sessionRevision },
 ) {
   const states: EnrollmentCodeState[] = [];
   const signals: (AbortSignal | undefined)[] = [];
@@ -49,12 +51,14 @@ function setup(
       assert.equal(id, row.id);
       assert.deepEqual(body, { revision: review.revision, verifiedAt });
       assert.equal(options.scopeRevision, session.scopeRevision);
+      assert.equal(options.sessionRevision, active.revision);
       signals.push(options.signal);
       return reply();
     },
   };
   const request = createEnrollmentCodeIssue(
     inventory, session, row, review, proof, state => states.push(state), error => errors.push(error), () => now,
+    active.revision,
   );
   return { request, inventory, states, signals, errors };
 }
@@ -84,6 +88,15 @@ test("proof age includes zero and excludes future timestamps and the ten-minute 
     const { request, signals } = setup(undefined, start + offset);
     await request.issue();
     assert.equal(signals.length, Number(allowed));
+  }
+});
+
+test("missing or invalid session revisions cannot issue a code", async () => {
+  for (const revision of [undefined, "", "A".repeat(32), "a".repeat(32) + "\n"]) {
+    const { request, signals, states } = setup(undefined, undefined, { revision });
+    await request.issue();
+    assert.deepEqual(signals, []);
+    assert.deepEqual(states, []);
   }
 });
 
@@ -152,4 +165,31 @@ test("access errors propagate through the existing session handler", async () =>
   await request.issue();
   assert.deepEqual(errors, [error]);
   assert.deepEqual(states.map(state => state.kind), ["issuing", "failed"]);
+});
+
+test("retired issuance still reports access errors to its session handler", async () => {
+  for (const error of [
+    { status: 401, code: "unauthenticated" },
+    { status: 403, code: "forbidden" },
+  ] as const) {
+    const deferred = Promise.withResolvers<EnrollmentCodeResult>();
+    const { request, errors, states } = setup(() => deferred.promise);
+    const flight = request.issue();
+    request.close();
+    deferred.resolve({ ok: false, error });
+    await flight;
+    assert.deepEqual(errors, [error]);
+    assert.deepEqual(states.map(state => state.kind), ["issuing"]);
+  }
+});
+
+test("stale session stays blocked and requires a reload and review", async () => {
+  const error = { status: 409, code: "stale-session" } as const;
+  const { request, errors, states, signals } = setup(async () => ({ ok: false, error }));
+  await request.issue();
+  request.hide();
+  await request.issue();
+  assert.deepEqual(states.map(state => state.kind), ["issuing", "stale-session"]);
+  assert.deepEqual(errors, []);
+  assert.equal(signals.length, 1);
 });

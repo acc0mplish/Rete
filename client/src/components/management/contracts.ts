@@ -1080,7 +1080,7 @@ export type EnrollmentExceptionResult = InventoryResult<EnrollmentException>
 
 export type EnrollmentCodeResult = InventoryResult<EnrollmentCode>
   | { readonly ok: false; readonly error: { readonly status: 400; readonly code: "invalid-enrollment-code" }
-    | { readonly status: 409; readonly code: "stale-enrollment-code" } };
+    | { readonly status: 409; readonly code: "stale-enrollment-code" | "stale-session" } };
 
 export type ReportWatchResult = InventoryResult<ReportWatchView>
   | { readonly ok: false; readonly error: { readonly status: 400; readonly code: "invalid-watch" } }
@@ -1671,7 +1671,10 @@ export interface Inventory<Request extends LiveInventoryRequest = InventoryReque
   enrollmentProof?(id: DeviceId, body: EnrollmentProofCommand | null,
     request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<EnrollmentProofResult>;
   issueEnrollmentCode?(id: DeviceId, body: EnrollmentCodeRequest,
-    request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<EnrollmentCodeResult>;
+    request: LiveInventoryRequest & {
+      readonly scopeRevision: ScopeRevision;
+      readonly sessionRevision?: string | undefined;
+    }): Promise<EnrollmentCodeResult>;
   enrollmentCodeStatus?(id: DeviceId,
     request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<InventoryResult<EnrollmentCodeStatus>>;
   enrollmentCodeSummary?(ids: readonly DeviceId[],

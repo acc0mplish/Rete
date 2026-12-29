@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { validId } from './config.mjs';
+import { requireCurrentSession } from './enrollment-hold-route.mjs';
 import { enrollmentCodeBody, json, rejectRequest, RequestError } from './http.mjs';
 import { hasServiceBearer } from './service-readers.mjs';
 
@@ -96,7 +97,7 @@ export function createEnrollmentCodeLimiter(path, now = Date.now) {
   }
 }
 
-export function enrollmentCodeRoutes(registry, origin, limiter, authorize) {
+export function enrollmentCodeRoutes(registry, origin, limiter, authorize, auth) {
   const isCurrent = () => registry.enrollmentCodesCurrent();
 
   async function issue(req, res) {
@@ -107,8 +108,15 @@ export function enrollmentCodeRoutes(registry, origin, limiter, authorize) {
     if (req.url !== ISSUE_PREFIX + id) return rejectRequest(res, 400, INVALID);
     const origins = req.headersDistinct.origin;
     if (origins?.length !== 1 || origins[0] !== origin) return rejectRequest(res, 403, 'forbidden');
-    const body = await enrollmentCodeBody(req);
-    const member = authorize(req);
+    requireCurrentSession(auth, req);
+    let body;
+    let member;
+    try {
+      body = await enrollmentCodeBody(req);
+    } finally {
+      member = authorize(req);
+      requireCurrentSession(auth, req);
+    }
     try {
       return json(res, 200, registry.issueEnrollmentCode(member, id, body));
     } catch (error) {

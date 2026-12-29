@@ -226,7 +226,7 @@ async function watchBatchRoute(auth, registry, origin, req, res, path) {
 
 function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimit) {
   const enrollmentCodes = enrollmentCodeRoutes(registry, origin, enrollmentLimit,
-    req => authorizedMember(auth, registry, req, true));
+    req => authorizedMember(auth, registry, req, true), auth);
   return async (req, res, { path, params }) => {
     const enrollmentRoute = enrollmentCodes(path);
     if (enrollmentRoute) return enrollmentRoute(req, res);

@@ -5,7 +5,7 @@ import { inventory } from "./inventory.ts";
 assert.ok(inventory.issueEnrollmentCode);
 const issue = inventory.issueEnrollmentCode;
 const id = "asset-1";
-const request = { scopeRevision: "scope-1" };
+const request = { scopeRevision: "scope-1", sessionRevision: "0123456789abcdef".repeat(2) };
 const now = Date.parse("2026-12-27T00:00:00.000Z");
 const iso = (time: number) => new Date(time).toISOString();
 const command = { revision: "a".repeat(64), verifiedAt: iso(now - 10) };
@@ -37,8 +37,20 @@ test("issues exactly one scoped POST with the two request fields", async t => {
   const headers = new Headers(options.headers);
   assert.equal(headers.get("Accept"), "application/json");
   assert.equal(headers.get("X-Rete-Scope-Revision"), request.scopeRevision);
+  assert.equal(headers.get("X-Rete-Session-Revision"), request.sessionRevision);
   assert.equal(headers.get("Content-Type"), "application/json");
   assert.deepEqual(JSON.parse(options.body as string), command);
+});
+
+test("rejects missing and invalid session revisions before POST", async t => {
+  t.mock.method(Date, "now", () => now);
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json(grant));
+  const unauthenticated = failure(401, "unauthenticated");
+  assert.deepEqual(await issue(id, command, { scopeRevision: request.scopeRevision }), unauthenticated);
+  for (const sessionRevision of [undefined, "", "a".repeat(31), "A".repeat(32), request.sessionRevision + "\n"]) {
+    assert.deepEqual(await issue(id, command, { ...request, sessionRevision }), unauthenticated);
+  }
+  assert.equal(fetch.mock.callCount(), 0);
 });
 
 test("rejects malformed, out-of-scope and stale requests before POST", async t => {
@@ -54,7 +66,7 @@ test("rejects malformed, out-of-scope and stale requests before POST", async t =
     assert.deepEqual(await issue(id, { ...command, verifiedAt }, request), stale);
   }
   assert.deepEqual(await issue("../asset-1", command, request), failure(404, "not-found"));
-  assert.deepEqual(await issue(id, command, { scopeRevision: "" }), failure(403, "forbidden"));
+  assert.deepEqual(await issue(id, command, { ...request, scopeRevision: "" }), failure(403, "forbidden"));
   assert.equal(fetch.mock.callCount(), 0);
 });
 
@@ -84,12 +96,16 @@ test("preserves fixed errors and authorization without replaying lost requests",
   t.mock.method(Date, "now", () => now);
   let respond: () => Response;
   const fetch = t.mock.method(globalThis, "fetch", async () => respond());
-  for (const [status, code] of [[400, "invalid-enrollment-code"], [409, "stale-enrollment-code"]] as const) {
+  for (const [status, code] of [
+    [400, "invalid-enrollment-code"], [409, "stale-enrollment-code"], [409, "stale-session"],
+  ] as const) {
     respond = () => Response.json({ code }, { status });
     assert.deepEqual(await issue(id, command, request), failure(status, code));
     respond = () => Response.json({ code, extra: true }, { status });
     assert.deepEqual(await issue(id, command, request), unavailable);
   }
+  respond = () => Response.json({ code: "stale-session" }, { status: 400 });
+  assert.deepEqual(await issue(id, command, request), unavailable);
   for (const [status, code] of [[401, "unauthenticated"], [403, "forbidden"], [404, "not-found"]] as const) {
     respond = () => new Response(new ReadableStream(), { status });
     assert.deepEqual(await issue(id, command, request), failure(status, code));

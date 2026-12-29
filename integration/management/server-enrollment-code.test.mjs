@@ -130,6 +130,7 @@ test('installation preserves not-found when disabled during body read', async t 
 });
 
 test('issuance requires session, administrator scope and exact origin, and rechecks after reading', async () => {
+  const sessionRevision = 'b'.repeat(32);
   let calls = 0;
   let rechecks = 0;
   const registry = { enrollmentCodesCurrent, issueEnrollmentCode: () => { calls++; return {}; } };
@@ -140,8 +141,11 @@ test('issuance requires session, administrator scope and exact origin, and reche
       throw new RequestError(403, 'forbidden');
     }
     return {};
-  });
-  const fields = { origin, cookie: 'fixture', 'x-rete-scope-revision': 'current' };
+  }, { sessionRevision: () => sessionRevision });
+  const fields = {
+    origin, cookie: 'fixture', 'x-rete-scope-revision': 'current',
+    'x-rete-session-revision': sessionRevision,
+  };
   expect(await exchange(routes, issuePath, { body: issueBody }), 401, 'unauthenticated');
   rechecks = 0;
   expect(await exchange(routes, issuePath, { body: issueBody, fields: { ...fields, origin: 'null' } }), 403, 'forbidden');

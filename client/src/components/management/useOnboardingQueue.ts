@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { validSessionRevision } from "../../../management/sessionIdentity.ts";
 import type {
   EnrollmentCode, EnrollmentCodeRequest, EnrollmentCodeResult, EnrollmentCodeStatus,
   EnrollmentException, EnrollmentExceptionCommand, EnrollmentExceptionHistory, EnrollmentExceptionResult,
@@ -584,13 +585,13 @@ export function enrollmentCodeWindow(start: string, now: number): boolean {
 }
 
 export type EnrollmentCodeState =
-  | { kind: "idle" | "issuing" | "failed" | "cleared" }
+  | { kind: "idle" | "issuing" | "failed" | "cleared" | "stale-session" }
   | { kind: "visible"; data: EnrollmentCode };
 
 export function createEnrollmentCodeIssue(
   inventory: OnboardingReader, session: ManagementSession, row: OnboardingItem,
   review: EnrollmentReview, proof: EnrollmentProof, publish: (state: EnrollmentCodeState) => void,
-  onAccessError: (error: InventoryError) => void, now = Date.now,
+  onAccessError: (error: InventoryError) => void, now = Date.now, sessionRevision?: string,
 ) {
   let attempted = false;
   let closed = false;
@@ -615,7 +616,7 @@ export function createEnrollmentCodeIssue(
     async issue() {
       const body = enrollmentCodeRequest(inventory, session, row, review, proof);
       if (closed || attempted || !inventory.issueEnrollmentCode ||
-          !body || !enrollmentCodeWindow(body.verifiedAt, now())) return;
+          !validSessionRevision(sessionRevision) || !body || !enrollmentCodeWindow(body.verifiedAt, now())) return;
 
       attempted = true;
       const controller = new AbortController();
@@ -624,7 +625,7 @@ export function createEnrollmentCodeIssue(
       let result: EnrollmentCodeResult = UNAVAILABLE;
       try {
         result = await inventory.issueEnrollmentCode(row.id, body, {
-          scopeRevision: session.scopeRevision, signal: controller.signal,
+          scopeRevision: session.scopeRevision, signal: controller.signal, sessionRevision,
         });
       } catch {
         // A lost response may follow a committed issue. Require a fresh proof.
@@ -632,6 +633,11 @@ export function createEnrollmentCodeIssue(
       if (!result.ok && (result.error.status === 401 || result.error.status === 403)) onAccessError(result.error);
       if (active !== controller) return;
       active = null;
+      if (!result.ok && result.error.status === 409 && result.error.code === "stale-session") {
+        closed = true;
+        publish({ kind: "stale-session" });
+        return;
+      }
       const data = result.ok ? result.data : null;
       if (data && data.id === row.id && data.organizationId === session.organization.id &&
           data.siteId === row.siteId && data.revision === body.revision && data.verifiedAt === body.verifiedAt &&

@@ -58,7 +58,7 @@ function validSessionRevision(value) {
   return typeof value === 'string' && value.length === 32 && /^[0-9a-f]+$/.test(value);
 }
 
-function requireCurrentSession(auth, req) {
+export function requireCurrentSession(auth, req) {
   const current = typeof auth?.sessionRevision === 'function' ? auth.sessionRevision(req) : null;
   if (!validSessionRevision(current)) throw new RequestError(401, 'unauthenticated');
   const revisions = req.headersDistinct['x-rete-session-revision'];

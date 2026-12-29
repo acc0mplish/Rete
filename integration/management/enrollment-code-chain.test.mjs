@@ -38,10 +38,11 @@ function signedCheck(receipt, key, overrides) {
   };
 }
 
-async function exchange(routes, url, body, fields = {}) {
+async function exchange(routes, url, body, fields = {}, onRead) {
   let read = false;
   const req = Object.assign(Readable.from((function* () {
     read = true;
+    onRead?.();
     yield Buffer.from(JSON.stringify(body));
   })()), { url, method: 'POST', headers: { 'content-type': 'application/json', ...fields } });
   req.headersDistinct = Object.fromEntries(Object.entries(req.headers).map(([name, value]) => [name, [value]]));
@@ -74,7 +75,11 @@ function fixture(t) {
     sites: [{ id: asset.site, label: 'Site' }], developmentEnrollmentCodes: true,
     plannedAssets: [asset], enrollmentCandidates: [{ id: asset.id, spkiSha256: key.fingerprint }],
   };
-  const auth = { member: req => req.headers.cookie === cookie ? admin : null };
+  let sessionRevision = 'a'.repeat(32);
+  const auth = {
+    member: req => req.headers.cookie === cookie ? admin : null,
+    sessionRevision: req => req.headers.cookie === cookie ? sessionRevision : null,
+  };
   let registry, limiter, routes, db;
   t.after(() => {
     limiter?.close();
@@ -85,7 +90,7 @@ function fixture(t) {
   function open() {
     registry = createRegistry(config);
     limiter = createEnrollmentCodeLimiter(path);
-    routes = enrollmentCodeRoutes(registry, origin, limiter, req => authorizedMember(auth, registry, req, true));
+    routes = enrollmentCodeRoutes(registry, origin, limiter, req => authorizedMember(auth, registry, req, true), auth);
   }
   function reopen() {
     limiter.close();
@@ -97,7 +102,7 @@ function fixture(t) {
   open();
   db = new DatabaseSync(path, { readOnly: true });
 
-  async function issue() {
+  async function issue({ rotateDuringBody = false } = {}) {
     const pending = registry.enrollmentReview(admin, asset.id);
     const approved = registry.enrollmentReview(admin, asset.id, {
       action: 'approve', revision: pending.revision, spkiSha256: key.fingerprint,
@@ -111,9 +116,27 @@ function fixture(t) {
       action: 'verify', revision, nonce, publicKey: key.publicKey,
       signature: key.sign(['rete-enrollment-proof-v1', organizationId, siteId, id, revision, nonce, expiresAt]),
     });
-    const result = await exchange(routes, issuePath, { revision, verifiedAt }, {
+    const fields = {
       origin, cookie, 'x-rete-scope-revision': registry.me(admin).scopeRevision,
-    });
+      'x-rete-session-revision': sessionRevision,
+    };
+    if (rotateDuringBody) {
+      const status = () => [
+        registry.enrollmentReview(admin, asset.id),
+        registry.enrollmentProof(admin, asset.id),
+        registry.enrollmentCodeStatus(admin, asset.id),
+      ];
+      const before = status();
+      const rejected = await exchange(routes, issuePath, { revision, verifiedAt }, fields, () => {
+        sessionRevision = 'b'.repeat(32);
+      });
+      assert.deepEqual(rejected, { status: 409, body: { code: 'stale-session' }, read: true });
+      assert.deepEqual(status(), before);
+      assert.deepEqual(audit(), []);
+      assert.equal(db.prepare('SELECT count(*) AS count FROM enrollment_code').get().count, 0);
+      fields['x-rete-session-revision'] = sessionRevision;
+    }
+    const result = await exchange(routes, issuePath, { revision, verifiedAt }, fields);
     assert.equal(result.status, 200);
     const receipt = result.body;
     assert.equal(/^[a-f0-9]{32}$/.test(receipt.code), true);
@@ -148,7 +171,7 @@ const limited = { status: 429, body: { code: 'rate-limited' }, read: false };
 
 test('issued code is bound to the approved device key and signed scope, then consumed once', async t => {
   const { key, issue, check, reopen, assertSideEffects } = fixture(t);
-  const { receipt, nonce } = await issue();
+  const { receipt, nonce } = await issue({ rotateDuringBody: true });
   const wrongKey = deviceKey();
   const invalid = [signedCheck(receipt, wrongKey), ...[
     { id: 'fixture-device-b' }, { siteId: 'wrong-site' }, { organizationId: 'wrong-organization' },

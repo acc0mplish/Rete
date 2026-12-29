@@ -20,6 +20,7 @@ import { TeamBookAudit } from "./TeamBookAudit.tsx";
 import { OrganizationView } from "./OrganizationView.tsx";
 import { OrganizationTrustRollout } from "./TrustRollout.tsx";
 import { EnrollmentHoldPanel } from "./EnrollmentHold.tsx";
+import { EnrollmentIssueSession } from "./EnrollmentIssueSession.ts";
 import { useEnrollmentHold } from "./useEnrollmentHold.ts";
 import type { EnrollmentHoldInventory } from "./enrollmentHoldTypes.ts";
 import { BulkPreflight } from "./BulkPreflight.tsx";
@@ -525,10 +526,12 @@ function ConsoleSession({
                   key={JSON.stringify(["ReceiptHistory", sessionKey, refreshVersion])} inventory={inventory}
                   scopeRevision={account.scopeRevision} onAccessError={onSelectionAccessError} />}
                 onboardingQueue={mountAdminPanels && (inventory.listOnboarding || showFieldQueue) && <>
-                  {inventory.listOnboarding &&
+                  {inventory.listOnboarding && <EnrollmentIssueSession.Provider
+                    value={{ revision: checking ? undefined : sessionRevision, onAccessError: onRolloutAccessError }}>
                     <OnboardingQueue key={JSON.stringify(["OnboardingQueue", sessionKey, refreshVersion, holdSessionKey, enrollmentHold.queueVersion])}
                       inventory={inventory} session={account} onAccessError={onSelectionAccessError}
-                      onAssetAccessError={onAssetAccessError} />}
+                      onAssetAccessError={onAssetAccessError} />
+                  </EnrollmentIssueSession.Provider>}
                   {showFieldQueue && <FieldRecoveryQueue key={JSON.stringify(["FieldRecoveryQueue", sessionKey, refreshVersion])}
                       inventory={inventory} session={account} onAccessError={onSelectionAccessError}
                       onBrowseClients={onBrowseClients} checking={checking} />}

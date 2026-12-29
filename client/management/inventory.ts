@@ -398,8 +398,11 @@ export const inventory: Inventory<LiveInventoryRequest> = {
     if (!validEnrollmentCodeSummary(result.data, requestedIds)) return { ok: false, error: UNAVAILABLE };
     return checkRevision({ ok: true, data: result.data }, scopeRevision);
   },
-  async issueEnrollmentCode(id, body, { signal, scopeRevision }): Promise<EnrollmentCodeResult> {
+  async issueEnrollmentCode(id, body, { signal, scopeRevision, sessionRevision }): Promise<EnrollmentCodeResult> {
     signal?.throwIfAborted();
+    if (!validSessionRevision(sessionRevision)) {
+      return { ok: false, error: responseError(401, undefined) };
+    }
     if (typeof id !== "string" || !DEVICE_ID.test(id)) {
       return { ok: false, error: { status: 404, code: "not-found" } };
     }
@@ -414,6 +417,7 @@ export const inventory: Inventory<LiveInventoryRequest> = {
         ...REQUEST_OPTIONS, signal, method: "POST", referrerPolicy: "strict-origin",
         headers: new Headers({
           Accept: "application/json", "Content-Type": "application/json", "X-Rete-Scope-Revision": scopeRevision,
+          [SESSION_REVISION_HEADER]: sessionRevision,
         }),
         body: JSON.stringify(command),
       });
