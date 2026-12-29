@@ -89,7 +89,7 @@ pub mod udp;
 #[cfg(feature = "usb-serial-preview")]
 pub mod usb;
 pub mod wire;
-
+#[cfg(feature = "session-collab")] pub mod collab;
 #[cfg(feature = "client")]
 pub use net::{LinkConfig, ServerState};
 

@@ -51,6 +51,7 @@ profile-agent = []
 # Default-off SESSION 2 wire release flag (PRD-2 section 8 release rule).
 session2 = ["rete-proto/session2"]
 usb-serial-preview = []
+session-collab = ["dep:loro"]
 
 [dependencies]
 # wire、udp 用的（总是有）
@@ -59,6 +60,7 @@ rete-proto = { path = "../rete-proto" }
 rete-module = { path = "../rete-module", optional = true }
 # 调大 UDP socket 的收发缓冲区；客户端连中转的 socket 开成双栈的（绑定之前关掉 IPV6_V6ONLY，见 src/udp.rs）
 socket2 = "0.6"
+loro = { version = "=1.21.2", default-features = false, optional = true }
 thiserror = "2"
 tokio = { version = "1", features = ["io-util"] }
 tracing = "0.1"
