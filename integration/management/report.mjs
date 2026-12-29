@@ -9,6 +9,7 @@ import { relaySource } from './relay-snapshot.mjs';
 import { sendReport } from './report-ack.mjs';
 import { createReportPreparation, readReportSources } from './report-preparation.mjs';
 import { sendReadiness } from './report-readiness.mjs';
+import { trustSource } from './trust-snapshot.mjs';
 import { validFeatures } from './registry/features.mjs';
 import { runWatchOnce } from './watch-once.mjs';
 
@@ -183,6 +184,7 @@ export async function runReporter(config, {
   if (once) signal.throwIfAborted();
   const url = validateConfig(config);
   const relay = relaySource(config);
+  const trust = trustSource(config);
   const { id, generation, state } = config;
   if (typeof hostChecks !== 'boolean' ||
       (hostChecks && (hostStream == null || !Object.hasOwn(config, 'preflightProbe')))) {
@@ -237,7 +239,7 @@ export async function runReporter(config, {
   }
   const binding = { id, generation, fingerprint };
   const prepareReport = createReportPreparation({
-    binding, os, version, frontendBuild, preflightProbe, relay, linuxDesktop, send,
+    binding, os, version, frontendBuild, preflightProbe, relay, trust, linuxDesktop, send,
   });
   const createHostStream = hostStream === undefined ? undefined : (await import('./host-stream.mjs')).createHostStream;
   const lock = acquireLock(state + '.lock', DatabaseSync);

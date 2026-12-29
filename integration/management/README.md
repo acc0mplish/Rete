@@ -1259,3 +1259,50 @@ node integration/management/report.mjs /example/private/report.json --once
 - **주기·폴백과 본문**: 표본 시간 차는 읽을 때와 전송 직전 모두 0 이상 30초 미만이어야 한다. 만료·미래 시각·불일치·오류면 기존 기본 점검 보고를 보낸다. 해당 기능과 경로는 생략하고 `capture`·`input`은 `unknown`으로 두며 이전 표본을 보관하지 않는다. 유효한 표본은 `preflight`에 `session`·`capturePath`·`capture`·`input`만 반영한다. 둘 다 `available`이면 `features`의 `profile=full`, `modules.core.host=available`, 어느 하나가 `blocked` 또는 `approval-required`면 `permission-required`로 보내고 그 외에는 `features`를 생략한다. 유효한 `features`를 보낼 때만 본문에서 `desktopBuild`를 제외하며 두 항목을 동시에 보내지 않는다. 기본 보고는 기존 `desktopBuild`를 유지한다.
 - **개인정보와 한계**: 파일 경로, 자격 정보, 세션 ID, `displayKey`, 환경값과 표본 원문은 외부로 전송하거나 로그에 남기지 않는다. 표본의 `displayKey`와 환경값은 전송하지 않으며 사용자 활성·잠금 여부를 추정하지 않는다.
 - **서버·현장 확인**: 서버는 기존 Linux 사전 점검도 그대로 받고, 선택 필드 `capturePath`가 있으면 조합을 엄격히 검증하며 다른 OS는 거부한다. 관리 화면의 Linux 상태 변경 필터는 경로 변경과 제거도 세며 변경 이력과 현재 보고가 일치해야 한다. 수집기를 통한 관측은 사용 가능 보고일 뿐 무인 접속 허용이 아니다. 승인·권한·세션 값이 `available`이어도 실제 캡처·입력 동작, 포털 승인 유지, 잠금·로그인 상태나 접속 성공을 보장하지 않는다. 현장에서는 격리된 Linux 환경의 X11과 Wayland wlr에서 지정 색상 화면과 시험 창 키 수신을 확인하고, 시험 세션 접근을 거부했다가 복원해 같은 설치본의 보고와 브라우저를 대조한다. 사용자 세션과 호스트 소켓을 연결하지 않으며 포털·로그인·잠금 화면·무인 제어의 실증은 별도로 기록한다.
+
+## 조직 키 교체 적용 보고 (PRD-343)
+
+이 절은 새 조직 키가 기기에 적용됐는지 기기 보고로 대조하는 선택 기능의 설정·운영 기준이다. 보고·조회 단계에만 적용되며 실제 신뢰 교체, 대기 승인 허용, 이전 키 폐기를 뜻하지 않는다. 기존 키 서명, 관리자 앱의 별도 확인, 독립된 중계 인증서 검증 요건은 그대로 유지한다. `trustRollout`을 설정하지 않은 기존 환경은 기존 보고를 그대로 사용한다.
+
+### 설정과 표본
+
+서버 설정의 선택 항목 `trustRollout`은 정확히 `{organizationId, revision, previousKeyId, targetKeyId}`다. 합성 예시는 다음과 같다.
+
+```json
+"trustRollout": {
+  "organizationId": "org1",
+  "revision": 2,
+  "previousKeyId": "0123456789abcdef0123456789abcdef",
+  "targetKeyId": "fedcba9876543210fedcba9876543210"
+}
+```
+
+`organizationId`는 현재 `organization.id`와 같은 1~64자 ASCII 영문자·숫자·밑줄·하이픈이고, `revision`은 양의 안전 정수다. 두 키 ID는 서로 다른 소문자 16진수 32자이며 기존 `KeyId` 표기를 따른다. 원본 키와 인증서는 저장하지 않는다. 잘못된 구성은 서버 바인딩과 DB 갱신 전에 거부한다. 운영자는 승인된 별도 경로로 이 값을 제공하며, 이 설정을 폐기 원장이나 배포 권한으로 사용하지 않는다.
+
+같은 DB에서 이전 revision보다 낮은 값은 키 조합과 무관하게 거부하고, 같은 revision은 정확히 같은 구성만 허용한다. 변경 없이 재시작하면 비교 기준을 유지한다. 비활성화 후 같은 구성을 다시 설정해도 과거 적용 상태는 승계하지 않는다. 새 revision이나 등록 세대 교체에도 과거 관측은 이어지지 않으며, 관측이 빠진 다음 보고는 이전 근거를 지운다.
+
+보고기 설정 `trustSnapshot`은 문자열이 아니라 정확히 `{path, organizationId, revision}` 객체다. `path`는 `org-trust-status.json`의 절대 경로다. 합성 예시는 `{"path":"/example/private/rete-reporter/org-trust-status.json","organizationId":"org1","revision":2}`다. 명시한 POSIX 설치에서만 사용하며, 보고기 설정의 조직·revision을 서버 설정과 일치시킨다.
+
+표본 파일은 정확히 `{schemaVersion:1, id, generation, fingerprint, organizationId, revision, keyId, sampledAt}`이고 `schemaVersion`은 `1`이다. 기존 `private-snapshot.mjs`의 보안 검사를 그대로 적용한다. 보고기는 각 주기와 단발 보고에서 파일을 읽고, 전송 직전에도 나이가 0 이상 30초 미만인지 다시 확인한다. 파일 누락·손상·시간 이상·설치본 불일치 또는 보고기 설정과 표본의 조직·revision 불일치가 있으면 그 관측만 생략하고 일반 보고를 유지한다. 표본 원문, 파일 경로, 지문, 세션 키·화면·파일 본문은 전송하거나 기록하지 않는다.
+
+### 보고와 조회
+
+기기 mTLS 상태 보고에 선택 항목 `trustObservation`을 추가할 수 있으며 정확히 `{organizationId, revision, keyId}`다. 형식은 위와 같다. 현재 mTLS 지문·기기 ID·등록 세대·순번과 조직이 맞아야 한다. 미설정 상태 또는 다른 조직은 `403 forbidden`, 다른 revision은 `409 invalid-trust-revision`, 형식 오류·중복 JSON 필드는 `400 invalid-report`다. 기존 정상 보고, 다른 관측 자료의 동시 전송, 개인 모드와 로그인 동작은 유지한다.
+
+관리자 조회 `GET /api/management/trust-rollout`은 현재 조직 관리자이면서 정확한 scope revision을 가진 경우에만 사용할 수 있다. 허용 사업장 안의 활성 등록부 전체를 ASCII 기기 ID 순으로 정렬해 최대 20대씩 반환하고, 조회마다 권한·세대·활성 상태를 다시 확인한다. 감사 쓰기에 실패하면 결과를 제공하지 않는다. 쿼리는 선택적 `offset` 하나만 허용하며 생략하면 `0`, 지정하면 0 이상의 정규 십진수이자 20의 배수인 안전 정수여야 한다. 여분·중복 쿼리나 본문은 `400`, 다른 메서드는 `404`다.
+
+응답은 정확히 `{scopeRevision, asOf, revision, counts, total, offset, items}`이고, `counts`는 `target`·`previous`·`unexpected`·`unreported`·`stale`·`suspended`·`outage` 일곱 정수의 합이 `total`이다. 각 행은 정확히 `{id, site, generation, status, receivedAt}`다. 우선순위는 `suspended` > `outage` > `unreported` > 수신 후 180초 초과 `stale` > `target`·`previous`·`unexpected`이며 앞 세 상태의 `receivedAt`은 `null`이다. `total`이 0이면 `offset`은 0만 허용하고, 그 밖에 `offset`이 `total` 이상이면 `400 invalid-query`다. 계획 자산·퇴역·다른 등록 세대는 제외한다. 미래 시각이나 손상된 결합은 `503 unavailable`로 거부하고, revision이 바뀌면 이전 보고 대조를 중단한다. 미설정이면 `revision`은 `null`, `total`·`offset`·`counts`는 0, `items`는 `[]`다.
+
+보고기의 30초는 표본 신선도 기준이고, 서버·콘솔의 180초는 수신 이후 표시 지연 기준이다. 두 기준을 섞어 판단하지 않는다.
+
+### 불일치 복구와 한계
+
+서버와 보고기의 운영 기준이 어긋나면 정상 보고까지 `409`가 될 수 있다. 이때는 관측 없는 보고 설정으로 원래 경로를 복구하거나 승인된 최신 설정을 배포한다. 보고기 설정을 바꾸면 재시작하고, `--check`로 인증서 결속과 서버의 마지막 수락 순번을 대조한 뒤 새 순번을 사용한다. 같은 순번을 재전송하지 않고, 응답만으로 서버가 저장한 내용을 추정하지 않는다.
+
+```sh
+node integration/management/report.mjs /example/private/report.json --check
+```
+
+`--check`는 보고와 표본을 전송하지 않는다. 설정을 적용·변경·비활성화한 뒤 이전 프로세스의 조회·쓰기는 차단되어 `503`이 될 수 있으므로, 승인된 설정을 적용하고 서버를 재시작한 뒤 다시 조회한다. 같은 DB의 이전 revision·구성과 충돌하는 설정은 시작 시 거부된다.
+
+조회 분류는 DB에서 검증한 최신 보고와 현재 결속만 근거로 하며, DB에서 검증하지 못한 자료는 적용 완료로 표시하지 않는다. 정지·수집 장애·미보고·지연은 별도 상태다. 이 기능은 사전 승인 대기 허용, 신뢰 변경, 이전 키 폐기 권한을 행사하지 않으며, 실제 조직 핀 변경과 이전 키 폐기는 PRD-3 §9의 기존 키 서명, 관리자 앱의 별도 확인, 독립된 중계 인증서 검증과 별도 운영 절차로 확인한다. 서명·체인 검증 성공이나 실제 폐기 여부를 관측에서 유도하지 않으며, 조회·관측은 실제 신뢰 교체나 무인 접속을 보장하지 않는다. 별도 폐기 원장과 백업 복구 보호는 후속 범위다.

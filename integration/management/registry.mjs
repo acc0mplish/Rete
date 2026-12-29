@@ -72,7 +72,10 @@ import { createServicePolicy, reconcileServicePolicy } from './registry/service-
 import { createServiceWatches, reconcileServiceWatches } from './registry/service-watches.mjs'
 import { createTeamBook, reconcileTeamBook } from './registry/team-book.mjs'
 import { createTeamBookAudit, reconcileTeamBookAudit } from './registry/team-book-audit.mjs'
-import { fail, isDeviceId, validateReport, validPlannedAssets, validVersionTargets } from './registry/validation.mjs'
+import { parseTrustRollout } from './registry/trust-rollout-config.mjs'
+import { createTrustRollout, reconcileTrustRollout } from './registry/trust-rollout.mjs'
+import { fail, isDeviceId, readinessState, validateReadiness, validateReport,
+  validPlannedAssets, validVersionTargets } from './registry/validation.mjs'
 import { projectVersionTarget } from './registry/versions.mjs'
 import { validId } from './server/config.mjs'
 
@@ -95,27 +98,16 @@ function transaction(db, operation, begin = 'BEGIN IMMEDIATE') {
   }
 }
 
-function validateReadiness(body) {
-  if (body === null || typeof body !== 'object' ||
-      ![Object.prototype, null].includes(Object.getPrototypeOf(body)) ||
-      Reflect.ownKeys(body).length !== 3 ||
-      !['id', 'generation', 'localSequence'].every(key => Object.hasOwn(body, key)) ||
-      !isDeviceId(body.id) || !Number.isSafeInteger(body.generation) || body.generation < 1 ||
-      (body.localSequence !== null && (!Number.isSafeInteger(body.localSequence) ||
-        body.localSequence < 1 || body.localSequence >= Number.MAX_SAFE_INTEGER))) {
-    fail(400, 'invalid-readiness')
+function reportTransaction(transact, operation) {
+  try { return transact(operation) } catch (error) {
+    // Extended SQLite codes retain SQLITE_BUSY (5) or SQLITE_LOCKED (6) in the low byte.
+    const primary = error.code === 'ERR_SQLITE_ERROR' ? error.errcode & 0xff : undefined
+    if (primary === 5 || primary === 6) fail(503, 'unavailable')
+    throw error
   }
 }
 
-function readinessState(saved, localSequence) {
-  if (saved.report_suspended) return 'suspended'
-  if (localSequence === null) return saved.sequence === 0 ? 'initial' : 'behind'
-  if (localSequence < saved.sequence) return 'behind'
-  if (localSequence === saved.sequence) return 'current'
-  return 'ahead'
-}
-
-function reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidates, members) {
+function reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidates, members, rollout, startup) {
   return transaction(db, () => {
     const checkInstallations = beginBindingCheck(db, config.organization.id)
     const devices = config.devices.map(device => ({ ...device }))
@@ -235,13 +227,14 @@ function reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidat
     const exceptionBindings = reconcileEnrollmentExceptions(
       db, config.organization.id, plannedAssets, enrollmentCandidates, members,
     )
-    const checkBindings = () => {
+    const checkRoster = () => {
       checkInstallations(devices)
       checkAssignments(db, expected)
-      checkEvidence()
     }
+    const checkBindings = () => { checkRoster(); checkEvidence() }
+    const token = reconcileTrustRollout(db, config.organization.id, rollout, startup, checkRoster)
     checkBindings()
-    return { enrollmentBindings: bindings, exceptionBindings, checkBindings }
+    return { enrollmentBindings: bindings, exceptionBindings, checkBindings, token }
   })
 }
 
@@ -261,6 +254,7 @@ function deviceRow(device, site, saved, asOf, outage, versionTargets) {
 }
 
 export function createRegistry(config) {
+  const rollout = parseTrustRollout(config)
   if (!validVersionTargets(config.versionTargets)) fail(400, 'invalid-version-targets')
   const targets = Object.assign(Object.create(null), config.versionTargets)
   const versionTargets = Object.keys(targets).length === 0 ? null : targets
@@ -285,8 +279,8 @@ export function createRegistry(config) {
   const db = new DatabaseSync(config.db)
   const transact = operation => transaction(db, operation)
   try {
-    const { enrollmentBindings, exceptionBindings, checkBindings } = reconcile(
-      db, config, sites, outages, plannedAssets, enrollmentCandidates, members,
+    const { enrollmentBindings, exceptionBindings, checkBindings, token } = reconcile(
+      db, config, sites, outages, plannedAssets, enrollmentCandidates, members, rollout, startup,
     )
     const checkActiveBinding = createActiveBindingGuard(db, organization.id)
     const enrollmentExceptions = createEnrollmentException(db, organization.id, exceptionBindings)
@@ -388,6 +382,9 @@ export function createRegistry(config) {
     const authorizeFieldRecovery = createFieldRecoveryAuthorization(db)
     const fieldReturn = createFieldReturn(db)
     const readScopedDevices = allowed => active.all().filter(saved => inScope(saved, allowed))
+    const trustRollout = createTrustRollout({
+      db, organizationId: organization.id, rollout, token, scope, transact, readScopedDevices, checkActiveBinding, outages,
+    })
     const relayAlerts = createRelayAlerts({
       db, organizationId: organization.id, scope, transact, devices, outages, readScopedDevices, checkActiveBinding,
     })
@@ -474,6 +471,7 @@ export function createRegistry(config) {
       }),
       teamBook,
       ...relayAlerts.readers,
+      trustRollout: trustRollout.read,
       teamBookAudit: createTeamBookAudit({ db, organizationId: organization.id, scope, transact }),
       serviceAuditSummary: createServiceAuditSummary({ db, organizationId: organization.id, scope, transact }),
       ...createServiceInventory({ ...serviceScope, targets, readStatuses: features.readStatuses }),
@@ -800,14 +798,15 @@ export function createRegistry(config) {
       },
       report(fingerprint, body, certificateExpiresAt) {
         validateReport(body)
-        return transaction(db, () => {
+        return reportTransaction(transact, () => {
           const saved = requireReportBinding(fingerprint, body)
           if (saved.report_suspended) fail(403, 'forbidden')
           if (body.sequence <= saved.sequence) fail(409, 'invalid-sequence')
           const verifyFirstReceipt = saved.received_at !== null ? firstReceipt.preserve(saved) : undefined
+          const receivedAt = new Date().toISOString()
+          const verifyTrustReport = trustRollout.write(saved, body, receivedAt)
           fieldReturn.beforeReport(saved)
           const { binding } = saved
-          const receivedAt = new Date().toISOString()
           const recheckRecovery = reportRecovery.write(saved, body.sequence, receivedAt)
           requireReportWrite(updateReport.run(body.sequence, body.os, body.version, receivedAt, body.id))
           const verifyRelayReport = relayAlerts.write(saved, body, receivedAt)
@@ -840,6 +839,7 @@ export function createRegistry(config) {
           preflight.verify(binding, body.sequence, receivedAt, body.os, body.version, reportedPreflight)
           verifyFirstReceipt?.()
           verifyRelayReport()
+          verifyTrustReport?.()
           return { accepted: true }
         })
       },

@@ -4,6 +4,7 @@ import { validEnrollmentCandidates } from '../registry/enrollment-review.mjs';
 import { validMemberTeams } from '../registry/member-teams.mjs';
 import { validateOutages } from '../registry/outages.mjs';
 import { validRelayPool } from '../registry/relay-observation-input.mjs';
+import { parseTrustRollout } from '../registry/trust-rollout-config.mjs';
 import { validPlannedAssets, validVersionTargets } from '../registry/validation.mjs';
 import { validateServiceReaders } from './service-readers.mjs';
 
@@ -77,6 +78,7 @@ export function validateConfig(config) {
 
   requireField(object(config.organization) && nonempty(config.organization.id) &&
     nonempty(config.organization.label), 'organization');
+  const trustRollout = parseTrustRollout(config);
 
   requireField(Array.isArray(config.sites), 'sites');
   const siteIds = new Set();
@@ -116,6 +118,7 @@ export function validateConfig(config) {
   requireField(validEnrollmentCandidates(config.enrollmentCandidates, config.plannedAssets), 'enrollmentCandidates');
 
   return {
+    ...(trustRollout === undefined ? {} : { trustRollout }),
     browserPort,
     browserHost: origin.host,
     reportHost: new URL(`https://127.0.0.1:${config.reportPort}`).host,

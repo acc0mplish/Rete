@@ -2,6 +2,7 @@ import { readDesktopBuild, readFrontendBuild } from './build-manifest.mjs';
 import { currentLinuxDesktop, linuxDesktopSource, readLinuxDesktopSnapshot } from './linux-desktop-snapshot.mjs';
 import { probePlatform, validatePreflightProbe } from './probe-platform.mjs';
 import { currentRelayObservation, readRelaySnapshot } from './relay-snapshot.mjs';
+import { currentTrustObservation, readTrustSnapshot } from './trust-snapshot.mjs';
 
 export async function readReportSources(config, { os, once, watchOnce, hostStream }) {
   const linuxDesktop = linuxDesktopSource(config, hostStream);
@@ -23,7 +24,7 @@ export async function readReportSources(config, { os, once, watchOnce, hostStrea
 }
 
 export function createReportPreparation({
-  binding, os, version, frontendBuild, preflightProbe, relay, linuxDesktop, send,
+  binding, os, version, frontendBuild, preflightProbe, relay, trust, linuxDesktop, send,
 }) {
   const { id, generation } = binding;
   return async function prepareReport(sequence, desktopBuild, features) {
@@ -33,14 +34,19 @@ export function createReportPreparation({
     if (desktopBuild) body.desktopBuild = desktopBuild;
     if (preflightProbe) body.preflight = await probePlatform(os, preflightProbe);
 
-    if (relay === undefined && linuxDesktop === undefined) return { body, transmit: send };
+    if (relay === undefined && trust === undefined && linuxDesktop === undefined) {
+      return { body, transmit: send };
+    }
     const relaySample = relay === undefined ? undefined : await readRelaySnapshot(relay, binding);
+    const trustSample = trust === undefined ? undefined : await readTrustSnapshot(trust, binding);
     const desktopSample = linuxDesktop === undefined ? undefined
       : await readLinuxDesktopSnapshot(linuxDesktop, { ...binding, version: body.version });
     const transmit = (url, tls, report, signal) => {
       const observation = currentRelayObservation(relaySample);
+      const trustObservation = currentTrustObservation(trustSample);
       const desktop = desktopSample === undefined ? undefined : currentLinuxDesktop(desktopSample);
-      const outbound = observation ? { ...report, relayObservation: observation } : report;
+      let outbound = observation ? { ...report, relayObservation: observation } : report;
+      if (trustObservation) outbound = { ...outbound, trustObservation };
       if (!desktop) return send(url, tls, outbound, signal);
 
       const withDesktop = { ...outbound, preflight: { ...outbound.preflight, ...desktop.preflight } };

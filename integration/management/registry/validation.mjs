@@ -2,6 +2,7 @@ import { validFeatures } from './features.mjs'
 import { validPolicyObservation } from './policy-observation.mjs'
 import { validPreflight } from './preflight.mjs'
 import { validRelayObservation } from './relay-observation-input.mjs'
+import { validTrustObservation } from './trust-rollout-config.mjs'
 
 const idPattern = /^[A-Za-z0-9_-]{1,64}$/
 const siteIdPattern = /^[\p{L}\p{M}\p{N} _-]{1,64}$/u
@@ -83,8 +84,10 @@ export function validReportEvidence(body) {
   const hasPreflight = Object.hasOwn(body, 'preflight')
   const hasPolicyObservation = Object.hasOwn(body, 'policyObservation')
   const hasRelayObservation = Object.hasOwn(body, 'relayObservation')
+  const hasTrustObservation = Object.hasOwn(body, 'trustObservation')
   const buildFields = Number(hasFeatures) + Number(hasFrontendBuild) + Number(hasDesktopBuild)
-  const extraFields = buildFields + Number(hasPreflight) + Number(hasPolicyObservation) + Number(hasRelayObservation)
+  const extraFields = buildFields + Number(hasPreflight) + Number(hasPolicyObservation) +
+    Number(hasRelayObservation) + Number(hasTrustObservation)
   return buildFields <= 1 &&
     Reflect.ownKeys(body).length === reportFields.length + extraFields &&
     (!hasFeatures || validFeatures(body.features)) &&
@@ -93,17 +96,55 @@ export function validReportEvidence(body) {
       body.desktopBuild.os === body.os && body.desktopBuild.version === body.version)) &&
     (!hasPreflight || validPreflight(body.os, body.preflight)) &&
     (!hasPolicyObservation || validPolicyObservation(body.policyObservation)) &&
-    (!hasRelayObservation || validRelayObservation(body.relayObservation))
+    (!hasRelayObservation || validRelayObservation(body.relayObservation)) &&
+    (!hasTrustObservation || validTrustObservation(body.trustObservation))
+}
+
+export function validReport(body) {
+  return body !== null && typeof body === 'object' &&
+    [Object.prototype, null].includes(Object.getPrototypeOf(body)) &&
+    reportFields.every(field => Object.hasOwn(body, field)) &&
+    isDeviceId(body.id) && Number.isSafeInteger(body.generation) && body.generation >= 1 &&
+    Number.isSafeInteger(body.sequence) && body.sequence >= 1 &&
+    platforms.includes(body.os) && isVersion(body.version) && validReportEvidence(body)
 }
 
 export function validateReport(body) {
+  if (!validReport(body)) fail(400, 'invalid-report')
+}
+
+export function validateReadiness(body) {
   if (body === null || typeof body !== 'object' ||
       ![Object.prototype, null].includes(Object.getPrototypeOf(body)) ||
-      !validReportEvidence(body) ||
-      !reportFields.every(field => Object.hasOwn(body, field)) ||
+      Reflect.ownKeys(body).length !== 3 ||
+      !['id', 'generation', 'localSequence'].every(key => Object.hasOwn(body, key)) ||
       !isDeviceId(body.id) || !Number.isSafeInteger(body.generation) || body.generation < 1 ||
-      !Number.isSafeInteger(body.sequence) || body.sequence < 1 ||
-      !platforms.includes(body.os) || !isVersion(body.version)) {
-    fail(400, 'invalid-report')
+      (body.localSequence !== null && (!Number.isSafeInteger(body.localSequence) ||
+        body.localSequence < 1 || body.localSequence >= Number.MAX_SAFE_INTEGER))) {
+    fail(400, 'invalid-readiness')
   }
+}
+
+export function readinessState(saved, localSequence) {
+  if (saved.report_suspended) return 'suspended'
+  if (localSequence === null) return saved.sequence === 0 ? 'initial' : 'behind'
+  if (localSequence < saved.sequence) return 'behind'
+  if (localSequence === saved.sequence) return 'current'
+  return 'ahead'
+}
+
+// JSON.parse has already accepted the syntax. Track decoded keys per object.
+export function hasDuplicateJsonKeys(source) {
+  const objects = []
+  for (const [token, key] of source.matchAll(/("(?:[^"\\]|\\.)*")(?=\s*:)|"(?:[^"\\]|\\.)*"|[{}]/gs)) {
+    if (token === '{') objects.push(new Set())
+    else if (token === '}') objects.pop()
+    else if (key !== undefined) {
+      const keys = objects.at(-1)
+      const name = JSON.parse(key)
+      if (keys.has(name)) return true
+      keys.add(name)
+    }
+  }
+  return false
 }

@@ -9,7 +9,7 @@ import {
 } from '../registry/page.mjs';
 import { validPolicyReport } from '../registry/policy-filter.mjs';
 import { validateReportLease } from '../registry/report-lease-input.mjs';
-import { validReportEvidence } from '../registry/validation.mjs';
+import { hasDuplicateJsonKeys, validReport } from '../registry/validation.mjs';
 import { versionStates } from '../registry/versions.mjs';
 import { positiveInteger, validId } from './config.mjs';
 
@@ -178,6 +178,9 @@ export async function readJson(req, limit, invalidCode, flatFieldCount) {
   try {
     const source = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
     const body = JSON.parse(source);
+    if (invalidCode === 'invalid-report' && hasDuplicateJsonKeys(source)) {
+      throw new SyntaxError('Duplicate JSON key');
+    }
     // Flat commands have one colon outside quoted strings per field, including duplicates.
     if (flatFieldCount !== undefined &&
         source.match(/"(?:[^"\\]|\\.)*"|:/gs)?.filter(token => token === ':').length !== flatFieldCount) {
@@ -455,13 +458,6 @@ export async function reportReadinessBody(req) {
 export async function reportBody(req) {
   if (!hasJsonType(req)) throw new RequestError(400, 'invalid-report');
   const body = await readJson(req, BODY_LIMIT, 'invalid-report');
-  if (!body || Array.isArray(body) || typeof body !== 'object' ||
-    !validReportEvidence(body) || !validId(body.id) ||
-    !positiveInteger(body.generation) || !positiveInteger(body.sequence) ||
-    !['windows', 'macos', 'linux'].includes(body.os) ||
-    typeof body.version !== 'string' || !body.version.trim() || body.version.length > 128 ||
-    /[\x00-\x1f\x7f]/.test(body.version)) {
-    throw new RequestError(400, 'invalid-report');
-  }
+  if (!validReport(body)) throw new RequestError(400, 'invalid-report');
   return body;
 }

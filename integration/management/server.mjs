@@ -20,6 +20,7 @@ import {
   hasServiceBearer, SERVICE_INVENTORY_PATH, SERVICE_POLICY_PATH, SERVICE_WATCHES_PATH,
   serviceInventoryRoute, servicePolicyRoute, serviceWatchesRoute,
 } from './server/service-readers.mjs';
+import { authorizedMember, TRUST_ROLLOUT_PATH, trustRolloutRoute } from './server/trust-rollout-route.mjs';
 
 const API = '/api/management';
 const REPORT_COMMANDS = new Map([
@@ -106,18 +107,6 @@ function listener(host, route) {
       handleFailure(res, error);
     }
   };
-}
-
-function authorizedMember(auth, registry, req, admin = false) {
-  const member = auth.member(req);
-  if (!member) throw new RequestError(401, 'unauthenticated');
-  const session = registry.me(member);
-  const revision = req.headersDistinct['x-rete-scope-revision'];
-  if (revision?.length !== 1 || revision[0] !== session.scopeRevision ||
-      (admin && !session.permissions.organization)) {
-    throw new RequestError(403, 'forbidden');
-  }
-  return member;
 }
 
 const ONBOARDING_STAGES = new Set(['planned', 'awaiting', 'suspended']);
@@ -243,6 +232,9 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
     if (REPORT_COMMANDS.has(path)) return rejectRequest(res, 404, 'not-found');
     const serviceRoute = serviceRoutes.get(path);
     if (serviceRoute) return serviceRoute(req, res, params);
+    if (path === TRUST_ROLLOUT_PATH) {
+      return trustRolloutRoute(registry, () => authorizedMember(auth, registry, req, true), req, res, params);
+    }
     if ((path === API || path.startsWith(`${API}/`)) && hasServiceBearer(req)) {
       return rejectRequest(res, 401, 'unauthenticated');
     }
@@ -665,9 +657,10 @@ async function stop(server) {
 }
 
 export async function startServer(config, dependencies = {}) {
-  const { browserPort, browserHost, reportHost } = validateConfig(config);
+  const { browserPort, browserHost, reportHost, trustRollout } = validateConfig(config);
   config = {
     ...config,
+    ...(trustRollout === undefined ? {} : { trustRollout, organization: { ...config.organization } }),
     oidc: {
       ...config.oidc,
       ...(Object.hasOwn(config.oidc, 'requireAdminMfa') ? { requireAdminMfa: config.oidc.requireAdminMfa } : {}),
