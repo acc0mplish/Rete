@@ -712,7 +712,7 @@ const en = {
   "terminal.error.unavailable": "The remote computer can't open a terminal",
   "terminal.error.noUser": "Nobody is signed in on the remote computer (it's at the sign-in screen): the terminal runs as the signed-in user",
   "terminal.error.tooMany": "Too many terminals are open, close some first",
-  "terminal.error.expired": "The terminal to resume is gone",
+  "terminal.error.expired": "This terminal has ended. Open a new terminal to continue.",
   "terminal.error.spawnFailed": "Couldn't start the shell: {detail}",
 
   // Microphone: this computer's microphone goes to the virtual microphone on the remote computer
@@ -863,7 +863,7 @@ const en = {
   "fileError.invalid": "invalid request",
   "fileError.busy": "too many transfers at once, try again shortly",
   "fileError.tooMany": "the folder has too many items",
-  "fileError.closed": "the connection was lost",
+  "fileError.closed": "the connection was lost. Reconnect to the remote computer, then copy and transfer the file again.",
   "notice.iosViewOnly": "The remote is an iPhone / iPad: iOS doesn't let other apps control it, so you can only watch",
   "notice.androidNoInput":
     "Remote control (Rete's accessibility service) is off on the remote phone, so you can watch but not control it. The phone's owner can turn it on in Rete → Share screen",
@@ -1035,8 +1035,8 @@ export const moduleStrings = {
   "managementTrust.registration_unavailable": "Manual and automatic registration remain unavailable.",
   "managementTrust.refresh": "Refresh trust status",
   "managementTrust.loading": "Loading trust status…",
-  "managementTrust.unavailable": "Trust status is unavailable on this server or with your current access.",
-  "managementTrust.error": "Could not load trust status.",
+  "managementTrust.unavailable": "Trust status is unavailable. Ask your organization administrator to check whether this server provides trust status and whether your account can view it.",
+  "managementTrust.error": "Could not load trust status. Check your connection to the management server, then select Retry.",
   "managementTrust.retry": "Retry",
 
   "module.surface.title": "Module",

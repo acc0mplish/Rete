@@ -61,7 +61,7 @@ export const koMedia = {
   "terminal.error.unavailable": "원격 컴퓨터에서 터미널을 열 수 없습니다",
   "terminal.error.noUser": "원격 컴퓨터가 로그인 화면에 있습니다. 터미널은 로그인한 사용자로 실행됩니다.",
   "terminal.error.tooMany": "열린 터미널이 너무 많습니다. 사용하지 않는 터미널을 먼저 닫으세요.",
-  "terminal.error.expired": "다시 연결할 터미널이 사라졌습니다",
+  "terminal.error.expired": "이 터미널은 종료되었습니다. 계속하려면 새 터미널을 여세요.",
   "terminal.error.spawnFailed": "셸을 시작하지 못했습니다: {detail}",
 
   "mic.send": "이 컴퓨터의 마이크 전송",

@@ -185,7 +185,7 @@ test("Korean base keys match English and new dictionaries have no overlap", () =
   }
 });
 
-test("Korean translations are non-empty and preserve English placeholders", () => {
+test("Korean translations render every English placeholder", () => {
   const placeholders = (text: string) => [...text.matchAll(/\{(\w+)\}/g)].map((match) => match[1]).sort();
   const args = { n: 42, server: 3, client: 2, peer: 1, ours: 2, screen: true, input: false };
   const before = getLang();
@@ -197,11 +197,38 @@ test("Korean translations are non-empty and preserve English placeholders", () =
       assert.ok(translated);
       assert.ok(t(key, args).trim(), key);
       if (typeof source === "string" && typeof translated === "string") {
-        assert.deepEqual(placeholders(translated), placeholders(source), key);
+        const names = placeholders(source);
+        assert.deepEqual(placeholders(translated), names, key);
+        const values = Object.fromEntries(names.map((name) => [name, `<${name}>`]));
+        const rendered = t(key, values);
+        assert.doesNotMatch(rendered, /\{\w+\}/, key);
+        for (const value of Object.values(values)) assert.ok(rendered.includes(value), key);
       } else if (typeof source === "function" && source(args).includes(String(args.n))) {
         assert.ok(t(key, args).includes(String(args.n)), key);
         assert.doesNotMatch(t(key, args), /\{n\}/, key);
       }
+    }
+  } finally {
+    setLang(before);
+  }
+});
+
+test("Terminal and file transfer failures explain how to resume work", () => {
+  const before = getLang();
+  try {
+    for (const [lang, newTerminal, reconnect, copyAgain] of [
+      ["en", /Open a new terminal/, /Reconnect to the remote computer/, /copy and transfer the file again/],
+      ["ko", /새 터미널을 여세요/, /원격 컴퓨터에 다시 연결/, /파일을 다시 복사해 전송/],
+    ] as const) {
+      setLang(lang);
+      assert.match(t("terminal.error.expired"), newTerminal);
+      const shellError = t("terminal.error.spawnFailed", { detail: "ENOENT: /bin/sh" });
+      assert.ok(shellError.includes("ENOENT: /bin/sh"));
+      const transfer = t("notice.fileError", { name: "report.txt", reason: t("fileError.closed") });
+      assert.match(transfer, /report\.txt/);
+      assert.match(transfer, reconnect);
+      assert.match(transfer, copyAgain);
+      assert.doesNotMatch(transfer, /\{\w+\}/);
     }
   } finally {
     setLang(before);

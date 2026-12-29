@@ -125,8 +125,8 @@ export const koModuleStrings: Record<ModuleMsgKey, string> = {
   "managementTrust.registration_unavailable": "수동 및 자동 등록을 사용할 수 없습니다.",
   "managementTrust.refresh": "신뢰 상태 새로고침",
   "managementTrust.loading": "신뢰 상태 불러오는 중…",
-  "managementTrust.unavailable": "이 서버 또는 현재 접근 권한으로는 신뢰 상태를 볼 수 없습니다.",
-  "managementTrust.error": "신뢰 상태를 불러오지 못했습니다.",
+  "managementTrust.unavailable": "신뢰 상태를 볼 수 없습니다. 이 서버가 신뢰 상태를 제공하는지, 내 계정에 조회 권한이 있는지 조직 관리자에게 확인하세요.",
+  "managementTrust.error": "신뢰 상태를 불러오지 못했습니다. 관리 서버에 연결되어 있는지 확인한 뒤 ‘다시 시도’를 누르세요.",
   "managementTrust.retry": "다시 시도",
 
   "module.surface.title": "모듈",
@@ -802,7 +802,7 @@ export const ko: Record<MsgKey, Msg> = {
   "fileError.invalid": "잘못된 요청입니다.",
   "fileError.busy": "동시에 전송 중인 파일이 너무 많습니다. 잠시 후 다시 시도하세요.",
   "fileError.tooMany": "폴더에 항목이 너무 많습니다.",
-  "fileError.closed": "연결이 끊겼습니다.",
+  "fileError.closed": "연결이 끊겼습니다. 원격 컴퓨터에 다시 연결한 뒤 파일을 다시 복사해 전송하세요.",
 
   "notice.iosViewOnly": "원격 기기가 iPhone 또는 iPad입니다. iOS는 다른 앱의 원격 제어를 허용하지 않아 화면만 볼 수 있습니다.",
   "notice.androidNoInput": "원격 휴대전화에서 Rete 접근성 서비스가 꺼져 있어 화면만 볼 수 있습니다. 휴대전화 사용자가 Rete의 화면 공유에서 원격 제어를 켤 수 있습니다.",
