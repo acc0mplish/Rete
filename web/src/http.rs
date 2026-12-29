@@ -32,6 +32,7 @@ use tracing::{debug, warn};
 
 use crate::auth::{self, Auth};
 use crate::console;
+use crate::private_origin::share;
 use crate::{enrollment, trust};
 
 const MANAGEMENT_TRUST_PATH: &str = "/api/management/trust";
@@ -62,9 +63,19 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 pub fn router(app: Arc<App>, root: &Path) -> Router {
     Router::new()
         .route(MANAGEMENT_TRUST_PATH, get(management_trust))
+        .route(
+            share::PATH,
+            get(share::entry)
+                .head(share::method_not_allowed)
+                .fallback(share::method_not_allowed),
+        )
         .route("/ws", get(console::upgrade))
         .fallback_service(ServeDir::new(root))
         .layer(middleware::from_fn_with_state(app.clone(), auth::check))
+        .layer(middleware::from_fn_with_state(
+            app.clone(),
+            share::availability,
+        ))
         .layer(middleware::from_fn(headers))
         .with_state(app)
 }
@@ -93,7 +104,7 @@ async fn management_trust(State(app): State<Arc<App>>) -> Response {
 async fn headers(req: Request, next: Next) -> Response {
     // Vite 输出的 assets/ 文件名里带内容哈希，可以一直缓存；其它（index.html）每次都检查
     let immutable = req.uri().path().contains("/assets/");
-    let management_trust = req.uri().path() == MANAGEMENT_TRUST_PATH;
+    let no_store = matches!(req.uri().path(), MANAGEMENT_TRUST_PATH | share::PATH);
     let mut res = next.run(req).await;
     let h = res.headers_mut();
     h.insert(CONTENT_SECURITY_POLICY, HeaderValue::from_static(CSP));
@@ -102,7 +113,7 @@ async fn headers(req: Request, next: Next) -> Response {
     h.insert(X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
     h.insert(
         CACHE_CONTROL,
-        HeaderValue::from_static(if management_trust {
+        HeaderValue::from_static(if no_store {
             "no-store"
         } else if immutable {
             "public, max-age=31536000, immutable"

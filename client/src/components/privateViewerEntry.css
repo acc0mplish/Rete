@@ -1,0 +1,104 @@
+.private-viewer-entry,
+.private-viewer-entry__failure {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--klic-component-field-spacing-internal, .5rem);
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+}
+
+.private-viewer-entry *,
+.private-viewer-entry *::before,
+.private-viewer-entry *::after {
+  box-sizing: border-box;
+}
+
+.private-viewer-entry :is(h3, p) {
+  margin: 0;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.private-viewer-entry h3 {
+  color: var(--klic-component-block-color-text, var(--text, #132c46));
+  font: inherit;
+  font-weight: var(--klic-component-heading-font-weight, 600);
+}
+
+.private-viewer-entry p {
+  color: var(--klic-component-block-color-text, var(--text, #132c46));
+}
+
+.private-viewer-entry__failure p {
+  color: var(--klic-component-block-color-danger, var(--danger, #b13c43));
+}
+
+.private-viewer-entry button {
+  justify-self: start;
+  inline-size: fit-content;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  min-block-size: var(--klic-component-button-size-default-height, 2rem);
+  padding: var(--klic-component-field-spacing-internal, .5rem);
+  border: 0;
+  border-radius: var(--klic-component-card-radius-default, .25rem);
+  background: var(--klic-component-button-background-default, var(--primary, #2641b9));
+  color: var(--klic-component-block-color-on-accent, #ffffff);
+  font: inherit;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.private-viewer-entry button:hover {
+  background: var(--klic-component-button-background-hover, var(--primary, #1e4c8a));
+}
+
+.private-viewer-entry button:active {
+  background: var(--klic-component-button-background-active, var(--primary, #13325b));
+}
+
+.private-viewer-entry button:focus-visible {
+  outline: calc(var(--klic-component-field-spacing-internal, .5rem) / 4) solid var(--klic-component-interaction-focus-color, var(--primary, #1e4c8a));
+  outline-offset: calc(var(--klic-component-field-spacing-internal, .5rem) / 4);
+}
+
+.private-viewer-entry__origin {
+  display: block;
+  padding: var(--klic-component-field-spacing-internal, .5rem);
+  border: 1px solid var(--klic-component-block-color-border, var(--border, #dfe5ee));
+  border-radius: var(--klic-component-card-radius-default, .25rem);
+  background: var(--klic-component-card-background-default, var(--surface-2, #fff));
+}
+
+.private-viewer-entry__origin code {
+  display: block;
+  max-inline-size: 100%;
+  color: var(--klic-component-block-color-text, var(--text, #132c46));
+  font: inherit;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.private-viewer-entry__qr {
+  display: grid;
+  justify-items: start;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.private-viewer-entry__qr svg {
+  display: block;
+  inline-size: min(100%, 15rem);
+  block-size: auto;
+  max-inline-size: 100%;
+  background: #ffffff;
+}
+
+@media (max-width: 320px) {
+  .private-viewer-entry button {
+    inline-size: 100%;
+  }
+}

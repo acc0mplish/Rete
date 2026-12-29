@@ -5,6 +5,7 @@ use axum::http::{HeaderMap, header};
 mod gate;
 #[cfg(test)]
 mod serve;
+pub(crate) mod share;
 #[cfg(test)]
 mod tests;
 

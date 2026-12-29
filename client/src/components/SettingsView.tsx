@@ -67,6 +67,9 @@ const SettingsBackup = import.meta.env.RETE_DESKTOP === true && import.meta.env.
   ? lazy(() => import("./SettingsBackup").then(({ SettingsBackup }) => ({ default: SettingsBackup })))
   : null;
 const OtpPolicyStatus = import.meta.env.RETE_DESKTOP && otpPolicy ? lazy(() => import("./OtpPolicyStatus")) : null;
+const PrivateViewerEntry = import.meta.env.RETE_DESKTOP
+  ? null
+  : lazy(() => import("./PrivateViewerEntry").then(({ PrivateViewerEntry }) => ({ default: PrivateViewerEntry })));
 
 const SECTIONS: { id: SettingsSection; label: MsgKey; icon: typeof IconSettings }[] = [
   { id: "general", label: "settings.general", icon: IconSettings },
@@ -903,6 +906,7 @@ function ServerPage() {
   return (
     <>
       <h1 className="page-title">{t("settings.server")}</h1>
+      {web && PrivateViewerEntry && <Suspense fallback={null}><PrivateViewerEntry /></Suspense>}
       <Group
         title={t("server.title")}
         foot={
