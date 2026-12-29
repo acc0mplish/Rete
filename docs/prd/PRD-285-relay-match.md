@@ -1,0 +1,8 @@
+# PRD-285 사설망 수동 중계 주소 대조 (#80 #79)
+데스크톱 저장 중계의 사설망 진단에서 사용자가 별도로 확인한 주소를 임시 입력해 호스트 표기와 UDP 포트를 비교한다. 설정을 덮어쓰지 않으며 로그인·기기 조회·접속·등록·클립보드 읽기·저장·로그·전송 없음. 같은 주소라도 Tailscale 경로 또는 Rete 신뢰·권한을 단정하지 않는다. 웹·추가/수정 폼 제외. #79 선행 조건 유지.
+- W1 client/src/lib/private-relay.ts만. export function compareRelayAddress(saved:string, entered:string): "invalid"|"same"|"host"|"port"|"both". host는 호스트만 다름, port는 포트만 다름. 기존 relayPort로 각 주소 검사. 부호·공백 포함 값·비정상 주소 거부, 일반 DNS 이름 대소문자만 무시(끝점 보존), IPv4 엄격, 대괄호 IPv6 URL.hostname 정규화, 포트 숫자 비교. 문자열 반환값 외 출력 없음. 기존 동작 보존.
+- W2 client/src/components/PrivateRelayCheck.tsx 및 SettingsView.tsx만. saved?:boolean 기본 false, SettingsView 저장 중계 목록에서만 true. 유효 주소이며 saved && !web이고 overlayPath !== unknown 때만 select 아래에 className private-relay-match. label로 감싼 빈 input data-testid=relay-match-input 자동완성·자동교정·맞춤법 끄기, aria-live=polite span data-testid=relay-match-result 비어있으면 안내, 그 외 W1 결과 번역, type=button data-testid=relay-match-clear 초기화. 새로 입력한 값은 input 외 표시하지 않는다. overlay 경로 변경·패널 닫기·주소 변경·컴포넌트 제거 시 임시 입력 삭제, 행 간 격리. moduleText 사용. 추가 요청·저장 금지.
+- W3 client/src/locales/ko.ts, W4 client/src/locales/en.ts 각각 단독. privateRelay.match.label, hint, clear, invalid, same, host, port, both 키. 입력은 호스트:포트, IPv6 대괄호. label에 수동 대조임을 표시. hint에 저장·접속 없음, same에 동일 표기라도 경로·권한은 미확인. 포트는 UDP. 양쪽 모두 다르면 both.
+- W5 client/tests/private-relay.test.ts만. compareRelayAddress의 기존 모듈 namespace import 이용해 함수 존재 assertion 및 IPv4·IPv6 축약·DNS·사용자 포트·입력 오류·빈 값·원문 비노출 검증. 원본에서 import 실패 대신 assertion 실패.
+- W6 client/src/components/privateRelayCheck.css만. .private-relay-match 내부 KLIC 기존 토큰으로 320px 입력·버튼·초점·긴 문장 줄바꿈.
+단계 A W5 단독. 원본 해시와 실패 후 나머지 배정. 메인 모의 브라우저 320px에서 진단값 변경/취소·행 격리·웹 미표시·저장 및 요청 없음 검증. 실제 Tailscale 설치와 등록은 별도.

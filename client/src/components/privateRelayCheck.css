@@ -31,9 +31,41 @@ details.private-relay-check select {
 }
 
 details.private-relay-check > summary:focus-visible,
-details.private-relay-check select:focus-visible {
+details.private-relay-check select:focus-visible,
+.private-relay-match input:focus-visible,
+.private-relay-match button:focus-visible {
   outline: calc(var(--klic-component-field-spacing-internal, .5rem) / 4) solid var(--klic-component-interaction-focus-color, var(--primary));
   outline-offset: calc(var(--klic-component-field-spacing-internal, .5rem) / 4);
+}
+
+.private-relay-match {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--klic-component-field-spacing-internal, .5rem);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.private-relay-match input,
+.private-relay-match button {
+  box-sizing: border-box;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  font: inherit;
+}
+
+.private-relay-match input {
+  display: block;
+  inline-size: 100%;
+  min-block-size: var(--klic-component-input-size-default-height, 2.5rem);
+  margin-block-start: calc(var(--klic-component-field-spacing-internal, .5rem) / 2);
+}
+
+.private-relay-match button {
+  justify-self: start;
+  min-block-size: var(--klic-component-button-size-default-height, 2rem);
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 320px) {

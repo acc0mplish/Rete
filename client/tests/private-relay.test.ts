@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   overlayPathFrom, overlayPaths, relayAddressKind, relayPort, symptomFrom, symptoms, type OverlayPath, type Symptom,
 } from "../src/lib/private-relay.ts";
+import * as privateRelay from "../src/lib/private-relay.ts";
 import { validServer } from "../src/lib/server-config.ts";
 
 test("증상 허용목록은 정확한 키만 그대로 반환한다", () => {
@@ -97,4 +98,47 @@ test("자가 점검은 저장 검증이 허용하는 주소에도 별도 호스�
     assert.equal(relayPort(address), null, address);
     assert.equal(relayAddressKind(address), null, address);
   }
+});
+
+test("수동 중계 주소 대조는 주소 원문 없이 호스트와 UDP 포트 차이만 반환한다", () => {
+  const compareRelayAddress: unknown = Reflect.get(privateRelay, "compareRelayAddress");
+  assert.ok(typeof compareRelayAddress === "function", "compareRelayAddress 내보내기");
+
+  const cases = [
+    ["동일 IPv4", "192.0.2.1:7383", "192.0.2.1:7383", "same"],
+    ["다른 IPv4", "192.0.2.1:7383", "192.0.2.2:7383", "host"],
+    ["IPv6 축약과 대소문자", "[2001:0DB8:0:0:0:0:0:1]:7383", "[2001:db8::1]:7383", "same"],
+    ["IPv4 매핑 IPv6", "[::ffff:192.0.2.1]:7383", "[::ffff:c000:201]:7383", "same"],
+    ["DNS 대소문자", "Relay.Example.:7383", "relay.example.:7383", "same"],
+    ["DNS 끝점 보존", "relay.example.:7383", "relay.example:7383", "host"],
+    ["사용자 지정 포트의 선행 0", "relay.example:00443", "relay.example:443", "same"],
+    ["UDP 포트 경계값 차이", "[::1]:1", "[::1]:65535", "port"],
+    ["호스트와 포트 모두 다름", "relay.example:443", "other.example:7383", "both"],
+  ] as const;
+  for (const [label, saved, entered, expected] of cases) {
+    assert.equal(compareRelayAddress(saved, entered), expected, label);
+  }
+
+  const valid = "relay.example:7383";
+  const invalidCases = [
+    ["빈 값", ""],
+    ["공백만", " \t"],
+    ["앞뒤 공백", " relay.example:7383 "],
+    ["포트 앞 공백", "relay.example: 7383"],
+    ["양수 부호", "relay.example:+7383"],
+    ["음수 부호", "relay.example:-7383"],
+    ["포트 0", "relay.example:0"],
+    ["포트 범위 초과", "relay.example:65536"],
+    ["포트 누락", "relay.example"],
+    ["IPv4 옥텟 선행 0", "192.0.02.1:7383"],
+    ["IPv4 축약", "192.0.2:7383"],
+    ["IPv6 대괄호 누락", "2001:db8::1:7383"],
+    ["잘못된 IPv6", "[2001:db8:::1]:7383"],
+    ["URL 입력", "https://relay.example:7383"],
+  ] as const;
+  for (const [label, invalid] of invalidCases) {
+    assert.equal(compareRelayAddress(valid, invalid), "invalid", `입력 주소 · ${label}`);
+    assert.equal(compareRelayAddress(invalid, valid), "invalid", `저장 주소 · ${label}`);
+  }
+  assert.equal(compareRelayAddress("", ""), "invalid", "두 주소 모두 빈 값");
 });

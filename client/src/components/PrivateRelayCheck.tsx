@@ -1,20 +1,22 @@
 import { useId, useLayoutEffect, useState } from "react";
 import type { Problem } from "../lib/api";
 import { moduleText, type ModuleLang } from "../lib/module-i18n";
-import { overlayPathFrom, overlayPaths, relayAddressKind, relayPort, symptomFrom, symptoms, type OverlayPath, type Symptom } from "../lib/private-relay";
+import { compareRelayAddress, overlayPathFrom, overlayPaths, relayAddressKind, relayPort, symptomFrom, symptoms, type OverlayPath, type Symptom } from "../lib/private-relay";
 import { lastRelayFailure, relayFollowUp } from "../lib/relay-diagnostics";
 import "./privateRelayCheck.css";
 
-export function PrivateRelayCheck({ address, lang, web, problem }: {
+export function PrivateRelayCheck({ address, lang, web, problem, saved = false }: {
   address: string;
   lang: ModuleLang;
   web: boolean;
   problem?: Problem | null;
+  saved?: boolean;
 }) {
   const symptomId = useId();
   const overlayId = useId();
   const [symptom, setSymptom] = useState<Symptom>("unknown");
   const [overlayPath, setOverlayPath] = useState<OverlayPath>("unknown");
+  const [enteredAddress, setEnteredAddress] = useState("");
   const port = relayPort(address);
   const observed = port === null ? null : lastRelayFailure(problem);
   const followUp = relayFollowUp(observed, symptom, overlayPath);
@@ -26,11 +28,16 @@ export function PrivateRelayCheck({ address, lang, web, problem }: {
     setOverlayPath("unknown");
   }, [address, web]);
 
+  useLayoutEffect(() => {
+    setEnteredAddress("");
+  }, [address, web, saved]);
+
   return (
     <details className="private-relay-check" onToggle={(event) => {
       if (!event.currentTarget.open) {
         setSymptom("unknown");
         setOverlayPath("unknown");
+        setEnteredAddress("");
       }
     }}>
       <summary>{moduleText("privateRelay.summary", lang)}</summary>
@@ -55,11 +62,37 @@ export function PrivateRelayCheck({ address, lang, web, problem }: {
           <label htmlFor={overlayId}>{moduleText("privateRelay.overlayLabel", lang)}</label>
           <select id={overlayId} value={overlayPath} onChange={(event) => {
             setOverlayPath(overlayPathFrom(event.currentTarget.value));
+            setEnteredAddress("");
           }}>
             {overlayPaths.map((option) => (
               <option key={option} value={option}>{moduleText(`privateRelay.overlayOption.${option}`, lang)}</option>
             ))}
           </select>
+          {saved && !web && overlayPath !== "unknown" && (
+            <div className="private-relay-match">
+              <label>
+                {moduleText("privateRelay.match.label", lang)}
+                <input
+                  type="text"
+                  data-testid="relay-match-input"
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="off"
+                  spellCheck={false}
+                  value={enteredAddress}
+                  onChange={(event) => setEnteredAddress(event.currentTarget.value)}
+                />
+              </label>
+              <span aria-live="polite" data-testid="relay-match-result">
+                {moduleText(enteredAddress === ""
+                  ? "privateRelay.match.hint"
+                  : `privateRelay.match.${compareRelayAddress(address, enteredAddress)}`, lang)}
+              </span>
+              <button type="button" data-testid="relay-match-clear" onClick={() => setEnteredAddress("")}>
+                {moduleText("privateRelay.match.clear", lang)}
+              </button>
+            </div>
+          )}
           <p aria-live="polite">{moduleText(`privateRelay.overlayAdvice.${overlayPath}`, lang)}</p>
           {followUp !== null && (
             <p aria-live="polite" data-testid="relay-follow-up">{moduleText(`privateRelay.followUp.${followUp}`, lang)}</p>

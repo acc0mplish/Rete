@@ -50,6 +50,26 @@ export function relayPort(address: string): number | null {
   return validName ? port : null;
 }
 
+function comparisonHost(address: string): string {
+  const host = address.slice(0, address.lastIndexOf(":"));
+  return host.startsWith("[") ? new URL(`http://${host}`).hostname : host.toLowerCase();
+}
+
+export function compareRelayAddress(
+  saved: string,
+  entered: string,
+): "invalid" | "same" | "host" | "port" | "both" {
+  if (/\s/.test(saved) || /\s/.test(entered)) return "invalid";
+
+  const savedPort = relayPort(saved);
+  const enteredPort = relayPort(entered);
+  if (savedPort === null || enteredPort === null) return "invalid";
+
+  const sameHost = comparisonHost(saved) === comparisonHost(entered);
+  if (savedPort === enteredPort) return sameHost ? "same" : "host";
+  return sameHost ? "port" : "both";
+}
+
 export function relayAddressKind(address: string): "name" | "ipv4" | "ipv6" | null {
   if (relayPort(address) === null) return null;
 
