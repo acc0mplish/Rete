@@ -1,4 +1,5 @@
 import type { RelayNoticeInventory } from "./relayNoticeTypes.ts";
+import type { LinuxPreflight } from "./linuxCapturePath.ts";
 export type * from "./relayNoticeTypes.ts";
 export type ReportedFeatureStatus =
   | "available"
@@ -379,11 +380,7 @@ export type PlatformPreflight = {
     readonly screen: "granted" | "denied" | "restart-required" | "unknown";
     readonly input: "granted" | "denied" | "restart-required" | "unknown";
   }
-  | {
-    readonly session: "x11" | "wayland" | "headless" | "unknown";
-    readonly capture: "available" | "blocked" | "approval-required" | "unknown";
-    readonly input: "available" | "blocked" | "approval-required" | "unknown";
-  }
+  | LinuxPreflight
 );
 
 export type ReportControlAction = "suspend" | "resume";

@@ -1,7 +1,6 @@
-import { useId } from "react";
-import type { ReactNode } from "react";
-import { OS_LABELS } from "./contracts.ts";
-import type { DeviceOs, PlatformPreflight } from "./contracts.ts";
+import { useId, type ReactNode } from "react";
+import { OS_LABELS, type DeviceOs, type PlatformPreflight } from "./contracts.ts";
+import { linuxCaptureLabel } from "./linuxCapturePath.ts";
 
 type Check = readonly [status: string, guidance?: string];
 
@@ -115,6 +114,7 @@ function PlatformFields({ preflight }: { preflight: PlatformPreflight }) {
   return (
     <>
       <CheckField field="session" label="그래픽 세션" check={linuxSession[preflight.session]} />
+      <CheckField field="capture-path" label="화면 캡처 경로" check={[linuxCaptureLabel(preflight.capturePath)]} />
       <LinuxCheck field="capture" label="화면 캡처" status={preflight.capture} />
       <LinuxCheck field="input" label="입력 제어" status={preflight.input} />
     </>
@@ -188,7 +188,7 @@ function linuxReportNext(preflight: Extract<PlatformPreflight, { capture: string
     steps.push("입력 제어 포털 승인 대기 중입니다. 현장 사용자에게 입력 제어 승인 창을 확인하도록 안내하세요.");
   }
   if (preflight.capture === "blocked" || preflight.input === "blocked") {
-    steps.push("차단으로 표시된 항목은 현장 Wayland 세션에서 해당 권한을 확인하세요.");
+    steps.push(`차단으로 표시된 항목은 현장 ${preflight.capturePath === "wlr" ? "Wayland wlroots" : "Wayland"} 세션에서 해당 권한을 확인하세요.`);
   }
   if (preflight.capture === "unknown" || preflight.input === "unknown") {
     steps.push("미확인으로 표시된 항목은 현장 Wayland 세션에서 상태를 확인하세요.");

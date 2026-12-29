@@ -1,6 +1,7 @@
 import { Fragment } from "react";
 import { OS_LABELS } from "./contracts.ts";
 import type { PlatformPreflight, PreflightHistoryEntry, RecentReport } from "./contracts.ts";
+import { linuxCaptureLabel } from "./linuxCapturePath.ts";
 import { preflightHistoryLabel } from "./preflightHistoryLabel.ts";
 import "./preflightHistory.css";
 
@@ -58,6 +59,7 @@ function checkFields(preflight: PlatformPreflight): Field[] {
   return [
     ...common,
     ["session", "그래픽 세션", statusLabels[preflight.session]],
+    ["capturePath", "화면 캡처 경로", linuxCaptureLabel(preflight.capturePath)],
     ["capture", "화면 캡처", statusLabels[preflight.capture]],
     ["input", "입력 제어", statusLabels[preflight.input]],
   ];

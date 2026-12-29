@@ -1,24 +1,10 @@
 import type {
   BulkPreflightItem, BulkPreflightPage, BulkPreflightRequest, ScopeRevision,
 } from "../src/components/management/contracts.ts";
+import { copyPreflight } from "../src/components/management/preflightCompare.ts";
 import { validPreflightVersion } from "./preflightVersion.ts";
 
-const macPermissions = ["granted", "denied", "restart-required", "unknown"];
-const linuxCapabilities = ["available", "blocked", "approval-required", "unknown"];
-const platformFields: Record<string, Record<string, readonly string[]>> = {
-  windows: {
-    install: ["system", "user", "unknown"],
-    service: ["running", "stopped", "missing", "not-applicable", "unknown"],
-    tray: ["running", "stopped", "unknown"],
-    session: ["active", "signed-out", "unknown"],
-  },
-  macos: { screen: macPermissions, input: macPermissions },
-  linux: {
-    session: ["x11", "wayland", "headless", "unknown"],
-    capture: linuxCapabilities,
-    input: linuxCapabilities,
-  },
-};
+const platforms = ["windows", "macos", "linux", "unknown"] as const;
 const spaces = ["insufficient", "unknown", "enough"];
 const unavailableStatuses = ["suspended", "outage", "never", "stale", "missing"];
 const itemFields = ["id", "generation", "os", "status", "preflight"];
@@ -35,28 +21,11 @@ function utcMillis(value: unknown): number {
   return Number.isFinite(millis) && new Date(millis).toISOString() === value ? millis : NaN;
 }
 
-function validPreflight(os: string, status: string, value: unknown, asOf: number): boolean {
-  if (!Object.hasOwn(platformFields, os)) return false;
-  const fields = platformFields[os];
-  if (!hasKeys(value, ["arch", "space", "requiredMiB", "receivedAt", ...Object.keys(fields)]) ||
-      !["x64", "arm64", "other"].some(arch => arch === value.arch) || value.space !== status ||
-      typeof value.requiredMiB !== "number" || !Number.isSafeInteger(value.requiredMiB) ||
-      value.requiredMiB < 1 || value.requiredMiB > 1048576 ||
-      !Object.entries(fields).every(([key, allowed]) => allowed.some(entry => entry === value[key]))) return false;
-
-  const age = asOf - utcMillis(value.receivedAt);
-  if (!(age >= 0 && age <= 180000)) return false;
-  if (os === "windows") {
-    if (value.install === "user") return value.service === "not-applicable";
-    if (value.install === "system") return value.service !== "not-applicable";
-    return value.service === "unknown";
-  }
-  if (os === "linux") {
-    const capabilities = [value.capture, value.input];
-    return (value.session === "wayland" || !capabilities.includes("approval-required")) &&
-      (value.session !== "headless" || !capabilities.includes("available"));
-  }
-  return true;
+function validPreflight(os: BulkPreflightItem["os"], status: string, value: unknown, asOf: number): boolean {
+  const preflight = copyPreflight(os, value);
+  if (!preflight || preflight.space !== status) return false;
+  const age = asOf - Date.parse(preflight.receivedAt);
+  return age >= 0 && age <= 180000;
 }
 
 function validTargetId(id: unknown): id is string {
@@ -82,16 +51,17 @@ export function validBulkPreflightItem(item: unknown, asOf: number, includeVersi
   if (!hasKeys(item, includeVersionEvidence ? versionItemFields : itemFields) ||
       !validTargetId(item.id) ||
       typeof item.generation !== "number" || !Number.isSafeInteger(item.generation) || item.generation < 1 ||
-      typeof item.os !== "string" || (item.os !== "unknown" && !Object.hasOwn(platformFields, item.os)) ||
       typeof item.status !== "string") return false;
+  const os = platforms.find(platform => platform === item.os);
+  if (os === undefined) return false;
 
   const validPreflightState = spaces.includes(item.status)
-    ? validPreflight(item.os, item.status, item.preflight, asOf)
+    ? validPreflight(os, item.status, item.preflight, asOf)
     : unavailableStatuses.includes(item.status) && item.preflight === null &&
       (item.status !== "never" || item.os === "unknown") &&
       ((item.status !== "stale" && item.status !== "missing") || item.os !== "unknown");
   return validPreflightState && (!includeVersionEvidence ||
-    validPreflightVersion(item.versionEvidence, item.os, item.status, item.preflight, asOf));
+    validPreflightVersion(item.versionEvidence, os, item.status, item.preflight, asOf));
 }
 
 export function bulkPreflightIdentityMismatch(

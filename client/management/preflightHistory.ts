@@ -1,4 +1,4 @@
-import type { DeviceRecord, PlatformPreflight } from "../src/components/management/contracts.ts";
+import type { DeviceRecord } from "../src/components/management/contracts.ts";
 import { copyPreflight } from "../src/components/management/preflightCompare.ts";
 import { validVersion } from "./desktopBuild.ts";
 import { exactRecord, validTimestamp } from "./groupHealth.ts";
@@ -7,7 +7,11 @@ const ENTRY_FIELDS = ["sequence", "preflight"];
 const REPORT_FIELDS = ["sequence", "os", "version", "receivedAt"];
 
 export function validPreflightHistory(device: DeviceRecord, requested?: boolean): boolean {
-  if (!Object.hasOwn(device, "preflightHistory")) return true;
+  if (!Object.hasOwn(device, "preflightHistory")) {
+    const { preflight, os } = device;
+    return !preflight || typeof preflight !== "object" || !Object.hasOwn(preflight, "capturePath") ||
+      copyPreflight(os, preflight) !== null;
+  }
   const { preflightHistory, recentReports, lastReportAt } = device;
   if (requested !== true || !Array.isArray(preflightHistory) || !Array.isArray(recentReports) ||
       preflightHistory.length !== recentReports.length || preflightHistory.length > 20) return false;
@@ -26,9 +30,11 @@ export function validPreflightHistory(device: DeviceRecord, requested?: boolean)
         !validVersion(version) || !validTimestamp(receivedAt)) return false;
     previous = sequence;
 
-    // A null latest entry can be a legacy row. Current evidence is still validated above.
-    if (entry.preflight === null) continue;
-    const preflight = copyPreflight(os, entry.preflight as PlatformPreflight);
+    if (entry.preflight === null) {
+      if (index === 0 && current && Object.hasOwn(current, "capturePath")) return false;
+      continue;
+    }
+    const preflight = copyPreflight(os, entry.preflight);
     if (!preflight || preflight.receivedAt !== receivedAt) return false;
     if (index === 0 && (!current || JSON.stringify(preflight) !== JSON.stringify(current))) return false;
   }

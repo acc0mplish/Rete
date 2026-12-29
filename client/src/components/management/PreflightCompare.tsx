@@ -1,7 +1,6 @@
 import { useId, useState } from "react";
 import type { DeviceRecord } from "./contracts.ts";
-import { checkInvalidation, checkSnapshot, compareChecks } from "./preflightCompare.ts";
-import type { CheckSnapshot } from "./preflightCompare.ts";
+import { checkInvalidation, checkSnapshot, compareChecks, type CheckSnapshot } from "./preflightCompare.ts";
 import "./preflightCompare.css";
 
 const fieldLabels: Readonly<Record<string, string>> = {
@@ -13,6 +12,7 @@ const fieldLabels: Readonly<Record<string, string>> = {
   tray: "트레이",
   screen: "화면 기록",
   capture: "화면 캡처",
+  capturePath: "화면 캡처 경로",
 };
 
 const messages = {
@@ -33,7 +33,7 @@ const recoveryMessages: Record<InvalidationReason, { title: string; check: strin
   conflict: { title: "동일 순번의 보고 내용 불일치", check: "보고 기록의 수신 시각, 버전, 점검 내용을 확인하세요." },
 };
 
-const reconfirmFields = new Set(["install", "service", "tray", "session", "screen", "capture", "input"]);
+const reconfirmFields = new Set(["install", "service", "tray", "session", "screen", "capture", "capturePath", "input"]);
 
 function reportFieldLabel(field: string, preflight: CheckSnapshot["preflight"]) {
   if (field === "session") return "install" in preflight ? "사용자 로그인" : "그래픽 세션";

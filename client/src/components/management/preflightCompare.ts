@@ -1,4 +1,5 @@
 import type { DeviceRecord, PlatformPreflight } from "./contracts.ts";
+import { linuxCaptureLabel, validLinuxCapturePath } from "./linuxCapturePath.ts";
 
 export interface CheckSnapshot {
   readonly id: string;
@@ -45,12 +46,14 @@ function isCanonicalReceipt(value: unknown): value is string {
   return Number.isFinite(instant.getTime()) && instant.toISOString() === value;
 }
 
-export function copyPreflight(os: DeviceRecord["os"], value: PlatformPreflight | undefined): PlatformPreflight | null {
-  if (os === "unknown" || !Object.hasOwn(platformFields, os) || !value || typeof value !== "object" ||
-      ![Object.prototype, null].includes(Object.getPrototypeOf(value))) return null;
+export function copyPreflight(os: DeviceRecord["os"], input: unknown): PlatformPreflight | null {
+  if (os === "unknown" || !Object.hasOwn(platformFields, os) || !input || typeof input !== "object" ||
+      ![Object.prototype, null].includes(Object.getPrototypeOf(input))) return null;
 
+  const value = input as PlatformPreflight;
+  const hasCapturePath = Object.hasOwn(value, "capturePath");
   const fields = Object.entries({ ...commonFields, ...platformFields[os] });
-  if (Reflect.ownKeys(value).length !== fields.length + 2 ||
+  if ((hasCapturePath && os !== "linux") || Reflect.ownKeys(value).length !== fields.length + 2 + Number(hasCapturePath) ||
       !Object.hasOwn(value, "receivedAt") || !isCanonicalReceipt(value.receivedAt) ||
       !Object.hasOwn(value, "requiredMiB") || !Number.isSafeInteger(value.requiredMiB) ||
       value.requiredMiB < 1 || value.requiredMiB > 1048576) return null;
@@ -80,7 +83,10 @@ export function copyPreflight(os: DeviceRecord["os"], value: PlatformPreflight |
     const capabilities = [capture, input];
     if ((session !== "wayland" && capabilities.includes("approval-required")) ||
         (session === "headless" && capabilities.includes("available"))) return null;
-    return { ...common, session, capture, input };
+    const preflight = { ...common, session, capture, input };
+    if (!hasCapturePath) return preflight;
+    const { capturePath } = value;
+    return validLinuxCapturePath(capturePath, value) ? { ...preflight, capturePath } : null;
   }
   return null;
 }
@@ -153,6 +159,13 @@ function evaluateChecks(base: CheckSnapshot, current: CheckSnapshot | null):
       before: labels ? labels[String(before[field])] : `${before[field]} MiB`,
       after: labels ? labels[String(after[field])] : `${after[field]} MiB`,
     });
+  }
+  if (base.os === "linux" && "capture" in base.preflight && "capture" in current.preflight) {
+    const beforePath = base.preflight.capturePath;
+    const afterPath = current.preflight.capturePath;
+    if (beforePath !== afterPath) {
+      changes.push({ field: "capturePath", before: linuxCaptureLabel(beforePath), after: linuxCaptureLabel(afterPath) });
+    }
   }
   if (current.sequence === base.sequence) {
     const identical = changes.length === 0 && base.version === current.version &&
