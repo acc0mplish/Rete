@@ -10,8 +10,7 @@ struct ShareView: View {
     @State private var confirmNewCode = false
     @State private var confirmForget = false
     @State private var confirmStop = false
-
-    private var live: HostLive? { app.sharing ? app.hostLive : nil }
+    @State private var stopGeneration: UUID?
 
     var body: some View {
         NavigationStack {
@@ -21,8 +20,9 @@ struct ShareView: View {
                         Label("\(L.t("server_primary")) · \(app.settings.server)", systemImage: "server.rack")
                             .font(.subheadline).foregroundStyle(Theme.sub)
                     }
-                    if let live {
-                        sharing(live)
+                    let readiness = app.hostLive?.readiness ?? .unavailable
+                    if let live = app.hostLive, readiness != .unavailable {
+                        sharing(live, readiness: readiness)
                     } else {
                         intro
                     }
@@ -56,7 +56,7 @@ struct ShareView: View {
             Button(L.t("forget"), role: .destructive) { app.forgetPaired() }
         } message: { Text(L.t("share_forget_paired_text")) }
         .confirmationDialog(L.t("share_stop_title"), isPresented: $confirmStop, titleVisibility: .visible) {
-            Button(L.t("share_stop"), role: .destructive) { HostCommand.send("stop") }
+            Button(L.t("share_stop"), role: .destructive) { HostCommand.stop(stopGeneration) }
         } message: { Text(L.t("share_stop_text")) }
     }
 
@@ -101,12 +101,20 @@ struct ShareView: View {
     // ── 在共享 ──
 
     @ViewBuilder
-    private func sharing(_ live: HostLive) -> some View {
+    private func sharing(_ live: HostLive, readiness: BroadcastReadiness) -> some View {
+        Label(L.t("share_view_only"), systemImage: "eye").font(.footnote).foregroundStyle(Theme.sub)
         HStack {
-            switch live.server {
-            case "connected": StatusPill(color: Theme.good, text: live.viewers.isEmpty ? L.t("share_ready") : L.t("share_sharing"))
-            case "disconnected": StatusPill(color: Theme.bad, text: live.serverProblem ?? L.t("server_offline"))
-            default: StatusPill(color: Theme.warn, text: L.t("share_connecting"), spinning: true)
+            switch readiness {
+            case .running(.connected):
+                StatusPill(color: Theme.good, text: live.viewers.isEmpty ? L.t("share_ready") : L.t("share_sharing"))
+            case .running(.disconnected):
+                StatusPill(color: Theme.bad, text: live.serverProblem ?? L.t("server_offline"))
+            case .running(.connecting):
+                StatusPill(color: Theme.warn, text: L.t("share_connecting"), spinning: true)
+            case .paused:
+                StatusPill(color: Theme.warn, text: L.t("share_paused"))
+            case .unavailable:
+                EmptyView()
             }
             Spacer()
         }
@@ -115,7 +123,14 @@ struct ShareView: View {
         VStack(spacing: 10) {
             Button { confirmNewCode = true } label: { Label(L.t("share_new_code"), systemImage: "arrow.triangle.2.circlepath").frame(maxWidth: .infinity) }
                 .buttonStyle(SecondaryButtonStyle())
-            Button { if live.viewers.isEmpty { HostCommand.send("stop") } else { confirmStop = true } } label: {
+            Button {
+                if live.viewers.isEmpty {
+                    HostCommand.stop(live.heartbeat?.generation)
+                } else {
+                    stopGeneration = live.heartbeat?.generation
+                    confirmStop = true
+                }
+            } label: {
                 Label(L.t("share_stop"), systemImage: "stop.circle.fill").frame(maxWidth: .infinity)
             }
             .buttonStyle(SecondaryButtonStyle(tint: Theme.bad))

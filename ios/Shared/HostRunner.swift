@@ -17,13 +17,18 @@ final class HostRunner {
     private var video: ScreenEncoder?
     private var audio: AppAudioEncoder?
     private var live = HostLive()
+    private let session = BroadcastReadiness.Session(generation: UUID())
     private let stateQueue = DispatchQueue(label: "rete.broadcast.state")
     private var heartbeat: DispatchSourceTimer?
     private var lastCommand: String?
     private var announced: Set<String> = []
-    private var stopping = false
 
     func start() {
+        guard stateQueue.sync(execute: {
+            guard live.heartbeat == nil else { return false }
+            publish()
+            return true
+        }) else { return }
         Native.initialize()
         let s = AppSettings.load()
         guard !s.server.trimmingCharacters(in: .whitespaces).isEmpty else {
@@ -36,37 +41,49 @@ final class HostRunner {
             "name": deviceName(s), "os": osName, "identity": IdentityStore.load() ?? NSNull(),
             "version": (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "0",
             "displays": [DisplayInfo(index: 0, name: UIDevice.current.model, width: screen.width, height: screen.height, primary: true).json],
-            "codecs": ScreenEncoder.codecs.map(\.wire), "input": false, "touch": false, "actions": [String](), "platform": "ios",
+            "codecs": ScreenEncoder.codecs.map(\.wire), "input": !BroadcastReadiness.role.blocksInput,
+            "touch": false, "actions": [String](), "platform": "ios",
             "pairing": PairingFile.load() ?? NSNull(),
         ]
         if let c = SavedHostCode.load() { cfg["reclaim"] = ["code": c.code, "secret": c.secret] } else { cfg["reclaim"] = NSNull() }
+        let h: Int64
         do {
-            host = try Native.hostStart(Json.string(cfg))
+            h = try Native.hostStart(Json.string(cfg))
         } catch {
             fail(L.t("share_ext_failed", "\(error)"))
             return
         }
-        live = HostLive(running: true, updated: Date().timeIntervalSince1970)
-        live.code = SavedHostCode.load()?.code
-        video = ScreenEncoder(host: host)
-        audio = AppAudioEncoder(host: host)
-        let h = host
-        let t = Thread { [weak self] in self?.pump(h) }
-        t.name = "rete-host-events"
-        t.start()
-        lastCommand = (SharedStore.read(SharedStore.hostCommandFile, as: HostCommand.self))?.id
-        IPC.observe(IPC.hostCommand) { [weak self] in self?.command() }
-        let timer = DispatchSource.makeTimerSource(queue: stateQueue)
-        timer.schedule(deadline: .now() + 2, repeating: 2)
-        timer.setEventHandler { [weak self] in self?.publish() }
-        timer.resume()
-        heartbeat = timer
-        publish()
+        stateQueue.sync {
+            guard session.lifecycle == .starting else {
+                Native.hostStop(h)
+                return
+            }
+            host = h
+            video = ScreenEncoder(host: h)
+            audio = AppAudioEncoder(host: h)
+            live.code = SavedHostCode.load()?.code
+            lastCommand = SharedStore.read(SharedStore.hostCommandFile, as: HostCommand.self)?.id
+            guard session.start(observe: {
+                IPC.observe(IPC.hostCommand) { [weak self] in self?.command() }
+            }, reconcile: { _ = stopIfRequested() }, publish: publish) else { return }
+            let timer = DispatchSource.makeTimerSource(queue: stateQueue)
+            let interval = BroadcastReadiness.heartbeatInterval
+            timer.schedule(deadline: .now() + interval, repeating: interval)
+            timer.setEventHandler { [weak self] in self?.tick() }
+            heartbeat = timer
+            timer.resume()
+            let t = Thread { [weak self] in self?.pump(h) }
+            t.name = "rete-host-events"
+            t.start()
+        }
     }
 
-    var paused: Bool {
-        get { video?.paused ?? false }
-        set { video?.paused = newValue }
+    func setPaused(_ paused: Bool) {
+        stateQueue.sync {
+            guard session.setPaused(paused) else { return }
+            video?.paused = paused
+            publish()
+        }
     }
 
     func pushVideo(_ sb: CMSampleBuffer) { video?.push(sb) }
@@ -76,21 +93,29 @@ final class HostRunner {
     func pushAudio(_ pcm: [Int16], rate: Double, ptsUs: Int64) { audio?.push(pcm, rate: rate, ptsUs: ptsUs) }
 
     func stop() {
-        guard !stopping else { return }
-        stopping = true
+        stateQueue.sync {
+            let generation = session.generation
+            if session.stop(requestedBy: generation) { finish() }
+        }
+    }
+
+    private func stopIfRequested() -> Bool {
+        guard session.stop(requestedBy: HostCommand.pendingStop) else { return false }
+        finish()
+        DispatchQueue.main.async { self.onFail(L.t("share_stopped_by_user")) }
+        return true
+    }
+
+    private func finish() {
+        live.viewers = []
+        publish()
         heartbeat?.cancel()
+        video?.active = false
         video?.stop()
         audio?.active = false
         let h = host
         host = 0
         if h != 0 { Native.hostStop(h) }
-        stateQueue.sync {
-            live.running = false
-            live.viewers = []
-            live.updated = Date().timeIntervalSince1970
-            live.save()
-        }
-        IPC.post(IPC.hostLive)
     }
 
     private func fail(_ message: String) {
@@ -111,26 +136,29 @@ final class HostRunner {
     // ── 状态 ──
 
     private func publish() {
-        stateQueue.async {
-            guard self.live.running else { return }
-            self.live.updated = Date().timeIntervalSince1970
-            self.live.save()
-            IPC.post(IPC.hostLive)
-        }
+        live.heartbeat = .init(generation: session.generation, revision: UUID(), lifecycle: session.lifecycle,
+                               updated: Date().timeIntervalSince1970)
+        live.save()
+        IPC.post(IPC.hostLive)
+    }
+
+    private func tick() {
+        guard session.active, !stopIfRequested() else { return }
+        publish()
     }
 
     private func update(_ f: @escaping (inout HostLive) -> Void) {
         stateQueue.async {
+            guard self.session.active else { return }
             f(&self.live)
-            self.live.updated = Date().timeIntervalSince1970
-            self.live.save()
-            IPC.post(IPC.hostLive)
+            self.publish()
         }
     }
 
     private func pump(_ h: Int64) {
-        while host == h {
+        while stateQueue.sync(execute: { session.active }) {
             guard let text = Native.hostPollEvent(h, 500), let e = Json.parse(text) else { continue }
+            guard stateQueue.sync(execute: { session.active }) else { return }
             switch e.str("type") {
             case "server":
                 let st = ServerState.parse(e.obj("state"))
@@ -160,19 +188,18 @@ final class HostRunner {
                     HostLive.Viewer(id: $0.str("id") ?? "", key: $0.str("key") ?? "", name: $0.str("name") ?? "", ip: $0.str("ip") ?? "",
                                     safety: $0.str("safety") ?? "", justPaired: $0.bool("justPaired"))
                 }
-                for v in list where !announced.contains(v.key) {
-                    announced.insert(v.key)
-                    notify(v)
+                update {
+                    for v in list where self.announced.insert(v.key).inserted {
+                        self.notify(v)
+                    }
+                    $0.viewers = list
                 }
-                update { $0.viewers = list }
             case "video":
                 let on = e.bool("active")
-                video?.active = on
-                update { $0.watching = on }
+                update { self.video?.active = on; $0.watching = on }
             case "audio":
                 let on = e.bool("active")
-                audio?.active = on
-                update { $0.audioActive = on }
+                update { self.audio?.active = on; $0.audioActive = on }
             case "clipboard":
                 if let text = e.str("text"), !text.isEmpty { DispatchQueue.main.async { UIPasteboard.general.string = text } }
             case "clipboardFiles":
@@ -201,11 +228,16 @@ final class HostRunner {
 
     /// App 发来的命令
     private func command() {
+        stateQueue.async {
+            guard self.session.active, !self.stopIfRequested() else { return }
+            self.forwardCommand()
+        }
+    }
+
+    private func forwardCommand() {
         guard let c = SharedStore.read(SharedStore.hostCommandFile, as: HostCommand.self), c.id != lastCommand, host != 0 else { return }
         lastCommand = c.id
         switch c.op {
-        case "stop":
-            fail(L.t("share_stopped_by_user"))
         case "kickAll", "newCode", "newPairingCode", "forgetPaired":
             if c.op == "newCode" { announced.removeAll() }
             if let err = Native.hostCall(host, Json.string(["op": c.op])) { Log.warn("host \(c.op): \(err)") }

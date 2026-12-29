@@ -56,8 +56,10 @@ enum SharedStore {
     static let pairingFile = "pairing.json"
     /// 广播扩展的实时状态（扩展写、App 读）
     static let hostLiveFile = "host-live.json"
+    static let hostHeartbeatFile = "host-heartbeat.json"
     /// App 发给广播扩展的命令
     static let hostCommandFile = "host-command.json"
+    static let hostStopFile = "host-stop.json"
 }
 
 /// 设置（App 和扩展都读；只有 App 写）
@@ -198,9 +200,7 @@ struct HostLive: Codable, Equatable {
         var justPaired: Bool
     }
 
-    var running = false
-    /// 写入的时间（秒）：扩展被系统停掉时来不及写，太旧的状态当作没在共享
-    var updated: Double = 0
+    var heartbeat: BroadcastReadiness.Heartbeat?
     /// connecting / connected / disconnected
     var server = "connecting"
     var serverProblem: String? = nil
@@ -213,17 +213,47 @@ struct HostLive: Codable, Equatable {
     var audioActive = false
     var audioFailure: String? = nil
 
-    var isLive: Bool { running && Date().timeIntervalSince1970 - updated < 6 }
+    var readiness: BroadcastReadiness {
+        BroadcastReadiness.evaluate(
+            heartbeat, current: SharedStore.read(SharedStore.hostHeartbeatFile, as: BroadcastReadiness.Heartbeat.self),
+            server: server, now: Date().timeIntervalSince1970
+        )
+    }
 
-    static func load() -> HostLive? { SharedStore.read(SharedStore.hostLiveFile, as: HostLive.self) }
-    func save() { SharedStore.write(SharedStore.hostLiveFile, self) }
+    var isLive: Bool { readiness != .unavailable }
+
+    static func load() -> HostLive? {
+        guard let live = SharedStore.read(SharedStore.hostLiveFile, as: HostLive.self), live.isLive else { return nil }
+        return live
+    }
+    func save() {
+        guard let heartbeat else { return }
+        if heartbeat.lifecycle != .starting {
+            let current = SharedStore.read(SharedStore.hostHeartbeatFile, as: BroadcastReadiness.Heartbeat.self)
+            guard current?.generation == heartbeat.generation else { return }
+        }
+        // Invalidate the previous snapshot before publishing the matching payload.
+        SharedStore.write(SharedStore.hostHeartbeatFile, heartbeat)
+        SharedStore.write(SharedStore.hostLiveFile, self)
+    }
 }
 
 /// App 发给广播扩展的命令
 struct HostCommand: Codable {
     var id: String
-    /// kickAll / newCode / newPairingCode / forgetPaired / stop
+    /// kickAll / newCode / newPairingCode / forgetPaired
     var op: String
+
+    // Keep stop pending even if another command overwrites the command slot.
+    static var pendingStop: UUID? { SharedStore.read(SharedStore.hostStopFile, as: UUID.self) }
+
+    static func stop(_ generation: UUID?) {
+        guard let generation,
+              SharedStore.read(SharedStore.hostHeartbeatFile, as: BroadcastReadiness.Heartbeat.self)?.generation == generation
+        else { return }
+        SharedStore.write(SharedStore.hostStopFile, generation)
+        IPC.post(IPC.hostCommand)
+    }
 
     static func send(_ op: String) {
         SharedStore.write(SharedStore.hostCommandFile, HostCommand(id: UUID().uuidString, op: op))

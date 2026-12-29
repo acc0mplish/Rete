@@ -11,8 +11,8 @@ final class SampleHandler: RPBroadcastSampleHandler {
         runner.start()
     }
 
-    override func broadcastPaused() { runner.paused = true }
-    override func broadcastResumed() { runner.paused = false }
+    override func broadcastPaused() { runner.setPaused(true) }
+    override func broadcastResumed() { runner.setPaused(false) }
     override func broadcastFinished() { runner.stop() }
 
     override func processSampleBuffer(_ sampleBuffer: CMSampleBuffer, with sampleBufferType: RPSampleBufferType) {
