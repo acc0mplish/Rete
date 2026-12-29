@@ -9,6 +9,14 @@ mod uri;
 #[path = "totp_audit.rs"]
 mod audit;
 
+#[cfg(any(test, all(target_os = "macos", rete_managed_otp_policy)))]
+#[path = "totp_read.rs"]
+mod read;
+
+#[cfg(any(test, all(target_os = "macos", rete_managed_otp_policy)))]
+#[path = "otp_session.rs"]
+mod session;
+
 pub(super) enum Operation {
     Register,
     Display,
@@ -118,7 +126,7 @@ fn display(
     unlocked: impl FnMut() -> bool,
     audit: impl FnOnce() -> bool,
 ) -> Option<[u8; 6]> {
-    display_with(secret, registration, unlocked, audit, || Some(unix_seconds))
+    display_with(secret, registration, unlocked, audit, || Some(unix_seconds)).map(|code| *code)
 }
 
 fn display_with(
@@ -127,7 +135,7 @@ fn display_with(
     mut unlocked: impl FnMut() -> bool,
     audit: impl FnOnce() -> bool,
     clock: impl FnOnce() -> Option<u64>,
-) -> Option<[u8; 6]> {
+) -> Option<Zeroizing<[u8; 6]>> {
     if !(20..=64).contains(&secret.len())
         || !authorized(Operation::Display, registration, unlocked())
         || !audit()
@@ -149,7 +157,7 @@ fn display_with(
     ]);
 
     let mut value = truncated % 1_000_000;
-    let mut code = [b'0'; 6];
+    let mut code = Zeroizing::new([b'0'; 6]);
     for digit in code.iter_mut().rev() {
         *digit += (value % 10) as u8;
         value /= 10;
@@ -164,7 +172,7 @@ fn audited_display(
     policy: Option<&str>,
     unlocked: impl FnMut() -> bool,
     mut clock: impl FnMut() -> Option<u64>,
-) -> Option<[u8; 6]> {
+) -> Option<Zeroizing<[u8; 6]>> {
     let start = clock()?;
     display_with(
         secret,
@@ -179,21 +187,18 @@ fn audited_display(
 }
 
 #[cfg(all(target_os = "macos", rete_managed_otp_policy))]
-pub(super) fn display_managed(secret: &[u8], unlocked: impl FnMut() -> bool) -> Option<[u8; 6]> {
+fn display_managed(
+    secret: &[u8],
+    unlocked: impl FnMut() -> bool,
+    clock: impl FnMut() -> Option<u64>,
+) -> Option<Zeroizing<[u8; 6]>> {
     let config = crate::config::path()?;
     audited_display(
         &config.parent()?.join("otp-audit"),
         secret,
         Some(env!("RETE_NATIVE_OTP_POLICY")),
         unlocked,
-        || {
-            Some(
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .ok()?
-                    .as_secs(),
-            )
-        },
+        clock,
     )
 }
 

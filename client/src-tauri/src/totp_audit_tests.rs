@@ -33,7 +33,7 @@ fn seed_log(dir: &Path, bytes: &[u8]) {
 
 fn display_at(dir: &Path, start: u64, end: u64) -> Option<[u8; 6]> {
     let mut times = [start, end].into_iter();
-    audited_display(dir, RFC_SECRET, Some("allow"), || true, || times.next())
+    audited_display(dir, RFC_SECRET, Some("allow"), || true, || times.next()).map(|code| *code)
 }
 
 #[test]
