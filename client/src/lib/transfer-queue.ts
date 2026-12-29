@@ -23,6 +23,7 @@ export class TransferQueueModel {
   #rows: readonly TransferRow[];
   #access: TransferAccess;
   #stage = new TransferStage();
+  #destroyed = false;
   #active?: AbortController;
   #listeners = new Set<() => void>();
   #audit: TransferAudit[] = [];
@@ -102,6 +103,7 @@ export class TransferQueueModel {
         try {
           await this.#stage.receive(id, size, (offset, length, signal) => this.#read(id, route, offset, length, signal),
             active.signal, (bytes) => this.#update(id, "receiving", bytes));
+          if (this.#destroyed) break;
           this.#record("complete", 1);
           this.#update(id, "complete", size);
         } catch {
@@ -121,11 +123,22 @@ export class TransferQueueModel {
     if (this.#active) this.#stop("cancelled");
   }
 
+  // Batch disposal is terminal. Ordinary cancellation preserves completed files.
+  destroy(): void {
+    if (this.#destroyed) return;
+    this.#destroyed = true;
+    this.#active?.abort();
+    this.#stage.clearCompleted();
+    this.#publish([]);
+    this.#listeners.clear();
+  }
+
   isBusy(): boolean {
     return this.#active !== undefined;
   }
 
   #scope(ids: readonly number[], approval: TransferApproval): readonly TransferRow[] | null {
+    if (this.#destroyed) return null;
     const selected = new Set(ids);
     const state = approval === "start" ? "ready" : "failed";
     const rows = this.#rows.filter((row) => row.state === state && selected.has(row.id));

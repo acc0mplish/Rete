@@ -1,0 +1,13 @@
+.browser-file-drop {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.browser-file-drop .transfer-drop__target {
+  min-block-size: var(--klic-component-block-control-height, 2rem);
+}
+
+.browser-file-drop progress {
+  display: block;
+  max-inline-size: 100%;
+}

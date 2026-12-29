@@ -20,6 +20,12 @@ export class TransferStage {
   #active = false;
   #bytes = 0;
 
+  clearCompleted(): void {
+    for (const bytes of this.#complete.values()) bytes.fill(0);
+    this.#complete.clear();
+    this.#bytes = 0;
+  }
+
   has(id: number): boolean {
     return this.#complete.has(id);
   }
@@ -35,8 +41,10 @@ export class TransferStage {
       || size < 0 || size > SYNTHETIC_FILE_LIMIT - this.#bytes) throw new Error("invalid stage");
 
     const staged = new Uint8Array(size);
+    const wipe = () => { staged.fill(0); };
     this.#active = true;
     try {
+      signal.addEventListener("abort", wipe, { once: true });
       for (let offset = 0; offset < size;) {
         const length = Math.min(TRANSFER_CHUNK, size - offset);
         const chunk = await readChunk(read, offset, length, signal);
@@ -50,7 +58,8 @@ export class TransferStage {
       this.#complete.set(id, staged);
       this.#bytes += size;
     } finally {
-      if (!this.has(id)) staged.fill(0);
+      signal.removeEventListener("abort", wipe);
+      if (!this.has(id)) wipe();
       this.#active = false;
     }
   }

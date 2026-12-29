@@ -76,5 +76,10 @@ for (const stop of ["cancel", "revoke", "route"] as const) {
       ["complete", 1], [state, 0], [state, 0],
     ]);
     if (stop === "revoke") assert.equal(await model.approve([1, 2], "retry"), false);
+    model.destroy();
+    model.destroy();
+    assert.equal(model.hasComplete(0), false);
+    assert.deepEqual(model.snapshot(), []);
+    assert.equal(await model.approve([1], "retry"), false);
   });
 }
