@@ -4,6 +4,8 @@ const maxLineBytes = 4096;
 const maxSampleAgeMs = 45_000;
 const waitMs = 5_000;
 const snapshotFields = ['schemaVersion', 'id', 'generation', 'os', 'version', 'features'];
+const sampleFields = ['sampledAt', 'snapshot'];
+const detailedSampleFields = [...sampleFields, 'checks'];
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 function hasFields(value, fields) {
@@ -11,9 +13,9 @@ function hasFields(value, fields) {
     Object.keys(value).length === fields.length && fields.every((field) => Object.hasOwn(value, field));
 }
 
-function parseSample(bytes, { id, generation, os, version }) {
+function parseSample(bytes, { id, generation, os, version }, hostChecks) {
   const sample = JSON.parse(decoder.decode(bytes));
-  if (!hasFields(sample, ['sampledAt', 'snapshot']) ||
+  if (!hasFields(sample, hostChecks ? detailedSampleFields : sampleFields) ||
       !Number.isSafeInteger(sample.sampledAt) || sample.sampledAt <= 0) return;
   const { snapshot, sampledAt } = sample;
   if (!hasFields(snapshot, snapshotFields) ||
@@ -23,12 +25,23 @@ function parseSample(bytes, { id, generation, os, version }) {
   if (!hasFields(features, ['profile', 'modules']) || features.profile !== 'full' ||
       !hasFields(features.modules, ['core.host']) ||
       !['available', 'permission-required'].includes(features.modules['core.host'])) return;
+  let checks;
+  if (hostChecks) {
+    if (!hasFields(sample.checks, ['screen', 'input'])) return;
+    const { screen, input } = sample.checks;
+    if (typeof screen !== 'boolean' || typeof input !== 'boolean' ||
+        (screen && input) !== (features.modules['core.host'] === 'available')) return;
+    checks = Object.freeze({
+      screen: screen ? 'granted' : 'unknown',
+      input: input ? 'granted' : 'unknown',
+    });
+  }
   validateReport({ id, generation, os, version, features, sequence: 1 });
   Object.freeze(features.modules);
-  return { sampledAt, features: Object.freeze(features) };
+  return { sampledAt, features: Object.freeze(features), checks };
 }
 
-export function createHostStream(input, binding, signal) {
+export function createHostStream(input, binding, signal, hostChecks = false) {
   const controller = new AbortController();
   const line = Buffer.alloc(maxLineBytes);
   let length = 0;
@@ -102,7 +115,7 @@ export function createHostStream(input, binding, signal) {
     latest = null;
     taken = undefined;
     try {
-      const sample = clock && parseSample(bytes, binding);
+      const sample = clock && parseSample(bytes, binding, hostChecks === true);
       if (sample && sample.sampledAt > newestSampledAt) {
         const age = clock.wall - sample.sampledAt;
         if (age >= 0 && age < maxSampleAgeMs) {
@@ -151,6 +164,13 @@ export function createHostStream(input, binding, signal) {
       clock.wall - sample.sampledAt < maxSampleAgeMs && clock.monotonic < sample.expiresAt;
   }
 
+  function current(features) {
+    if (isEnded() || !taken || taken.features !== features) return false;
+    if (fresh(taken)) return true;
+    taken = undefined;
+    return false;
+  }
+
   input.on('end', close);
   input.on('close', close);
   input.once('error', onError);
@@ -178,11 +198,10 @@ export function createHostStream(input, binding, signal) {
       taken = sample;
       return sample.features;
     },
-    current(features) {
-      if (isEnded() || !taken || taken.features !== features) return false;
-      if (fresh(taken)) return true;
-      taken = undefined;
-      return false;
+    current,
+    checks(features) {
+      if (hostChecks === true && current(features)) return taken.checks;
+      return undefined;
     },
     get ended() {
       return isEnded();

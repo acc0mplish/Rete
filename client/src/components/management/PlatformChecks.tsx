@@ -108,7 +108,7 @@ function PlatformFields({ preflight }: { preflight: PlatformPreflight }) {
     return (
       <>
         <PermissionCheck field="screen" label="화면 기록" status={preflight.screen} />
-        <PermissionCheck field="input" label="손쉬운 사용" status={preflight.input} />
+        <PermissionCheck field="input" label="입력 제어" status={preflight.input} />
       </>
     );
   }
@@ -135,6 +135,19 @@ function macReportNext({ screen, input }: Extract<PlatformPreflight, { screen: s
     return "현장 사용자가 입력 제어 권한을 확인하세요. 권한을 변경했다면 앱에서 수동으로 다시 확인하세요.";
   }
   return "두 권한이 허용된 것으로 보고됐습니다. 현재 상태가 필요하면 현장 사용자가 앱에서 수동으로 다시 확인하세요.";
+}
+
+function macSupportScope({ screen, input }: Extract<PlatformPreflight, { screen: string }>) {
+  if (screen === "restart-required" || input === "restart-required") {
+    return "재실행 후 판정";
+  }
+  if (screen !== "granted") {
+    return "화면 시청·입력 조작 판단 보류";
+  }
+  if (input !== "granted") {
+    return "화면 기록 허용 보고 · 입력 조작 판단 보류";
+  }
+  return "두 권한 허용 보고 · 잠금 상태와 접속 정책 별도 확인";
 }
 
 function windowsReportNext(preflight: Extract<PlatformPreflight, { install: string }>, historical: boolean) {
@@ -251,6 +264,9 @@ export function PlatformChecks({ os, preflight, historical, receivedAt }: {
             {" "}관리자 화면의 동작으로 현장 기기의 로컬 점검이 실행되지 않습니다.
           </p>
         </div>
+      )}
+      {macPreflight && !historical && (
+        <p data-testid="mac-support-scope" className="mgmt-detail__muted">{macSupportScope(macPreflight)}</p>
       )}
       {limit && (
         <p data-testid="unattended-limit" className="mgmt-detail__muted">

@@ -27,13 +27,16 @@ export function parseArgs([config, ...flags]) {
   const init = flags.includes('--init');
   const check = flags.length === 1 && flags[0] === '--check';
   const watchOnce = flags.length === 1 && flags[0] === '--watch-once';
-  const hostStream = flags.length === 2 && flags.includes('--foreground') && flags.includes('--host-stream');
+  const foregroundStream = flags.length === 2 && flags.includes('--foreground');
+  const hostChecks = foregroundStream && flags.includes('--host-checks');
+  const hostStream = hostChecks || (foregroundStream && flags.includes('--host-stream'));
   if (!config || config.startsWith('-') || new Set(flags).size !== flags.length ||
       (!check && !watchOnce && !hostStream && flags.some((flag) => !['--once', '--init', '--foreground'].includes(flag))) ||
       (init && !once) || (once && flags.includes('--foreground'))) {
     throw new Error('Usage: ' + usage);
   }
   if (watchOnce) return { config, once: true, init: false, watchOnce };
+  if (hostChecks) return { config, once, init, hostStream, hostChecks };
   if (hostStream) return { config, once, init, hostStream };
   return check ? { config, once, init, check } : { config, once, init };
 }
@@ -169,6 +172,7 @@ export async function runReadiness(config, {
 export async function runReporter(config, {
   once, init, signal = new AbortController().signal,
   send = sendReport, wait = sleep, onError = () => {}, watchOnce = false, lease, journal, hostStream,
+  hostChecks = false,
 } = {}) {
   if (watchOnce && (once !== true || init)) throw new Error('--watch-once must run alone');
   if (watchOnce && (process.platform === 'win32' || !process.getuid)) {
@@ -178,6 +182,10 @@ export async function runReporter(config, {
   if (once) signal.throwIfAborted();
   const url = validateConfig(config);
   const { id, generation, state } = config;
+  if (typeof hostChecks !== 'boolean' ||
+      (hostChecks && (hostStream == null || !Object.hasOwn(config, 'preflightProbe')))) {
+    throw new Error('Invalid reporter configuration');
+  }
   const hasDesktopManifest = Object.hasOwn(config, 'desktopManifest');
   const desktopManifest = hasDesktopManifest ? config.desktopManifest : undefined;
   const refreshDesktopManifest = Object.hasOwn(config, 'refreshDesktopManifest')
@@ -244,7 +252,7 @@ export async function runReporter(config, {
     if (!signal.aborted && reader?.ended) throw hostStreamEndedError;
   };
   try {
-    reader = createHostStream?.(hostStream, featureBinding, signal);
+    reader = createHostStream?.(hostStream, featureBinding, signal, hostChecks);
     let sequence = init ? 0 : await readSequence(state, binding);
     if (watchOnce) {
       signal.throwIfAborted();
@@ -302,8 +310,17 @@ export async function runReporter(config, {
           const body = await prepareReport(sequence, reportDesktopBuild, reportFeatures);
           if (signal.aborted) break;
           checkHostStreamEnd();
-          if (reader && !reader.current(reportFeatures)) onError(featureRefreshError);
-          else await send(url, tls, body, reader?.signal ?? signal);
+          const current = !reader || reader.current(reportFeatures);
+          const checks = hostChecks && current ? reader.checks(reportFeatures) : undefined;
+          if (!current || (hostChecks && !checks)) {
+            onError(featureRefreshError);
+          } else {
+            if (checks) {
+              body.preflight.screen = checks.screen;
+              body.preflight.input = checks.input;
+            }
+            await send(url, tls, body, reader?.signal ?? signal);
+          }
         } catch (error) {
           checkHostStreamEnd();
           if (once) throw error;
@@ -336,7 +353,7 @@ async function main() {
   process.on('SIGTERM', stop);
   const args = process.argv.slice(2);
   try {
-    const { config, once, init, check, watchOnce, hostStream } = parseArgs(args);
+    const { config, once, init, check, watchOnce, hostStream, hostChecks } = parseArgs(args);
     if (check) {
       try {
         const result = await runReadiness(await readJson(config), { signal: controller.signal });
@@ -349,7 +366,7 @@ async function main() {
     }
     const result = await runReporter(await readJson(config), {
       once, init, watchOnce, signal: controller.signal,
-      ...(hostStream ? { hostStream: process.stdin } : {}),
+      ...(hostStream ? { hostStream: process.stdin, hostChecks } : {}),
       onError: (error) => console.error(error === desktopRefreshError
         ? '데스크톱 빌드 근거 갱신 실패. 다음 주기에 다시 확인합니다.'
         : error === featureRefreshError

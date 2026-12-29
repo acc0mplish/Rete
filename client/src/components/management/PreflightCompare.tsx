@@ -37,7 +37,7 @@ const reconfirmFields = new Set(["install", "service", "tray", "session", "scree
 
 function reportFieldLabel(field: string, preflight: CheckSnapshot["preflight"]) {
   if (field === "session") return "install" in preflight ? "사용자 로그인" : "그래픽 세션";
-  if (field === "input") return "screen" in preflight ? "손쉬운 사용" : "입력 제어";
+  if (field === "input") return "입력 제어";
   return fieldLabels[field] ?? field;
 }
 

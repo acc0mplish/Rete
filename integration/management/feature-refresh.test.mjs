@@ -301,16 +301,33 @@ test('host stream requires explicit foreground flags and preserves existing argu
 
 const macOnly = { skip: process.platform !== 'darwin' };
 
+test('host checks require exactly the foreground and host checks flags', () => {
+  const config = 'reporter.json';
+  const expected = { config, once: false, init: false, hostStream: true, hostChecks: true };
+  assert.deepEqual(parseArgs([config, '--foreground', '--host-checks']), expected);
+  assert.deepEqual(parseArgs([config, '--host-checks', '--foreground']), expected);
+
+  for (const flags of [
+    ['--host-checks'],
+    ['--foreground', '--host-checks=true'],
+    ...['--once', '--init', '--check', '--watch-once', '--host-stream', '--foreground', '--host-checks'].map(
+      (flag) => ['--foreground', '--host-checks', flag],
+    ),
+  ]) {
+    assert.throws(() => parseArgs([config, ...flags]), /^Error: Usage:/);
+  }
+});
+
 function hostSample(t) {
   const input = new PassThrough();
   t.after(() => input.destroy());
   let sampledAt = Date.now() - 1000;
-  function write(status) {
+  function write(status, checks) {
     const snapshot = {
       ...initial,
       features: { profile: 'full', modules: { 'core.host': status } },
     };
-    input.write(JSON.stringify({ sampledAt: sampledAt++, snapshot }) + '\n');
+    input.write(JSON.stringify({ sampledAt: sampledAt++, snapshot, checks }) + '\n');
     return snapshot;
   }
   async function end() {
@@ -321,6 +338,157 @@ function hostSample(t) {
   }
   return { input, write, end };
 }
+
+async function hostChecksFixture(t) {
+  const { config: { featureSnapshot: _, ...config }, state } = await fixture(t);
+  const directory = join(config.state, '..');
+  config.preflightProbe = { directory, requiredMiB: 2 };
+  mockFs(t, 'statfs', async (_original, path, options) => {
+    assert.equal(path, directory);
+    assert.deepEqual(options, { bigint: true });
+    return { bavail: 512n, bsize: 4096n };
+  });
+  const preflight = {
+    arch: ['x64', 'arm64'].includes(process.arch) ? process.arch : 'other',
+    requiredMiB: 2,
+    space: 'enough',
+  };
+  return { config, state, preflight };
+}
+
+test('host checks reject invalid options and missing or invalid preflight configuration', macOnly, async (t) => {
+  const { config, state } = await hostChecksFixture(t);
+  const { input } = hostSample(t);
+  const { preflightProbe, ...withoutProbe } = config;
+  const checkpoint = state();
+
+  for (const [settings, options] of [
+    [config, { hostChecks: true }],
+    [withoutProbe, { hostChecks: true, hostStream: input }],
+    [{ ...config, preflightProbe: { ...preflightProbe, requiredMiB: 0 } }, { hostChecks: true, hostStream: input }],
+    ...[null, 1, 'true'].map((hostChecks) => [config, { hostChecks, hostStream: input }]),
+  ]) {
+    await assert.rejects(runReporter(settings, {
+      ...options, send: assert.fail, wait: assert.fail, onError: assert.fail,
+    }), isPlainReporterError);
+    assert.equal(state(), checkpoint);
+    assert.equal(input.listenerCount('data'), 0);
+  }
+});
+
+test('host checks report each permission combination with measured space and successive sequences', macOnly, async (t) => {
+  const { config, state, preflight } = await hostChecksFixture(t);
+  const { input, write } = hostSample(t);
+  const controller = new AbortController();
+  const combinations = [
+    [false, false, 'permission-required', 'unknown', 'unknown'],
+    [true, false, 'permission-required', 'granted', 'unknown'],
+    [false, true, 'permission-required', 'unknown', 'granted'],
+    [true, true, 'available', 'granted', 'granted'],
+    [false, false, 'permission-required', 'unknown', 'unknown'],
+  ];
+  const expected = [];
+  const reports = [];
+  function writeCycle(index) {
+    const [screen, inputGranted, status, screenResult, inputResult] = combinations[index];
+    const snapshot = write(status, { screen, input: inputGranted });
+    expected.push({
+      ...expectedReport(index + 2, snapshot),
+      preflight: { ...preflight, screen: screenResult, input: inputResult },
+    });
+  }
+
+  writeCycle(0);
+  await runReporter(config, {
+    hostStream: input, hostChecks: true, signal: controller.signal, onError: assert.fail,
+    send: (_, _tls, body) => {
+      reports.push(body);
+      if (reports.length === combinations.length) controller.abort();
+    },
+    wait: async () => {
+      assert.equal(reports.length, expected.length);
+      writeCycle(reports.length);
+    },
+  });
+  assert.deepEqual(reports, expected);
+  assert.equal(JSON.parse(state()).sequence, combinations.length + 1);
+});
+
+test('ordinary host stream rejects detailed samples and keeps probe permissions unknown', macOnly, async (t) => {
+  const { config, state, preflight } = await hostChecksFixture(t);
+  const { input, write } = hostSample(t);
+  const controller = new AbortController();
+  const checkpoint = state();
+  const errors = [];
+  const reports = [];
+  let legacy;
+  write('available', { screen: true, input: true });
+
+  await runReporter(config, {
+    hostStream: input, signal: controller.signal,
+    send: (_, _tls, body) => {
+      reports.push(body);
+      controller.abort();
+    },
+    onError: (error) => errors.push(error),
+    wait: async () => {
+      assert.equal(errors.length, 1);
+      assert.deepEqual(reports, []);
+      assert.equal(state(), checkpoint);
+      assert.equal(legacy, undefined);
+      legacy = write('available');
+    },
+  });
+  assert.deepEqual(errors.map((error) => error.message), ['Feature snapshot refresh failed']);
+  assert.deepEqual(reports, [{
+    ...expectedReport(2, legacy),
+    preflight: { ...preflight, screen: 'unknown', input: 'unknown' },
+  }]);
+  assert.equal(JSON.parse(state()).sequence, 2);
+});
+
+test('host checks skip a sample replaced during sequence save and recover using the next sequence', macOnly, async (t) => {
+  const { config, state, preflight } = await hostChecksFixture(t);
+  const { input, write } = hostSample(t);
+  const controller = new AbortController();
+  const reports = [];
+  const errors = [];
+  let saves = 0;
+  let replacement;
+  let waits = 0;
+  write('available', { screen: true, input: true });
+  mockFs(t, 'rename', (original, from, to) => {
+    if (to === config.state && ++saves === 1) {
+      replacement = write('permission-required', { screen: false, input: true });
+    }
+    return original(from, to);
+  });
+
+  await runReporter(config, {
+    hostStream: input, hostChecks: true, signal: controller.signal,
+    send: (_, _tls, body) => {
+      reports.push(body);
+      if (body.sequence === 3) controller.abort();
+    },
+    onError: (error) => errors.push(error),
+    wait: async () => {
+      assert.equal(++waits, 1);
+      assert.equal(saves, 1);
+      assert.equal(JSON.parse(state()).sequence, 2);
+      assert.deepEqual(reports, []);
+      assert.deepEqual(errors.map((error) => error.message), ['Feature snapshot refresh failed']);
+      isPlainReporterError(errors[0]);
+    },
+  });
+  assert.equal(waits, 1);
+  assert.equal(saves, 2);
+  assert.equal(errors.length, 1);
+  assert.deepEqual(reports, [{
+    ...expectedReport(3, replacement),
+    preflight: { ...preflight, screen: 'unknown', input: 'granted' },
+  }]);
+  assert.equal(JSON.parse(state()).sequence, 3);
+});
 
 function isPlainReporterError(error) {
   assert.equal(error.constructor, Error);

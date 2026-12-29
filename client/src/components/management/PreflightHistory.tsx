@@ -52,7 +52,7 @@ function checkFields(preflight: PlatformPreflight): Field[] {
     return [
       ...common,
       ["screen", "화면 기록", statusLabels[preflight.screen]],
-      ["input", "손쉬운 사용", statusLabels[preflight.input]],
+      ["input", "입력 제어", statusLabels[preflight.input]],
     ];
   }
   return [

@@ -96,7 +96,8 @@ test("distinguishes macOS permissions and relaunch guidance", () => {
   });
   assert.match(html, /macOS/);
   assert.match(html, /data-testid="preflight-screen">허용 안 됨.*화면 기록 권한/s);
-  assert.match(html, /data-testid="preflight-input">재실행 필요.*손쉬운 사용 권한.*다시 실행/s);
+  assert.match(html, /<dt>입력 제어<\/dt><dd data-testid="preflight-input">재실행 필요[^]*?입력 제어 권한[^]*?다시 실행/);
+  assert.doesNotMatch(html, /<dt>손쉬운 사용<\/dt>/);
   assert.match(html, /data-testid="preflight-space">부족.*여유 공간/s);
 });
 
@@ -142,6 +143,58 @@ function unattendedLimit(overrides: Partial<DeviceRecord>) {
 
 const macos = { ...common, space: "enough", screen: "granted", input: "granted" } as const;
 const linux = { ...common, space: "enough", session: "wayland", capture: "available", input: "available" } as const;
+
+const macSupportScope = /data-testid="mac-support-scope"/;
+const permissionStates = ["granted", "denied", "unknown", "restart-required"] as const;
+const bothGranted = "두 권한 허용 보고 · 잠금 상태와 접속 정책 별도 확인";
+const screenPending = "화면 시청·입력 조작 판단 보류";
+const inputPending = "화면 기록 허용 보고 · 입력 조작 판단 보류";
+const relaunchPending = "재실행 후 판정";
+const supportScopeByPermission = [
+  [bothGranted, inputPending, inputPending, relaunchPending],
+  [screenPending, screenPending, screenPending, relaunchPending],
+  [screenPending, screenPending, screenPending, relaunchPending],
+  [relaunchPending, relaunchPending, relaunchPending, relaunchPending],
+] as const;
+
+for (const [screenIndex, screen] of permissionStates.entries()) {
+  for (const [inputIndex, input] of permissionStates.entries()) {
+    test(`shows macOS support scope for screen ${screen} and input ${input}`, () => {
+      const html = checks({ os: "macos", preflight: { ...macos, screen, input } });
+      assert.equal(html.match(/data-testid="mac-support-scope"/g)?.length, 1);
+      const scope = html.match(/<p\b(?=[^>]*data-testid="mac-support-scope")(?=[^>]*class="mgmt-detail__muted")[^>]*>([^<]+)<\/p>/);
+      assert.equal(scope?.[1], supportScopeByPermission[screenIndex][inputIndex]);
+      assert.match(html, /<dt>입력 제어<\/dt><dd data-testid="preflight-input">/);
+      assert.match(html, /data-testid="mac-report-next">[^<]*관리자 화면의 동작으로 현장 기기의 로컬 점검이 실행되지 않습니다\./);
+    });
+  }
+}
+
+test("keeps macOS historical guidance without a current support scope", () => {
+  for (const overrides of [
+    { collectionOutage: { site, lastConfirmedAt: lastReportAt } },
+    { reportState: "delayed" },
+    { reportState: "long-unreported" },
+  ] as const) {
+    const html = checks({ ...overrides, os: "macos", preflight: macos });
+    assert.match(html, /이전 보고의 점검 결과입니다/);
+    assert.match(html, /data-testid="mac-report-next">이전 보고입니다\. 현장 사용자가 현재 앱에서 두 권한을 수동으로 다시 확인하세요\./);
+    assert.doesNotMatch(html, macSupportScope);
+  }
+});
+
+test("omits macOS support scope for other platforms, missing preflight and refresh", () => {
+  for (const overrides of [
+    { preflight: windows },
+    { os: "linux", preflight: linux },
+    { preflight: macos },
+    { os: "macos", preflight: linux },
+  ] as const) {
+    assert.doesNotMatch(checks(overrides), macSupportScope);
+  }
+  assert.doesNotMatch(render({ os: "macos" }), macSupportScope);
+  assert.doesNotMatch(render({ os: "macos", preflight: macos }, true), macSupportScope);
+});
 
 const windowsService = { ...windows, install: "system", service: "running" } as const;
 const waylandWaiting = { ...linux, capture: "approval-required", input: "approval-required" } as const;

@@ -147,6 +147,34 @@ PRD-256의 개발용 확인 경로는 `127.0.0.1` 전용이며, 같은 DB를 쓰
 
 보고된 `core.host`는 표본 시점에 해당 실행 주체가 조회한 화면 기록·입력 제어 권한을 나타낸다. 터미널과 앱 실행에 적용되는 macOS 권한 주체가 다를 수 있다. 보고 주기 사이의 권한 변화, 실제 캡처·입력 동작, 원격 접속 승인과 성공 여부는 현장에서 별도로 확인한다.
 
+#### macOS 호스트 권한별 점검 주기 보고 (PRD-294)
+
+조직 관리자가 한 주기에 호스트 상태와 화면 기록·입력 제어 권한을 따로 확인하려면 기존 단일 기능 보고와 구분되는 명시적 파이프를 사용한다. 현장 사용자가 주기적인 권한 조회와 조직으로의 전송에 각각 사전 동의한 뒤 운영자가 macOS에서 실행한다. 기존 `--host-stream` 보고에 권한 세부 정보를 자동으로 추가하지 않는다. 앱 내 개인 점검, 권한 요청, 설정 변경, 잠금 상태 변경, 접속 변경은 수행하지 않는다.
+
+배포 기록에서 macOS `full` 빌드의 `--watch-host-checks` 지원과 보고기의 `--host-checks` 지원을 모두 확인한다. 구형·미확인 바이너리는 플래그를 무시하고 GUI를 열 수 있으므로 실행으로 지원 여부를 확인하지 않는다. 설치본 버전은 보고기가 기대하는 `client/package.json` 버전과 같아야 하며 기기 ID와 등록 세대는 보고 설정 및 서버의 승인 결속과 일치시킨다. 3.2절의 mTLS 보고 설정과 이미 초기화된 `state` 순번 파일을 준비하고 같은 상태 파일을 쓰는 다른 보고기를 먼저 종료한다. 상태 파일이 없다면 승인된 초기 보고 절차(`--init --once`, 별도 실행)를 먼저 완료한다.
+
+이 모드의 보고 설정에서는 `features`, `featureSnapshot`, `frontendManifest`, `desktopManifest`를 모두 생략하고 유효한 `preflightProbe`를 반드시 지정한다. `preflightProbe`는 3.2절과 같이 기존 절대 경로 디렉터리와 1~1048576 정수 `requiredMiB`로 구성한다. 보고기는 전송마다 설치 공간·아키텍처·요구 공간을 측정해 `preflight`를 보내며, 전송 직전에 그 표본이 여전히 최신일 때만 같은 표본의 권한 값을 `preflight.screen`·`preflight.input`에 `true`→`granted`, `false`→`unknown`으로 덮어쓴다. 표본이 바뀌거나 만료되어 현재 표본을 확인할 수 없으면 해당 전송을 건너뛰고 고정 오류를 한 번 알린 뒤 다음 주기에 새 표본으로 다시 시도한다. 이미 저장한 순번은 되돌리지 않는다.
+
+`--host-checks`는 `--foreground`와 함께 CLI에서만 지정하며 두 플래그의 순서는 자유다. 중복하거나 `--once`, `--init`, `--check`, `--watch-once`, `--host-stream`과 함께 쓰지 않는다. 신뢰하는 절대 경로의 실행 파일과 설정을 지정하고 로컬 파이프의 송신자는 신뢰할 수 있는 데스크톱 실행 파일로 한정한다. 보고기는 입력의 형식과 등록 결속을 확인하지만 파이프 송신자의 신원이나 OS 권한을 독립적으로 증명하지 않는다.
+
+```bash
+(
+  set -o pipefail
+  binary='/example/Rete.app/Contents/MacOS/rete'
+  reporter='/example/Rete/integration/management/report.mjs'
+  config='/example/private/report.json'
+
+  "$binary" --watch-host-checks pc1 1 |
+    node "$reporter" "$config" --foreground --host-checks
+)
+```
+
+새 모드에서 데스크톱은 `--watch-feature-status`와 같은 macOS `full`·30초·검증·중단 규칙으로 실행 직후와 이후 30초마다 한 번의 동일한 probe로 스냅샷과 권한 세부 정보를 만들고, 기존 한 줄 JSON 최상위에 `checks: {"screen": boolean, "input": boolean}`를 함께 쓴다. 두 값은 정확한 불리언이어야 하며 `core.host`는 둘 다 `true`일 때만 `available`, 하나라도 `false`이면 `permission-required`와 일치해야 한다. 보고기의 `--host-checks` 모드는 `checks`가 있는 상세 표본만 받고 이전 표본을 재사용하거나 다른 표본의 권한 값을 섞지 않는다. 기존 `--host-stream` 모드는 반대로 상세 표본을 거부하고 `preflight.screen`·`preflight.input`을 권한 세부 정보로 채우지 않는다. 두 모드는 서로 대체하거나 자동으로 함께 사용하지 않으며 기존 기능 보고와 개인 모드는 그대로 유지한다.
+
+표본 대기·유효 시간·줄 길이·오염·종료 처리와 순번 저장·전송 직전 재확인, EOF·영구 오류 시 고정 오류 종료 및 수동 재시작 절차는 위 PRD-293 절과 같다. 파이프는 표본을 파일에 저장하지 않으며, CLI와 보고기는 권한을 요청하거나 설정을 바꾸지 않는다.
+
+새 모드는 실행 프로세스 기준의 권한 조회 결과만 나타내며 `false`는 미확인을 뜻하므로 거부나 재시작 필요로 추정하지 않는다. `core.host`와 권한별 값은 표본 시점의 사전 점검이며 실제 지원 허가, 캡처·입력 동작, 잠금 상태·로그인·접속 정책이나 무인 접속 가능 여부를 보장하지 않는다. 앱 번들과 터미널의 권한 주체 차이, 주기 사이의 권한 변경, 재실행 필요 여부, 접속 직전 상태와 접속 성공 여부는 현장에서 별도로 확인한다.
+
 관리자 변경 알림(PRD-141)을 켠 동안 `/me`의 `queueEscalationSupported`가 `true`이면 `GET /api/management/site-review-queue`에 `X-Rete-Queue-Escalation: 1`과 `X-Rete-Queue-Changes: 1`을 각각 한 번 보낸다. 공유 관측을 요청하지 않은 조회는 관측이나 단계 감사를 기록하지 않는다. 외부 발송과 시스템 알림은 없다.
 
 관리자 사업장 검토 이력(PRD-142)을 조회하려면 `/api/management/site-reviews/:id`의 `GET`·`POST` 요청에 `X-Rete-Review-History: 1` 헤더를 붙인다. 응답에는 현재 근거에 해당하는 최근 공유 관측 회차의 단계별 이력과 진단 확인·담당 인수 시각이 함께 표시된다. 이력을 요청했지만 해당 기록이 없으면 `history`는 `null`이고, 헤더를 보내지 않으면 응답에서 `history` 필드가 생략된다. 새 관측을 시작하지 않으며 외부 발송이나 SLA 보장은 없다. 활성 관측이 제거되면 최종 감사 누락이나 전체 회차 삭제 여부는 탐지할 수 없다.

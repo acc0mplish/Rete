@@ -26,13 +26,14 @@ function sanitized(error) {
   return true;
 }
 
-function fixture(t) {
+function fixture(t, hostChecks) {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: epoch });
   let elapsed = 0;
   t.mock.method(performance, 'now', () => elapsed);
   const input = new PassThrough();
   const abort = new AbortController();
-  const reader = createHostStream(input, binding, abort.signal);
+  const reader = createHostStream(input, binding, abort.signal, hostChecks);
+  if (hostChecks === true) assert.equal(typeof reader.checks, "function");
   t.after(() => {
     reader.close();
     input.destroy();
@@ -52,6 +53,112 @@ function fixture(t) {
     },
   };
 }
+
+function detailedSample(screen, input, sampledAt = epoch) {
+  const features = screen && input ? available : permissionRequired;
+  return { ...sample(sampledAt, { features }), checks: { screen, input } };
+}
+
+for (const [screen, input] of [[true, true], [true, false], [false, true], [false, false]]) {
+  test(`host checks map screen=${screen} and input=${input} independently`, async (t) => {
+    const { reader, write } = fixture(t, true);
+    const value = detailedSample(screen, input);
+    write(value);
+    assert.equal(reader.checks(value.snapshot.features), undefined);
+    const features = await reader.take();
+    assert.deepEqual(features, value.snapshot.features);
+    assert.equal(reader.current(features), true);
+    assert.equal(reader.checks(structuredClone(features)), undefined);
+    const checks = reader.checks(features);
+    assert.deepEqual(checks, {
+      screen: screen ? 'granted' : 'unknown',
+      input: input ? 'granted' : 'unknown',
+    });
+    assert.equal(Object.isFrozen(checks), true);
+    assert.throws(() => { checks.screen = 'denied'; }, TypeError);
+    assert.deepEqual(reader.checks(features), checks);
+  });
+
+  test(`host checks reject inconsistent core.host for screen=${screen} and input=${input}`, async (t) => {
+    const { write, expectNoSample } = fixture(t, true);
+    const value = detailedSample(screen, input);
+    value.snapshot.features = screen && input ? permissionRequired : available;
+    write(value);
+    await expectNoSample();
+  });
+}
+
+for (const [name, invalid] of [
+  ['legacy envelope', (at) => sample(at)],
+  ['nested checks', (at) => sample(at, { checks: { screen: true, input: true } })],
+  ...[
+    ['null', null],
+    ['array', [true, true]],
+    ['missing screen', { input: true }],
+    ['missing input', { screen: true }],
+    ['string screen', { screen: 'true', input: true }],
+    ['numeric input', { screen: true, input: 1 }],
+    ['extra check', { screen: true, input: true, extra: privateText }],
+  ].map(([name, checks]) => [name, (at) => ({ ...sample(at), checks })]),
+]) {
+  test(`host checks reject ${name}, clear prior evidence and recover`, async (t) => {
+    const { reader, write, expectNoSample } = fixture(t, true);
+    write(detailedSample(true, true));
+    const first = await reader.take();
+    assert.deepEqual(reader.checks(first), { screen: 'granted', input: 'granted' });
+    t.mock.timers.setTime(epoch + 1);
+    write(invalid(epoch + 1));
+    assert.equal(reader.current(first), false);
+    assert.equal(reader.checks(first), undefined);
+    await expectNoSample();
+    write(detailedSample(false, true, Date.now()));
+    const next = await reader.take();
+    assert.deepEqual(next, permissionRequired);
+    assert.deepEqual(reader.checks(next), { screen: 'unknown', input: 'granted' });
+    assert.equal(reader.checks(first), undefined);
+  });
+}
+
+test('host checks discard buffered evidence after a contaminated line', async (t) => {
+  const { input, write, expectNoSample } = fixture(t, true);
+  write(detailedSample(true, true));
+  input.write(`{${privateText}\n`);
+  await expectNoSample();
+});
+
+for (const [name, mode] of [['default', undefined], ['explicit legacy', false]]) {
+  test(`host stream ${name} rejects detailed envelopes and never exposes checks`, async (t) => {
+    const { reader, write, expectNoSample } = fixture(t, mode);
+    write();
+    const first = await reader.take();
+    assert.equal(reader.current(first), true);
+    assert.equal(reader.checks(first), undefined);
+    t.mock.timers.setTime(epoch + 1);
+    write(detailedSample(true, true, epoch + 1));
+    assert.equal(reader.current(first), false);
+    assert.equal(reader.checks(first), undefined);
+    await expectNoSample();
+    write();
+    const next = await reader.take();
+    assert.deepEqual(next, available);
+    assert.equal(reader.checks(next), undefined);
+  });
+}
+
+test('host checks invalidate a replaced result before take even when features match', async (t) => {
+  const { reader, write } = fixture(t, true);
+  write(detailedSample(true, false));
+  const first = await reader.take();
+  assert.deepEqual(reader.checks(first), { screen: 'granted', input: 'unknown' });
+  t.mock.timers.setTime(epoch + 1);
+  write(detailedSample(false, true, epoch + 1));
+  assert.equal(reader.checks(first), undefined);
+  const next = await reader.take();
+  assert.deepEqual(next, first);
+  assert.notEqual(next, first);
+  assert.equal(reader.checks(first), undefined);
+  assert.deepEqual(reader.checks(next), { screen: 'unknown', input: 'granted' });
+});
 
 test('host stream buffers split lines and keeps only the newest complete sample', async (t) => {
   const { input, reader, expectNoSample } = fixture(t);
@@ -172,6 +279,15 @@ for (const [name, expire] of [
   }],
   ['wall clock rollback', (t) => t.mock.timers.setTime(epoch - 1)],
 ]) {
+  test(`host checks expire taken evidence on ${name}`, async (t) => {
+    const { reader, write, advance } = fixture(t, true);
+    write(detailedSample(true, false));
+    const features = await reader.take();
+    assert.deepEqual(reader.checks(features), { screen: 'granted', input: 'unknown' });
+    expire(t, advance);
+    assert.equal(reader.checks(features), undefined);
+  });
+
   test(`host stream current rechecks ${name}`, async (t) => {
     const { reader, write, advance, expectNoSample } = fixture(t);
     write();
@@ -253,6 +369,17 @@ for (const [name, stop] of [
   ['abort', ({ abort }) => abort.abort(new Error(privateText))],
   ['explicit close', ({ reader }) => reader.close()],
 ]) {
+  test(`host checks invalidate taken evidence on ${name}`, async (t) => {
+    const stream = fixture(t, true);
+    stream.write(detailedSample(false, true));
+    const features = await stream.reader.take();
+    assert.deepEqual(stream.reader.checks(features), { screen: 'unknown', input: 'granted' });
+    stop(stream);
+    assert.equal(stream.reader.checks(features), undefined);
+    assert.equal(stream.reader.ended, true);
+    await assert.rejects(stream.reader.take(), sanitized);
+  });
+
   test(`host stream ${name} releases a pending take and detaches listeners`, async (t) => {
     const stream = fixture(t);
     const { input, abort, reader, write } = stream;
