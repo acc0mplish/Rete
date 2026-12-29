@@ -1,0 +1,19 @@
+.guest-surface-grade {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--klic-component-field-spacing-internal, .5rem);
+  min-inline-size: 0;
+  padding: var(--klic-component-field-spacing-internal, .5rem);
+  border-radius: var(--klic-component-card-radius-default, .25rem);
+  color: var(--klic-component-block-color-text, #132c46);
+  background: var(--klic-component-card-background-default, #fff);
+  overflow-wrap: anywhere;
+}
+
+.guest-surface-grade :is(h2, p) {
+  margin: 0;
+}
+
+.guest-surface-grade [role="status"] {
+  font-weight: 600;
+}
