@@ -1,0 +1,71 @@
+.transfer-drop {
+  --drop-gap: var(--klic-component-field-spacing-internal, .5rem);
+  --drop-border: var(--klic-component-block-color-border, GrayText);
+  --drop-radius: var(--klic-component-block-surface-radius, .5rem);
+  display: grid;
+  gap: var(--drop-gap);
+  box-sizing: border-box;
+  min-inline-size: 0;
+  padding: var(--klic-component-block-container-padding, .75rem);
+  border: 1px solid var(--drop-border);
+  border-radius: var(--drop-radius);
+  background: var(--klic-component-block-color-surface, Canvas);
+  color: var(--klic-component-block-color-text, CanvasText);
+  overflow-wrap: anywhere;
+}
+
+.transfer-drop :is(h2, h3, p, ul, ol) { margin: 0; }
+.transfer-drop :is(ul, ol) { padding-inline-start: 1.5rem; }
+.transfer-drop h2 { font-size: 1.125rem; }
+.transfer-drop h3 { font-size: 1rem; }
+.transfer-drop__directions [aria-current="true"] { font-weight: 600; }
+
+.transfer-drop__target {
+  padding: var(--drop-gap);
+  border: 1px dashed var(--drop-border);
+  border-radius: var(--drop-radius);
+  background: var(--klic-component-block-color-soft, Canvas);
+}
+
+.transfer-drop__target[aria-disabled="true"] {
+  color: var(--klic-component-block-color-muted, GrayText);
+}
+
+.transfer-drop__warning {
+  padding: var(--drop-gap);
+  color: var(--klic-component-block-color-warning, CanvasText);
+  background: var(--klic-component-block-color-warning-surface, Canvas);
+}
+
+.transfer-drop ol li { padding-block: var(--drop-gap); }
+.transfer-drop ol li :is(bdi, span, progress) { display: block; }
+
+.transfer-drop progress {
+  inline-size: 100%;
+  accent-color: var(--klic-component-interaction-focus-color, Highlight);
+}
+
+.transfer-drop__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--drop-gap);
+}
+
+.transfer-drop button {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  min-block-size: var(--klic-component-block-control-height, 2rem);
+  padding-inline: var(--drop-gap);
+  border: 1px solid var(--klic-component-block-color-control-border, var(--drop-border));
+  border-radius: var(--drop-radius);
+  background: var(--klic-component-block-color-panel, ButtonFace);
+  color: inherit;
+  font: inherit;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.transfer-drop button:focus-visible {
+  outline: 2px solid var(--klic-component-interaction-focus-color, Highlight);
+  outline-offset: 2px;
+}
