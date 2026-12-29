@@ -1,8 +1,167 @@
 use std::cell::Cell;
 
-use super::{Operation, authorized, display, register_with};
+use super::{Operation, authorized, display, register_base32_with, register_with};
 
 const RFC_SHA1_KEY: &[u8; 20] = b"12345678901234567890";
+const RFC_SHA1_BASE32: &[u8; 32] = b"GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+
+#[test]
+fn base32_registration_decodes_upper_lower_and_mixed_case() {
+    let lowercase = RFC_SHA1_BASE32.to_ascii_lowercase();
+    let mut mixed_case = *RFC_SHA1_BASE32;
+    mixed_case[..16].make_ascii_lowercase();
+    for encoded in [&RFC_SHA1_BASE32[..], &lowercase, &mixed_case] {
+        let add_calls = Cell::new(0);
+        assert!(register_base32_with(
+            &[1; 16],
+            encoded,
+            Some("allow"),
+            || true,
+            |profile, decoded| {
+                assert!(profile == &[1; 16]);
+                assert!(decoded == RFC_SHA1_KEY);
+                add_calls.set(add_calls.get() + 1);
+                true
+            },
+        ));
+        assert_eq!(add_calls.get(), 1);
+    }
+}
+
+#[test]
+fn base32_registration_rejects_invalid_symbols_without_adding() {
+    for (case, byte) in [
+        ("padding", b'='),
+        ("space", b' '),
+        ("tab", b'\t'),
+        ("newline", b'\n'),
+        ("non-ASCII", 0xff),
+        ("zero", b'0'),
+        ("one", b'1'),
+        ("eight", b'8'),
+        ("nine", b'9'),
+    ] {
+        let mut encoded = *RFC_SHA1_BASE32;
+        encoded[31] = byte;
+        assert!(
+            !register_base32_with(
+                &[1; 16],
+                &encoded,
+                Some("allow"),
+                || true,
+                |_, _| panic!("invalid symbol must not add: {case}"),
+            ),
+            "accepted invalid symbol: {case}"
+        );
+    }
+}
+
+#[test]
+fn base32_registration_checks_length_and_unused_bits() {
+    // Three RFC 6238 SHA-1 keys followed by the RFC 4648 "foob" vector.
+    let mut encoded = [0; 103];
+    for chunk in encoded[..96].chunks_exact_mut(32) {
+        chunk.copy_from_slice(RFC_SHA1_BASE32);
+    }
+    encoded[96..].copy_from_slice(b"MZXW6YQ");
+    let add_calls = Cell::new(0);
+    assert!(register_base32_with(
+        &[1; 16],
+        &encoded,
+        Some("allow"),
+        || true,
+        |_, decoded| {
+            assert_eq!(decoded.len(), 64);
+            assert!(
+                decoded[..60]
+                    .chunks_exact(20)
+                    .all(|key| key == RFC_SHA1_KEY)
+            );
+            assert!(&decoded[60..] == b"foob");
+            add_calls.set(add_calls.get() + 1);
+            true
+        },
+    ));
+    assert_eq!(add_calls.get(), 1);
+
+    encoded[102] = b'R';
+    for (case, invalid) in [
+        ("empty", &[][..]),
+        ("below minimum", &[b'A'; 31][..]),
+        ("impossible unpadded length", &[b'A'; 33][..]),
+        ("above maximum", &[b'A'; 104][..]),
+        ("nonzero unused bits", &encoded[..]),
+    ] {
+        assert!(
+            !register_base32_with(
+                &[1; 16],
+                invalid,
+                Some("allow"),
+                || true,
+                |_, _| panic!("invalid length or unused bits must not add: {case}"),
+            ),
+            "accepted invalid input: {case}"
+        );
+    }
+}
+
+#[test]
+fn base32_registration_requires_profile_policy_and_unlocked_app() {
+    for (profile, policy, unlocked) in [
+        ([0; 16], Some("allow"), true),
+        ([1; 16], None, true),
+        ([1; 16], Some("deny"), true),
+        ([1; 16], Some("unknown"), true),
+        ([1; 16], Some("allow"), false),
+    ] {
+        assert!(!register_base32_with(
+            &profile,
+            RFC_SHA1_BASE32,
+            policy,
+            || unlocked,
+            |_, _| panic!("blocked registration must not add"),
+        ));
+    }
+}
+
+#[test]
+fn base32_registration_rechecks_lock_before_adding() {
+    let lock_checks = Cell::new(0);
+    assert!(!register_base32_with(
+        &[1; 16],
+        RFC_SHA1_BASE32,
+        Some("allow"),
+        || {
+            let previous = lock_checks.get();
+            lock_checks.set(previous + 1);
+            previous == 0
+        },
+        |_, _| panic!("registration must not add after the app relocks"),
+    ));
+    assert_eq!(lock_checks.get(), 2);
+}
+
+#[test]
+fn base32_registration_propagates_duplicate_add_rejection() {
+    let occupied = Cell::new(false);
+    let add_calls = Cell::new(0);
+    for (attempt, expected) in [(1, true), (2, false)] {
+        assert_eq!(
+            register_base32_with(
+                &[1; 16],
+                RFC_SHA1_BASE32,
+                Some("allow"),
+                || true,
+                |_, _| {
+                    add_calls.set(add_calls.get() + 1);
+                    !occupied.replace(true)
+                },
+            ),
+            expected
+        );
+        assert_eq!(add_calls.get(), attempt);
+    }
+}
 
 #[test]
 fn registration_rejects_denied_or_invalid_policy_and_locked_app() {

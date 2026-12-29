@@ -1,4 +1,6 @@
+use data_encoding::BASE32_NOPAD_NOCASE;
 use ring::hmac;
+use zeroize::Zeroizing;
 
 pub(super) enum Operation {
     Register,
@@ -26,15 +28,49 @@ fn register_with(
         && add(profile, secret)
 }
 
+fn register_base32_with(
+    profile: &[u8; 16],
+    encoded: &[u8],
+    policy: Option<&str>,
+    mut unlocked: impl FnMut() -> bool,
+    add: impl FnOnce(&[u8; 16], &[u8]) -> bool,
+) -> bool {
+    if *profile == [0; 16]
+        || !(32..=103).contains(&encoded.len())
+        || policy != Some("allow")
+        || !unlocked()
+    {
+        return false;
+    }
+
+    let Ok(decoded_len) = BASE32_NOPAD_NOCASE.decode_len(encoded.len()) else {
+        return false;
+    };
+    if !(20..=64).contains(&decoded_len) {
+        return false;
+    }
+
+    let mut buffer = Zeroizing::new([0u8; 64]);
+    let secret = &mut buffer[..decoded_len];
+    if !matches!(
+        BASE32_NOPAD_NOCASE.decode_mut(encoded, secret),
+        Ok(written) if written == decoded_len
+    ) {
+        return false;
+    }
+
+    register_with(profile, secret, policy, unlocked, add)
+}
+
 #[cfg(all(target_os = "macos", rete_managed_otp_policy))]
-pub(super) fn register(profile: &[u8; 16], secret: &[u8], unlocked: impl FnMut() -> bool) -> bool {
+pub(super) fn register(profile: &[u8; 16], encoded: &[u8], unlocked: impl FnMut() -> bool) -> bool {
     unsafe extern "C" {
         fn rete_otp_add(profile: *const u8, secret: *const u8, len: usize) -> std::ffi::c_int;
     }
 
-    register_with(
+    register_base32_with(
         profile,
-        secret,
+        encoded,
         Some(env!("RETE_NATIVE_OTP_POLICY")),
         unlocked,
         |profile, secret| {

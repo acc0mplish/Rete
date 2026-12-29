@@ -3867,6 +3867,7 @@ dependencies = [
  "block2",
  "bytes",
  "cc",
+ "data-encoding",
  "dirs",
  "dispatch2",
  "fast_image_resize",
@@ -3937,6 +3938,7 @@ dependencies = [
  "x11rb",
  "xkbcommon",
  "yuvutils-rs",
+ "zeroize",
 ]
 
 [[package]]
