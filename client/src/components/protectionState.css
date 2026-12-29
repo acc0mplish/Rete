@@ -1,0 +1,49 @@
+.protection-state {
+  display: grid;
+  gap: var(--klic-component-field-spacing-internal, .5rem);
+  min-inline-size: 0;
+  padding: var(--klic-component-card-spacing-default, 1rem);
+  border: 1px solid var(--klic-component-block-color-border, var(--border, #767676));
+  border-radius: var(--klic-component-card-radius-default, var(--r-md, .5rem));
+  color: var(--klic-component-block-color-text, var(--text, #222));
+  background: var(--klic-component-card-background-default, var(--sunken, #fafafa));
+  overflow-wrap: anywhere;
+}
+
+.protection-state h2,
+.protection-state p,
+.protection-state dl,
+.protection-state dd {
+  margin: 0;
+}
+
+.protection-state h2 {
+  font-size: var(--klic-component-block-typography-label-font-size, 1rem);
+}
+
+.protection-state dl,
+.protection-state-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: inherit;
+}
+
+.protection-state dl > div {
+  flex: 1 1 8rem;
+}
+
+.protection-state dt {
+  color: var(--klic-component-block-color-muted, var(--text-2, inherit));
+}
+
+.protection-state-actions button {
+  max-inline-size: 100%;
+  min-block-size: 44px;
+  white-space: normal;
+  font: inherit;
+}
+
+.protection-state :focus-visible {
+  outline: 2px solid var(--klic-component-interaction-focus-color, var(--primary, #325ba5));
+  outline-offset: 2px;
+}
