@@ -8,8 +8,6 @@
 //!
 //! 会话期间不熄屏、不睡眠（[`power`]）；本机的显示器关了电源时补一块虚拟显示器、防窥模式都在
 //! [`virtual_display`]：它改了显示设置就告诉会话，会话马上重新列出显示器（画面跟着换到虚拟显示器上、换回来）。
-//! 会话怎么结束的（正常结束还是出了错）交给 [`ending`]：远程控制结束了就锁屏、退出防窥模式。
-//!
 //! 控制端的手柄插成本机的虚拟 Xbox 360 手柄（[`gamepad`]）：手柄的输入不经过注入线程，直接交给它；
 //! 手柄属于控制端，会话断掉时等它重连，正常结束时马上拔掉。
 //!
@@ -54,6 +52,9 @@ use super::wayland;
 use crate::clipboard::{self, ClipSync};
 use crate::config;
 use rete_link::controller::Clip;
+
+#[path = "protection_guard.rs"]
+mod protection_guard;
 
 /// 画面的发送队列：在途帧控制之下最多一两帧，多了宁可让编码器等着
 const VIDEO_QUEUE: usize = 2;
@@ -542,11 +543,11 @@ impl Desktop {
         }
     }
 
-    /// 告诉控制端防窥模式现在怎么样（和上次说的一样就不说了；这个平台没有防窥模式就不说）
     fn send_privacy(&mut self) -> Result<()> {
-        let Some(p) = self.screens.privacy() else {
+        let Some(mut p) = self.screens.privacy() else {
             return Ok(());
         };
+        p.state = protection_guard::reportable(p.state);
         if self.privacy_sent.as_ref() == Some(&p) {
             return Ok(());
         }
@@ -823,8 +824,8 @@ impl Desktop {
         let input_missing =
             !self.view_only && session.devices() != (wayland::KEYBOARD | wayland::POINTER);
         self.displays = session.displays();
-        self.presence
-            .confirmed(self.session_id, !self.view_only && self.extension.is_none());
+        let controls_desktop = !self.view_only && self.extension.is_none() && session.devices() != 0;
+        self.presence.confirmed(self.session_id, controls_desktop);
         if !self.view_only && session.devices() != 0 {
             self.enable_input(InjectorThread::wayland(session.clone()));
             self.gamepads.confirmed();
@@ -933,7 +934,6 @@ impl Desktop {
     async fn change_mode(&mut self, on: bool) -> Result<()> {
         self.view_only = on;
         if let Some((_, _, a)) = &mut self.identity {
-            // 本机可能在握手确认前收回权限。
             a.mode = if on {
                 SessionMode::ViewOnly
             } else {
@@ -944,9 +944,9 @@ impl Desktop {
             gate.mode_changed(self.session_id, on);
         }
         if on {
-            // 丢掉注入线程会取消未执行的操作，松开已按下的键。
             self.injector = None;
-            self.sync_annotations(false)?;
+            self.presence.deactivate();
+            self.screens.release_control();
             self.clip = None;
             self.host_mute = None;
             self.mic.wanted = false;
@@ -957,14 +957,20 @@ impl Desktop {
             gamepad::ended(self.session_id, true);
             self.gamepad_sent = None;
             self.privacy_at_start = false;
-            self.privacy_sent = None;
+            let previous = self.privacy_sent.take();
+            if previous.is_some_and(|p| protection_guard::needs_off(p.state)) {
+                self.out.send(&HostMsg::Privacy {
+                    state: PrivacyState::Off,
+                    detail: None,
+                })?;
+            }
             self.extension_sent = None;
             #[cfg(windows)]
             {
                 self.virtual_sent = None;
                 self.layout_sent = None;
             }
-            self.screens.release_control();
+            self.sync_annotations(false)?;
         }
         #[cfg(target_os = "linux")]
         if let Some(sharing) = &mut self.sharing {
@@ -991,21 +997,17 @@ impl Desktop {
                 return Ok(());
             }
         }
-        if self.identity.is_none() {
-            if on {
-                self.presence.confirmed(self.session_id, false);
-            } else {
-                if self.injector.is_none() {
-                    self.enable_input(InjectorThread::new());
-                }
-                #[cfg(windows)]
-                if let Some(injector) = &mut self.injector {
-                    injector.prepare();
-                }
-                self.screens.confirm_desktop(&self.presence, false);
-                self.privacy_changes.mark_changed();
-                self.gamepads.confirmed();
+        if self.identity.is_none() && !on {
+            if self.injector.is_none() {
+                self.enable_input(InjectorThread::new());
             }
+            #[cfg(windows)]
+            if let Some(injector) = &mut self.injector {
+                injector.prepare();
+            }
+            self.screens.confirm_desktop(&self.presence, false);
+            self.privacy_changes.mark_changed();
+            self.gamepads.confirmed();
         }
         self.sync_video().await;
         if !on {
@@ -1161,7 +1163,6 @@ impl Platform for Desktop {
         }
         #[cfg(target_os = "linux")]
         if let Some(sharing) = &mut self.sharing {
-            // 还没同意共享不算远程控制：取消授权不能导致锁屏。
             sharing.confirmed(self.view_only, controller);
             return;
         }
@@ -1179,7 +1180,6 @@ impl Platform for Desktop {
             {
                 power::wake_display();
             }
-            // 这时才发初始状态，不先发一个 off 把控制端的重连开关清掉。
             self.privacy_changes.mark_changed();
         }
         #[cfg(windows)]
@@ -1225,8 +1225,7 @@ impl Platform for Desktop {
                 self.annotations
                     .apply(generation, action, &self.displays, &self.view);
             }
-            Request::View(_) | Request::Privacy(_) | Request::Extend(_)
-                if self.extension.is_some() => {}
+            Request::View(_) | Request::Extend(_) if self.extension.is_some() => {}
             Request::Input(_) if self.extension.is_some() && self.view.is_empty() => {}
             // 只有 ScreenCast 的会话只能看，手柄和麦克风也不能用来操作本机。
             Request::Input(_) | Request::Mic(_) if self.injector.is_none() => {}
@@ -1330,11 +1329,12 @@ impl Platform for Desktop {
                 }
             }
             Request::Privacy(on) => {
-                // 请求都在控制端的确认之后，只是可能比 `confirmed` 先处理：打开防窥的会话一定要算数，
-                // 它结束了才会退出防窥（见 ending）
-                self.presence.confirmed(self.session_id, true);
-                self.privacy_at_start = false; // 手动操作比握手里的状态新
-                self.screens.set_privacy(on);
+                let state = self.screens.privacy().map(|p| p.state);
+                if self.extension.is_none()
+                    && protection_guard::may_request(self.identity.is_none(), self.view_only, state, on)
+                {
+                    self.screens.set_privacy(on);
+                }
             }
             Request::Extend(on) => {
                 if self.extension_sent.is_some() {
