@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Readable } from 'node:stream';
 import { test } from 'node:test';
+import { isDeepStrictEqual } from 'node:util';
 import { createRegistry } from './registry.mjs';
 import { createEnrollmentCodeLimiter, enrollmentCodeRoutes } from './server/enrollment-code.mjs';
 import { headers, rejectRequest, RequestError, target } from './server/http.mjs';
@@ -91,16 +92,18 @@ function fixture(t) {
     registry = createRegistry(config);
     limiter = createEnrollmentCodeLimiter(path);
     routes = enrollmentCodeRoutes(registry, origin, limiter, req => authorizedMember(auth, registry, req, true), auth);
+    db = new DatabaseSync(path, { readOnly: true });
   }
   function reopen() {
     limiter.close();
     limiter = undefined;
     registry.close();
     registry = undefined;
+    db.close();
+    db = undefined;
     open();
   }
   open();
-  db = new DatabaseSync(path, { readOnly: true });
 
   async function issue({ rotateDuringBody = false } = {}) {
     const pending = registry.enrollmentReview(admin, asset.id);
@@ -161,13 +164,58 @@ function fixture(t) {
     }
     assert.equal(logs.every(log => log.mock.callCount() === 0), true, 'Unexpected enrollment console output');
   }
+  function assertNoStoredMarkers(markers) {
+    for (const suffix of ['', '-wal', '-shm', '-journal']) {
+      let bytes;
+      try {
+        bytes = readFileSync(path + suffix);
+      } catch (error) {
+        if (suffix && error.code === 'ENOENT') continue;
+        throw error;
+      }
+      for (const marker of markers) {
+        assert.equal(bytes.includes(marker), false, 'SQLite file exposed a request marker: fleet.sqlite' + suffix);
+      }
+    }
+  }
   const check = (body, fields) => exchange(routes, checkPath, body, fields);
-  return { key, issue, check, reopen, assertSideEffects };
+  return { key, issue, check, reopen, assertSideEffects, assertNoStoredMarkers };
 }
 
 const denied = { status: 403, body: { code: 'forbidden' }, read: true };
 const consumed = { status: 200, body: { consumed: true }, read: true };
 const limited = { status: 429, body: { code: 'rate-limited' }, read: false };
+
+test('development enrollment check rejects and discards extra request fields', async t => {
+  const { key, issue, check, reopen, assertSideEffects, assertNoStoredMarkers } = fixture(t);
+  const { receipt, nonce } = await issue();
+  const valid = signedCheck(receipt, key);
+  const extras = {
+    sessionKey: 'synthetic-enrollment-session-marker',
+    screen: 'synthetic-enrollment-screen-marker',
+    fileBody: 'synthetic-enrollment-file-marker',
+  };
+  const markers = Object.values(extras);
+  const secrets = [nonce, receipt.code, valid.publicKey, valid.signature, ...markers];
+  const invalid = { status: 400, body: { code: 'invalid-enrollment-code' }, read: true };
+  for (const [field, marker] of Object.entries(extras)) {
+    assert.equal(isDeepStrictEqual(await check({ ...valid, [field]: marker }), invalid), true,
+      'Expected a sanitized invalid enrollment response for ' + field);
+    assertNoStoredMarkers(markers);
+  }
+  assertSideEffects(['issued'], secrets);
+
+  reopen();
+  assertNoStoredMarkers(markers);
+  assertSideEffects(['issued'], secrets);
+  assert.equal(isDeepStrictEqual(await check(valid), consumed), true, 'Expected valid code consumption');
+
+  reopen();
+  assert.equal(isDeepStrictEqual(await check(valid), denied), true, 'Expected replay rejection');
+  assert.equal(isDeepStrictEqual(await check(valid), limited), true, 'Expected shared quota rejection');
+  assertNoStoredMarkers(markers);
+  assertSideEffects(['issued', 'consumed', 'failed'], secrets);
+});
 
 test('issued code is bound to the approved device key and signed scope, then consumed once', async t => {
   const { key, issue, check, reopen, assertSideEffects } = fixture(t);

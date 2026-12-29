@@ -7,6 +7,7 @@ import { request } from 'node:https';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { startServer } from './server.mjs';
 
@@ -27,7 +28,7 @@ async function availablePorts() {
   }
 }
 
-async function fixture(t) {
+async function fixture(t, inspectResponse) {
   const dir = await mkdtemp(join(tmpdir(), 'rete-trust-rollout-'));
   let server;
   t.after(async () => {
@@ -82,6 +83,7 @@ async function fixture(t) {
         try {
           assert.equal(res.headers['content-type'], 'application/json');
           const bytes = Buffer.concat(await Array.fromAsync(res));
+          inspectResponse?.(bytes);
           resolve({ status: res.statusCode, body: JSON.parse(bytes.toString()) });
         } catch (error) {
           reject(error);
@@ -103,7 +105,7 @@ async function fixture(t) {
       'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body),
     } }, body);
   }
-  return { start, browser, report };
+  return { start, browser, report, dbPath: config.db };
 }
 
 test('trust rollout GET and device reports enforce scope, schema and legacy compatibility over HTTPS', async t => {
@@ -188,4 +190,80 @@ test('trust rollout GET and device reports enforce scope, schema and legacy comp
   await start(rollout);
   scope = await scopeFor('admin');
   await expectRollout(2, 'unreported');
+});
+
+test('trust reports reject unexpected private fields without exposing or storing their values', async t => {
+  const fields = ['sessionKey', 'screen', 'fileBody'];
+  const cases = ['top-level', 'nested'].flatMap(location => fields.map(field => ({
+    location, field, marker: `synthetic-trust-privacy-${location}-${field}`,
+  })));
+  function expectNoMarkers(bytes, source) {
+    for (const { marker } of cases) {
+      assert.equal(bytes.includes(marker), false, `${source} contains ${marker}`);
+    }
+  }
+  const { start, browser, report, dbPath } = await fixture(t, bytes => expectNoMarkers(bytes, 'HTTP response'));
+  const normal = {
+    id: 'pc1', generation: 1, sequence: 1, os: 'linux', version: '1.0.0', trustObservation: observation,
+  };
+
+  async function readRollout() {
+    const session = await browser(api + '/me');
+    assert.equal(session.status, 200);
+    const scope = session.body.scopeRevision;
+    assert.match(scope, /^[a-f0-9]{64}$/);
+    const response = await browser(endpoint, { scope });
+    assert.equal(response.status, 200);
+    assert.equal(response.body.scopeRevision, scope);
+    const { asOf, scopeRevision, ...state } = response.body;
+    return state;
+  }
+
+  async function readStorage(phase) {
+    for (const suffix of ['', '-wal', '-journal']) {
+      const path = dbPath + suffix;
+      const bytes = await readFile(path).catch(error => {
+        if (!suffix || error.code !== 'ENOENT') throw error;
+      });
+      if (bytes) expectNoMarkers(bytes, `${phase} ${path}`);
+    }
+    const db = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      return {
+        installation: db.prepare('SELECT * FROM installation WHERE id = ?').get(normal.id),
+        history: db.prepare('SELECT * FROM report_history ORDER BY binding, sequence').all(),
+        trust: db.prepare('SELECT * FROM trust_rollout_observation ORDER BY binding').all(),
+      };
+    } finally {
+      db.close();
+    }
+  }
+
+  await start(rollout);
+  assert.deepEqual(await report(JSON.stringify(normal)), { status: 200, body: { accepted: true } });
+  const expectedRollout = await readRollout();
+  const expectedStorage = await readStorage('after valid report');
+  const { id, generation, sequence, os, version } = normal;
+  const { received_at: receivedAt } = expectedStorage.installation;
+  assert.match(receivedAt, /^\d{4}-\d{2}-\d{2}T/);
+  assert.deepEqual(expectedRollout.items, [{ id, site: 's1', generation, status: 'target', receivedAt }]);
+  assert.equal(expectedRollout.revision, rollout.revision);
+  assert.equal(expectedStorage.installation.sequence, sequence);
+  assert.deepEqual(expectedStorage.history.map(row => [row.sequence, row.os, row.version]), [[sequence, os, version]]);
+  assert.deepEqual(expectedStorage.trust.map(row => [row.sequence, row.status]), [[sequence, 'target']]);
+
+  for (const { location, field, marker } of cases) {
+    const update = { ...normal, sequence: sequence + 1, version: '1.0.1' };
+    const body = location === 'top-level'
+      ? { ...update, [field]: marker }
+      : { ...update, trustObservation: { ...observation, [field]: marker } };
+    assert.deepEqual(await report(JSON.stringify(body)), { status: 400, body: { code: 'invalid-report' } },
+      `${location} ${field}`);
+  }
+
+  assert.deepEqual(await readStorage('before restart'), expectedStorage);
+  assert.deepEqual(await readRollout(), expectedRollout);
+  await start(rollout);
+  assert.deepEqual(await readStorage('after restart'), expectedStorage);
+  assert.deepEqual(await readRollout(), expectedRollout);
 });
