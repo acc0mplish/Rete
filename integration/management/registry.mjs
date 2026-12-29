@@ -385,12 +385,11 @@ export function createRegistry(config) {
       return device && saved.site === device.site && saved.generation === device.generation &&
         saved.fingerprint === device.fingerprint && allowed.has(saved.site)
     }
-
     const authorizeFieldRecovery = createFieldRecoveryAuthorization(db)
     const fieldReturn = createFieldReturn(db)
     const readScopedDevices = allowed => active.all().filter(saved => inScope(saved, allowed))
     const relayAlerts = createRelayAlerts({
-      db, organizationId: organization.id, scope, transact, devices, readScopedDevices, checkActiveBinding,
+      db, organizationId: organization.id, scope, transact, devices, outages, readScopedDevices, checkActiveBinding,
     })
     const readGroupChanges = createGroupChanges(db, organization.id, readScopedDevices)
     const readGroupPolicy = createGroupPolicyReader(db)
@@ -475,6 +474,7 @@ export function createRegistry(config) {
       }),
       teamBook,
       relayAlerts: relayAlerts.read,
+      relayIncidents: relayAlerts.readIncidents,
       teamBookAudit: createTeamBookAudit({ db, organizationId: organization.id, scope, transact }),
       serviceAuditSummary: createServiceAuditSummary({ db, organizationId: organization.id, scope, transact }),
       ...createServiceInventory({ ...serviceScope, targets, readStatuses: features.readStatuses }),
@@ -811,7 +811,7 @@ export function createRegistry(config) {
           const receivedAt = new Date().toISOString()
           const recheckRecovery = reportRecovery.write(saved, body.sequence, receivedAt)
           requireReportWrite(updateReport.run(body.sequence, body.os, body.version, receivedAt, body.id))
-          const verifyRelayAlert = relayAlerts.write(saved, body, receivedAt)
+          const verifyRelayReport = relayAlerts.write(saved, body, receivedAt)
           reportCertificates.write(binding, body.sequence, receivedAt, certificateExpiresAt)
           const reportedFeatures = Object.hasOwn(body, 'features') ? body.features : undefined
           const observation = Object.hasOwn(body, 'policyObservation') ? body.policyObservation : undefined
@@ -840,7 +840,7 @@ export function createRegistry(config) {
           }
           preflight.verify(binding, body.sequence, receivedAt, body.os, body.version, reportedPreflight)
           verifyFirstReceipt?.()
-          verifyRelayAlert()
+          verifyRelayReport()
           return { accepted: true }
         })
       },

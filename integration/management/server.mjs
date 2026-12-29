@@ -246,7 +246,7 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
     if ((path === API || path.startsWith(`${API}/`)) && hasServiceBearer(req)) {
       return rejectRequest(res, 401, 'unauthenticated');
     }
-    if (path === `${API}/relay-alerts`) {
+    if (path === `${API}/relay-alerts` || path === `${API}/relay-incidents`) {
       return relayAlertsRoute(registry, () => authorizedMember(auth, registry, req, true), req, res, path, params);
     }
     if (path === `${API}/my-logins`) {

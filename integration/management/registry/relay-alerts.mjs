@@ -1,5 +1,7 @@
 import { actorHash, isOperationId } from './receipts.mjs'
 import { createRelayAlertStore, createRelayReadAudit, currentRelayDevice } from './relay-alert-store.mjs'
+import { createRelayIncidentStore } from './relay-incident-store.mjs'
+import { createRelayIncidentReader } from './relay-incidents.mjs'
 import { fail } from './validation.mjs'
 
 const windowMs = 300_000
@@ -31,29 +33,48 @@ function observationTime(sample, saved, pool) {
   return time
 }
 
-export function createRelayAlerts({ db, organizationId, scope, transact, devices, readScopedDevices, checkActiveBinding }) {
-  const { find, remove, save } = createRelayAlertStore(db, devices, transact)
+export function createRelayAlerts({
+  db, organizationId, scope, transact, devices, outages, readScopedDevices, checkActiveBinding,
+}) {
+  const { samples, incidents, readIncidents } = transact(() => {
+    const withinTransaction = operation => operation()
+    const samples = createRelayAlertStore(db, devices, withinTransaction)
+    const incidents = createRelayIncidentStore({ db, devices, outages, transact: withinTransaction })
+    const readIncidents = createRelayIncidentReader({
+      db, organizationId, scope, transact, readScopedDevices, checkActiveBinding, project: incidents.project,
+    })
+    return { samples, incidents, readIncidents }
+  })
+  const { find, remove, save } = samples
   const audit = createRelayReadAudit(db, organizationId)
 
-  function write(saved, body, receivedAt) {
-    const { binding } = saved
-    if (!isOperationId(binding)) fail(503, 'unavailable')
-    if (!Object.hasOwn(body, 'relayObservation')) {
+  function writeSample(binding, sequence, receivedAt, observation) {
+    if (!observation) {
       remove.run(binding)
       return () => {
         if (find.get(binding)) fail(503, 'unavailable')
       }
     }
-    const observation = body.relayObservation
-    if (!validObservation(observation) ||
-        currentRelayDevice(devices, saved)?.relayPool !== observation.pool) fail(400, 'invalid-report')
     const { pool, status } = observation
-    const { sequence } = body
     if (save.run(binding, sequence, receivedAt, pool, status).changes !== 1) fail(503, 'unavailable')
     return () => {
       const row = find.get(binding)
       if (row?.sequence !== sequence || row.received_at !== receivedAt ||
           row.pool !== pool || row.status !== status) fail(503, 'unavailable')
+    }
+  }
+
+  function write(saved, body, receivedAt) {
+    if (!isOperationId(saved.binding)) fail(503, 'unavailable')
+    const present = Object.hasOwn(body, 'relayObservation')
+    const observation = present ? body.relayObservation : undefined
+    if (present && (!validObservation(observation) ||
+        currentRelayDevice(devices, saved)?.relayPool !== observation.pool)) fail(400, 'invalid-report')
+    const verifyIncident = incidents.write(saved, body.sequence, receivedAt, observation)
+    const verifySample = writeSample(saved.binding, body.sequence, receivedAt, observation)
+    return () => {
+      verifySample()
+      verifyIncident()
     }
   }
 
@@ -92,5 +113,5 @@ export function createRelayAlerts({ db, organizationId, scope, transact, devices
     }
   }
 
-  return { write, read }
+  return { write, read, readIncidents }
 }

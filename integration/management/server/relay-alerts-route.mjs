@@ -8,5 +8,8 @@ export function relayAlertsRoute(registry, authorize, req, res, path, params) {
   if (req.method !== 'GET') return rejectRequest(res, 404, 'not-found');
   const member = authorize();
   if (req.url !== path || hasBody(req)) return rejectRequest(res, 400, 'invalid-query');
-  return json(res, 200, registry.relayAlerts(member, params));
+  const result = path.endsWith('/relay-incidents')
+    ? registry.relayIncidents(member, params)
+    : registry.relayAlerts(member, params);
+  return json(res, 200, result);
 }
