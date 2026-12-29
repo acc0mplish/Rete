@@ -1,14 +1,11 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { EnrollmentHoldConfirm, EnrollmentHoldCounts } from "./EnrollmentHoldConfirm.tsx";
+import { EnrollmentHoldHistoryPanel, formatEnrollmentHoldTime } from "./EnrollmentHoldHistory.tsx";
 import type { EnrollmentHold } from "./enrollmentHoldTypes.ts";
 import type { useEnrollmentHold } from "./useEnrollmentHold.ts";
 import "./enrollmentHold.css";
 
-const formatChangedAt = new Intl.DateTimeFormat("ko-KR", {
-  dateStyle: "medium", timeStyle: "medium", timeZone: "Asia/Seoul",
-});
-
-export function EnrollmentHoldPanel({ state, writing, request, toggle }: ReturnType<typeof useEnrollmentHold>) {
+export function EnrollmentHoldPanel({ state, writing, request, toggle, history }: ReturnType<typeof useEnrollmentHold>) {
   const headingId = useId();
   const contentId = useId();
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -57,7 +54,7 @@ export function EnrollmentHoldPanel({ state, writing, request, toggle }: ReturnT
           {state.kind === "ready" && state.saved && " · 변경을 저장했습니다."}
         </p>
         <p>최근 변경 {ready.changedAt === null ? "변경 이력 없음"
-          : <time dateTime={ready.changedAt}>{formatChangedAt.format(new Date(ready.changedAt))} KST</time>}</p>
+          : <time dateTime={ready.changedAt}>{formatEnrollmentHoldTime(ready.changedAt)}</time>}</p>
         <EnrollmentHoldCounts hold={ready} />
         <p>미사용 시험 코드는 만료될 수 있습니다.</p>
       </>}
@@ -66,6 +63,7 @@ export function EnrollmentHoldPanel({ state, writing, request, toggle }: ReturnT
           data-testid={ready.paused ? "hold-resume" : "hold-pause"}
           onClick={() => setReview(ready)}>{ready.paused ? "등록 재개" : "일시 정지"}</button>
       </div>}
+      {history.available && <EnrollmentHoldHistoryPanel {...history} />}
     </div>
     {reviewing && <EnrollmentHoldConfirm action={ready.paused ? "resume" : "pause"} hold={ready}
       onCancel={() => {

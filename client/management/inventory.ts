@@ -64,6 +64,7 @@ import { teamBookRequest } from "./teamBook.ts";
 import { myLoginsRequest } from "./myLogins.ts";
 import { teamBookAuditPath, validTeamBookAuditCursor, validTeamBookAuditPage } from "./teamBookAudit.ts";
 import { enrollmentHoldMethods } from "./enrollmentHold.ts";
+import { enrollmentHoldHistoryRequest } from "./enrollmentHoldHistory.ts";
 import { parseTrustRolloutJson, trustRolloutRequest } from "./trustRollout.ts";
 const API = "/api/management";
 const UNAVAILABLE = { status: 503, code: "unavailable" } as const;
@@ -274,6 +275,7 @@ async function requestSiteReview(
 export const inventory: Inventory<LiveInventoryRequest> = {
   getTrustRollout: trustRolloutRequest(get),
   ...enrollmentHoldMethods(API, REQUEST_OPTIONS, responseError),
+  getEnrollmentHoldHistory: enrollmentHoldHistoryRequest(API, REQUEST_OPTIONS, responseError),
   ...relayNoticeMethods(API, REQUEST_OPTIONS, responseError),
   myLogins: myLoginsRequest(API, REQUEST_OPTIONS, responseError),
   teamBook: teamBookRequest(API, REQUEST_OPTIONS, responseError),

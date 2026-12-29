@@ -11,6 +11,19 @@ export interface EnrollmentHold {
   readonly changedAt: string | null;
 }
 
+export interface EnrollmentHoldHistory {
+  readonly scopeRevision: ScopeRevision;
+  readonly sequence: number;
+  readonly events: readonly {
+    readonly sequence: number;
+    readonly action: "pause" | "resume";
+    readonly changedAt: string;
+    readonly approved: number;
+    readonly proofs: number;
+    readonly codes: number;
+  }[];
+}
+
 export interface EnrollmentHoldCommand {
   readonly action: "pause" | "resume";
   readonly revision: string;
@@ -27,6 +40,7 @@ type EnrollmentHoldChangeResult = InventoryResult<EnrollmentHold>
 
 export interface EnrollmentHoldInventory {
   getEnrollmentHold?(request: EnrollmentHoldRequest): Promise<InventoryResult<EnrollmentHold>>;
+  getEnrollmentHoldHistory?(request: EnrollmentHoldRequest): Promise<InventoryResult<EnrollmentHoldHistory>>;
   changeEnrollmentHold?(
     command: EnrollmentHoldCommand,
     request: EnrollmentHoldRequest,

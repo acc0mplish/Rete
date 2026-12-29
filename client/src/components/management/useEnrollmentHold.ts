@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { InventoryError } from "./contracts.ts";
 import type { EnrollmentHold, EnrollmentHoldCommand, EnrollmentHoldInventory } from "./enrollmentHoldTypes.ts";
+import { useEnrollmentHoldHistory } from "./useEnrollmentHoldHistory.ts";
 
 type State =
   | { kind: "closed" | "idle" | "loading" | "saving" }
@@ -37,6 +38,17 @@ export function useEnrollmentHold({
   const [state, setState] = useState<State>(CLOSED);
   const [queueVersion, setQueueVersion] = useState(0);
   const [writing, setWriting] = useState(false);
+  const history = useEnrollmentHoldHistory(
+    inventory, handle, active && enabled && state.kind === "ready" && !state.saved ? state.hold : null,
+    reportAccessError,
+  );
+
+  function reportAccessError(error: InventoryError) {
+    if (!handle || current.current !== handle) return;
+    // Revalidation can still replace this login. Defer until the same handle is confirmed.
+    if (access.current) access.current(error);
+    else handle.accessError = error;
+  }
 
   useLayoutEffect(() => {
     current.current = handle;
@@ -66,6 +78,7 @@ export function useEnrollmentHold({
   function toggle() {
     const open = state.kind === "closed";
     if (!handle || current.current !== handle || !view.current || view.current.open === open) return;
+    history.close();
     view.current = { open };
     read.current = null;
     setState(open ? IDLE : CLOSED);
@@ -77,6 +90,7 @@ export function useEnrollmentHold({
     const change = inventory.changeEnrollmentHold;
     if (!origin?.open || !active || !handle || current.current !== handle || !get || !change ||
       read.current || handle.write) return;
+    history.close();
     const controller = new AbortController();
     if (command) {
       handle.write = controller;
@@ -109,12 +123,7 @@ export function useEnrollmentHold({
     const currentRead = read.current === controller;
     if (currentRead) read.current = null;
     if (result && !result.ok && (result.error.status === 401 || result.error.status === 403)) {
-      handle.accessError = result.error;
-      // Revalidation can still replace this login. Deliver only to a confirmed current handle.
-      if (access.current) {
-        handle.accessError = null;
-        access.current(result.error);
-      }
+      reportAccessError(result.error);
       return;
     }
     if (view.current !== origin || (!command && !currentRead)) return;
@@ -138,5 +147,5 @@ export function useEnrollmentHold({
       : command ? WRITE_FAILED : READ_FAILED });
   }
 
-  return { available: !!handle && active, state, writing, queueVersion, toggle, request };
+  return { available: !!handle && active, state, writing, queueVersion, toggle, request, history };
 }

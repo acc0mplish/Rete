@@ -41,6 +41,20 @@
   font-weight: var(--klic-component-heading-font-weight);
 }
 
+.mgmt-hold__history {
+  display: grid;
+  gap: var(--klic-component-field-spacing-internal);
+  padding-inline-start: 0;
+  list-style: none;
+}
+
+.mgmt-hold__history > li {
+  min-inline-size: 0;
+  padding: var(--klic-component-field-spacing-internal);
+  border: 1px solid var(--klic-component-block-color-border);
+  border-radius: var(--klic-component-card-radius-default);
+}
+
 .mgmt-hold__dialog {
   box-sizing: border-box;
   inline-size: min(32rem, calc(100% - 2rem));

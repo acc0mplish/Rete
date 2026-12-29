@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useRef } from "react";
 import type { EnrollmentHold, EnrollmentHoldCommand } from "./enrollmentHoldTypes.ts";
 
-export function EnrollmentHoldCounts({ hold }: { hold: EnrollmentHold }) {
+export function EnrollmentHoldCounts({ hold }: { hold: Pick<EnrollmentHold, "approved" | "proofs" | "codes"> }) {
   return <dl className="mgmt-hold__counts">
     <div><dt>기존 승인</dt><dd>{hold.approved}건</dd></div>
     <div><dt>증명 기록</dt><dd>{hold.proofs}건</dd></div>
