@@ -1,0 +1,48 @@
+.rete-region-capture {
+  box-sizing: border-box;
+  max-inline-size: 100%;
+  padding: 8px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border-2);
+  border-radius: var(--r-sm);
+  font-size: var(--type-caption);
+}
+
+.rete-region-capture-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-block-end: 8px;
+}
+
+.rete-region-capture button {
+  font: inherit;
+  color: inherit;
+  background: var(--sunken);
+  border: 1px solid var(--border-2);
+  border-radius: var(--r-sm);
+}
+
+.rete-region-capture button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--primary);
+}
+
+.rete-region-capture button:disabled {
+  opacity: 0.6;
+}
+
+.rete-region-capture button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.rete-region-capture canvas {
+  max-inline-size: 100%;
+  height: auto;
+  color: var(--primary);
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+}
