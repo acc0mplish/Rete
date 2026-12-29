@@ -2053,12 +2053,14 @@ export class RemoteSession implements GamepadTarget {
   private viewerFrame = false;
   private viewerContext(): ViewerFitContext | null {
     const status = this.virtualDisplay;
+    const layout = this.virtualLayout;
     const target = this.displays?.[this.shown?.[0]];
     if (this.sid == null || this.mode !== "desktop" || this.extension || this.hostPlatform !== "windows" || this.mainVideo !== "active"
       || !this.foreground || !this.interactive || this.annotating || this.viewOnlyLocked || this.viewOnlyPending
       || !this.virtualDisplayEditable || !toolbarModuleEnabled("display.virtual") || status?.state !== "ready"
       || this.restoreDisplayPending || this.restoreLayoutPending || this.layoutRestorePending || this.initialWebLayoutPending
-      || this.virtualDisplayChoice?.follow || status.settings.follow || this.viewerFit?.pending || this.virtualLayout?.state === "applying"
+      || this.virtualDisplayChoice?.follow || status.settings.follow || this.viewerFit?.pending
+      || this.virtualLayoutConflict || (layout && layout.state !== "prepared" && layout.state !== "ready")
       || this.allDisplays || this.shown.length !== 1 || this.popouts.size || this.opening.size
       || !target?.name || this.displays[this.wanted()[0]] !== target || this.canvasHome[0]
       || ![status.width, status.height].every((v) => Number.isSafeInteger(v) && v > 0) || !Number.isFinite(status.scale) || status.scale <= 0) return null;

@@ -118,6 +118,64 @@ export function registerViewerFitSessionTests(harness: Harness) {
     assert.ok(s.viewerFitPlan());
   });
 
+  for (const state of ["failed", "scaleFailed", "deferred"]) {
+    test(`viewer fit restores after an empty ${state} layout and requires a fresh ticket`, () => {
+      const { s, calls, report, save } = setup();
+      const layout = (state: string) => s.onEvent({ type: "virtualLayout", status: { state, monitors: [], actual: [] } });
+      const start = calls.length;
+      layout("prepared");
+      const previous = s.viewerFitPlan();
+      assert.ok(previous);
+      assert.equal(s.applyViewerFit(previous), true);
+      layout(state);
+      assert.equal(s.viewerFitState, "conflict");
+      assert.deepEqual([s.scaleMode, s.zoom, s.viewerFitTicket], ["native", 1.25, null]);
+      report("ready");
+      assert.equal(s.canFitViewer, false);
+      assert.equal(s.viewerFitPlan(), null);
+      assert.equal(s.undoViewerFit(previous), false);
+
+      layout("ready");
+      assert.equal(s.applyViewerFit(previous), false);
+      const fresh = s.viewerFitPlan();
+      assert.ok(fresh);
+      assert.equal(s.applyViewerFit(fresh), true);
+      assert.equal(s.undoViewerFit(previous), false);
+      assert.equal(s.undoViewerFit(fresh), true);
+      assert.deepEqual([s.scaleMode, s.zoom, save.writes, save.layouts], ["native", 1.25, 0, 0]);
+      assert.ok(!calls.slice(start).some((c) => ["virtualDisplay", "virtualLayout"].includes(c[0])));
+    });
+  }
+
+  test("viewer fit reconciles a latched layout conflict and preserves explicit zoom", () => {
+    const { s, calls, report, save } = setup();
+    const start = calls.length;
+    const previous = s.viewerFitPlan();
+    assert.ok(previous);
+    assert.equal(s.applyViewerFit(previous), true);
+    // A prior layout mismatch can remain latched after the reported layout becomes empty.
+    s.virtualLayoutConflict = true;
+    const ready = { type: "virtualLayout", status: { state: "ready", monitors: [], actual: [] } };
+    s.onEvent(ready);
+    assert.equal(s.viewerFitState, "conflict");
+    assert.deepEqual([s.scaleMode, s.zoom, s.viewerFitTicket], ["native", 1.25, null]);
+    assert.equal(s.canFitViewer, false);
+    assert.equal(s.viewerFitPlan(), null);
+
+    s.resetVirtualDisplays();
+    report("ready");
+    const fresh = s.viewerFitPlan();
+    assert.ok(fresh);
+    assert.equal(s.applyViewerFit(fresh), true);
+    assert.equal(s.undoViewerFit(previous), false);
+    s.setScaleMode("native", 1.5);
+    s.virtualLayoutConflict = true;
+    s.onEvent(ready);
+    assert.equal(s.undoViewerFit(fresh), false);
+    assert.deepEqual([s.scaleMode, s.zoom, save.writes, save.layouts], ["native", 1.5, 1, 0]);
+    assert.ok(!calls.slice(start).some((c) => ["virtualDisplay", "virtualLayout"].includes(c[0])));
+  });
+
   test("viewer fit remains unavailable during follow and after control is withdrawn", () => {
     const h = setup();
     const { s, calls, report } = h;
