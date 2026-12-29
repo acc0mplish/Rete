@@ -3,6 +3,8 @@ import { readFile } from 'node:fs/promises';
 import { performance } from 'node:perf_hooks';
 import { getCACertificates, setDefaultCACertificates } from 'node:tls';
 import * as oidc from 'openid-client';
+import { createLoginDeadline } from './login-deadline.mjs';
+import { FORBIDDEN } from './login-failure.mjs';
 import { requireAdminMfa } from './server/config.mjs';
 import { RequestError } from './server/http.mjs';
 
@@ -12,7 +14,6 @@ const SESSION_REVISION_HEADER = 'x-rete-session-revision';
 const FLOW_SECONDS = 300;
 const SESSION_SECONDS = 1800;
 const SESSION_MS = SESSION_SECONDS * 1000;
-const FORBIDDEN = '<!doctype html><html lang="ko"><meta charset="utf-8"><title>로그인 실패</title><p>로그인할 수 없습니다.</p><a href="/auth/login">다시 로그인</a></html>';
 
 function cookie(name, value, seconds) {
   return `${name}=${value}; Max-Age=${seconds}; Path=/; Secure; HttpOnly; SameSite=Lax`;
@@ -29,10 +30,11 @@ function readCookie(req, name) {
   return value && /^[A-Za-z0-9_-]{43}$/.test(value) ? value : null;
 }
 
-function remember(entries, key, record, capacity, remove = id => entries.delete(id)) {
+function remember(entries, key, record, capacity, remove = id => entries.delete(id),
+  isExpired = (value, now) => value.expires <= now) {
   const now = Date.now();
   for (const [id, value] of entries) {
-    if (value.expires <= now) remove(id);
+    if (isExpired(value, now)) remove(id);
   }
   if (entries.size >= capacity) remove(entries.keys().next().value);
   entries.set(key, record);
@@ -213,9 +215,10 @@ export async function createAuth(config) {
       code_challenge_method: 'S256',
     });
     flows.delete(readCookie(req, FLOW_COOKIE));
+    const deadline = createLoginDeadline(Date.now(), performance.now(), FLOW_SECONDS * 1000);
     remember(flows, browserKey, {
-      state, nonce, verifier, revision, expires: Date.now() + FLOW_SECONDS * 1000, claimed: false,
-    }, 1024);
+      state, nonce, verifier, revision, ...deadline, claimed: false,
+    }, 1024, undefined, (flow, now) => !flow.active(now, performance.now()));
     res.setHeader('Set-Cookie', cookie(FLOW_COOKIE, browserKey, FLOW_SECONDS));
     redirect(res, destination.href);
   }
@@ -223,49 +226,59 @@ export async function createAuth(config) {
   async function callback(req, res, url) {
     const key = readCookie(req, FLOW_COOKIE);
     const flow = flows.get(key);
+    const active = (now = Date.now(), nowMonotonic = performance.now()) =>
+      flows.get(key) === flow && flow.active(now, nowMonotonic);
+    if (!flow) return deny(res);
+    if (!active()) {
+      flows.delete(key);
+      return deny(res);
+    }
     const states = url.searchParams.getAll('state');
-    if (!flow || flow.claimed || flow.expires <= Date.now()
-      || states.length !== 1 || states[0] !== flow.state) {
+    if (flow.claimed || states.length !== 1 || states[0] !== flow.state) {
       return deny(res);
     }
 
     // Claim before yielding. Keep the claim revocable during the token exchange.
     flow.claimed = true;
-    const matchesSession = () => flow.revision === undefined ||
-      flow.revision === currentSession(req)?.revision;
+    const matchesSession = (now, nowMonotonic) => flow.revision === undefined ||
+      flow.revision === currentSession(req, now, nowMonotonic)?.revision;
     try {
       if (!matchesSession()) return deny(res);
       const currentUrl = new URL(callbackUrl);
       currentUrl.search = url.search;
+      if (!active()) return deny(res);
       const tokens = await oidc.authorizationCodeGrant(provider, currentUrl, {
         expectedState: flow.state,
         expectedNonce: flow.nonce,
         pkceCodeVerifier: flow.verifier,
         idTokenExpected: true,
       });
-      if (!matchesSession()) return deny(res);
+      if (!active() || !matchesSession()) return deny(res);
       const claims = tokens.claims();
       const subject = claims?.sub;
-      if (flows.get(key) !== flow || flow.expires <= Date.now()
-        || claims?.iss !== issuerId || typeof subject !== 'string') {
+      if (claims?.iss !== issuerId || typeof subject !== 'string') {
         return deny(res);
       }
       const member = findMember(subject);
+      const mfaSatisfied = adminMfaRequired && hasMfa(claims.amr);
+      if (!active()) return deny(res);
       removeMismatchedSessions(subject, member);
       if (!member) return deny(res);
-      const mfaSatisfied = adminMfaRequired && hasMfa(claims.amr);
       if (adminMfaRequired && member.role === 'admin' && !mfaSatisfied) return deny(res);
       const sessionKey = randomBytes(32).toString('base64url');
-      removeSession(readCookie(req, SESSION_COOKIE));
+      const revision = randomBytes(16).toString('hex');
       const now = Date.now();
+      const nowMonotonic = performance.now();
+      if (!active(now, nowMonotonic) || !matchesSession(now, nowMonotonic)) return deny(res);
+      removeSession(readCookie(req, SESSION_COOKIE));
       remember(sessions, sessionKey, {
         subject,
         memberId: member.id,
         mfaSatisfied,
-        revision: randomBytes(16).toString('hex'),
+        revision,
         startedAt: new Date(now).toISOString(),
         expires: now + SESSION_MS,
-        monotonicExpiry: performance.now() + SESSION_MS,
+        monotonicExpiry: nowMonotonic + SESSION_MS,
         remainingMs: SESSION_MS,
       }, 4096, removeSession);
       advanceLogins(subject);
@@ -275,7 +288,7 @@ export async function createAuth(config) {
       ]);
       redirect(res, '/');
     } finally {
-      flows.delete(key);
+      if (flows.get(key) === flow) flows.delete(key);
     }
   }
 

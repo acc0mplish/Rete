@@ -386,6 +386,123 @@ function rejectedFlow(response) {
   assert.equal(response.headers['set-cookie'], undefined);
 }
 
+test('a frozen wall clock cannot keep an independent login alive at five minutes', async (t) => {
+  const { auth, begin, grant, exchanges } = await fixture(t);
+  const wall = Date.now();
+  const start = 100.25;
+  let monotonic = start;
+  t.mock.method(Date, 'now', () => wall);
+  t.mock.method(performance, 'now', () => monotonic);
+  const flow = await begin();
+  const url = grant(flow, 'frozen-wall');
+
+  monotonic = start + 300_000;
+  rejectedFlow(await completeFlow(auth, flow, url));
+  assert.equal(exchanges(), 0);
+
+  const fresh = await begin();
+  assert.ok(auth.member(signedIn(await completeFlow(auth, fresh, grant(fresh, 'fresh-login')))));
+  assert.equal(exchanges(), 1);
+});
+
+test('reauthentication expiring during token exchange preserves the original session', async (t) => {
+  const setup = await fixture(t);
+  const { auth, begin, grant, exchanges, configuredMember } = setup;
+  const wall = Date.now();
+  const start = 100.25;
+  let monotonic = start;
+  t.mock.method(Date, 'now', () => wall);
+  t.mock.method(performance, 'now', () => monotonic);
+  const session = signedIn(await mfaLogin(setup, 'initial'));
+  const revision = auth.sessionRevision(session);
+  assert.match(revision, /^[a-f0-9]{32}$/);
+  const { cookie } = session.headers;
+  const flow = await begin(cookie);
+  const url = grant(flow, 'expiring-reauthentication', {
+    beforeReply() { monotonic = start + 300_000; },
+  });
+
+  monotonic = start + 299_999.5;
+  const before = exchanges();
+  const response = await completeFlow(auth, flow, url, cookie);
+  assert.equal(exchanges(), before + 1);
+  rejectedFlow(response);
+  assert.equal(auth.member(session), configuredMember);
+  assert.equal(auth.sessionRevision(session), revision);
+});
+
+test('admin MFA reauthentication expiring at issuance preserves the original session', async (t) => {
+  const setup = await fixture(t, { policy: { requireAdminMfa: true } });
+  const { auth, begin, grant, configuredMember } = setup;
+  const wall = Date.now();
+  const start = 100.25;
+  let monotonic = start;
+  t.mock.method(Date, 'now', () => wall);
+  t.mock.method(performance, 'now', () => monotonic);
+  const claims = { amr: ['pwd', 'mfa'] };
+  const session = signedIn(await mfaLogin(setup, 'initial-admin', { claims }));
+  const revision = auth.sessionRevision(session);
+  assert.match(revision, /^[a-f0-9]{32}$/);
+  const { cookie } = session.headers;
+  const flow = await begin(cookie);
+  let roleReads = 0;
+  const url = grant(flow, 'expiry-at-issuance', {
+    claims,
+    beforeReply() {
+      Object.defineProperty(configuredMember, 'role', {
+        get() {
+          // First read validates the original session. Second checks MFA before issuance.
+          if (++roleReads === 2) monotonic = start + 300_000;
+          return 'admin';
+        },
+      });
+    },
+  });
+
+  const response = await completeFlow(auth, flow, url, cookie);
+  assert.equal(monotonic, start + 300_000);
+  rejectedFlow(response);
+  assert.equal(auth.member(session), configuredMember);
+  assert.equal(auth.sessionRevision(session), revision);
+});
+
+test('an expired flow observed with wrong state stays expired after wall clock rollback', async (t) => {
+  const { auth, begin, grant, exchanges } = await fixture(t);
+  const start = Date.now();
+  let wall = start;
+  t.mock.method(Date, 'now', () => wall);
+  t.mock.method(performance, 'now', () => 100.25);
+  const flow = await begin();
+  const url = grant(flow, 'expired-before-rollback');
+
+  wall = start + 300_000;
+  rejectedFlow(await completeFlow(auth, flow, '/auth/callback?state=wrong'));
+  assert.equal(exchanges(), 0);
+
+  wall = start;
+  rejectedFlow(await completeFlow(auth, flow, url));
+  assert.equal(exchanges(), 0);
+});
+
+test('wrong state leaves a flow usable just before both five-minute deadlines', async (t) => {
+  const { auth, begin, grant, exchanges, configuredMember } = await fixture(t);
+  const start = Date.now();
+  const monotonicStart = 100.25;
+  let wall = start;
+  let monotonic = monotonicStart;
+  t.mock.method(Date, 'now', () => wall);
+  t.mock.method(performance, 'now', () => monotonic);
+  const flow = await begin();
+  const url = grant(flow, 'last-valid-login');
+
+  wall = start + 299_999;
+  monotonic = monotonicStart + 299_999.5;
+  rejectedFlow(await completeFlow(auth, flow, '/auth/callback?state=wrong'));
+  assert.equal(exchanges(), 0);
+  assert.equal(auth.member(signedIn(await completeFlow(auth, flow, url))), configuredMember);
+  assert.equal(exchanges(), 1);
+});
+
 test('session-bound flows support reauthentication and account switching', async (t) => {
   const setup = await fixture(t, { withViewer: true });
   const { auth, begin, grant } = setup;
