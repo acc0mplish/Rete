@@ -1,6 +1,8 @@
 import { useEffect, useId, useState, type PointerEvent, type RefObject } from "react";
 import { useLang, type Lang } from "../lib/i18n";
 import { guardMinimapKeyDown, minimapAxis, minimapKey, minimapPointer, viewportRange } from "../lib/minimap";
+import type { MinimapFrameCapability } from "../lib/minimap-frame";
+import MinimapFrame from "./MinimapFrame";
 import "./viewportMinimap.css";
 
 const copy = {
@@ -22,9 +24,10 @@ function measure(host: HTMLDivElement, screen: HTMLDivElement) {
   return x && y ? { x, y, width: screen.offsetWidth, height: screen.offsetHeight } : null;
 }
 
-export default function ViewportMinimap({ hostRef, screen }: {
+export default function ViewportMinimap({ hostRef, screen, frame }: {
   hostRef: RefObject<HTMLDivElement | null>;
   screen: HTMLDivElement;
+  frame?: { sessionId: string; capability: MinimapFrameCapability };
 }) {
   const messages = copy[useLang()];
   const helpId = useId();
@@ -100,6 +103,7 @@ export default function ViewportMinimap({ hostRef, screen }: {
         }}
         onKeyUp={(event) => event.stopPropagation()}
       >
+        {frame && <MinimapFrame hostRef={hostRef} screen={screen} {...frame} />}
         <span
           className="rete-viewport-minimap-window"
           aria-hidden="true"
