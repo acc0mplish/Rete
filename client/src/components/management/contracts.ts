@@ -1,3 +1,4 @@
+import type { EnrollmentHoldInventory } from "./enrollmentHoldTypes.ts";
 import type { RelayNoticeInventory } from "./relayNoticeTypes.ts";
 import type { LinuxPreflight } from "./linuxCapturePath.ts";
 import type { TrustRolloutInventory } from "./trustRolloutTypes.ts";
@@ -1571,7 +1572,7 @@ export interface AssetBatch {
 }
 
 export interface Inventory<Request extends LiveInventoryRequest = InventoryRequest>
-  extends RelayNoticeInventory, TrustRolloutInventory {
+  extends RelayNoticeInventory, TrustRolloutInventory, EnrollmentHoldInventory {
   myLogins?(expected: MyLoginsPage | null, request: {
     readonly scopeRevision: ScopeRevision;
     readonly sessionRevision: string;

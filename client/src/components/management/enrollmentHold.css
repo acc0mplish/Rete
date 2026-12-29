@@ -1,0 +1,65 @@
+.mgmt-hold,
+.mgmt-hold__dialog {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.mgmt-hold__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--klic-component-field-spacing-internal);
+  margin-block-start: var(--klic-component-field-spacing-internal);
+}
+
+.mgmt-hold__actions .org-button {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.mgmt-hold__actions .org-button:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+.mgmt-hold__counts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: var(--klic-component-field-spacing-internal);
+}
+
+.mgmt-hold__counts > div {
+  min-inline-size: 0;
+  padding: var(--klic-component-field-spacing-internal);
+  border: 1px solid var(--klic-component-block-color-border);
+  border-radius: var(--klic-component-card-radius-default);
+  background: var(--klic-component-block-color-soft);
+}
+
+.mgmt-hold__counts dd {
+  margin-inline-start: 0;
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--klic-component-heading-font-weight);
+}
+
+.mgmt-hold__dialog {
+  box-sizing: border-box;
+  inline-size: min(32rem, calc(100% - 2rem));
+  max-block-size: calc(100dvh - 2rem);
+  padding: var(--klic-component-card-spacing-default);
+  border: 1px solid var(--klic-component-block-color-border);
+  border-radius: var(--klic-component-card-radius-default);
+  color: var(--klic-component-block-color-text);
+  background: var(--klic-component-card-background-default);
+  font: inherit;
+}
+
+.mgmt-hold__dialog h3 {
+  margin-block-start: 0;
+}
+
+@media (max-width: 480px) {
+  .mgmt-hold__actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

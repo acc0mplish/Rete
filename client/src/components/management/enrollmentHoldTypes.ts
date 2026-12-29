@@ -1,0 +1,34 @@
+import type { InventoryResult, ScopeRevision } from "./contracts.ts";
+
+export interface EnrollmentHold {
+  readonly scopeRevision: ScopeRevision;
+  readonly revision: string;
+  readonly paused: boolean;
+  readonly sequence: number;
+  readonly approved: number;
+  readonly proofs: number;
+  readonly codes: number;
+  readonly changedAt: string | null;
+}
+
+export interface EnrollmentHoldCommand {
+  readonly action: "pause" | "resume";
+  readonly revision: string;
+  readonly sequence: number;
+}
+
+interface EnrollmentHoldRequest {
+  readonly scopeRevision: ScopeRevision;
+  readonly signal: AbortSignal;
+}
+
+type EnrollmentHoldChangeResult = InventoryResult<EnrollmentHold>
+  | { readonly ok: false; readonly error: { readonly status: 409; readonly code: "stale-review" } };
+
+export interface EnrollmentHoldInventory {
+  getEnrollmentHold?(request: EnrollmentHoldRequest): Promise<InventoryResult<EnrollmentHold>>;
+  changeEnrollmentHold?(
+    command: EnrollmentHoldCommand,
+    request: EnrollmentHoldRequest,
+  ): Promise<EnrollmentHoldChangeResult>;
+}
