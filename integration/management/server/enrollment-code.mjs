@@ -9,6 +9,7 @@ const SUMMARY_PATH = '/api/management/enrollment-code-summary';
 const CHECK_PATH = '/api/development/v1/enrollment-code-check';
 const INVALID = 'invalid-enrollment-code';
 const WINDOW_MS = 60_000;
+const WINDOW_SECONDS = WINDOW_MS / 1000;
 const ATTEMPT_LIMIT = 5;
 const SUMMARY_LIMIT = 20;
 
@@ -51,7 +52,8 @@ export function createEnrollmentCodeLimiter(path, now = Date.now) {
       ON CONFLICT (singleton) DO UPDATE SET observed_at = excluded.observed_at, attempts = excluded.attempts
     `);
     return {
-      take(isCurrent) {
+      take(isCurrent, onDenied) {
+        let retryAfter;
         db.exec('BEGIN IMMEDIATE');
         try {
           // Hold the writer lock across the registry's separate read and the quota update.
@@ -71,12 +73,20 @@ export function createEnrollmentCodeLimiter(path, now = Date.now) {
           if (saved?.observed_at !== observedAt || saved.attempts !== stored) {
             throw new RequestError(503, 'unavailable');
           }
+          if (!allowed) {
+            // Subtract timestamps first to avoid overflowing a safe integer near the clock limit.
+            const ageMs = Math.max(0, currentTime - attempts[0]);
+            const remainingMs = WINDOW_MS - ageMs;
+            retryAfter = Math.max(1, Math.min(WINDOW_SECONDS, Math.ceil(remainingMs / 1000)));
+          }
           db.exec('COMMIT');
-          return allowed;
         } catch (error) {
           db.exec('ROLLBACK');
           throw error;
         }
+        if (retryAfter === undefined) return true;
+        onDenied?.(retryAfter);
+        return false;
       },
       close: () => db.close(),
     };
@@ -111,13 +121,17 @@ export function enrollmentCodeRoutes(registry, origin, limiter, authorize) {
 
   async function check(req, res) {
     let allowed;
+    let retryAfter = WINDOW_SECONDS;
     try {
-      allowed = limiter.take(isCurrent);
+      allowed = limiter.take(isCurrent, seconds => { retryAfter = seconds; });
     } catch (error) {
       if (error instanceof RequestError && error.status === 404) throw error;
       throw new RequestError(503, 'unavailable');
     }
-    if (!allowed) return rejectRequest(res, 429, 'rate-limited');
+    if (!allowed) {
+      res.setHeader('Retry-After', String(retryAfter));
+      return rejectRequest(res, 429, 'rate-limited');
+    }
     if (req.url !== CHECK_PATH) return rejectRequest(res, 400, INVALID);
     const { cookie, origin: suppliedOrigin, authorization } = req.headersDistinct;
     if (cookie || suppliedOrigin || authorization) return rejectRequest(res, 403, 'forbidden');

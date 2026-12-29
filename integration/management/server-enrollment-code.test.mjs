@@ -61,6 +61,9 @@ async function exchange(routes, url, { method = 'POST', body, fields = {}, raw }
 function expect(response, status, code) {
   assert.equal(response.status, status);
   assert.equal(response.headers['Cache-Control'], 'no-store');
+  if (status !== 429) {
+    assert.equal(Object.keys(response.headers).some(name => name.toLowerCase() === 'retry-after'), false);
+  }
   if (code) assert.equal(response.body.code === code, true, 'Expected fixed error code');
 }
 
@@ -174,6 +177,7 @@ test('installation rejects credentials and malformed input and masks failures be
   }
   const limited = await exchange(routes, checkPath, { fields: { 'x-forwarded-for': '192.0.2.7' } });
   expect(limited, 429, 'rate-limited');
+  assert.equal(limited.headers['Retry-After'], '60');
   assert.equal(limited.read(), false);
   assert.equal(calls, 2);
 });
@@ -306,13 +310,14 @@ test('separate check routes share a persistent rolling quota across forwarded ad
   let routes = [openRoute(), openRoute()];
   const body = installBody();
   let address = 0;
-  async function check(route, allowed) {
+  async function check(route, allowed, retryAfter) {
     const callsBefore = calls;
     const ip = `192.0.2.${++address}`;
     const response = await exchange(route, checkPath, {
       body, fields: { forwarded: `for=${ip}`, 'x-forwarded-for': ip },
     });
     expect(response, allowed ? 200 : 429, allowed ? undefined : 'rate-limited');
+    if (!allowed) assert.equal(response.headers['Retry-After'], retryAfter);
     assert.equal(response.read(), allowed);
     assert.equal(calls, callsBefore + Number(allowed));
   }
@@ -321,19 +326,21 @@ test('separate check routes share a persistent rolling quota across forwarded ad
     time = 100_000 + index * 1_000;
     await check(routes[index % 2], true);
   }
-  await check(routes[1], false);
+  await check(routes[1], false, '56');
+  time++;
+  await check(routes[0], false, '56');
 
   for (const limiter of limiters.splice(0)) limiter.close();
   time = 90_000;
   routes = [openRoute(), openRoute()];
-  await check(routes[0], false);
+  await check(routes[0], false, '60');
 
   for (let index = 0; index < 5; index++) {
     time = 159_999 + index * 1_000;
-    await check(routes[0], false);
+    await check(routes[0], false, '1');
     time++;
     await check(routes[1], true);
-    await check(routes[0], false);
+    await check(routes[0], false, index < 4 ? '1' : '56');
   }
 });
 
