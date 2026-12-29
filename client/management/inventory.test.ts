@@ -73,6 +73,50 @@ test("policy preview posts the scoped draft and validates every response row", a
   }
 });
 
+test("view-only policy preview posts the exact draft and rejects fabricated policy reports", async t => {
+  const draft = { ...policyDraft, module: "session.view-only" } as const;
+  const first = {
+    id: "pc1", generation: 1, groupId, organization: "allow", group: "approval_required",
+    device: "deny", proposed: "deny", conflict: true, local: "unknown", effective: "unknown",
+  };
+  const second = {
+    ...first, id: "pc2", groupId: "d".repeat(64), group: null, device: null, proposed: "allow", conflict: false,
+  };
+  const preview = { scopeRevision: request.scopeRevision, module: draft.module, items: [first, second] };
+  let body: unknown = preview;
+  const fetch = t.mock.method(globalThis, "fetch", async (_url: string, _init: RequestInit) => Response.json(body));
+  // Exercise the new wire value before the draft type is widened.
+  const run = () => inventory.previewPolicy!(draft as unknown as PolicyDraft, request);
+
+  assert.deepEqual(await run(), { ok: true, data: preview });
+  assert.deepEqual(fetch.mock.calls[0].arguments, ["/api/management/policy-preview", {
+    ...fetchOptions, method: "POST", referrerPolicy: "strict-origin", signal: request.signal,
+    headers: {
+      Accept: "application/json", "Content-Type": "application/json", "X-Rete-Scope-Revision": request.scopeRevision,
+      "X-Rete-Policy-Observation": "1",
+    },
+    body: JSON.stringify(draft),
+  }]);
+
+  body = { ...preview, module: "terminal" };
+  assert.deepEqual(await run(), unavailable, "rejects a mismatched response module");
+
+  const observation = { version: 2, receivedAt: "2026-12-27T00:00:00.000Z" };
+  const changes = {
+    "wrong proposed decision": { proposed: "approval_required" },
+    "wrong conflict flag": { conflict: false },
+    "unexpected observation": { observation },
+    "null observation": { observation: null },
+    "reported local value": { local: "allow" },
+    "reported effective value": { effective: "deny" },
+    "well-formed report for a supported module": { observation, local: "allow", effective: "approval_required" },
+  };
+  for (const [label, change] of Object.entries(changes)) {
+    body = { ...preview, items: [{ ...first, ...change }, second] };
+    assert.deepEqual(await run(), unavailable, label);
+  }
+});
+
 test("policy preview isolates draft errors and preserves authorization when aborted", async t => {
   let status = 400;
   let code = "invalid-preview";

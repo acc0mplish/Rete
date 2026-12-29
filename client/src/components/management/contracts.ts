@@ -1143,10 +1143,11 @@ export type SiteReviewResult = InventoryResult<SiteReview>
   | { readonly ok: false; readonly error: { readonly status: 409; readonly code: "stale-review" } };
 
 export type PolicyModule = "terminal" | "clipboard.text-image";
+export type PolicyPreviewModule = PolicyModule | "session.view-only";
 export type PolicyAction = "deny" | "approval_required" | "allow";
 
 export interface PolicyDraft {
-  readonly module: PolicyModule;
+  readonly module: PolicyPreviewModule;
   readonly organization: PolicyAction;
   readonly group: { readonly id: string; readonly action: PolicyAction } | null;
   readonly device: { readonly id: DeviceId; readonly action: PolicyAction } | null;
@@ -1169,7 +1170,7 @@ export interface PolicyPreviewItem {
 
 export interface PolicyPreview {
   readonly scopeRevision: ScopeRevision;
-  readonly module: PolicyModule;
+  readonly module: PolicyPreviewModule;
   readonly items: readonly PolicyPreviewItem[];
 }
 

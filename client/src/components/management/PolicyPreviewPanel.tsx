@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type {
-  DeviceRow, Inventory, InventoryError, PolicyAction, PolicyDraft, PolicyModule,
-  PolicyPreview, PolicyPreviewResult, ScopeRevision,
+  DeviceRow, Inventory, InventoryError, PolicyAction, PolicyDraft,
+  PolicyPreview, PolicyPreviewModule, PolicyPreviewResult, ScopeRevision,
 } from "./contracts.ts";
 import { PolicyPreviewResults } from "./PolicyPreviewResults.tsx";
 import "./policyPreview.css";
@@ -64,7 +64,7 @@ export function PolicyPreviewPanel({ rows, inventory, scopeRevision, onAccessErr
   onStale: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [module, setModule] = useState<PolicyModule>("terminal");
+  const [module, setModule] = useState<PolicyPreviewModule>("terminal");
   const [organization, setOrganization] = useState<PolicyAction>("deny");
   const [group, setGroup] = useState("");
   const [groupAction, setGroupAction] = useState<PolicyAction>("deny");
@@ -135,9 +135,10 @@ export function PolicyPreviewPanel({ rows, inventory, scopeRevision, onAccessErr
       <fieldset>
         <legend>정책 초안</legend>
         <label>모듈
-          <select data-testid="policy-module" value={module} onChange={event => setModule(event.target.value as PolicyModule)}>
+          <select data-testid="policy-module" value={module} onChange={event => setModule(event.target.value as PolicyPreviewModule)}>
             <option value="terminal">터미널</option>
             <option value="clipboard.text-image">텍스트·이미지 클립보드</option>
+            <option value="session.view-only">보기 전용 세션 요청</option>
           </select>
         </label>
         <ActionSelect label="조직 규칙" testId="policy-organization" value={organization} onChange={setOrganization} />
@@ -157,6 +158,9 @@ export function PolicyPreviewPanel({ rows, inventory, scopeRevision, onAccessErr
         {device && <ActionSelect label="기기 규칙" testId="policy-device-action" value={deviceAction} onChange={setDeviceAction} />}
         <button data-testid="policy-submit" type="submit" disabled={!targets || state.kind === "loading"}>초안 비교</button>
       </fieldset>
+      {module === "session.view-only" && <p>
+        이 초안은 현장 잠금 설정을 변경하지 않습니다. 보기 전용 세션 요청을 거부해도 원격 입력이 허용되지는 않습니다.
+      </p>}
     </form>}
     {state.kind === "loading" && <p role="status">정책 초안을 비교하는 중입니다.</p>}
     {state.kind === "error" && <p role="alert">{state.message}</p>}

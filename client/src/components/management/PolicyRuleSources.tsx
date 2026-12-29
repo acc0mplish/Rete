@@ -24,14 +24,23 @@ const filterLabels: Readonly<Record<SourceFilter, string>> = {
   localDeny: "로컬 거부 차이",
 };
 
-export function PolicyRuleSourceFields({ item }: { readonly item: PolicyPreviewItem }) {
-  const projection = localProjection(item);
-
+export function PolicyRuleSourceFields({ item, viewOnly = false }: {
+  readonly item: PolicyPreviewItem;
+  readonly viewOnly?: boolean;
+}) {
   return <>
     <dt>결정 출처</dt>
     <dd data-testid="policy-sources">
       {ruleSources(item).map((source) => sourceLabels[source]).join(" · ")}
     </dd>
+    {!viewOnly && <PolicyLocalSourceFields item={item} />}
+  </>;
+}
+
+function PolicyLocalSourceFields({ item }: { readonly item: PolicyPreviewItem }) {
+  const projection = localProjection(item);
+
+  return <>
     {localDenialGap(item) && <>
       <dt>로컬 거부 차이</dt>
       <dd data-testid="policy-local-gap">
@@ -49,11 +58,29 @@ export function PolicyRuleSourceFields({ item }: { readonly item: PolicyPreviewI
   </>;
 }
 
-export function PolicySourceFilter({ items, value, onChange }: {
+export function PolicySourceFilter({ items, viewOnly = false, value, onChange }: {
   readonly items: readonly PolicyPreviewItem[];
+  readonly viewOnly?: boolean;
   readonly value: SourceFilter;
   readonly onChange: (value: SourceFilter) => void;
 }) {
+  return <>
+    <p>초안은 거부, 승인 필요, 허용 순으로 우선하며, 여러 출처가 함께 예상값을 결정할 수 있습니다.</p>
+    {!viewOnly && <PolicyLocalSourceSummary items={items} />}
+    <label className="rm-policy-results-filter">
+      결정 출처 필터
+      <select data-testid="policy-source-filter" value={value} onChange={(event) =>
+        onChange(event.currentTarget.value as SourceFilter)
+      }>
+        {Object.entries(filterLabels).filter(([option]) => !viewOnly || option !== "localDeny").map(([option, label]) =>
+          <option key={option} value={option}>{label}</option>
+        )}
+      </select>
+    </label>
+  </>;
+}
+
+function PolicyLocalSourceSummary({ items }: { readonly items: readonly PolicyPreviewItem[] }) {
   const localGapCount = items.filter(localDenialGap).length;
   const projectionCounts = { deny: 0, approval_required: 0, allow: 0, unknown: 0 };
   for (const item of items) {
@@ -61,7 +88,6 @@ export function PolicySourceFilter({ items, value, onChange }: {
   }
 
   return <>
-    <p>초안은 거부, 승인 필요, 허용 순으로 우선하며, 여러 출처가 함께 예상값을 결정할 수 있습니다.</p>
     <p>
       전체에서 로컬 거부 차이 {localGapCount}대.
       기기 보고와 초안을 대조한 결과이며, 실제 집행 여부, 실행 가능 여부, 차이의 원인은 확인할 수 없습니다.
@@ -72,15 +98,5 @@ export function PolicySourceFilter({ items, value, onChange }: {
       ).join(" · ")}.
     </p>
     <p>보고된 로컬 설정이 유지된다고 가정합니다. 실제 정책 집행 여부와 기기 권한 상태는 판단할 수 없습니다.</p>
-    <label className="rm-policy-results-filter">
-      결정 출처 필터
-      <select data-testid="policy-source-filter" value={value} onChange={(event) =>
-        onChange(event.currentTarget.value as SourceFilter)
-      }>
-        {Object.entries(filterLabels).map(([option, label]) =>
-          <option key={option} value={option}>{label}</option>
-        )}
-      </select>
-    </label>
   </>;
 }

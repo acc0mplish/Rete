@@ -66,6 +66,47 @@ function render(selection: readonly DeviceRow[] = rows, result: PolicyPreview = 
   return renderToStaticMarkup(createElement(view.PolicyPreviewResults, { preview: result, rows: selection }));
 }
 
+test("renders view-only request scope and draft decisions without device report comparisons", () => {
+  const html = render(rows, {
+    ...preview,
+    module: "session.view-only" as PolicyPreview["module"],
+  });
+
+  const scope = html.match(/<p\b[^>]*data-testid="policy-view-only-scope"[^>]*>(.*?)<\/p>/)?.[1];
+  assert.ok(scope, "expected a view-only scope paragraph");
+  for (const phrase of ["보기 전용 세션 요청", "현장 잠금", "원격 입력", "미확인"]) {
+    assert.ok(scope.includes(phrase), phrase);
+  }
+
+  const renderedRows = html.split('data-testid="policy-row">').slice(1);
+  assert.equal(renderedRows.length, rows.length);
+  for (const [index, [decision, source]] of [
+    ["승인 필요", "그룹"], ["거부", "기기"], ["허용", "조직"],
+  ].entries()) {
+    const row = renderedRows[index];
+    assert.ok(row.includes(`data-testid="policy-proposed"><strong>${decision}</strong>`));
+    assert.ok(row.includes(`data-testid="policy-sources">${source}</dd>`));
+    assert.match(row, /<dt>로컬 정책<\/dt><dd>미확인<\/dd><dt>실제 적용<\/dt><dd>미확인<\/dd>/);
+  }
+
+  const sourceOptions = html.match(/<select[^>]*data-testid="policy-source-filter"[^>]*>(.*?)<\/select>/)?.[1];
+  assert.ok(sourceOptions);
+  assert.deepEqual(
+    Array.from(sourceOptions.matchAll(/<option value="([^"]+)"/g), ([, value]) => value),
+    ["all", "organization", "group", "device", "multiple"],
+  );
+  assert.doesNotMatch(html, /마지막 기기 보고 유효값과 비교합니다|기기 보고와 초안을 대조한 결과|보고된 로컬 설정이 유지된다고 가정합니다/);
+  assert.doesNotMatch(html, /로컬 거부 차이|data-testid="policy-(observation|comparison|local-gap)"/);
+});
+
+test("omits the view-only request scope for terminal and clipboard previews", () => {
+  for (const module of ["terminal", "clipboard.text-image"] as const) {
+    const html = render(rows, { ...preview, module });
+    assert.match(html, /data-testid="policy-results"/, module);
+    assert.doesNotMatch(html, /data-testid="policy-view-only-scope"|보기 전용 세션 요청/, module);
+  }
+});
+
 test("renders selected order, rule sources, outcomes, conflicts and unknown policies", () => {
   const html = render();
   assert.match(html, /data-testid="policy-results"/);

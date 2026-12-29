@@ -1,5 +1,5 @@
 import type {
-  PolicyAction, PolicyDraft, PolicyPreview, ScopeRevision,
+  PolicyAction, PolicyDraft, PolicyPreview, PolicyPreviewModule, ScopeRevision,
 } from "../src/components/management/contracts.ts";
 
 const GROUP_ID = /^[0-9a-f]{64}$/;
@@ -14,8 +14,9 @@ function hasKeys(value: unknown, keys: readonly string[]): value is Record<strin
     Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
 }
 
-function validObservation(item: Record<string, unknown>): boolean {
+function validObservation(item: Record<string, unknown>, module: PolicyPreviewModule): boolean {
   if (!Object.hasOwn(item, "observation")) return item.local === "unknown" && item.effective === "unknown";
+  if (module === "session.view-only") return false;
   const observation = item.observation;
   if ((item.local !== "allow" && item.local !== "deny") ||
       !ACTIONS.some(action => action === item.effective) ||
@@ -36,7 +37,8 @@ export function validPolicyPreview(
   data: unknown, draft: PolicyDraft, scopeRevision: ScopeRevision,
 ): data is PolicyPreview {
   if (!hasKeys(data, ["scopeRevision", "module", "items"]) || data.scopeRevision !== scopeRevision ||
-      (data.module !== "terminal" && data.module !== "clipboard.text-image") || data.module !== draft.module ||
+      (data.module !== "terminal" && data.module !== "clipboard.text-image" && data.module !== "session.view-only") ||
+      data.module !== draft.module ||
       !Array.isArray(data.items) || data.items.length !== draft.targets.length ||
       data.items.length < 1 || data.items.length > 100) return false;
 
@@ -48,7 +50,7 @@ export function validPolicyPreview(
         typeof item.id !== "string" || item.id !== draft.targets[index].id || seen.has(item.id) ||
         typeof item.generation !== "number" || !Number.isSafeInteger(item.generation) || item.generation < 1 ||
         (item.groupId !== null && (typeof item.groupId !== "string" || !GROUP_ID.test(item.groupId))) ||
-        item.organization !== draft.organization || !validObservation(item)) {
+        item.organization !== draft.organization || !validObservation(item, data.module)) {
       return false;
     }
     seen.add(item.id);

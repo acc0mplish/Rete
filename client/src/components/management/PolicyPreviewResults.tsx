@@ -73,6 +73,7 @@ export function PolicyPreviewResults({ preview, rows }: {
   if (selection.preview !== preview) setSelection({ preview, filter, sourceFilter });
 
   const { items } = preview;
+  const viewOnly = preview.module === "session.view-only";
   if (rows.length !== items.length || rows.some((row, index) =>
     row.id !== items[index].id || (row.group?.id ?? null) !== items[index].groupId
   )) {
@@ -86,8 +87,10 @@ export function PolicyPreviewResults({ preview, rows }: {
   for (const item of items) {
     counts[item.proposed]++;
     if (item.conflict) conflicts++;
-    comparisons[comparison(item)]++;
-    impacts[policyImpact(item)]++;
+    if (!viewOnly) {
+      comparisons[comparison(item)]++;
+      impacts[policyImpact(item)]++;
+    }
   }
 
   const sitesByGroupLabel = new Map<string, Set<string>>();
@@ -105,29 +108,36 @@ export function PolicyPreviewResults({ preview, rows }: {
 
   return <section className="rm-policy-results" aria-label="정책 미리보기 결과" data-testid="policy-results">
     <h4>정책 미리보기 결과</h4>
+    {viewOnly && <p data-testid="policy-view-only-scope">
+      보기 전용 세션 요청 초안은 현장 잠금 설정을 변경하지 않습니다.
+      초안의 거부는 원격 입력 허용이나 보기 전용 강제 해제를 뜻하지 않습니다.
+      기기 보고가 지원되지 않아 로컬 설정, 유효값, 실제 적용 여부는 미확인입니다.
+    </p>}
     <p>정책 초안은 저장·발행되지 않습니다.</p>
     <p role="status">
       전체 {items.length}대 · 거부 {counts.deny}대 · 승인 필요 {counts.approval_required}대 · 허용 {counts.allow}대 · 충돌 {conflicts}대
     </p>
-    <p aria-label="초안 비교 요약">
-      초안 대비 일치 {comparisons.same}대 · 차이 {comparisons.different}대 · 미확인 {comparisons.unknown}대
-    </p>
-    {comparisons.same + comparisons.different > 0 && <p>기기 보고 기준으로 대조합니다. 실제 적용 여부와 인증 여부는 확인할 수 없습니다.</p>}
-    <p data-testid="policy-impact-summary" aria-label="로컬 반영 후 예상 영향 요약">
-      로컬 반영 후 {impactLabels.stricter} {impacts.stricter}대 · {impactLabels.looser} {impacts.looser}대 · {impactLabels.unchanged} {impacts.unchanged}대 · {impactLabels.unverified} {impacts.unverified}대
-    </p>
-    <p>기존 로컬 설정을 유지한다고 가정해 마지막 기기 보고 유효값과 비교합니다. 실제 적용 여부는 확인할 수 없습니다.</p>
+    {!viewOnly && <>
+      <p aria-label="초안 비교 요약">
+        초안 대비 일치 {comparisons.same}대 · 차이 {comparisons.different}대 · 미확인 {comparisons.unknown}대
+      </p>
+      {comparisons.same + comparisons.different > 0 && <p>기기 보고 기준으로 대조합니다. 실제 적용 여부와 인증 여부는 확인할 수 없습니다.</p>}
+      <p data-testid="policy-impact-summary" aria-label="로컬 반영 후 예상 영향 요약">
+        로컬 반영 후 {impactLabels.stricter} {impacts.stricter}대 · {impactLabels.looser} {impacts.looser}대 · {impactLabels.unchanged} {impacts.unchanged}대 · {impactLabels.unverified} {impacts.unverified}대
+      </p>
+      <p>기존 로컬 설정을 유지한다고 가정해 마지막 기기 보고 유효값과 비교합니다. 실제 적용 여부는 확인할 수 없습니다.</p>
+    </>}
     <label className="rm-policy-results-filter">
-      초안·로컬 반영 결과 필터
+      {viewOnly ? "초안 결과 필터" : "초안·로컬 반영 결과 필터"}
       <select data-testid="policy-result-filter" value={filter} onChange={(event) =>
         setSelection({ preview, filter: event.currentTarget.value as ResultFilter, sourceFilter })
       }>
-        {Object.entries(filterLabels).map(([value, label]) =>
+        {Object.entries(filterLabels).filter(([value]) => !viewOnly || value === "all" || value === "conflict").map(([value, label]) =>
           <option key={value} value={value}>{label}</option>
         )}
       </select>
     </label>
-    <PolicySourceFilter items={items} value={sourceFilter} onChange={(sourceFilter) =>
+    <PolicySourceFilter items={items} viewOnly={viewOnly} value={sourceFilter} onChange={(sourceFilter) =>
       setSelection({ preview, filter, sourceFilter })
     } />
     <p aria-live="polite">
@@ -148,14 +158,14 @@ export function PolicyPreviewResults({ preview, rows }: {
             <dt>기기 규칙</dt><dd>{item.device === null ? "없음" : actionLabels[item.device]}</dd>
             <dt>예상값</dt><dd data-testid="policy-proposed"><strong>{actionLabels[item.proposed]}</strong></dd>
             <dt>충돌</dt><dd>{item.conflict ? "있음" : "없음"}</dd>
-            <PolicyRuleSourceFields item={item} />
-            <dt>기기 보고 유효값 대비</dt><dd data-testid="policy-impact">{impactLabels[policyImpact(item)]}</dd>
-            {!item.observation && <>
+            <PolicyRuleSourceFields item={item} viewOnly={viewOnly} />
+            {!viewOnly && <><dt>기기 보고 유효값 대비</dt><dd data-testid="policy-impact">{impactLabels[policyImpact(item)]}</dd></>}
+            {(viewOnly || !item.observation) && <>
               <dt>로컬 정책</dt><dd>미확인</dd>
               <dt>실제 적용</dt><dd>미확인</dd>
             </>}
           </dl>
-          {item.observation && <dl className="rm-policy-observation" data-testid="policy-observation">
+          {!viewOnly && item.observation && <dl className="rm-policy-observation" data-testid="policy-observation">
             <dt>기기 보고 로컬 정책</dt><dd>{item.local === "unknown" ? "미확인" : actionLabels[item.local]}</dd>
             <dt>기기 보고 유효값</dt><dd>{item.effective === "unknown" ? "미확인" : actionLabels[item.effective]}</dd>
             <dt>정책 버전</dt><dd>{item.observation.version}</dd>

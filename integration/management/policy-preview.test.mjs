@@ -298,3 +298,78 @@ test('preview rejects inactive and changed installation bindings', t => {
     .run(device.generation, device.id)
   assert.throws(() => registry.previewPolicy(admin, body), missing)
 })
+
+test('view-only preview preserves draft precedence and isolates terminal observations in both modes', t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  const { registry, db, devices: [device], detail, assignGroup, draft } = fixture(t, 3)
+  const { audit, snapshot } = inspectAudit(t, db)
+  assignGroup(device.id, 'Office')
+  const groupId = detail(device.id).group.id
+  const terminal = { version: 2, local: 'deny', effective: 'deny' }
+  registry.report(device.fingerprint, {
+    id: device.id, generation: device.generation, sequence: 1, os: 'linux', version: '1.2.3',
+    policyObservation: { terminal },
+  })
+  const receivedAt = detail(device.id).lastReportAt
+  assert.ok(receivedAt)
+
+  const body = {
+    ...draft(['pc3', device.id, 'pc2']), module: 'session.view-only',
+    group: { id: groupId, action: 'deny' },
+    device: { id: device.id, action: 'approval_required' },
+  }
+  const expected = {
+    scopeRevision: registry.me(admin).scopeRevision, module: body.module,
+    items: [
+      {
+        id: 'pc3', generation: 3, groupId: null, organization: 'allow',
+        group: null, device: null, proposed: 'allow', conflict: false,
+        local: 'unknown', effective: 'unknown',
+      },
+      {
+        id: device.id, generation: device.generation, groupId, organization: 'allow',
+        group: 'deny', device: 'approval_required', proposed: 'deny', conflict: true,
+        local: 'unknown', effective: 'unknown',
+      },
+      {
+        id: 'pc2', generation: 2, groupId: null, organization: 'allow',
+        group: null, device: null, proposed: 'allow', conflict: false,
+        local: 'unknown', effective: 'unknown',
+      },
+    ],
+  }
+  const before = snapshot()
+  let preview
+  assert.doesNotThrow(() => { preview = registry.previewPolicy(admin, body) })
+  assert.deepEqual(preview, expected)
+  assert.deepEqual(registry.previewPolicy(admin, body, true), expected)
+  assert.deepEqual(registry.previewPolicy(admin, { ...body, module: 'terminal' }, true), {
+    ...expected, module: 'terminal',
+    items: [expected.items[0], {
+      ...expected.items[1], local: terminal.local, effective: terminal.effective,
+      observation: { version: terminal.version, receivedAt },
+    }, expected.items[2]],
+  })
+  assert.deepEqual(snapshot(), before)
+  assert.deepEqual(audit(), [
+    auditRow(body.module, 3, 0, 0),
+    auditRow(body.module, 3, 1, 0),
+    auditRow('terminal', 3, 1, 1),
+  ])
+})
+
+test('view-only preview rejects viewers and stale targets without auditing either mode', t => {
+  const { registry, db, assignGroup, draft } = fixture(t)
+  const { audit } = inspectAudit(t, db)
+  const body = { ...draft(), module: 'session.view-only' }
+  assignGroup('pc1', 'Office')
+  assert.notEqual(draft().targets[0].editVersion, body.targets[0].editVersion)
+
+  for (const options of [[], [true]]) {
+    assert.throws(() => registry.previewPolicy(viewer, body, ...options), {
+      status: 403, code: 'forbidden',
+    })
+    assert.throws(() => registry.previewPolicy(admin, body, ...options), stale)
+  }
+  assert.deepEqual(audit(), [])
+})
