@@ -7,6 +7,7 @@ import { t, useT } from "../lib/i18n";
 import { pageFullscreen } from "../lib/keyboard-lock";
 import { sessionStateText } from "../lib/messages";
 import { OS } from "../lib/platform";
+import type { SessionPowerBinding } from "../lib/session-power-binding";
 import { store, useSession, useSessionTitle, useStore } from "../lib/store";
 import { FONT_SIZES, termErrorText, type TerminalSession } from "../lib/terminal";
 import { IconInfo, IconPlus, IconPower, IconRefresh, IconTerminal, IconTrash, IconWarn } from "./Icons";
@@ -29,7 +30,7 @@ function TermHost({ s }: { s: TerminalSession }) {
   return <div ref={ref} className="term-stage-host" inert={s.termState === "choosing"} />;
 }
 
-export function TerminalView({ s }: { s: TerminalSession }) {
+export function TerminalView({ s, powerBinding }: { s: TerminalSession; powerBinding?: SessionPowerBinding | null }) {
   useT();
   useSession(s);
   const immersive = useStore((st) => st.immersive);
@@ -46,6 +47,10 @@ export function TerminalView({ s }: { s: TerminalSession }) {
   const rttClass = rtt == null ? "" : rtt < 60 ? "good" : rtt < 150 ? "ok" : "bad";
   const live = s.state === "live";
   const number = s.number;
+  const closed = s.state === "closed";
+  useLayoutEffect(() => {
+    if (closed && powerBinding?.controllerFor(s)) void powerBinding.end();
+  }, [closed, powerBinding, s]);
 
   const fullscreen = async () => {
     await toggleFullscreen();
@@ -54,7 +59,7 @@ export function TerminalView({ s }: { s: TerminalSession }) {
 
   return (
     <div className={`session-view terminal-view ${immersive ? "immersive" : ""}`}>
-      <SessionToolbar fullscreen={immersive}>
+      <SessionToolbar fullscreen={immersive} powerOwner={{ session: s, binding: live ? powerBinding : null }}>
         <div className="addr">
           <div className="addr-title">
             <span className={`dot ${s.state}`} />

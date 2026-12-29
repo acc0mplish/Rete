@@ -1,0 +1,43 @@
+.session-power-control {
+  flex: 0 0 auto;
+}
+
+.session-power-control button {
+  min-block-size: var(--klic-component-button-size-default-height, 2rem);
+  padding-inline: var(--klic-component-field-spacing-internal, .5rem);
+  border: 1px solid var(--klic-component-block-color-control-border, var(--border-2, GrayText));
+  border-radius: var(--klic-component-card-radius-default, var(--r-md));
+  background: var(--klic-component-block-color-surface, var(--well, ButtonFace));
+  color: var(--klic-component-block-color-text, var(--text, CanvasText));
+  overflow-wrap: anywhere;
+}
+
+.session-power-control button:enabled:hover,
+.session-power-trigger[aria-expanded="true"] {
+  background: var(--klic-component-block-color-selected, var(--press, ButtonFace));
+}
+
+.session-power-control button:disabled {
+  color: var(--klic-component-block-color-muted, var(--text-3, GrayText));
+}
+
+.session-power-control button:focus-visible {
+  outline: 2px solid var(--klic-component-interaction-focus-color, var(--primary, Highlight));
+  outline-offset: -2px;
+}
+
+.session-power-trigger {
+  max-inline-size: 6rem;
+  font-size: var(--klic-component-block-typography-label-font-size, .8125rem);
+  white-space: normal;
+}
+
+.session-power-control .session-power-popover {
+  inline-size: min(18rem, calc(100vw - 16px));
+  max-block-size: var(--pop-max-h);
+  padding: var(--klic-component-field-spacing-internal, .5rem);
+  overflow: auto;
+  border-color: var(--klic-component-block-color-border, var(--border, GrayText));
+  background: var(--klic-component-block-color-surface, var(--well, Canvas));
+  color: var(--klic-component-block-color-text, var(--text, CanvasText));
+}

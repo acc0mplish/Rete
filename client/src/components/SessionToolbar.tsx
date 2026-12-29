@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "../lib/api";
 import { useT } from "../lib/i18n";
+import type { SessionPowerOwner } from "../lib/session-power-binding";
 import { store, useStore } from "../lib/store";
 import { TOOLBAR_EDGES, watchToolbarEdge } from "../lib/toolbar";
 import { useLocalToolEnabled } from "../modules/local-tools";
@@ -8,6 +9,9 @@ import { IconExpand, IconShrink, IconToolbar } from "./Icons";
 import { Popover } from "./Popover";
 import { useToolbarPreferences } from "./ToolbarPreferences";
 const LocalPower = import.meta.env.VITE_RETE_LOCAL_POWER === "1" ? lazy(() => import("./LocalPower")) : null;
+const SessionPowerControl = import.meta.env.VITE_RETE_LOCAL_POWER === "1"
+  ? lazy(() => import("./SessionPowerControl"))
+  : null;
 const KeystrokeDisplay = import.meta.env.VITE_RETE_KEYSTROKE === "1"
   ? lazy(() => import("./KeystrokeDisplay"))
   : null;
@@ -15,15 +19,18 @@ const TextSend = import.meta.env.VITE_RETE_TEXT_SEND === "1" && import.meta.env.
   ? lazy(() => import("./TextSend"))
   : null;
 /** 桌面、终端和单独窗口共用。只有网页版的应用弹窗从顶部唤出工具栏。 */
-export function SessionToolbar({ fullscreen, popout = false, application = false, children }: {
+export function SessionToolbar({ fullscreen, popout = false, application = false, powerOwner, children }: {
   fullscreen: boolean;
   popout?: boolean;
   application?: boolean;
+  powerOwner?: SessionPowerOwner;
   children: ReactNode;
 }) {
   const edge = useStore((st) => fullscreen ? st.toolbarEdge : application ? "top" : undefined);
   const preferences = useToolbarPreferences(api.kind, fullscreen);
   const powerStateEnabled = useLocalToolEnabled("ui.power-state");
+  const binding = SessionPowerControl && powerStateEnabled && !popout && !application ? powerOwner?.binding : undefined;
+  const controller = binding && powerOwner ? binding.controllerFor(powerOwner.session) : undefined;
   const pinned = fullscreen && preferences?.autoHide === false;
   const bar = useRef<HTMLElement>(null);
   // 在全屏中切换连接时鼠标还在工具栏上，先显示新工具栏。
@@ -53,6 +60,9 @@ export function SessionToolbar({ fullscreen, popout = false, application = false
         )}
         {KeystrokeDisplay && !popout && !application && (
           <Suspense fallback={null}><KeystrokeDisplay toolbar={bar} /></Suspense>
+        )}
+        {SessionPowerControl && binding && controller && (
+          <Suspense key={binding.id} fallback={null}><SessionPowerControl controller={controller} /></Suspense>
         )}
         {LocalPower && powerStateEnabled && (
           <Suspense fallback={null}><LocalPower toolbar={bar} /></Suspense>
