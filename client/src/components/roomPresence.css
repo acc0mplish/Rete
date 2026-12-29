@@ -1,0 +1,58 @@
+.room-presence {
+  --presence-gap: var(--klic-component-field-spacing-internal, .5rem);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--presence-gap);
+  min-inline-size: 0;
+  padding: var(--presence-gap);
+  border: 1px solid var(--klic-component-block-color-border, #dfe5ee);
+  border-radius: var(--klic-component-card-radius-default, .25rem);
+  background: var(--klic-component-card-background-default, #fff);
+  color: var(--klic-component-block-color-text, #132c46);
+  overflow-wrap: anywhere;
+}
+
+.room-presence :is(h2, p, ul) { margin: 0; }
+.room-presence ul { padding: 0; list-style: none; }
+
+.room-presence li {
+  padding: var(--presence-gap);
+  border-inline-start: .25rem solid var(--presence-ink);
+}
+
+.room-presence__screen {
+  display: block;
+  inline-size: 100%;
+  block-size: auto;
+  overflow: hidden;
+  background: var(--klic-primitive-color-blue-050, #eaf0fb);
+}
+
+.room-presence .viewer-1 { --presence-ink: var(--klic-component-button-background-default, #2641b9); }
+.room-presence .viewer-2 { --presence-ink: var(--klic-primitive-color-green-700, #07714d); }
+.room-presence .viewer-3 { --presence-ink: var(--klic-primitive-color-purple-700, #79398a); }
+
+.room-presence__cursor { fill: var(--presence-ink); }
+.room-presence__annotation { stroke: var(--presence-ink); stroke-width: 3px; }
+.room-presence__annotation.viewer-2 { stroke-dasharray: 7 3; }
+.room-presence__annotation.viewer-3 { stroke-dasharray: 2 3; }
+
+.room-presence__entry,
+.room-presence__cursor-label { display: block; }
+
+.room-presence button {
+  max-inline-size: 100%;
+  min-block-size: var(--klic-component-button-size-default-height, 2rem);
+  padding: var(--presence-gap);
+  border: 0;
+  border-radius: var(--klic-component-card-radius-default, .25rem);
+  background: var(--klic-component-button-background-default, #2641b9);
+  color: var(--klic-component-block-color-on-accent, #fff);
+  font: inherit;
+  white-space: normal;
+}
+
+.room-presence button:focus-visible {
+  outline: 2px solid var(--klic-component-interaction-focus-color, #1e4c8a);
+  outline-offset: 2px;
+}
