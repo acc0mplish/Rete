@@ -53,6 +53,8 @@ export async function readMemberScopes(
   if (unassigned !== undefined && (unassigned !== true || deviceReaders ||
       filters.role !== "viewer" || filters.siteId !== null || filters.grant !== undefined)) return UNAVAILABLE;
   const target = deviceReaders?.target;
+  if (filters.grant !== undefined && (!target || filters.role !== "viewer" || filters.siteId !== target.siteId ||
+      !filters.team || filters.team === "*" || filters.team === "~")) return UNAVAILABLE;
   const query = { ...filters, ...target, cursor: cursors.at(-1) ?? null };
   const result = await inventory.listMemberScopes?.(query, { scopeRevision: session.scopeRevision, signal });
   if (result && !result.ok) {
@@ -66,7 +68,7 @@ export async function readMemberScopes(
   if (page.unassigned !== unassigned || page.deviceCounts !== deviceCounts) return UNAVAILABLE;
   if (page.devicePresence !== devicePresence ||
       Object.hasOwn(page, "devicePresence") !== (devicePresence !== undefined)) return UNAVAILABLE;
-  if (filters.grant !== undefined && page.grant !== filters.grant) return UNAVAILABLE;
+  if (page.grant !== filters.grant) return UNAVAILABLE;
   if (page.team !== filters.team || (page.teams !== undefined) !== (filters.team !== undefined)) {
     return UNAVAILABLE;
   }

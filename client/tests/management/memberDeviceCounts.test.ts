@@ -40,6 +40,7 @@ const page: MemberScopePage = {
 };
 const counted: MemberScopePage = { ...page, deviceCounts: true, items: [{ ...viewer, deviceCount: 5 }] };
 const target = { device: "pc", generation: 2, siteId: "site" };
+const shareGrant = "adcdc5f1-2475-4de2-8b68-671c99a586e6";
 const unavailable = { ok: false, error: { status: 503, code: "unavailable" } };
 const unexpected = () => assert.fail("unexpected access error or device detail refresh");
 
@@ -118,10 +119,14 @@ test("member reads reject presence without counts and contradictory unassigned t
 });
 
 test("device and share reader requests remain isolated from member totals", async () => {
-  const item = { ...viewer, siteIds: [target.siteId] };
-  for (const grant of [undefined, "adcdc5f1-2475-4de2-8b68-671c99a586e6"]) {
-    const filters = grant ? { ...general, siteId: target.siteId, grant } : general;
-    const data = { ...page, ...filters, ...target, items: [item] };
+  const deviceReader = { ...viewer, siteIds: [target.siteId] };
+  const team = { id: "ops", label: "운영" };
+  const shareFilters = { ...general, siteId: target.siteId, grant: shareGrant, team: team.id };
+  for (const { filters, item, teams } of [
+    { filters: general, item: deviceReader },
+    { filters: shareFilters, item: { ...deviceReader, teamIds: [team.id] }, teams: [team] },
+  ]) {
+    const data = { ...page, ...filters, ...target, items: [item], ...(teams ? { teams } : {}) };
     assert.deepEqual(await read(data, filters, target), { ok: true, data });
     assert.deepEqual(await read({ ...data, deviceCounts: true }, filters, target), unavailable);
     assert.deepEqual(await read({ ...data, items: [{ ...item, deviceCount: 1 }] }, filters, target), unavailable);
@@ -129,4 +134,11 @@ test("device and share reader requests remain isolated from member totals", asyn
     const presence = { ...filters, deviceCounts: true, devicePresence: "present" } as const;
     assert.deepEqual(await read(data, presence, target), unavailable);
   }
+});
+
+test("share reader requests reject a grant without a team filter", async () => {
+  const filters = { ...general, siteId: target.siteId, grant: shareGrant };
+  const item = { ...viewer, siteIds: [target.siteId] };
+  const data = { ...page, ...filters, ...target, items: [item] };
+  assert.deepEqual(await read(data, filters, target), unavailable);
 });

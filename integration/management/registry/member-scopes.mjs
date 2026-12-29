@@ -1,6 +1,7 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { validId } from '../server/config.mjs'
 import { prepareAccessAudit } from './access-audit.mjs'
+import { memberCoversSite } from './address-book-projection.mjs'
 import { actorHash, isOperationId } from './receipts.mjs'
 import { fail, isDeviceId } from './validation.mjs'
 
@@ -78,14 +79,7 @@ export function createMemberScopes({
   const key = randomBytes(32)
   const sign = payload => createHmac('sha256', key).update(payload).digest()
   const audit = prepareAccessAudit(db, 'member_scope_read_audit')
-  const scopes = [...members.keys()].sort().map(id => {
-    const { configured, admin, allowed } = scope(members.get(id))
-    return { id, label: configured.label, role: configured.role, siteIds: admin ? null : [...allowed].sort() }
-  })
-  const ordered = [...scopes.filter(item => item.role === 'admin'), ...scopes.filter(item => item.role === 'viewer')]
   const { catalog, membership, teamIds } = memberTeams
-  const withTeams = ordered.map(item => ({ ...item, teamIds: membership.get(item.id) ?? [] }))
-
   function readCursor(cursor, now) {
     if (cursor.length > 512 || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/.test(cursor)) expired()
     const [payload, signature] = cursor.split('.')
@@ -116,6 +110,12 @@ export function createMemberScopes({
       const previous = cursor === null ? null : readCursor(cursor, now)
       const actor = actorHash(access.configured)
       const counts = { admin: 0, viewer: 0 }
+      const scopes = [...members.keys()].sort().map(id => {
+        const { configured, admin, allowed } = scope(members.get(id))
+        return { id, label: configured.label, role: configured.role, siteIds: admin ? null : [...allowed].sort() }
+      })
+      const ordered = [...scopes.filter(item => item.role === 'admin'), ...scopes.filter(item => item.role === 'viewer')]
+      const withTeams = team === null ? [] : ordered.map(item => ({ ...item, teamIds: membership.get(item.id) ?? [] }))
       const candidates = team === null ? ordered : withTeams
       const normalizedName = name === null ? null : name.normalize('NFC').toLowerCase()
       const devicesBySite = new Map()
@@ -132,7 +132,7 @@ export function createMemberScopes({
         (!unassigned || (item.role === 'viewer' && item.siteIds.length === 0)) &&
         (member === null || item.id === member) &&
         (normalizedName === null || item.label.normalize('NFC').toLowerCase().includes(normalizedName)) &&
-        (siteId === null || item.siteIds === null || item.siteIds.includes(siteId)) &&
+        (siteId === null || memberCoversSite(item.siteIds, siteId)) &&
         (team === null || team === '*' || (team === '~' ? item.teamIds.length === 0 : item.teamIds.includes(team))) &&
         (devicePresence === null || (countDevices(item) === 0) === (devicePresence === 'empty')))
       const selected = matching.filter(item => {
