@@ -42,7 +42,7 @@ export interface VideoRect { x: number; y: number; w: number; h: number }
 export type NativeVideoStatus =
   | { state: "prepared" }
   | { state: "ready"; width: number; height: number }
-  | { state: "stats"; decodeMs: number; presentedFps: number }
+  | { state: "stats"; decodeMs: number; presentedFps: number; fpsIntervalStartUs?: number }
   | { state: "failed" };
 
 /** 会话的画面在 Worker 里，它告诉主线程的 */
@@ -243,7 +243,10 @@ export class ConsoleLink {
 
   private call<T>(cmd: string, args: object = {}): Promise<T> {
     if (!this.connected) return Promise.reject(LOST);
+    // Missing optional telemetry must not disconnect the controller.
+    const optional = cmd === "measurementFence";
     if (this.pending.size >= MAX_PENDING) {
+      if (optional) return Promise.reject(LOST);
       this.post({ t: "close", reason: "too many pending calls" });
       return Promise.reject(LOST);
     }
@@ -253,7 +256,7 @@ export class ConsoleLink {
         this.pending.delete(id);
         reject(LOST);
         // 回复丢了（不应该发生）：断开重来，免得那边留下没人管的会话
-        this.post({ t: "close", reason: "command timeout" });
+        if (!optional) this.post({ t: "close", reason: "command timeout" });
       }, CALL_TIMEOUT_MS);
       this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject, timer });
       this.post({ t: "send", text: JSON.stringify({ id, cmd, ...args }) });
@@ -272,6 +275,10 @@ export class ConsoleLink {
     this.status = s;
     if (this.deviceWatch && wasConnected !== (s.state === "connected")) this.setDeviceWatch(this.deviceWatch);
     for (const l of this.statusListeners) l(s);
+  }
+
+  measurementFence(): Promise<number> {
+    return this.call<number>("measurementFence");
   }
 
   private async ping() {

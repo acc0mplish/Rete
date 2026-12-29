@@ -1,4 +1,4 @@
-type FrameRateEvidence = {
+export type FrameRateEvidence = {
   requestedFps: number | null;
   receivedFps: number | null;
   presentedFps: number | null;
@@ -10,6 +10,8 @@ function roundedFps(value: number | null, allowZero = false): number | null {
     return null;
   }
   if (Number.isInteger(value)) return value === 0 ? 0 : value;
+  // Preserve a positive observation below display precision.
+  if (value < 0.05) return value;
   return Math.round(value * 10) / 10;
 }
 

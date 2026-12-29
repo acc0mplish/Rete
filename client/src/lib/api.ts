@@ -689,6 +689,10 @@ export type SessionEvent =
   | {
       type: "stats";
       fps: number;
+      fpsSequence?: number;
+      fpsIntervalMs?: number | null;
+      fpsIntervalStartUs?: number | null;
+      rttSequence?: number;
       kbps: number;
       rttMs: number | null;
       /** 往返时延前后两次相差多少（平滑过），还没量过两次时为 null */
@@ -840,7 +844,9 @@ export type AppWindowAction =
 /** sid、画面通道和文件请求编号都只在这一条连接内唯一。 */
 export type SessionLink = Pick<Backend,
   "view" | "connect" | "command" | "offerFiles" | "remoteList" | "remoteRead" | "remoteClose"
-  | "serverStatus" | "onServerStatus" | "onHostOnline" | "watchDevices">;
+  | "serverStatus" | "onServerStatus" | "onHostOnline" | "watchDevices"> & {
+    measurementFence?(): Promise<number>;
+  };
 
 export interface SessionTarget {
   server: string;

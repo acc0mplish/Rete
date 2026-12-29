@@ -289,6 +289,10 @@ pub enum SessionEvent {
     /// `stall_pct`：最近收到的画面里受丢包影响的占百分之几（等重传卡住过的，或者收到了却解不了、跳过的；平滑过）
     Stats {
         fps: f32,
+        fps_sequence: u64,
+        fps_interval_ms: Option<f64>,
+        fps_interval_start_us: Option<u64>,
+        rtt_sequence: u64,
         kbps: f32,
         rtt_ms: Option<f32>,
         jitter_ms: Option<f32>,
@@ -475,6 +479,11 @@ impl From<Notice> for NoticeView {
 struct Stats {
     /// 上一个完整统计周期的速率。换路时只刷新界面，不提前结算这一秒。
     fps: f32,
+    fps_sequence: u64,
+    fps_interval_ms: Option<f64>,
+    fps_interval_start_us: Option<u64>,
+    collecting_since_us: u64,
+    rtt_sequence: u64,
     kbps: f32,
     /// 这一秒每一路收到的帧
     frames: [u32; MAX_STREAMS as usize],
@@ -502,6 +511,11 @@ impl Default for Stats {
     fn default() -> Self {
         Self {
             fps: 0.0,
+            fps_sequence: 0,
+            fps_interval_ms: None,
+            fps_interval_start_us: None,
+            collecting_since_us: super::measurement_us(),
+            rtt_sequence: 0,
             kbps: 0.0,
             frames: [0; MAX_STREAMS as usize],
             bytes: 0,
@@ -521,8 +535,31 @@ impl Default for Stats {
 }
 
 impl Stats {
-    fn finish_interval(&mut self, dt: Duration) {
-        let seconds = dt.as_secs_f32().max(0.001);
+    fn accept_pong(&mut self, sample: f32) -> f32 {
+        self.rtt_sequence += 1;
+        if let Some(prev) = self.last_rtt_sample {
+            let diff = (sample - prev).abs();
+            self.jitter = Some(match self.jitter {
+                Some(j) => j * 0.75 + diff * 0.25,
+                None => diff,
+            });
+        }
+        self.last_rtt_sample = Some(sample);
+        let rtt = match self.rtt {
+            Some(r) => r * 0.7 + sample * 0.3,
+            None => sample,
+        };
+        self.rtt = Some(rtt);
+        rtt
+    }
+
+    fn finish_interval(&mut self, dt: Duration, next_start_us: u64) {
+        let dt = dt.max(Duration::from_millis(1));
+        let seconds = dt.as_secs_f32();
+        self.fps_sequence += 1;
+        self.fps_interval_start_us = Some(self.collecting_since_us);
+        self.collecting_since_us = next_start_us;
+        self.fps_interval_ms = Some(dt.as_secs_f64() * 1000.0);
         self.fps = self.frames.iter().copied().max().unwrap_or(0) as f32 / seconds;
         self.kbps = self.bytes as f32 * 8.0 / 1000.0 / seconds;
         self.stall_pct = stall_share(self.stall_pct, self.reported, self.stalled + self.skipped);
@@ -536,6 +573,10 @@ impl Stats {
     fn event(&self, direct: bool, diagnostics: &Diagnostics) -> SessionEvent {
         SessionEvent::Stats {
             fps: self.fps,
+            fps_sequence: self.fps_sequence,
+            fps_interval_ms: self.fps_interval_ms,
+            fps_interval_start_us: self.fps_interval_start_us,
+            rtt_sequence: self.rtt_sequence,
             kbps: self.kbps,
             rtt_ms: self.rtt,
             jitter_ms: self.jitter,
@@ -905,20 +946,7 @@ pub(super) async fn run(
                     let rtt = {
                         let mut s = st.lock().unwrap();
                         s.last_msg = Instant::now();
-                        if let Some(prev) = s.last_rtt_sample {
-                            let diff = (sample - prev).abs();
-                            s.jitter = Some(match s.jitter {
-                                Some(j) => j * 0.75 + diff * 0.25,
-                                None => diff,
-                            });
-                        }
-                        s.last_rtt_sample = Some(sample);
-                        let rtt = match s.rtt {
-                            Some(r) => r * 0.7 + sample * 0.3,
-                            None => sample,
-                        };
-                        s.rtt = Some(rtt);
-                        rtt
+                        s.accept_pong(sample)
                     };
                     // 缺着的画面等多久按它算（见 crate::merge）
                     recv.set_rtt(rtt as f64);
@@ -1257,9 +1285,10 @@ pub(super) async fn run(
                     return Err(Problem::HostUnresponsive.into());
                 }
                 if periodic {
+                    let next_start = super::measurement_us();
                     let now = Instant::now();
                     if let Some(prev) = last.replace(now) {
-                        s.finish_interval(now.duration_since(prev));
+                        s.finish_interval(now.duration_since(prev), next_start);
                     }
                 }
                 s.event(media.borrow_and_update().is_some(), &diagnostics)
@@ -1473,14 +1502,20 @@ mod tests {
     #[test]
     fn path_updates_do_not_consume_the_rate_interval() {
         let mut stats = Stats::default();
+        assert_eq!(stats.accept_pong(10.0), 10.0);
         stats.frames[0] = 30;
         stats.bytes = 1000;
-        stats.finish_interval(Duration::from_secs(1));
+        let start = stats.collecting_since_us;
+        stats.finish_interval(Duration::from_secs(1), start + 1_000_000);
         stats.frames[1] = 60;
         stats.bytes = 2000;
         for direct in [true, false] {
             let SessionEvent::Stats {
                 fps,
+                fps_sequence,
+                fps_interval_ms,
+                fps_interval_start_us,
+                rtt_sequence,
                 kbps,
                 direct: path,
                 ..
@@ -1488,10 +1523,48 @@ mod tests {
             else {
                 unreachable!()
             };
+            assert_eq!(
+                (fps_sequence, fps_interval_ms, rtt_sequence),
+                (1, Some(1000.0), 1)
+            );
             assert_eq!((fps, kbps, path), (30.0, 8.0, direct));
+            assert_eq!(fps_interval_start_us, Some(start));
         }
-        stats.finish_interval(Duration::from_secs(1));
+        stats.finish_interval(Duration::from_secs(1), start + 2_000_000);
+        assert_eq!(stats.fps_interval_start_us, Some(start + 1_000_000));
         assert_eq!((stats.fps, stats.kbps), (60.0, 16.0));
+        assert_eq!((stats.fps_sequence, stats.rtt_sequence), (2, 1));
+        assert_eq!(stats.accept_pong(10.0), 10.0);
+        assert_eq!((stats.fps_sequence, stats.rtt_sequence), (2, 2));
+    }
+
+    #[test]
+    fn stats_publish_only_completed_intervals_and_accepted_pongs() {
+        let mut stats = Stats::default();
+        let diagnostics = Diagnostics::new(Default::default());
+        let snapshot = |s: &Stats| serde_json::to_value(s.event(true, &diagnostics)).unwrap();
+        let initial = snapshot(&stats);
+        assert_eq!(initial["fpsSequence"], 0);
+        assert!(initial["fpsIntervalStartUs"].is_null());
+        assert_eq!(initial.get("fpsIntervalMs"), Some(&serde_json::Value::Null));
+        assert_eq!(initial["rttSequence"], 0);
+        stats.finish_interval(Duration::ZERO, 1234);
+        assert_eq!(snapshot(&stats)["fpsIntervalMs"], 1.0);
+        stats.frames[0] = 75;
+        stats.finish_interval(Duration::from_millis(1250), 1_251_234);
+        let periodic = snapshot(&stats);
+        assert_eq!(periodic["fps"], 60.0);
+        assert_eq!(periodic["fpsIntervalStartUs"], 1234);
+        assert_eq!(periodic["fpsIntervalMs"], 1250.0);
+        assert_eq!(periodic["fpsSequence"], 2);
+        assert_eq!(periodic["rttSequence"], 0);
+        for sequence in 1..=2 {
+            stats.accept_pong(10.0);
+            let event = snapshot(&stats);
+            assert_eq!(event["rttMs"], 10.0);
+            assert_eq!(event["rttSequence"], sequence);
+            assert_eq!(event["fpsSequence"], 2);
+        }
     }
 
     /// 终端的输出被拆在哪里都解得对：拆开的字符留到下一段，坏字节换成 U+FFFD，用掉的字节数加起来就是收到的
@@ -1784,6 +1857,10 @@ mod tests {
         );
         let s = SessionEvent::Stats {
             fps: 30.0,
+            fps_sequence: 2,
+            fps_interval_ms: Some(1250.5),
+            fps_interval_start_us: Some(1234),
+            rtt_sequence: 3,
             kbps: 1.0,
             rtt_ms: None,
             jitter_ms: Some(1.5),
@@ -1795,6 +1872,10 @@ mod tests {
             route: Diagnostics::new(Default::default()).snapshot(true),
         };
         let sv = serde_json::to_value(&s).unwrap();
+        assert_eq!(sv["fpsSequence"], json!(2));
+        assert_eq!(sv["fpsIntervalMs"], json!(1250.5));
+        assert_eq!(sv["fpsIntervalStartUs"], json!(1234));
+        assert_eq!(sv["rttSequence"], json!(3));
         assert_eq!(sv["rttMs"], json!(null));
         assert_eq!(sv["jitterMs"], json!(1.5));
         assert_eq!(sv["stallPct"], json!(0.0));

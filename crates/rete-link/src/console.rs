@@ -163,8 +163,15 @@ pub struct VideoRect {
 )]
 pub enum VideoStatus {
     Prepared,
-    Ready { width: u16, height: u16 },
-    Stats { decode_ms: f32, presented_fps: f32 },
+    Ready {
+        width: u16,
+        height: u16,
+    },
+    Stats {
+        decode_ms: f32,
+        presented_fps: f32,
+        fps_interval_start_us: u64,
+    },
     Failed,
 }
 
@@ -271,6 +278,7 @@ pub enum Call {
     },
     /// 测量控制台到这里的往返时间
     Ping,
+    MeasurementFence,
     /// 控制台这边复制了文件（用户选中的那几项）：公告给被控端（见模块说明的"剪贴板里的文件"）
     OfferFiles {
         sid: u32,
@@ -874,6 +882,7 @@ impl Console {
                 return;
             }
             Call::Ping => Ok(Value::Null),
+            Call::MeasurementFence => Ok(Value::from(crate::controller::measurement_us())),
             Call::OfferFiles { sid, items } => {
                 let files = ConsoleFiles {
                     link: self.local.clone(),
@@ -1217,13 +1226,17 @@ mod tests {
             status: VideoStatus::Stats {
                 decode_ms: 2.5,
                 presented_fps: 119.0,
+                fps_interval_start_us: 1234,
             },
         };
         assert_eq!(
             serde_json::to_value(stats).unwrap(),
             json!({
                 "type": "nativeVideo", "ch": 7, "generation": 3,
-                "status": { "state": "stats", "decodeMs": 2.5, "presentedFps": 119.0 }
+                "status": {
+                    "state": "stats", "decodeMs": 2.5, "presentedFps": 119.0,
+                    "fpsIntervalStartUs": 1234
+                }
             })
         );
     }
@@ -1334,6 +1347,8 @@ mod tests {
         ));
         let r: Request = serde_json::from_str(r#"{"id":4,"cmd":"ping"}"#).unwrap();
         assert!(matches!(r.call, Call::Ping));
+        let r: Request = serde_json::from_str(r#"{"id":5,"cmd":"measurementFence"}"#).unwrap();
+        assert!(matches!(r.call, Call::MeasurementFence));
         let r: Request = serde_json::from_value(json!({
             "cmd": "watchDevices", "generation": 9, "devices": [{"code": 123456, "resume": vec![7; 16]}]
         })).unwrap();

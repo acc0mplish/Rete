@@ -9,6 +9,7 @@ use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use rete_link::console::{NativeVideo, VideoNotify, VideoRect, VideoStatus};
+use rete_link::controller::measurement_us;
 use rete_proto::media::{self, VideoHeader};
 use rete_proto::session::Codec;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -341,6 +342,7 @@ fn decode<D: Decoder>(
 fn render<I>(renderer: &mut impl Renderer<I>, run: &Playback<I>) -> Result<(), &'static str> {
     let mut presented = 0;
     let mut observed = 0;
+    let mut interval_start = measurement_us();
     let mut last_report = Instant::now();
     let mut waiting = None;
     let mut last = None;
@@ -377,6 +379,10 @@ fn render<I>(renderer: &mut impl Renderer<I>, run: &Playback<I>) -> Result<(), &
                 });
             }
         }
+        // Stamp before sampling the counter. Presentations during notify belong
+        // to the next interval, even if the callback blocks across a fence.
+        let next_start = measurement_us();
+        let now = Instant::now();
         let count = renderer.presented().ok_or("Metal command failed")?;
         if count != observed {
             observed = count;
@@ -385,13 +391,15 @@ fn render<I>(renderer: &mut impl Renderer<I>, run: &Playback<I>) -> Result<(), &
         if waiting.is_some_and(|t: Instant| t.elapsed() > Duration::from_secs(2)) {
             return Err("no drawable presented");
         }
-        let dt = last_report.elapsed().as_secs_f32();
+        let dt = now.duration_since(last_report).as_secs_f32();
         if dt >= 1.0 {
             (run.notify)(VideoStatus::Stats {
                 decode_ms: last.as_ref().map_or(0.0, |p| p.decode_ms),
                 presented_fps: (count - presented) as f32 / dt,
+                fps_interval_start_us: interval_start,
             });
-            last_report = Instant::now();
+            interval_start = next_start;
+            last_report = now;
             presented = count;
         }
     }

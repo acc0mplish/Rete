@@ -76,6 +76,7 @@ import type { Cursor, CursorShape } from "./cursor";
 import type { ShortcutMode } from "./keyboard-lock";
 import { gamepads, MAX_PADS, type GamepadTarget } from "./gamepad";
 import type { AvSyncStats } from "./avsync";
+import { FrameRateBoundary } from "./frame-rate-boundary";
 import { bestCodec, codecUsable } from "./codec";
 import { rivVideoMask } from "./riv";
 import type { MediaView, NativeVideoStatus, VideoRect } from "./console";
@@ -129,6 +130,10 @@ const NATIVE_STABLE_MS = 30_000;
 
 export interface Stats {
   fps: number;
+  fpsSequence?: number;
+  fpsIntervalMs?: number | null;
+  fpsIntervalStartUs?: number | null;
+  rttSequence?: number;
   kbps: number;
   rttMs: number | null;
   width: number;
@@ -252,6 +257,45 @@ export class RemoteSession implements GamepadTarget {
   hostActions: SystemAction[] = [];
   encoder: EncoderState | null = null;
   stats = initialStats();
+  private lastFpsSequence = 0;
+  // Undefined preserves startup metrics. Null means the link has no clock.
+  private rateBoundary?: FrameRateBoundary | null;
+
+  private invalidateFrameRates(changed = true) {
+    if (this.qualityReports) {
+      if (changed && this.qualityConnection != null) {
+        const request = this.link?.measurementFence;
+        if (request) {
+          const boundary = this.rateBoundary ??= new FrameRateBoundary();
+          void boundary.change(() => this.rateBoundary === boundary ? request.call(this.link) : undefined);
+        } else {
+          this.rateBoundary = null;
+        }
+      }
+      this.qualityReports.receivedFps = null;
+      this.qualityReports.presentedFps = null;
+    }
+    if (this.stats?.fpsIntervalMs != null) this.stats = { ...this.stats, fpsIntervalMs: null };
+  }
+
+  private receiveFrameRate(ev: Extract<SessionEvent, { type: "stats" }>) {
+    const sequence = ev.fpsSequence;
+    const legacy = sequence === undefined && ev.fpsIntervalMs == null;
+    // Consume even paused or incomplete intervals. Route updates can repeat them later.
+    const fresh = sequence !== undefined && Number.isSafeInteger(sequence) && sequence > this.lastFpsSequence;
+    if (fresh) this.lastFpsSequence = sequence;
+    const active = this.videoMode !== "paused" && (!this.application ||
+      (this.appFirstSeq !== undefined && this.appState !== "minimized"));
+    const duration = ev.fpsIntervalMs;
+    const eligible = this.rateBoundary === undefined || this.rateBoundary?.accepts(ev.fpsIntervalStartUs);
+    const measured = active && this.qualityConnection !== null && fresh && eligible &&
+      duration != null && Number.isFinite(duration) && duration >= 1;
+    if (this.qualityReports) {
+      this.qualityReports.receivedFps = measured || (active && legacy && this.rateBoundary === undefined) ? ev.fps : null;
+    }
+    return legacy ? undefined : measured ? duration : null;
+  }
+
   private qualityReports: QualityReports | null = null;
   private nativeQualityReports: QualityReports | null = null;
 
@@ -731,6 +775,7 @@ export class RemoteSession implements GamepadTarget {
     this.annotationGeneration = 0;
     this.annotating = false;
     this.stats = initialStats();
+    this.lastFpsSequence = 0;
     if (this.application) this.clearApplication();
     // 光标的槽位是被控端为一个会话分配的：新的会话从头开始
     this.cursorSlots.clear();
@@ -805,6 +850,7 @@ export class RemoteSession implements GamepadTarget {
       // A Closed event already decided whether to retry. An old failure must
       // not overwrite that decision, or restart a deliberately declined call.
       if (!this.attempt.accepts(gen) || this.disposed) return;
+      this.invalidateFrameRates();
       this.qualityReports = null;
       throw e;
     } finally {
@@ -1030,7 +1076,7 @@ export class RemoteSession implements GamepadTarget {
         // iPhone / iPad 只能看（iOS 不允许别的应用注入触摸）：说一声，免得以为是出了问题
         if (ev.platform === "ios") {
           this.viewOnlyLocked = true;
-          this.applyViewOnly(true);
+          this.applyViewOnly(true, newConnection);
         }
         this.hostVersion = ev.version;
         this.maxStreams = Math.max(1, ev.maxStreams ?? 1);
@@ -1056,11 +1102,12 @@ export class RemoteSession implements GamepadTarget {
         this.onApplications(ev);
         break;
       case "stats":
-        if (this.qualityReports && this.videoMode !== "paused" && (!this.application || this.appFirstSeq !== undefined)) {
-          this.qualityReports.receivedFps = ev.fps;
-        }
         this.stats = {
           fps: ev.fps,
+          fpsSequence: ev.fpsSequence,
+          fpsIntervalMs: this.receiveFrameRate(ev),
+          fpsIntervalStartUs: ev.fpsIntervalStartUs,
+          rttSequence: ev.rttSequence,
           kbps: ev.kbps,
           rttMs: ev.rttMs,
           width: ev.width,
@@ -1074,6 +1121,10 @@ export class RemoteSession implements GamepadTarget {
       case "encoder":
         // 工具栏、画质面板显示的是第 0 路画面的编码器（各路的画质设置一样）
         if ((ev.stream ?? 0) !== 0) return;
+        if (!this.encoder || this.encoder.codec !== ev.codec || this.encoder.name !== ev.name ||
+            this.encoder.hardware !== ev.hardware || this.encoder.width !== ev.width || this.encoder.height !== ev.height) {
+          this.invalidateFrameRates(!!this.encoder && (this.lastFpsSequence > 0 || !!this.qualityReports?.encoderCodec));
+        }
         if (this.qualityReports && (!this.application || this.appWindow)) {
           this.qualityReports.encoderCodec = ev.codec;
         }
@@ -1552,7 +1603,9 @@ export class RemoteSession implements GamepadTarget {
       }
       const reports = this.qualityReports;
       if (this.nativePrepared && this.videoMode === "active" && reports &&
-          this.nativeQualityReports === reports && reports.presentedFps !== status.presentedFps) {
+          this.nativeQualityReports === reports &&
+          (this.rateBoundary === undefined || this.rateBoundary?.acceptPresentation(status.fpsIntervalStartUs)) &&
+          reports.presentedFps !== status.presentedFps) {
         reports.presentedFps = status.presentedFps;
         this.emit();
       }
@@ -1732,6 +1785,13 @@ export class RemoteSession implements GamepadTarget {
 
   /** 对方说了现在的显示器列表和每一路画面是哪个显示器（对方没说的时候只有第 0 路） */
   private setShown(displays: DisplayInfo[], current: number, shown: number[] | undefined, newConnection = false) {
+    const next = shown?.length ? shown : [current];
+    if (this.currentDisplay !== current || this.shown.length !== next.length || next.some((index, i) =>
+      this.shown[i] !== index || this.displays[index]?.name !== displays[index]?.name ||
+      this.displays[index]?.index !== displays[index]?.index)) {
+      this.invalidateFrameRates(!newConnection);
+      if (this.qualityReports) this.qualityReports.encoderCodec = null;
+    }
     if (this.state === "live") this.displayConnection = this.monitorConnection;
     const before = this.displays[this.shown[0]], after = displays[shown?.[0] ?? current];
     // A reconnect can retain the same display while the worker resets its decoder.
@@ -1745,7 +1805,7 @@ export class RemoteSession implements GamepadTarget {
     }
     this.displays = displays;
     this.currentDisplay = current;
-    this.shown = shown?.length ? shown : [current];
+    this.shown = next;
     // 第一次：只看一个显示器时就看对方开始时给的那个（主显示器）
     if (this.wantName === null) this.wantName = displays[current]?.name ?? null;
     if (displays.length && this.initialWebLayoutPending) {
@@ -1940,10 +2000,7 @@ export class RemoteSession implements GamepadTarget {
     const previous = this.videoMode;
     if (mode === previous) return;
     this.videoMode = mode;
-    if (this.qualityReports) {
-      this.qualityReports.presentedFps = null;
-      if (mode === "paused" || previous === "paused") this.qualityReports.receivedFps = null;
-    }
+    this.invalidateFrameRates();
     if (this.sid !== null) {
       this.pushSettings();
       if (mode === "active" || previous === "paused") this.view.requestKeyframe();
@@ -2353,6 +2410,8 @@ export class RemoteSession implements GamepadTarget {
   }
 
   private clearQualityConnection() {
+    this.invalidateFrameRates(false);
+    this.rateBoundary = undefined;
     this.qualityConnectionId = null;
     this.qualityHello = false;
     this.presetBaseline = null;
@@ -2401,10 +2460,11 @@ export class RemoteSession implements GamepadTarget {
       return;
     }
     this.presetBaseline = null;
-    this.commitSettings(s);
+    this.commitSettings(s, source === "fallback" && !reports?.encoderCodec && !this.lastFpsSequence && !this.nativePrepared);
   }
 
-  private commitSettings(s: QualitySettings) {
+  private commitSettings(s: QualitySettings, initialFallback = false) {
+    if (!sameUserQuality(this.settings, s) && !initialFallback) this.invalidateFrameRates();
     const codecChanged = this.settings.codec !== s.codec;
     this.settings = s;
     this.pushSettings();
@@ -2475,6 +2535,7 @@ export class RemoteSession implements GamepadTarget {
     this.requestedCodec = settings.codec;
     this.requestedRivMask = settings.rivVideoMask;
     if (this.qualityReports) {
+      if (this.qualityReports.requestedFps !== settings.fps) this.invalidateFrameRates();
       this.qualityReports.requestedCodec = settings.codec;
       this.qualityReports.requestedFps = settings.fps;
     }
@@ -2525,6 +2586,7 @@ export class RemoteSession implements GamepadTarget {
     const popout = this.opening.get(name);
     if (!popout) return;
     this.opening.delete(name);
+    this.invalidateFrameRates();
     popout.close();
   }
 
@@ -2699,6 +2761,7 @@ export class RemoteSession implements GamepadTarget {
   }
 
   private clearApplication() {
+    this.invalidateFrameRates(!!this.appWindow);
     clearTimeout(this.viewTimer);
     this.appFirstSeq = undefined;
     this.appReady = false;
@@ -2709,7 +2772,6 @@ export class RemoteSession implements GamepadTarget {
     this.sentView = null;
     this.encoder = null;
     if (this.qualityReports) {
-      this.qualityReports.receivedFps = null;
       this.qualityReports.encoderCodec = null;
     }
     this.input.reset();
@@ -2722,6 +2784,7 @@ export class RemoteSession implements GamepadTarget {
 
   /** 只让布局层看到一块随窗口变化的画布，名字不依赖文档标题。 */
   private setApplication(w: AppWindow) {
+    if (this.appWindow?.id !== w.id) this.invalidateFrameRates();
     this.appWindow = w;
     this.displays = [{ index: 0, name: `app:${w.id}`, x: 0, y: 0, width: w.width, height: w.height, primary: true }];
   }
@@ -2735,9 +2798,11 @@ export class RemoteSession implements GamepadTarget {
       if (ev.state !== "minimized") app?.update(w);
       else if (this.appInteractive) app?.minimize();
       this.setApplication(w);
+      if (this.appFirstSeq !== ev.firstSeq || (this.appState === "minimized") !== (ev.state === "minimized")) {
+        this.invalidateFrameRates();
+      }
       this.appState = ev.state;
       if (this.appFirstSeq !== ev.firstSeq) {
-        if (this.qualityReports) this.qualityReports.receivedFps = null;
         this.appFirstSeq = ev.firstSeq;
         this.frames[0] = { w: w.width, h: w.height };
         this.placeCanvases([0], true);
@@ -2830,11 +2895,13 @@ export class RemoteSession implements GamepadTarget {
     const popout = Popout.open(this.appWindow?.title || this.hostName || this.code, this.appWindow ?? undefined);
     if (!popout) return false;
     this.opening.set(name, popout);
+    this.invalidateFrameRates();
     if (restore?.automatic) this.automaticOpenings.add(popout);
     if (restore) this.restoreOpenings.add(popout);
     popout.onClosed = () => {
       if (this.opening.get(name) === popout) {
         this.opening.delete(name);
+        this.invalidateFrameRates();
         if (this.application) this.appPopupBlocked = true;
         if (restore && restore.revision === this.layoutRevision && !this.disposed) this.monitorLayoutWarning = true;
       }
@@ -2847,6 +2914,7 @@ export class RemoteSession implements GamepadTarget {
         || !this.displays.some((d) => d.name === name)
         || (!this.application && (this.monitorConnection !== connection || this.state !== "live"
           || sid === null || this.sid !== sid))) {
+        this.invalidateFrameRates();
         if (restore && restore.revision === this.layoutRevision && !this.disposed) this.monitorLayoutWarning = true;
         popout.close();
         this.emit();
@@ -2869,6 +2937,7 @@ export class RemoteSession implements GamepadTarget {
     input.setRemoteCursorHidden(!this.cursorVisible);
     const d: Detached = { name, popout, input };
     this.popouts.set(name, d);
+    this.invalidateFrameRates();
     const frames = api.popouts;
     if (this.application && this.appWindow && frames) {
       popout.root.classList.add("seamless");
@@ -2925,6 +2994,7 @@ export class RemoteSession implements GamepadTarget {
     const d = this.popouts.get(name);
     if (!d) return;
     this.popouts.delete(name);
+    this.invalidateFrameRates();
     d.app?.cancel();
     d.input.dispose();
     d.popout.onClosed = null;
@@ -2953,6 +3023,7 @@ export class RemoteSession implements GamepadTarget {
     const opening = this.opening.get(name);
     if (opening) {
       this.opening.delete(name);
+      this.invalidateFrameRates();
       opening.close();
     }
     if (!this.popouts.has(name)) return this.emit();
@@ -2976,8 +3047,9 @@ export class RemoteSession implements GamepadTarget {
     this.emit();
   }
 
-  private applyViewOnly(on: boolean) {
+  private applyViewOnly(on: boolean, newConnection = false) {
     if (on === this.viewOnly) return;
+    this.invalidateFrameRates(!newConnection);
     this.mode = on ? "viewOnly" : "desktop";
     if (on) {
       this.annotationGeneration = 0;

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useId, useLayoutEffect, useRef, useState } from "react";
+import { lazy, Suspense, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { BUILD_PROFILE, EXCLUDED_MODULE_IDS } from "virtual:rete-module-routes";
 import { api, type QualitySettings } from "../lib/api";
 import { COLOR_MODE_MODULE, COLOR_MODE_TIER, colorModeAllowed } from "../lib/color-mode";
@@ -16,6 +16,7 @@ import { IconInfo } from "./Icons";
 import { Popover } from "./Popover";
 import { QualityComparison } from "./QualityComparison";
 import { QualityDiagnostics } from "./QualityDiagnostics";
+import { FrameRateSummary, type FrameRateSource } from "./FrameRateSummary";
 import "./qualityPresets.css";
 
 type PresetPreview = {
@@ -31,6 +32,38 @@ function commitBitrate(s: RemoteSession, connection: number | null, bitrateKbps:
   if (connection !== null && s.qualityConnection === connection && view === s.id && sessions.includes(s)) {
     s.updateSettings({ ...s.settings, bitrateKbps });
   }
+}
+
+function frameRateSource(s: RemoteSession): FrameRateSource {
+  return {
+    subscribe: (listener) => {
+      const off = s.subscribe(listener);
+      return () => void off();
+    },
+    read: () => {
+      const evidence = s.qualityEvidence;
+      const stats = s.stats;
+      const surface = JSON.stringify([
+        s.mode,
+        s.appWindow?.id,
+        s.shown.map((index) => [index, s.displays[index]?.index, s.displays[index]?.name, s.isPopped(index)]),
+      ]);
+      return {
+        connection: s.qualityConnection,
+        surface,
+        target: s.settings.fps,
+        evidence: {
+          requestedFps: evidence.requestedFps,
+          // The first stats tick can carry an initialized zero before any video arrives.
+          receivedFps: evidence.receivedFps === 0 && (!stats.width || !stats.height) ? null : evidence.receivedFps,
+          presentedFps: evidence.presentedFps,
+          videoMode: s.appState === "minimized" ? "paused" : evidence.videoMode,
+        },
+        stats,
+        encoder: s.encoder?.codec === evidence.encoderCodec ? s.encoder : null,
+      };
+    },
+  };
 }
 
 const ViewFilterControls = import.meta.env.VITE_RETE_VIEW_FILTER === "1"
@@ -98,6 +131,7 @@ function Label({ text, hint, htmlFor }: { text: string; hint?: string; htmlFor?:
 export function QualityPanel({ s, onClose }: { s: RemoteSession; onClose: () => void }) {
   const t = useT();
   useSession(s);
+  const rateSource = useMemo(() => frameRateSource(s), [s]);
   const decoders = useStore((st) => s.nativeAvailable ? st.decoders : st.webDecoders);
   const hasColorDecoder = useStore((st) => st.webDecoders.includes("av1High"));
   const enhance = useStore((st) => st.enhance);
@@ -149,7 +183,9 @@ export function QualityPanel({ s, onClose }: { s: RemoteSession; onClose: () => 
 
   const apply = (patch: Partial<QualitySettings>) => {
     setSelection(null);
-    s.updateSettings({ ...s.settings, ...patch });
+    const next = { ...s.settings, ...patch };
+    if (patch.codec !== undefined) s.updateSettings(next, "codec");
+    else s.updateSettings(next);
   };
   const applyPreset = () => {
     if (!selected || !preview) return;
@@ -340,6 +376,7 @@ export function QualityPanel({ s, onClose }: { s: RemoteSession; onClose: () => 
           colorStatus={ColorStatus ? (
             <Suspense fallback={null}><ColorStatus evidence={colorEvidence} detailed /></Suspense>
           ) : undefined} />
+        <FrameRateSummary source={rateSource} />
       </div>
 
       {encoderLine && (

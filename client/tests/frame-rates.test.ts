@@ -44,3 +44,9 @@ test("hides presentation in background and all report values while paused", () =
     target: 60, requested: null, received: null, presented: null, mode: "paused",
   });
 });
+
+test("keeps a positive report below display precision distinct from zero", () => {
+  const rates = frameRates(30, { ...evidence, receivedFps: 0.01, presentedFps: 0 });
+  assert.equal(rates.received, 0.01);
+  assert.equal(rates.presented, 0);
+});

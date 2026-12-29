@@ -1,0 +1,61 @@
+.frame-rate-summary {
+  min-inline-size: 0;
+  border-block-start: 1px solid var(--klic-component-block-color-border, var(--border, #767676));
+  padding-block-start: .5rem;
+  font-size: var(--klic-component-block-typography-label-font-size, .8125rem);
+  overflow-wrap: anywhere;
+}
+
+.frame-rate-summary > summary {
+  color: var(--primary, currentColor);
+  cursor: pointer;
+}
+
+.frame-rate-summary > summary:focus-visible {
+  outline: 2px solid var(--primary, currentColor);
+  outline-offset: 2px;
+}
+
+.frame-rate-sample {
+  min-inline-size: 0;
+  margin-block: .5rem;
+}
+
+.frame-rate-sample dl,
+.frame-rate-sample p {
+  margin-block: .25rem;
+}
+
+.frame-rate-sample dl > div {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: .5rem;
+  padding-block: .125rem;
+}
+
+.frame-rate-sample dt {
+  color: var(--klic-component-block-color-muted, var(--text-2, inherit));
+}
+
+.frame-rate-sample dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.frame-rate-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+
+.frame-rate-comparison {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: .5rem;
+}
+
+.frame-rate-comparison .frame-rate-sample {
+  border: 1px solid var(--klic-component-block-color-border, var(--border, #767676));
+  border-radius: .375rem;
+  padding: .5rem;
+}

@@ -83,7 +83,7 @@ mod session;
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::direct;
 use crate::enforcement::{SessionModeEnforcer, is_gamepad_event};
@@ -123,6 +123,14 @@ use crate::{Problem, ServerState};
 pub use link::{Established, establish};
 pub use receiver::{FromHost, HostReceiver};
 pub use session::{AvailableTerminal, NoticeView, SessionEvent, SessionUi, UiClosed};
+
+/// Process-local clock shared by console fences and both FPS producers.
+/// Saturate at the largest exact JS integer so strict comparisons fail closed.
+pub fn measurement_us() -> u64 {
+    static ORIGIN: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    let elapsed = ORIGIN.get_or_init(Instant::now).elapsed();
+    elapsed.as_micros().min((1_u128 << 53) - 1) as u64
+}
 
 /// 桌面版检查本机剪贴板变化的间隔
 pub const CLIPBOARD_POLL: Duration = Duration::from_millis(300);
