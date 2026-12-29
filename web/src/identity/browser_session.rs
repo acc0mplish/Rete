@@ -173,3 +173,12 @@ fn response(status: StatusCode, cookie: Option<(&str, bool)>) -> Response {
     }
     response
 }
+
+// Fixture routes bind tab handles to a validated session, including its epoch.
+impl BrowserSessions {
+    #[cfg(unix)]
+    pub(super) fn session_id<'a>(&self, headers: &'a HeaderMap) -> Option<&'a str> {
+        self.session(headers)?;
+        cookie(headers).ok()?
+    }
+}

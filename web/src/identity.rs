@@ -112,3 +112,10 @@ mod socket_guard_tests;
 
 #[cfg(test)]
 pub(crate) mod serve_bridge;
+
+#[cfg(all(test, unix))]
+mod browser_session_https;
+#[cfg(all(test, unix))]
+mod browser_session_https_tests;
+#[cfg(all(test, unix))]
+mod browser_session_routes;

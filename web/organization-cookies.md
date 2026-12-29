@@ -2,9 +2,9 @@
 
 PRD-562 exercises a test-only adapter over OrganizationAuthority. An out-of-band
 synthetic provider maps fixture assertions to server-configured controllers.
-The authority must already have registered the controller. Request headers
-carry only an existing session cookie. The adapter uses HTTP Cookie and
-Set-Cookie headers in memory and has no listener or production route.
+The authority must already have registered the controller. The adapter
+accepts HTTP Cookie and Set-Cookie headers. In-memory tests and
+the PRD-607 loopback fixture share the adapter.
 
 The session cookie is host-only, Secure, HttpOnly, and SameSite=Strict with
 Path=/. Responses use no-store. The cookie value is a synthetic process-local
@@ -33,13 +33,58 @@ the production HTTP router in memory. On Unix the lifecycle test uses anonymous
 Unix stream pairs to check EOF, queued frame discard, rejected grant replay, and
 continued traffic for an unrelated account.
 
-From the repository root with DEV-Cache mounted and dependencies cached:
+## Chrome lifecycle fixture (PRD-607)
+
+Each prepare response carries a fresh 256-bit credential in its private,
+no-store body. The page keeps it in a JavaScript closure and sends it only
+as a bearer header on same-origin view and pulse requests. Both routes
+require the matching browser session and page credential. A sibling with
+the shared cookie and the complete copied view URL receives 403, leaving
+the grant pending. Keep credentials out of URLs, logs and shared storage.
+This tests possession of a page secret, without defending against injected
+script in the owning page.
+
+The ignored Unix test uses a disposable in-memory certificate, an ephemeral
+IPv4 loopback HTTPS listener, and five isolated Chrome contexts. It checks
+two tabs sharing a browser cookie, replacement from a fresh context, logout,
+pause and offboarding via synthetic role revocation, and stale cookie and
+handoff replay. The HTTPS body reads from the authority-owned socket pair.
+Chrome must receive a frame before each revocation and observe clean EOF
+afterward. A controller with the same subject and a different issuer remains
+live. The fixture uses a fixed view target and a fixed handoff clock. Personal
+cookie checks use a synthetic sentinel. The production password cookie is
+covered separately by the in-memory test.
+
+Chrome first rejects the fixture certificate in an unpinned browser. A fresh
+browser then allows the SHA-256 SPKI digest of the key used by the fixture
+listener. Contexts permit requests only to the fixture origin, proxies and
+service workers are disabled, and Chrome's resolver rejects all hosts except
+`127.0.0.1`. Only the synthetic control account can trigger role changes.
+
+From the repository root with DEV-Cache mounted and cached dependencies,
+installations of Google Chrome and Python Playwright must already be available
+to the test. Use the named filters below. The listing guards fail on zero
+matches before execution.
 
 ```sh
+set -o pipefail
 source /Users/yong/DEV/Rete/.local/rete-forge/activate &&
-  cargo test --offline --locked --manifest-path web/Cargo.toml --bin rete-web identity::browser_session
+  cargo test --offline --locked --manifest-path web/Cargo.toml --bin rete-web \
+    identity::browser_session -- --list |
+    grep -Fx 'identity::browser_session_tests::provider_and_registration_required_before_cookie_rotation: test' &&
+  cargo test --offline --locked --manifest-path web/Cargo.toml --bin rete-web \
+    identity::browser_session
 ```
 
-The in-memory cases exercise header handling and server state. Browser cookie
-storage, TLS, real provider integration, and production deployment are outside
-this fixture.
+```sh
+set -o pipefail
+source /Users/yong/DEV/Rete/.local/rete-forge/activate &&
+  cargo test --offline --locked --manifest-path web/Cargo.toml --bin rete-web \
+    identity::browser_session_https_tests::browser_session_chrome_lifecycle -- --exact --ignored --list |
+    grep -Fx 'identity::browser_session_https_tests::browser_session_chrome_lifecycle: test' &&
+  cargo test --offline --locked --manifest-path web/Cargo.toml --bin rete-web \
+    identity::browser_session_https_tests::browser_session_chrome_lifecycle -- --exact --ignored
+```
+
+Provider integration, production pause/offboarding policy, and deployment
+remain outside the fixture.
