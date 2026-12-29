@@ -21,11 +21,14 @@ export function validServer(value: string): boolean {
 }
 
 /**
- * 证书指纹：64 位十六进制，可以用 `:` 和空白分隔，大小写都行。返回整理后的（64 位小写，没有分隔符，
- * 和服务器日志里打印的一样）；空的是 ""（不固定指纹）；写得不对是 null
+ * Normalize a certificate pin to 64 lowercase hex digits. Blank input returns "".
+ * Invalid input returns null.
  */
 export function normalizeFingerprint(value: string): string | null {
-  if (/[^0-9a-fA-F:\s]/.test(value)) return null;
-  const hex = value.replace(/[:\s]/g, "").toLowerCase();
-  return hex.length === 0 || hex.length === 64 ? hex : null;
+  // Match Rust's is_ascii_whitespace, which excludes vertical tab.
+  const unspaced = value.replace(/[ \t\n\f\r]/g, "");
+  if (unspaced === "") return "";
+  if (/[^0-9a-fA-F:]/.test(unspaced)) return null;
+  const hex = unspaced.replace(/:/g, "").toLowerCase();
+  return hex.length === 64 ? hex : null;
 }

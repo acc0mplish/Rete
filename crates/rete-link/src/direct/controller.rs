@@ -336,6 +336,63 @@ mod tests {
     use quinn::EndpointConfig;
 
     #[test]
+    fn relay_only_diagnostics_ignore_stale_and_matching_reports() {
+        let diagnostics = Diagnostics::new(RoutePolicy::RelayOnly);
+
+        for round in [7, 0] {
+            diagnostics.report(PathReport {
+                round,
+                state: PathState::Unavailable,
+                relay_us: Some(9_500),
+                direct_us: Some(1_000),
+            });
+            let snapshot = diagnostics.snapshot(false);
+            assert_eq!(snapshot.policy, RoutePolicy::RelayOnly);
+            assert_eq!(snapshot.state, PathState::RelayOnly);
+            assert_eq!(snapshot.round, 0);
+            assert_eq!(snapshot.local_observed, None);
+            assert_eq!(snapshot.peer_observed, None);
+            assert_eq!(snapshot.family, None);
+            assert_eq!(snapshot.relay_ms, None);
+            assert_eq!(snapshot.direct_ms, None);
+        }
+    }
+
+    #[test]
+    fn relay_only_does_not_select_direct_after_relay_probes_expire() {
+        use crate::direct::Via;
+        use crate::direct::select::{PROBE_EVERY, Selector, dead_after};
+
+        let mut relay_only = Selector::new(RoutePolicy::RelayOnly);
+        let mut auto = Selector::new(RoutePolicy::Auto);
+        let start = tokio::time::Instant::now();
+        for tick in 0..3 {
+            let now = start + PROBE_EVERY * tick;
+            relay_only.sample(Via::Relay, 20.0, now);
+            auto.sample(Via::Relay, 20.0, now);
+        }
+        let last_relay_probe = start + PROBE_EVERY * 2;
+        assert_eq!(
+            relay_only.report(1, last_relay_probe).relay_us,
+            Some(20_000)
+        );
+
+        let expired = last_relay_probe + dead_after(Some(20.0));
+        for tick in 0..3 {
+            let now = expired + PROBE_EVERY * tick;
+            relay_only.sample(Via::Direct, 5.0, now);
+            auto.sample(Via::Direct, 5.0, now);
+            assert!(relay_only.decide(now).is_none());
+            let _ = auto.decide(now);
+        }
+        let report = relay_only.report(1, expired + PROBE_EVERY * 2);
+        assert_eq!(report.relay_us, None);
+        assert_eq!(report.direct_us, Some(5_000));
+        assert_eq!(relay_only.media(), Via::Relay);
+        assert_eq!(auto.media(), Via::Direct);
+    }
+
+    #[test]
     fn diagnostics_use_evidence_from_both_ends_and_ignore_stale_reports() {
         let diag = Diagnostics::new(RoutePolicy::Auto);
         let mut offer = DirectOffer {

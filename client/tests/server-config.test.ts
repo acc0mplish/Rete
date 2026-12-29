@@ -43,3 +43,10 @@ test("证书指纹：整理成 64 位小写十六进制，空的是不固定", (
   assert.equal(normalizeFingerprint(`sha256: ${hex}`), null);
   assert.equal(normalizeFingerprint("é"), null);
 });
+
+test("fingerprint rejects colon-only pins and preserves ASCII whitespace omission", () => {
+  for (const input of ["::", ":", ": \t:"]) {
+    assert.equal(normalizeFingerprint(input), null, JSON.stringify(input));
+  }
+  assert.equal(normalizeFingerprint(" \t\r\n"), "");
+});

@@ -74,7 +74,7 @@ pub const DEFAULT_SERVER_FP: &str = match crate::env_compat::pick_build(option_e
     None => "",
 };
 
-// 指纹写错了在编译时就报错，而不是等到运行时连不上服务器（规则与 rete_link::net::parse_fingerprint 相同）
+// Reject invalid build-time certificate fingerprints before connecting.
 const _: () = assert!(
     fingerprint_is_valid(DEFAULT_SERVER_FP),
     "RETE_SERVER_FP must be the 64 hex digit fingerprint printed in the server log (`:` and spaces are allowed)"
@@ -83,15 +83,18 @@ const _: () = assert!(
 const fn fingerprint_is_valid(s: &str) -> bool {
     let b = s.as_bytes();
     let (mut i, mut digits) = (0, 0);
+    let mut has_colon = false;
     while i < b.len() {
         if b[i].is_ascii_hexdigit() {
             digits += 1;
-        } else if !(b[i] == b':' || b[i].is_ascii_whitespace()) {
+        } else if b[i] == b':' {
+            has_colon = true;
+        } else if !b[i].is_ascii_whitespace() {
             return false;
         }
         i += 1;
     }
-    digits == 0 || digits == 64
+    digits == 64 || (digits == 0 && !has_colon)
 }
 
 /// 产品版本
@@ -2086,19 +2089,29 @@ mod tests {
     #[test]
     fn fingerprint_check_matches_the_parser() {
         let hex = "ab".repeat(32);
-        for s in [
-            String::new(),
-            hex.clone(),
-            ["AB"; 32].join(":"),
-            format!(" {hex}\n"),
-            "ab".repeat(31),
-            format!("sha256: {hex}"),
-            "é".into(),
+        for (s, expected) in [
+            (String::new(), true),
+            (" \t\r\n\x0c".into(), true),
+            (":".into(), false),
+            (" \t::\r\n".into(), false),
+            (hex.clone(), true),
+            (["AB"; 32].join(":"), true),
+            (format!(" {hex}\n"), true),
+            (format!("\t{}\r\n", ["AB"; 32].join(": ")), true),
+            ("ab".repeat(31), false),
+            ("a".repeat(65), false),
+            (format!("sha256: {hex}"), false),
+            (format!("{hex}\u{00a0}"), false),
         ] {
             assert_eq!(
                 super::fingerprint_is_valid(&s),
+                expected,
+                "compile-time validation of {s:?}"
+            );
+            assert_eq!(
                 rete_link::net::parse_fingerprint(&s).is_ok(),
-                "{s:?}"
+                expected,
+                "runtime validation of {s:?}"
             );
         }
     }
@@ -2912,14 +2925,19 @@ mod tests {
             assert!(check_server(bad).is_err(), "{bad}");
         }
         // 填的时候带了空白、指纹带冒号和大写：整理之后再用
-        let c = ServerChoice::new(" relay:4433 \n", &["AB"; 32].join(":")).unwrap();
+        let pin = format!("\t{}\r\n", ["AB"; 32].join(": "));
+        let c = ServerChoice::new(" relay:4433 \n", &pin).unwrap();
         assert_eq!(c.server, "relay:4433");
         assert_eq!(c.fingerprint, "ab".repeat(32));
         assert_eq!(
-            ServerChoice::new("relay:4433", " ").unwrap().fingerprint,
+            ServerChoice::new("relay:4433", " \t\r\n")
+                .unwrap()
+                .fingerprint,
             ""
         );
         assert!(ServerChoice::new("relay:4433", "abcd").is_err());
+        assert!(ServerChoice::new("relay:4433", ":").is_err());
+        assert!(ServerChoice::new("relay:4433", " \t::\r\n").is_err());
         assert!(ServerChoice::new("relay", "").is_err());
     }
 

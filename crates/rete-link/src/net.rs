@@ -156,7 +156,7 @@ pub fn format_fingerprint(fp: &[u8; 32]) -> String {
     fp.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// 解析证书指纹：64 位十六进制，允许用 `:` 或空白分隔；空字符串表示没有配置（`None`）。
+/// Parse 64 hex digits with optional colons and ASCII whitespace. Blank input means no pin.
 pub fn parse_fingerprint(s: &str) -> Result<Option<[u8; 32]>> {
     if let Some(c) = s
         .chars()
@@ -165,7 +165,7 @@ pub fn parse_fingerprint(s: &str) -> Result<Option<[u8; 32]>> {
         bail!("the server certificate fingerprint contains {c:?}: expected 64 hex digits");
     }
     let hex: Vec<u8> = s.bytes().filter(u8::is_ascii_hexdigit).collect();
-    if hex.is_empty() {
+    if hex.is_empty() && !s.contains(':') {
         return Ok(None);
     }
     if hex.len() != 64 {
