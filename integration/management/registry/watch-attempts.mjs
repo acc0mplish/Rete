@@ -29,11 +29,31 @@ function validWatch(watch, saved) {
   return (state === 'cancelled' || state === 'interrupted') && sequence === null
 }
 
+function validWatchAudit(watch, audits) {
+  const waiting = watch.state === 'waiting'
+  if (audits.length !== (waiting ? 1 : 2) || !audits.every(row =>
+    sameBinding(row, watch) && Number.isSafeInteger(row.ordinal) && timestamp(row.recorded_at))) return false
+
+  const [start, end] = audits
+  if (start.state !== 'waiting' || start.actor !== watch.actor_hash ||
+      start.sequence !== null || start.recorded_at !== watch.started_at) return false
+  if (waiting) return true
+
+  const actor = watch.state === 'cancelled' ? watch.actor_hash : 'system'
+  if (end.ordinal <= start.ordinal || end.state !== watch.state ||
+      end.actor !== actor || end.sequence !== watch.sequence) return false
+  if (watch.state === 'expired') return end.recorded_at >= watch.expires_at
+  if (watch.state === 'interrupted' && end.recorded_at < watch.started_at) {
+    return watch.finished_at === watch.started_at
+  }
+  return end.recorded_at === watch.finished_at
+}
+
 function validAttempt(row, watch, index, rows) {
   const { state, started_at: startedAt } = row
   if (row.attempt !== index + 1 || row.attempt > 3 || !sameBinding(row, watch) ||
       !validStates.has(state) || (index < rows.length - 1 && state !== 'expired') ||
-      !Number.isSafeInteger(row.sequence) || row.sequence <= watch.baseline_sequence ||
+      !isOperationId(row.request_id) || !Number.isSafeInteger(row.sequence) || row.sequence <= watch.baseline_sequence ||
       !timestamp(row.claimed_at) || row.claimed_at < (index ? rows[index - 1].expires_at : watch.started_at) ||
       row.claimed_at >= watch.expires_at || row.expires_at !== reportLeaseDeadline(row.claimed_at, watch)) return false
 
@@ -53,11 +73,17 @@ function validAttempt(row, watch, index, rows) {
 
 export function createWatchAttempts(db, settleLease) {
   const find = db.prepare('SELECT * FROM report_lease WHERE operation_id = ? ORDER BY attempt LIMIT 4')
+  const findWatchAudit = db.prepare(`
+    SELECT ordinal, id, generation, binding, actor, state, recorded_at, sequence
+    FROM report_watch_audit WHERE operation_id = ? ORDER BY ordinal LIMIT 3
+  `)
   const checkEvidence = createAttemptEvidence(db)
 
   function read(saved, watch, now) {
     if (!watch) return []
-    if (!validWatch(watch, saved)) fail(503, 'unavailable')
+    if (!validWatch(watch, saved) || !validWatchAudit(watch, findWatchAudit.all(watch.operation_id))) {
+      fail(503, 'unavailable')
+    }
     let rows = find.all(watch.operation_id)
     if (rows.length > 3 || !rows.every((row, index) => validAttempt(row, watch, index, rows))) {
       fail(503, 'unavailable')

@@ -176,6 +176,7 @@ for (const duration of [899_999, 900_001]) {
 
 for (const corrupt of [
   "binding = 'other'", "id = 'other'", 'generation = 2', 'attempt = 3', 'sequence = 0',
+  "request_id = 'bad'",
   'sequence = 9007199254740993', "claimed_at = 'bad'", "started_at = '2026-05-01T12:00:00.000Z'", "state = 'received'",
 ]) {
   test(`invalid stored attempt (${corrupt}) fails the whole read without settling it`, t => {
@@ -260,6 +261,70 @@ test('clock reversal preserves interrupted watch finishing at start before its c
   assert.equal(view.watch.state, 'interrupted')
   assert.equal(view.watch.finishedAt, iso(100))
   assert.deepEqual(f.attempts(), view)
+})
+
+for (const [label, sql, ...parameters] of [
+  ['missing start', "DELETE FROM report_watch_audit WHERE state = 'waiting'"],
+  ['duplicate start', `INSERT INTO report_watch_audit
+    (id, generation, binding, operation_id, actor, state, recorded_at, sequence)
+    SELECT id, generation, binding, operation_id, actor, state, recorded_at, sequence
+    FROM report_watch_audit WHERE state = 'waiting'`],
+  ['changed start actor', "UPDATE report_watch_audit SET actor = 'system' WHERE state = 'waiting'"],
+  ['changed start id', "UPDATE report_watch_audit SET id = 'other' WHERE state = 'waiting'"],
+  ['changed start generation', "UPDATE report_watch_audit SET generation = 2 WHERE state = 'waiting'"],
+  ['changed start binding', "UPDATE report_watch_audit SET binding = 'other' WHERE state = 'waiting'"],
+  ['changed start time', "UPDATE report_watch_audit SET recorded_at = ? WHERE state = 'waiting'", iso(1)],
+]) {
+  test(`waiting watch rejects ${label} audit before settling`, t => {
+    const f = fixture(t)
+    f.command()
+    assert.equal(f.claim().result.state, 'leased')
+    assert.equal(f.inspect.prepare(sql).run(...parameters).changes, 1)
+    f.time(900_000)
+    const before = f.snapshot()
+    assert.throws(f.attempts, { status: 503, code: 'unavailable' })
+    assert.deepEqual(f.snapshot(), before)
+  })
+}
+
+for (const [label, sql, ...parameters] of [
+  ['missing receipt', "DELETE FROM report_watch_audit WHERE state = 'received'"],
+  ['duplicate receipt', `INSERT INTO report_watch_audit
+    (id, generation, binding, operation_id, actor, state, recorded_at, sequence)
+    SELECT id, generation, binding, operation_id, actor, state, recorded_at, sequence
+    FROM report_watch_audit WHERE state = 'received'`],
+  ['changed receipt actor', "UPDATE report_watch_audit SET actor = 'other' WHERE state = 'received'"],
+  ['changed receipt state', "UPDATE report_watch_audit SET state = 'cancelled' WHERE state = 'received'"],
+  ['changed receipt sequence', "UPDATE report_watch_audit SET sequence = 2 WHERE state = 'received'"],
+  ['changed receipt time', "UPDATE report_watch_audit SET recorded_at = ? WHERE state = 'received'", iso(11)],
+  ['receipt before start', "UPDATE report_watch_audit SET ordinal = 0 WHERE state = 'received'"],
+]) {
+  test(`received watch rejects ${label} audit`, t => {
+    const f = fixture(t)
+    f.command()
+    assert.equal(f.claim().start().state, 'started')
+    f.time(10)
+    assert.deepEqual(f.report(1), { accepted: true })
+    assert.equal(f.attempts().watch.state, 'received')
+    assert.equal(f.inspect.prepare(sql).run(...parameters).changes, 1)
+    const before = f.snapshot()
+    assert.throws(f.attempts, { status: 503, code: 'unavailable' })
+    assert.deepEqual(f.snapshot(), before)
+  })
+}
+
+test('stored delayed expiry keeps deadline as finish time and accepts later audit time', t => {
+  const f = fixture(t)
+  f.command()
+  assert.equal(f.claim().result.state, 'leased')
+  f.time(901_000)
+  const settled = f.attempts()
+  assert.equal(settled.watch.state, 'expired')
+  assert.equal(settled.watch.finishedAt, iso(900_000))
+  assert.equal(f.snapshot()[1].at(-1).recorded_at, iso(901_000))
+  const before = f.snapshot()
+  assert.deepEqual(f.attempts(), settled)
+  assert.deepEqual(f.snapshot(), before)
 })
 
 function rejectDamagedAudit(f, operationId, damage) {

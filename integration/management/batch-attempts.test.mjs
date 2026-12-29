@@ -199,6 +199,9 @@ for (const [label, sql] of [
   ['attempt binding mismatch', "UPDATE report_lease SET binding = 'wrong' WHERE operation_id = ? AND attempt = 2"],
   ['attempt number mismatch', 'UPDATE report_lease_audit SET attempt = 3 WHERE operation_id = ? AND attempt = 2'],
   ['latest audited state mismatch', "UPDATE report_lease_audit SET state = 'started' WHERE operation_id = ? AND attempt = 2"],
+  ['invalid request id', "UPDATE report_lease SET request_id = 'bad' WHERE operation_id = ? AND attempt = 2"],
+  ['missing watch start audit', "DELETE FROM report_watch_audit WHERE operation_id = ? AND state = 'waiting'"],
+  ['changed watch start actor', "UPDATE report_watch_audit SET actor = 'system' WHERE operation_id = ? AND state = 'waiting'"],
 ]) {
   test(`selected read rejects ${label} and rolls back earlier target settlement`, t => {
     const f = fixture(t)
