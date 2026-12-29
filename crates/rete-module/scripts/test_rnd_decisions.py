@@ -7,11 +7,11 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 if __name__ == "__main__":
     sys.dont_write_bytecode = True
 
-from export_rnd_seeds import render
 from generate_ux_candidates import SEEDS, read_inventory
 from rnd_decisions import pending
 
@@ -23,7 +23,6 @@ SEED_FILES = (
     "rnd-catalog.json",
     "proposed-candidates.json",
 )
-PENDING_ISSUES = [102, 104, 105, 108, 109, 112, 113, 116, 117, 118]
 
 
 def snapshot(root):
@@ -35,32 +34,13 @@ def snapshot(root):
 
 class RndDecisionsTest(unittest.TestCase):
     def assert_pending_document(self, document):
-        inputs = [read_inventory(SEEDS / name) for name in SEED_FILES]
-        entries = json.loads(render(*inputs))["entries"]
-        by_issue = {entry["github"]: entry for entry in entries}
-        expected_rows = [
-            {
-                "github": issue,
-                "module": by_issue[issue]["module"]["id"],
-                "roles": by_issue[issue]["module"]["roles"],
-                "platforms": by_issue[issue]["module"]["platforms"],
-            }
-            for issue in PENDING_ISSUES
-        ]
         self.assertEqual(document, {
             "schema_version": 1,
             "catalog_count": 33,
-            "pending": expected_rows,
+            "pending": [],
         })
         self.assertIs(type(document["schema_version"]), int)
         self.assertIs(type(document["catalog_count"]), int)
-        for row in document["pending"]:
-            self.assertIs(type(row["github"]), int)
-            self.assertIsInstance(row["module"], str)
-            self.assertIsInstance(row["roles"], list)
-            self.assertIsInstance(row["platforms"], dict)
-        excluded = {entry["github"] for entry in entries if entry["tier"] in {"free", "inherited"}}
-        self.assertTrue(excluded.isdisjoint(row["github"] for row in document["pending"]))
 
     def copy_cli(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -75,6 +55,7 @@ class RndDecisionsTest(unittest.TestCase):
             "check_catalog_coverage.py",
             "check_advertisement_budget.py",
             "generate_ux_candidates.py",
+            "rnd_protocols.py",
         ):
             shutil.copyfile(SCRIPTS / name, scripts / name)
         for name in SEED_FILES:
@@ -91,6 +72,28 @@ class RndDecisionsTest(unittest.TestCase):
 
     def test_pending_matches_validated_catalog(self):
         self.assert_pending_document(pending())
+
+    def test_pending_still_reports_unresolved_proposed_entries_in_issue_order(self):
+        module = {"id": "codec.color", "roles": ["Host"], "platforms": {"host": ["Linux"]}}
+        unresolved = {"status": "proposed", "tier": "unassigned", "module": module}
+        entries = [
+            {**unresolved, "github": 104},
+            {**unresolved, "github": 108, "tier": "free"},
+            {**unresolved, "github": 102},
+        ]
+        with patch("rnd_decisions.read_inventory"), patch(
+            "rnd_decisions.render", return_value=json.dumps({"entries": entries}).encode("utf-8")
+        ):
+            document = pending()
+        self.assertEqual(document, {
+            "schema_version": 1,
+            "catalog_count": 3,
+            "pending": [
+                {"github": issue, "module": module["id"], "roles": module["roles"],
+                 "platforms": module["platforms"]}
+                for issue in (102, 104)
+            ],
+        })
 
     def test_cli_exports_deterministic_json_without_writing(self):
         root = self.copy_cli()
@@ -111,8 +114,8 @@ class RndDecisionsTest(unittest.TestCase):
         path = root / "seeds" / "proposed-candidates.json"
         proposed = read_inventory(path)
         candidate = next(row for row in proposed["candidates"] if row["github"] == 102)
-        self.assertEqual(candidate["tier"], "unassigned")
-        candidate["tier"] = "free"
+        self.assertEqual(candidate["tier"], "free")
+        candidate["tier"] = "unassigned"
         path.write_text(json.dumps(proposed, ensure_ascii=False), encoding="utf-8")
         before = snapshot(root)
 

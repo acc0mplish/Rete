@@ -5,7 +5,7 @@
   "candidates": [
     {
       "status": "candidate",
-      "tier": "unassigned",
+      "tier": "free",
       "github": 102,
       "module": {
         "schema_version": 1,
@@ -111,7 +111,7 @@
     },
     {
       "status": "candidate",
-      "tier": "unassigned",
+      "tier": "free",
       "github": 104,
       "module": {
         "schema_version": 1,
@@ -215,7 +215,7 @@
     },
     {
       "status": "candidate",
-      "tier": "unassigned",
+      "tier": "free",
       "github": 105,
       "module": {
         "schema_version": 1,
@@ -337,7 +337,7 @@
     },
     {
       "status": "candidate",
-      "tier": "unassigned",
+      "tier": "free",
       "github": 108,
       "module": {
         "schema_version": 1,
@@ -400,7 +400,20 @@
         "entitlement": null,
         "sharing": "Shared",
         "permissions": [],
-        "protocol": null,
+        "protocol": {
+          "extension_id": 1013,
+          "wire_min": 1,
+          "wire_max": 1,
+          "wire_security_floor": 1,
+          "lanes": [
+            "Control",
+            "Bulk"
+          ],
+          "max_frame_bytes": 65536,
+          "queue_bytes": 262144,
+          "drop_policy": "Never",
+          "max_subsessions": 1
+        },
         "tombstone_extension_id": null,
         "protocol_variants": [],
         "commands": [],
@@ -443,7 +456,7 @@
     },
     {
       "status": "candidate",
-      "tier": "unassigned",
+      "tier": "free",
       "github": 109,
       "module": {
         "schema_version": 1,
@@ -506,7 +519,20 @@
         "entitlement": null,
         "sharing": "Shared",
         "permissions": [],
-        "protocol": null,
+        "protocol": {
+          "extension_id": 1014,
+          "wire_min": 1,
+          "wire_max": 1,
+          "wire_security_floor": 1,
+          "lanes": [
+            "Control",
+            "Bulk"
+          ],
+          "max_frame_bytes": 65536,
+          "queue_bytes": 262144,
+          "drop_policy": "Never",
+          "max_subsessions": 1
+        },
         "tombstone_extension_id": null,
         "protocol_variants": [],
         "commands": [],
@@ -635,7 +661,7 @@
     },
     {
       "status": "candidate",
-      "tier": "unassigned",
+      "tier": "free",
       "github": 112,
       "module": {
         "schema_version": 1,
@@ -698,7 +724,19 @@
         "entitlement": null,
         "sharing": "Shared",
         "permissions": [],
-        "protocol": null,
+        "protocol": {
+          "extension_id": 1012,
+          "wire_min": 1,
+          "wire_max": 1,
+          "wire_security_floor": 1,
+          "lanes": [
+            "Control"
+          ],
+          "max_frame_bytes": 16384,
+          "queue_bytes": 65536,
+          "drop_policy": "Never",
+          "max_subsessions": 1
+        },
         "tombstone_extension_id": null,
         "protocol_variants": [],
         "commands": [],
@@ -741,7 +779,7 @@
     },
     {
       "status": "candidate",
-      "tier": "unassigned",
+      "tier": "free",
       "github": 113,
       "module": {
         "schema_version": 1,
@@ -827,7 +865,7 @@
     },
     {
       "status": "candidate",
-      "tier": "unassigned",
+      "tier": "free",
       "github": 116,
       "module": {
         "schema_version": 1,
@@ -929,7 +967,7 @@
     },
     {
       "status": "candidate",
-      "tier": "unassigned",
+      "tier": "free",
       "github": 117,
       "module": {
         "schema_version": 1,
@@ -1031,7 +1069,7 @@
     },
     {
       "status": "candidate",
-      "tier": "unassigned",
+      "tier": "free",
       "github": 118,
       "module": {
         "schema_version": 1,

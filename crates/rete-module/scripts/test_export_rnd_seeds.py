@@ -22,6 +22,7 @@ SEED_FILES = (
     "proposed-candidates.json",
 )
 PARENT_DIGEST = "ddab0df002638154b20b935ae49857f905d923448ecda827acda35376c400764"
+EXTENSIONS = {108: 1013, 109: 1014, 112: 1012}
 
 
 def canonical_json(value):
@@ -62,7 +63,7 @@ class ExportRndSeedsTest(unittest.TestCase):
                     "github": source["github"],
                     "status": source["status"],
                     "tier": tier,
-                    "extension_id": None,
+                    "extension_id": EXTENSIONS.get(source["github"]),
                     "module": module,
                 }))
 
@@ -74,13 +75,13 @@ class ExportRndSeedsTest(unittest.TestCase):
 
         self.assertEqual(
             Counter((row["status"], row["tier"]) for row in entries),
-            {("existing-parent", "inherited"): 2, ("proposed", "unassigned"): 10,
-             ("proposed", "free"): 1, ("ux-candidate", "free"): 20},
+            {("existing-parent", "inherited"): 2,
+             ("proposed", "free"): 11, ("ux-candidate", "free"): 20},
         )
         self.assertEqual(
-            [(row["github"], row["module"]["id"]) for row in entries
-             if row["status"] == "proposed" and row["tier"] == "free"],
-            [(110, "ui.ocr")],
+            {row["github"]: row["module"]["protocol"]["extension_id"]
+             for row in entries if row["module"]["protocol"] is not None},
+            EXTENSIONS,
         )
         self.assertEqual(
             output,
@@ -124,6 +125,7 @@ class ExportRndSeedsTest(unittest.TestCase):
                 "check_catalog_coverage.py",
                 "check_advertisement_budget.py",
                 "generate_ux_candidates.py",
+                "rnd_protocols.py",
             ):
                 shutil.copyfile(Path(__file__).resolve().with_name(name), scripts / name)
             for name in SEED_FILES:

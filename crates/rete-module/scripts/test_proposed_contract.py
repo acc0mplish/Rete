@@ -32,6 +32,7 @@ ROWS = (
 
 def proposed_fixture(ux):
     # Reuse the checked-in UX manifest's common fields without calling either generator.
+    extensions = {108: 1013, 109: 1014, 112: 1012}
     candidates = []
     for issue, module_id, roles in ROWS:
         module = deepcopy(ux["candidates"][0]["module"])
@@ -59,9 +60,21 @@ def proposed_fixture(ux):
                 for role in roles
             ],
         )
+        if issue in extensions:
+            module["protocol"] = {
+                "extension_id": extensions[issue],
+                "wire_min": 1,
+                "wire_max": 1,
+                "wire_security_floor": 1,
+                "lanes": ["Control"] if issue == 112 else ["Control", "Bulk"],
+                "max_frame_bytes": 16384 if issue == 112 else 65536,
+                "queue_bytes": 65536 if issue == 112 else 262144,
+                "drop_policy": "Never",
+                "max_subsessions": 1,
+            }
         candidates.append({
             "status": "candidate",
-            "tier": "free" if issue == 110 else "unassigned",
+            "tier": "free",
             "github": issue,
             "module": module,
         })
@@ -106,6 +119,20 @@ class ProposedContractTest(unittest.TestCase):
             ((0, "module", "advertise_priority"), 1),
             ((0, "module", "advertise_priority"), False),
             ((0, "module", "protocol"), {}),
+            ((3, "module", "protocol"), None),
+            ((3, "module", "protocol", "extension_id"), 1014),
+            ((3, "module", "protocol", "extension_id"), 1009),
+            ((3, "module", "protocol", "extension_id"), 1011),
+            ((3, "module", "protocol", "extension_id"), 60000),
+            ((3, "module", "protocol", "extension_id"), 1013.0),
+            ((3, "module", "protocol", "wire_min"), True),
+            ((3, "module", "protocol", "wire_max"), 2),
+            ((3, "module", "protocol", "wire_security_floor"), 0),
+            ((3, "module", "protocol", "lanes"), ["Control"]),
+            ((3, "module", "protocol", "max_frame_bytes"), 16384),
+            ((3, "module", "protocol", "queue_bytes"), 65536),
+            ((3, "module", "protocol", "drop_policy"), "LatestWins"),
+            ((3, "module", "protocol", "max_subsessions"), 2),
             ((0, "module", "tombstone_extension_id"), 1),
             ((0, "module", "role_code_paths", "host"), ["src/codec.rs"]),
             ((0, "module", "default_enabled"), True),
@@ -127,6 +154,7 @@ class ProposedContractTest(unittest.TestCase):
             ("source",),
             ("candidates", 0, "tier"),
             ("candidates", 0, "module", "protocol"),
+            ("candidates", 3, "module", "protocol", "wire_security_floor"),
             ("candidates", 0, "module", "platforms", "relay"),
             ("candidates", 0, "module", "depends_on", 0, "build_when", "for_role"),
         ):
@@ -141,6 +169,15 @@ class ProposedContractTest(unittest.TestCase):
 
     def test_rejects_candidate_order_drift(self):
         self.proposed["candidates"].reverse()
+        with self.assertRaises(ValueError):
+            self.validate(self.proposed)
+
+    def test_rejects_missing_or_duplicate_rows(self):
+        candidates = self.proposed["candidates"]
+        removed = candidates.pop()
+        with self.assertRaises(ValueError):
+            self.validate(self.proposed)
+        candidates.append(deepcopy(candidates[0]))
         with self.assertRaises(ValueError):
             self.validate(self.proposed)
 

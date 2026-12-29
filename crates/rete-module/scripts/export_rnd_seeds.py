@@ -36,14 +36,17 @@ def render(inventory, ux, catalog, proposed) -> bytes:
         status = entry["status"]
         if status == "existing-parent":
             tier, module = "inherited", parent
+            extension_id = None
         else:
             candidate = candidates[issue]
             tier, module = candidate["tier"], candidate["module"]
+            protocol = module["protocol"]
+            extension_id = protocol["extension_id"] if protocol is not None else None
         entries.append({
             "github": issue,
             "status": status,
             "tier": tier,
-            "extension_id": None,
+            "extension_id": extension_id,
             "module": module,
         })
 

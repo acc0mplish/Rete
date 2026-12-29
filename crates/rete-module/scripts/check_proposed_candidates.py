@@ -9,6 +9,7 @@ if __name__ == "__main__":
 
 from check_catalog_coverage import EXPECTED_PROPOSED, same_json, validate_catalog
 from generate_ux_candidates import SEEDS, read_inventory
+from rnd_protocols import candidate_protocols
 
 
 ROLE_KEYS = ("host", "controller", "relay", "agent", "local", "server")
@@ -35,7 +36,7 @@ CANDIDATE_ROLES = {
 }
 
 
-def expected_candidate(issue, module_id, frozen):
+def expected_candidate(issue, module_id, frozen, protocol):
     roles = CANDIDATE_ROLES[issue]
     platforms = {role: [] for role in ROLE_KEYS}
     dependencies = []
@@ -64,7 +65,7 @@ def expected_candidate(issue, module_id, frozen):
 
     return {
         "status": "candidate",
-        "tier": "free" if issue == 110 else "unassigned",
+        "tier": "free",
         "github": issue,
         "module": {
             **dict.fromkeys(
@@ -74,7 +75,7 @@ def expected_candidate(issue, module_id, frozen):
                 [],
             ),
             **dict.fromkeys(
-                "entitlement protocol tombstone_extension_id read_only_semantics coalesce_key "
+                "entitlement tombstone_extension_id read_only_semantics coalesce_key "
                 "settings_schema migration max_datagram_rate_per_sec".split(),
             ),
             "schema_version": 1,
@@ -85,6 +86,7 @@ def expected_candidate(issue, module_id, frozen):
             "platforms": platforms,
             "depends_on": dependencies,
             "sharing": "Shared",
+            "protocol": protocol,
             "advertised_actions": {"host": [], "controller": []},
             "advertise_priority": 0,
             "role_code_paths": {role: [] for role in ROLE_KEYS},
@@ -98,6 +100,7 @@ def expected_candidate(issue, module_id, frozen):
 
 def validate_proposed(inventory, ux, catalog, proposed):
     validate_catalog(inventory, ux, catalog)
+    protocols = candidate_protocols(inventory)
     if not isinstance(proposed, dict) or not same_json(
         {key: value for key, value in proposed.items() if key != "candidates"},
         {
@@ -113,7 +116,7 @@ def validate_proposed(inventory, ux, catalog, proposed):
         raise ValueError(f"expected {len(EXPECTED_PROPOSED)} proposed candidates")
     frozen = {module["id"]: module for module in inventory["modules"]}
     for row, (issue, module_id) in zip(candidates, EXPECTED_PROPOSED):
-        if not same_json(row, expected_candidate(issue, module_id, frozen)):
+        if not same_json(row, expected_candidate(issue, module_id, frozen, protocols.get(module_id))):
             raise ValueError(f"#{issue}: {module_id} differs from the PRD-251 candidate contract")
 
 

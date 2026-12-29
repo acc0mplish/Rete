@@ -18,6 +18,7 @@ from generate_ux_candidates import (
     read_inventory,
     validate_inventory,
 )
+from rnd_protocols import candidate_protocols
 
 ROLES = {
     "codec.color": ("Host", "Controller"),
@@ -45,9 +46,11 @@ PLATFORM_OVERRIDES = {("input.pen", "Host"): ("Windows", "Linux")}
 def render(inventory, ux, catalog) -> bytes:
     frozen = validate_inventory(inventory)
     validate_catalog(inventory, ux, catalog)
+    protocols = candidate_protocols(inventory)
     candidates = []
     for issue, module_id in EXPECTED_PROPOSED:
         module = candidate_module(module_id)
+        module["protocol"] = protocols.get(module_id)
         module["roles"] = list(ROLES[module_id])
         module["platforms"] = {role: [] for role in ROLE_KEYS}
         module["depends_on"] = []
@@ -76,7 +79,7 @@ def render(inventory, ux, catalog) -> bytes:
             })
         candidates.append({
             "status": "candidate",
-            "tier": "free" if module_id == "ui.ocr" else "unassigned",
+            "tier": "free",
             "github": issue,
             "module": module,
         })

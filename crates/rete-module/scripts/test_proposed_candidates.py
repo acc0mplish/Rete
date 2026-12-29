@@ -37,6 +37,12 @@ class ProposedCandidatesTest(unittest.TestCase):
             tuple((row["github"], row["module"]["id"]) for row in payload["candidates"]),
             tuple(EXPECTED_PROPOSED),
         )
+        self.assertEqual({row["tier"] for row in payload["candidates"]}, {"free"})
+        self.assertEqual(
+            {row["github"]: row["module"]["protocol"]["extension_id"]
+             for row in payload["candidates"] if row["module"]["protocol"] is not None},
+            {108: 1013, 109: 1014, 112: 1012},
+        )
 
     def test_render_rejects_dependency_mismatch(self):
         for field, value in (("roles", []), ("platforms", ["Windows", "Macos"])):
@@ -68,6 +74,7 @@ class ProposedCandidatesTest(unittest.TestCase):
             "generate_ux_candidates.py",
             "check_catalog_coverage.py",
             "check_advertisement_budget.py",
+            "rnd_protocols.py",
         ):
             shutil.copyfile(SCRIPTS / name, scripts / name)
         for name in INPUTS:
