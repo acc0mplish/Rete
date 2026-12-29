@@ -349,13 +349,14 @@ export function createRegistry(config, dependencies = {}) {
     const findPreviewTargets = db.prepare(`${bound} AND i.id IN (SELECT value FROM json_each(?))`)
     const readPreviewTargets = createPreviewTargets({ db, findPreviewTargets, inScope, assignments, checkActiveBinding, outages })
     const findBound = db.prepare(`${bound} AND i.id = ?`)
+    const auditLimit = deviceAudits && Object.getOwnPropertyDescriptor(dependencies, 'auditLimit')
     const auditQueries = deviceAudits && createOperatorAccess({
       db, organizationId: organization.id, scope, findBound, inScope, checkActiveBinding, assignments,
+      ...(auditLimit && { auditLimit: Object.hasOwn(auditLimit, 'value') ? auditLimit.value : undefined }),
     })
     const updateReport = db.prepare(`
       UPDATE installation SET sequence = ?, os = ?, version = ?, received_at = ? WHERE id = ?
     `)
-
     function readControlBinding(id) {
       try {
         return findBound.get(id)
@@ -364,7 +365,6 @@ export function createRegistry(config, dependencies = {}) {
         throw error
       }
     }
-
     function requireReportBinding(fingerprint, { id, generation }) {
       const approved = devices.get(id)
       const saved = approved ? findBound.get(id) : null

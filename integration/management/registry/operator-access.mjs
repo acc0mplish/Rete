@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { performance } from 'node:perf_hooks'
 import { createAuditOperator } from '../audit-operator.mjs'
+import { resolveAuditLimit } from './audit-limit.mjs'
 import { isOperationId } from './receipts.mjs'
 import { fail } from './validation.mjs'
 
@@ -8,9 +9,9 @@ const previews = new Map()
 const maxPreviews = 256
 const ttl = 300_000
 
-export function createOperatorAccess({
-  db, organizationId, scope, findBound, inScope, checkActiveBinding, assignments,
-}) {
+export function createOperatorAccess(options) {
+  const { db, organizationId, scope, findBound, inScope, checkActiveBinding, assignments, auditLimit } = options
+  const limited = 'auditLimit' in options
   const instance = Symbol()
   const operator = createAuditOperator({
     db,
@@ -23,12 +24,13 @@ export function createOperatorAccess({
       checkActiveBinding(saved)
       const { group, editVersion } = assignments.project(id, true)
       if (!group || group.label !== saved.group_label || group.siteId !== saved.site) return null
-      return {
+      const context = {
         actor: configured, organization: organizationId, site: saved.site, group: group.id,
         id, generation, binding: saved.binding, teamId: null,
         revision: login, permissionRevision: JSON.stringify([revision, editVersion]),
         canQuery: true, canExport: true,
       }
+      return limited ? resolveAuditLimit(auditLimit, context, login) : context
     },
   })
 
