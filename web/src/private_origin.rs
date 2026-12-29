@@ -4,6 +4,8 @@ use axum::http::{HeaderMap, header};
 
 mod gate;
 #[cfg(test)]
+mod serve;
+#[cfg(test)]
 mod tests;
 
 pub struct PrivateOrigin {
