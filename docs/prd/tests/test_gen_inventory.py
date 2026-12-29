@@ -47,7 +47,7 @@ class ManifestCompletenessTests(unittest.TestCase):
         self.assertEqual(counts["commands"], 37)
         self.assertEqual(counts["config_scalar_keys"], 25)
         self.assertEqual(counts["config_sections"], 7)
-        self.assertEqual(counts["actions"], 21)
+        self.assertEqual(counts["actions"], 23)
         self.assertEqual(counts["notice_kinds"], 9)
         self.assertEqual(counts["device_fields"], 16)
         self.assertEqual(gen.errors, [])
@@ -69,6 +69,41 @@ class ManifestCompletenessTests(unittest.TestCase):
         run_manifest_checks(modules, ex, own, prov_table, prov_declarer)
         self.assertTrue(
             any("중복 선언" in e and "HostMsg::Hello" in e for e in gen.errors), gen.errors
+        )
+
+    def test_exact_action_owners(self):
+        ex, own, _, _, modules = prepared()
+        expected = {
+            "DropOtpAccess": ["core.ui-shell"],
+            "EndTerminal": ["terminal"],
+            "ForgetPaired": ["core.identity"],
+            "KickAll": ["core.host"],
+            "NewCode": ["core.identity"],
+            "NewPairing": ["core.identity"],
+            "OpenPermission": ["core.ui-shell"],
+            "PrepareOtpAccess": ["core.ui-shell"],
+            "Quit": ["core.ui-shell"],
+            "RefreshAutostart": ["system.autostart"],
+            "RepairAwdl": ["system.awdl"],
+            "SetAutostart": ["system.autostart"],
+            "SetLockOnEnd": ["core.host"],
+            "SetPauseAwdl": ["system.awdl"],
+            "SetPreventSleep": ["system.power"],
+            "SetPrivacySettings": ["display.privacy"],
+            "SetRemoteTerminal": ["terminal"],
+            "SetUsbKeyboardMouse": ["usb.dock"],
+            "SetViewOnly": ["session.view-only"],
+            "SetVirtualDisplayGpu": ["display.virtual"],
+            "SetWaylandMode": ["platform.capture-backends"],
+            "StartService": ["host.winsvc"],
+            "Uninstall": ["system.maintenance"],
+        }
+        self.assertEqual(gen.errors, [])
+        self.assertEqual(own["Action"], expected)
+        self.assertCountEqual((name for name, _ in ex["Action"]), expected.keys())
+        self.assertCountEqual(
+            ((name, m["id"]) for m in modules for name in m["actions"]),
+            ((name, owner) for name, [owner] in expected.items()),
         )
 
     def test_duplicate_action_declaration_fails(self):
@@ -108,7 +143,7 @@ class ManifestCompletenessTests(unittest.TestCase):
         self.assertEqual(stats["protocol_variants"]["entries"], 93)
         self.assertEqual(stats["commands"]["unique"], 37)
         self.assertEqual(stats["config_keys"]["unique"], 32)
-        self.assertEqual(stats["actions"]["unique"], 21)
+        self.assertEqual(stats["actions"]["unique"], 23)
         self.assertEqual(stats["notice_kinds"]["unique"], 9)
         self.assertEqual(stats["shared_fields"]["unique"], 16)
         self.assertEqual(stats["provisional_declarations"]["unique"], 4)

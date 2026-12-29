@@ -12,7 +12,7 @@ pub(super) struct Grant {
     generation: Arc<()>,
 }
 
-struct Attempt {
+pub(super) struct Attempt {
     generation: Arc<()>,
 }
 
@@ -62,16 +62,24 @@ impl Sessions {
     }
 }
 
-// These transitions stay private until the native owner-auth flow is connected.
-#[allow(dead_code)]
 impl Sessions {
+    #[cfg(test)]
     fn begin(&self, now: Instant, lifetime: Duration) -> Option<Attempt> {
+        self.begin_with_window(now, lifetime, lifetime)
+    }
+
+    pub(super) fn begin_with_window(
+        &self,
+        now: Instant,
+        window: Duration,
+        lifetime: Duration,
+    ) -> Option<Attempt> {
         let mut state = self.state.lock().ok()?;
         state.phase = Phase::Locked;
         if !state.observe(now) || lifetime.is_zero() || lifetime > MAX_LIFETIME {
             return None;
         }
-        let expires = now.checked_add(lifetime)?;
+        let expires = now.checked_add(window)?;
         let generation = Arc::new(());
         state.phase = Phase::Pending {
             generation: Arc::clone(&generation),
@@ -81,7 +89,30 @@ impl Sessions {
         Some(Attempt { generation })
     }
 
-    fn complete_success(&self, attempt: &Attempt, now: Instant) -> Option<Grant> {
+    pub(super) fn pending(&self, attempt: &Attempt, now: Instant) -> bool {
+        let Ok(mut state) = self.state.lock() else {
+            return false;
+        };
+        if !matches!(&state.phase, Phase::Pending { generation, .. }
+            if Arc::ptr_eq(generation, &attempt.generation))
+        {
+            return false;
+        }
+        state.observe(now)
+            && matches!(&state.phase, Phase::Pending { expires, .. } if now < *expires)
+    }
+
+    pub(super) fn cancel(&self, attempt: &Attempt) {
+        if let Ok(mut state) = self.state.lock() {
+            if matches!(&state.phase, Phase::Pending { generation, .. }
+                if Arc::ptr_eq(generation, &attempt.generation))
+            {
+                state.phase = Phase::Locked;
+            }
+        }
+    }
+
+    pub(super) fn complete_success(&self, attempt: &Attempt, now: Instant) -> Option<Grant> {
         let mut state = self.state.lock().ok()?;
         if !state.observe(now) {
             return None;
@@ -113,7 +144,7 @@ impl Sessions {
         Some(Grant { generation })
     }
 
-    fn invalidate(&self, now: Instant) {
+    pub(super) fn invalidate(&self, now: Instant) {
         if let Ok(mut state) = self.state.lock() {
             state.observe(now);
             state.phase = Phase::Locked;

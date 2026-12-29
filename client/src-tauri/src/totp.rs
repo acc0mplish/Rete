@@ -2,20 +2,20 @@ use data_encoding::BASE32_NOPAD_NOCASE;
 use ring::hmac;
 use zeroize::Zeroizing;
 
-#[path = "totp_uri.rs"]
-mod uri;
-
 #[cfg(target_os = "macos")]
 #[path = "totp_audit.rs"]
 mod audit;
-
+#[cfg(all(not(feature = "profile-agent"), any(test, rete_managed_otp_policy)))]
+#[path = "otp_owner.rs"]
+pub(crate) mod owner;
 #[cfg(any(test, all(target_os = "macos", rete_managed_otp_policy)))]
 #[path = "totp_read.rs"]
 mod read;
-
 #[cfg(any(test, all(target_os = "macos", rete_managed_otp_policy)))]
 #[path = "otp_session.rs"]
 mod session;
+#[path = "totp_uri.rs"]
+mod uri;
 
 pub(super) enum Operation {
     Register,

@@ -953,6 +953,8 @@
         "theme"
       ],
       "actions": [
+        "PrepareOtpAccess",
+        "DropOtpAccess",
         "OpenPermission",
         "Quit"
       ],

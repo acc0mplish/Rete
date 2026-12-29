@@ -828,7 +828,12 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
                 "set_relays".to_owned(),
             ],
             config_keys: vec!["language".to_owned(), "theme".to_owned()],
-            actions: vec!["OpenPermission".to_owned(), "Quit".to_owned()],
+            actions: vec![
+                "PrepareOtpAccess".to_owned(),
+                "DropOtpAccess".to_owned(),
+                "OpenPermission".to_owned(),
+                "Quit".to_owned(),
+            ],
             advertised_actions: AdvertisedActions {
                 host: Vec::new(),
                 controller: Vec::new(),

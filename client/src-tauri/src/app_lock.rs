@@ -1,35 +1,46 @@
-use std::ffi::c_int;
+#[cfg(rete_managed_otp_policy)]
+#[path = "otp_prompt.rs"]
+mod prompt;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+#[cfg(rete_managed_app_lock)]
 static VERIFYING: AtomicBool = AtomicBool::new(false);
 
-struct VerificationGuard;
+pub(crate) struct VerificationGuard<'a>(&'a AtomicBool);
 
-impl VerificationGuard {
-    fn acquire(webview_label: &str, window_label: &str) -> Option<Self> {
+impl<'a> VerificationGuard<'a> {
+    pub(crate) fn acquire(
+        verifying: &'a AtomicBool,
+        webview_label: &str,
+        window_label: &str,
+    ) -> Option<Self> {
         if webview_label != crate::CONSOLE || window_label != crate::CONSOLE {
             return None;
         }
-        if VERIFYING.swap(true, Ordering::Acquire) {
+        if verifying.swap(true, Ordering::Acquire) {
             return None;
         }
-        Some(Self)
+        Some(Self(verifying))
     }
 }
 
-impl Drop for VerificationGuard {
+impl Drop for VerificationGuard<'_> {
     fn drop(&mut self) {
-        VERIFYING.store(false, Ordering::Release);
+        self.0.store(false, Ordering::Release);
     }
 }
 
+#[cfg(all(rete_managed_app_lock, not(rete_managed_otp_policy)))]
 unsafe extern "C" {
-    fn rete_verify_device_owner() -> c_int;
+    fn rete_verify_device_owner() -> std::ffi::c_int;
 }
 
+#[cfg(all(rete_managed_app_lock, not(rete_managed_otp_policy)))]
 #[tauri::command]
 pub(crate) async fn verify_app_owner(webview: tauri::Webview) -> bool {
-    let Some(guard) = VerificationGuard::acquire(webview.label(), webview.window().label()) else {
+    let Some(guard) =
+        VerificationGuard::acquire(&VERIFYING, webview.label(), webview.window().label())
+    else {
         return false;
     };
 
@@ -43,18 +54,35 @@ pub(crate) async fn verify_app_owner(webview: tauri::Webview) -> bool {
     .unwrap_or(false)
 }
 
+#[cfg(rete_managed_otp_policy)]
+#[tauri::command(rename_all = "camelCase")]
+pub(crate) async fn verify_app_owner(webview: tauri::Webview, request_id: Option<String>) -> bool {
+    use crate::totp::owner;
+    owner::RUNTIME
+        .verify(
+            webview.label(),
+            webview.window().label(),
+            request_id.as_deref().and_then(owner::RequestId::parse),
+            &VERIFYING,
+            std::time::Instant::now,
+            prompt::prepare,
+        )
+        .await
+}
+
 #[cfg(test)]
 mod tests {
-    use super::VerificationGuard;
+    use super::{AtomicBool, VerificationGuard};
 
     #[test]
     fn verification_requires_both_main_labels_and_is_exclusive_until_drop() {
-        assert!(VerificationGuard::acquire("other", "main").is_none());
-        assert!(VerificationGuard::acquire("main", "other").is_none());
+        let verifying = AtomicBool::new(false);
+        assert!(VerificationGuard::acquire(&verifying, "other", "main").is_none());
+        assert!(VerificationGuard::acquire(&verifying, "main", "other").is_none());
 
-        let guard = VerificationGuard::acquire("main", "main").unwrap();
-        assert!(VerificationGuard::acquire("main", "main").is_none());
+        let guard = VerificationGuard::acquire(&verifying, "main", "main").unwrap();
+        assert!(VerificationGuard::acquire(&verifying, "main", "main").is_none());
         drop(guard);
-        assert!(VerificationGuard::acquire("main", "main").is_some());
+        assert!(VerificationGuard::acquire(&verifying, "main", "main").is_some());
     }
 }

@@ -39,7 +39,7 @@
 | `protocol_variants` | value source | INVENTORY sections 3, 4 and 7 | Qualified identifiers (X::Y) owned by each existing module. New modules keep the pre-entry empty list, with one M0-05 exception: files.manager and net.port-forward jointly declare SessionMode::ModuleStandalone. | 93 declared entries (92 unique) in 26/61 modules |
 | `commands` | value source | INVENTORY section 5 Tauri commands | 37 Tauri command names owned by existing modules; new modules keep the pre-entry empty list. | 37 identifiers in 10/61 modules |
 | `config_keys` | value source | INVENTORY section 6 config keys and sections | 25 scalar keys plus 7 sections owned by existing modules; new modules keep the pre-entry empty list. | 32 identifiers in 18/61 modules |
-| `actions` | value source | INVENTORY section 5 Action variants | 21 Action variant names owned by existing modules; new modules keep the pre-entry empty list. | 21 identifiers in 14/61 modules |
+| `actions` | value source | INVENTORY section 5 Action variants | 23 Action variant names owned by existing modules; new modules keep the pre-entry empty list. | 23 identifiers in 14/61 modules |
 | `advertised_actions` | value source | PRD-2 appendix I | Host and controller arrays with global bit positions for the 18 advertised modules; empty lists for tombstones and non-advertised modules. | 18/61 non-empty |
 | `notice_kinds` | value source | INVENTORY section 7 Notice kinds | 9 Notice variant names owned by existing modules; new modules keep the pre-entry empty list. | 9 identifiers in 6/61 modules |
 | `shared_fields` | value source + assumption | PRD-1 section 4 provisional declaration rule; INVENTORY section 6 address-book fields; M0-04 gate decision M0-04-2 | 16 [[device]] fields: devices.address-book declares its 8 INVENTORY fields plus the 4 provisional boundary fields (12 total) per PRD-1 section 4; display.privacy, session.host-mute and display.virtual declare their fields; core.controller.shared_fields is empty. record=device and version=1 are frozen by M0 (M0-04-2). | 16 identifiers in 4/61 modules |
@@ -64,7 +64,7 @@
 | `lifecycle_hooks` | value source + E-03 default | PRD-1 section 7 consumer table; M2-03 decision D7; PRD-3 section 10 | Real M1 consumers declare OnEnable/OnDisable/OnPolicyDeny (terminal, session.view-only, display.privacy) or OnEnable/OnDisable (usb.dock, system.power); ui.branding declares [OnEntitlementExpire] for the M4 product checker; all other seeds keep the empty E-03 default. | 6/61 non-empty (usb.dock=OnEnable,OnDisable, display.privacy=OnEnable,OnDisable,OnPolicyDeny, terminal=OnEnable,OnDisable,OnPolicyDeny, session.view-only=OnEnable,OnDisable,OnPolicyDeny, system.power=OnEnable,OnDisable, ui.branding=OnEntitlementExpire) |
 | `max_datagram_rate_per_sec` | value source | PRD-1 section 7 residual table; PRD-3 section 15.2 errata | Only media.mic declares Some(100); the other 60 seeds are None. Unit is datagrams per second; 100 is 2x the nominal 50 datagrams/s from 20 ms audio frames (AUDIO_FRAME_MS=20) and bounds wire traffic at 100 kB/s using datagram::MAX=1000 bytes. | 1/61 Some, 60/61 None |
 
-표의 40필드와 시드 40필드는 양방향 차집합 0건이다(생성기 `--check`가 필드 집합·선언 합집합·빈 선언을 대조한다). 선언 합계: protocol_variants 93 declared entries (92 unique), commands 37, config_keys 32, actions 21, notice_kinds 9, shared_fields 16, provisional_declarations 4, depends_on 38, permissions 20.
+표의 40필드와 시드 40필드는 양방향 차집합 0건이다(생성기 `--check`가 필드 집합·선언 합집합·빈 선언을 대조한다). 선언 합계: protocol_variants 93 declared entries (92 unique), commands 37, config_keys 32, actions 23, notice_kinds 9, shared_fields 16, provisional_declarations 4, depends_on 38, permissions 20.
 
 ## 선언 값별 원본 대조
 
@@ -112,7 +112,7 @@
 | `core.ui-shell` | `depends_on` | core.controller:Controller | PRD-1 appendix H |
 | `core.ui-shell` | `commands` | verify_app_owner, console_url, set_language, set_theme, host_state, app_action, set_fullscreen, window_fullscreen, warp_pointer, server_config, set_server_config, set_relays | INVENTORY section 5 |
 | `core.ui-shell` | `config_keys` | language, theme | INVENTORY section 6 |
-| `core.ui-shell` | `actions` | OpenPermission, Quit | INVENTORY section 5 |
+| `core.ui-shell` | `actions` | PrepareOtpAccess, DropOtpAccess, OpenPermission, Quit | INVENTORY section 5 |
 | `core.ui-shell` | `role_code_paths` | local=[client/src-tauri/src/,client/src-tauri/src/console.rs,client/src-tauri/src/lib.rs,client/src-tauri/src/main.rs,client/src-tauri/src/status.rs,client/src/] | PRD-1 section 7 + INVENTORY section 2 |
 | `core.ui-shell` | `settings_schema` | language:Enum([en]); theme:Enum([system,light,dark]) | PRD-1 settings schema + config.rs |
 | `usb.dock` | `config_keys` | usb_keyboard_mouse | INVENTORY section 6 |

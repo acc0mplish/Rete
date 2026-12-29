@@ -107,6 +107,44 @@ fn all_61_seed_manifests_pass_m0_02_validation() {
 }
 
 #[test]
+fn seed_actions_have_exact_owners() {
+    let manifests = seeds::seed_manifests();
+    let mut actual = Vec::new();
+    for manifest in &manifests {
+        for action in &manifest.actions {
+            actual.push((action.as_str(), manifest.id.as_str()));
+        }
+    }
+    actual.sort_unstable();
+    let expected = [
+        ("DropOtpAccess", "core.ui-shell"),
+        ("EndTerminal", "terminal"),
+        ("ForgetPaired", "core.identity"),
+        ("KickAll", "core.host"),
+        ("NewCode", "core.identity"),
+        ("NewPairing", "core.identity"),
+        ("OpenPermission", "core.ui-shell"),
+        ("PrepareOtpAccess", "core.ui-shell"),
+        ("Quit", "core.ui-shell"),
+        ("RefreshAutostart", "system.autostart"),
+        ("RepairAwdl", "system.awdl"),
+        ("SetAutostart", "system.autostart"),
+        ("SetLockOnEnd", "core.host"),
+        ("SetPauseAwdl", "system.awdl"),
+        ("SetPreventSleep", "system.power"),
+        ("SetPrivacySettings", "display.privacy"),
+        ("SetRemoteTerminal", "terminal"),
+        ("SetUsbKeyboardMouse", "usb.dock"),
+        ("SetViewOnly", "session.view-only"),
+        ("SetVirtualDisplayGpu", "display.virtual"),
+        ("SetWaylandMode", "platform.capture-backends"),
+        ("StartService", "host.winsvc"),
+        ("Uninstall", "system.maintenance"),
+    ];
+    assert_eq!(actual, expected);
+}
+
+#[test]
 fn seed_declarations_are_complete_and_new_modules_stay_empty() {
     let manifests = seeds::seed_manifests();
     let count = |field: &str| -> usize {
@@ -129,7 +167,7 @@ fn seed_declarations_are_complete_and_new_modules_stay_empty() {
     assert_eq!(count("protocol_variants"), 93);
     assert_eq!(count("commands"), 37);
     assert_eq!(count("config_keys"), 32);
-    assert_eq!(count("actions"), 21);
+    assert_eq!(count("actions"), 23);
     assert_eq!(count("notice_kinds"), 9);
     assert_eq!(count("shared_fields"), 16);
     assert_eq!(count("provisional_declarations"), 4);

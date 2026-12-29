@@ -26,8 +26,12 @@
 #[path = "config/i18n.rs"]
 mod i18n;
 pub(crate) use config::env_compat;
-#[cfg(rete_managed_app_lock)]
+#[cfg(all(not(feature = "profile-agent"), any(test, rete_managed_app_lock)))]
 mod app_lock;
+#[cfg(not(feature = "profile-agent"))]
+mod otp_owner_action;
+#[cfg(not(feature = "profile-agent"))]
+use otp_owner_action::PermissionPane;
 #[cfg(not(feature = "profile-controller"))]
 #[path = "host/audit.rs"]
 mod audit;
@@ -462,6 +466,8 @@ fn show_console_window(app: &AppHandle) {
                 })
                 // 把对方的一个显示器放到单独的窗口里（见 popout）
                 .on_new_window(move |url, features| popout::on_new_window(&handle, url, features));
+        #[cfg(rete_managed_otp_policy)]
+        let builder = builder.on_page_load(otp_owner_action::on_page_load);
         // WebView2 / WebKitGTK 需要一个数据目录（放在临时目录里，用完删除，见 ephemeral）；
         // macOS 的 WKWebView 没有这个概念，隐私模式下不保存网页数据（WebKit 自己在系统临时目录里建的目录见 ephemeral）
         #[cfg(not(target_os = "macos"))]
@@ -481,11 +487,7 @@ fn show_console_window(app: &AppHandle) {
             ";"
         ));
         #[cfg(rete_managed_otp_policy)]
-        let builder = builder.initialization_script(concat!(
-            "window.__RETE_NATIVE_OTP_POLICY__ = \"",
-            env!("RETE_NATIVE_OTP_POLICY"),
-            "\";"
-        ));
+        let builder = builder.initialization_script(otp_owner_action::INIT_SCRIPT);
         let builder = builder
             .title(console_title())
             // WebView 数据目录是临时的，建窗时注入当前设置，在第一次连接前就能读到。
@@ -615,6 +617,8 @@ fn save_update_prefs(state: &AppState) {
 
 #[cfg(not(feature = "profile-agent"))]
 fn on_console_destroyed(app: &AppHandle) {
+    #[cfg(rete_managed_otp_policy)]
+    crate::totp::owner::revoke();
     let handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || window_size::save(&handle));
     // 关掉控制台：控制端服务和它的会话停下。被控端照常运行
@@ -635,7 +639,6 @@ fn on_console_destroyed(app: &AppHandle) {
 }
 
 // ───────────────────────────── 操作 ─────────────────────────────
-
 #[cfg(not(feature = "profile-agent"))]
 /// 主窗口里对本机（被控端）和 Rete 本身的操作（`app_action` 命令）。托盘菜单里的几项也走这里。
 /// 和界面之间的 JSON 是 `{ "cmd": "setLockOnEnd", "on": true }` 这样（见 `client/src/lib/api.ts` 的 `HostAction`）；
@@ -643,6 +646,15 @@ fn on_console_destroyed(app: &AppHandle) {
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(tag = "cmd", rename_all = "camelCase")]
 enum Action {
+    #[cfg(rete_managed_otp_policy)]
+    #[serde(rename = "prepareOtpAccess")]
+    PrepareOtpAccess {
+        #[serde(rename = "requestId")]
+        request_id: crate::totp::owner::RequestId,
+    },
+    #[cfg(rete_managed_otp_policy)]
+    #[serde(rename = "dropOtpAccess")]
+    DropOtpAccess,
     /// 断开所有正在控制本机的控制端
     KickAll,
     /// 更换控制码（旧码立即失效，配对也全部作废）
@@ -663,7 +675,7 @@ enum Action {
     },
     #[cfg(target_os = "linux")]
     SetWaylandMode {
-        mode: config::wayland::Mode,
+        mode: crate::config::wayland::Mode,
     },
     #[cfg(not(any(feature = "test-no-terminal", feature = "profile-controller")))]
     EndTerminal {
@@ -679,7 +691,7 @@ enum Action {
     },
     #[cfg(any(windows, target_os = "macos"))]
     SetPrivacySettings {
-        change: host::virtual_display::settings::Change,
+        change: crate::host::virtual_display::settings::Change,
     },
     /// macOS：不自动睡眠
     SetPreventSleep {
@@ -712,30 +724,12 @@ enum Action {
 }
 
 #[cfg(not(feature = "profile-agent"))]
-#[derive(Debug, Clone, Copy, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-enum PermissionPane {
-    /// 屏幕与系统录音
-    Screen,
-    /// 辅助功能
-    Input,
-    #[cfg(all(
-        target_os = "macos",
-        feature = "profile-full",
-        not(feature = "profile-controller")
-    ))]
-    ReviewScreen,
-    #[cfg(all(
-        target_os = "macos",
-        feature = "profile-full",
-        not(feature = "profile-controller")
-    ))]
-    ReviewInput,
-}
-
-#[cfg(not(feature = "profile-agent"))]
 #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
 fn do_action(app: &AppHandle, action: Action) {
+    #[cfg(rete_managed_otp_policy)]
+    if let Action::PrepareOtpAccess { .. } | Action::DropOtpAccess = action {
+        return;
+    }
     info!(?action, "app action");
     let state = app.state::<AppState>();
     match action {
@@ -887,6 +881,8 @@ fn do_action(app: &AppHandle, action: Action) {
             }
         }
         Action::Quit => quit(app),
+        #[cfg(rete_managed_otp_policy)]
+        Action::PrepareOtpAccess { .. } | Action::DropOtpAccess => {}
     }
 }
 
@@ -1546,6 +1542,10 @@ async fn read_terminal(
 /// 主窗口里对本机和 Rete 本身的操作（见 [`Action`]）
 #[tauri::command]
 fn app_action(app: AppHandle, window: tauri::WebviewWindow, action: Action) -> Result<(), Problem> {
+    #[cfg(rete_managed_otp_policy)]
+    if let Some(result) = otp_owner_action::dispatch(window.label(), &action) {
+        return result;
+    }
     // 可能允许免本机确认的共享方式只在本机主窗口里设置。
     #[cfg(target_os = "linux")]
     if matches!(action, Action::SetWaylandMode { .. }) && window.label() != CONSOLE {
