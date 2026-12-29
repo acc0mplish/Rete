@@ -129,10 +129,15 @@ export function createSessionChat(
     identity: Object.freeze({ ...identity }),
     allowed: () => allowed && !ended,
     refresh: refreshState,
-    receive(text) {
-      if (ended || !allowed || !endpoint.ready() || !validSessionChatText(text)) return false;
-      append("received", text);
-      return true;
+    get receive() {
+      // Capture this callback when accepting a delivery event, before any delay.
+      const generation = snapshot.generation;
+      return (text: string) => {
+        if (!snapshot.available || snapshot.generation !== generation ||
+            ended || !allowed || !endpoint.ready() || !validSessionChatText(text)) return false;
+        append("received", text);
+        return true;
+      };
     },
   });
 

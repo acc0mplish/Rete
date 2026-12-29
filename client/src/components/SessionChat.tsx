@@ -32,7 +32,7 @@ export interface SessionChatComposeProps {
   onSend(): void;
 }
 
-interface SessionChatProps {
+export interface SessionChatProps {
   readonly chat: Chat;
   readonly lang: keyof typeof labels;
   readonly renderCompose?: (props: SessionChatComposeProps) => ReactNode;
@@ -138,7 +138,7 @@ function SessionChatDraft({ chat, lang, generation, renderCompose }:
         <button type="submit" disabled={!compose.canSend}>{compose.sendLabel}</button>
       </form>
     )}
-    <button type="button" onClick={() => chat.clear()}>{copy.clear}</button>
+    <button type="button" onClick={() => { if (isCurrent()) chat.clear(); }}>{copy.clear}</button>
     {draft.failed && <p role="alert">{copy.failed}</p>}
   </>;
 }
