@@ -82,6 +82,12 @@ mod tests {
 #[cfg(test)]
 mod account_handoff_tests;
 #[cfg(test)]
+mod browser_session;
+#[cfg(test)]
+mod browser_session_scope_tests;
+#[cfg(test)]
+mod browser_session_tests;
+#[cfg(test)]
 mod login_epochs;
 #[cfg(test)]
 mod login_epochs_tests;
