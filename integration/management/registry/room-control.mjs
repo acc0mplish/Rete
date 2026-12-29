@@ -1,12 +1,12 @@
 import { KeyObject, randomUUID } from "node:crypto";
 import { verifyRoomApproval } from "./room-approval.mjs";
+import { createRoomControlTimeline } from "./room-control-timeline.mjs";
 import { createRoomReceipts } from "./room-receipts.mjs";
 
 // Keep the synthetic registry aligned with the five room gates in #119.
 const GATE_KEYS = Object.freeze([
   "includedInBuild", "enabled", "organizationAllows", "entitled", "supportsViewOnly",
 ]);
-
 function gatesAllow(gates) {
   try {
     const snapshot = GATE_KEYS.map(key => gates?.[key]);
@@ -22,31 +22,31 @@ export function openSyntheticRoomControl({ hostOptIn, gates, hostApprovalKey, cl
       hostApprovalKey.asymmetricKeyType !== "ed25519" || typeof clock !== "function") {
     throw new TypeError("Expected a synthetic host approval public key and clock");
   }
-
   const roomId = randomUUID();
   // Only the host adapter resolves current #119 readers. Never trust a caller's snapshot.
   const members = new Map();
   const retired = new WeakSet();
   const receipts = createRoomReceipts();
-  let generation = 0;
-  let lastTime = 0;
+  const timeline = createRoomControlTimeline();
+  let generation = 0, lastTime = 0;
   let owner;
-  let closed = false;
-
+  let closed = false, refreshing = false, sampling = false;
   function advance(event) {
     generation += 1;
     receipts.record(event, generation);
     if (generation === Number.MAX_SAFE_INTEGER) close("generation-exhausted");
   }
-
+  function transition(next, result) {
+    timeline.transition(owner?.membership, next?.membership, lastTime, result);
+    owner = next;
+  }
   function close(event) {
     if (closed) return;
     closed = true;
-    owner = undefined;
+    transition(undefined, event);
     members.clear();
     receipts.record(event, generation);
   }
-
   function currentReader(viewer) {
     try {
       const reader = trustedReader(viewer);
@@ -58,85 +58,99 @@ export function openSyntheticRoomControl({ hostOptIn, gates, hostApprovalKey, cl
       close("reader-unavailable");
     }
   }
-
   function detach(viewer, reader, reason) {
     retired.add(reader);
     members.delete(viewer);
-    if (owner?.membership === reader.membership) owner = undefined;
+    if (owner?.membership === reader.membership) transition(undefined, reason);
     advance(reason);
   }
-
-  let refreshing = false;
-  function refresh(candidate, slot) {
+  function refresh(candidate, slot, admission = false) {
     if (closed) return;
     if (refreshing) return close("reader-unavailable");
     refreshing = true;
     const version = generation;
     try {
+      if (admission && owner) {
+        const at = sampleTime();
+        if (closed) return;
+        const { grant, token, expiresAt } = owner;
+        if (at < expiresAt && verifyRoomApproval(hostApprovalKey, token, grant, at) !== expiresAt) {
+          return close("approval-invalid");
+        }
+      }
       const now = inspectReaders(candidate, slot);
       if (!closed && version === generation) return now;
-      owner = undefined;
+      transition(undefined, "reader-invalidated");
     } finally {
       refreshing = false;
     }
   }
-
-  function inspectReaders(candidate, slot) {
-    let now;
+  function sampleTime() {
+    if (sampling) return close("clock-invalid");
+    sampling = true;
     try {
-      now = clock();
+      const now = clock();
+      if (!Number.isSafeInteger(now) || now < lastTime) return close("clock-invalid");
+      return lastTime = now;
     } catch {
       close("clock-invalid");
-      return;
+    } finally {
+      sampling = false;
     }
-    if (closed) return;
-    if (!Number.isSafeInteger(now) || now < lastTime) {
-      close("clock-invalid");
-      return;
-    }
-    lastTime = now;
-    for (const [viewer, reader] of members) {
-      const current = currentReader(viewer);
-      if (closed) return;
-      if (current !== reader) detach(viewer, reader, "reader-invalidated");
-      if (closed) return;
-    }
-    if (candidate && (members.has(slot) || currentReader(slot) !== candidate || closed)) return;
+  }
+  const closeNow = reason => { if (!closed && sampleTime() !== undefined) close(reason); };
+  function inspectReaders(candidate, slot) {
+    if (sampleTime() === undefined || closed) return;
+    // Reject a lost incumbent before consulting peers or considering a transfer.
     if (owner) {
-      const viewer = owner.membership.viewer;
+      const viewer = owner.grant.viewer;
       const reader = members.get(viewer);
-      const current = currentReader(viewer);
-      if (closed) return;
-      if (current !== reader) detach(viewer, reader, "reader-invalidated");
-    }
-    // A later adapter lookup can synchronously retire an earlier local reader.
-    for (const [viewer, reader] of members) {
-      try {
-        const live = reader.snapshot().cause === null;
-        if (closed) return;
-        if (!live) detach(viewer, reader, "reader-invalidated");
-      } catch {
-        return close("reader-unavailable");
+      if (currentReader(viewer) !== reader) {
+        if (!closed) detach(viewer, reader, "reader-invalidated");
+        return;
       }
+      if (closed) return;
+      if (sampleTime() === undefined || closed) return;
+      if (owner.expiresAt <= lastTime) return expireOwner();
     }
-    if (owner && owner.expiresAt <= now) {
-      owner = undefined;
-      advance("expired");
+    const snapshot = authoritySnapshot(candidate, slot);
+    if (!snapshot || closed) return;
+    // Commit boundary. The final clock is pure. No resolver runs after it.
+    const at = sampleTime();
+    if (closed || at === undefined) return;
+    for (const { viewer, reader, valid } of snapshot.members) {
+      if (!valid) detach(viewer, reader, "reader-invalidated");
+      if (closed) return;
     }
-    return closed ? undefined : now;
+    if (owner && owner.expiresAt <= at) return expireOwner();
+    return snapshot.accepted ? at : undefined;
   }
-
-  function isMember(membership) {
-    for (const reader of members.values()) {
-      if (reader.membership === membership) return true;
+  function expireOwner() {
+    transition(undefined, "expired");
+    advance("expired");
+  }
+  function authoritySnapshot(candidate, slot) {
+    try {
+      // Resolve the incumbent last so a peer lookup cannot silently unbind it.
+      const ordered = [...members].sort(([a], [b]) =>
+        Number(a === owner?.grant.viewer) - Number(b === owner?.grant.viewer));
+      const accepted = !candidate || (!members.has(slot) && currentReader(slot) === candidate);
+      const resolved = ordered.map(([viewer, reader]) => ({
+        viewer, reader, valid: !closed && currentReader(viewer) === reader,
+      }));
+      if (closed) return;
+      return Object.freeze({
+        accepted: accepted && (!candidate || candidate.snapshot().cause === null),
+        members: Object.freeze(resolved.map(({ viewer, reader, valid }) => Object.freeze({
+          viewer, reader, valid: valid && reader.snapshot().cause === null,
+        }))),
+      });
+    } catch {
+      close("reader-unavailable");
     }
-    return false;
   }
-
-  function scope(membership) {
-    return Object.freeze({ roomId, generation, viewer: membership.viewer });
-  }
-
+  const isMember = membership => [...members.values()].some(reader => reader.membership === membership);
+  const scope = membership => Object.freeze({ roomId, generation, viewer: membership.viewer });
   return Object.freeze({
     join(reader) {
       const viewer = reader?.membership?.viewer;
@@ -145,6 +159,7 @@ export function openSyntheticRoomControl({ hostOptIn, gates, hostApprovalKey, cl
       advance("joined");
       if (closed) return;
       members.set(viewer, reader);
+      timeline.join(reader.membership);
       return reader.membership;
     },
     propose(membership) {
@@ -154,9 +169,10 @@ export function openSyntheticRoomControl({ hostOptIn, gates, hostApprovalKey, cl
     approve(membership, token) {
       const now = refresh();
       if (now === undefined || !isMember(membership) || owner?.membership === membership) return false;
-      const expiresAt = verifyRoomApproval(hostApprovalKey, token, scope(membership), now);
+      const grant = scope(membership);
+      const expiresAt = verifyRoomApproval(hostApprovalKey, token, grant, now);
       if (expiresAt === undefined) return false;
-      owner = { membership, expiresAt };
+      transition(Object.freeze({ membership, expiresAt, grant, token }), "approved");
       advance("approved");
       return !closed;
     },
@@ -172,10 +188,24 @@ export function openSyntheticRoomControl({ hostOptIn, gates, hostApprovalKey, cl
       return true;
     },
     updateGates(nextGates) {
-      if (!gatesAllow(nextGates)) close("gate-denied");
+      if (!gatesAllow(nextGates)) closeNow("gate-denied");
       else refresh();
     },
-    close: () => close("host-closed"),
+    close: () => closeNow("host-closed"),
+    admitTestAction(membership, sequence) {
+      if (refreshing) {
+        close("reader-unavailable");
+        return false;
+      }
+      if (closed) return sampleTime() !== undefined && timeline.admit(membership, sequence, lastTime, false);
+      const now = refresh(undefined, undefined, true);
+      const allowed = now !== undefined && owner !== undefined && owner.membership === membership;
+      return timeline.admit(membership, sequence, lastTime, allowed);
+    },
+    timeline(membership) {
+      refresh();
+      return timeline.read(membership);
+    },
     history() {
       refresh();
       return receipts.read();

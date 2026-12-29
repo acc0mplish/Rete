@@ -1,0 +1,19 @@
+.room-control-timeline {
+  --timeline-gap: var(--klic-component-field-spacing-internal, .5rem);
+  display: grid;
+  gap: var(--timeline-gap);
+  min-inline-size: 0;
+  padding: var(--timeline-gap);
+  border: 1px solid var(--klic-component-block-color-border, #dfe5ee);
+  border-radius: var(--klic-component-card-radius-default, .25rem);
+  background: var(--klic-component-card-background-default, #fff);
+  color: var(--klic-component-block-color-text, #132c46);
+  overflow-wrap: anywhere;
+}
+
+.room-control-timeline :is(h2, p, ol) { margin: 0; }
+.room-control-timeline ol { padding-inline-start: 2rem; }
+.room-control-timeline li { padding-block: var(--timeline-gap); }
+.room-control-timeline li + li {
+  border-block-start: 1px solid var(--klic-component-block-color-border, #dfe5ee);
+}
