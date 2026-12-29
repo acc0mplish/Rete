@@ -1,0 +1,58 @@
+.relay-incidents {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.relay-incidents .org-button {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  white-space: normal;
+}
+
+.relay-incident-content,
+.relay-incident-rows,
+.relay-incident-rows dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--klic-component-field-spacing-internal);
+}
+
+.relay-incident-content {
+  margin-block-start: var(--klic-component-card-spacing-default);
+  justify-items: start;
+}
+
+.relay-incident-content :is(p, h3, ul, dl, dd) {
+  margin: 0;
+}
+
+.relay-incident-rows {
+  inline-size: 100%;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  padding: 0;
+  list-style: none;
+}
+
+.relay-incident-rows li {
+  min-inline-size: 0;
+  padding: var(--klic-component-field-spacing-internal);
+  border: 1px solid var(--klic-component-block-color-border);
+  border-radius: var(--klic-component-card-radius-default);
+}
+
+.relay-incident-rows h3 {
+  margin-block-end: var(--klic-component-field-spacing-internal);
+  font-size: inherit;
+}
+
+.relay-incident-rows dl > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  column-gap: var(--klic-component-field-spacing-internal);
+}
+
+.relay-incident-rows dd,
+.relay-incident-content time {
+  font-variant-numeric: tabular-nums;
+}

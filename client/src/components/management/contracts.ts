@@ -1361,6 +1361,21 @@ export interface RelayAlertSummary {
   readonly items: readonly { readonly pool: number; readonly affected: number; readonly lastAt: string }[];
 }
 
+export interface RelayIncidentSummary {
+  readonly scopeRevision: ScopeRevision;
+  readonly asOf: string;
+  readonly items: readonly {
+    readonly pool: number;
+    readonly affected: number;
+    readonly failed: number;
+    readonly confirming: number;
+    readonly unknown: number;
+    readonly outage: number;
+    readonly suspended: number;
+    readonly lastFailureAt: string;
+  }[];
+}
+
 export interface ServiceAuditSummaryItem {
   readonly action: "inventory:read" | "report-watches:read" | "policy-evidence:read";
   readonly ok: number;
@@ -1604,6 +1619,7 @@ export interface Inventory<Request extends LiveInventoryRequest = InventoryReque
   }): Promise<InventoryResult<GroupHealth>>;
   readonly assign?: Assign;
   getRelayAlerts?(request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<InventoryResult<RelayAlertSummary>>;
+  getRelayIncidents?(request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<InventoryResult<RelayIncidentSummary>>;
   getServiceAuditSummary?(request: LiveInventoryRequest & {
     readonly scopeRevision: ScopeRevision;
     readonly siteId?: string;

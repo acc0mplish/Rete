@@ -48,6 +48,7 @@ import { onboardingPath, validOnboardingPage } from "./onboarding.ts";
 import { receiptHistoryPath, validReceiptPage } from "./receiptHistory.ts";
 import { serviceAuditSummaryPath, validServiceAuditSummary } from "./serviceAuditSummary.ts";
 import { validRelayAlertSummary } from "./relayAlerts.ts";
+import { validRelayIncidentSummary } from "./relayIncidents.ts";
 import { validSiteReviewQueue } from "./siteReviewQueue.ts";
 import { validSiteReviewHistory } from "./reviewHistory.ts";
 import { groupHealthPath, validGroupHealth } from "./groupHealth.ts";
@@ -787,6 +788,18 @@ export const inventory: Inventory<LiveInventoryRequest> = {
     if (!result.ok) return result;
     signal?.throwIfAborted();
     return validRelayAlertSummary(result.data)
+      ? checkRevision({ ok: true, data: result.data }, scopeRevision)
+      : { ok: false, error: UNAVAILABLE };
+  },
+  async getRelayIncidents({ scopeRevision, signal }) {
+    signal?.throwIfAborted();
+    if (typeof scopeRevision !== "string" || !scopeRevision || scopeRevision.trim() !== scopeRevision) {
+      return { ok: false, error: FORBIDDEN };
+    }
+    const result = await get<unknown>("/relay-incidents", signal, scopeRevision, true);
+    if (!result.ok) return result;
+    signal?.throwIfAborted();
+    return validRelayIncidentSummary(result.data)
       ? checkRevision({ ok: true, data: result.data }, scopeRevision)
       : { ok: false, error: UNAVAILABLE };
   },

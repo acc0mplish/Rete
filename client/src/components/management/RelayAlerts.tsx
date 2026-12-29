@@ -1,5 +1,6 @@
 import { useCallback, useId, useState } from "react";
 import type { Inventory, InventoryError, ManagementSession, ScopeRevision } from "./contracts.ts";
+import { RelayIncidents } from "./RelayIncidents.tsx";
 import { ServiceAuditSummary } from "./ServiceAuditSummary.tsx";
 import { useLoad } from "./useLoad.ts";
 import "./relayAlerts.css";
@@ -89,9 +90,10 @@ function RelayAlerts({ read, session, onAccessError }: Omit<ServiceProps, "inven
   );
 }
 
-export function ServiceOperations({ sessionKey, refreshVersion, ...props }: ServiceProps & {
+export function ServiceOperations({ sessionKey, refreshVersion, onRelayIncidentAccessError, ...props }: ServiceProps & {
   sessionKey: string | null;
   refreshVersion: number;
+  onRelayIncidentAccessError: ServiceProps["onAccessError"];
 }) {
   const { inventory, session, onAccessError } = props;
   if (session.principal.role !== "admin" || !session.permissions.organization) return null;
@@ -102,5 +104,8 @@ export function ServiceOperations({ sessionKey, refreshVersion, ...props }: Serv
     {inventory.getRelayAlerts &&
       <RelayAlerts key={JSON.stringify(["RelayAlerts", sessionKey, refreshVersion])}
         read={inventory.getRelayAlerts} session={session} onAccessError={onAccessError} />}
+    {inventory.getRelayIncidents &&
+      <RelayIncidents key={sessionKey} read={inventory.getRelayIncidents}
+        scopeRevision={session.scopeRevision} onAccessError={onRelayIncidentAccessError} />}
   </div>;
 }

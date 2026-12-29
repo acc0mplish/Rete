@@ -29,6 +29,7 @@ import { ReportWatchAudit } from "./ReportWatchAudit.tsx";
 import { EnrollmentAudit } from "./EnrollmentAudit.tsx";
 import { DeviceApprovalHistory } from "./DeviceApprovalHistory.tsx";
 import { ServiceOperations } from "./RelayAlerts.tsx";
+import { useRelayIncidentAccessError } from "./RelayIncidents.tsx";
 import { SiteReviewQueue } from "./SiteReviewQueue.tsx";
 import { GroupHealth } from "./GroupHealth.tsx";
 import { FieldRecoveryQueue } from "./FieldRecoveryQueue.tsx";
@@ -363,6 +364,7 @@ function ConsoleSession({
   const onSelectionAccessError = useCallback((failure: InventoryError) => {
     reportSessionAccessError(currentAccess.current, accessSession, failure);
   }, [accessSession]);
+  const onRelayIncidentAccessError = useRelayIncidentAccessError(accessSession, !!blocked, !!backgroundCheck, onSelectionAccessError);
   const assetAccessSession = useMemo(() => ({}), [account, accessSession, refreshVersion]);
   useLayoutEffect(() => {
     currentAssetAccess.current = checking || !account
@@ -507,9 +509,9 @@ function ConsoleSession({
                   <EnrollmentAudit key={JSON.stringify(["EnrollmentAudit", sessionKey, refreshVersion])}
                     inventory={inventory} session={account} onAccessError={onSelectionAccessError} />
                 )}
-                serviceAuditSummary={mountAdminPanels && (inventory.getServiceAuditSummary || inventory.getRelayAlerts) && (
+                serviceAuditSummary={mountAdminPanels && (inventory.getServiceAuditSummary || inventory.getRelayAlerts || inventory.getRelayIncidents) && (
                   <ServiceOperations sessionKey={sessionKey} refreshVersion={refreshVersion}
-                    inventory={inventory} session={account} onAccessError={onSelectionAccessError} />
+                    inventory={inventory} session={account} onAccessError={onSelectionAccessError} onRelayIncidentAccessError={onRelayIncidentAccessError} />
                 )}
                 siteReviewQueue={mountAdminPanels && inventory.getSiteReviewQueue && inventory.getSiteReview && inventory.reviewSite && (
                   <SiteReviewQueue key={JSON.stringify(["SiteReviewQueue", sessionKey, refreshVersion])}
