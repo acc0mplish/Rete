@@ -3,7 +3,9 @@ import type { EnrollmentEvent, Inventory, InventoryError, ManagementSession, Ret
 import { GenerationComparison, EnrollmentTime } from "./GenerationComparison.tsx";
 import { RetiredShareAudit } from "./RetiredShareAudit.tsx";
 import { readRecovery } from "./readRecovery.ts";
-import { buildRetiredFilters, useRetiredInventory, validRetiredGeneration } from "./useRetiredInventory.ts";
+import {
+  buildRetiredFilters, canReadRetiredRecovery, useRetiredInventory, validRetiredGeneration,
+} from "./useRetiredInventory.ts";
 import type { RetiredReader } from "./useRetiredInventory.ts";
 import "./retired.css";
 
@@ -14,6 +16,12 @@ const EVENT_LABELS: Record<EnrollmentEvent["kind"], string> = {
   retired: "퇴역",
   reactivated: "재편입",
   baseline: "기준 기록",
+};
+
+const RECOVERY_LABELS: Record<NonNullable<RetiredInstallation["recoveryAtRetirement"]>, string> = {
+  pending: "현장 회수 대기",
+  confirmed: "실물 회수 확인 기록",
+  unknown: "회수 여부 미확인",
 };
 
 type GenerationFilter = "all" | "current" | "older";
@@ -73,6 +81,9 @@ function RetiredRow({ row, sites, inventory, session, onAccessError, enableShare
       <strong>{row.id}</strong>
       <div>{sites.get(row.siteId)} · {row.generation}세대</div>
       <div>퇴역 <EnrollmentTime retired value={row.retiredAt} /></div>
+      {row.recoveryAtRetirement !== undefined && (
+        <div data-testid="retired-recovery-state">{RECOVERY_LABELS[row.recoveryAtRetirement]}</div>
+      )}
       <button className="org-button" type="button" data-testid="retired-events"
         aria-expanded={open} aria-controls={id} aria-label={`${row.id} 등록 이력`}
         onClick={() => setOpen(value => !value)}>
@@ -104,9 +115,12 @@ export function RetiredList({ inventory, session, onAccessError, enableShareAudi
   const [retiredFrom, setRetiredFrom] = useState("");
   const [retiredTo, setRetiredTo] = useState("");
   const [generation, setGeneration] = useState("");
+  const [includeRecovery, setIncludeRecovery] = useState(false);
   const dateHelpId = useId();
   const dateErrorId = useId();
   const generationErrorId = useId();
+  const recoveryHelpId = useId();
+  const recoveryAllowed = canReadRetiredRecovery(session);
   const datesValid = buildRetiredFilters(q, site, retiredFrom, retiredTo) !== null;
   const generationValid = validRetiredGeneration(generation);
   const dateDescription = datesValid ? dateHelpId : `${dateHelpId} ${dateErrorId}`;
@@ -120,7 +134,9 @@ export function RetiredList({ inventory, session, onAccessError, enableShareAudi
     <div className="retired-list">
       <form className="retired-filters" onSubmit={event => {
         event.preventDefault();
-        const draft = buildRetiredFilters(q, site, retiredFrom, retiredTo, generation);
+        const draft = buildRetiredFilters(
+          q, site, retiredFrom, retiredTo, generation, recoveryAllowed && includeRecovery ? true : undefined,
+        );
         if (draft) apply(draft);
       }}>
         <label>
@@ -165,6 +181,16 @@ export function RetiredList({ inventory, session, onAccessError, enableShareAudi
         {!generationValid && <p id={generationErrorId} className="retired-filter-note" role="alert">
           퇴역 세대는 1부터 9007199254740991까지 앞에 0을 붙이지 않고 입력해 주세요.
         </p>}
+        {recoveryAllowed && <>
+          <label className="retired-recovery-option">
+            <input type="checkbox" data-testid="retired-recovery" checked={includeRecovery}
+              aria-describedby={recoveryHelpId} onChange={event => setIncludeRecovery(event.target.checked)} />
+            <span>퇴역 당시 현장 회수 기록 포함</span>
+          </label>
+          <p id={recoveryHelpId} className="retired-filter-note">
+            관리자가 남긴 퇴역 당시 기록입니다. 이 기록은 원격 차단이나 세션 종료를 증명하지 않습니다.
+          </p>
+        </>}
         <div className="retired-actions">
           <button className="org-button" type="submit" data-testid="retired-apply">적용</button>
           <button className="org-button" type="button" data-testid="retired-reset" onClick={() => {
@@ -173,6 +199,7 @@ export function RetiredList({ inventory, session, onAccessError, enableShareAudi
             setRetiredFrom("");
             setRetiredTo("");
             setGeneration("");
+            setIncludeRecovery(false);
             reset();
           }}>초기화</button>
         </div>
@@ -182,6 +209,7 @@ export function RetiredList({ inventory, session, onAccessError, enableShareAudi
         적용된 조건 · 기기 ID {filters.q || "전체"} · 사업장 {sites.get(filters.site ?? "") ?? "전체"}
         {" · "}퇴역 세대 {filters.generation ?? "전체"}
         {" · "}시작일 {filters.retiredFrom ?? "제한 없음"} · 종료일 {filters.retiredTo ?? "제한 없음"}
+        {recoveryAllowed && filters.recovery === true && " · 퇴역 당시 현장 회수 기록 포함"}
       </p>
 
       {failure ? (

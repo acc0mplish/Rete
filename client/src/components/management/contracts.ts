@@ -216,6 +216,7 @@ export interface RetiredQuery {
   readonly retiredFrom?: string;
   readonly retiredTo?: string;
   readonly generation?: number;
+  readonly recovery?: true;
 }
 
 export interface RetiredInstallation {
@@ -224,6 +225,7 @@ export interface RetiredInstallation {
   readonly siteId: string;
   readonly retiredAt: string;
   readonly events: readonly EnrollmentEvent[];
+  readonly recoveryAtRetirement?: "pending" | "confirmed" | "unknown";
 }
 
 export interface RetiredPage {
@@ -232,6 +234,7 @@ export interface RetiredPage {
   readonly items: readonly RetiredInstallation[];
   readonly nextCursor: string | null;
   readonly generation?: number;
+  readonly recovery?: true;
 }
 
 export type EnrollmentAuditAction = "approve" | "revoke" | "invalidate";

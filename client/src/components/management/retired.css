@@ -43,7 +43,18 @@
   min-inline-size: 0;
 }
 
-.retired-filters :is(input, select),
+.retired-filters label.retired-recovery-option {
+  grid-column: 1 / -1;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+}
+
+.retired-recovery-option input {
+  margin: 0.2em 0 0;
+  accent-color: var(--klic-component-block-color-accent);
+}
+
+.retired-filters :is(input:not([type="checkbox"]), select),
 .retired-generation-filter select {
   box-sizing: border-box;
   inline-size: 100%;

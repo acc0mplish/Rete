@@ -1,0 +1,7 @@
+# PRD-323 퇴역 기기의 현장 회수 대기·확인 표시 (#58 #73)
+조직 관리자 퇴역 목록에서 명시적으로 적용할 때만 PRD-322 GET /retired?recovery=1 사용. 기존 필터와 함께 적용. 화면은 관리자 기록임을 명시하고 원격 차단·세션 종료·실물 확인을 자동 판단하지 않는다.
+B1 core-xhigh는 client/src/components/management/contracts.ts, client/management/retired.ts 및 inventory.ts만. RetiredQuery와 RetiredPage에 recovery?:true, RetiredInstallation에 recoveryAtRetirement?:"pending"|"confirmed"|"unknown". 요청 true만 허용, 그 외 undefined 기본. fetch 전 잘못된 옵션 거부. 최상위 recovery:true와 행별 recoveryAtRetirement는 요청 시만 정확히 허용·필수. 기본 응답·빈 페이지·세대 조합 유지.
+B2 sol-implement-5는 RetiredInventory.tsx, retired.css, useRetiredInventory.ts만. session.fieldRecoverySupported===true 및 조직 관리자에게 '퇴역 당시 현장 회수 기록 포함' 체크박스 data-testid="retired-recovery" 추가. 초기 미선택. 적용 시에만 recovery:true 전달, 해제 시 키 생략. 적용 상태와 초기화·페이지 이동 보존, 기존 요청·scopeRetiredPage 검증 유지·옵션 검증. 각 행 data-testid="retired-recovery-state"로 '현장 회수 대기'/'실물 회수 확인 기록'/'회수 여부 미확인'. 퇴역 당시 기록이며 원격 차단이나 세션 종료를 증명하지 않는다는 설명. KLIC 좁은 화면.
+B3 sol-implement-6는 client/management/retiredRecovery.test.ts, client/tests/management/retiredRecovery.test.ts 신규만. inventory.listRetired 공개 fetch 모의, 누락·가짜·추가 필드·기존 계약과 필터 조합, Vite SSR RetiredList의 권한별 체크박스 노출과 기본 미선택 검증. 실제 네트워크 금지.
+메인 OIDC 임시 조직에서 퇴역 전후 조회, 320px, 적용·초기화, 권한·기존 계약 확인. 서버 선통합 후 UI 통합.
+검토 반영. 초기화는 미선택·요청 키 생략·회수 상태 제거. 페이지 이동 시 적용값 유지 및 세 상태별 실제 행 표시를 메인이 검증한다. B2는 scopeRetiredPage 마지막 선택 인자 recovery?:true로 조회 조건과 결과를 대조한다. B3도 동일 규약.

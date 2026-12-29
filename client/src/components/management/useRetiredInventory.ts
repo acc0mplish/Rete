@@ -12,6 +12,11 @@ type RetiredFilters = Omit<RetiredQuery, "cursor">;
 const EMPTY_FILTERS: RetiredFilters = { q: "", site: null };
 const UNAVAILABLE = { ok: false, error: { status: 503, code: "unavailable" } } as const;
 
+export function canReadRetiredRecovery(session: ManagementSession) {
+  return session.fieldRecoverySupported === true &&
+    session.principal.role === "admin" && session.permissions.organization === true;
+}
+
 export function validRetiredGeneration(generation: string) {
   return generation === "" || (
     !generation.startsWith("0") && !/[^0-9]/.test(generation) &&
@@ -20,15 +25,16 @@ export function validRetiredGeneration(generation: string) {
 }
 
 export function buildRetiredFilters(
-  q: string, site: string, retiredFrom: string, retiredTo: string, generation = "",
+  q: string, site: string, retiredFrom: string, retiredTo: string, generation = "", recovery?: true,
 ) {
-  if (!validRetiredGeneration(generation)) return null;
+  if (!validRetiredGeneration(generation) || (recovery !== undefined && recovery !== true)) return null;
   const filters: RetiredFilters = {
     q,
     site: site || null,
     ...(retiredFrom === "" ? {} : { retiredFrom }),
     ...(retiredTo === "" ? {} : { retiredTo }),
     ...(generation === "" ? {} : { generation: Number(generation) }),
+    ...(recovery === true ? { recovery } : {}),
   };
   return validRetiredDates(filters) ? filters : null;
 }
@@ -38,7 +44,15 @@ export function scopeRetiredPage(
   session: ManagementSession,
   cursors: readonly (string | null)[] = [null],
   generation?: number,
+  recovery?: true,
 ): InventoryResult<RetiredPage> {
+  if (recovery === true) {
+    if (page.recovery !== true || page.items.some(({ recoveryAtRetirement }) =>
+      recoveryAtRetirement !== "pending" && recoveryAtRetirement !== "confirmed" &&
+      recoveryAtRetirement !== "unknown")) return UNAVAILABLE;
+  } else if (recovery !== undefined || "recovery" in page ||
+    page.items.some(row => "recoveryAtRetirement" in row)) return UNAVAILABLE;
+
   if (page.generation !== generation ||
       (generation !== undefined && page.items.some(row => row.generation !== generation))) {
     return UNAVAILABLE;
@@ -78,8 +92,10 @@ export function useRetiredInventory(
     version: 0,
   });
   const { filters, cursors, version } = request;
+  const recoveryAllowed = canReadRetiredRecovery(session);
   const cursor = cursors[cursors.length - 1] ?? null;
   const read = useCallback(async (signal: AbortSignal) => {
+    if (filters.recovery !== undefined && (filters.recovery !== true || !recoveryAllowed)) return UNAVAILABLE;
     const result = await inventory.listRetired?.({ ...filters, cursor }, {
       scopeRevision: session.scopeRevision,
       signal,
@@ -87,8 +103,10 @@ export function useRetiredInventory(
     if (result && !result.ok && (result.error.status === 401 || result.error.status === 403)) {
       onAccessError(result.error);
     }
-    return result?.ok ? scopeRetiredPage(result.data, session, cursors, filters.generation) : result ?? UNAVAILABLE;
-  }, [inventory, session, filters, cursor, cursors, onAccessError]);
+    return result?.ok
+      ? scopeRetiredPage(result.data, session, cursors, filters.generation, filters.recovery)
+      : result ?? UNAVAILABLE;
+  }, [inventory, session, filters, cursor, cursors, onAccessError, recoveryAllowed]);
 
   const state = useLoad(String(version), read);
   const failure = state.kind === "error" ? state.error : null;

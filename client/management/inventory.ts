@@ -948,7 +948,8 @@ export const inventory: Inventory<LiveInventoryRequest> = {
   async listRetired(query, { signal, scopeRevision }) {
     const filters = { ...query };
     if (!validRetiredDates(filters) ||
-        (filters.generation !== undefined && !validGeneration(filters.generation))) {
+        (filters.generation !== undefined && !validGeneration(filters.generation)) ||
+        (filters.recovery !== undefined && filters.recovery !== true)) {
       return { ok: false, error: { status: 400, code: "invalid-query" } };
     }
     const result = await get<RetiredPage>(retiredPath(filters), signal, scopeRevision);
