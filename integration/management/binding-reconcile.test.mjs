@@ -130,18 +130,19 @@ test('binding reconciliation preserves a move, replacement and retirement across
 })
 
 test('enrollment code initialization rolls back deleted certificate history and its config change', t => {
-  const { start, db, rows } = fixture(t)
+  const { start, db, rows, snapshot } = fixture(t)
   const config = rows('enrollment_code_config')
-  const certificates = rows('used_certificate')
+  const before = snapshot()
   db.exec(`
     CREATE TRIGGER lose_history AFTER INSERT ON enrollment_code_config
     BEGIN DELETE FROM used_certificate; END;
   `)
   assert.throws(() => start([moved, retiring], true), unavailable)
-  assert.deepEqual(rows('used_certificate'), certificates)
+  assert.deepEqual(snapshot(), before)
   assert.deepEqual(rows('enrollment_code_config'), config)
-  assert.equal(rows('assignment').find(({ id }) => id === device.id).site, moved.site)
+  assert.equal(rows('assignment').find(({ id }) => id === device.id).site, device.site)
   db.exec('DROP TRIGGER lose_history')
   start([moved, retiring], true)
+  assert.equal(rows('assignment').find(({ id }) => id === device.id).site, moved.site)
   assert.notDeepEqual(rows('enrollment_code_config'), config)
 })

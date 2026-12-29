@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
+import { writeApproval } from './enrollment-hold-approval.mjs'
 import { assertReviewCleared } from './review-cleared.mjs'
 import { fail, isDeviceId } from './validation.mjs'
 
@@ -139,9 +140,11 @@ function reviewState(saved, revoked) {
   return revoked ? 'revoked' : saved.approved_by === null ? 'pending' : 'approved'
 }
 
-function project(saved, organizationId, revocation) {
+function project(saved, organizationId, revocation, sequence) {
   const state = reviewState(saved, Boolean(revocation))
-  const revision = createHash('sha256').update(JSON.stringify([saved.binding, state])).digest('hex')
+  const revisionInputs = [saved.binding, state]
+  if (sequence !== 0) revisionInputs.push(sequence)
+  const revision = createHash('sha256').update(JSON.stringify(revisionInputs)).digest('hex')
   return {
     id: saved.id,
     organizationId,
@@ -180,7 +183,7 @@ export function createEnrollmentReviewReader(db, organizationId, bindings, candi
   }
 }
 
-export function createEnrollmentReview(db, organizationId, bindings, plannedAssets) {
+export function createEnrollmentReview(db, organizationId, bindings, plannedAssets, store) {
   const sites = new Map(plannedAssets.map(asset => [asset.id, asset.site]))
   const find = db.prepare('SELECT * FROM enrollment_review WHERE id = ?')
   const findRevocation = db.prepare(`
@@ -192,12 +195,15 @@ export function createEnrollmentReview(db, organizationId, bindings, plannedAsse
 
   return ({ configured, admin, allowed }, id, body) => {
     if (!admin) fail(403, 'forbidden')
+    const state = store.read()
+    const { paused, sequence } = state
     if (!bindings.has(id) || !allowed.has(sites.get(id))) fail(404, 'not-found')
     const saved = find.get(id)
     if (saved?.binding !== bindings.get(id)) fail(409, 'stale-enrollment-review')
 
     const revocation = findRevocation.get(organizationId, saved.spki_sha256)
-    const current = project(saved, organizationId, revocation)
+    const current = project(saved, organizationId, revocation, sequence)
+    if (paused && current.state === 'approved') fail(503, 'unavailable')
     if (body === undefined) return current
     if (!exactObject(body, ['action', 'revision', 'spkiSha256']) ||
         !['approve', 'revoke'].includes(body.action) ||
@@ -206,7 +212,7 @@ export function createEnrollmentReview(db, organizationId, bindings, plannedAsse
     }
 
     const approving = body.action === 'approve'
-    if (body.revision !== current.revision || body.spkiSha256 !== current.spkiSha256 ||
+    if ((approving && paused) || body.revision !== current.revision || body.spkiSha256 !== current.spkiSha256 ||
         current.state !== (approving ? 'pending' : 'approved')) {
       fail(409, 'stale-enrollment-review')
     }
@@ -215,8 +221,16 @@ export function createEnrollmentReview(db, organizationId, bindings, plannedAsse
     const now = new Date().toISOString()
     saved.approved_by = approving ? actor : null
     saved.approved_at = approving ? now : null
-    if (update.run(saved.approved_by, saved.approved_at, id).changes !== 1) fail(503, 'unavailable')
-    audit(saved, body.action, actor, now)
+    const save = () => {
+      if (update.run(saved.approved_by, saved.approved_at, id).changes !== 1) fail(503, 'unavailable')
+    }
+    if (approving) {
+      writeApproval(db, state, organizationId, saved, save, () => audit(saved, 'approve', actor, now))
+      if (store.read().sequence !== sequence) fail(503, 'unavailable')
+    } else {
+      save()
+      audit(saved, 'revoke', actor, now)
+    }
     assertReviewRow(find.get(id), saved)
     const finalRevocation = findRevocation.get(organizationId, saved.spki_sha256)
     if (approving ? finalRevocation !== undefined :
@@ -224,6 +238,6 @@ export function createEnrollmentReview(db, organizationId, bindings, plannedAsse
       fail(503, 'unavailable')
     }
     assertReviewCleared(db, id)
-    return project(saved, organizationId, finalRevocation)
+    return project(saved, organizationId, finalRevocation, sequence)
   }
 }

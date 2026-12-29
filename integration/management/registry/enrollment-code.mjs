@@ -60,23 +60,19 @@ function configure(db, enabled, admins) {
   return generation
 }
 
-export function createEnrollmentCode(options, checkBindings = undefined) {
-  return options.transact(() => {
-    const enrollmentCode = initializeEnrollmentCode(options)
-    checkBindings?.()
-    return enrollmentCode
-  })
-}
-
-function initializeEnrollmentCode({
-  db, enabled, members, reviewEnrollment, transact, scope, organizationId, plannedAssets, readEnrollmentReviews,
+export function createEnrollmentCode({
+  db, enabled, members, reviewEnrollment, transact, scope, store, organizationId, plannedAssets, readEnrollmentReviews,
 }) {
   const admins = new Map([...members.values()].filter(member => member.role === 'admin')
     .map(member => [actorHash(member), scope(member)]))
   const generation = configure(db, enabled, admins)
+  const hasCodes = enabled || db.prepare(
+    "SELECT 1 FROM main.sqlite_schema WHERE type = 'table' AND name = 'enrollment_code'",
+  ).get()
+  if (hasCodes) prepareSchema(db)
+  store.finishWriterVersion()
   if (!enabled) {
-    if (db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'enrollment_code'").get()) {
-      prepareSchema(db)
+    if (hasCodes) {
       db.exec('UPDATE enrollment_code SET digest = NULL WHERE digest IS NOT NULL')
     }
     const disabled = () => fail(404, 'not-found')
@@ -86,7 +82,6 @@ function initializeEnrollmentCode({
     }
   }
 
-  prepareSchema(db)
   const config = db.prepare('SELECT generation FROM enrollment_code_config WHERE singleton = 1')
   const enrollmentCodesCurrent = () => config.get()?.generation === generation
   function requireCurrentConfig() {
@@ -151,6 +146,7 @@ function initializeEnrollmentCode({
     const actor = actorHash(access.configured)
     const result = transact(() => {
       requireCurrentConfig()
+      store.read()
       const now = Date.now()
       const forward = observe(now)
       const verified = exactObject(body, issueFields) && typeof body.verifiedAt === 'string'
@@ -197,10 +193,22 @@ function initializeEnrollmentCode({
   }
 
   function checkEnrollmentCode(body) {
-    const parsed = parseCheck(body)
+    let parsed
     const result = transact(() => {
       requireCurrentConfig()
+      parsed = parseCheck(body)
+      let denied
+      try {
+        denied = store.read().paused
+      } catch (error) {
+        if (error.status !== 403) throw error
+        denied = true
+      }
       const now = Date.now()
+      if (denied) {
+        record('failed', now)
+        return false
+      }
       const saved = parsed && findActive.get(body.id)
       const forward = observe(now)
       if (!forward || !saved || !current(saved) ||

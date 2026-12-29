@@ -44,8 +44,8 @@ function signatureMatches(command, review, expiresAt) {
   }
 }
 
-export function createEnrollmentProof(db, reviewEnrollment, transact, scope) {
-  transact(() => db.exec(`
+export function reconcileEnrollmentProof(db) {
+  db.exec(`
     CREATE TABLE IF NOT EXISTS enrollment_proof (
       id TEXT NOT NULL,
       actor_hash TEXT NOT NULL,
@@ -76,7 +76,10 @@ export function createEnrollmentProof(db, reviewEnrollment, transact, scope) {
     BEGIN
       DELETE FROM enrollment_proof WHERE id = OLD.id;
     END;
-  `))
+  `)
+}
+
+export function createEnrollmentProof(db, reviewEnrollment, transact, scope) {
   const find = db.prepare('SELECT * FROM enrollment_proof WHERE id = ? AND actor_hash = ?')
   const remove = db.prepare('DELETE FROM enrollment_proof WHERE id = ? AND actor_hash = ?')
   const save = db.prepare(`

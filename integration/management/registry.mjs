@@ -15,12 +15,11 @@ import { createDesktopBuildStore, reconcileDesktopBuild } from './registry/deskt
 import { createEnrollmentAudit, reconcileEnrollmentAudit } from './registry/enrollment-audit.mjs'
 import { createFirstReceipt, reconcileFirstReceipt } from './registry/first-receipt.mjs'
 import { createEnrollmentException, reconcileEnrollmentExceptions } from './registry/enrollment-exception.mjs'
-import { createEnrollmentCode } from './registry/enrollment-code.mjs'
-import { createEnrollmentProof } from './registry/enrollment-proof.mjs'
+import { createEnrollmentHold } from './registry/enrollment-hold.mjs'
+import { initializeEnrollmentOperations } from './registry/enrollment-hold-init.mjs'
+import { reconcileEnrollmentHold } from './registry/enrollment-hold-store.mjs'
 import { createEnrollmentReader, readEnrollmentBindings, reconcileEnrollment } from './registry/enrollment.mjs'
-import {
-  createEnrollmentReview, createEnrollmentReviewReader, reconcileEnrollmentReviews, validEnrollmentCandidates,
-} from './registry/enrollment-review.mjs'
+import { reconcileEnrollmentReviews, validEnrollmentCandidates } from './registry/enrollment-review.mjs'
 import { createFeatureStore, reconcileFeatures } from './registry/feature-store.mjs'
 import { createFieldQueue, reconcileFieldQueue } from './registry/field-queue.mjs'
 import {
@@ -107,8 +106,9 @@ function reportTransaction(transact, operation) {
   }
 }
 
-function reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidates, members, rollout, startup) {
-  return transaction(db, () => {
+function reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidates, members, rollout, startup,
+  scope, transact, enrollmentCodesEnabled) {
+  return transact(() => {
     const checkInstallations = beginBindingCheck(db, config.organization.id)
     const devices = config.devices.map(device => ({ ...device }))
     const enrollmentBefore = readEnrollmentBindings(db)
@@ -145,6 +145,8 @@ function reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidat
     if (db.prepare('SELECT id FROM organization').get().id !== config.organization.id) {
       fail(400, 'organization-mismatch')
     }
+    const store = reconcileEnrollmentHold(db, config.organization.id, members)
+    const { paused } = store.read()
 
     const approved = new Set()
     const find = db.prepare('SELECT * FROM installation WHERE id = ?')
@@ -173,10 +175,12 @@ function reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidat
       const previous = find.get(id)
       if (previous?.generation === generation && previous.fingerprint === fingerprint && previous.active) {
         if (enrollmentBefore.get(id)?.site !== device.site) {
+          if (paused) fail(409, 'enrollment-paused')
           resetObservation.run(id)
         }
         continue
       }
+      if (paused) fail(409, 'enrollment-paused')
       if ((previous && generation <= previous.generation) || used.get(fingerprint)) {
         fail(400, 'invalid-device-binding')
       }
@@ -222,6 +226,7 @@ function reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidat
     reconcileServiceWatches(db)
     reconcileServiceAuditSummary(db)
     const bindings = reconcileEnrollmentReviews(db, config.organization.id, plannedAssets, enrollmentCandidates)
+    store.finishStartup()
     reconcileEnrollmentAudit(db)
     reconcileAssetLookup(db)
     const exceptionBindings = reconcileEnrollmentExceptions(
@@ -233,8 +238,13 @@ function reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidat
     }
     const checkBindings = () => { checkRoster(); checkEvidence() }
     const token = reconcileTrustRollout(db, config.organization.id, rollout, startup, checkRoster)
+    const enrollmentOperations = initializeEnrollmentOperations({
+      db, organizationId: config.organization.id, store, bindings, plannedAssets, enrollmentCandidates,
+      enabled: enrollmentCodesEnabled, members, scope, transact,
+    })
     checkBindings()
-    return { enrollmentBindings: bindings, exceptionBindings, checkBindings, token }
+    store.read()
+    return { enrollmentBindings: bindings, exceptionBindings, token, store, ...enrollmentOperations }
   })
 }
 
@@ -278,23 +288,27 @@ export function createRegistry(config) {
   const startup = randomBytes(32).toString('hex')
   const db = new DatabaseSync(config.db)
   const transact = operation => transaction(db, operation)
+  const enrollmentCodesEnabled = config.developmentEnrollmentCodes === true
   try {
-    const { enrollmentBindings, exceptionBindings, checkBindings, token } = reconcile(
+    const {
+      enrollmentBindings, exceptionBindings, token, store,
+      reviewEnrollment, readEnrollmentReviews, enrollmentProof, enrollmentCodes,
+    } = reconcile(
       db, config, sites, outages, plannedAssets, enrollmentCandidates, members, rollout, startup,
+      scope, transact, enrollmentCodesEnabled,
     )
+    const holdContext = { db, organizationId: organization.id, store, scope }
+    const holdOperations = {
+      // A rejected legacy write can still own the writer lock until its savepoint ends.
+      enrollmentHold: createEnrollmentHold({
+        ...holdContext, transact: operation => transaction(db, operation, 'BEGIN'),
+      }).enrollmentHold,
+      changeEnrollmentHold: createEnrollmentHold({ ...holdContext, transact }).changeEnrollmentHold,
+    }
     const checkActiveBinding = createActiveBindingGuard(db, organization.id)
     const enrollmentExceptions = createEnrollmentException(db, organization.id, exceptionBindings)
     const writeConsoleLoginAudit = createConsoleLoginAudit(db, organization.id)
     const readEnrollmentAudit = createEnrollmentAudit(db, organization.id)
-    const reviewEnrollment = createEnrollmentReview(db, organization.id, enrollmentBindings, plannedAssets)
-    const readEnrollmentReviews = createEnrollmentReviewReader(db, organization.id, enrollmentBindings,
-      enrollmentCandidates)
-    const enrollmentProof = createEnrollmentProof(db, reviewEnrollment, transact, scope)
-    const enrollmentCodesEnabled = config.developmentEnrollmentCodes === true
-    const enrollmentCodes = createEnrollmentCode({
-      db, enabled: enrollmentCodesEnabled, members, reviewEnrollment, scope, transact,
-      organizationId: organization.id, plannedAssets, readEnrollmentReviews,
-    }, checkBindings)
     const reviews = createReviews(db, reportState)
     const findActive = db.prepare('SELECT * FROM installation WHERE id = ? AND active = 1')
     const assignments = createAssignments(db, startup, devices, findActive)
@@ -487,6 +501,7 @@ export function createRegistry(config) {
       },
       enrollmentProof,
       ...enrollmentCodes,
+      ...holdOperations,
       previewPreflight: createBulkPreflight(db, bound, scope, inScope, assignments, outages,
         operation => transaction(db, operation, 'BEGIN'), targets, desktopBuilds.readIds),
       groupPreflight: createGroupPreflight(db, bound, scope, inScope, outages,
