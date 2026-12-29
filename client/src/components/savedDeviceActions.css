@@ -1,0 +1,20 @@
+.saved-device-modes > div {
+  min-width: 0;
+}
+
+.saved-device-modes > div:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+
+.saved-device-modes button {
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.saved-device-modes p {
+  margin: 4px 8px;
+}
+
+.saved-device-feedback {
+  flex-basis: 100%;
+}

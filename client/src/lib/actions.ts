@@ -1,14 +1,15 @@
 // 跨组件的操作：连接、我的设备、重新打开关闭的会话、关闭窗口（先确认）、对本机的操作、全屏。
 import { api, toProblem, type Codec, type HostAction, type QualitySettings, type SavedDevice } from "./api";
-import { extensionResolution, followsScreen, type ExtensionChoice } from "./connection-form";
+import { followsScreen, type ExtensionChoice } from "./connection-form";
 import { resolveQuality } from "./connection-profile";
+import { extensionChoice, matchingDesktop, viewOnlyPending } from "./saved-device-actions";
 import * as devices from "./devices";
 import { pageFullscreen } from "./keyboard-lock";
 import { localScreen } from "./local-screen";
 import { managedQuality } from "./managed-quality";
 import { OS } from "./platform";
 import { RemoteSession, type DesktopMode } from "./session";
-import { emptyDraft, isDesktop, selectedRelay, store, type Session } from "./store";
+import { emptyDraft, selectedRelay, store, type Session } from "./store";
 import { tabsEnabled } from "./tab-close";
 import { tabLimitProblem, tabLimitReached } from "./tab-limit";
 import type { TerminalSession } from "./terminal";
@@ -38,13 +39,6 @@ function targetFor(opts: OpenOptions) {
   return { server, link };
 }
 
-function matchingDesktop(st: ReturnType<typeof store.get>, id: devices.DeviceId, mode: DesktopMode) {
-  // View-only sessions must never reuse a controllable tab. Applications each get their own tab.
-  return mode !== "application"
-    ? st.sessions.find((s) => isDesktop(s) && s.mode === mode && devices.sameDevice(s, id))
-    : undefined;
-}
-
 function initialQuality(server: string, fallback: QualitySettings, decoders: readonly Codec[]) {
   const policy = managedQuality(server);
   return policy ? resolveQuality({ fallback, decoders, policy, useSaved: false })?.quality ?? null : fallback;
@@ -53,7 +47,7 @@ function initialQuality(server: string, fallback: QualitySettings, decoders: rea
 function allowTabOpen(st: ReturnType<typeof store.get>, code: string, opts: OpenOptions, mode?: DesktopMode): boolean {
   const server = opts.server ?? st.selectedServer;
   if (st.savingServers || !server || !st.servers.some((relay) => relay.server === server)) return false;
-  const existing = mode && matchingDesktop(st, { server, code }, mode);
+  const existing = mode && matchingDesktop(st.sessions, { server, code }, mode);
   if (existing && existing.state !== "closed") return true;
   if (st.draft.busy || pending) return false;
   if (!tabLimitReached(st.sessions, !!existing)) return true;
@@ -74,7 +68,7 @@ export async function openSession(code: string, settings: QualitySettings, opts:
     const current = store.get();
     const server = opts.server ?? current.selectedServer;
     if (server) {
-      const existing = matchingDesktop(current, { server, code }, mode);
+      const existing = matchingDesktop(current.sessions, { server, code }, mode);
       // Check before targetFor can switch relays, but allow focusing an active session.
       if ((!existing || existing.state === "closed") && !initialQuality(server, settings, current.decoders)) return;
     }
@@ -95,8 +89,7 @@ export async function openSession(code: string, settings: QualitySettings, opts:
       if (current.selectedServer !== st.selectedServer || !allowTabOpen(current, code, opts, mode)) return;
       st = current;
     }
-    const size = extensionResolution(draft, screen);
-    if (size) extension = { ...size, follow, position: draft.position ?? "right" };
+    extension = extensionChoice(draft, screen);
   }
   if (limited) {
     target = targetFor(opts);
@@ -109,7 +102,8 @@ export async function openSession(code: string, settings: QualitySettings, opts:
     return;
   }
   const id = { server: target.server, code };
-  const dup = matchingDesktop(st, id, mode);
+  if (viewOnlyPending(st.sessions, id, mode)) return;
+  const dup = matchingDesktop(st.sessions, id, mode);
   if (dup && dup.state !== "closed") {
     store.setView(dup.id);
     return;
@@ -156,7 +150,7 @@ export async function openSession(code: string, settings: QualitySettings, opts:
  * 在控制码为 `code` 的电脑上开一个远程终端（不传画面，见 terminal.ts），在主页上显示进度和错误，连上后打开一个终端标签。
  * 同一台电脑可以开好几个终端（每个标签一个）
  */
-export async function openTerminal(code: string, opts: OpenOptions = {}): Promise<void> {
+export async function openTerminal(code: string, opts: OpenOptions = {}, stillCurrent?: () => boolean): Promise<void> {
   if (import.meta.env.VITE_RETE_TABS === "1" && tabsEnabled() && !allowTabOpen(store.get(), code, opts)) return;
   const target = targetFor(opts);
   if (!target) return;
@@ -173,6 +167,10 @@ export async function openTerminal(code: string, opts: OpenOptions = {}): Promis
   try {
     const { Session: TerminalSession } = await loadModuleEntry<TerminalEntry>("terminal");
     if (pending !== attempt) return;
+    if (stillCurrent && !stillCurrent()) {
+      cancelConnect();
+      return;
+    }
     s = new TerminalSession(target, code, saved, opts.pairing);
     attempt.session = s;
     await s.open();

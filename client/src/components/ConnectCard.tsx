@@ -1,5 +1,5 @@
 // 一个表单、一个提交入口。切换标签时保留草稿，切换目标时绝不复用上一台设备的配对码。
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { BUILD_PROFILE, EXCLUDED_MODULE_IDS } from "virtual:rete-module-routes";
 import { cancelConnect, openSession, openTerminal, resetDraft } from "../lib/actions";
 import { watchLocalScreen } from "../lib/local-screen";
@@ -9,16 +9,18 @@ import {
   codeDigits, extensionResolution, followsScreen, ORIENTATIONS, oriented, pasteCodes, requestsPairing,
   resolutionPresets, screenResolution, validControlCode, validPairing, type Orientation, type ResolutionDraft,
 } from "../lib/connection-form";
-import { deviceTitle } from "../lib/devices";
+import { deviceTitle, sameDevice } from "../lib/devices";
 import { getLang, useT, type MsgKey } from "../lib/i18n";
 import { problemText } from "../lib/messages";
 import { CODEC_LABEL, PRESETS, presetDesc, presetName, presetSettings } from "../lib/presets";
+import { viewOnlyPending } from "../lib/saved-device-actions";
 import { selectedRelay, store, useStore } from "../lib/store";
 import { tabsEnabled } from "../lib/tab-close";
 import { isTabLimitProblem, tabLimitReached } from "../lib/tab-limit";
 import { IconAppWindow, IconArrowRight, IconChevron, IconClipboard, IconClose, IconExtension, IconEye, IconInfo, IconMonitor, IconServer, IconTerminal, IconWarn } from "./Icons";
 import { ConnectionProfile, desktopConnectionProfile, profilesRegistered } from "./ConnectionProfile";
 import { GlassSelect, LiquidChoices } from "./LiquidGlass";
+import { savedDeviceReason } from "./SavedDeviceActions";
 import { TabCapacity } from "./TabCapacity";
 import { ExtensionPositionPicker } from "../modules/lazy";
 import crystal from "./crystal.svg";
@@ -157,6 +159,14 @@ export function ConnectCard() {
   const servers = useStore((s) => s.servers);
   const saving = useStore((s) => s.savingServers);
   const relay = useStore(selectedRelay);
+  const sessions = useStore((s) => s.sessions);
+  const subscribe = useCallback((notify: () => void) => {
+    const cleanup = sessions.flatMap((s) => mode === "viewOnly" && s.kind === "desktop"
+      && sameDevice(s, { server: relay.server, code }) ? [s.subscribe(notify)] : []);
+    return () => { for (const off of cleanup) off(); };
+  }, [sessions, mode, relay.server, code]);
+  const getPending = () => viewOnlyPending(sessions, { server: relay.server, code }, mode);
+  const modePending = useSyncExternalStore(subscribe, getPending, getPending);
   const online = !!relay.server && relay.status.state === "connected";
   const serverProblem = relay.problem;
   const decoders = useStore((s) => s.decoders);
@@ -225,7 +235,7 @@ export function ConnectCard() {
   };
 
   const connect = () => {
-    if (busy || saving || !online) return;
+    if (busy || saving || !online || modePending) return;
     if (feedback === "connect.pasteInvalid") {
       codeInput.current?.select();
       return;
@@ -400,13 +410,14 @@ export function ConnectCard() {
         )}
 
         <div className="card-actions">
-          <button type="submit" className="connect-button" aria-busy={busy} disabled={busy || saving || !online || (profiles ? !profile : !terminal && !codec)}>
+          <button type="submit" className="connect-button" aria-busy={busy} disabled={busy || saving || !online || modePending || (profiles ? !profile : !terminal && !codec)}>
             {busy && <span className="spinner" />}
             <span>{t(busy ? "connect.busy" : terminal ? "connect.openTerminal" : application ? "apps.choose" : "connect.go")}</span>
             {!busy && <IconArrowRight size={20} strokeWidth={2} />}
           </button>
           {busy && <button type="button" className="ghost-btn large" onClick={cancelConnect}>{t("connect.cancel")}</button>}
         </div>
+        {modePending && <p className="field-hint" role="status">{savedDeviceReason("modePending")}</p>}
         {!online && (
           <div className="server-note" role="status">
             <span>{serverProblem ? `${problemText(serverProblem)} · ${t("server.retrying")}` : t("connect.waitServer")}</span>

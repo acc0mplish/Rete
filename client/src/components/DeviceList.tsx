@@ -7,16 +7,22 @@ import { api, type DevicePresence, type SavedDevice } from "../lib/api";
 import { bestCodec } from "../lib/codec";
 import { devicePlatform, deviceTitle, fmtCode, matchDevice, relativeTime, sameDevice, type DeviceId } from "../lib/devices";
 import { getLang, useT } from "../lib/i18n";
+import { localScreen } from "../lib/local-screen";
+import { dispatchSavedDevice, savedDeviceBlock, type SavedDeviceBlock, type SavedDeviceDispatch, type SavedDeviceMode, type SavedDeviceTarget } from "../lib/saved-device-actions";
+import { tabsEnabled } from "../lib/tab-close";
+import { tabLimitReached } from "../lib/tab-limit";
+import { isModuleRouteActive } from "../modules/runtime";
 import { isImeKey } from "../lib/ime-key";
 import { sessionStateText } from "../lib/messages";
 import { matchPreset, presetName, presetSettings } from "../lib/presets";
 import type { RemoteSession } from "../lib/session";
-import { isDesktop, selectedRelay, store, useSession, useStore, type Draft } from "../lib/store";
+import { isDesktop, selectedRelay, store, useSession, useStore, type RelayState } from "../lib/store";
 import { ConnectionProfile, desktopConnectionProfile, profilesRegistered, type ProfileResolution } from "./ConnectionProfile";
+import { SavedDeviceActions, savedDeviceReason } from "./SavedDeviceActions";
 import { ToggleRow } from "./SettingsView";
 import devicesIllustration from "./devices.svg";
 import {
-  IconAndroid, IconApple, IconAppWindow, IconExtension, IconEye, IconHistory, IconLayers, IconLinux, IconMonitor,
+  IconAndroid, IconApple, IconHistory, IconLayers, IconLinux, IconMonitor,
   IconMore, IconPencil, IconPlus, IconSearch, IconShield, IconTerminal, IconTrash, IconVolumeOff, IconWindows,
 } from "./Icons";
 
@@ -101,6 +107,33 @@ function usePaletteKeyboard(device: DeviceId, openDesktop: (event: KeyboardEvent
 const useDeviceSearch = import.meta.env.VITE_RETE_PALETTE === "1" ? usePaletteSearch : usePlainSearch;
 const useDeviceKeyboard = import.meta.env.VITE_RETE_PALETTE === "1" ? usePaletteKeyboard : () => undefined;
 
+function savedDeviceDispatch(profiles: boolean): SavedDeviceDispatch {
+  return {
+    get: store.get,
+    openSession,
+    openTerminal,
+    focus: store.setView,
+    readScreen: localScreen,
+    atCapacity: (sessions, replacing) => import.meta.env.VITE_RETE_TABS === "1" &&
+      tabsEnabled() && tabLimitReached(sessions, replacing),
+    supports: (mode) => {
+      if (mode === "terminal") return isModuleRouteActive("terminal");
+      if (mode === "application") return isModuleRouteActive("app.remote");
+      if (mode === "extension") return isModuleRouteActive("display.extension");
+      return true;
+    },
+    quality: (state, device, mode) => {
+      const { decoders } = state;
+      if (import.meta.env.VITE_RETE_PROFILES === "1" && profiles && mode === "desktop") {
+        return desktopConnectionProfile(state.devices, device.server, device.code,
+          state.draft.preset, decoders, true)?.quality ?? null;
+      }
+      const codec = bestCodec(decoders);
+      return codec ? device.quality ?? presetSettings(state.draft.preset, codec) : null;
+    },
+  };
+}
+
 const DEVICE_ICONS = {
   mac: IconApple, ios: IconApple, windows: IconWindows, linux: IconLinux, android: IconAndroid, unknown: IconMonitor,
 };
@@ -124,12 +157,12 @@ export function DeviceList() {
   const saveFailed = useStore((s) => s.devicesSaveFailed);
   const sessions = useStore((s) => s.sessions);
   const busy = useStore((s) => s.draft.busy || s.savingServers);
-  const disabled = busy || relay.status.state !== "connected";
   const preset = useStore((s) => s.draft.preset);
   const decoders = useStore((s) => s.decoders);
-  const codec = bestCodec(decoders);
   const profiles = import.meta.env.VITE_RETE_PROFILES === "1"
     && profilesRegistered(api.kind, BUILD_PROFILE, EXCLUDED_MODULE_IDS);
+  const dispatch = savedDeviceDispatch(profiles);
+  const selectedAction = useRef(0);
   const search = useRef<HTMLInputElement>(null);
   const searchComposing = useRef(false);
   const { query, updateQuery, shown, grid, palette } = useDeviceSearch(devices, relay.server, search);
@@ -190,29 +223,16 @@ export function DeviceList() {
         <ul className="device-grid" role="list" ref={grid}>
           {shown.map((d) => (
             <DeviceItem key={`${d.server}/${d.code}`} device={d} online={presence.get(d.code)}
-              session={desktops.get(d.code)} disabled={disabled} videoReady={!!codec}
+              session={desktops.get(d.code)} relay={relay} dispatch={dispatch}
+              onOpen={(target, mode) => {
+                const selection = ++selectedAction.current;
+                const stillSelected = () => selection === selectedAction.current;
+                return dispatchSavedDevice(dispatch, target, mode, stillSelected)
+                  .then((reason) => stillSelected() ? reason : undefined);
+              }}
               profile={import.meta.env.VITE_RETE_PROFILES === "1" && profiles
                 ? desktopConnectionProfile([d], relay.server, d.code, preset, decoders, true)
                 : undefined}
-              onOpen={(mode) => {
-                if (mode === "terminal") void openTerminal(d.code);
-                else if (import.meta.env.VITE_RETE_PROFILES === "1" && profiles && mode === "desktop") {
-                  const current = store.get();
-                  const target = selectedRelay(current);
-                  if (target.server !== d.server || current.savingServers) return;
-                  const active = current.sessions.find((s) => isDesktop(s) && s.mode === "desktop" &&
-                    s.state !== "closed" && sameDevice(s, d));
-                  if (active) {
-                    store.setView(active.id);
-                    return;
-                  }
-                  if (target.status.state !== "connected" || current.draft.busy ||
-                      !current.devices.some((device) => sameDevice(device, d))) return;
-                  const profile = desktopConnectionProfile(current.devices, target.server, d.code,
-                    current.draft.preset, current.decoders, true);
-                  if (profile) void openSession(d.code, profile.quality, { mode });
-                } else if (codec) void openSession(d.code, d.quality ?? presetSettings(preset, codec), { mode });
-              }}
               onForget={() => {
                 forgetDevice(d);
                 setRemoved(d);
@@ -242,14 +262,14 @@ export function DeviceList() {
   );
 }
 
-function DeviceItem({ device, online, session, disabled, videoReady, profile, onOpen, onForget }: {
+function DeviceItem({ device, online, session, relay, dispatch, profile, onOpen, onForget }: {
   device: SavedDevice;
   online?: boolean;
   session?: RemoteSession;
-  disabled: boolean;
-  videoReady: boolean;
+  relay: RelayState;
+  dispatch: SavedDeviceDispatch;
   profile?: ProfileResolution;
-  onOpen: (mode: Draft["mode"]) => void;
+  onOpen: (target: SavedDeviceTarget, mode: SavedDeviceMode) => Promise<SavedDeviceBlock | undefined>;
   onForget: () => void;
 }) {
   const t = useT();
@@ -265,12 +285,22 @@ function DeviceItem({ device, online, session, disabled, videoReady, profile, on
   const title = deviceTitle(device);
   const code = fmtCode(device.code);
   const moreLabel = t("devices.actions", { name: title });
-  const open = (mode: Draft["mode"]) => (e: { currentTarget: HTMLButtonElement }) => {
-    e.currentTarget.focus({ preventScroll: true });
-    setExpanded(false);
-    onOpen(mode);
+  const [feedback, setFeedback] = useState<SavedDeviceBlock>();
+  const attempt = useRef(0);
+  const target: SavedDeviceTarget = { device, relay };
+  const current = useStore((state) => state);
+  const block = (mode: SavedDeviceMode) => savedDeviceBlock(dispatch, target, mode, current);
+  const open = (mode: SavedDeviceMode) => {
+    const id = ++attempt.current;
+    setFeedback(undefined);
+    void onOpen(target, mode).then((reason) => {
+      if (attempt.current === id) setFeedback(reason);
+    });
   };
-  const openDesktop = open("desktop");
+  const openDesktop = (event: { currentTarget: HTMLButtonElement }) => {
+    event.currentTarget.focus({ preventScroll: true });
+    open("desktop");
+  };
   const keyboard = useDeviceKeyboard(device, openDesktop);
   const platform = session?.hostPlatform ?? devicePlatform(device.os);
   const windowsOrMac = platform === "windows" || platform === "mac";
@@ -363,13 +393,13 @@ function DeviceItem({ device, online, session, disabled, videoReady, profile, on
       ) : (
         <button type="button" className="device-main device-open" title={detail}
           {...keyboard}
-          disabled={(disabled || (profile === undefined ? !videoReady : !profile)) && (!session || session.state === "closed")} onClick={openDesktop}>
+          disabled={!!block("desktop")} onClick={openDesktop}>
           {summary}
         </button>
       )}
       {isComputer && (
-        <button type="button" className="icon-btn" disabled={disabled} title={t("devices.terminal")}
-          aria-label={`${t("connect.openTerminal")} · ${title}`} onClick={open("terminal")}>
+        <button type="button" className="icon-btn" disabled={!!block("terminal")} title={t("devices.terminal")}
+          aria-label={`${t("connect.openTerminal")} · ${title}`} onClick={() => open("terminal")}>
           <IconTerminal size={17} />
         </button>
       )}
@@ -383,28 +413,10 @@ function DeviceItem({ device, online, session, disabled, videoReady, profile, on
           <ConnectionProfile profile={profile} lang={getLang()} />
         </div>
       )}
+      {feedback && <p className="field-error saved-device-feedback" role="status">{savedDeviceReason(feedback)}</p>}
       {expanded && (
         <div className="device-actions" ref={actions}>
-          <div className="device-modes" role="group" aria-label={t("connect.mode")}>
-            <button type="button" disabled={disabled || !videoReady} onClick={open("viewOnly")} title={t("connect.viewOnlyTip")}>
-              <IconEye size={17} />{t("connect.viewOnly")}
-            </button>
-            {isComputer && (
-              <button type="button" disabled={disabled} onClick={open("terminal")} title={t("devices.terminal")}>
-                <IconTerminal size={17} />{t("connect.openTerminal")}
-              </button>
-            )}
-            {windowsOrMac && (
-              <button type="button" disabled={disabled || !videoReady} onClick={open("extension")}>
-                <IconExtension size={17} />{t("connect.extension")}
-              </button>
-            )}
-            {platform === "windows" && (
-              <button type="button" disabled={disabled || !videoReady} onClick={open("application")} title={t("apps.choose")}>
-                <IconAppWindow size={17} />{t("connect.application")}
-              </button>
-            )}
-          </div>
+          <SavedDeviceActions block={block} onOpen={open} />
           {isComputer && (
             <div className="device-preferences">
               {windowsOrMac && (
