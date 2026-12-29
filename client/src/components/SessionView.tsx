@@ -60,11 +60,20 @@ import { AnnotationPanel, AnnotationToggle } from "./Annotation";
 import { ModifierPicker } from "./ModifierPicker";
 import { toolbarModuleEnabled } from "./toolbarModules";
 import { useLocalToolEnabled } from "../modules/local-tools";
-const ViewportMinimap = import.meta.env.VITE_RETE_MINIMAP === "1" ? lazy(() => import("./ViewportMinimap")) : null;
+import type { MinimapApprovalProvider } from "../lib/minimap-session";
+type SessionMinimapProps = { s: RemoteSession; minimapApproval?: MinimapApprovalProvider };
+const ViewportMinimap = import.meta.env.VITE_RETE_MINIMAP === "1" ? lazy(async () => {
+  const [{ default: Minimap }, { useMinimapApproval, minimapScreenKey }] = await Promise.all([import("./ViewportMinimap"), import("../lib/minimap-session")]);
+  return { default: function SessionMinimap({ s, minimapApproval, hostRef }: SessionMinimapProps & { hostRef: { current: HTMLDivElement | null } }) {
+    const approval = useMinimapApproval(s, minimapApproval, store);
+    return <Minimap key={minimapScreenKey(s.screen)} hostRef={hostRef} screen={s.screen} approval={approval} />;
+  } };
+}) : null;
 /** 把会话的 canvas 挂到当前位置（同一时刻只会挂在一个地方） */
-export function CanvasHost({ s, interactive }: { s: RemoteSession; interactive: boolean }) {
+export function CanvasHost({ s, interactive, minimapApproval }: SessionMinimapProps & { interactive: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const scrollStyle = useStore((st) => st.scrollStyle);
+  const hidden = useStore((st) => st.consoleHidden);
   const minimapEnabled = useLocalToolEnabled("ui.minimap");
   useLayoutEffect(() => {
     const el = ref.current!;
@@ -79,8 +88,8 @@ export function CanvasHost({ s, interactive }: { s: RemoteSession; interactive: 
   }, [s, interactive]);
   const native = interactive && s.scaleMode === "native";
   return <><div ref={ref} className={`canvas-host ${native ? "native" : ""} ${native && !s.annotating && s.zoom === 1 && scrollStyle !== "bar" ? "auto-scroll" : ""}`} />
-    {ViewportMinimap && minimapEnabled && native && s.zoom > 1 && !s.annotating && !s.pointerLocked && <Suspense fallback={null}>
-      <ViewportMinimap key={s.id} hostRef={ref} screen={s.screen} />
+    {ViewportMinimap && minimapEnabled && !hidden && !s.application && native && s.zoom > 1 && !s.annotating && !s.pointerLocked && <Suspense fallback={null}>
+      <ViewportMinimap hostRef={ref} s={s} minimapApproval={minimapApproval} />
     </Suspense>}</>;
 }
 type Combo = { label: MsgKey; keys: string[] };
@@ -95,7 +104,6 @@ const WINDOWS_COMBOS: Combo[] = [
   { label: "combo.altF4", keys: ["AltLeft", "F4"] },
   { label: "combo.printScreen", keys: ["PrintScreen"] },
 ];
-
 // Linux 桌面（GNOME / KDE 等）的常用快捷键
 const LINUX_COMBOS: Combo[] = [
   { label: "combo.super", keys: ["MetaLeft"] },
@@ -118,7 +126,6 @@ const MAC_COMBOS: Combo[] = [
   { label: "combo.lockMac", keys: ["ControlLeft", "MetaLeft", "KeyQ"] },
   { label: "combo.screenshotMac", keys: ["MetaLeft", "ShiftLeft", "Digit5"] },
 ];
-
 /** 被控端平台对应的快捷键。hello 之前不知道平台，按系统名称猜（Windows 报告 "Windows 11 ..."，macOS 报告 "macOS 15.3"） */
 const combosFor = (platform: Platform | null, os: string) => {
   if (platform === "mac") return MAC_COMBOS;
@@ -126,7 +133,6 @@ const combosFor = (platform: Platform | null, os: string) => {
   if (platform === "windows") return WINDOWS_COMBOS;
   return os === "" || /windows/i.test(os) ? WINDOWS_COMBOS : /^macos/i.test(os) ? MAC_COMBOS : LINUX_COMBOS;
 };
-
 type Menu =
   | null
   | "quality"
@@ -142,11 +148,9 @@ type Menu =
   | "privacy"
   | "gamepad"
   | "sessions";
-
 /** 鼠标模式的图标（工具栏的鼠标按钮显示现在的） */
 const MOUSE_ICONS: Record<MouseMode, typeof IconMouse> = { auto: IconMouse, desktop: IconPointer, game: IconGamepad };
-
-export function SessionView({ s }: { s: RemoteSession }) {
+export function SessionView({ s, minimapApproval }: SessionMinimapProps) {
   const hostMuteId = useId();
   // 订阅语言切换（文案直接用导入的 t）
   useT();
@@ -197,7 +201,6 @@ export function SessionView({ s }: { s: RemoteSession }) {
     s.focus();
   }, [s]);
   const toggleMenu = (m: Menu) => setMenu((cur) => (cur === m ? null : m));
-
   const followScreen = s.extension?.follow && s.extensionRotatable && s.extensionState === "on" && s.state === "live" && s.sid !== null;
   useEffect(() => {
     if (followScreen) return watchLocalScreen(({ width, height }) => {
@@ -210,7 +213,6 @@ export function SessionView({ s }: { s: RemoteSession }) {
     const t = window.setTimeout(() => setToast(null), 2400);
     return () => clearTimeout(t);
   }, [toast]);
-
   // 第一次锁定鼠标时（自动模式里被控端隐藏光标、进入游戏模式）提示怎么放开：
   // 全屏时 Esc 发给了对方，指针也碰不到屏幕边缘叫出工具栏
   const pointerLocked = s.pointerLocked;
@@ -220,13 +222,11 @@ export function SessionView({ s }: { s: RemoteSession }) {
     lockHinted.current = true;
     setToast(t("session.mouseLocked"));
   }, [pointerLocked]);
-
   const fullscreen = async () => {
     setMenu(null);
     await toggleFullscreen();
     s.focus();
   };
-
   const typeClipboard = async () => {
     try {
       const text = await api.localClipboardText();
@@ -954,7 +954,7 @@ export function SessionView({ s }: { s: RemoteSession }) {
         }}
       >
         {live && s.extension && s.extensionState !== "on" ? <ExtensionStatus s={s} />
-          : !s.application ? <CanvasHost s={s} interactive={live} /> : live && (
+          : !s.application ? <CanvasHost s={s} interactive={live} minimapApproval={minimapApproval} /> : live && (
           !s.appWindow ? <ApplicationPicker s={s} /> : detachedApp ? <DetachedApplication s={s} /> : (
             <>
               <CanvasHost s={s} interactive={s.appInteractive} />

@@ -15,6 +15,7 @@ import { api } from "./lib/api";
 import { supportedWebDecoders } from "./lib/codec";
 import { entitlementView } from "./lib/entitlement";
 import { setLang, useLang } from "./lib/i18n";
+import type { MinimapApprovalProvider } from "./lib/minimap-session";
 import type { SessionChatLiveBinding } from "./lib/session-chat-surface";
 import { markPlatform } from "./lib/platform";
 import { isDesktop, observeServer, store, useStore, type Session } from "./lib/store";
@@ -33,17 +34,16 @@ const WorkspaceLayout = import.meta.env.VITE_RETE_WORKSPACE_LAYOUT === "1"
 /** 远程终端的标签页（和 xterm.js 一起用到时才加载，见 lib/actions.ts 的 openTerminal） */
 const TerminalView = lazy(() => loadModuleEntry<TerminalEntry>("terminal").then((m) => ({ default: m.View })));
 
-type AppContentProps = { sessionChat?: SessionChatLiveBinding };
-
-export function App({ children, sessionChat }: AppContentProps & { children?: ReactNode } = {}) {
+type AppContentProps = { sessionChat?: SessionChatLiveBinding; minimapApproval?: MinimapApprovalProvider };
+export function App({ children, ...content }: AppContentProps & { children?: ReactNode } = {}) {
   // Keep native close confirmation active even when the lock unmounts the session UI.
   useLayoutEffect(() => api.frame?.onCloseRequested(allowClose), []);
-  return children === undefined ? <AppContent sessionChat={sessionChat} /> : children;
+  return children === undefined ? <AppContent {...content} /> : children;
 }
 
-export function AppContent({ sessionChat }: AppContentProps = {}) {
+export function AppContent(content: AppContentProps = {}) {
   const unsupported = import.meta.env.RETE_DESKTOP ? null : webUnsupported();
-  return unsupported ? <WebUnsupported reason={unsupported} /> : <Main sessionChat={sessionChat} />;
+  return unsupported ? <WebUnsupported reason={unsupported} /> : <Main {...content} />;
 }
 
 /**
@@ -77,7 +77,7 @@ function shortcut(e: KeyboardEvent): boolean {
   return true;
 }
 
-function Main({ sessionChat }: AppContentProps) {
+function Main({ sessionChat, minimapApproval }: AppContentProps) {
   const lang = useLang();
   const [parkedTargets, setParkedTargets] = useState<readonly Session[] | null>(null);
   const view = useStore((s) => s.view);
@@ -183,7 +183,7 @@ function Main({ sessionChat }: AppContentProps) {
     <div className={`app ${immersive ? "immersive" : ""}`}>
       <WallpaperProvider visible={!active && !immersive}>
         {!immersive && <TitleBar onOpenParkedTabs={import.meta.env.VITE_RETE_TABS === "1" ? setParkedTargets : undefined} />}
-        <main className="main">{renderMainView(view, sessions, active, workspaceEnabled)}</main>
+        <main className="main">{renderMainView(view, sessions, active, workspaceEnabled, minimapApproval)}</main>
         {ChatHost && sessionChat && <Suspense fallback={null}><ChatHost binding={sessionChat} lang={lang} /></Suspense>}
       </WallpaperProvider>
       <ConfirmDialog />
@@ -199,11 +199,11 @@ function Main({ sessionChat }: AppContentProps) {
   );
 }
 
-function renderMainView(view: string, sessions: Session[], active: Session | undefined, workspaceEnabled: boolean) {
+function renderMainView(view: string, sessions: Session[], active: Session | undefined, workspaceEnabled: boolean, minimapApproval?: MinimapApprovalProvider) {
   if (view === "settings") return <SettingsView />;
   if (view === "grid" && sessions.some(isDesktop)) return <GridView />;
   if (active?.kind === "terminal") return <Suspense fallback={null}><TerminalView key={active.id} s={active} /></Suspense>;
-  if (active) return <SessionView key={active.id} s={active} />;
+  if (active) return <SessionView key={active.id} s={active} minimapApproval={minimapApproval} />;
   return <>
     {WorkspaceLayout && workspaceEnabled && <Suspense fallback={null}><WorkspaceLayout home /></Suspense>}
     <HomeView />
