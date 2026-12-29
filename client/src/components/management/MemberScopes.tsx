@@ -7,6 +7,7 @@ import { useLoad } from "./useLoad.ts";
 import { useImeForm } from "./useImeForm.ts";
 import { MemberTeamFilter, MemberTeamMembership } from "./MemberTeamFilter.tsx";
 import { MemberNameField } from "./MemberNameField.tsx";
+import { MemberComparison } from "./MemberComparison.tsx";
 import { matchesMemberName, validMemberName } from "./memberName.ts";
 import "./onboarding.css";
 import "./memberScopes.css";
@@ -332,6 +333,9 @@ function MemberScopesList({ inventory, session, onAccessError, deviceReaders }: 
         </div>
       )}
 
+      {page && !target && page.items.length >= 2 && (
+        <MemberComparison key={version} items={page.items} sites={sites} />
+      )}
       {page && page.items.length > 0 && (
         <ul className="onboarding-rows">
           {page.items.map(item => <MemberScopeRow key={item.id} item={item} principalId={session.principal.id}

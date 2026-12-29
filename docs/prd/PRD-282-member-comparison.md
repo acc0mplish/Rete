@@ -1,0 +1,9 @@
+# PRD-282 조직 구성원 두 명의 사업장 열람 범위 비교 (#55 #64)
+조직 관리자가 감사 저장에 성공한 현재 구성원 목록에서 두 명을 골라 공통·한쪽만 열람하는 사업장을 대조한다. 현재 페이지에서만 계산하며 신규 조회·저장·권한 변경·감사 이벤트 추가 없음. 기기별 열람자 화면은 사업장 정보가 축약되므로 제외한다. 개인 모드 불변.
+- W1 client/src/components/management/memberComparison.ts만. export function compareMemberSites(left:MemberScopeItem,right:MemberScopeItem,sites:ReadonlyMap<string,string>): {common:string[],leftOnly:string[],rightOnly:string[]} | null. 이름 대신 정확한 ID로 비교. admin null은 전체, viewer []는 없음. 같은 구성원·잘못된 역할과 범위·중복·미허용 사업장 거부. Map 순서 보존, 원본 불변.
+- W2 같은 폴더 MemberScopes.tsx와 신규 MemberComparison.tsx만. page && !target && page.items.length>=2 조건으로 목록 위 렌더. export function MemberComparison({items,sites}) props readonly MemberScopeItem[], ReadonlyMap<string,string>. data-testid=member-comparison, className=member-comparison. '사업장 열람 범위 비교', 현재 페이지와 사업장 필터가 있어도 구성원의 전체 배정 기준임을 안내, 원격 제어 권한이 아님 명시. 접근 가능한 기본 빈 두 select data-testid=member-compare-left 및 member-compare-right. label, id, 역할로 구분, 상대 선택 비활성, 동일인 방지. W1 결과 세 영역 member-compare-common/leftOnly/rightOnly 각 건수 'N곳', 사업장명·ID, 0곳 명시. 각 목록 10개까지와 더 보기. member-compare-reset 초기화. 두 구성원 변경 시 더 보기 초기화. 페이지 이동·필터 편집·새 조회·오류·닫기 시 이전 선택 결과 잔류 금지. 서버 호출·저장 금지.
+- W3 client/tests/management/memberComparison.test.ts만. W1 조합과 중복 이름·공백·유니코드 ID, 빈 배정·관리자·부적절한 입력·불변성 검증.
+- W4 client/src/components/management/memberScopes.css만. .member-comparison 아래 KLIC 토큰으로 320px 긴 이름·ID와 select, 키보드 초점, 기존 org-button 호환. W2 기본 section·label·select·ul·li 사용.
+- W5 client/tests/management/memberComparisonView.test.ts만. Vite SSR W2 컴포넌트 기본 빈 상태, 두 선택지·ID 구분·escape·결과 미노출 검증. 실제 선택은 메인 브라우저 검증.
+- W6 integration/management/README.md만. 비교 방법, 전체 배정과 필터 차이, 추가 감사와 요청 없음, 권한 한계 설명.
+메인 원본 320px 합성 OIDC에서 비교 미표시 assertion 실패와 해시 확인 후 병렬 구현한다. 신규 모듈은 구현과 테스트를 분리 배정한다. 감사 저장 실패 시 결과 제거와 페이지 전환 검증. 독립 검토 후 통합한다.
