@@ -5,6 +5,7 @@ const pageSize = 20
 const cursorLifetime = 5 * 60_000
 const queryKeys = new Set([
   'q', 'site', 'cursor', 'retiredFrom', 'retiredTo', 'generation', 'recovery', 'recoveryState',
+  'recoverySites',
 ])
 const recoveryStates = new Set(['pending', 'confirmed', 'unknown'])
 const dayMilliseconds = 24 * 60 * 60_000
@@ -40,13 +41,15 @@ export function parseRetiredQuery(params) {
   }
   const recovery = params.get('recovery')
   if (recovery !== null && recovery !== '1') fail(400, 'invalid-query')
+  const recoverySites = params.get('recoverySites')
+  if (recoverySites !== null && (recovery !== '1' || recoverySites !== '1')) fail(400, 'invalid-query')
   const recoveryState = params.get('recoveryState')
   if (recoveryState !== null && (recovery !== '1' || !recoveryStates.has(recoveryState))) {
     fail(400, 'invalid-query')
   }
   return {
     q: q.toLowerCase(), site: params.get('site'), cursor: params.get('cursor'), from, to, generation,
-    recovery: recovery === '1', recoveryState,
+    recovery: recovery === '1', recoveryState, recoverySites: recoverySites === '1',
   }
 }
 
@@ -133,7 +136,7 @@ export function createRetiredReader(db, readRecovery) {
 
   return ({ revision, allowed, admin }, params) => {
     if (!admin) fail(403, 'forbidden')
-    const { q, site, cursor, from, to, generation, recovery, recoveryState } = parseRetiredQuery(params)
+    const { q, site, cursor, from, to, generation, recovery, recoveryState, recoverySites } = parseRetiredQuery(params)
     const allowedSites = JSON.stringify([...allowed])
     const rows = list.all(allowedSites, site, site, q, generation, generation)
     const dateFiltered = from !== null || to !== null
@@ -142,17 +145,32 @@ export function createRetiredReader(db, readRecovery) {
       return Number.isFinite(instant) && (from === null || instant >= from)
         && (to === null || instant < to + dayMilliseconds)
     }) : rows
-    const recoveryByRow = recoveryState === null ? null : new Map()
-    const matching = recoveryByRow === null ? candidates : candidates.filter(row => {
-      const state = readRecovery(row)
+    const recoveryByRow = recoverySites || recoveryState !== null ? new Map() : null
+    let siteSummary
+    if (recoverySites) {
+      const countsBySite = new Map()
+      for (const row of candidates) {
+        const { siteId } = row
+        const state = readRecovery(row)
+        recoveryByRow.set(row, state)
+        if (!countsBySite.has(siteId)) {
+          countsBySite.set(siteId, { siteId, pending: 0, confirmed: 0, unknown: 0 })
+        }
+        countsBySite.get(siteId)[state] += 1
+      }
+      siteSummary = [...countsBySite.keys()].sort().map(siteId => countsBySite.get(siteId))
+    }
+    const matching = recoveryState === null ? candidates : candidates.filter(row => {
+      const state = recoverySites ? recoveryByRow.get(row) : readRecovery(row)
       if (state !== recoveryState) return false
-      recoveryByRow.set(row, state)
+      if (!recoverySites) recoveryByRow.set(row, state)
       return true
     })
     const conditions = dateFiltered ? [revision, q, site, matching, from, to] : [revision, q, site, matching]
     if (generation !== null) conditions.push(generation)
     if (recovery) conditions.push('recovery')
     if (recoveryState !== null) conditions.push(recoveryState)
+    if (recoverySites) conditions.push('recoverySites', siteSummary, [...recoveryByRow])
     const binding = digest(conditions)
     const now = Date.now()
     const { issuedAt, offset } = cursor === null
@@ -184,6 +202,7 @@ export function createRetiredReader(db, readRecovery) {
       ...(generation === null ? {} : { generation }),
       ...(recovery ? { recovery: true } : {}),
       ...(recoveryState === null ? {} : { recoveryState }),
+      ...(recoverySites ? { recoverySites: siteSummary } : {}),
     }
   }
 }
