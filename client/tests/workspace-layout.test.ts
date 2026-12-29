@@ -33,8 +33,8 @@ test("home and empty grids offer only restore, while populated grids can save", 
   const { default: WorkspaceLayout } = await vite.ssrLoadModule("/src/components/WorkspaceLayout.tsx");
   for (const props of [{ home: true }, { tabCount: 0, defaultColumns: 1 }]) {
     const html = renderToStaticMarkup(createElement(WorkspaceLayout, props));
-    assert.match(html, /<summary>Workspace layout preview<\/summary>/);
-    assert.match(html, /Restore saved preview/);
+    assert.match(html, /<summary>Workspace layout<\/summary>/);
+    assert.match(html, /Restore saved layout/);
     assert.equal(html.match(/<button\b/g)?.length, 1);
     assert.doesNotMatch(html, /Save current layout|<select|<figure/);
   }
@@ -139,6 +139,7 @@ test("snapshot length limits are inclusive and version-specific", () => {
   for (const [raw, limit] of [
     ['{"version":1,"columns":2,"tabCount":3}', 256],
     ['{"version":2,"columns":2,"tabCount":3,"order":[3,1,2]}', 512],
+    ['{"version":3,"columns":2,"tabCount":3,"order":[3,1,2],"selectedSlot":1}', 512],
   ] as const) {
     const atLimit = raw.padEnd(limit);
     storage.setItem(key, atLimit);
@@ -187,4 +188,41 @@ test("blocked storage reports failures without throwing", () => {
   };
   assert.deepEqual(restoreWorkspaceLayout(storage), { status: "unavailable" });
   assert.equal(saveWorkspaceLayout({ columns: 1, tabCount: 2 }, storage), false);
+});
+
+test("v3 round-trips selected slot identity and empty layouts", () => {
+  for (const layout of [
+    { columns: 2, tabCount: 3, order: [3, 1, 2], selectedSlot: 1 },
+    { columns: 1, tabCount: 0, order: [], selectedSlot: null },
+  ]) {
+    const storage = fakeStorage();
+    assert.equal(saveWorkspaceLayout(layout, storage), true);
+    const snapshot = JSON.stringify({ version: 3, ...layout });
+    assert.deepEqual([...storage.entries], [[key, snapshot]]);
+    const reopened = fakeStorage();
+    reopened.setItem(key, snapshot);
+    assert.deepEqual(restoreWorkspaceLayout(reopened), { status: "restored", layout });
+  }
+});
+
+test("v3 rejects invalid selection, missing order, and extra fields", () => {
+  const storage = fakeStorage();
+  const layout = { columns: 2, tabCount: 3, order: [3, 1, 2], selectedSlot: 1 };
+  assert.equal(saveWorkspaceLayout(layout, storage), true);
+  for (const invalid of [
+    ...[null, 0, 4, 1.5, "1"].map((selectedSlot) => ({ ...layout, selectedSlot })),
+    { ...layout, order: undefined },
+    { ...layout, extra: true },
+    { columns: 1, tabCount: 0, order: [], selectedSlot: 1 },
+  ]) {
+    assert.equal(saveWorkspaceLayout(invalid as typeof layout, storage), false);
+    assert.deepEqual(restoreWorkspaceLayout(storage), { status: "restored", layout });
+    const raw = JSON.stringify({ version: 3, ...invalid });
+    const reopened = fakeStorage();
+    reopened.setItem(key, raw);
+    assert.deepEqual(restoreWorkspaceLayout(reopened), { status: "invalid" });
+    assert.equal(reopened.getItem(key), raw);
+  }
+  storage.setItem(key, JSON.stringify({ version: 3, ...layout, selectedSlot: undefined }));
+  assert.deepEqual(restoreWorkspaceLayout(storage), { status: "invalid" });
 });

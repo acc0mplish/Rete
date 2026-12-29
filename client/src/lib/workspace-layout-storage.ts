@@ -2,6 +2,7 @@ export type WorkspaceLayout = Readonly<{
   columns: number;
   tabCount: number;
   order?: readonly number[];
+  selectedSlot?: number | null;
 }>;
 
 type LayoutStorage = Pick<Storage, "getItem" | "setItem">;
@@ -11,7 +12,7 @@ type RestoreResult =
 
 const key = "rete.ui.workspace-layout.v1";
 const maxV1Length = 256;
-const maxV2Length = 512;
+const maxOrderedLength = 512;
 export const workspaceColumns = [1, 2, 3, 4] as const;
 export const maxWorkspaceTabs = 64;
 
@@ -37,24 +38,34 @@ function copyValidOrder(order: unknown, tabCount: number): number[] | undefined 
   return Array.from(positions);
 }
 
+function validSelection(slot: unknown, tabCount: number): boolean {
+  return tabCount === 0 ? slot === null
+    : typeof slot === "number" && Number.isInteger(slot) && slot >= 1 && slot <= tabCount;
+}
+
 export function saveWorkspaceLayout(
   layout: WorkspaceLayout,
   storage?: LayoutStorage,
 ): boolean {
   try {
-    const { columns, tabCount, order } = layout;
+    const { columns, tabCount, order, selectedSlot } = layout;
     if (!validLayout(columns, tabCount)) return false;
-    if (order !== undefined && Reflect.ownKeys(layout).some(
-      (field) => field !== "columns" && field !== "tabCount" && field !== "order",
+    if ((order !== undefined || selectedSlot !== undefined) && Reflect.ownKeys(layout).some(
+      (field) => field !== "columns" && field !== "tabCount" && field !== "order" && field !== "selectedSlot",
     )) return false;
     const validatedOrder = copyValidOrder(order, tabCount);
     if (order !== undefined && validatedOrder === undefined) return false;
 
+    if (selectedSlot !== undefined && (validatedOrder === undefined || !validSelection(selectedSlot, tabCount))) {
+      return false;
+    }
     const snapshot = validatedOrder === undefined
       ? { version: 1, columns, tabCount }
-      : { version: 2, columns, tabCount, order: validatedOrder };
+      : selectedSlot === undefined
+        ? { version: 2, columns, tabCount, order: validatedOrder }
+        : { version: 3, columns, tabCount, order: validatedOrder, selectedSlot };
     const raw = JSON.stringify(snapshot);
-    if (raw.length > (snapshot.version === 1 ? maxV1Length : maxV2Length)) return false;
+    if (raw.length > (snapshot.version === 1 ? maxV1Length : maxOrderedLength)) return false;
     (storage ?? globalThis.localStorage).setItem(key, raw);
     return true;
   } catch {
@@ -70,19 +81,23 @@ export function restoreWorkspaceLayout(storage?: LayoutStorage): RestoreResult {
     return { status: "unavailable" };
   }
   if (raw === null) return { status: "missing" };
-  if (raw.length > maxV2Length) return { status: "invalid" };
+  if (raw.length > maxOrderedLength) return { status: "invalid" };
   try {
     const parsed = JSON.parse(raw);
-    const { version, columns, tabCount, order } = parsed;
+    const { version, columns, tabCount, order, selectedSlot } = parsed;
     if (validLayout(columns, tabCount)) {
       const fieldCount = Object.keys(parsed).length;
       if (version === 1 && fieldCount === 3 && raw.length <= maxV1Length) {
         return { status: "restored", layout: { columns, tabCount } };
       }
-      if (version === 2 && fieldCount === 4) {
+      if ((version === 2 && fieldCount === 4) || (version === 3 && fieldCount === 5)) {
         const validatedOrder = copyValidOrder(order, tabCount);
         if (validatedOrder !== undefined) {
-          return { status: "restored", layout: { columns, tabCount, order: validatedOrder } };
+          const layout = { columns, tabCount, order: validatedOrder };
+          if (version === 2) return { status: "restored", layout };
+          if (validSelection(selectedSlot, tabCount)) {
+            return { status: "restored", layout: { ...layout, selectedSlot } };
+          }
         }
       }
     }

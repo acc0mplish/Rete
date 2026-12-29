@@ -22,12 +22,11 @@ export function GridView() {
   const n = sessions.length;
   const total = n + 1;
   const cols = total <= 1 ? 1 : total <= 4 ? 2 : total <= 9 ? 3 : 4;
-  return (
-    <div className="grid-view">
-      <h1 className="grid-head muted small">{t("grid.summary", { n })}</h1>
-      {WorkspaceLayout && workspaceEnabled && <Suspense fallback={null}><WorkspaceLayout tabCount={n} defaultColumns={cols} /></Suspense>}
-      <div className="grid" style={{ "--cols": cols } as React.CSSProperties}>
-        {sessions.map((s) => (
+  function renderGrid(columns: number, order?: readonly number[]) {
+    const orderedSessions = order?.map((slot) => sessions[slot - 1]!) ?? sessions;
+    return (
+      <div className="grid" style={{ "--cols": columns } as React.CSSProperties}>
+        {orderedSessions.map((s) => (
           <Tile key={s.id} s={s} />
         ))}
         <button type="button" className="tile add" onClick={store.goHome}>
@@ -35,6 +34,17 @@ export function GridView() {
           <span>{t("grid.add")}</span>
         </button>
       </div>
+    );
+  }
+
+  return (
+    <div className="grid-view">
+      <h1 className="grid-head muted small">{t("grid.summary", { n })}</h1>
+      {WorkspaceLayout && workspaceEnabled ? (
+        <Suspense fallback={renderGrid(cols)}>
+          <WorkspaceLayout tabCount={n} defaultColumns={cols} renderGrid={renderGrid} />
+        </Suspense>
+      ) : renderGrid(cols)}
     </div>
   );
 }
