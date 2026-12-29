@@ -1,0 +1,7 @@
+.rm-install-readiness .rm-install-readiness__actions {
+  display: grid;
+  gap: var(--klic-component-field-spacing-internal);
+  margin: 0;
+  padding-inline-start: var(--klic-component-field-spacing-internal);
+  list-style-position: inside;
+}
