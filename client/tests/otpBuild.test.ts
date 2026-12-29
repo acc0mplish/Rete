@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { loadConfigFromFile } from "vite";
+import { build } from "vite";
 import { registryEntry } from "../src/generated/moduleRegistry.ts";
 import { otpBuild } from "../src/lib/otpBuild.ts";
 
@@ -78,9 +78,21 @@ test("OTP build errors omit rejected configuration values", () => {
   }
 });
 
-test("Vite defines OTP policy as a serialized value", async () => {
+function assertHeadMarker(html: string, name: string, content: string | null) {
+  const marker = new RegExp(name, "g");
+  assert.equal([...html.matchAll(marker)].length, content === null ? 0 : 1, name);
+  if (content === null) return;
+
+  const head = html.replace(/<!--[\s\S]*?-->/g, "").match(/<head\b[^>]*>([\s\S]*?)<\/head>/i);
+  assert.ok(head, "built index.html has a head");
+  assert.match(head[1], new RegExp(`<meta\\s+name="${name}"\\s+content="${content}"\\s*\/?>`));
+}
+
+test("Vite defines OTP policy and emits managed build markers in index.html", async (t) => {
+  const root = fileURLToPath(new URL("../", import.meta.url));
   const configFile = fileURLToPath(new URL("../vite.config.ts", import.meta.url));
   const keys = [
+    "NODE_ENV",
     "TAURI_ENV_PLATFORM", "RETE_OTP_MODULE", "RETE_OTP_REGISTRATION",
     "RETE_APP_LOCK_MODULE", "RETE_APP_LOCK_IDLE_SECONDS",
     "RETE_PROFILE", "RETE_BUILD_PROFILE", "RETE_FEATURES", "RETE_EXCLUDE_MODULES",
@@ -88,23 +100,47 @@ test("Vite defines OTP policy as a serialized value", async () => {
   ];
   const previousEnv = keys.map((key) => [key, process.env[key]] as const);
   try {
-    for (const [mode, registration, expected] of [
-      [undefined, undefined, null],
-      ["0", undefined, null],
-      ["1", undefined, "deny"],
-      ["1", "allow", "allow"],
+    for (const [label, mode, registration, locked, expected] of [
+      ["managed default deny", "1", undefined, true, "deny"],
+      ["managed explicit deny", "1", "deny", true, "deny"],
+      ["managed explicit allow", "1", "allow", true, "allow"],
+      ["managed OTP off", "0", undefined, true, null],
+      ["managed OTP unset", undefined, undefined, true, null],
+      ["personal OTP unset", undefined, undefined, false, null],
+      ["personal OTP off", "0", undefined, false, null],
     ] as const) {
-      for (const key of keys) delete process.env[key];
-      process.env.TAURI_ENV_PLATFORM = "macos";
-      if (mode !== undefined) process.env.RETE_OTP_MODULE = mode;
-      if (registration !== undefined) process.env.RETE_OTP_REGISTRATION = registration;
-      if (mode === "1") {
-        process.env.RETE_PROFILE = "controller";
-        process.env.RETE_APP_LOCK_IDLE_SECONDS = "60";
-      }
-      const loaded = await loadConfigFromFile({ command: "build", mode: "production" }, configFile);
-      assert.ok(loaded);
-      assert.equal(loaded.config.define?.__RETE_OTP_POLICY__, JSON.stringify(expected));
+      await t.test(label, async () => {
+        for (const key of keys) delete process.env[key];
+        process.env.TAURI_ENV_PLATFORM = "macos";
+        if (mode !== undefined) process.env.RETE_OTP_MODULE = mode;
+        if (registration !== undefined) process.env.RETE_OTP_REGISTRATION = registration;
+        if (locked) {
+          process.env.RETE_PROFILE = "controller";
+          process.env.RETE_APP_LOCK_IDLE_SECONDS = "60";
+        }
+        let definedPolicy: unknown;
+        const result = await build({
+          root,
+          configFile,
+          configLoader: "runner",
+          envFile: false,
+          logLevel: "silent",
+          plugins: [{
+            name: "test-otp-policy-definition",
+            configResolved(config) {
+              definedPolicy = config.define?.__RETE_OTP_POLICY__;
+            },
+          }],
+          build: { write: false, copyPublicDir: false, minify: false, reportCompressedSize: false },
+        });
+        assert.equal(definedPolicy, JSON.stringify(expected));
+        const index = [result].flat()
+          .flatMap((output) => "output" in output ? output.output : [])
+          .find((item) => item.type === "asset" && item.fileName === "index.html");
+        assert.ok(index?.type === "asset" && typeof index.source === "string", "Vite emitted index.html");
+        assertHeadMarker(index.source, "rete-app-lock-ms", locked ? "60000" : null);
+        assertHeadMarker(index.source, "rete-otp-policy", expected);
+      });
     }
   } finally {
     for (const [key, value] of previousEnv) {

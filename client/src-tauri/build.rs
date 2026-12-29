@@ -1,5 +1,6 @@
 #[path = "src/config/env_compat.rs"]
 mod env_compat;
+mod otp_policy;
 
 fn main() {
     let controller = std::env::var_os("CARGO_FEATURE_PROFILE_CONTROLLER").is_some();
@@ -8,6 +9,7 @@ fn main() {
     // profile features are enabled, so BASE_PROFILE and the stubs agree.
     let profile = rete_entitlement::resolve_base_profile_from_features(controller, agent);
     let app_lock_ms = managed_app_lock_build(agent);
+    let otp_policy = managed_otp_policy_build(app_lock_ms.is_some());
     let base_tauri_config = base_identity_build(profile);
     white_label_build(base_tauri_config);
     // Media Foundation 延迟加载：Windows N/KN 版（未装媒体功能包）没有 mfplat.dll，
@@ -130,7 +132,7 @@ fn main() {
     }
     if let Some(ms) = app_lock_ms {
         if std::env::var("PROFILE").as_deref() == Ok("release") || !tauri_build::is_dev() {
-            verify_app_lock_dist(ms);
+            verify_app_lock_dist(ms, otp_policy);
         }
     }
     tauri_build::build()
@@ -184,7 +186,32 @@ fn managed_app_lock_build(agent: bool) -> Option<u32> {
     Some(ms)
 }
 
-fn verify_app_lock_dist(ms: u32) {
+fn managed_otp_policy_build(locked: bool) -> Option<&'static str> {
+    const MODE: &str = "RETE_OTP_MODULE";
+    const REGISTRATION: &str = "RETE_OTP_REGISTRATION";
+
+    println!("cargo:rustc-check-cfg=cfg(rete_managed_otp_policy)");
+    for name in [MODE, REGISTRATION] {
+        println!("cargo:rerun-if-env-changed={name}");
+    }
+    let read_setting = |name| match std::env::var(name) {
+        Ok(value) => Some(value),
+        Err(std::env::VarError::NotPresent) => None,
+        Err(std::env::VarError::NotUnicode(_)) => panic!("{name} must be valid UTF-8"),
+    };
+    let mode = read_setting(MODE);
+    let registration = read_setting(REGISTRATION);
+    let policy = otp_policy::policy(mode.as_deref(), registration.as_deref(), locked)
+        .unwrap_or_else(|error| panic!("{error}"));
+
+    if let Some(policy) = policy {
+        println!("cargo:rustc-cfg=rete_managed_otp_policy");
+        println!("cargo:rustc-env=RETE_NATIVE_OTP_POLICY={policy}");
+    }
+    policy
+}
+
+fn verify_app_lock_dist(ms: u32, policy: Option<&str>) {
     const BASE_CONFIG: &str = "tauri.conf.json";
     const MAC_CONFIG: &str = "tauri.macos.conf.json";
     const INDEX: &str = "../dist/index.html";
@@ -226,6 +253,10 @@ fn verify_app_lock_dist(ms: u32) {
     assert!(
         matches_head && html.to_ascii_lowercase().matches(MARKER_NAME).count() == 1,
         "managed app lock requires a matching frontend build marker in ../dist/index.html"
+    );
+    assert!(
+        otp_policy::matches_dist(&html, policy),
+        "managed app lock requires matching OTP policy metadata in ../dist/index.html"
     );
 }
 

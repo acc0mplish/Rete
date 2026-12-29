@@ -317,6 +317,14 @@ export default defineConfig({
         injectTo: "head",
       }],
     },
+    otpPolicy !== null && {
+      name: "rete-otp-policy-marker",
+      transformIndexHtml: () => [{
+        tag: "meta",
+        attrs: { name: "rete-otp-policy", content: otpPolicy },
+        injectTo: "head",
+      }],
+    },
   ],
   define: {
     "import.meta.env.RETE_DESKTOP": desktop,
