@@ -1,8 +1,7 @@
 import { fail, isDeviceId } from './validation.mjs'
 
 const actions = ['deny', 'approval_required', 'allow']
-const viewOnlyModule = 'session.view-only'
-const modules = ['terminal', 'clipboard.text-image', viewOnlyModule]
+const modules = ['terminal', 'clipboard.text-image', 'session.view-only']
 const invalid = () => fail(400, 'invalid-preview')
 
 function hasKeys(value, keys) {
@@ -49,7 +48,7 @@ export function previewPolicy({ admin, revision }, body, readTargets, readObserv
   if ((group && !ids.some(id => current.get(id).groupId === group.id)) ||
       (device && !current.has(device.id))) invalid()
 
-  const eligible = readObservations && module !== viewOnlyModule
+  const eligible = readObservations
     ? ids.filter(id => current.get(id).observationEligible)
     : []
   const observations = eligible.length ? readObservations(eligible, module) : null

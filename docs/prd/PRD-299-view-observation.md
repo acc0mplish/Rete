@@ -1,0 +1,12 @@
+# PRD-299 보기 전용 세션 요청 정책 보고와 미리보기 (#65 #59 #64)
+조직 설치본이 명시적으로 제출한 session.view-only 모듈 요청 정책만 비교한다. 호스트의 강제 보기 전용 잠금(host_view_only)을 허용이나 거부로 바꾸어 해석하지 않는다. 기존 개인 실행·보고기 자동 수집·실제 정책 집행·다른 모듈 변경 금지. 기존 단말 보고 형식에 선택 키를 추가한다. 검증은 임시 mTLS 합성 보고로 한정한다.
+- W1 integration/management/registry/policy-observation.mjs 및 policy-preview.mjs만. validPolicyObservation 허용 목록에 session.view-only 추가, 기존 필드 형식·로컬 거부 우선 규칙 공통. createPolicyObservations에서 W2 createViewOnlyReader(db,validPolicyObservation)의 반환 함수를 사용해 readMany의 새 모듈만 처리. 기존 두 모듈 유지. previewPolicy의 신규 모듈 관측 배제 해제. 명시적 관측 요청·권한·최신·장애·정지·감사 검증 유지.
+- W2 integration/management/registry/view-only-observation.mjs 신규만. export function createViewOnlyReader(db,validate) 반환 read(ids) → Map(id,{version,local,effective,receivedAt}). 적격 ID를 json_each로 한 번에 읽고 현재 assignment와 활성 installation 세대·binding, report_history 최신 한 행과 report_policy_observation을 대조. 현재 순번·수신시각과 최신 이력 일치 필수. 현재 관측 행과 이력 policy_observation의 양쪽 부재는 미확인, 한쪽만 존재·순번 불일치·유효하지 않은 JSON·validate 실패·서로 다른 내용은 503 unavailable. JSON 객체 키 순서 무관. 둘 다 유효하나 요청 모듈 없으면 미확인. 빈 배열은 빈 Map. 정상 저장 경로 외 원문 노출 금지.
+- W3 integration/management/registry/reports.mjs만. 상세 policyHistory 응답에서만 기존 두 모듈로 제한, session.view-only 단독이면 observation:null. 원본 저장·readPolicyObservation의 검증·다른 소비자 유지. client/management/policyPreview.ts도 W3 단독. 새 모듈의 정상 observation 금지 제거, 기존 판정값·거부 우선·일시 검증 공통.
+- W4 client/src/components/management/PolicyPreviewResults.tsx만. 보기 전용 중 관측이 1개라도 있을 때 기존 정책 비교 UI·출처·필터를 사용, 없는 행은 미확인 유지. 전부 없으면 PRD-298의 미확인 화면 보존. data-testid=policy-view-only-scope 안내는 항상 유지. 보고 미지원 단정 삭제, 현장 잠금·원격 입력과 분리, 기기 보고가 실제 집행을 증명하지 않음을 명시. 다른 모듈과 KLIC 유지.
+- W5 integration/management/view-only-observation.test.mjs 신규만. 임시 registry로 보고·재기동·누락 후 제거·혼합 보고 및 상세 기존 형식, legacy 초안 미노출, 감사 건수·잘못된 local deny와 누락·변조된 현재/이력 거부. 유효한 보고의 local deny는 반드시 effective deny. 테스트 준비 오류가 아닌 assertion RED 필요.
+- W6 client/management/inventory.test.ts만. 기존 보기 전용 시험에서 정상 관측 수락, 부당한 로컬 거부 완화·버전·시각·추가 키 등 거부 검증. 기존 다른 거부 유지.
+- W7 client/tests/management/policyPreviewResults.test.ts만. 전체 미확인 시험 유지하며 혼합 보고와 로컬 거부 우선·출처·미보고 미확인·잠금 경계 SSR 추가.
+- W8 integration/management/README.md만. PRD-298 관측 미지원 설명 갱신. 정책 모듈 보고와 현장 잠금 구별. 구버전 서버·콘솔 호환 확인 후 선택 전송, 기존 상세 이력에 새 모듈 미포함, 운영 배포·실제 자동 수집 없음 명시.
+W5·6·7 먼저. 해시와 assertion RED 확인 뒤 나머지. 임시 320px OIDC·mTLS에서 3개 모듈, 서로 다른 사업장, 수집 장애·관측 감사·보고 누락 확인. 실기기 보고와 정책 배포는 별도.
+검토 반영. W3 verifyLatestPolicyReport는 반드시 전체 원본으로 수행하고 완료 후 응답 생성 단계에서만 상세 이력의 새 모듈을 제외한다. W5 기존 모듈 불일치가 새 모듈 단독 이력과 섞여도 503인지 확인. W2 준비문은 read(ids) 최초 호출 시 지연 준비 가능. 정합성 검증 실패는 503.

@@ -74,7 +74,7 @@ test("renders view-only request scope and draft decisions without device report 
 
   const scope = html.match(/<p\b[^>]*data-testid="policy-view-only-scope"[^>]*>(.*?)<\/p>/)?.[1];
   assert.ok(scope, "expected a view-only scope paragraph");
-  for (const phrase of ["보기 전용 세션 요청", "현장 잠금", "원격 입력", "미확인"]) {
+  for (const phrase of ["보기 전용 세션 요청", "현장 잠금", "원격 입력"]) {
     assert.ok(scope.includes(phrase), phrase);
   }
 
@@ -97,6 +97,64 @@ test("renders view-only request scope and draft decisions without device report 
   );
   assert.doesNotMatch(html, /마지막 기기 보고 유효값과 비교합니다|기기 보고와 초안을 대조한 결과|보고된 로컬 설정이 유지된다고 가정합니다/);
   assert.doesNotMatch(html, /로컬 거부 차이|data-testid="policy-(observation|comparison|local-gap)"/);
+});
+
+test("compares mixed view-only reports without inferring host lock or enforcement", () => {
+  const receivedAt = "2026-12-27T00:26:00.123Z";
+  const html = render(rows, {
+    ...preview,
+    module: "session.view-only" as PolicyPreview["module"],
+    items: [
+      {
+        ...preview.items[0], local: "deny", effective: "deny",
+        observation: { version: 42, receivedAt },
+      },
+      {
+        ...preview.items[1], local: "allow", effective: "deny",
+        observation: { version: 43, receivedAt },
+      },
+      preview.items[2],
+    ],
+  });
+
+  const scope = html.match(/<p\b[^>]*data-testid="policy-view-only-scope"[^>]*>(.*?)<\/p>/)?.[1];
+  assert.ok(scope, "expected a view-only scope paragraph with mixed reports");
+  assert.match(scope, /보기 전용 세션 요청/);
+  assert.match(scope, /현장 잠금[^.]*변경하지 않/);
+  assert.match(scope, /거부[^.]*원격 입력[^.]*뜻하지 않/);
+  assert.doesNotMatch(html, /보고가 지원되지/);
+  assert.match(html, /실제 (?:정책 )?(?:적용|집행) 여부[^.<]*(?:확인할 수 없|판단할 수 없|증명하지|보장하지)/);
+
+  assert.match(html, /초안 대비 일치 1대 · 차이 1대 · 미확인 1대/);
+  assert.match(html, /<option value="different">차이<\/option>/);
+  assert.match(html, /<option value="unknown">미확인<\/option>/);
+  assert.match(html, /<option value="localDeny">로컬 거부 차이<\/option>/);
+
+  const renderedRows = html.split('data-testid="policy-row">').slice(1);
+  assert.equal(renderedRows.length, rows.length);
+  const [denied, matching, unreported] = renderedRows;
+  assert.match(denied, /data-testid="policy-proposed"><strong>승인 필요<\/strong>/);
+  assert.match(denied, /data-testid="policy-sources">그룹<\/dd>/);
+  assert.match(denied, /data-testid="policy-local-gap">[^<]*로컬 거부[^<]*승인 필요/);
+  assert.match(denied, /data-testid="policy-local-projection">거부<\/dd>/);
+  assert.match(denied, /data-testid="policy-local-sources">로컬<\/dd>/);
+  assert.match(denied, /data-testid="policy-impact">동일<\/dd>/);
+  assert.match(denied, /data-testid="policy-observation"/);
+  assert.match(denied, /기기 보고 로컬 정책<\/dt><dd>거부<\/dd>/);
+  assert.match(denied, /기기 보고 유효값<\/dt><dd>거부<\/dd>/);
+  assert.match(denied, /정책 버전<\/dt><dd>42<\/dd>/);
+  assert.ok(denied.includes(`서버 수신 시각</dt><dd><time dateTime="${receivedAt}">${receivedAt}</time></dd>`));
+  assert.match(denied, /data-testid="policy-comparison">차이<\/dd>/);
+
+  assert.match(matching, /data-testid="policy-sources">기기<\/dd>/);
+  assert.match(matching, /정책 버전<\/dt><dd>43<\/dd>/);
+  assert.match(matching, /data-testid="policy-comparison">일치<\/dd>/);
+  assert.doesNotMatch(denied + matching, /<dt>실제 적용<\/dt>/);
+
+  assert.match(unreported, /data-testid="policy-sources">조직<\/dd>/);
+  assert.match(unreported, /<dt>로컬 정책<\/dt><dd>미확인<\/dd><dt>실제 적용<\/dt><dd>미확인<\/dd>/);
+  assert.match(unreported, /data-testid="policy-local-projection">미확인<\/dd>/);
+  assert.doesNotMatch(unreported, /data-testid="policy-(observation|comparison|local-gap|local-sources)"/);
 });
 
 test("omits the view-only request scope for terminal and clipboard previews", () => {

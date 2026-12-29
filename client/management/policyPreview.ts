@@ -1,5 +1,5 @@
 import type {
-  PolicyAction, PolicyDraft, PolicyPreview, PolicyPreviewModule, ScopeRevision,
+  PolicyAction, PolicyDraft, PolicyPreview, ScopeRevision,
 } from "../src/components/management/contracts.ts";
 
 const GROUP_ID = /^[0-9a-f]{64}$/;
@@ -14,9 +14,8 @@ function hasKeys(value: unknown, keys: readonly string[]): value is Record<strin
     Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
 }
 
-function validObservation(item: Record<string, unknown>, module: PolicyPreviewModule): boolean {
+function validObservation(item: Record<string, unknown>): boolean {
   if (!Object.hasOwn(item, "observation")) return item.local === "unknown" && item.effective === "unknown";
-  if (module === "session.view-only") return false;
   const observation = item.observation;
   if ((item.local !== "allow" && item.local !== "deny") ||
       !ACTIONS.some(action => action === item.effective) ||
@@ -50,7 +49,7 @@ export function validPolicyPreview(
         typeof item.id !== "string" || item.id !== draft.targets[index].id || seen.has(item.id) ||
         typeof item.generation !== "number" || !Number.isSafeInteger(item.generation) || item.generation < 1 ||
         (item.groupId !== null && (typeof item.groupId !== "string" || !GROUP_ID.test(item.groupId))) ||
-        item.organization !== draft.organization || !validObservation(item, data.module)) {
+        item.organization !== draft.organization || !validObservation(item)) {
       return false;
     }
     seen.add(item.id);

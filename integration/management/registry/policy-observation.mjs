@@ -1,6 +1,8 @@
 import { requireReportWrite } from './report-write.mjs'
+import { createViewOnlyReader } from './view-only-observation.mjs'
 
-const modules = ['terminal', 'clipboard.text-image']
+const viewOnlyModule = 'session.view-only'
+const modules = ['terminal', 'clipboard.text-image', viewOnlyModule]
 const fields = ['version', 'local', 'effective']
 
 function isRecord(value) {
@@ -43,6 +45,7 @@ export function reconcilePolicyObservations(db) {
 }
 
 export function createPolicyObservations(db) {
+  const readViewOnly = createViewOnlyReader(db, validPolicyObservation)
   const find = db.prepare(`
     SELECT a.id, entry.value AS observation, i.received_at AS receivedAt
     FROM json_each(?) AS requested
@@ -65,6 +68,7 @@ export function createPolicyObservations(db) {
     },
     readMany(ids, module) {
       if (ids.length === 0) return new Map()
+      if (module === viewOnlyModule) return readViewOnly(ids)
       return new Map(find.all(JSON.stringify(ids), module).map(({ id, observation, receivedAt }) =>
         [id, { ...JSON.parse(observation), receivedAt }],
       ))

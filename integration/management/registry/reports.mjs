@@ -273,7 +273,13 @@ export function createReports(db) {
       return {
         recentReports,
         ...(featureHistory.length > 0 && { featureHistory }),
-        ...(policyContext && { policyHistory }),
+        ...(policyContext && {
+          policyHistory: policyHistory.map(({ sequence, observation }) => {
+            const entries = policyModules.filter(module => observation?.[module])
+              .map(module => [module, observation[module]])
+            return { sequence, observation: entries.length ? Object.fromEntries(entries) : null }
+          }),
+        }),
         ...(desktopContext && { desktopHistory }),
         ...(preflightContext && { preflightHistory }),
       }

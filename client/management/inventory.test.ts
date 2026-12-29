@@ -73,7 +73,7 @@ test("policy preview posts the scoped draft and validates every response row", a
   }
 });
 
-test("view-only policy preview posts the exact draft and rejects fabricated policy reports", async t => {
+test("view-only policy preview posts the exact draft and validates reported observations", async t => {
   const draft = { ...policyDraft, module: "session.view-only" } as const;
   const first = {
     id: "pc1", generation: 1, groupId, organization: "allow", group: "approval_required",
@@ -102,6 +102,13 @@ test("view-only policy preview posts the exact draft and rejects fabricated poli
   assert.deepEqual(await run(), unavailable, "rejects a mismatched response module");
 
   const observation = { version: 2, receivedAt: "2026-12-27T00:00:00.000Z" };
+  const observed = { ...first, observation, local: "allow", effective: "approval_required" };
+  const locallyDenied = { ...observed, local: "deny", effective: "deny" };
+  for (const item of [observed, locallyDenied]) {
+    body = { ...preview, items: [item, second] };
+    assert.deepEqual(await run(), { ok: true, data: body });
+  }
+
   const changes = {
     "wrong proposed decision": { proposed: "approval_required" },
     "wrong conflict flag": { conflict: false },
@@ -109,10 +116,32 @@ test("view-only policy preview posts the exact draft and rejects fabricated poli
     "null observation": { observation: null },
     "reported local value": { local: "allow" },
     "reported effective value": { effective: "deny" },
-    "well-formed report for a supported module": { observation, local: "allow", effective: "approval_required" },
   };
   for (const [label, change] of Object.entries(changes)) {
     body = { ...preview, items: [{ ...first, ...change }, second] };
+    assert.deepEqual(await run(), unavailable, label);
+  }
+
+  const observationChanges = {
+    "local deny relaxed to allow": { local: "deny", effective: "allow" },
+    "local deny relaxed to approval": { local: "deny" },
+    "unknown reported local decision": { local: "unknown" },
+    "unknown reported effective decision": { effective: "unknown" },
+    "invalid reported effective decision": { effective: "approve" },
+    "null reported observation": { observation: null },
+    "zero version": { observation: { ...observation, version: 0 } },
+    "negative version": { observation: { ...observation, version: -1 } },
+    "fractional version": { observation: { ...observation, version: 1.5 } },
+    "unsafe version": { observation: { ...observation, version: Number.MAX_SAFE_INTEGER + 1 } },
+    "string version": { observation: { ...observation, version: "2" } },
+    "impossible receipt date": { observation: { ...observation, receivedAt: "2026-02-30T00:00:00Z" } },
+    "noncanonical receipt time": { observation: { ...observation, receivedAt: "2026-12-27T00:00:00+00:00" } },
+    "missing receipt time": { observation: { version: observation.version } },
+    "extra observation key": { observation: { ...observation, extra: true } },
+    "host lock field on reported row": { host_view_only: true },
+  };
+  for (const [label, change] of Object.entries(observationChanges)) {
+    body = { ...preview, items: [{ ...observed, ...change }, second] };
     assert.deepEqual(await run(), unavailable, label);
   }
 });
