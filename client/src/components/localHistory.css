@@ -1,0 +1,73 @@
+.local-history {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--klic-component-field-spacing-internal, .5rem);
+  margin-block-start: var(--space);
+  padding-block-start: var(--klic-component-field-spacing-internal, .5rem);
+  border-block-start: 1px solid var(--klic-component-block-color-border, var(--border));
+  color: var(--klic-component-block-color-text, var(--text));
+  overflow-wrap: anywhere;
+}
+
+.local-history :is(p, ul) {
+  margin: 0;
+}
+
+.local-history p {
+  color: var(--klic-component-block-color-muted, var(--text-3));
+  font-size: var(--klic-component-block-typography-label-font-size, var(--type-caption));
+}
+
+.local-history [role="alert"] {
+  color: var(--klic-component-block-color-danger, var(--bad));
+}
+
+.local-history-consent {
+  display: flex;
+  align-items: center;
+  gap: var(--klic-component-field-spacing-internal, .5rem);
+  min-block-size: var(--klic-component-button-size-default-height, 2rem);
+}
+
+.local-history-search {
+  display: grid;
+  gap: var(--klic-component-field-spacing-internal, .5rem);
+}
+
+.local-history input[type="search"] {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: var(--klic-component-button-size-default-height, 2rem);
+  padding-inline: var(--klic-component-field-spacing-internal, .5rem);
+  color: inherit;
+  font: inherit;
+  background: var(--klic-component-block-color-surface, var(--well));
+  border: 1px solid var(--klic-component-block-color-control-border, var(--border-2));
+  border-radius: var(--klic-component-card-radius-default, var(--r-md));
+}
+
+.local-history :is(input, button):focus-visible {
+  outline: 2px solid var(--klic-component-interaction-focus-color, var(--primary, Highlight));
+  outline-offset: 2px;
+}
+
+.local-history ul {
+  display: grid;
+  padding: 0;
+  list-style: none;
+  gap: var(--klic-component-field-spacing-internal, .5rem);
+}
+
+.local-history li {
+  display: grid;
+  gap: var(--klic-component-field-spacing-internal, .5rem);
+  padding-block: var(--klic-component-field-spacing-internal, .5rem);
+  border-block-start: 1px solid var(--klic-component-block-color-border, var(--border));
+}
+
+.local-history button {
+  justify-self: start;
+  max-inline-size: 100%;
+  white-space: normal;
+}

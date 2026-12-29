@@ -11,18 +11,17 @@ import { IconCheck, IconChevron, IconCopy, IconInfo, IconLock, IconMonitor, Icon
 import { PairingCode } from "./PairingCode";
 import { AccessToggle } from "./SettingsView";
 import { loadModuleEntry, type TerminalEntry } from "../modules/runtime";
-
 const LocalTerminals = lazy(() => loadModuleEntry<TerminalEntry>("terminal").then((m) => ({ default: m.LocalView })));
 const HomeQuickTools = import.meta.env.VITE_RETE_HOME === "1"
   ? lazy(() => import("./HomeQuickTools").then((m) => ({ default: m.HomeQuickTools })))
   : null;
+const LocalHistory = import.meta.env.VITE_RETE_LOCAL_HISTORY === "1" ? lazy(() => import("./LocalHistory")) : null;
 
 export function HomeView() {
   const t = useT();
   const host = useStore((s) => s.host);
   const root = useRef<HTMLDivElement>(null);
   const showHost = !!api.host && (host === null || host.available);
-
   // 跟手的高光只在主页、精确指针移动时更新。不要把帧循环或监听器留给远程画面。
   useEffect(() => {
     const home = root.current!;
@@ -67,6 +66,7 @@ export function HomeView() {
             {showHost && <ThisDevice host={host} />}
             {HomeQuickTools && <Suspense fallback={null}><HomeQuickTools /></Suspense>}
             <DeviceList />
+            {LocalHistory && <Suspense fallback={null}><LocalHistory /></Suspense>}
             {showHost && host?.runtime === "running" && host.controllers.length === 0 && (
               <p className="card-foot"><IconLock size={19} />{t("host.share")}</p>
             )}
