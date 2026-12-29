@@ -21,6 +21,25 @@ function sameBinding(saved, expected, active) {
     saved.fingerprint === expected.fingerprint
 }
 
+export function createActiveBindingGuard(db, organizationId) {
+  const organization = db.prepare('SELECT singleton, id FROM organization LIMIT 2')
+  const certificate = db.prepare('SELECT 1 FROM used_certificate WHERE fingerprint = ?')
+
+  return function checkActiveBinding(saved) {
+    let rows
+    let used
+    try {
+      rows = organization.all()
+      used = certificate.get(saved.fingerprint)
+    } catch {
+      unavailable()
+    }
+    if (rows.length !== 1 || rows[0].singleton !== 1 || rows[0].id !== organizationId || !used) {
+      unavailable()
+    }
+  }
+}
+
 export function beginBindingCheck(db, organizationId) {
   const tables = new Set(readRows(db, `
     SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT GLOB 'sqlite_*'

@@ -251,6 +251,72 @@ const subsequentReceiptMutations = [
   `, true],
 ]
 
+const activeBindingMutations = [
+  ['deletes the organization', 'DELETE FROM organization WHERE singleton = 1'],
+  ['changes the organization ID', "UPDATE organization SET id = 'other-org' WHERE singleton = 1"],
+  ['deletes the active certificate history', `
+    DELETE FROM used_certificate WHERE fingerprint = (
+      SELECT installation.fingerprint FROM installation JOIN assignment USING (id, generation)
+      WHERE assignment.binding = NEW.binding
+    )
+  `],
+  ['suspends reporting', "UPDATE report_control SET suspended = 1 WHERE id = 'pc1' AND generation = 1"],
+  ['changes only the report control revision', `
+    UPDATE report_control SET revision = revision + 1 WHERE id = 'pc1' AND generation = 1
+  `],
+]
+
+for (const [mutation, statement] of activeBindingMutations) {
+  test(`subsequent report rolls back when a history trigger ${mutation}`, t => {
+    const f = fixture(t)
+    f.setTime(10)
+    accept(f, 7)
+    f.setTime(15)
+    f.control('suspend')
+    f.control('resume')
+    const [control] = f.rows('report_control')
+    assert.equal(control.suspended, 0)
+    assert.ok(control.revision > 0)
+    assert.deepEqual(f.rows('organization').map(row => row.id), ['org'])
+    assert.deepEqual(f.rows('used_certificate').map(row => row.fingerprint), [device.fingerprint])
+
+    const tables = [
+      'organization', 'used_certificate', 'assignment', 'installation', 'report_control',
+      'report_control_event', 'report_history', 'first_receipt', 'report_recovery',
+      'field_return', 'field_return_receipt', 'report_certificate',
+    ]
+    const snapshot = () => tables.map(f.rows)
+    f.setTime(20)
+    const beforeDetail = f.read()
+    const first = receipt(1, 7, 10)
+    assert.deepEqual(beforeDetail.firstReceipt, first)
+    const before = snapshot()
+    const firstRows = f.rows('first_receipt')
+    f.sql(db => db.exec(`
+      CREATE TRIGGER mutate_active_binding AFTER INSERT ON report_history
+      BEGIN
+        ${statement};
+      END;
+    `))
+
+    assert.throws(() => f.report(9), { status: 503, code: 'unavailable' })
+    assert.deepEqual(snapshot(), before)
+    assert.deepEqual(f.read(), beforeDetail)
+
+    f.sql(db => db.exec('DROP TRIGGER mutate_active_binding'))
+    f.setTime(30)
+    accept(f, 9)
+    const detail = f.read()
+    assert.deepEqual(detail.firstReceipt, first)
+    assert.deepEqual(f.rows('first_receipt'), firstRows)
+    assert.equal(detail.lastReportAt, time(30))
+    assert.deepEqual(detail.recentReports.map(({ sequence, receivedAt }) => ({ sequence, receivedAt })), [
+      { sequence: 9, receivedAt: time(30) },
+      { sequence: 7, receivedAt: time(10) },
+    ])
+  })
+}
+
 for (const [mutation, statement, missing] of subsequentReceiptMutations) {
   test(`subsequent report rolls back when a history trigger ${mutation}`, t => {
     const f = fixture(t)

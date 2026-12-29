@@ -490,6 +490,47 @@ test('ignored lease audit rolls back claim, start, watch cancellation and report
   assert.deepEqual(states(f), ['received'])
 })
 
+for (const [fault, sql] of [
+  ['changes the organization', "UPDATE organization SET id = 'other-org' WHERE singleton = 1"],
+  ['deletes certificate usage history',
+    'DELETE FROM used_certificate WHERE fingerprint = (SELECT fingerprint FROM installation WHERE id = NEW.id)'],
+  ['suspends reporting',
+    'UPDATE report_control SET suspended = 1 WHERE id = NEW.id AND generation = NEW.generation'],
+  ['changes only the report control revision',
+    'UPDATE report_control SET revision = revision + 1 WHERE id = NEW.id AND generation = NEW.generation'],
+]) {
+  test(`replacement claim rolls back when an AFTER INSERT trigger ${fault}`, t => {
+    const f = fixture(t)
+    f.inspect.prepare('INSERT INTO report_control (id, generation, suspended, revision) VALUES (?, ?, 0, 1)')
+      .run(pc.id, pc.generation)
+    const { operationId } = f.writeWatch()
+    assert.deepEqual(f.lease(claim()), leased(operationId))
+    f.time(60_000)
+    const request = claim()
+    const snapshot = () => [...leaseSnapshot(f), ...[
+      'organization', 'used_certificate', 'report_control', 'report_control_event',
+    ].map(f.rows)]
+    const before = snapshot()
+
+    f.inspect.exec(`CREATE TRIGGER fault_active_binding AFTER INSERT ON report_lease
+      WHEN NEW.attempt = 2 AND NEW.state = 'leased'
+      BEGIN ${sql}; END;`)
+    try {
+      assert.throws(() => f.lease(request), unavailable)
+      assert.deepEqual(snapshot(), before)
+    } finally {
+      f.inspect.exec('DROP TRIGGER fault_active_binding')
+    }
+
+    const expected = leased(operationId, 2, 120_000)
+    assert.deepEqual(f.lease(request), expected)
+    assert.deepEqual(states(f), ['expired', 'leased'])
+    assert.deepEqual(f.audit(), [
+      [operationId, 1, 'leased'], [operationId, 1, 'expired'], [operationId, 2, 'leased'],
+    ])
+  })
+}
+
 const leaseKey = 'operation_id = NEW.operation_id AND attempt = NEW.attempt'
 const leaseFaults = [
   ['deletes the lease', 'lease', `DELETE FROM report_lease WHERE ${leaseKey}`],

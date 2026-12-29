@@ -6,7 +6,7 @@ import { createGroupImpact } from './registry/group-impact.mjs'
 import { reconcileBatchDevice } from './registry/batch-device.mjs'
 import { createBatchHistory, reconcileBatchHistory } from './registry/batch-history.mjs'
 import { createBatchWatch, reconcileBatchWatch } from './registry/batch-watch.mjs'
-import { beginBindingCheck } from './registry/binding-integrity.mjs'
+import { beginBindingCheck, createActiveBindingGuard } from './registry/binding-integrity.mjs'
 import { createBulkPreflight, reportState } from './registry/bulk-preflight.mjs'
 import { createConsoleLoginAudit } from './registry/console-login-audit.mjs'
 import { createDesktopBuildStore, reconcileDesktopBuild } from './registry/desktop-build.mjs'
@@ -271,6 +271,7 @@ export function createRegistry(config) {
     const { enrollmentBindings, exceptionBindings, checkBindings } = reconcile(
       db, config, sites, outages, plannedAssets, enrollmentCandidates, members,
     )
+    const checkActiveBinding = createActiveBindingGuard(db, organization.id)
     const enrollmentExceptions = createEnrollmentException(db, organization.id, exceptionBindings)
     const writeConsoleLoginAudit = createConsoleLoginAudit(db, organization.id)
     const readEnrollmentAudit = createEnrollmentAudit(db, organization.id)
@@ -323,12 +324,24 @@ export function createRegistry(config) {
     function requireReportBinding(fingerprint, { id, generation }) {
       const approved = devices.get(id)
       const saved = approved ? findBound.get(id) : null
-      if (!saved || saved.site !== approved.site || saved.generation !== approved.generation ||
+      if (!saved || saved.site !== approved.site || !sites.has(saved.site) ||
+          saved.generation !== approved.generation ||
           saved.generation !== generation || saved.fingerprint !== approved.fingerprint ||
           saved.fingerprint !== fingerprint) {
         fail(403, 'forbidden')
       }
+      checkActiveBinding(saved)
       return saved
+    }
+
+    function verifyStoredReportBinding(saved, stored) {
+      if (!stored || stored.id !== saved.id || stored.generation !== saved.generation ||
+          stored.fingerprint !== saved.fingerprint || stored.site !== saved.site ||
+          stored.binding !== saved.binding || stored.report_suspended !== saved.report_suspended ||
+          stored.report_control_revision !== saved.report_control_revision) {
+        fail(503, 'unavailable')
+      }
+      checkActiveBinding(stored)
     }
 
     function scope(member) {
@@ -725,7 +738,6 @@ export function createRegistry(config) {
         validateReadiness(body)
         return transaction(db, () => {
           const saved = requireReportBinding(fingerprint, body)
-          if (!sites.has(saved.site)) fail(403, 'forbidden')
           return {
             state: readinessState(saved, body.localSequence),
             hasReport: saved.received_at !== null,
@@ -739,9 +751,13 @@ export function createRegistry(config) {
           const saved = requireReportBinding(fingerprint, body)
           if (saved.report_suspended) fail(403, 'forbidden')
           const now = new Date().toISOString()
-          const result = reportLeases.request(saved, body, now)
-          reportWatches.settle(saved, now)
-          return result
+          try {
+            const result = reportLeases.request(saved, body, now)
+            reportWatches.settle(saved, now)
+            return result
+          } finally {
+            verifyStoredReportBinding(saved, findBound.get(saved.id))
+          }
         })
       },
       report(fingerprint, body, certificateExpiresAt) {
@@ -773,9 +789,8 @@ export function createRegistry(config) {
           if (saved.received_at === null) firstReceipt.write(saved, body.sequence, receivedAt)
           recheckRecovery?.()
           const stored = findBound.get(body.id)
-          if (!stored || stored.binding !== binding || stored.generation !== saved.generation ||
-              stored.fingerprint !== saved.fingerprint || stored.site !== saved.site ||
-              stored.sequence !== body.sequence || stored.received_at !== receivedAt ||
+          verifyStoredReportBinding(saved, stored)
+          if (stored.sequence !== body.sequence || stored.received_at !== receivedAt ||
               stored.os !== body.os || stored.version !== body.version) {
             fail(503, 'unavailable')
           }

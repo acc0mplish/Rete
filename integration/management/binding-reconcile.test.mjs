@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -7,6 +8,8 @@ import test from 'node:test'
 import { createRegistry } from './registry.mjs'
 
 const unavailable = { status: 503, code: 'unavailable' }
+const forbidden = { status: 403, code: 'forbidden' }
+const admin = { id: 'admin', issuer: 'synthetic', subject: 'admin', role: 'admin', sites: [] }
 const device = { id: 'pc-a', name: 'First', site: 's1', generation: 1, fingerprint: 'a'.repeat(64) }
 const retiring = { ...device, id: 'pc-b', name: 'Second', fingerprint: 'b'.repeat(64) }
 const moved = { ...device, site: 's2' }
@@ -20,19 +23,67 @@ function fixture(t) {
     db?.close()
     rmSync(directory, { recursive: true, force: true })
   })
-  const start = (devices, developmentEnrollmentCodes = false) => {
+  const open = (devices, developmentEnrollmentCodes = false) =>
     createRegistry({
       db: path, devices, developmentEnrollmentCodes,
       organization: { id: 'org', label: 'Fleet' },
       sites: [{ id: 's1', label: 'Seoul' }, { id: 's2', label: 'Busan' }],
-      members: [{ id: 'admin', issuer: 'synthetic', subject: 'admin', role: 'admin', sites: [] }],
-    }).close()
-  }
+      members: [admin],
+    })
+  const start = (devices, developmentEnrollmentCodes) => open(devices, developmentEnrollmentCodes).close()
   start([device, retiring])
   db = new DatabaseSync(path)
   const rows = table => db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()
   const snapshot = () => ['installation', 'used_certificate', 'assignment', 'enrollment_event'].map(rows)
-  return { start, db, rows, snapshot }
+  return { open, start, db, rows, snapshot }
+}
+
+for (const [fault, damage, repair, value] of [
+  ['missing organization', 'DELETE FROM organization WHERE singleton = 1',
+    'INSERT INTO organization (singleton, id) VALUES (1, ?)', 'org'],
+  ['changed organization', "UPDATE organization SET id = 'other-org' WHERE singleton = 1",
+    'UPDATE organization SET id = ? WHERE singleton = 1', 'org'],
+  ['missing certificate history', 'DELETE FROM used_certificate WHERE fingerprint = ?',
+    'INSERT INTO used_certificate (fingerprint) VALUES (?)', device.fingerprint],
+]) {
+  for (const method of ['reportReadiness', 'report', 'reportLease']) {
+    test(`${method} rejects ${fault} until repaired in the running registry`, t => {
+      const { open, db } = fixture(t)
+      const registry = open([device, retiring])
+      t.after(() => registry.close())
+      const binding = { id: device.id, generation: device.generation }
+      const requests = {
+        reportReadiness: { ...binding, localSequence: null },
+        report: { ...binding, sequence: 1, os: 'linux', version: '1.0.0' },
+        reportLease: { ...binding, action: 'claim', requestId: randomUUID(), sequence: 1 },
+      }
+      const body = requests[method]
+      const operationId = randomUUID()
+      if (method === 'reportLease') {
+        const { revision } = registry.reportWatch(admin, device.id)
+        registry.reportWatch(admin, device.id, { action: 'start', operationId, revision })
+      }
+
+      const damageStatement = db.prepare(damage)
+      const damageArgs = fault === 'missing certificate history' ? [value] : []
+      assert.equal(damageStatement.run(...damageArgs).changes, 1)
+      assert.throws(() => registry[method](retiring.fingerprint, body), forbidden)
+      assert.throws(() => registry[method](device.fingerprint, { ...body, generation: 2 }), forbidden)
+      const request = () => registry[method](device.fingerprint, body)
+      assert.throws(request, unavailable)
+
+      assert.equal(db.prepare(repair).run(value).changes, 1)
+      const result = request()
+      if (method === 'reportReadiness') {
+        assert.deepEqual(result, { state: 'initial', hasReport: false, collectionOutage: false })
+      } else if (method === 'report') {
+        assert.deepEqual(result, { accepted: true })
+      } else {
+        assert.equal(result.state, 'leased')
+        assert.equal(result.operationId, operationId)
+      }
+    })
+  }
 }
 
 for (const [label, event, action] of [
