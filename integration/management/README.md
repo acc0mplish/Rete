@@ -1230,3 +1230,32 @@ export RETE_MANAGED_QUALITY='{"server":"relay.example.org:7383","quality":{"fps"
   - `400 invalid-query`·`415`이면 쿼리·본문·`Content-Type`을 고쳐 다시 보낸다. `401`·`403`이면 세션과 사업장 범위를 확인하고 `/me`를 다시 받아 `X-Rete-Scope-Revision`을 갱신한다.
   - `503 unavailable`이면 결과를 표시하거나 확인을 성공으로 간주하지 않는다. 로컬 DB·감사 쓰기·등록부 무결성을 점검하고, 검증된 백업에서 원래 사건 식별자를 복원한다. 임의로 새 UUID를 만들거나 감사 행을 직접 고치지 않는다. 원인이 해소되면 목록과 상세를 다시 조회하고 여전히 미확인인 사건만 다시 확인한다.
 - **범위와 제한**: 이 기능은 관리자 개인별 읽음 여부와 묶음 단위 확인만 다룬다. 장애 원인 해결·담당 지정·이메일·웹훅 발송·실제 중계 진단·장애 종료 이력은 범위 밖이다. 확인은 해당 관리자에게만 적용되며 조회 시점 스냅샷이므로 이후 상태나 복구 여부를 보증하지 않는다. 콘솔은 상세 기기 ID를 ASCII 오름차순으로 비교하며 오류 뒤 재조회하기 전에는 이전 결과를 재사용하지 않는다. 감사 대조는 로컬 DB 범위이며 DB 전체를 동일하게 조작한 경우와 외부 원장 보관은 이번 범위 밖이다.
+
+## Linux 그래픽 세션 점검 근거 (PRD-341)
+
+조직 관리에 명시적으로 참여한 Linux `full` 설치본만 대상으로 한다. 현장 사용자가 별도로 점검한 그래픽 세션의 결과를 같은 세션에서 `--once` 단발 보고로 반영한다. 개인 설치, 기본 보고, macOS 스트림, 중계 관측 경로는 그대로 유지한다. 보고기는 화면을 읽거나 입력을 보내지 않고 포털도 열지 않으며, 자동 점검이나 로그인 세션의 무인 제어 인증을 수행하지 않는다.
+
+- **설정**: Linux에서만 `report.json`에 `linuxDesktopSnapshot`을 추가한다. 값은 `linux-desktop.json`으로 끝나는 정규화된 절대 경로이며 기본값은 사용 안 함이다. `preflightProbe`가 필수이고, 기존 `desktopManifest`도 실제로 지정해야 한다. 보고기는 그 파일을 `readDesktopBuild`로 읽어 `os=linux`, `profile=full`과 `version`을 검증하며 표본 `version`도 이 값과 일치해야 한다. 다른 프로필이거나 `desktopManifest`가 없거나 유효하지 않으면 순번을 저장하기 전에 거부한다. `features`, `featureSnapshot`, `frontendManifest`, `hostStream`과 함께 설정할 수 없으며 `relaySnapshot`과는 함께 쓸 수 있다. 잘못된 설정, Linux가 아닌 실행 환경, 아래가 아닌 실행 모드는 순번 저장 전에 거부한다.
+- **실행 조건**: 현장 점검 직후 같은 세션에서 `--once` 또는 최초 `--once --init`으로 한 번 보고한다. `linuxDesktopSnapshot`을 설정한 채 주기 실행이나 `--watch-once`를 사용하면 순번 저장 전에 거부한다. 일반 주기 보고는 다음 수신 때 이 근거를 이어 쓰지 않는다.
+
+기존 `report.json`에 추가하는 항목의 합성 경로 예시는 다음과 같다.
+
+```json
+{
+  "preflightProbe": { "directory": "/example", "requiredMiB": 2048 },
+  "desktopManifest": "/example/desktop-build.json",
+  "linuxDesktopSnapshot": "/example/private/desktop/linux-desktop.json"
+}
+```
+
+```sh
+node integration/management/report.mjs /example/private/report.json --once
+```
+
+- **표본 파일**: 기존 중계 관측과 같은 비공개 파일 검사를 적용한다. 최대 1024바이트, 최종 디렉터리 소유자 전용 `0700`, 일반 파일 `0600`, 실행자 소유, 단일 링크, 중간 경로와 읽기 전후 교체 검사, 엄격한 UTF-8, 중복·미등록 필드 거부를 모두 만족해야 한다. 표본을 다시 저장하지 않는다.
+- **표본 형식**: 정확한 평면 키 13개는 `schemaVersion`(1), `id`, `generation`, `fingerprint`(하이픈·콜론 없는 소문자 SHA-256 64자), `version`, `profile`(`full`), `sampledAt`(Unix ms), `session`, `capturePath`, `capture`, `input`, `sessionId`, `displayKey`다. `id`·세대·지문·버전은 현재 설치본과 같아야 하고, `session`과 `sessionId`는 프로세스의 `XDG_SESSION_TYPE`·`XDG_SESSION_ID`와 각각 일치해야 한다. `sessionId`는 영숫자·밑줄·하이픈 1~64자다. 없는 값과 이전 로그인 자료는 받지 않는다.
+- **세션·디스플레이 소켓**: `session=x11`은 `capturePath=x11`만, `session=wayland`는 `capturePath=wlr` 또는 `portal`만 허용한다. `displayKey`는 로컬 디스플레이 소켓의 BigInt `stat` 값에서 만든 십진 문자열 `dev:ino:ctimeNs`다. X11은 `DISPLAY=:숫자` 또는 `:숫자.숫자`로 `/tmp/.X11-unix/X번호`를 정하고 소유자는 root 또는 실행자여야 한다. Wayland는 정규 절대 `XDG_RUNTIME_DIR`과 `WAYLAND_DISPLAY=wayland-숫자`로 정하며 실행자 소유의 `0700` 런타임 디렉터리와 실행자 소유 소켓이어야 한다. 심볼릭 링크, 일반 파일, 다른 세션, 사라졌거나 교체된 소켓은 거부한다. 현재 세션·소켓 일치와 표본 시간 조건은 읽을 때와 전송 직전 모두 다시 확인한다.
+- **상태 값과 실제 경로**: `capture`·`input`은 `available`, `blocked`, `unknown`이고 `portal`에서만 `approval-required`를 추가로 허용한다. 실제로 수행한 검사 경로만 표본에 적는다. `wlr`을 지정했다가 `portal`로 전환한 경우 실제 포털 결과만 기록하고, 실제 사용 경로가 불분명하면 경로 표본을 생략한다. 화면은 시험 색상·픽셀 확인이 필요하다. 입력은 시험 창의 키 수신과 포인터 이동·클릭이 모두 검증돼야 `available`이며 부분 지원은 `unknown`이다. `blocked`는 `EACCES`로 확인한 실제 권한 거부에만 쓴다. 미지원과 일반 실패는 `unknown`이다. 격리 시험은 X11 XTEST와 wlr 시험 도구의 결과를 측정하며 Rust 호스트의 자동 수집이나 포털 전환 확인과 구분한다.
+- **주기·폴백과 본문**: 표본 시간 차는 읽을 때와 전송 직전 모두 0 이상 30초 미만이어야 한다. 만료·미래 시각·불일치·오류면 기존 기본 점검 보고를 보낸다. 해당 기능과 경로는 생략하고 `capture`·`input`은 `unknown`으로 두며 이전 표본을 보관하지 않는다. 유효한 표본은 `preflight`에 `session`·`capturePath`·`capture`·`input`만 반영한다. 둘 다 `available`이면 `features`의 `profile=full`, `modules.core.host=available`, 어느 하나가 `blocked` 또는 `approval-required`면 `permission-required`로 보내고 그 외에는 `features`를 생략한다. 유효한 `features`를 보낼 때만 본문에서 `desktopBuild`를 제외하며 두 항목을 동시에 보내지 않는다. 기본 보고는 기존 `desktopBuild`를 유지한다.
+- **개인정보와 한계**: 파일 경로, 자격 정보, 세션 ID, `displayKey`, 환경값과 표본 원문은 외부로 전송하거나 로그에 남기지 않는다. 표본의 `displayKey`와 환경값은 전송하지 않으며 사용자 활성·잠금 여부를 추정하지 않는다.
+- **서버·현장 확인**: 서버는 기존 Linux 사전 점검도 그대로 받고, 선택 필드 `capturePath`가 있으면 조합을 엄격히 검증하며 다른 OS는 거부한다. 관리 화면의 Linux 상태 변경 필터는 경로 변경과 제거도 세며 변경 이력과 현재 보고가 일치해야 한다. 수집기를 통한 관측은 사용 가능 보고일 뿐 무인 접속 허용이 아니다. 승인·권한·세션 값이 `available`이어도 실제 캡처·입력 동작, 포털 승인 유지, 잠금·로그인 상태나 접속 성공을 보장하지 않는다. 현장에서는 격리된 Linux 환경의 X11과 Wayland wlr에서 지정 색상 화면과 시험 창 키 수신을 확인하고, 시험 세션 접근을 거부했다가 복원해 같은 설치본의 보고와 브라우저를 대조한다. 사용자 세션과 호스트 소켓을 연결하지 않으며 포털·로그인·잠금 화면·무인 제어의 실증은 별도로 기록한다.

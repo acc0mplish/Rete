@@ -116,9 +116,14 @@ export function verifyLatestPreflightReport(latest, preflight, { sequence, recei
     const { receivedAt, ...value } = current
     if (receivedAt !== latest.receivedAt || !validPreflight(latest.os, value)) fail(503, 'unavailable')
   }
-  if (latest.preflight_origin === 'legacy') return
+  if (latest.preflight_origin === 'legacy') {
+    if (current != null && Object.hasOwn(current, 'capturePath')) fail(503, 'unavailable')
+    return
+  }
+  const keys = preflight === null ? [] : Object.keys(preflight)
   if (preflight === null ? current != null :
-    current == null || Object.keys(preflight).some(key => preflight[key] !== current[key])) {
+    current == null || Object.keys(current).length !== keys.length ||
+      keys.some(key => !Object.hasOwn(current, key) || preflight[key] !== current[key])) {
     fail(503, 'unavailable')
   }
 }

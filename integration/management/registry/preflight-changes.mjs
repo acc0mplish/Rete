@@ -6,7 +6,7 @@ const changeFields = new Map([
   ['space', ['space', 'requiredMiB']],
   ['windows', ['install', 'service', 'tray', 'session']],
   ['macos', ['screen', 'input']],
-  ['linux', ['session', 'capture', 'input']],
+  ['linux', ['session', 'capturePath', 'capture', 'input']],
 ])
 
 function matches(condition, latest, previous, current) {

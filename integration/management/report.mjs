@@ -4,11 +4,10 @@ import { link, lstat, open, readFile, rename, unlink } from 'node:fs/promises';
 import { basename, isAbsolute, dirname, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
-import { readDesktopBuild, readFeatureSnapshot, readFrontendBuild } from './build-manifest.mjs';
-import { validatePreflightProbe } from './probe-platform.mjs';
+import { readDesktopBuild, readFeatureSnapshot } from './build-manifest.mjs';
 import { relaySource } from './relay-snapshot.mjs';
 import { sendReport } from './report-ack.mjs';
-import { createReportPreparation } from './report-preparation.mjs';
+import { createReportPreparation, readReportSources } from './report-preparation.mjs';
 import { sendReadiness } from './report-readiness.mjs';
 import { validFeatures } from './registry/features.mjs';
 import { runWatchOnce } from './watch-once.mjs';
@@ -222,13 +221,10 @@ export async function runReporter(config, {
       modules: Object.freeze({ ...configuredFeatures.modules }),
     });
   }
-  const frontendManifest = hasFrontendManifest ? config.frontendManifest : undefined;
-  const preflightProbe = Object.hasOwn(config, 'preflightProbe')
-    ? await validatePreflightProbe(config.preflightProbe) : undefined;
-  const frontendBuild = hasFrontendManifest ? await readFrontendBuild(frontendManifest) : undefined;
   const os = platforms[process.platform];
   if (!os) throw new Error('Unsupported operating system');
-  const desktopBuild = hasDesktopManifest ? await readDesktopBuild(desktopManifest, os) : undefined;
+  const { linuxDesktop, preflightProbe, frontendBuild, desktopBuild } =
+    await readReportSources(config, { os, once, watchOnce, hostStream });
   const [{ tls, fingerprint }, { version }, { DatabaseSync }] = await Promise.all([
     readReportCredentials(config),
     desktopBuild ?? readJson(new URL('../../client/package.json', import.meta.url)),
@@ -241,7 +237,7 @@ export async function runReporter(config, {
   }
   const binding = { id, generation, fingerprint };
   const prepareReport = createReportPreparation({
-    binding, os, version, frontendBuild, preflightProbe, relay, send,
+    binding, os, version, frontendBuild, preflightProbe, relay, linuxDesktop, send,
   });
   const createHostStream = hostStream === undefined ? undefined : (await import('./host-stream.mjs')).createHostStream;
   const lock = acquireLock(state + '.lock', DatabaseSync);

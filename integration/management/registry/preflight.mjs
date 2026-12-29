@@ -27,8 +27,11 @@ export function validPreflight(os, value) {
     return false
   }
 
+  const hasCapturePath = Object.hasOwn(value, 'capturePath')
+  if (hasCapturePath && os !== 'linux') return false
+
   const fields = Object.entries({ ...commonFields, ...platformFields[os] })
-  if (Reflect.ownKeys(value).length !== fields.length + 1 ||
+  if (Reflect.ownKeys(value).length !== fields.length + 1 + Number(hasCapturePath) ||
       !Object.hasOwn(value, 'requiredMiB') ||
       !Number.isSafeInteger(value.requiredMiB) || value.requiredMiB < 1 || value.requiredMiB > 1048576 ||
       !fields.every(([key, allowed]) => Object.hasOwn(value, key) && allowed.includes(value[key]))) {
@@ -42,6 +45,13 @@ export function validPreflight(os, value) {
   }
   if (os === 'linux') {
     const capabilities = [value.capture, value.input]
+    if (hasCapturePath) {
+      const validPath = value.session === 'x11' ? value.capturePath === 'x11' :
+        value.session === 'wayland' && (value.capturePath === 'wlr' || value.capturePath === 'portal')
+      const allowed = value.capturePath === 'portal'
+        ? linuxCapabilities : linuxCapabilities.filter(capability => capability !== 'approval-required')
+      return validPath && capabilities.every(capability => allowed.includes(capability))
+    }
     return (value.session === 'wayland' || !capabilities.includes('approval-required')) &&
       (value.session !== 'headless' || !capabilities.includes('available'))
   }
