@@ -362,9 +362,18 @@ export interface LocalHost {
   run(action: HostAction): Promise<void>;
 }
 
+export type TailscaleResult =
+  | {
+      status: "ok";
+      peers: Array<{ dnsName: string | null; ipv4: string | null; ipv6: string | null }>;
+      truncated: boolean;
+    }
+  | { status: "unavailable" | "signedOut" | "timeout" | "invalid" | "busy" };
+
 /** 桌面版：在控制台里改中转服务器的设置（网页版的服务器由部署时的环境变量决定，不能在页面里改） */
 export interface ServerSettings {
   get(): Promise<ServerConfig>;
+  tailscalePeers?(): Promise<TailscaleResult>;
   /**
    * 保存（写进 config.toml），本机的被控端和控制台马上用新的设置重新连接：和控制台之间的连接会断开一下，
    * 会话自己重试。返回换好之后的设置

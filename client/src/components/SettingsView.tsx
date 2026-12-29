@@ -51,6 +51,7 @@ import { RelayDiagnostics, RelayDraftHint } from "./RelayDiagnostics";
 import { RelayTrustReview } from "./RelayTrustReview";
 import { ToolbarPositionPicker } from "./SessionToolbar";
 import { TailAddressDraft } from "./TailAddressDraft";
+import { TailscalePicker } from "./TailscalePicker";
 import { ToolbarPreferencesRows, toolbarPositionHint, toolbarPreferencesAvailable } from "./ToolbarPreferences";
 import { RoutePreference } from "./Route";
 import { WallpaperPicker } from "./Wallpaper";
@@ -934,7 +935,7 @@ function ServerPage() {
         })}
         {app && api.serverSettings && (editing !== null ? (
           <div className="row stack">
-            <ServerForm original={editing} onCancel={() => setEditing(null)} onSaved={(cfg, select) => {
+            <ServerForm key={editing} original={editing} onCancel={() => setEditing(null)} onSaved={(cfg, select) => {
               store.configureServers(app, cfg, select);
               setEditing(null);
             }} />
@@ -1027,6 +1028,7 @@ function ServerForm({ original, onCancel, onSaved }: {
   const t = useT();
   const lang = useLang();
   const settings = api.serverSettings!;
+  const tailscalePeers = api.kind === "desktop" ? settings.tailscalePeers : undefined;
   const [cfg, setCfg] = useState<ServerConfig | null>(null);
   const [name, setName] = useState("");
   const [removing, setRemoving] = useState(false);
@@ -1036,6 +1038,7 @@ function ServerForm({ original, onCancel, onSaved }: {
   const busy = useStore((s) => s.savingServers);
   const [error, setError] = useState<Problem | null>(null);
   const addressId = useId();
+  const addressInput = useRef<HTMLInputElement>(null);
   const fpId = useId();
   const nameId = useId();
 
@@ -1091,6 +1094,14 @@ function ServerForm({ original, onCancel, onSaved }: {
   const review = addressOk ? relayReview(original, previous, server, fp) : null;
   const canSave = addressOk && fp !== null && changed && !busy && (!review || reviewConfirmed);
 
+  const changeAddress = (next: string) => {
+    if (next.trim() !== server) {
+      setReviewConfirmed(false);
+      setFingerprint("");
+    }
+    setAddress(next);
+  };
+
   const save = async (remove = false) => {
     if (store.get().savingServers || (!remove && !canSave)) return;
     store.setSavingServers(true);
@@ -1135,6 +1146,7 @@ function ServerForm({ original, onCancel, onSaved }: {
         </label>
         <input
           id={addressId}
+          ref={addressInput}
           name="server"
           required
           maxLength={512}
@@ -1148,10 +1160,7 @@ function ServerForm({ original, onCancel, onSaved }: {
           autoCapitalize="off"
           autoFocus={primary}
           disabled={busy}
-          onChange={(e) => {
-            setReviewConfirmed(false);
-            setAddress(e.target.value);
-          }}
+          onChange={(e) => changeAddress(e.target.value)}
         />
         {addressError && <div id={addressError} className="field-error">{t(duplicate ? "server.duplicate" : "server.invalidAddress")}</div>}
         <div id={`${addressId}-hint`} className="relay-draft-description">
@@ -1161,9 +1170,16 @@ function ServerForm({ original, onCancel, onSaved }: {
           key={JSON.stringify([original, address])}
           lang={lang}
           busy={busy}
+          onApply={changeAddress}
+        />}
+        {!removing && !busy && tailscalePeers && <TailscalePicker
+          key={address}
+          address={address}
+          lang={lang}
+          lookup={() => tailscalePeers.call(settings)}
           onApply={(next) => {
-            setReviewConfirmed(false);
-            setAddress(next);
+            changeAddress(next);
+            addressInput.current?.focus();
           }}
         />}
         <PrivateRelayCheck address={address} lang={lang} web={false} />

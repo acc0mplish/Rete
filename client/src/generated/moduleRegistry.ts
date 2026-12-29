@@ -855,6 +855,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     commands: [
       "verify_app_owner",
       "console_url",
+      "tailscale_peers",
       "set_language",
       "set_theme",
       "host_state",

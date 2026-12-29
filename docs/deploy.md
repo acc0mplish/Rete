@@ -21,6 +21,12 @@ Upgrade the clients, web console service and relay together. All use signaling v
 - QUIC 연결 후 Rete 응답 시간 초과가 나면 중계 프로세스 상태와 Rete 버전을 확인하세요. 세션이 중계를 통해 동작하면서 직접 경로만 실패하면 양 끝의 방화벽·NAT 정책을 확인하세요.
 - 서버는 `RETE_RELAY_TRANSPORT`를 생략하거나 `udp`로 설정할 때 시작합니다. `tcp-443` 등 다른 값을 지정하면 시작을 거부합니다. 클라이언트 중계 주소에는 `호스트:포트`를 사용합니다. `호스트:443`도 UDP 포트이며 `tcp://호스트:443`는 거부됩니다. TCP 443 전용 전송은 호환성 검토 후 별도로 결정합니다.
 
+### Tailscale 기기로 중계 주소 입력
+
+데스크톱 KLIC 콘솔의 서버 추가·편집에서 **Tailscale 기기 찾기**를 누르면, 앱이 고정된 신뢰 경로에 설치된 Tailscale 실행 파일에 셸 없이 `status --json`을 요청합니다. 콘솔에는 주소 후보만 잠시 표시됩니다. MagicDNS 전체 이름, Tailscale IPv4 또는 IPv6를 고르고 **주소 사용**을 눌러 편집칸을 채우세요. 기존 포트를 유지하며 입력된 포트가 없으면 UDP 7383을 제안합니다. 다른 주소를 적용하면 이전 인증서 지문과 검토 확인이 지워집니다. 접속과 등록에는 기존 검토·저장 절차를 사용합니다.
+
+Tailscale Serve의 사설 HTTPS는 웹 관리 콘솔 경로입니다. Rete 중계의 UDP 포트와 실제 미디어 경로는 각각 별도로 확인하세요. 웹 콘솔에는 로컬 Tailscale 기기 조회 기능이 없으며, 기존 웹 접근 범위와 인증 정책이 적용됩니다.
+
 On its first start a newer server upgrades the database to a new format when needed (a table of retired control codes was added in schema v3); older servers then refuse to open the upgraded schema. Back up the `data/` directory before upgrading, and restore the backup if you need to go back (and pin the old version with `RETE_VERSION`, see [Images and upgrades](#images-and-upgrades)). All server versions and tools use the `rete.db` filename; see [Migration helper](../server/DB_MIGRATION.md#rollback) for rollback.
 
 Environment variables (see `docker-compose.yml`): all settings use the `RETE_*` names; there are no legacy aliases or fallbacks.

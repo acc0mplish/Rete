@@ -37,7 +37,7 @@
 | `protocol` | value source | PRD-2 appendix C and appendix G protocol number table | Some for the 18 advertised modules; None for the 14 tombstones and 29 unassigned modules. | 18/61 Some, 43/61 None |
 | `tombstone_extension_id` | value source | PRD-2 appendix C | Some assigned id for the 14 tombstones only; None for the other 47 seeds. | 14/61 Some, 47/61 None |
 | `protocol_variants` | value source | INVENTORY sections 3, 4 and 7 | Qualified identifiers (X::Y) owned by each existing module. New modules keep the pre-entry empty list, with one M0-05 exception: files.manager and net.port-forward jointly declare SessionMode::ModuleStandalone. | 93 declared entries (92 unique) in 26/61 modules |
-| `commands` | value source | INVENTORY section 5 Tauri commands | 37 Tauri command names owned by existing modules; new modules keep the pre-entry empty list. | 37 identifiers in 10/61 modules |
+| `commands` | value source | INVENTORY section 5 Tauri commands | 38 Tauri command names owned by existing modules; new modules keep the pre-entry empty list. | 38 identifiers in 10/61 modules |
 | `config_keys` | value source | INVENTORY section 6 config keys and sections | 25 scalar keys plus 7 sections owned by existing modules; new modules keep the pre-entry empty list. | 32 identifiers in 18/61 modules |
 | `actions` | value source | INVENTORY section 5 Action variants | 24 Action variant names owned by existing modules; new modules keep the pre-entry empty list. | 24 identifiers in 14/61 modules |
 | `advertised_actions` | value source | PRD-2 appendix I | Host and controller arrays with global bit positions for the 18 advertised modules; empty lists for tombstones and non-advertised modules. | 18/61 non-empty |
@@ -64,7 +64,7 @@
 | `lifecycle_hooks` | value source + E-03 default | PRD-1 section 7 consumer table; M2-03 decision D7; PRD-3 section 10 | Real M1 consumers declare OnEnable/OnDisable/OnPolicyDeny (terminal, session.view-only, display.privacy) or OnEnable/OnDisable (usb.dock, system.power); ui.branding declares [OnEntitlementExpire] for the M4 product checker; all other seeds keep the empty E-03 default. | 6/61 non-empty (usb.dock=OnEnable,OnDisable, display.privacy=OnEnable,OnDisable,OnPolicyDeny, terminal=OnEnable,OnDisable,OnPolicyDeny, session.view-only=OnEnable,OnDisable,OnPolicyDeny, system.power=OnEnable,OnDisable, ui.branding=OnEntitlementExpire) |
 | `max_datagram_rate_per_sec` | value source | PRD-1 section 7 residual table; PRD-3 section 15.2 errata | Only media.mic declares Some(100); the other 60 seeds are None. Unit is datagrams per second; 100 is 2x the nominal 50 datagrams/s from 20 ms audio frames (AUDIO_FRAME_MS=20) and bounds wire traffic at 100 kB/s using datagram::MAX=1000 bytes. | 1/61 Some, 60/61 None |
 
-표의 40필드와 시드 40필드는 양방향 차집합 0건이다(생성기 `--check`가 필드 집합·선언 합집합·빈 선언을 대조한다). 선언 합계: protocol_variants 93 declared entries (92 unique), commands 37, config_keys 32, actions 24, notice_kinds 9, shared_fields 16, provisional_declarations 4, depends_on 38, permissions 20.
+표의 40필드와 시드 40필드는 양방향 차집합 0건이다(생성기 `--check`가 필드 집합·선언 합집합·빈 선언을 대조한다). 선언 합계: protocol_variants 93 declared entries (92 unique), commands 38, config_keys 32, actions 24, notice_kinds 9, shared_fields 16, provisional_declarations 4, depends_on 38, permissions 20.
 
 ## 선언 값별 원본 대조
 
@@ -110,7 +110,7 @@
 | `core.capture-encode` | `role_code_paths` | host=[client/src-tauri/src/host/capture/,client/src-tauri/src/host/encoder/,client/src-tauri/src/host/pace.rs,client/src-tauri/src/host/pipeline.rs] | PRD-1 section 7 + INVENTORY section 2 |
 | `core.capture-encode` | `settings_schema` | hw_encoder:Enum([auto,vaapi,nvenc,software]); vaapi_device:String(max_bytes=256) | PRD-1 settings schema + config.rs |
 | `core.ui-shell` | `depends_on` | core.controller:Controller | PRD-1 appendix H |
-| `core.ui-shell` | `commands` | verify_app_owner, console_url, set_language, set_theme, host_state, app_action, set_fullscreen, window_fullscreen, warp_pointer, server_config, set_server_config, set_relays | INVENTORY section 5 |
+| `core.ui-shell` | `commands` | verify_app_owner, console_url, tailscale_peers, set_language, set_theme, host_state, app_action, set_fullscreen, window_fullscreen, warp_pointer, server_config, set_server_config, set_relays | INVENTORY section 5 |
 | `core.ui-shell` | `config_keys` | language, theme | INVENTORY section 6 |
 | `core.ui-shell` | `actions` | PrepareOtpAccess, DropOtpAccess, OpenOtpPanel, OpenPermission, Quit | INVENTORY section 5 |
 | `core.ui-shell` | `role_code_paths` | local=[client/src-tauri/src/,client/src-tauri/src/console.rs,client/src-tauri/src/lib.rs,client/src-tauri/src/main.rs,client/src-tauri/src/status.rs,client/src/] | PRD-1 section 7 + INVENTORY section 2 |

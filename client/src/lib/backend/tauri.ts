@@ -14,6 +14,7 @@ import type {
   SavedDevice,
   ServerConfig,
   ServerSettings,
+  TailscaleResult,
   TerminalChunk,
   UpdateStatus,
   Updates,
@@ -107,7 +108,12 @@ class DesktopConsole extends ConsoleLink implements Backend {
   readonly frame = windowFrame();
   readonly popouts = popoutFrames;
   readonly updates = updates;
-  readonly serverSettings = serverSettings;
+  readonly serverSettings: ServerSettings = {
+    ...serverSettings,
+    ...(getCurrentWindow().label === "main" && {
+      tailscalePeers: () => invoke<TailscaleResult>("tailscale_peers"),
+    }),
+  };
   readonly host = host;
 
   constructor() {

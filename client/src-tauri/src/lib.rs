@@ -55,6 +55,8 @@ mod config;
 #[cfg(not(feature = "profile-agent"))]
 mod console;
 #[cfg(not(feature = "profile-agent"))]
+mod tailscale;
+#[cfg(not(feature = "profile-agent"))]
 mod devices;
 #[cfg(feature = "profile-agent")]
 #[path = "host/module_gate/agent_devices.rs"]
@@ -1878,6 +1880,7 @@ pub fn run() {
             #[cfg(rete_managed_app_lock)]
             app_lock::verify_app_owner,
             console_url,
+            tailscale::tailscale_peers,
             set_language,
             set_theme,
             wallpaper::wallpaper_load,

@@ -1030,6 +1030,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         commands: &[
             "verify_app_owner",
             "console_url",
+            "tailscale_peers",
             "set_language",
             "set_theme",
             "host_state",
