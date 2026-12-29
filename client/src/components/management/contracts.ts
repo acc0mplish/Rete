@@ -1355,6 +1355,12 @@ export interface ReceiptPage {
   readonly nextCursor: string | null;
 }
 
+export interface RelayAlertSummary {
+  readonly scopeRevision: ScopeRevision;
+  readonly asOf: string;
+  readonly items: readonly { readonly pool: number; readonly affected: number; readonly lastAt: string }[];
+}
+
 export interface ServiceAuditSummaryItem {
   readonly action: "inventory:read" | "report-watches:read" | "policy-evidence:read";
   readonly ok: number;
@@ -1597,6 +1603,7 @@ export interface Inventory<Request extends LiveInventoryRequest = InventoryReque
     readonly signal: AbortSignal;
   }): Promise<InventoryResult<GroupHealth>>;
   readonly assign?: Assign;
+  getRelayAlerts?(request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<InventoryResult<RelayAlertSummary>>;
   getServiceAuditSummary?(request: LiveInventoryRequest & {
     readonly scopeRevision: ScopeRevision;
     readonly siteId?: string;

@@ -28,7 +28,7 @@ import { BatchWatch } from "./BatchWatch.tsx";
 import { ReportWatchAudit } from "./ReportWatchAudit.tsx";
 import { EnrollmentAudit } from "./EnrollmentAudit.tsx";
 import { DeviceApprovalHistory } from "./DeviceApprovalHistory.tsx";
-import { ServiceAuditSummary } from "./ServiceAuditSummary.tsx";
+import { ServiceOperations } from "./RelayAlerts.tsx";
 import { SiteReviewQueue } from "./SiteReviewQueue.tsx";
 import { GroupHealth } from "./GroupHealth.tsx";
 import { FieldRecoveryQueue } from "./FieldRecoveryQueue.tsx";
@@ -507,8 +507,8 @@ function ConsoleSession({
                   <EnrollmentAudit key={JSON.stringify(["EnrollmentAudit", sessionKey, refreshVersion])}
                     inventory={inventory} session={account} onAccessError={onSelectionAccessError} />
                 )}
-                serviceAuditSummary={mountAdminPanels && inventory.getServiceAuditSummary && (
-                  <ServiceAuditSummary key={JSON.stringify(["ServiceAuditSummary", sessionKey, refreshVersion])}
+                serviceAuditSummary={mountAdminPanels && (inventory.getServiceAuditSummary || inventory.getRelayAlerts) && (
+                  <ServiceOperations sessionKey={sessionKey} refreshVersion={refreshVersion}
                     inventory={inventory} session={account} onAccessError={onSelectionAccessError} />
                 )}
                 siteReviewQueue={mountAdminPanels && inventory.getSiteReviewQueue && inventory.getSiteReview && inventory.reviewSite && (

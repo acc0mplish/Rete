@@ -1,0 +1,8 @@
+# PRD-334 조직 중계 실패 현황과 감사 필터 (#72 #64 #73)
+관리 mTLS 기존 보고 선택 필드 relayObservation은 정확히 {pool,status}. pool은 조직 내 운영자가 배정한 중계 번호 1..65535 정수, status는 failed 또는 ok. 주소·자유문 금지. 단말 자가 보고이며 실제 장애 확정 아님. GET /api/management/relay-alerts (쿼리·본문 없음, 기존 scopeRevision 인증, 관리자 전용) → 정확히 {scopeRevision,asOf,items:[{pool,affected,lastAt}]}. 시간은 서버 UTC ISO 밀리초. 현 활성 등록 세대와 사업장 범위에 한정, 보고 정지 제외, 최신 보고 중 최근 5분(asOf-300000,asOf] 이내 failed만 집계. pool 숫자 오름차순·중복 없음, affected 양의 안전 정수, lastAt 그룹 내 최신 실패 수신 시각. 같은 기기 반복은 한 번만. 정상·필드 생략·만료는 목록에서 제외하되 복구 판정은 하지 않는다. 개인 사용·기존 보고 호환. 외부 알림·실제 에이전트 자동 관측은 후속.
+B1 client/management/{inventory.ts,relayAlerts.ts,relayAlerts.test.ts}와 client/src/components/management/contracts.ts 단독. Inventory.getRelayAlerts?(request: LiveInventoryRequest): Promise<InventoryResult<RelayAlertSummary>>. 다른 API처럼 scopeRevision 대조·닫힌 응답 검증, 테스트 포함.
+B2 client/src/components/management/{ManagementShell.tsx,RelayAlerts.tsx,relayAlerts.css} 단독. 기존 serviceAuditSummary 영역에서 독립 관리자 카드, 기존 KLIC 스타일·useLoad·세션 키·접근 오류. 명시적 열기 전 요청 없음, 다시 조회·실패 복구·빈 안내·범위·최근 5분·단말 보고와 복구 판정 차이 설명. data-testid relay-alert-toggle, relay-alert-refresh, relay-alert-row. 중계 번호·영향 대수·최신 시각. 320px 대응.
+B3 같은 디렉터리 ServiceAuditSummary.tsx, serviceAuditSummary.css 단독. 서비스 조회 현황에 작업 유형 전체/기기 목록/보고 작업/정책 근거 선택(data-testid service-audit-action, 값 all 또는 기존 action) 추가. 결과 필터와 교집합, 서버 재조회 없이 동작, 빈 결과와 오류 구별, 320px KLIC. 전체 관리자 활동이 아닌 서비스 조회 감사 범위.
+메인은 임시 OIDC·SQLite, Chrome에서 20대 묶음 및 조회 재시도·필터 결합 검증.
+검토 반영. B1 요청 타입은 LiveInventoryRequest & {readonly scopeRevision: ScopeRevision}. B2 현재 선택과 무관하게 모든 허용 사업장 집계임을 명시, 세션 교체되면 과거 요청 폐기 및 401/403 기존 복구 경로. B1 응답 scopeRevision 불일치 테스트 포함. 운영자 배정 pool만 서버에서 허용한다.
+B3 결과 표시 분리용 ServiceAuditResults.tsx 추가 범위 승인. 기존 서비스 조회 API 유지.

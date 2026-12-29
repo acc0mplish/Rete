@@ -1,0 +1,54 @@
+.relay-alert-service-cards,
+.relay-alert-content,
+.relay-alert-rows,
+.relay-alert-row dl {
+  display: grid;
+  gap: var(--klic-component-field-spacing-internal);
+  min-inline-size: 0;
+}
+
+.relay-alerts {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.relay-alert-content {
+  margin-block-start: var(--klic-component-card-spacing-default);
+  justify-items: start;
+}
+
+.relay-alert-content :is(p, h3, dl, dd),
+.relay-alert-rows {
+  margin: 0;
+}
+
+.relay-alert-rows {
+  inline-size: 100%;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  padding: 0;
+  list-style: none;
+}
+
+.relay-alert-row {
+  min-inline-size: 0;
+  padding: var(--klic-component-field-spacing-internal);
+  border: 1px solid var(--klic-component-block-color-border);
+  border-radius: var(--klic-component-card-radius-default);
+}
+
+.relay-alert-row h3 {
+  margin-block-end: var(--klic-component-field-spacing-internal);
+  font-size: inherit;
+}
+
+.relay-alert-row dl > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  column-gap: var(--klic-component-field-spacing-internal);
+}
+
+.relay-alert-row dd,
+.relay-alert-content time {
+  font-variant-numeric: tabular-nums;
+}

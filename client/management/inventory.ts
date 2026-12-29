@@ -47,6 +47,7 @@ import { retiredPath, validGeneration, validRetiredDates, validRetiredPage, vali
 import { onboardingPath, validOnboardingPage } from "./onboarding.ts";
 import { receiptHistoryPath, validReceiptPage } from "./receiptHistory.ts";
 import { serviceAuditSummaryPath, validServiceAuditSummary } from "./serviceAuditSummary.ts";
+import { validRelayAlertSummary } from "./relayAlerts.ts";
 import { validSiteReviewQueue } from "./siteReviewQueue.ts";
 import { validSiteReviewHistory } from "./reviewHistory.ts";
 import { groupHealthPath, validGroupHealth } from "./groupHealth.ts";
@@ -779,6 +780,15 @@ export const inventory: Inventory<LiveInventoryRequest> = {
     if (!result.ok) return result;
     if (!validGroupChangesPage(result.data, filters)) return { ok: false, error: UNAVAILABLE };
     return checkRevision({ ok: true, data: result.data }, scopeRevision);
+  },
+  async getRelayAlerts({ scopeRevision, signal }) {
+    signal?.throwIfAborted();
+    const result = await get<unknown>("/relay-alerts", signal, scopeRevision, true);
+    if (!result.ok) return result;
+    signal?.throwIfAborted();
+    return validRelayAlertSummary(result.data)
+      ? checkRevision({ ok: true, data: result.data }, scopeRevision)
+      : { ok: false, error: UNAVAILABLE };
   },
   async getServiceAuditSummary({ scopeRevision, signal, siteId }) {
     signal?.throwIfAborted();

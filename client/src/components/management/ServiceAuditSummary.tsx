@@ -1,35 +1,14 @@
 import { useCallback, useId, useState } from "react";
 import type {
   Inventory, InventoryError, ManagementSession, ScopeRevision,
-  ServiceAuditSummary as Summary, ServiceAuditSummaryItem,
 } from "./contracts.ts";
+import { ACTION_LABELS, RESULT_LABELS, ServiceAuditResults } from "./ServiceAuditResults.tsx";
+import type { ActionFilter, ResultFilter } from "./ServiceAuditResults.tsx";
 import { useLoad } from "./useLoad.ts";
 import "./serviceAuditSummary.css";
 
-const ACTION_LABELS: Record<ServiceAuditSummaryItem["action"], string> = {
-  "inventory:read": "기기 목록 조회",
-  "report-watches:read": "보고 작업 조회",
-  "policy-evidence:read": "정책 근거 조회",
-};
-const METRICS = [
-  ["ok", "성공"],
-  ["denied", "거부"],
-  ["invalidQuery", "잘못된 조회 조건"],
-  ["cursorExpired", "페이지 만료"],
-  ["returnedCount", "반환 행 합계"],
-] as const;
-const formatTime = new Intl.DateTimeFormat("ko-KR", {
-  dateStyle: "short", timeStyle: "medium", timeZone: "Asia/Seoul",
-});
-const formatCount = new Intl.NumberFormat("ko-KR");
+export { ServiceAuditResults } from "./ServiceAuditResults.tsx";
 
-const RESULT_LABELS = {
-  all: "모든 결과",
-  denied: "거부",
-  invalidQuery: "잘못된 조회 조건",
-  cursorExpired: "페이지 만료",
-} as const;
-type ResultFilter = keyof typeof RESULT_LABELS;
 type AuditInventory = Pick<Inventory, "getServiceAuditSummary">;
 type AccessHandler = (error: InventoryError) => void;
 const unavailable = { ok: false, error: { status: 503, code: "unavailable" } } as const;
@@ -54,35 +33,6 @@ export async function loadServiceAuditSummary(
   return result;
 }
 
-function AuditTime({ value }: { value: string }) {
-  return <time dateTime={value}>{formatTime.format(new Date(value))} KST</time>;
-}
-
-export function ServiceAuditResults({ summary, filter = "all" }: { summary: Summary; filter?: ResultFilter }) {
-  const empty = summary.items.every(row => row.lastAt === null);
-  const rows = filter === "all" ? summary.items : summary.items.filter(row => row[filter] > 0);
-  return (
-    <>
-      <p>집계 기간 <AuditTime value={summary.from} /> 초과 ~ <AuditTime value={summary.asOf} /> 이하</p>
-      {empty && <p role="status">집계 범위에 해당하는 요청이 없습니다.</p>}
-      {!empty && rows.length === 0 && <p role="status">선택한 오류가 발생한 작업이 없습니다.</p>}
-      <ul className="service-audit-rows">
-        {rows.map(row => (
-          <li key={row.action} className="service-audit-row" data-testid="service-audit-row">
-            <h3>{ACTION_LABELS[row.action]}</h3>
-            <dl>
-              {METRICS.map(([metric, label]) => (
-                <div key={metric}><dt>{label}</dt><dd>{formatCount.format(row[metric])}</dd></div>
-              ))}
-              <div><dt>마지막 요청</dt><dd>{row.lastAt ? <AuditTime value={row.lastAt} /> : "없음"}</dd></div>
-            </dl>
-          </li>
-        ))}
-      </ul>
-    </>
-  );
-}
-
 function OpenSummary({ inventory, session, onAccessError }: {
   inventory: AuditInventory;
   session: ManagementSession;
@@ -90,6 +40,7 @@ function OpenSummary({ inventory, session, onAccessError }: {
 }) {
   const { scopeRevision } = session;
   const [siteId, setSiteId] = useState("");
+  const [action, setAction] = useState<ActionFilter>("all");
   const [filter, setFilter] = useState<ResultFilter>("all");
   const [version, setVersion] = useState(0);
   const load = useCallback((signal: AbortSignal) =>
@@ -101,13 +52,21 @@ function OpenSummary({ inventory, session, onAccessError }: {
   return (
     <div className="service-audit-content">
       <p>최근 24시간 동안 전체 허용 사업장 또는 선택한 사업장 한 곳의 서비스 조회를 집계합니다. 범위 밖 사업장과 미식별 요청은 거부 집계에서도 제외됩니다.</p>
-      <p>반환 행 합계는 성공한 조회에서 반환된 행을 중복 포함해 더한 값입니다.</p>
+      <p>서비스 조회 감사만 포함합니다. 반환 행 합계는 성공한 조회에서 반환된 행을 중복 포함해 더한 값입니다.</p>
       <div className="service-audit-filters">
         <label>
           집계 사업장
           <select data-testid="service-audit-site" value={siteId} onChange={event => setSiteId(event.currentTarget.value)}>
             <option value="">전체 허용 사업장</option>
             {session.scope.sites.map(({ id, label }) => <option key={id} value={id}>{label} ({id})</option>)}
+          </select>
+        </label>
+        <label>
+          작업 유형
+          <select data-testid="service-audit-action" value={action}
+            onChange={event => setAction(event.currentTarget.value as ActionFilter)}>
+            <option value="all">전체 작업 유형</option>
+            {Object.entries(ACTION_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
         </label>
         <label>
@@ -124,7 +83,7 @@ function OpenSummary({ inventory, session, onAccessError }: {
       </button>
       {loading && <p role="status">서비스 조회 현황을 불러오는 중입니다.</p>}
       {state.kind === "error" && <p role="alert">서비스 조회 현황을 불러올 수 없습니다.</p>}
-      {state.kind === "ready" && !state.refreshing && <ServiceAuditResults summary={state.data} filter={filter} />}
+      {state.kind === "ready" && !state.refreshing && <ServiceAuditResults summary={state.data} filter={filter} action={action} />}
     </div>
   );
 }
