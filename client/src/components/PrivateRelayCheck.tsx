@@ -18,6 +18,7 @@ export function PrivateRelayCheck({ address, lang, web, problem, saved = false }
   const [overlayPath, setOverlayPath] = useState<OverlayPath>("unknown");
   const [enteredAddress, setEnteredAddress] = useState("");
   const port = relayPort(address);
+  const hasScheme = address.includes("://");
   const observed = port === null ? null : lastRelayFailure(problem);
   const followUp = relayFollowUp(observed, symptom, overlayPath);
   const addressKind = relayAddressKind(address);
@@ -42,12 +43,21 @@ export function PrivateRelayCheck({ address, lang, web, problem, saved = false }
     }}>
       <summary>{moduleText("privateRelay.summary", lang)}</summary>
       {port === null ? (
-        <p>{moduleText("privateRelay.invalid", lang)}</p>
+        <>
+          <p>{moduleText("privateRelay.invalid", lang)}</p>
+          {hasScheme && (
+            <>
+              <p>{moduleText("relayGuide.scheme", lang)}</p>
+              <p>{moduleText("relayGuide.transport", lang)}</p>
+            </>
+          )}
+        </>
       ) : (
         <>
           <p>{moduleText(web ? "privateRelay.web" : "privateRelay.desktop", lang)}</p>
           <p>{moduleText("privateRelay.port", lang)} {port}</p>
           {addressKind !== null && <p>{moduleText(`privateRelay.address.${addressKind}`, lang)}</p>}
+          {port === 443 && <p>{moduleText("relayGuide.port443", lang)}</p>}
           <p>{moduleText("privateRelay.paths", lang)}</p>
           {observed !== null && <p role="status">{moduleText(`privateRelay.observed.${observed}`, lang)}</p>}
           <label htmlFor={symptomId}>{moduleText("privateRelay.symptom", lang)}</label>

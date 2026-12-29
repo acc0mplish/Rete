@@ -34,8 +34,8 @@ function copy(key: ModuleMsgKey, lang: ModuleLang): string {
   return renderToStaticMarkup(message);
 }
 
-function renderCheck(address: string, lang: ModuleLang, web: boolean, problem?: Problem | null) {
-  const html = renderToStaticMarkup(createElement(view.PrivateRelayCheck, { address, lang, web, problem }));
+function renderCheck(address: string, lang: ModuleLang, web: boolean, problem?: Problem | null, saved = false) {
+  const html = renderToStaticMarkup(createElement(view.PrivateRelayCheck, { address, lang, web, problem, saved }));
   const details = html.match(/^<details\b([^>]*)>\s*<summary\b[^>]*>(.*?)<\/summary>(.*?)<\/details>$/s);
   assert.ok(details, "Expected native details with summary first");
   const [, attributes, summary, body] = details;
@@ -117,6 +117,35 @@ const statusParagraph = /<p\b[^>]*\srole="status"[^>]*>(.*?)<\/p>/gs;
 for (const lang of ["en", "ko"] as const) {
   for (const web of [true, false]) {
     const context = web ? "web" : "desktop";
+
+    test(`private relay shows restricted network guidance in ${lang} on ${context}`, () => {
+      for (const saved of [false, true]) {
+        for (const address of [" tcp://w6-scheme.invalid:443 ", "HTTPS://w6-scheme.invalid:443"]) {
+          const { html, body } = renderCheck(address, lang, web, observedFailures.dns, saved);
+          const guidance = ["privateRelay.invalid", "relayGuide.scheme", "relayGuide.transport"] as const;
+          assert.equal(body, guidance.map((key) => `<p>${copy(key, lang)}</p>`).join(""));
+          assert.ok(!html.includes("w6-scheme.invalid"));
+        }
+
+        for (const { address, host, port, kind } of [
+          ...validAddresses,
+          { address: "[2001:db8::155]:443", host: "2001:db8::155", port: 443, kind: "ipv6" },
+        ] as const) {
+          const { html, body } = renderCheck(address, lang, web, null, saved);
+          assert.equal(body.includes(copy("relayGuide.port443", lang)), port === 443);
+          assert.ok(body.includes(copy(`privateRelay.address.${kind}`, lang)));
+          assert.ok(body.includes(copy(web ? "privateRelay.web" : "privateRelay.desktop", lang)));
+          assert.ok(!body.includes(copy(web ? "privateRelay.desktop" : "privateRelay.web", lang)));
+          assert.ok(!html.includes(host));
+        }
+
+        for (const { address, hidden } of invalidAddresses) {
+          const { html, body } = renderCheck(address, lang, web, null, saved);
+          assert.equal(body, `<p>${copy("privateRelay.invalid", lang)}</p>`);
+          for (const fragment of hidden) assert.ok(!html.includes(fragment));
+        }
+      }
+    });
 
     test(`private relay shows localized last failures with independent manual defaults in ${lang} on ${context}`, () => {
       const messages = observedKinds.map((kind) => copy(`privateRelay.observed.${kind}`, lang));
