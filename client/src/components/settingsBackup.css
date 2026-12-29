@@ -1,0 +1,49 @@
+.settings-backup__body {
+  display: grid;
+  gap: 12px;
+  padding: 12px 0;
+}
+
+.settings-backup__fields,
+.settings-backup__preview {
+  display: grid;
+  gap: 12px;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.settings-backup__fields label {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+}
+
+.settings-backup input {
+  max-inline-size: 100%;
+}
+
+.settings-backup__preview :is(h4, p, dl, dd) {
+  margin: 0;
+}
+
+.settings-backup__values {
+  display: grid;
+  gap: 8px;
+}
+
+.settings-backup__device,
+.settings-backup__actions {
+  display: flex;
+  align-items: start;
+  gap: 8px;
+}
+
+.settings-backup__device span {
+  overflow-wrap: anywhere;
+}
+
+.settings-backup__actions {
+  flex-wrap: wrap;
+}

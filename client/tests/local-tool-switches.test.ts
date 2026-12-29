@@ -13,10 +13,12 @@ const switches = [
   ["ui.workspace", "rete.ui.workspace.v1"],
   ["ui.snippets", "rete.ui.snippets.v1"],
   ["ui.power-state", "rete.ui.power-state.v1"],
+  ["ui.backup", "rete.ui.backup.v1"],
 ] as const;
 
 function storageFixture() {
   const values = new Map<string, string>();
+  const writes: [string, string][] = [];
   const blocked = { read: false, write: false };
   const storage = {
     getItem(key: string) {
@@ -25,15 +27,16 @@ function storageFixture() {
     },
     setItem(key: string, value: string) {
       if (blocked.write) throw new Error("write blocked");
+      writes.push([key, value]);
       values.set(key, value);
     },
   };
-  return { storage, values, blocked };
+  return { storage, values, writes, blocked };
 }
 
 for (const [tool, key] of switches) {
   test(`${tool} preserves its exact preference format across restart`, () => {
-    const { storage, values } = storageFixture();
+    const { storage, values, writes } = storageFixture();
     const preferences = createLocalToolPreferences(storage);
     assert.equal(preferences.get(tool), false);
 
@@ -41,8 +44,12 @@ for (const [tool, key] of switches) {
     preferences.subscribe(() => changes.push(preferences.get(tool)));
     assert.equal(preferences.set(tool, true), true);
     const metadata: [string, string][] = [];
-    if (tool === "ui.history" || tool === "ui.snippets") {
-      const generationKey = tool === "ui.history" ? HISTORY_GENERATION_KEY : "rete.ui.snippets.generation.v1";
+    if (tool === "ui.history" || tool === "ui.snippets" || tool === "ui.backup") {
+      const generationKey = {
+        "ui.history": HISTORY_GENERATION_KEY,
+        "ui.snippets": "rete.ui.snippets.generation.v1",
+        "ui.backup": "rete.ui.backup.generation.v1",
+      }[tool];
       const generation = values.get(generationKey);
       assert.match(generation!, /^[0-9a-f]{32}$/);
       metadata.push([generationKey, generation!]);
@@ -56,6 +63,19 @@ for (const [tool, key] of switches) {
     assert.equal(restarted.set(tool, false), true);
     assert.deepEqual([...values], [...metadata, [key, "0"]]);
     assert.equal(createLocalToolPreferences(storage).get(tool), false);
+
+    if (tool === "ui.backup") {
+      const [generationKey, initial] = metadata[0]!;
+      assert.deepEqual(writes, [...metadata, [key, "1"], [key, "0"]]);
+      assert.equal(restarted.backupApproval(), null);
+      assert.equal(restarted.set(tool, true), true);
+      const renewed = values.get(generationKey);
+      assert.match(renewed!, /^[0-9a-f]{32}$/);
+      assert.notEqual(renewed, initial);
+      assert.deepEqual(writes.slice(3), [[generationKey, renewed], [key, "1"]]);
+      assert.deepEqual([...values], [[generationKey, renewed], [key, "1"]]);
+      assert.equal(createLocalToolPreferences(storage).get(tool), true);
+    }
   });
 
   test(`${tool} handles invalid values and storage failures`, () => {

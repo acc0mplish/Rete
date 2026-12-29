@@ -63,6 +63,9 @@ import { moduleUiRegistration, paidProductDisplay } from "../modules/ui-registry
 
 const otpPolicy = typeof __RETE_OTP_POLICY__ === "undefined" ? null : __RETE_OTP_POLICY__;
 const LocalSnippets = import.meta.env.VITE_RETE_LOCAL_SNIPPETS === "1" ? lazy(() => import("./LocalSnippets")) : null;
+const SettingsBackup = import.meta.env.RETE_DESKTOP === true && import.meta.env.VITE_RETE_BACKUP === "1"
+  ? lazy(() => import("./SettingsBackup").then(({ SettingsBackup }) => ({ default: SettingsBackup })))
+  : null;
 const OtpPolicyStatus = import.meta.env.RETE_DESKTOP && otpPolicy ? lazy(() => import("./OtpPolicyStatus")) : null;
 
 const SECTIONS: { id: SettingsSection; label: MsgKey; icon: typeof IconSettings }[] = [
@@ -250,6 +253,7 @@ function CopyButton({ text }: { text: string }) {
 
 function GeneralPage() {
   const snippetsEnabled = useLocalToolEnabled("ui.snippets");
+  const backupEnabled = useLocalToolEnabled("ui.backup");
   const t = useT();
   const lang = useLang();
   const [languageSaveFailed, setLanguageSaveFailed] = useState(false);
@@ -312,6 +316,9 @@ function GeneralPage() {
         </Row>
         {import.meta.env.VITE_RETE_TOOLBAR === "1" && <ToolbarPreferencesRows platform={api.kind} lang={lang} />}
         <LocalToolSettings lang={lang} />
+        {SettingsBackup && backupEnabled && (
+          <Suspense fallback={null}><SettingsBackup lang={lang} /></Suspense>
+        )}
         {!web && OtpPolicyStatus && otpPolicy && (
           <Suspense fallback={null}>
             <OtpPolicyStatus lang={lang} policy={otpPolicy} />

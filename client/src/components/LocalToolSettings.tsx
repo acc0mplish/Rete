@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { localToolPreferences, type LocalTool } from "../lib/local-tool-preferences";
 import { localToolAvailable, useLocalToolEnabled } from "../modules/local-tools";
 
@@ -89,6 +89,17 @@ export function LocalToolSettings({ lang }: { lang: Language }) {
             : ["Use local snippets", "Turning off this tool clears unsaved text and the search query and keeps saved snippets."]}
         />
       )}
+      {import.meta.env.RETE_DESKTOP === true && import.meta.env.VITE_RETE_BACKUP === "1"
+        && localToolAvailable("ui.backup") && (
+        <LocalToolRow
+          tool="ui.backup"
+          lang={lang}
+          testId="local-tool-backup"
+          messages={lang === "ko"
+            ? ["암호화 설정 백업 사용", "도구 모음과 저장된 기기의 화면 설정만 백업합니다. 기기 주소, 제어 코드, 공개키, 계정, 세션 및 보안 정보는 제외됩니다."]
+            : ["Use encrypted settings backup", "Backs up only toolbar and saved-device view settings. Device addresses, control codes, public keys, accounts, sessions, and security data are excluded."]}
+        />
+      )}
     </>
   );
 }
@@ -102,6 +113,29 @@ function LocalToolRow({ tool, lang, testId, messages }: {
   const id = useId();
   const checked = useLocalToolEnabled(tool);
   const [saveFailed, setSaveFailed] = useState(false);
+  const pending = useRef<AbortController | null>(null);
+  const [waiting, setWaiting] = useState(false);
+  useLayoutEffect(() => () => {
+    pending.current?.abort();
+    pending.current = null;
+  }, [tool]);
+  async function change(value: boolean) {
+    const preferences = localToolPreferences();
+    if (tool !== "ui.backup") {
+      setSaveFailed(!preferences.set(tool, value));
+      return;
+    }
+    if (pending.current) return;
+    const request = new AbortController();
+    pending.current = request;
+    setWaiting(true);
+    setSaveFailed(false);
+    const ok = await preferences.setBackup(value, request.signal, () => localToolAvailable(tool));
+    if (pending.current !== request) return;
+    pending.current = null;
+    setWaiting(false);
+    setSaveFailed(!ok);
+  }
   const [title, description] = messages;
   const hintId = `${id}-hint`;
   const errorId = `${id}-error`;
@@ -118,6 +152,11 @@ function LocalToolRow({ tool, lang, testId, messages }: {
         )}
       </div>
       <div className="row-control">
+        {waiting && <button type="button" onClick={() => {
+          pending.current?.abort();
+          pending.current = null;
+          setWaiting(false);
+        }}>{lang === "ko" ? "취소" : "Cancel"}</button>}
         <input
           id={id}
           type="checkbox"
@@ -127,7 +166,8 @@ function LocalToolRow({ tool, lang, testId, messages }: {
           className="switch"
           data-testid={testId}
           checked={checked}
-          onChange={(event) => setSaveFailed(!localToolPreferences().set(tool, event.currentTarget.checked))}
+          disabled={waiting}
+          onChange={(event) => void change(event.currentTarget.checked)}
         />
       </div>
     </div>

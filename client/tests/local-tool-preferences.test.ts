@@ -22,15 +22,28 @@ function fakeStorage(initial: Record<string, string> = {}) {
   return { storage, values, failures };
 }
 
-test("missing preferences and unavailable storage default all tools to enabled", () => {
+test("missing preferences and unavailable storage keep legacy tools enabled and backup disabled", () => {
   const { storage, values } = fakeStorage();
   for (const source of [storage, null]) {
     const preferences = createLocalToolPreferences(source);
     assert.equal(preferences.get("ui.home"), true);
     assert.equal(preferences.get("ui.keys"), true);
     assert.equal(preferences.get("ui.palette"), true);
+    assert.equal(preferences.get("ui.backup"), false);
   }
   assert.equal(values.size, 0);
+});
+
+test("backup reads durable opt-in before a storage event or final effect", () => {
+  const key = "rete.ui.backup.v1";
+  const { storage, values, failures } = fakeStorage({ [key]: "1" });
+  const preferences = createLocalToolPreferences(storage);
+  assert.equal(preferences.get("ui.backup"), true);
+  values.delete(key);
+  assert.equal(preferences.get("ui.backup"), false);
+  values.set(key, "1");
+  failures.read = true;
+  assert.equal(preferences.get("ui.backup"), false);
 });
 
 test("snippet access rechecks persisted consent before storage events and rejects stale panels", () => {
@@ -287,4 +300,53 @@ test("storage read errors use defaults and a later refresh restores stored value
   preferences.refresh();
   assert.equal(preferences.get("ui.home"), true);
   assert.equal(preferences.get("ui.keys"), true);
+});
+
+test("backup approval expires before queued events after re-enable or clear in another tab", () => {
+  const key = "rete.ui.backup.v1";
+  const generation = "rete.ui.backup.generation.v1";
+  const { storage, values, failures } = fakeStorage();
+  const first = createLocalToolPreferences(storage);
+  const second = createLocalToolPreferences(storage);
+  assert.ok(first.set("ui.backup", true));
+  for (const clear of [false, true]) {
+    const previous = first.backupApproval();
+    assert.ok(previous);
+    const token = values.get(generation);
+    assert.match(token!, /^[0-9a-f]{32}$/);
+    if (clear) values.clear();
+    else assert.ok(second.set("ui.backup", false));
+    assert.ok(second.set("ui.backup", true));
+    assert.notEqual(values.get(generation), token);
+    assert.equal(first.get("ui.backup"), true);
+    assert.equal(first.backupApproval(), null);
+    first.refresh();
+    const fresh = first.backupApproval();
+    assert.ok(fresh && fresh !== previous);
+    assert.ok(second.set("ui.backup", true));
+    assert.equal(first.backupApproval(), fresh);
+    first.refresh(clear ? { key: null, newValue: null } : { key, newValue: "0" });
+    assert.ok(first.backupApproval());
+    assert.notEqual(first.backupApproval(), fresh);
+  }
+  failures.read = true;
+  assert.equal(first.backupApproval(), null);
+  failures.read = false;
+  values.set(generation, "broken");
+  first.refresh();
+  assert.equal(first.get("ui.backup"), false);
+  assert.equal(first.backupApproval(), null);
+});
+
+test("backup never publishes opt-in if generation cannot be saved", () => {
+  const { storage, values } = fakeStorage();
+  const prefs = createLocalToolPreferences({
+    ...storage,
+    setItem(key, value) {
+      if (!key.includes(".generation.")) storage.setItem(key, value);
+    },
+  });
+  assert.equal(prefs.set("ui.backup", true), false);
+  assert.equal(prefs.backupApproval(), null);
+  assert.equal(values.size, 0);
 });

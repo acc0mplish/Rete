@@ -4,7 +4,13 @@ import type { ModuleId } from "../generated/moduleRegistry";
 import { api } from "../lib/api";
 import { localToolPreferences, type LocalTool } from "../lib/local-tool-preferences";
 import { OS } from "../lib/platform";
+import { store } from "../lib/store";
 import { moduleUiRegistration } from "./ui-registry";
+
+declare const __RETE_APP_LOCK_MS__: unknown;
+declare const __RETE_MANAGED_QUALITY__: unknown;
+declare const __RETE_BRANDING__: unknown;
+declare const __RETE_OTP_POLICY__: unknown;
 
 function ownerEnabled(id: ModuleId): boolean {
   return !EXCLUDED_MODULE_IDS.includes(id) && moduleUiRegistration(id)?.manifest.defaultEnabled === true;
@@ -39,6 +45,23 @@ export function localToolAvailable(tool: LocalTool): boolean {
       return import.meta.env.VITE_RETE_WORKSPACE_LAYOUT === "1" && interactiveOwnerEnabled();
     case "ui.snippets":
       return import.meta.env.VITE_RETE_LOCAL_SNIPPETS === "1" && interactiveOwnerEnabled();
+    case "ui.backup":
+      return import.meta.env.VITE_RETE_BACKUP === "1"
+        && import.meta.env.RETE_DESKTOP === true
+        && api.kind === "desktop"
+        && ownerEnabled("core.ui-shell")
+        && ownerEnabled("core.controller")
+        && (typeof __RETE_APP_LOCK_MS__ === "undefined" || __RETE_APP_LOCK_MS__ === null)
+        && (typeof __RETE_MANAGED_QUALITY__ === "undefined" || __RETE_MANAGED_QUALITY__ === null)
+        && (typeof __RETE_BRANDING__ === "undefined" || __RETE_BRANDING__ === null)
+        && (typeof __RETE_OTP_POLICY__ === "undefined" || __RETE_OTP_POLICY__ === null)
+        && store.get().app?.brandId === null
+        && typeof globalThis.crypto?.getRandomValues === "function"
+        && typeof globalThis.crypto.subtle?.digest === "function"
+        && typeof globalThis.crypto.subtle.importKey === "function"
+        && typeof globalThis.crypto.subtle.deriveKey === "function"
+        && typeof globalThis.crypto.subtle.encrypt === "function"
+        && typeof globalThis.crypto.subtle.decrypt === "function";
     case "ui.keys":
       return import.meta.env.RETE_DESKTOP
         && import.meta.env.VITE_RETE_KEYS === "1"

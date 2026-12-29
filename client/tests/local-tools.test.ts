@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { webcrypto } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -16,6 +17,7 @@ const controls = [
   ["ui.home", "local-tool-home"],
   ["ui.keys", "local-tool-keys"],
   ["ui.palette", "local-tool-palette"],
+  ["ui.backup", "local-tool-backup"],
 ] as const;
 
 interface Fixture {
@@ -25,18 +27,24 @@ interface Fixture {
   home?: string;
   keys?: string;
   palette?: string;
+  backup?: string;
+  policy?: "__RETE_MANAGED_QUALITY__" | "__RETE_BRANDING__" | "__RETE_OTP_POLICY__" | "__RETE_APP_LOCK_MS__";
+  brandId?: string;
+  appPending?: boolean;
+  noCrypto?: boolean;
   profile?: "full" | "controller" | "agent" | "web-console";
   excluded?: ModuleId[];
   inactiveOwner?: ModuleId;
 }
 
-function fixtureModules({ kind = "web", profile = "full", excluded = [], inactiveOwner }: Fixture): Plugin {
+function fixtureModules({ kind = "web", profile = "full", excluded = [], inactiveOwner, brandId, appPending }: Fixture): Plugin {
   return {
     name: "local-tools-fixture",
     enforce: "pre",
     resolveId(source) {
       if (source === "virtual:rete-module-routes") return "\0local-tools-routes";
       if (/^(?:\.\/api|\.\.\/lib\/api)(?:\.ts)?$/.test(source)) return "\0local-tools-api";
+      if (source === "../lib/store") return "\0local-tools-store";
       if (inactiveOwner && /^(?:\.\/ui-registry|\.\.\/modules\/ui-registry)(?:\.ts)?$/.test(source)) {
         return "\0local-tools-registry";
       }
@@ -48,6 +56,10 @@ function fixtureModules({ kind = "web", profile = "full", excluded = [], inactiv
       }
       if (id === "\0local-tools-api") {
         return `export const api = { kind: ${JSON.stringify(kind)}, frame: null };`;
+      }
+      if (id === "\0local-tools-store") {
+        const app = appPending ? null : { brandId: brandId ?? null };
+        return `export const store = { get: () => ({ app: ${JSON.stringify(app)} }) };`;
       }
       if (id === "\0local-tools-registry") {
         return `import { moduleUiRegistration as actual } from "/src/modules/ui-registry.ts";
@@ -65,6 +77,25 @@ function fixtureModules({ kind = "web", profile = "full", excluded = [], inactiv
 
 const windows = { kind: "desktop", platform: "Win32" } as const;
 const cases: { name: string; fixture: Fixture; expected: LocalTool[] }[] = [
+  {
+    name: "personal desktop backup with retained controls",
+    fixture: { ...windows, profile: "controller", backup: "1", home: "1", keys: "1", palette: "1" },
+    expected: ["ui.backup", "ui.home", "ui.keys", "ui.palette"],
+  },
+  { name: "backup strict flag", fixture: { ...windows, backup: "true" }, expected: [] },
+  { name: "backup web", fixture: { backup: "1" }, expected: [] },
+  { name: "backup agent", fixture: { ...windows, profile: "agent", backup: "1" }, expected: [] },
+  { name: "backup excluded shell", fixture: { ...windows, backup: "1", excluded: ["core.ui-shell"] }, expected: [] },
+  { name: "backup excluded controller", fixture: { ...windows, backup: "1", excluded: ["core.controller"] }, expected: [] },
+  { name: "backup runtime brand", fixture: { ...windows, backup: "1", brandId: "fixture" }, expected: [] },
+  { name: "backup pending app identity", fixture: { ...windows, backup: "1", appPending: true }, expected: [] },
+  { name: "backup missing Web Crypto", fixture: { ...windows, backup: "1", noCrypto: true }, expected: [] },
+  ...(["__RETE_MANAGED_QUALITY__", "__RETE_BRANDING__", "__RETE_OTP_POLICY__", "__RETE_APP_LOCK_MS__"] as const)
+    .map(policy => ({
+      name: `backup with ${policy} retains home`,
+      fixture: { ...windows, backup: "1", home: "1", policy },
+      expected: ["ui.home"] as LocalTool[],
+    })),
   { name: "web opt-in", fixture: { platform: "Win32", home: "1", keys: "1" }, expected: ["ui.home"] },
   { name: "palette-only web opt-in", fixture: { palette: "1" }, expected: ["ui.palette"] },
   {
@@ -136,13 +167,20 @@ for (const { name, fixture, expected } of cases) {
         "import.meta.env.VITE_RETE_HOME": JSON.stringify(fixture.home ?? ""),
         "import.meta.env.VITE_RETE_KEYS": JSON.stringify(fixture.keys ?? ""),
         "import.meta.env.VITE_RETE_PALETTE": JSON.stringify(fixture.palette ?? ""),
+        "import.meta.env.VITE_RETE_BACKUP": JSON.stringify(fixture.backup ?? ""),
+        ...(fixture.policy ? { [fixture.policy]: "false" } : {}),
       },
       appType: "custom",
       server: { middlewareMode: true, ws: false, watch: null },
       optimizeDeps: { noDiscovery: true, include: [] },
     });
     const navigatorDescriptor = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+    const cryptoDescriptor = Object.getOwnPropertyDescriptor(globalThis, "crypto");
     try {
+      Object.defineProperty(globalThis, "crypto", {
+        value: fixture.noCrypto ? undefined : webcrypto,
+        configurable: true,
+      });
       Object.defineProperty(globalThis, "navigator", {
         value: { platform: fixture.platform ?? "Linux x86_64", userAgent: "" },
         configurable: true,
@@ -154,7 +192,7 @@ for (const { name, fixture, expected } of cases) {
 
       for (const [tool] of controls) {
         assert.equal(localToolAvailable(tool), expected.includes(tool), tool);
-        assert.equal(localToolEnabled(tool), expected.includes(tool), tool);
+        assert.equal(localToolEnabled(tool), tool !== "ui.backup" && expected.includes(tool), tool);
       }
 
       for (const lang of ["en", "ko"] as const) {
@@ -166,13 +204,19 @@ for (const { name, fixture, expected } of cases) {
         }
         for (const toggle of switches) {
           assert.doesNotMatch(toggle, /\sdisabled(?:=|\s|\/?>)|\saria-disabled="true"/);
-          assert.match(toggle, /\s(?:checked=""|aria-checked="true")/);
+          if (toggle.includes('data-testid="local-tool-backup"')) {
+            assert.doesNotMatch(toggle, /\s(?:checked=""|aria-checked="true")/);
+          } else {
+            assert.match(toggle, /\s(?:checked=""|aria-checked="true")/);
+          }
         }
         assert.doesNotMatch(markup, /data-paid-product|data-entitlement/);
       }
     } finally {
       if (navigatorDescriptor) Object.defineProperty(globalThis, "navigator", navigatorDescriptor);
       else Reflect.deleteProperty(globalThis, "navigator");
+      if (cryptoDescriptor) Object.defineProperty(globalThis, "crypto", cryptoDescriptor);
+      else Reflect.deleteProperty(globalThis, "crypto");
       await vite.close();
     }
   });

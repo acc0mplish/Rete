@@ -1,4 +1,4 @@
-import { useId, useState, useSyncExternalStore } from "react";
+import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { BUILD_PROFILE, EXCLUDED_MODULE_IDS } from "virtual:rete-module-routes";
 import type { Backend } from "../lib/api";
 import type { Lang } from "../lib/i18n";
@@ -63,12 +63,20 @@ export function ToolbarPreferencesRows({ platform, lang }: { platform: Platform;
   const id = useId();
   const [saveFailed, setSaveFailed] = useState(false);
   const preferences = useToolbarPreferences(platform);
+  const pending = useRef<AbortController | null>(null);
+  useLayoutEffect(() => {
+    const controller = new AbortController();
+    pending.current = controller;
+    return () => controller.abort();
+  }, [platform]);
   if (import.meta.env.VITE_RETE_TOOLBAR !== "1" || !toolbarPreferencesAvailable(platform)) return null;
 
   const messages = copy[lang];
-  function save(key: keyof ToolbarPreferences, checked: boolean) {
-    const settings = toolbarPreferences();
-    setSaveFailed(!settings.set({ ...settings.get(), [key]: checked }));
+  async function save(key: keyof ToolbarPreferences, checked: boolean) {
+    if (!pending.current) return;
+    const { signal } = pending.current;
+    const saved = await toolbarPreferences().set({ [key]: checked }, signal);
+    if (!signal.aborted) setSaveFailed(!saved);
   }
 
   return (
