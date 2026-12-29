@@ -145,9 +145,12 @@ for (const [reportState, label, guidance] of [
     assert.match(html, /이전 보고의 오류/);
     assert.match(html, /이전 보고의 기능 상태<\/h3>.*<dd>사용 가능으로 보고됨<small/);
     assert.match(html, /<h3>분류 변경 이력<\/h3>.*<time dateTime="2026-12-27T01:00:00Z"[^>]*>[^<]+<\/time><\/small><p>담당자 변경<\/p>/i);
-    assert.equal(html.match(/<button\b/g)?.length, 2);
+    assert.equal(html.match(/<button\b/g)?.length, 3);
     assert.match(html, /<button\b[^>]* type="button"[^>]* aria-label="기기 상세 닫기"[^>]*>/);
     assert.match(html, /<button\b[^>]* type="button"[^>]*>설치 및 보고 보기<\/button>/);
+    const recheck = html.match(/<section\b[^>]*\bmgmt-support-recheck\b[^>]*>.*?<\/section>/)?.[0] ?? "";
+    assert.match(recheck, /<button\b[^>]* type="button"[^>]* data-testid="support-recheck"[^>]* disabled=""[^>]*>최신 기기 상태 조회<\/button>/);
+    assert.doesNotMatch(recheck, /<(?:a|form|input)\b|권한 부여|실행 승인/);
   });
 }
 

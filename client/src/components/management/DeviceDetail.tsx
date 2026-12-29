@@ -21,6 +21,7 @@ import { controllerHost } from "./featureContext.ts";
 import { DesktopHistory } from "./DesktopHistory.tsx";
 import { ReportCertificatePanel } from "./ReportCertificatePanel.tsx";
 import { RegistrationEvidence } from "./RegistrationEvidence.tsx";
+import { SupportRecheck } from "./SupportRecheck.tsx";
 import "./detail.css";
 
 const missingLabels: Record<Extract<Observation<unknown>, { kind: "missing" }>["reason"], string> = {
@@ -356,6 +357,7 @@ export function DeviceDetail({
                 lastReportAt={device.lastReportAt} />
             )}
             {!refreshing && <RegistrationEvidence device={device} />}
+            <SupportRecheck key={id} device={device} refreshing={refreshing} onRefresh={onRetry} />
 
             {!refreshing && device.preflight && (
               <PlatformChecks os={device.os} preflight={device.preflight}

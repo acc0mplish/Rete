@@ -1,0 +1,18 @@
+.mgmt-detail .mgmt-support-recheck__status {
+  display: grid;
+  gap: var(--klic-component-field-spacing-internal);
+}
+
+.mgmt-detail .mgmt-support-recheck__status:not(:empty) {
+  margin-block-start: var(--klic-component-field-spacing-internal);
+}
+
+.mgmt-detail .mgmt-support-recheck__status ul {
+  margin: 0;
+  padding-inline-start: calc(var(--klic-component-field-spacing-internal) * 3);
+}
+
+.mgmt-detail .mgmt-support-recheck button:disabled {
+  color: var(--klic-component-block-color-muted);
+  cursor: default;
+}
