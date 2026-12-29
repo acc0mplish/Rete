@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { AuditPreview } from "../../../management/auditPreview.ts";
 import {
-  ALL_AUDIT_VALUES, auditEventDescription, auditFilterFields, auditFilterOptions, defaultAuditFilters,
+  ALL_AUDIT_VALUES, auditCategories, auditEventDescription, auditFilterFields, auditFilterOptions, defaultAuditFilters,
   filterAuditRecords,
 } from "../../../management/auditRecordFilter.ts";
 import "./auditSearch.css";
@@ -14,11 +14,19 @@ const fields = [
 
 export function AuditRowSearch({ rows, disabled }: { rows: AuditPreview["rows"]; disabled: boolean }) {
   const [filters, setFilters] = useState(defaultAuditFilters);
-  const visible = filterAuditRecords(rows, filters);
+  const [category, setCategory] = useState(ALL_AUDIT_VALUES);
+  const visible = filterAuditRecords(rows, filters, category);
   return (
     <>
       {rows.length > 0 && (
         <div className="audit-search-filters" role="group" aria-label="미리보기 필터">
+          <label>분류
+            <select data-testid="audit-category" value={category} disabled={disabled}
+              onChange={event => setCategory(event.currentTarget.value)}>
+              <option value={ALL_AUDIT_VALUES}>전체</option>
+              {auditCategories.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          </label>
           {auditFilterFields.map(field => (
             <label key={field}>
               {filterLabels[field]}

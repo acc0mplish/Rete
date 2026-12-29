@@ -7,6 +7,7 @@ from contextlib import suppress
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from playwright.async_api import async_playwright, expect
+from check_audit_categories import check_categories
 CLIENT = Path(__file__).resolve().parents[2]
 PREVIEW = "/api/management/audit-preview"
 EXPORT = "/api/management/audit-export"
@@ -187,9 +188,11 @@ async def run():
                     args=["--disable-background-networking", "--no-proxy-server",
                           "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"])
                 try:
-                    context = await browser.new_context(viewport={"width": 320, "height": 800},
-                        locale="ko-KR", service_workers="block", accept_downloads=True)
-                    await exercise(context, f"http://127.0.0.1:{port}")
+                    for check in (exercise, check_categories):
+                        context = await browser.new_context(viewport={"width": 320, "height": 800},
+                            locale="ko-KR", service_workers="block", accept_downloads=True)
+                        await check(context, f"http://127.0.0.1:{port}")
+                        await context.close()
                 finally:
                     await browser.close()
         finally:

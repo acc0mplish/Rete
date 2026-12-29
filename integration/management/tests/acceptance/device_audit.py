@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise PRD-478 using a fresh setup.py directory with a built console."""
+"""Exercise device audit export and PRD-595 categories in a fresh synthetic console."""
 
 import argparse
 from contextlib import contextmanager
@@ -11,7 +11,7 @@ import signal
 import subprocess
 import sys
 import tempfile
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 sys.dont_write_bytecode = True
 from check import API, DEVICES, api, require, sign_in, spki_pin
@@ -106,6 +106,26 @@ def local_sign_in(page, subject):
     except Exception:
         raise RuntimeError(f"Synthetic OIDC login failed for {subject}") from None
 
+def check_admin_changes(page, dialog, scope, expect):
+    team = dialog.get_by_role("region", name="팀 주소록 공유 이력")
+    toggle = team.get_by_test_id("team-audit-toggle")
+    toggle.click()
+    rows = team.get_by_test_id("team-audit-row")
+    expect(rows).to_have_count(2)
+    team.get_by_test_id("team-audit-current").click()
+    for action, label in (("share", "공유"), ("revoke", "회수")):
+        team.get_by_test_id("team-audit-action").select_option(action)
+        with page.expect_response(lambda response: urlsplit(response.url).path == API + "/team-book-audit") as pending:
+            team.get_by_test_id("team-audit-apply").click()
+        result = check_response(pending.value, scope)
+        require(parse_qs(urlsplit(pending.value.url).query) ==
+                {"device": ["pc1"], "generation": ["1"], "action": [action]}, "Unexpected admin audit query")
+        require(result["total"] == 1 and result["items"][0]["generation"] == 1, "Unexpected admin audit scope")
+        expect(rows.locator("strong")).to_have_text([label])
+        expect(rows).to_contain_text("audit-fixture-team")
+    toggle.click()
+    expect(rows).to_have_count(0)
+
 def check_browser(admin, viewer, seed, expect):
     local_sign_in(admin, "u1")
     session = api(admin, "/me")
@@ -126,29 +146,37 @@ def check_browser(admin, viewer, seed, expect):
             and type(query["from"]) is int and type(query["until"]) is int,
             "Preview request must bind pc1 generation 1 and a millisecond window")
     require(set(body) == {"previewId", "rows"} and isinstance(body["previewId"], str)
-            and body["previewId"] and isinstance(body["rows"], list) and len(body["rows"]) == 1,
-            "Expected one row and an opaque preview handle")
-    received = body["rows"][0].get("receivedAt")
-    require(type(received) is int and seed["earliest"] <= received <= seed["latest"]
-            and query["from"] <= received < query["until"], "Audit receipt timestamp outside expected window")
-    rows = [seed["row"] | {"receivedAt": received}]
-    require(body["rows"] == rows, "Preview differs from the allowlisted synthetic event")
+            and body["previewId"] and len(body["rows"]) == len(seed["rows"]), "Unexpected preview response")
+    rows = []
+    for sent, row in zip(seed["rows"], body["rows"], strict=True):
+        received = row.get("receivedAt")
+        require(type(received) is int and seed["earliest"] <= received <= seed["latest"]
+                and query["from"] <= received < query["until"], "Audit receipt timestamp outside expected window")
+        rows.append(sent | {"receivedAt": received})
+    require(body["rows"] == rows, "Preview differs from the allowlisted synthetic events")
     rendered = dialog.get_by_test_id("audit-preview-rows")
-    expect(rendered).to_be_visible()
     row = rendered.locator(":scope > li")
-    expect(row).to_have_count(1)
-    expect(row.locator("dl > div > dt")).to_have_text(list(AUDIT_FIELDS.values()))
-    values = [rows[0][field] for field in AUDIT_FIELDS]
-    expect(row.locator("dl > div > dd")).to_have_text(["없음" if value == "" else str(value) for value in values])
+    expect(row).to_have_count(len(rows))
+    category = dialog.get_by_test_id("audit-category")
+    for index, value in enumerate(("session", "file", "port", "security")):
+        category.select_option(value)
+        expect(row).to_have_count(1)
+        require(row.locator("dt").evaluate_all("(nodes) => nodes.map(node => node.firstChild.textContent)")
+                == list(AUDIT_FIELDS.values()), "Audit field labels differ")
+        values = [rows[index][field] for field in AUDIT_FIELDS]
+        expect(row.locator("dd")).to_have_text(["없음" if item == "" else str(item) for item in values])
     handle = {"previewId": body["previewId"]}
+    check_admin_changes(admin, dialog, scope, expect)
     local_sign_in(viewer, "u2")
     session = api(viewer, "/me")
     require(session["principal"]["role"] == "viewer", "Expected a synthetic viewer")
     viewer_dialog = open_device(viewer, expect)
-    for test_id in ("audit-preview-load", "audit-preview-rows", "audit-export-download"):
+    for test_id in ("audit-preview-load", "audit-preview-rows", "audit-export-download", "audit-category",
+                    "team-audit-toggle"):
         expect(viewer_dialog.get_by_test_id(test_id)).to_have_count(0)
     for path, payload in ((PREVIEW, query), (EXPORT, handle)):
         check_denied(viewer, path, session["scopeRevision"], payload)
+    api(viewer, "/team-book-audit?device=pc1&generation=1", expected=403, revision=session["scopeRevision"])
 
     with admin.expect_download() as saved, admin.expect_response(
         lambda response: matches_post(response, EXPORT)
@@ -187,13 +215,14 @@ def main():
             try:
                 pages = []
                 for _ in ("admin", "viewer"):
-                    context = browser.new_context(service_workers="block", accept_downloads=True)
+                    context = browser.new_context(viewport={"width": 320, "height": 800},
+                                                  service_workers="block", accept_downloads=True)
                     context.route("**/*", local_only)
                     pages.append(context.new_page())
                 check_browser(*pages, seed, expect)
             finally:
                 browser.close()
-    print("PASS PRD-478 mTLS audit, admin preview and download, viewer denial, and consumed handle denial")
+    print("PASS mTLS audit categories, full export, viewer denial, and consumed handle denial")
 
 if __name__ == "__main__":
     main()

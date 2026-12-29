@@ -6,6 +6,7 @@ import { createRegistry } from '../../registry.mjs';
 import { makeAuditRecord } from '../../registry/device-audit-fixture.mjs';
 
 export function provisionAuditGroup(config) {
+  config.memberTeams = [{ id: 'audit-fixture-team', label: 'Synthetic audit team', memberIds: ['m2'] }];
   const registry = createRegistry({ ...config, serviceReaders: [], syntheticDeviceAudits: true });
   try {
     const [admin] = config.members;
@@ -15,6 +16,14 @@ export function provisionAuditGroup(config) {
       targets: [{ id, editVersion }], changes: { group: 'Synthetic group' },
     });
     assert.equal(result.updated, 1);
+    const teamId = config.memberTeams[0].id;
+    const shared = registry.teamBook(admin, {
+      action: 'share', revision: registry.teamBook(admin).revision, id, teamId,
+      editVersion: registry.detail(admin, id).device.editVersion,
+    });
+    const grant = shared.items.find(row => row.id === id && row.teamId === teamId && row.generation === 1);
+    assert(grant, 'Synthetic device share missing');
+    registry.teamBook(admin, { action: 'revoke', revision: shared.revision, grantId: grant.grantId });
   } finally {
     registry.close();
   }
@@ -24,8 +33,15 @@ export async function seedDeviceAudit(directory) {
   const [ca, cert, key] = await Promise.all(
     ['ca.pem', 'pc1.pem', 'pc1.key'].map(name => readFile(join(directory, name))),
   );
-  const record = makeAuditRecord(undefined, { timestamp: Math.floor(Date.now() / 1000) });
-  const payload = JSON.stringify({ id: 'pc1', generation: 1, first: 1, records: [record] });
+  const timestamp = Math.floor(Date.now() / 1000);
+  const records = [];
+  for (const [event, module, summary] of [
+    [0, 'terminal', null], [8, 'files.manager', [1, 8192]],
+    [8, 'net.port-forward', [2, 4096]], [9, '', null],
+  ]) {
+    records.push(makeAuditRecord(records.at(-1)?.hash, { timestamp, event, module, summary }));
+  }
+  const payload = JSON.stringify({ id: 'pc1', generation: 1, first: 1, records });
   const earliest = Date.now();
   const [status, body] = await new Promise((resolve, reject) => {
     const req = request({
@@ -44,7 +60,8 @@ export async function seedDeviceAudit(directory) {
     req.end(payload);
   });
   assert.equal(status, 200, 'Synthetic mTLS audit ingestion failed');
-  assert.deepEqual(body, { accepted: 1, duplicate: 0, next: 2, head: record.hash });
-  const { timestamp, event, module, reason } = record;
-  return { earliest, latest: Date.now(), row: { source: 'device', sequence: 1, timestamp, event, module, reason } };
+  assert.deepEqual(body, { accepted: records.length, duplicate: 0, next: records.length + 1, head: records.at(-1).hash });
+  const rows = records.map(({ event, module, reason }, index) =>
+    ({ source: 'device', sequence: index + 1, timestamp, event, module, reason }));
+  return { earliest, latest: Date.now(), rows };
 }

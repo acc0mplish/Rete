@@ -9,6 +9,32 @@ export const defaultAuditFilters: AuditRecordFilters = {
   event: ALL_AUDIT_VALUES, module: ALL_AUDIT_VALUES, reason: ALL_AUDIT_VALUES,
 };
 
+export const auditCategories = [
+  { value: "session", label: "세션" },
+  { value: "file", label: "파일 사용 요약" },
+  { value: "port", label: "포트 사용 요약" },
+  { value: "security", label: "보안 경보" },
+] as const;
+
+export function auditRecordCategory(row: AuditRow): typeof auditCategories[number]["value"] | undefined {
+  const { event, module } = row;
+  switch (event) {
+    case 0:
+    case 1:
+      return "session";
+    case 8:
+      if (module === "files.manager") return "file";
+      if (module === "net.port-forward") return "port";
+      return undefined;
+    case 2:
+    case 6:
+    case 9:
+      return "security";
+    case 7:
+      return auditEventDescription(row) === undefined ? undefined : "security";
+  }
+}
+
 // AuditEventValue, re-exported by crates/rete-audit/src/lib.rs.
 const eventLabels: Readonly<Partial<Record<number, string>>> = {
   0: "세션 시작",
@@ -39,7 +65,7 @@ export function auditFilterOptions(rows: AuditPreview["rows"], field: AuditFilte
   return Array.from(labels, ([value, label]) => ({ value, label }));
 }
 
-export function filterAuditRecords(rows: AuditPreview["rows"], filters: AuditRecordFilters) {
-  return rows.filter(row => auditFilterFields.every(field =>
-    filters[field] === ALL_AUDIT_VALUES || String(row[field]) === filters[field]));
+export function filterAuditRecords(rows: AuditPreview["rows"], filters: AuditRecordFilters, category = ALL_AUDIT_VALUES) {
+  return rows.filter(row => (category === ALL_AUDIT_VALUES || auditRecordCategory(row) === category) &&
+    auditFilterFields.every(field => filters[field] === ALL_AUDIT_VALUES || String(row[field]) === filters[field]));
 }

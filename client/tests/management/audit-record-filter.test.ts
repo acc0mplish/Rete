@@ -43,3 +43,30 @@ test("derives distinct choices from approved records and describes only matching
   assert.equal(auditEventDescription({ ...rows[0], reason: 4 }), undefined);
   assert.equal(auditEventDescription({ ...rows[0], event: 10 }), undefined);
 });
+
+test("categorizes approved events with exact summary modules and intersects existing filters", () => {
+  const events = [
+    [0, "terminal", 255], [1, "terminal", 255],
+    [8, "files.manager", 255], [8, "net.port-forward", 255], [8, "terminal", 255],
+    [2, "files.manager", 5], [6, "", 255], [7, "ui.branding", 7], [9, "", 255],
+    [3, "", 255], [4, "files.manager", 255], [5, "net.port-forward", 255],
+  ] as const;
+  const categorized = parseAuditPreview({
+    previewId: preview.previewId,
+    rows: events.map(([event, module, reason], index) => ({
+      ...base, sequence: index + 1, event, module, reason,
+    })),
+  }, query);
+  assert.ok(categorized);
+  const select = (category: string, filters = defaultAuditFilters) =>
+    filterAuditRecords(categorized.rows, filters, category).map(row => row.sequence);
+  assert.deepEqual(select("session"), [1, 2]);
+  assert.deepEqual(select("file"), [3]);
+  assert.deepEqual(select("port"), [4]);
+  assert.deepEqual(select("security"), [6, 7, 8, 9]);
+  assert.deepEqual(select("security", { ...defaultAuditFilters, module: "", reason: "255" }), [7, 9]);
+  assert.deepEqual(select("file", { ...defaultAuditFilters, event: "2" }), []);
+  assert.deepEqual(select("unknown"), []);
+  const fullExport = { version: 1, rows: categorized.rows };
+  assert.equal(matchedAuditExport(fullExport, categorized, query), JSON.stringify(fullExport));
+});
