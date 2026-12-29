@@ -14,6 +14,40 @@ export type AssetExceptionProps = {
 const DEVICE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const UNAVAILABLE = { ok: false, error: { status: 503, code: "unavailable" } } as const;
 
+type ExceptionDelta = {
+  kind: "set" | "cleared" | "changed" | "same";
+  ownerChanged: boolean;
+  reasonChanged: boolean;
+  retryChanged: boolean;
+  timeChanged: boolean;
+};
+
+export function exceptionDelta(
+  previous: EnrollmentException | undefined,
+  current: EnrollmentException,
+): ExceptionDelta | null {
+  const id = current?.id;
+  if (typeof id !== "string" || !DEVICE_ID.test(id) ||
+      !validEnrollmentException(previous, id, null) || !validEnrollmentException(current, id, null) ||
+      previous.siteId !== current.siteId || previous.scopeRevision !== current.scopeRevision) {
+    return null;
+  }
+
+  const ownerChanged = previous.ownerId !== current.ownerId;
+  const reasonChanged = previous.reason !== current.reason;
+  const retryChanged = previous.retry !== current.retry;
+  const timeChanged = previous.changedAt !== current.changedAt;
+  let kind: ExceptionDelta["kind"] = "same";
+  if (ownerChanged && previous.ownerId === null) {
+    kind = "set";
+  } else if (ownerChanged && current.ownerId === null) {
+    kind = "cleared";
+  } else if (ownerChanged || reasonChanged || retryChanged || timeChanged) {
+    kind = "changed";
+  }
+  return { kind, ownerChanged, reasonChanged, retryChanged, timeChanged };
+}
+
 export function canReadAssetException({ inventory, session, id, record }: AssetExceptionProps): boolean {
   return session.principal.role === "admin" && session.permissions.organization === true &&
     session.enrollmentExceptionSupported === true && typeof inventory.enrollmentException === "function" &&

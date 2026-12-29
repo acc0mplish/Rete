@@ -44,3 +44,28 @@
   flex-wrap: wrap;
   max-inline-size: 100%;
 }
+
+.rm-asset-exception-delta {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: calc(var(--klic-component-field-spacing-internal) / 2);
+  min-inline-size: 0;
+  margin-block: var(--klic-component-field-spacing-internal);
+  padding: var(--klic-component-field-spacing-internal);
+  border: 1px solid var(--klic-component-block-color-border);
+  border-radius: var(--klic-component-card-radius-default);
+  background: var(--klic-component-card-background-default);
+  overflow-wrap: anywhere;
+}
+
+.rm-asset-exception-delta > * {
+  margin: 0;
+}
+
+.rm-asset-exception-delta :is(ul, ol) {
+  padding-inline-start: calc(var(--klic-component-field-spacing-internal) * 2);
+}
+
+.rm-asset-exception-delta li + li {
+  margin-block-start: calc(var(--klic-component-field-spacing-internal) / 2);
+}
