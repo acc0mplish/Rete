@@ -8,6 +8,9 @@ import { IconExpand, IconShrink, IconToolbar } from "./Icons";
 import { Popover } from "./Popover";
 import { useToolbarPreferences } from "./ToolbarPreferences";
 const LocalPower = import.meta.env.VITE_RETE_LOCAL_POWER === "1" ? lazy(() => import("./LocalPower")) : null;
+const KeystrokeDisplay = import.meta.env.VITE_RETE_KEYSTROKE === "1"
+  ? lazy(() => import("./KeystrokeDisplay"))
+  : null;
 /** 桌面、终端和单独窗口共用。只有网页版的应用弹窗从顶部唤出工具栏。 */
 export function SessionToolbar({ fullscreen, popout = false, application = false, children }: {
   fullscreen: boolean;
@@ -42,6 +45,9 @@ export function SessionToolbar({ fullscreen, popout = false, application = false
       {edge && !pinned && <div className="hot-edge" data-edge={edge} />}
       <header ref={bar} className={classes.join(" ")} data-edge={edge}>
         {children}
+        {KeystrokeDisplay && !popout && !application && (
+          <Suspense fallback={null}><KeystrokeDisplay toolbar={bar} /></Suspense>
+        )}
         {LocalPower && powerStateEnabled && (
           <Suspense fallback={null}><LocalPower toolbar={bar} /></Suspense>
         )}

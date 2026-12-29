@@ -1,0 +1,26 @@
+.keystroke-display {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+  max-inline-size: 100%;
+}
+
+.keystroke-display > button {
+  white-space: normal;
+}
+
+.keystroke-display > button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+
+.keystroke-display-status:not(:empty) {
+  padding: 3px 8px;
+  color: var(--text);
+  background: var(--sunken);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  font-size: 13px;
+  pointer-events: none;
+}
