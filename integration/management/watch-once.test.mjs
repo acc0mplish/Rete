@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { rootCertificates } from 'node:tls';
 import { parseArgs, runReporter } from './report.mjs';
 import { openWatchJournal } from './watch-journal.mjs';
+import { runWatchOnce } from './watch-once.mjs';
 
 const watch = { once: true, watchOnce: true };
 const posix = { skip: process.platform === 'win32' };
@@ -162,6 +163,84 @@ test('invalid lease deadlines and unconfirmed start never send a report', posix,
   }
   assert.equal(await sequence(), 5);
 });
+
+for (const boundary of [
+  {
+    name: 'wall clock moves backward immediately before start',
+    expireAt: 'persist',
+    events: ['claim', 'persist', 'close'],
+    phases: ['starting'],
+  },
+  {
+    name: 'monotonic clock reaches the deadline during the sending record',
+    expireAt: 'sending',
+    events: ['claim', 'persist', 'start', 'sending', 'close'],
+    phases: ['starting', 'sending'],
+  },
+  {
+    name: 'monotonic clock exceeds the deadline after the report is sent',
+    expireAt: 'report',
+    events: ['claim', 'persist', 'start', 'sending', 'report', 'close'],
+    phases: ['starting', 'sending'],
+  },
+]) {
+  test('watch expires when the ' + boundary.name, posix, async (t) => {
+    const { config, phases } = await fixture(t);
+    const initialWall = Date.UTC(2026, 0, 1);
+    const initialMonotonic = 500;
+    let wall = initialWall;
+    let monotonic = initialMonotonic;
+    t.mock.method(Date, 'now', () => wall);
+    t.mock.method(performance, 'now', () => monotonic);
+    const timer = new AbortController();
+    const timeout = t.mock.method(AbortSignal, 'timeout', () => timer.signal);
+    const leased = offer();
+    const remaining = Date.parse(leased.expiresAt) - initialWall;
+    const events = [];
+
+    await assert.rejects(runWatchOnce({
+      url: new URL(config.endpoint),
+      tls: {},
+      body: { id: config.id, generation: config.generation, sequence: 2 },
+      state: config.state,
+      signal: new AbortController().signal,
+      lease: async (_url, _tls, body) => {
+        events.push(body.action);
+        return { state: body.action === 'claim' ? 'leased' : 'started', ...leased };
+      },
+      journal: async (path, record) => {
+        const journal = await openWatchJournal(path, record);
+        if (boundary.expireAt === 'persist') wall = initialWall + 2;
+        return {
+          async append(phase) {
+            events.push(phase);
+            await journal.append(phase);
+            if (phase === 'sending' && boundary.expireAt === 'sending') {
+              monotonic = initialMonotonic + remaining;
+            }
+          },
+          async close() {
+            await journal.close();
+            events.push('close');
+          },
+        };
+      },
+      persistSequence: async () => {
+        events.push('persist');
+        if (boundary.expireAt === 'persist') wall = initialWall + 1;
+      },
+      send: async () => {
+        events.push('report');
+        if (boundary.expireAt === 'report') monotonic = initialMonotonic + remaining + 1;
+      },
+    }), { name: 'Error', message: 'Report lease expired' });
+
+    assert.deepEqual(timeout.mock.calls.map(call => call.arguments), [[remaining]]);
+    assert.equal(timer.signal.aborted, false);
+    assert.deepEqual(events, boundary.events);
+    assert.deepEqual(await phases(leased.operationId), boundary.phases);
+  });
+}
 
 for (const boundary of [
   { name: 'starting persisted', phase: 'starting', sequence: 1, starts: 0, sends: 0 },

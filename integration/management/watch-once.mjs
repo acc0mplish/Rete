@@ -11,18 +11,25 @@ export async function runWatchOnce({
   const claim = { id, generation, sequence, requestId: randomUUID(), action: 'claim' };
   signal.throwIfAborted();
   const reply = await requestLease(url, tls, claim, signal);
+  const claimedAt = performance.now();
+  let lastWallTime = Date.now();
   signal.throwIfAborted();
   if (!validWatchReply(reply, 'claim')) throw new Error('Invalid report lease claim');
   if (reply.state === 'idle') return { state: 'idle' };
 
   const { operationId, attempt, expiresAt } = reply;
   const expiry = Date.parse(expiresAt);
-  const remaining = expiry - Date.now();
+  const remaining = expiry - lastWallTime;
   if (remaining <= 0 || remaining > maxLeaseMs) throw new Error('Invalid report lease deadline');
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(remaining)]);
   const checkDeadline = () => {
     deadline.throwIfAborted();
-    if (Date.now() >= expiry) throw new Error('Report lease expired');
+    const wallTime = Date.now();
+    if (wallTime < lastWallTime || wallTime >= expiry ||
+        performance.now() - claimedAt >= remaining) {
+      throw new Error('Report lease expired');
+    }
+    lastWallTime = wallTime;
   };
 
   const openJournal = journal ?? (await import('./watch-journal.mjs')).openWatchJournal;
