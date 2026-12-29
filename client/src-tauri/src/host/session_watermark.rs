@@ -161,3 +161,7 @@ pub fn compose(
 #[cfg(test)]
 #[path = "session_watermark_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "session_watermark_evidence_tests.rs"]
+mod evidence_tests;
