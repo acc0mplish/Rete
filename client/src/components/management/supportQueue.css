@@ -1,0 +1,59 @@
+.mgmt-support-queue {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: var(--klic-component-field-spacing-internal);
+  padding: var(--klic-component-card-spacing-default);
+  background: var(--klic-component-card-background-default);
+  color: var(--klic-semantic-color-text);
+  font: var(--klic-component-text-body-font-size) var(--klic-component-text-body-font-family), system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+
+.mgmt-support-queue article {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-inline-size: 0;
+  padding: var(--klic-component-card-spacing-default);
+  border: 1px solid var(--klic-semantic-color-border);
+  border-radius: var(--klic-component-card-radius-default);
+}
+
+.mgmt-support-queue :is(h2, h3, p) {
+  margin: 0;
+}
+
+.mgmt-support-queue p:empty {
+  display: none;
+}
+
+.mgmt-support-queue :is(p, details, .mgmt-support-queue-actions) {
+  margin-block-start: var(--klic-component-field-spacing-internal);
+}
+
+.mgmt-support-queue :is(summary, button) {
+  cursor: pointer;
+}
+
+.mgmt-support-queue button {
+  max-inline-size: 100%;
+  min-block-size: var(--klic-component-button-size-lg-height);
+  padding-inline: var(--klic-component-field-spacing-internal);
+  border: 1px solid var(--klic-component-input-border-default);
+  border-radius: var(--klic-component-card-radius-default);
+  background: var(--klic-component-card-background-default);
+  color: inherit;
+  font: inherit;
+}
+
+.mgmt-support-queue :is(button, summary):focus-visible {
+  outline: 2px solid var(--klic-component-interaction-focus-color);
+  outline-offset: 2px;
+}
+
+.mgmt-support-queue-actions,
+.mgmt-support-queue-actions [role="group"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--klic-component-field-spacing-internal);
+}

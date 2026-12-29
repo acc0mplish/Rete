@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { createActiveBindingGuard, createOrganizationGuard } from './binding-integrity.mjs'
 import { advanceSupport, projectSupport, staleSupport, supportActions, supportRevision } from './support-lifecycle.mjs'
+import { prepareSupportHistory, supportReviewRevision } from './support-history.mjs'
 import { prepareSupportReceipts, requireSupportWrite, supportTransaction } from './support-receipts.mjs'
 import { fail, isDeviceId, isSiteId } from './validation.mjs'
 
@@ -35,7 +36,7 @@ export function createSupportQueue({ db, registry, organizationId, synthetic, ve
   if (synthetic !== true || !isDeviceId(organizationId) || typeof verifyContext !== 'function') denied()
   const checkOrganization = createOrganizationGuard(db, organizationId)
   const checkBinding = createActiveBindingGuard(db, organizationId)
-  const audit = supportTransaction(db, () => {
+  const { audit, history } = supportTransaction(db, () => {
     checkOrganization()
     db.exec(`
       CREATE TABLE IF NOT EXISTS support_queue (
@@ -60,7 +61,7 @@ export function createSupportQueue({ db, registry, organizationId, synthetic, ve
         PRIMARY KEY (site, actor)
       ) STRICT;
     `)
-    return prepareSupportReceipts(db)
+    return { audit: prepareSupportReceipts(db), history: prepareSupportHistory(db) }
   })
   const current = `
     FROM assignment AS a JOIN installation AS i USING (id, generation)
@@ -75,16 +76,23 @@ export function createSupportQueue({ db, registry, organizationId, synthetic, ve
   const find = db.prepare('SELECT * FROM support_queue WHERE binding = ?')
   // Registration replaces the assignment. Only pending cleanup survives on its original binding.
   const pending = '(owner IS NOT NULL OR (revoked = 1 AND host_stop = 0))'
+  const verified = 'binding NOT IN (SELECT binding FROM support_legacy_quarantine)'
   const retired = `
     SELECT q.* FROM support_queue AS q
-    WHERE q.site = ? AND ${pending}
+    WHERE q.site = ? AND ${pending} AND ${verified}
       AND NOT EXISTS (SELECT 1 FROM assignment AS a WHERE a.binding = q.binding)
   `
   const backlog = db.prepare(`${retired} ORDER BY device_id, generation`)
   const cleanup = db.prepare(`${retired} AND device_id = ? AND generation = ?`)
+  // Include return moves too. A same-site quarantine without a move cannot
+  // independently establish that the current installation ever changed sites.
+  const moved = `(q.site <> ? OR EXISTS (
+    SELECT 1 FROM enrollment_event e WHERE e.id = q.device_id
+      AND e.generation = q.generation AND e.kind = 'moved'
+  ))`
   const otherPending = db.prepare(`
-    SELECT 1 FROM support_queue WHERE device_id = ? AND generation = ? AND binding <> ?
-      AND ${pending} LIMIT 1
+    SELECT q.* FROM support_queue q WHERE device_id = ? AND generation = ? AND binding <> ?
+      AND (${verified} OR ${moved})
   `)
   const add = db.prepare(`
     INSERT INTO support_queue (binding, device_id, site, generation, revision) VALUES (?, ?, ?, ?, 1)
@@ -95,7 +103,7 @@ export function createSupportQueue({ db, registry, organizationId, synthetic, ve
   `)
   const blocked = db.prepare('SELECT 1 FROM support_offboarded WHERE site = ? AND actor = ?')
   const block = db.prepare('INSERT INTO support_offboarded VALUES (?, ?)')
-  const owned = db.prepare('SELECT * FROM support_queue WHERE site = ? AND owner = ? ORDER BY binding')
+  const owned = db.prepare(`SELECT * FROM support_queue WHERE site = ? AND owner = ? AND ${verified} ORDER BY binding`)
 
   function authorize(principal, site, role, target) {
     checkOrganization()
@@ -126,60 +134,98 @@ export function createSupportQueue({ db, registry, organizationId, synthetic, ve
     return next
   }
 
-  return Object.freeze({
-    list(principal, site) {
-      if (!isSiteId(site)) invalid()
-      return supportTransaction(db, () => {
-        const { actor, role } = authorize(principal, site)
-        const requests = list.all(site).map(target => {
-          checkBinding(target)
-          return projectSupport(find.get(target.binding), actor)
-        })
-        if (role === 'dispatcher') {
-          for (const row of backlog.all(site)) requests.push(projectSupport(row, actor))
-        }
-        return requests
-      }, 'BEGIN')
-    },
-    mutate(principal, input) {
-      const command = parseCommand(input)
-      const { action, site, deviceId, generation, revision, authorityRevision } = command
-      const role = ['host-ack', 'host-stop'].includes(action) ? 'host'
-        : ['open', 'revoke', 'offboard'].includes(action) ? 'dispatcher' : 'operator'
-      return supportTransaction(db, () => {
-        const original = ['revoke', 'offboard', 'host-stop'].includes(action)
-          && cleanup.all(site, deviceId, generation).find(row => supportRevision(row) === revision)
-        const target = original || findBinding.get(site, deviceId, generation)
-        const authority = authorize(principal, site, role, target ?? {})
-        if (!target) missing()
-        if (!original) checkBinding(target)
-        if (authority.revision !== authorityRevision) staleSupport()
-        const row = find.get(target.binding)
-        if ((row ? supportRevision(row) : null) !== revision) staleSupport()
-        if (action === 'open' && otherPending.get(deviceId, generation, target.binding)) staleSupport()
-        if (action === 'offboard' && !row.owner) staleSupport()
+  function reviewedRows(site, authority) {
+    const items = list.all(site).map(target => {
+      checkBinding(target)
+      return history.project(find.get(target.binding), authority, false)
+    })
+    if (authority.role === 'dispatcher') {
+      for (const row of history.retired.all(site)) items.push(history.project(row, authority, true))
+    }
+    return { site, reviewRevision: supportReviewRevision(site, authority), items }
+  }
 
-        const currentAuthority = authorize(principal, site, role, target)
-        if (currentAuthority.identity !== authority.identity || currentAuthority.revision !== authority.revision) {
-          staleSupport()
-        }
-        if (action === 'open') {
-          requireSupportWrite(add.run(target.binding, deviceId, site, generation))
-          const opened = find.get(target.binding)
-          audit(opened, action, authority.actor, hash(authority.revision), null)
-          return projectSupport(opened, authority.actor)
-        }
-        if (action === 'offboard') {
-          requireSupportWrite(block.run(site, row.owner))
-          let selected
-          for (const assigned of owned.all(site, row.owner)) {
-            const next = update(assigned, action, authority)
-            if (next.binding === row.binding) selected = next
-          }
-          return projectSupport(selected, authority.actor)
-        }
-        return projectSupport(update(row, action, authority), authority.actor)
+  function listQueue(principal, site, reviewed) {
+    if (!isSiteId(site)) invalid()
+    return supportTransaction(db, () => {
+      const authority = authorize(principal, site)
+      history.verify(site)
+      if (reviewed) {
+        const view = reviewedRows(site, authority)
+        const current = authorize(principal, site)
+        if (view.reviewRevision !== supportReviewRevision(site, current)) staleSupport()
+        return view
+      }
+      const { actor, role } = authority
+      const requests = list.all(site).map(target => {
+        checkBinding(target)
+        return projectSupport(find.get(target.binding), actor)
       })
-    },
+      if (role === 'dispatcher') {
+        for (const row of backlog.all(site)) requests.push(projectSupport(row, actor))
+      }
+      return requests
+    }, 'BEGIN')
+  }
+
+  function mutateQueue(principal, input, reviewed) {
+    const command = parseCommand(input)
+    const { action, site, deviceId, generation, revision, authorityRevision } = command
+    const role = ['host-ack', 'host-stop'].includes(action) ? 'host'
+      : ['open', 'revoke', 'offboard'].includes(action) ? 'dispatcher' : 'operator'
+    return supportTransaction(db, () => {
+      const original = ['revoke', 'offboard', 'host-stop'].includes(action)
+        && cleanup.all(site, deviceId, generation).find(row => supportRevision(row) === revision)
+      const target = original || findBinding.get(site, deviceId, generation)
+      const authority = authorize(principal, site, role, target ?? {})
+      history.verify(site)
+      if (!target) missing()
+      if (!original) checkBinding(target)
+      if (!reviewed) {
+        if (authority.revision !== authorityRevision) staleSupport()
+      } else if (action === 'open' || role === 'host' ||
+          authorityRevision !== supportReviewRevision(site, authority)) staleSupport()
+      const row = find.get(target.binding)
+      if ((row ? supportRevision(row) : null) !== revision) staleSupport()
+      if (action === 'open' || action === 'claim') {
+        for (const prior of otherPending.all(deviceId, generation, target.binding, site)) {
+          if (!history.released(prior)) staleSupport()
+        }
+      }
+      if (action === 'offboard' && !row.owner) staleSupport()
+
+      const currentAuthority = authorize(principal, site, role, target)
+      if (currentAuthority.identity !== authority.identity || currentAuthority.revision !== authority.revision) {
+        staleSupport()
+      }
+      const result = next => !reviewed
+        ? projectSupport(next, authority.actor)
+        : reviewedRows(site, currentAuthority)
+      if (action === 'open') {
+        requireSupportWrite(add.run(target.binding, deviceId, site, generation))
+        history.record(target.binding)
+        history.verify(site)
+        const opened = find.get(target.binding)
+        audit(opened, action, authority.actor, hash(authority.revision), null)
+        return result(opened)
+      }
+      if (action === 'offboard') {
+        requireSupportWrite(block.run(site, row.owner))
+        let selected
+        for (const assigned of owned.all(site, row.owner)) {
+          const next = update(assigned, action, authority)
+          if (next.binding === row.binding) selected = next
+        }
+        return result(selected)
+      }
+      return result(update(row, action, authority))
+    })
+  }
+
+  return Object.freeze({
+    list: (principal, site) => listQueue(principal, site, false),
+    mutate: (principal, input) => mutateQueue(principal, input),
+    listReviewed: (principal, site) => listQueue(principal, site, true),
+    mutateReviewed: (principal, input) => mutateQueue(principal, input, true),
   })
 }
