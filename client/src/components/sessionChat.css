@@ -1,0 +1,76 @@
+.session-chat {
+  --chat-gap: var(--klic-component-field-spacing-internal, .5rem);
+  --chat-border: var(--klic-component-block-color-border, var(--border));
+  --chat-radius: var(--klic-component-card-radius-default, var(--r-md));
+  display: grid;
+  gap: var(--chat-gap);
+  min-inline-size: 0;
+  padding: var(--chat-gap);
+  border: 1px solid var(--chat-border);
+  border-radius: var(--chat-radius);
+  background: var(--klic-component-block-color-surface, var(--well));
+  color: var(--klic-component-block-color-text, var(--text));
+  overflow-wrap: anywhere;
+}
+
+.session-chat :is(h2, p, ul) {
+  margin: 0;
+}
+
+.session-chat h2 {
+  font-size: 1rem;
+}
+
+.session-chat__history {
+  max-block-size: 16rem;
+  overflow: auto;
+  border: 1px solid var(--chat-border);
+  border-radius: var(--chat-radius);
+  padding: var(--chat-gap);
+}
+
+.session-chat__history ul {
+  display: grid;
+  gap: var(--chat-gap);
+  list-style: none;
+  padding: 0;
+}
+
+.session-chat__history li p {
+  white-space: pre-wrap;
+  unicode-bidi: plaintext;
+}
+
+.session-chat :is(form, label) {
+  display: grid;
+  gap: var(--chat-gap);
+  min-inline-size: 0;
+}
+
+.session-chat textarea {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-inline-size: 0;
+  resize: vertical;
+  font: inherit;
+  color: inherit;
+  background: var(--klic-component-block-color-surface, var(--well));
+  border: 1px solid var(--klic-component-block-color-control-border, var(--border-2));
+  border-radius: var(--chat-radius);
+  padding: var(--chat-gap);
+}
+
+.session-chat button {
+  justify-self: start;
+  max-inline-size: 100%;
+  white-space: normal;
+}
+
+.session-chat :focus-visible {
+  outline: 2px solid var(--klic-component-interaction-focus-color, var(--primary, Highlight));
+  outline-offset: 2px;
+}
+
+.session-chat [role="alert"] {
+  color: var(--klic-component-block-color-danger, var(--bad));
+}
