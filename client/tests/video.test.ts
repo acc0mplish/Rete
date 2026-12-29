@@ -48,6 +48,104 @@ function playback(t: TestContext, initiallySilent = false) {
   return { players, push, decoders, keys, unsupported, failures, drawn, sizes, draws, enhanced };
 }
 
+test("a display switch reports size once on the next decoded output without resetting", (t) => {
+  const { players: [player], push, decoders, sizes, draws, keys } = playback(t, true);
+  push(0, 1, true);
+  const decoder = decoders[0];
+  const output = () => {
+    const frame = { timestamp: decoder.submitted.at(-1), displayWidth: 64, displayHeight: 64, close() {} };
+    decoder.callbacks.output(frame);
+    return frame;
+  };
+  const first = output();
+  assert.deepEqual(sizes, [[0, 64, 64]]);
+  assert.ok("requestFrameSize" in player && typeof player.requestFrameSize === "function",
+    "player must support one-shot frame size requests");
+  player.requestFrameSize();
+  player.setLayout({ w: 32, h: 32 }, "medium");
+  assert.equal(draws.length, 2);
+  assert.equal(draws[1][0], first);
+  push(0, 2);
+  assert.equal(decoders.length, 1);
+  assert.equal(decoder.state, "configured");
+  assert.equal(decoder.submitted.length, 2);
+  assert.deepEqual(keys, []);
+  assert.deepEqual(sizes, [[0, 64, 64]], "neither redraw nor submission is decoded output");
+  const second = output();
+  assert.equal(player.latest, second);
+  assert.deepEqual(sizes, [[0, 64, 64], [0, 64, 64]]);
+  push(0, 3);
+  const third = output();
+  assert.equal(player.latest, third);
+  assert.deepEqual(sizes, [[0, 64, 64], [0, 64, 64]]);
+});
+
+for (const [width, height] of [[64, 64], [48, 32]]) {
+  test(`late A output (${width}x${height}) cannot report size or consume B's same-resolution request`, (t) => {
+    const { players: [player], push, decoders, sizes, keys } = playback(t, true);
+    push(0, 1, true);
+    const decoder = decoders[0];
+    const output = (timestamp: number, displayWidth = 64, displayHeight = 64) => {
+      const frame = { timestamp, displayWidth, displayHeight, close() {} };
+      decoder.callbacks.output(frame);
+      return frame;
+    };
+    output(decoder.submitted[0]);
+    assert.deepEqual(sizes, [[0, 64, 64]]);
+    push(0, 2);
+    assert.equal(decoder.submitted.length, 2);
+    const pendingA = decoder.submitted[1];
+    player.requestFrameSize();
+    push(0, 3, true);
+    assert.equal(decoders.length, 1);
+    assert.equal(decoder.submitted.length, 3);
+    const firstB = decoder.submitted[2];
+    assert.notEqual(firstB, pendingA);
+    assert.deepEqual(sizes, [[0, 64, 64]]);
+    output(pendingA, width, height);
+    assert.deepEqual(sizes, [[0, 64, 64]], "late A cannot report geometry for B");
+    const frame = output(firstB);
+    assert.equal(player.latest, frame);
+    assert.deepEqual(sizes, [[0, 64, 64], [0, 64, 64]]);
+    push(0, 4);
+    assert.equal(decoder.submitted.length, 4);
+    const delta = output(decoder.submitted[3]);
+    assert.equal(player.latest, delta);
+    assert.deepEqual(sizes, [[0, 64, 64], [0, 64, 64]]);
+    assert.deepEqual(keys, []);
+  });
+}
+
+test("reset reports same-size output once from the new decoder, never from redraw", (t) => {
+  const { players: [player], push, decoders, sizes, draws } = playback(t, true);
+  const output = (decoder: any) => {
+    const frame = { timestamp: decoder.submitted.at(-1), displayWidth: 64, displayHeight: 64, close() {} };
+    decoder.callbacks.output(frame);
+    return frame;
+  };
+  push(0, 1, true);
+  const first = output(decoders[0]);
+  assert.equal(player.latest, first);
+  assert.deepEqual(sizes, [[0, 64, 64]]);
+  player.reset();
+  player.setLayout({ w: 32, h: 32 }, "medium");
+  assert.equal(draws.length, 2);
+  assert.equal(draws[1][0], first);
+  assert.equal(player.latest, null);
+  push(0, 2, true);
+  output(decoders[0]);
+  assert.equal(player.latest, null);
+  assert.deepEqual(sizes, [[0, 64, 64]]);
+  const second = output(decoders[1]);
+  assert.equal(player.latest, second);
+  assert.deepEqual(sizes, [[0, 64, 64], [0, 64, 64]]);
+  player.setLayout(null, "off");
+  push(0, 3);
+  const third = output(decoders[1]);
+  assert.equal(player.latest, third);
+  assert.deepEqual(sizes, [[0, 64, 64], [0, 64, 64]]);
+});
+
 // 原生 CanvasDecoder 的全屏 H.264 更新。这里模拟 WebCodecs 的输出时机，不解码 NAL。
 function pushRiv(player: VideoPlayer, seq: number, key = false, codec = 4) {
   const data = new Uint8Array(25);

@@ -1,0 +1,21 @@
+.viewer-fit {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+  border-block-start: 1px solid var(--border);
+  padding-block-start: 8px;
+}
+
+.viewer-fit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.viewer-fit-note,
+.viewer-fit-actions > button {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}

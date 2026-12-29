@@ -257,7 +257,7 @@ test("断开会话时解绑；与控制端服务的连接断了：等着的命�
   assert.equal(h.posted.filter((m) => m.t === "open").length, opened + 1, "过一会儿重连");
 });
 
-function workerHarness() {
+function workerHarness(clock = {}) {
   const posted: { m: any; transfer: unknown[] }[] = [];
   const sockets: any[] = [];
   const players: any[] = [];
@@ -295,6 +295,8 @@ function workerHarness() {
     VideoPlayer: class {
       decodeAvg = 0;
       pushed: number[] = [];
+      sizeRequests = 0;
+      requestFrameSize() { this.sizeRequests++; }
       resets = 0;
       options: any;
       constructor(options: any) { this.options = options; players.push(this); }
@@ -307,7 +309,7 @@ function workerHarness() {
       flush() {}
     },
   };
-  load("console-worker.ts", sandbox, []);
+  load("console-worker.ts", Object.assign(sandbox, clock), []);
   const toWorker = (m: unknown) => self.onmessage({ data: m });
   return { posted, sockets, players, mics, toWorker };
 }
@@ -515,6 +517,126 @@ test("Worker：关键帧不管是解码出错要的还是主线程要的，都�
   await new Promise((r) => setTimeout(r, 520));
   decoder();
   assert.equal(sent().length, 2);
+});
+
+test("initial static frame already in flight at hello recovers once when sid arrives", () => {
+  const h = linkHarness();
+  const w = workerHarness();
+  const sizes: number[][] = [];
+  const view = h.link.view({ transferControlToOffscreen: () => ({ getContext: () => ({}) }) },
+    { size: (stream: number, width: number, height: number) => sizes.push([stream, width, height]) });
+  w.toWorker(h.posted.at(-1));
+  w.toWorker({ t: "open", url: "ws://x" });
+  const ws = w.sockets[0];
+  ws.readyState = 1;
+  w.toWorker({ t: "bind", ch: 3, id: view.id });
+  ws.onmessage({ data: packet(3, media.VIDEO, 1) });
+  const player = w.players[0];
+  player.options.resized(1920, 1080);
+  view.requestFrameSize(0, true);
+  w.toWorker(h.posted.at(-1));
+  h.fromWorker(w.posted.at(-1)!.m);
+  assert.deepEqual(sizes, []);
+  assert.equal(player.sizeRequests, 1);
+  const commands = () => ws.sent.filter((d: unknown) => typeof d === "string");
+  assert.deepEqual(commands(), []);
+  w.toWorker({ t: "sid", ch: 3, sid: 5 });
+  assert.deepEqual(commands(), ['{"cmd":"keyframe","sid":5}']);
+  ws.onmessage({ data: packet(3, media.VIDEO, 2) });
+  player.options.resized(1920, 1080);
+  h.fromWorker(w.posted.at(-1)!.m);
+  assert.deepEqual(sizes, [[0, 1920, 1080]]);
+  assert.equal(commands().length, 1);
+});
+
+function checkStaticRecovery(nativeFallback: boolean) {
+  let now = 0;
+  const timers = new Map<() => void, number>();
+  const w = workerHarness({
+    performance: { now: () => now },
+    setTimeout(fn: () => void, delay: number) { timers.set(fn, now + delay); return fn; },
+    clearTimeout(fn: () => void) { timers.delete(fn); },
+  });
+  const h = linkHarness();
+  const sizes: number[][] = [];
+  const view = h.link.view({ transferControlToOffscreen: () => ({ getContext: () => ({}) }) },
+    { size: (stream: number, width: number, height: number) => sizes.push([stream, width, height]) });
+  w.toWorker(h.posted.at(-1));
+  w.toWorker({ t: "open", url: "ws://x" });
+  const ws = w.sockets[0];
+  ws.readyState = 1;
+  const bind = () => {
+    w.toWorker({ t: "bind", ch: 3, id: view.id });
+    w.toWorker({ t: "sid", ch: 3, sid: 5 });
+  };
+  bind();
+  const arm = (recoverFrame?: boolean) => {
+    view.requestFrameSize(0, recoverFrame);
+    w.toWorker(h.posted.at(-1));
+  };
+  const commands = () => ws.sent.filter((d: unknown) => typeof d === "string" && JSON.parse(d).cmd === "keyframe");
+  arm(false);
+  assert.deepEqual(commands(), []);
+  const player = w.players[0];
+  if (nativeFallback) {
+    view.setNativeVideo(7, { x: 0, y: 0, w: 1, h: 1 });
+    w.toWorker(h.posted.at(-1));
+    w.toWorker({ t: "nativePrepared", id: view.id, ch: 3, generation: 7 });
+    assert.equal(commands().length, 1);
+    ws.sent.length = 0;
+    view.setNativeVideo(7, null, ["h264"]);
+    w.toWorker(h.posted.at(-1));
+  } else {
+    player.options.requestKeyframe();
+  }
+  now = 100;
+  ws.onmessage({ data: packet(3, media.VIDEO, 1) });
+  player.options.resized(1920, 1080);
+  arm(nativeFallback ? undefined : true);
+  h.fromWorker(w.posted.at(-1)!.m);
+  assert.deepEqual(sizes, []);
+  assert.deepEqual([...timers.values()], [500]);
+  assert.equal(commands().length, 1);
+  now = 500;
+  for (const fn of [...timers.keys()]) { timers.delete(fn); fn(); }
+  assert.deepEqual(commands(), Array(2).fill('{"cmd":"keyframe","sid":5}'));
+  ws.onmessage({ data: packet(3, media.VIDEO, 2) });
+  assert.deepEqual(player.pushed, [1, 2]);
+  player.options.resized(1920, 1080);
+  h.fromWorker(w.posted.at(-1)!.m);
+  assert.deepEqual(sizes, [[0, 1920, 1080]]);
+  w.toWorker(h.posted.at(-1));
+  assert.equal(timers.size, 0);
+  arm(true);
+  arm(true);
+  assert.equal(timers.size, 1);
+  player.options.resized(1920, 1080);
+  assert.equal(timers.size, 0);
+  arm(true);
+  assert.equal(timers.size, 1);
+  bind();
+  assert.equal(timers.size, 0);
+  assert.equal(commands().length, 2);
+}
+
+test("static primary switch recovers once after a pre-arm frame and a recent keyframe request",
+  () => checkStaticRecovery(false));
+test("native fallback recovers once when the only canvas keyframe precedes the size revision",
+  () => checkStaticRecovery(true));
+
+test("MediaView.requestFrameSize reaches only the requested worker decoder", () => {
+  const h = linkHarness();
+  const w = workerHarness();
+  const canvas = () => ({ transferControlToOffscreen: () => ({ getContext: () => ({}) }) });
+  const view = h.link.view(canvas(), {});
+  w.toWorker(h.posted.at(-1));
+  view.addCanvas(1, canvas());
+  w.toWorker(h.posted.at(-1));
+  view.requestFrameSize(1);
+  const request = h.posted.at(-1);
+  assert.deepEqual(plain(request), { t: "frameSize", id: view.id, stream: 1 });
+  w.toWorker(request);
+  assert.deepEqual(w.players.map(p => p.sizeRequests), [0, 1]);
 });
 
 test("Worker：显示方式交给画面；报给主线程的是画面的大小；画面不要了连最后一帧也放掉", () => {

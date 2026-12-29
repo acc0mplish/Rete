@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
-import { stripTypeScriptTypes } from "node:module";
+import { viewerFitSessionSource } from "./viewer-fit-session.ts";
+import { fitSize, viewMaxShort } from "../src/lib/fit.ts";
 import {
   applyWindowPlacement, capturePlacement, captureWindowPlacement, monitorLayoutKey, readMonitorLayout,
   resolveMonitorLayout, resolveMonitorSelection, restorePlacement, type MonitorLayout, type WindowPlacement, type WorkArea,
@@ -155,8 +156,6 @@ function sessionFixture({
   capture?: typeof captureWindowPlacement;
   apply?: typeof applyWindowPlacement;
 } = {}) {
-  const source = readFileSync(new URL("../src/lib/session.ts", import.meta.url), "utf8")
-    .replace(/^import[\s\S]*?from "[^"]+";\r?\n/gm, "");
   const server = "relay-a:443";
   const code = "123456";
   const key = monitorLayoutKey(server, code);
@@ -173,17 +172,17 @@ function sessionFixture({
   const updated: string[][] = [];
   const noop = () => {};
   const session = runInNewContext(
-    stripTypeScriptTypes(source).replace(/\bexport\s+/g, "") + `
+    viewerFitSessionSource() + `
       RemoteSession.prototype.newCanvas = () => ({ remove() {} });
       RemoteSession.prototype.newInput = () => ({ setMode() {}, reset() {} });
-      new RemoteSession({ server, link: { view: () => ({ addCanvas() {} }) } }, code, {});
+      new RemoteSession({ server, link: { view: () => ({ addCanvas() {}, requestFrameSize() {} }) } }, code, {});
     `,
     {
       server, code, readMonitorLayout, monitorLayoutKey, resolveMonitorLayout, resolveMonitorSelection,
       captureWindowPlacement: capture, applyWindowPlacement: apply, localStorage, api: { kind },
       AudioOutput: class {}, ViewScroll: class {}, ConnectionAttempt: class { invalidate() {} },
       store: { get: () => ({}) }, document: { createElement: () => ({}) },
-      loadModuleEntry: async () => ({}),
+      loadModuleEntry: async () => ({}), fitSize, viewMaxShort, layoutTiles, placeDisplays, toolbarModuleEnabled: () => true,
       clearTimeout: noop, window: { setTimeout: () => 1 },
       Popout: { open() {
         if (blockPopup) return null;

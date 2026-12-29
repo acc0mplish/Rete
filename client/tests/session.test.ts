@@ -18,6 +18,10 @@ import { hitTest, layoutTiles, placeDisplays } from "../src/lib/screens.ts";
 import { RemoteInput } from "../src/lib/input.ts";
 import { LocalCursor } from "../src/lib/cursor.ts";
 import { sameDevice } from "../src/lib/devices.ts";
+import { registerViewerFitSessionTests, viewerFitSessionSource } from "./viewer-fit-session.ts";
+import { registerViewerFitDecoderTests } from "./viewer-fit-decoder.ts";
+import { registerViewerFitRestoreTests } from "./viewer-fit-restore.ts";
+import { registerViewerFitOwnershipTests } from "./viewer-fit-ownership.ts";
 
 /** 沙箱里建的对象原型不同，按 JSON 比较 */
 const plain = (v: unknown) => JSON.parse(JSON.stringify(v));
@@ -51,12 +55,8 @@ function fakePopout(w: number, h: number) {
   return p;
 }
 
-// Load the actual session class with browser/backend dependencies replaced by
-// small fakes. This tests delivery ordering without a WebView or network.
 function sessionHarness(connect?: (code: string, resume: any, opts: any, clipboard: boolean) => Promise<any>) {
-  const source = fs.readFileSync(new URL("../src/lib/session.ts", import.meta.url), "utf8")
-    .replace(/^import[\s\S]*?from "[^"]+";\r?\n/gm, "");
-  const js = stripTypeScriptTypes(source).replace(/\bexport\s+/g, "") + "\nglobalThis.RemoteSession = RemoteSession;";
+  const js = viewerFitSessionSource() + "\nglobalThis.RemoteSession = RemoteSession;";
   let sink: any;
   let screenChanged: ((size: { width: number; height: number }) => void) | undefined;
   let resolve: (value: any) => void = () => {};
@@ -64,7 +64,7 @@ function sessionHarness(connect?: (code: string, resume: any, opts: any, clipboa
   const timers: (() => void)[] = [];
   const storeState: any = { enhance: "off", ...decoderSupport(["h264", "h265"], []), softwareCursor: false, playRemoteSound: true };
   const sandbox: any = { console, performance, clearTimeout, setTimeout, queueMicrotask, ConnectionAttempt, ApplicationWindow, oriented, extensionResolution,
-    validVirtualLayout,
+    validVirtualLayout, toolbarModuleEnabled: () => true,
     applyWindowPlacement, captureWindowPlacement, monitorLayoutKey, readMonitorLayout, resolveMonitorLayout, resolveMonitorSelection,
     t: (key: string) => key,
     watchLocalScreen(cb: typeof screenChanged) {
@@ -135,7 +135,8 @@ function sessionHarness(connect?: (code: string, resume: any, opts: any, clipboa
     automaticOpenings: new WeakSet(), retryOpenings: new WeakSet(), interruptedOpenings: new Set<string>(),
     monitorLayoutWarning: false,
     appWindowClass: ApplicationWindow,
-    view: { setSync() {}, setAudio() {}, setLayout() {}, dispose() {}, addCanvas() {}, requestKeyframe() { calls.push(["keyframe"]); } },
+    view: { setSync() {}, setAudio() {}, setLayout() {}, dispose() {}, addCanvas() {}, requestFrameSize(_stream: number) {},
+      requestKeyframe() { calls.push(["keyframe"]); } },
     frames: [{ w: 16, h: 9 }],
     input: { reset() {} },
     cursorSlots: new Map(), resume: null, hostKey: null, safety: null, pairing: null,
@@ -153,7 +154,7 @@ function sessionHarness(connect?: (code: string, resume: any, opts: any, clipboa
       start(generation: number) { calls.push(["cameraStart", generation]); }
       stop() { calls.push(["cameraStop"]); }
     };
-    sandbox.api.view = () => session.view;
+    sandbox.api.view = (_canvas: unknown, callbacks: any) => { sandbox.reportFrame = callbacks.size; return session.view; };
     const created = new sandbox.RemoteSession(target, "123456", {}, saved, null, mode, extension);
     created.camera = new sandbox.CameraCapture(() => {}, () => {});
     created.mic = new sandbox.MicCapture(() => {});
@@ -163,6 +164,11 @@ function sessionHarness(connect?: (code: string, resume: any, opts: any, clipboa
   return { session, create, calls, timers, store: storeState, sandbox, get screenChanged() { return screenChanged; },
     event: (ev: any) => sink(ev), resolve: () => resolve({ sid: 7, resume: [], hostName: "host", hostOs: "Android" }) };
 }
+
+registerViewerFitSessionTests(sessionHarness);
+registerViewerFitDecoderTests(sessionHarness);
+registerViewerFitRestoreTests(sessionHarness);
+registerViewerFitOwnershipTests(sessionHarness);
 
 function metalHarness() {
   const h = sessionHarness();
@@ -2214,6 +2220,24 @@ test("桌面和仅观看恢复本地显示方式，固定倍率与 Windows 缩�
 
 const windowsHello = { type: "hello", hostname: "PC", os: "Windows", platform: "windows", displays: [],
   current: 0, shown: [0], maxStreams: 1, actions: [], codecs: ["h264"] };
+
+test("hello arms primary recovery once per connection even when reconnect keeps the display", () => {
+  const { session: s } = sessionHarness();
+  const requests: unknown[][] = [];
+  s.view.requestFrameSize = (...args: unknown[]) => requests.push(args);
+  const displays = [{ index: 0, name: "A", x: 0, y: 0, width: 1920, height: 1080, primary: true }];
+  const hello = { ...windowsHello, displays };
+  s.onEvent(hello);
+  assert.deepEqual(requests, [[0, true]]);
+  s.onEvent(hello);
+  s.onEvent({ ...hello, type: "displays" });
+  assert.equal(requests.length, 1);
+  s.state = "reconnecting";
+  s.onEvent(hello);
+  assert.deepEqual(requests, [[0, true], [0, true]]);
+  s.onEvent({ ...hello, type: "displays", displays: [{ ...displays[0], name: "B" }] });
+  assert.deepEqual(requests, [[0, true], [0, true], [0, true]]);
+});
 
 const manualQuality = { fps: 60, bitrateKbps: 8000, maxShort: 1080, adaptive: false, codec: "h264" };
 const documentQuality = { fps: 24, bitrateKbps: 6000, maxShort: 1440, adaptive: true, codec: "h264" };

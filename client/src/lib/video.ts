@@ -14,7 +14,7 @@ import { RivDecoder } from "./riv.ts";
 interface PendingVideo {
   key: boolean;
   codec: Codec;
-  seq: number;
+  timestamp: number;
   width: number;
   height: number;
   hostUs: number;
@@ -76,6 +76,9 @@ export class VideoPlayer {
   /** 最后画的一帧（重画用） */
   private last: VideoImage | null = null;
   private presented = false;
+  private sizeRequested = false;
+  private lastTimestamp = 0;
+  private staleThrough = 0;
   private frameW = 0;
   private frameH = 0;
   /** 显示区域（设备像素；null = 1:1 显示）和增强的强度，见 setLayout */
@@ -100,10 +103,20 @@ export class VideoPlayer {
     const decoder = this.decoder;
     this.decoder = null; // reject any late callback from the old decoder
     if (decoder && decoder.state !== "closed") decoder.close();
+    this.clearPendingOutput();
+    this.decoded = 0;
+  }
+
+  private clearPendingOutput() {
     clearTimeout(this.outputTimer);
     this.outputTimer = undefined;
     this.pending.clear();
-    this.decoded = 0;
+  }
+
+  requestFrameSize() {
+    this.staleThrough = this.lastTimestamp;
+    this.sizeRequested = true;
+    if (!this.riv) this.clearPendingOutput();
   }
 
   reset() {
@@ -142,8 +155,10 @@ export class VideoPlayer {
   /** 一个画面包：头 + 码流（见 media.ts） */
   push(h: VideoHeader, data: Uint8Array) {
     const hostUs = h.captureUs;
+    // Stamp before AV sync queues the frame. Wire sequences can repeat across displays.
+    this.lastTimestamp += 1000;
     const v: PendingVideo = {
-      key: h.key, codec: h.codec, seq: h.seq, width: h.width, height: h.height, hostUs, data, due: 0,
+      key: h.key, codec: h.codec, timestamp: this.lastTimestamp, width: h.width, height: h.height, hostUs, data, due: 0,
     };
     // 恢复帧或切换编码不等已经过时的 RIV 窗口出图，旧回调会被 closeDecoder 拦下。
     if (v.key && this.rivPending !== null) this.reset();
@@ -243,11 +258,10 @@ export class VideoPlayer {
         }
         if (!this.riv) throw new Error("missing RIV session");
         const unit = this.riv.apply(v.key, v.width, v.height, v.data);
-        const timestamp = v.seq * 1000;
+        const { timestamp } = v;
         if (!unit) {
           const image = this.riv.present();
           this.pending.set(timestamp, started);
-          if (this.decoded++ === 0) this.options.recovered();
           this.draw(image, timestamp);
           return;
         }
@@ -309,11 +323,13 @@ export class VideoPlayer {
     const decoder = this.decoder!;
     if (decoder.decodeQueueSize > MAX_DECODING) { this.reset(); this.options.requestKeyframe(); return; }
     if (this.avc && !v.key) data = annexBToAvc(data).data;
-    const timestamp = v.seq * 1000;
+    const { timestamp } = v;
     // 没有输出时也要限制计时样本的数量，始终保留最新一次提交。
-    if (this.pending.size >= 32) this.pending.delete(this.pending.keys().next().value!);
-    this.pending.set(timestamp, started);
-    this.watchOutput();
+    if (this.riv || timestamp > this.staleThrough) {
+      if (this.pending.size >= 32) this.pending.delete(this.pending.keys().next().value!);
+      this.pending.set(timestamp, started);
+      this.watchOutput();
+    }
     try {
       decoder.decode(new EncodedVideoChunk({ type: v.key ? "key" : "delta", timestamp, data }));
     } catch {
@@ -336,13 +352,17 @@ export class VideoPlayer {
       decoder = new VideoDecoder({
         output: (frame) => {
           if (this.decoder !== decoder) { frame.close(); return; }
+          const timestamp = frame.timestamp;
+          if (!this.riv && !(timestamp > this.staleThrough && timestamp <= this.lastTimestamp)) {
+            frame.close();
+            return;
+          }
           // 某些实现能接收 High 码流，却只输出降采样后的画面。不要把它显示成真彩。
           if (kind === "av1High" && (frame.format === "NV12" || frame.format?.startsWith("I42"))) {
             frame.close();
             this.unsupported(kind);
             return;
           }
-          const timestamp = frame.timestamp;
           let image: VideoImage = frame;
           if (this.riv && this.rivPending !== timestamp) { frame.close(); return; }
           if (kind === "av1" && hasExposedPadding(frame, width, height)) {
@@ -372,7 +392,6 @@ export class VideoPlayer {
             }
             if (this.queue.length) queueMicrotask(this.pump);
           }
-          if (this.decoded++ === 0) this.options.recovered();
           this.draw(image, timestamp);
         },
         error: (e) => {
@@ -408,15 +427,21 @@ export class VideoPlayer {
       this.decodeAvg = this.decodeAvg === 0 ? ms : this.decodeAvg * 0.9 + ms * 0.1;
     }
     const [w, h] = imageSize(frame);
-    if (w !== this.frameW || h !== this.frameH) {
-      this.frameW = w;
-      this.frameH = h;
-      this.options.resized(w, h);
+    // RIV must finish composition for subsequent deltas, even across a display switch.
+    if (timestamp <= this.staleThrough || !Number.isSafeInteger(w) || !Number.isSafeInteger(h) || w <= 0 || h <= 0) {
+      if ("close" in frame) frame.close();
+      return;
     }
+    if (this.decoded++ === 0) this.options.recovered();
+    const reportSize = this.sizeRequested || !this.presented || w !== this.frameW || h !== this.frameH;
+    this.frameW = w;
+    this.frameH = h;
     this.releaseLast();
     this.last = frame;
     this.render(frame);
     this.presented = true;
+    this.sizeRequested = false;
+    if (reportSize) this.options.resized(w, h);
     this.options.presented?.();
   }
 

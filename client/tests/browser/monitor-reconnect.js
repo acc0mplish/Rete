@@ -46,6 +46,7 @@ async function createSession(reversed) {
       setLayout: noop,
       setSync: noop,
       requestKeyframe: noop,
+      requestFrameSize: noop,
       dispose: noop,
     }),
     async connect(_code, _options, _view, onEvent) {

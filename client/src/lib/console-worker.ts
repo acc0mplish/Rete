@@ -57,6 +57,7 @@ export type ToWorker =
   | { t: "mic"; id: number; port: MessagePort | null }
   | { t: "camera"; id: number; generation: number; port: MessagePort | null }
   | { t: "screenOutput"; id: number; generation: number }
+  | { t: "frameSize"; id: number; stream: number; revision?: number; recoverFrame?: boolean }
   /** 声音时钟：被控端 hostUs 采集的声音在 at（performance.timeOrigin 时基的绝对时间，毫秒）被听到 */
   | { t: "clock"; id: number; hostUs: number; at: number; appliedMs: number }
   /** 主线程要关键帧（例如刚切回这个会话）：每一路 */
@@ -71,7 +72,7 @@ export type FromWorker =
   /** 光标包（见 media.ts） */
   | { t: "cursor"; id: number; pkt: Uint8Array }
   /** 第 stream 路画面的大小变了 */
-  | { t: "size"; id: number; stream: number; w: number; h: number; firstSeq?: number }
+  | { t: "size"; id: number; stream: number; w: number; h: number; firstSeq?: number; revision?: number }
   | { t: "rivDecoders"; id: number; codecs: Codec[] }
   | { t: "undecodable"; id: number; codec: Codec; rivVideo?: Codec }
   | { t: "recovered"; id: number }
@@ -95,6 +96,7 @@ const STATS_MS = 1000;
 /** 会话的一次连接 */
 interface Chan {
   ch: number;
+  displayRefresh?: { revision: number; timer?: ReturnType<typeof setTimeout> };
   native: boolean;
   surface?: number;
   /** 刚从原生切回时，等 Canvas 能解的关键帧。只约束第 0 路。 */
@@ -140,6 +142,7 @@ class View {
   });
   /** 每一路画面（主线程交过来 canvas 的那几路） */
   readonly screens = new Map<number, Screen>();
+  primarySizeRevision?: number;
   /** 现在显示的连接 */
   chan: Chan | null = null;
   camera: WebcamEncoder | null = null;
@@ -152,6 +155,7 @@ class View {
 
   /** 第 stream 路画面画在 canvas 上 */
   addCanvas(stream: number, canvas: OffscreenCanvas, firstSeq?: number) {
+    if (stream === 0) this.cancelDisplayRefresh();
     this.screens.get(stream)?.video.dispose();
     const id = this.id;
     const video = new VideoPlayer({
@@ -161,7 +165,11 @@ class View {
       requestKeyframe: () => this.requestKeyframe(stream),
       unsupported: (codec, rivVideo) => post({ t: "undecodable", id, codec, rivVideo }),
       recovered: () => post({ t: "recovered", id }),
-      resized: (w, h) => post({ t: "size", id, stream, w, h, firstSeq }),
+      resized: (w, h) => {
+        if (stream === 0) this.cancelDisplayRefresh();
+        post({ t: "size", id, stream, w, h, firstSeq,
+          revision: stream === 0 ? this.primarySizeRevision : undefined });
+      },
       presented: () => {
         if (stream === 0) this.output?.update();
       },
@@ -185,12 +193,35 @@ class View {
     if (extra !== null) this.audio.setExtraDelay(extra);
   }
 
+  cancelDisplayRefresh() {
+    if (!this.chan?.displayRefresh) return;
+    clearTimeout(this.chan.displayRefresh.timer);
+    this.chan.displayRefresh = undefined;
+  }
+
+  // The new display's only frame may have arrived before frameSize. One post-arm
+  // request suffices, including a request made by the decoder while we wait.
+  refreshDisplay(chan: Chan) {
+    const pending = chan.displayRefresh;
+    const screen = this.screens.get(0);
+    if (!pending || pending.revision !== this.primarySizeRevision || !screen || chan.native
+      || this.chan !== chan || chans.get(chan.ch) !== chan || chan.sid === null || pending.timer !== undefined) return;
+    const remaining = KEYFRAME_GAP_MS - (performance.now() - screen.keyAt);
+    if (remaining <= 0) return this.requestKeyframe(0);
+    pending.timer = setTimeout(() => {
+      if (chan.displayRefresh !== pending || this.screens.get(0) !== screen) return;
+      pending.timer = undefined;
+      this.refreshDisplay(chan);
+    }, Math.ceil(remaining));
+  }
+
   /** 请被控端给第 stream 路编一个关键帧：所有的请求都经过这里限流（每一路各算各的）；还没连上（不知道 sid）时不要 */
   requestKeyframe(stream: number) {
     const sid = this.chan?.sid;
     const screen = this.screens.get(stream);
     const now = performance.now();
     if (sid == null || !screen || now - screen.keyAt < KEYFRAME_GAP_MS) return;
+    if (stream === 0) this.cancelDisplayRefresh();
     screen.keyAt = now;
     send(JSON.stringify(stream === 0 ? { cmd: "keyframe", sid } : { cmd: "keyframe", sid, stream }));
   }
@@ -335,6 +366,7 @@ function unbind(ch: number) {
   chans.delete(ch);
   for (const a of chan.acks.values()) a.dispose();
   if (chan.view.chan === chan) {
+    chan.view.cancelDisplayRefresh();
     chan.view.camera?.close();
     chan.view.camera = null;
     chan.view.output?.close();
@@ -380,6 +412,7 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
       const chan = chans.get(m.ch);
       if (!chan) return;
       chan.sid = m.sid;
+      chan.view.refreshDisplay(chan);
       for (const [stream, seq] of chan.unacked) ack(chan, stream, seq);
       chan.unacked.clear();
       return;
@@ -461,6 +494,20 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
     case "keyframe":
       for (const [stream, s] of view.screens) if (stream === 0 || s.seen) view.requestKeyframe(stream);
       return;
+    case "frameSize": {
+      if (m.stream === 0) {
+        if (m.revision !== undefined && view.primarySizeRevision !== undefined && m.revision <= view.primarySizeRevision) return;
+        view.cancelDisplayRefresh();
+        view.primarySizeRevision = m.revision;
+      }
+      view.screens.get(m.stream)?.video.requestFrameSize();
+      const chan = view.chan;
+      if (m.stream === 0 && m.recoverFrame && m.revision !== undefined && chan && !chan.native) {
+        chan.displayRefresh = { revision: m.revision };
+        view.refreshDisplay(chan);
+      }
+      return;
+    }
     case "layout":
       view.screens.get(m.stream)?.video.setLayout(m.area, m.enhance);
       return;

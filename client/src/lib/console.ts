@@ -78,6 +78,7 @@ export interface MediaView {
   audioClock(hostUs: number, localMs: number, appliedMs: number): void;
   /** 请被控端给每一路画面编一个关键帧（例如刚切回这个会话）。和解码出错时 Worker 自己要的一起限流 */
   requestKeyframe(): void;
+  requestFrameSize(stream: number, recoverFrame?: boolean): void;
   /** 第 stream 路画面（多屏）画在 canvas 上：要看这一路之前交过去（之后主线程不能再画它） */
   addCanvas(stream: number, canvas: HTMLCanvasElement, firstSeq?: number): void;
   /** 第 stream 路画面怎么显示：显示区域（设备像素；null = 1:1 显示）、画面增强的强度（见 enhance.ts） */
@@ -150,6 +151,7 @@ export class ConsoleLink {
   private openWaiters: (() => void)[] = [];
   private chans = new Map<number, Chan>();
   private views = new Map<number, ViewOutput>();
+  private primarySizeRevision = new Map<number, number>();
   private status: ServerState = { state: "connecting" };
   private statusListeners = new Set<(s: ServerState) => void>();
   private onlineListeners = new Set<(code: number) => void>();
@@ -307,6 +309,8 @@ export class ConsoleLink {
         this.views.get(m.id)?.cursor(m.pkt);
         return;
       case "size":
+        // A size posted before the worker received the display switch may still be in transit.
+        if (m.stream === 0 && m.revision !== this.primarySizeRevision.get(m.id)) return;
         this.views.get(m.id)?.size(m.stream, m.w, m.h, m.firstSeq);
         return;
       case "rivDecoders":
@@ -532,6 +536,12 @@ export class ConsoleLink {
       audioClock: (hostUs, localMs, appliedMs) =>
         this.post({ t: "clock", id, hostUs, at: performance.timeOrigin + localMs, appliedMs }),
       requestKeyframe: () => this.post({ t: "keyframe", id }),
+      requestFrameSize: (stream, recoverFrame = true) => {
+        if (stream !== 0) return this.post({ t: "frameSize", id, stream });
+        const revision = (this.primarySizeRevision.get(id) ?? 0) + 1;
+        this.primarySizeRevision.set(id, revision);
+        this.post({ t: "frameSize", id, stream, revision, recoverFrame });
+      },
       addCanvas: (stream, canvas, firstSeq) => {
         const offscreen = canvas.transferControlToOffscreen();
         this.post({ t: "canvas", id, stream, canvas: offscreen, firstSeq }, [offscreen]);
@@ -540,6 +550,7 @@ export class ConsoleLink {
       setNativeVideo: (generation, rect, webDecoders) => this.post({ t: "nativeVideo", id, generation, rect, webDecoders }),
       dispose: () => {
         this.views.delete(id);
+        this.primarySizeRevision.delete(id);
         this.post({ t: "drop", id });
       },
     };

@@ -82,7 +82,7 @@ import type { MediaView, NativeVideoStatus, VideoRect } from "./console";
 import { RECOVERS, type SessionNotice } from "./messages";
 import { CODEC_LABEL } from "./presets";
 import { store } from "./store";
-import { fitSize, viewMaxShort } from "./fit";
+import { fitSize } from "./fit";
 import { renderPlan, type Area } from "./enhance";
 import { hitTest, layoutTiles, placeDisplays, type Rect } from "./screens";
 import { Popout } from "./popout";
@@ -92,6 +92,9 @@ import {
 } from "./monitor-layout";
 import type { ApplicationWindow } from "./application-window";
 import { ViewScroll } from "./scroll-style";
+import { toolbarModuleEnabled } from "../components/toolbarModules";
+import { ViewerFitSession, captureMonitorWindows, displaySnapshot, measureViewer, sameDisplaySettings, sameLayoutSettings, updateScaleView, wantedDisplays, wantedStreamView } from "./viewer-fit-session";
+import type { ViewerFitContext, ViewerFitPlan, ViewerFitState } from "./viewer-fit";
 
 declare const __RETE_APP_LOCK_MS__: number | null | undefined;
 
@@ -536,11 +539,11 @@ export class RemoteSession implements GamepadTarget {
       size: (stream, w, h, firstSeq) => {
         if (this.application && (firstSeq === undefined || firstSeq !== this.appFirstSeq)) return;
         this.frames[stream] = { w, h };
+        if (stream === 0) this.viewerFrame = true;
         this.layout();
-        if (this.application && !this.appReady) {
-          this.appReady = true;
-          this.emit();
-        }
+        const appReady = this.application && !this.appReady;
+        if (appReady) this.appReady = true;
+        if (appReady || (stream === 0 && this.canFitViewer)) this.emit();
       },
       cursor: (pkt) => this.onCursor(pkt),
       undecodable: (codec, rivVideo) => this.onUndecodable(codec, rivVideo),
@@ -689,6 +692,7 @@ export class RemoteSession implements GamepadTarget {
   getVersion = () => this.version;
 
   private emit() {
+    this.reconcileViewerFit();
     // 弹出窗口里的画面：连着的时候就能操作（主窗口的由 CanvasHost 管，见 setInteractive）
     const live = !this.annotating && !this.viewOnly && this.state === "live" && !this.disposed && (!this.application || this.appInteractive);
     for (const d of this.popouts.values()) if (d.input.interactive !== live) d.input.interactive = live;
@@ -701,6 +705,7 @@ export class RemoteSession implements GamepadTarget {
   /** 建立连接。首次连接失败会抛出错误。 */
   async start(): Promise<void> {
     const gen = this.attempt.begin();
+    this.viewerFrame = false;
     this.clearQualityConnection();
     this.qualityReports = null;
     // 重连后旧连接的事件可能还会到达，按 gen 丢掉（画面、声音由 Worker 按连接分开：新的连接从头开始）
@@ -994,7 +999,8 @@ export class RemoteSession implements GamepadTarget {
 
   private onEvent(ev: SessionEvent) {
     switch (ev.type) {
-      case "hello":
+      case "hello": {
+        const newConnection = this.state !== "live";
         this.qualityHello = true;
         if (this.qualityReports) this.qualityReports.hostCodecs = ev.codecs?.slice();
         this.state = "live";
@@ -1014,13 +1020,14 @@ export class RemoteSession implements GamepadTarget {
         }
         this.hostVersion = ev.version;
         this.maxStreams = Math.max(1, ev.maxStreams ?? 1);
-        if (!this.application) this.setShown(ev.displays, ev.current, ev.shown);
+        if (!this.application) this.setShown(ev.displays, ev.current, ev.shown, newConnection);
         this.hostCodecs = ev.codecs;
         this.fitCodec();
         this.layout();
         this.updateView();
         this.syncVirtualDisplay();
         break;
+      }
       case "displays":
         if (this.application) return;
         // 对方补上了显示器（虚拟显示器）、插回了显示器：撤下"没有显示器"
@@ -1112,12 +1119,14 @@ export class RemoteSession implements GamepadTarget {
       }
       case "virtualDisplay":
         if (this.viewOnly || this.application) return;
+        this.viewerFit?.reportDisplay(ev.status);
         this.syncVirtualDisplay(ev.status);
         break;
       case "virtualLayout":
         if (this.mode !== "desktop") return;
         this.layoutRequested = false;
         this.virtualLayout = ev.status;
+        this.viewerFit?.reportLayout(ev.status);
         this.syncVirtualDisplay(ev.status ? this.virtualDisplay : null);
         break;
       case "extension": {
@@ -1220,6 +1229,7 @@ export class RemoteSession implements GamepadTarget {
         this.applyCursor();
         return;
     }
+    this.reconcileViewerFit();
     this.emit();
   }
 
@@ -1227,6 +1237,10 @@ export class RemoteSession implements GamepadTarget {
 
   /** 对会话的操作（失败了也没关系：会话断了会另外收到 closed） */
   private command(c: Command) {
+    if (c.cmd === "virtualDisplay" || c.cmd === "virtualLayout") {
+      (this.viewerFit ??= new ViewerFitSession()).request(c);
+      this.reconcileViewerFit();
+    }
     void this.link.command(c).catch(() => {});
   }
 
@@ -1376,7 +1390,7 @@ export class RemoteSession implements GamepadTarget {
     const root = host.closest<HTMLElement>(".session-view");
     if (root && store.get().softwareCursor) this.input.cursor.attach(root);
     this.scroller.attach(host);
-    this.resizeObs = new ResizeObserver(() => this.layout());
+    this.resizeObs = new ResizeObserver(() => { this.layout(); if (this.canFitViewer) this.emit(); });
     this.resizeObs.observe(host);
     this.layout();
   }
@@ -1389,33 +1403,20 @@ export class RemoteSession implements GamepadTarget {
     this.input.cursor.detach();
     if (this.hostEl && this.screen.parentElement === this.hostEl) this.hostEl.removeChild(this.screen);
     this.hostEl = null;
+    this.reconcileViewerFit();
   }
 
   setScaleMode(m: ScaleMode, zoom = 1, persist = true) {
+    const temporary = this.viewerFit?.clear();
+    if (temporary) ++this.layoutRevision;
+    this.setLocalScale(m, zoom, persist, temporary);
+  }
+
+  private setLocalScale(m: ScaleMode, zoom: number, persist = false, temporary = false) {
     const nextZoom = m === "native" && Number.isFinite(zoom) ? Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom)) : 1;
-    if (this.scaleMode === m && this.zoom === nextZoom) return;
-    const host = this.hostEl;
-    const beforeHost = host?.getBoundingClientRect();
-    const before = host && this.screen.getBoundingClientRect();
-    // 切换倍率时保持窗口中心指向同一处画面，避免每次放大都跳回左上角。
-    const clamp = (v: number) => Math.min(1, Math.max(0, v));
-    const focus = beforeHost && before && before.width > 0 && before.height > 0
-      ? {
-          x: clamp((beforeHost.left + beforeHost.width / 2 - before.left) / before.width),
-          y: clamp((beforeHost.top + beforeHost.height / 2 - before.top) / before.height),
-        }
-      : null;
-    this.scaleMode = m;
-    this.zoom = nextZoom;
-    host?.classList.toggle("native", this.nativeScale);
-    this.layout(true);
-    if (host && m !== "native") {
-      host.scrollLeft = host.scrollTop = 0;
-    } else if (host && beforeHost && focus) {
-      const after = this.screen.getBoundingClientRect();
-      host.scrollLeft += after.left + focus.x * after.width - (beforeHost.left + beforeHost.width / 2);
-      host.scrollTop += after.top + focus.y * after.height - (beforeHost.top + beforeHost.height / 2);
-    }
+    const changed = this.scaleMode !== m || this.zoom !== nextZoom;
+    if (!changed && !temporary) return;
+    if (changed) updateScaleView(this, this.hostEl, this.screen, m, nextZoom, this.interactive, () => this.layout(true));
     if (persist && (this.mode === "desktop" || this.viewOnly)) {
       this.onDisplaySettingsChange?.({
         viewStyle: m === "fit" ? null : m === "localFit" ? { mode: m } : { mode: m, percent: nextZoom * 100 },
@@ -1440,6 +1441,7 @@ export class RemoteSession implements GamepadTarget {
    * 放在弹出窗口里的各自在自己的窗口里摆（layoutPopout）。手动切换显示方式时立即更新请求，不等窗口停止缩放。
    */
   private layout(now = false) {
+    this.reconcileViewerFit();
     const main = this.layoutMain();
     for (const d of this.popouts.values()) this.layoutPopout(d);
     this.updateNative();
@@ -1503,6 +1505,7 @@ export class RemoteSession implements GamepadTarget {
     this.nativeRect = null;
     this.metalFps = null;
     clearTimeout(this.nativeTimeout);
+    this.nativeTimeout = undefined;
     this.canvases[0].classList.remove("metal-ready");
     // 先切换编码，再让 Worker 接手并请求关键帧。旧编码的在途包仍需确认，但不能送进 WebCodecs。
     if (wasPrepared && restoreCodec && !this.disposed) this.refreshCodec();
@@ -1539,6 +1542,8 @@ export class RemoteSession implements GamepadTarget {
     }
     if (status.state === "failed") {
       this.stopNative();
+      // The fallback keyframe can reach the canvas before the size revision is armed.
+      this.view.requestFrameSize(0, true);
       const delay = NATIVE_RETRY_MS[this.nativeFailures++];
       if (delay === undefined) {
         this.nativeAvailable = false;
@@ -1552,12 +1557,15 @@ export class RemoteSession implements GamepadTarget {
       this.nativeRetry = timer;
       return;
     }
+    if (status.state !== "ready" || ![status.width, status.height].every((v) => Number.isSafeInteger(v) && v > 0)) return;
     this.nativeReadyAt ??= performance.now();
     this.watchNative();
     this.frames[0] = { w: status.width, h: status.height };
+    this.viewerFrame = true;
     this.canvases[0].classList.add("metal-ready");
     this.videoRecovered();
     this.layout();
+    if (this.canFitViewer) this.emit();
   }
 
   /** 摆好主窗口里的那几路画面。画面不在页面上（例如切到了别的标签）时什么也不做，返回 false */
@@ -1705,8 +1713,18 @@ export class RemoteSession implements GamepadTarget {
   }
 
   /** 对方说了现在的显示器列表和每一路画面是哪个显示器（对方没说的时候只有第 0 路） */
-  private setShown(displays: DisplayInfo[], current: number, shown: number[] | undefined) {
+  private setShown(displays: DisplayInfo[], current: number, shown: number[] | undefined, newConnection = false) {
     if (this.state === "live") this.displayConnection = this.monitorConnection;
+    const before = this.displays[this.shown[0]], after = displays[shown?.[0] ?? current];
+    // A reconnect can retain the same display while the worker resets its decoder.
+    if (newConnection || before?.name !== after?.name || before?.index !== after?.index) {
+      this.viewerFrame = false;
+      if (after) {
+        // A returning display can reuse the previous frame size and native rect.
+        if (this.nativeRect) this.stopNative({ notify: false });
+        this.view.requestFrameSize(0, true);
+      }
+    }
     this.displays = displays;
     this.currentDisplay = current;
     this.shown = shown?.length ? shown : [current];
@@ -1836,45 +1854,16 @@ export class RemoteSession implements GamepadTarget {
    * 接着是别的。对方的路数不够时先保证选的那个和弹出去的
    */
   private wanted(): number[] {
-    const n = this.displays.length;
-    if (!n) return [];
-    let first = this.displays.findIndex((d) => d.name === this.wantName);
-    if (first < 0 && this.monitorLayout) first = this.displays.findIndex((d) => d.primary);
-    if (first < 0) first = this.currentDisplay >= 0 && this.currentDisplay < n ? this.currentDisplay : 0;
-    const limit = Math.min(this.maxStreams, MAX_STREAMS);
-    if (limit < 2) return [first];
-    const popped = (i: number) => this.popouts.has(this.displays[i].name);
-    const rest = this.displays.map((_, i) => i).filter((i) => i !== first && (this.allDisplays || popped(i)));
-    const order = [first, ...rest];
-    if (order.length <= limit) return order;
-    const keep = new Set(order.filter((i) => i === first || popped(i)).slice(0, limit));
-    for (const i of order) if (keep.size < limit) keep.add(i);
-    return order.filter((i) => keep.has(i));
+    return wantedDisplays(this.displays, this.wantName, this.monitorLayout !== null, this.currentDisplay,
+      Math.min(this.maxStreams, MAX_STREAMS), this.popouts, this.allDisplays);
   }
 
   /**
    * 想看的显示器和每一路按显示区域要的短边上限（见 fit.ts）。0 表示不额外限制，画质设置里的上限仍然生效。
    */
   private wantedView(): StreamView[] {
-    const ds = this.wanted();
-    const limits = ds.map(() => 0);
-    // 主窗口只有默认的适应窗口和总览缩略图按显示大小限分辨率。弹出的显示器仍按自己的窗口算。
-    const vp = this.interactive && this.scaleMode !== "fit" ? null : this.viewport;
-    // 在主窗口里的是第几项
-    const main = ds.map((_, k) => k).filter((k) => !this.homeOf(ds[k]));
-    const infos = main.map((k) => this.displays[ds[k]]);
-    if (vp && infos.length === 1) {
-      limits[main[0]] = viewMaxShort(infos[0].width, infos[0].height, vp.w, vp.h);
-    } else if (vp && infos.length > 1) {
-      const { tiles } = layoutTiles(placeDisplays(infos), vp);
-      infos.forEach((d, j) => (limits[main[j]] = viewMaxShort(d.width, d.height, tiles[j].w, tiles[j].h)));
-    }
-    ds.forEach((display, k) => {
-      const area = this.homeOf(display)?.viewport;
-      const d = this.displays[display];
-      if (area) limits[k] = viewMaxShort(d.width, d.height, area.w, area.h);
-    });
-    return ds.map((display, k) => ({ display, maxShort: limits[k] }));
+    const viewport = this.interactive && this.scaleMode !== "fit" ? null : this.viewport;
+    return wantedStreamView(this.wanted(), this.displays, viewport, (display) => this.homeOf(display));
   }
 
   /**
@@ -1948,6 +1937,7 @@ export class RemoteSession implements GamepadTarget {
   setForeground(v: boolean) {
     if (this.foreground === v) return;
     this.foreground = v;
+    this.reconcileViewerFit();
     if (!v) this.stopUsbVideo();
     else this.restorePendingMonitorWindows();
     if (this.virtualDisplayChoice?.follow) this.syncVirtualDisplay();
@@ -2054,6 +2044,50 @@ export class RemoteSession implements GamepadTarget {
     if (this.screenEnabled) this.setScreenEnabled(false);
   }
 
+  private viewerFit?: ViewerFitSession;
+  private viewerFrame = false;
+  private viewerContext(): ViewerFitContext | null {
+    const status = this.virtualDisplay;
+    const target = this.displays?.[this.shown?.[0]];
+    if (this.sid == null || this.mode !== "desktop" || this.extension || this.hostPlatform !== "windows" || this.mainVideo !== "active"
+      || !this.foreground || !this.interactive || this.annotating || this.viewOnlyLocked || this.viewOnlyPending
+      || !this.virtualDisplayEditable || !toolbarModuleEnabled("display.virtual") || status?.state !== "ready"
+      || this.restoreDisplayPending || this.restoreLayoutPending || this.layoutRestorePending || this.initialWebLayoutPending
+      || this.virtualDisplayChoice?.follow || status.settings.follow || this.viewerFit?.pending || this.virtualLayout?.state === "applying"
+      || this.allDisplays || this.shown.length !== 1 || this.popouts.size || this.opening.size
+      || !target?.name || this.displays[this.wanted()[0]] !== target || this.canvasHome[0]
+      || ![status.width, status.height].every((v) => Number.isSafeInteger(v) && v > 0) || !Number.isFinite(status.scale) || status.scale <= 0) return null;
+    const area = measureViewer(this.hostEl, this.viewerFrame ? this.frames[0] : undefined);
+    return area && { ...area, sid: this.sid, connection: this.monitorConnection, revision: this.viewerFit?.revision ?? 0,
+      display: JSON.stringify([target.name, target.index, target.x, target.y, target.width, target.height, status.settings.width, status.settings.height, status.settings.scale]),
+      sourceWidth: status.width, sourceHeight: status.height, scale: status.scale, mode: this.scaleMode, zoom: this.zoom };
+  }
+  get canFitViewer() { return (this.scaleMode !== "localFit" || !!this.viewerFitTicket) && this.viewerContext() !== null; }
+  get viewerFitSize() { return ViewerFitSession.size(measureViewer(this.hostEl, this.viewerFrame ? this.frames[0] : undefined), this.nativeScale ? this.zoom : null); }
+  get viewerFitState(): ViewerFitState { return this.viewerFit?.state ?? "idle"; }
+  get viewerFitTicket(): ViewerFitPlan | null { return this.viewerFit?.ticket ?? null; }
+  viewerFitPlan(): ViewerFitPlan | null { return (this.viewerFit ??= new ViewerFitSession()).plan(this.viewerContext()); }
+  cancelViewerFit(plan: ViewerFitPlan) { this.viewerFit?.cancel(plan); }
+  applyViewerFit(plan: ViewerFitPlan): boolean {
+    if (!this.viewerFit?.apply(plan, this.viewerContext())) return false;
+    ++this.layoutRevision;
+    this.setLocalScale("localFit", 1);
+    return this.viewerFit.ticket === plan && this.scaleMode === "localFit" && this.zoom === 1;
+  }
+  undoViewerFit(ticket: ViewerFitPlan): boolean {
+    const restore = this.viewerFit?.undo(ticket, this.viewerContext());
+    if (!restore) { this.reconcileViewerFit(); return false; }
+    this.setLocalScale(restore.mode, restore.zoom);
+    return this.scaleMode === restore.mode && this.zoom === restore.zoom;
+  }
+  private reconcileViewerFit(reset = false) {
+    const restore = this.viewerFit?.reconcile(reset ? null : this.viewerContext(), reset, this.scaleMode, this.zoom);
+    if (!restore) return;
+    updateScaleView(this, this.hostEl, this.screen, restore.mode, restore.zoom, this.interactive, () => this.layoutMain());
+    // Measure after scroll restoration without re-entering emit() on Canvas fallback.
+    if (!reset && this.view && !this.disposed) this.updateNative(false);
+  }
+
   private get virtualDisplayEditable() {
     const status = this.virtualDisplay;
     return !!status && !this.layoutRequested && !this.virtualLayout?.monitors.length
@@ -2062,7 +2096,8 @@ export class RemoteSession implements GamepadTarget {
       && !this.disposed && this.state === "live" && !this.viewOnly && !this.application;
   }
 
-  private resetVirtualDisplays() {
+  private resetVirtualDisplays(resetConnection = true) {
+    this.reconcileViewerFit(resetConnection);
     this.virtualLayout = null;
     this.layoutRequested = false;
     this.restoreLayoutPending = !!this.virtualLayoutChoice?.length;
@@ -2108,14 +2143,9 @@ export class RemoteSession implements GamepadTarget {
     const sid = this.sid;
     // 新被控端先报告布局能力。恢复时只比较请求，不因读回值、共享状态变化或 DPI 失败反复重建。
     if (sid !== null && this.restoreLayoutPending && this.layoutEditable && this.virtualLayout) {
-      const current = this.virtualLayout.monitors;
       const monitors = this.virtualLayoutChoice;
       this.restoreLayoutPending = false;
-      if (monitors.length !== current.length || monitors.some(({ settings, position }, i) => {
-        const old = current[i];
-        return position !== old.position || settings.width !== old.settings.width
-          || settings.height !== old.settings.height || settings.scale !== old.settings.scale;
-      })) {
+      if (!sameLayoutSettings(monitors, this.virtualLayout.monitors)) {
         this.layoutRequested = true;
         this.command({ cmd: "virtualLayout", sid, monitors });
       }
@@ -2124,8 +2154,7 @@ export class RemoteSession implements GamepadTarget {
     let last = status.settings;
     const apply = (settings: VirtualDisplaySettings) => {
       this.restoreDisplayPending = false;
-      if (last.width === settings.width && last.height === settings.height
-        && last.scale === settings.scale && last.follow === settings.follow) return;
+      if (sameDisplaySettings(last, settings)) return;
       last = settings;
       this.command({ cmd: "virtualDisplay", sid, settings });
     };
@@ -2478,26 +2507,15 @@ export class RemoteSession implements GamepadTarget {
     const selected = this.displays[this.wanted()[0]]?.name;
     const sid = this.sid;
     if (!this.canStoreMonitorLayout || this.disposed || this.state !== "live" || sid === null
-      || !selected || this.opening.size) return "failed";
+      || !selected || this.opening.size || this.viewerFitTicket) return "failed";
     const revision = ++this.layoutRevision;
     const { allDisplays: all, scaleMode: mode, zoom, maxStreams } = this;
-    const displays = this.displays.map((display) => ({ ...display }));
-    const popouts = [...this.popouts.values()];
-    if (popouts.some(({ popout }) => popout.closed || popout.win.closed)) return "failed";
-    const windows = await Promise.all(popouts.map(async ({ name, popout }) => ({
-      display: name,
-      placement: popout.fullscreen || popout.hidden ? null
-        : await captureWindowPlacement(popout, api.kind === "desktop").catch(() => null),
-    })));
-    if (this.disposed || revision !== this.layoutRevision || this.state !== "live" || this.sid !== sid
-      || this.displays[this.wanted()[0]]?.name !== selected || this.allDisplays !== all
-      || this.scaleMode !== mode || this.zoom !== zoom || this.maxStreams !== maxStreams || this.opening.size
-      || displays.length !== this.displays.length || displays.some((before, i) => {
-        const after = this.displays[i];
-        return before.name !== after.name || before.primary !== after.primary
-          || before.width !== after.width || before.height !== after.height || before.x !== after.x || before.y !== after.y;
-      }) || popouts.length !== this.popouts.size || popouts.some(({ name, popout }) =>
-        this.popouts.get(name)?.popout !== popout || popout.closed || popout.win.closed)) return "failed";
+    const displaysMatch = displaySnapshot(this.displays);
+    const capture = await captureMonitorWindows(this.popouts, (popout) => captureWindowPlacement(popout, api.kind === "desktop"));
+    const windows = capture?.();
+    if (!windows || !displaysMatch(this.displays) || this.viewerFitTicket || this.disposed || revision !== this.layoutRevision
+      || this.state !== "live" || this.sid !== sid || this.displays[this.wanted()[0]]?.name !== selected
+      || this.allDisplays !== all || this.scaleMode !== mode || this.zoom !== zoom || this.maxStreams !== maxStreams || this.opening.size) return "failed";
     const layout = { selected, all, mode, zoom, windows };
     try {
       globalThis.localStorage.setItem(monitorLayoutKey(this.server, this.code), JSON.stringify(layout));
@@ -2935,7 +2953,7 @@ export class RemoteSession implements GamepadTarget {
       this.clipboardSync = false;
       this.micEnabled = this.privacyWanted = this.hostMuteWanted = false;
       this.micState = this.gamepadState = this.privacyState = this.hostMute = null;
-      this.resetVirtualDisplays();
+      this.resetVirtualDisplays(false);
       this.hostMuteFailed = this.privacyWarning = false;
       this.syncMic();
       if (this.notice?.kind === "androidNoInput" || this.notice?.kind === "gamepadUnavailable"

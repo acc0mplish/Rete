@@ -56,7 +56,7 @@ import { ShortcutPicker, SystemShortcuts } from "./SystemShortcuts";
 import { FullscreenControls, SessionToolbar } from "./SessionToolbar";
 import { useToolbarPreferences } from "./ToolbarPreferences";
 import { QualityPanel, fmtKbps } from "./QualityPanel";
-import { VirtualDisplayPanel } from "./VirtualDisplayPanel";
+import { VirtualDisplayPanel, VirtualDisplaySupportNote } from "./VirtualDisplayPanel";
 import { ApplicationPicker, ApplicationStatus, DetachedApplication, ExtensionPositionPicker } from "../modules/lazy";
 import { AnnotationPanel, AnnotationToggle } from "./Annotation";
 import { ModifierPicker } from "./ModifierPicker";
@@ -1092,11 +1092,11 @@ function ScaleMenu({ s, onClose }: { s: RemoteSession; onClose: () => void }) {
           onClick={() => {
             store.setScrollStyle(m);
             onClose();
-          }}
-        >
+          }}>
           {t(`scroll.${m}`)}
         </button>
       ))}
+      <VirtualDisplaySupportNote s={s} />
     </Dropdown>
   );
 }

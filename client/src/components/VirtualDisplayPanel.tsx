@@ -2,10 +2,19 @@ import { useEffect, useId, useRef, useState } from "react";
 import { watchLocalScreen } from "../lib/local-screen";
 import type { ExtensionPosition, VirtualDisplaySettings, VirtualLayoutStatus, VirtualMonitor } from "../lib/api";
 import { extensionResolution, resolutionPresets, screenResolution, validVirtualLayout } from "../lib/connection-form";
-import { t } from "../lib/i18n";
+import { t, useLang } from "../lib/i18n";
 import type { RemoteSession } from "../lib/session";
 import { GlassSelect } from "./LiquidGlass";
 import { ExtensionPositionPicker } from "../modules/lazy";
+import { ViewerFitControls, ViewerFitSupportNote } from "./ViewerFitControls";
+import { toolbarModuleEnabled } from "./toolbarModules";
+
+export function VirtualDisplaySupportNote({ s }: { s: RemoteSession }) {
+  const lang = useLang();
+  if (s.hostPlatform !== "windows" || s.state !== "live" || s.mode !== "desktop"
+    || s.virtualDisplay || s.virtualLayout || !toolbarModuleEnabled("display.virtual")) return null;
+  return <ViewerFitSupportNote lang={lang} />;
+}
 
 function draft(settings: VirtualDisplaySettings, position: ExtensionPosition = "right") {
   return { width: String(settings.width), height: String(settings.height), scale: settings.scale, position };
@@ -23,6 +32,7 @@ function layoutHint(state: VirtualLayoutStatus["state"]) {
 
 export function VirtualDisplayPanel({ s }: { s: RemoteSession }) {
   const id = useId();
+  const lang = useLang();
   const status = s.virtualDisplay;
   const layout = s.virtualLayout;
   const [screen, setScreen] = useState(screenResolution);
@@ -165,6 +175,7 @@ export function VirtualDisplayPanel({ s }: { s: RemoteSession }) {
           {t(manual ? "virtual.applyLayout" : "virtual.apply")}
         </button>}
       </div>
+      {(status || layout) && <ViewerFitControls s={s} lang={lang} />}
     </form>
   );
 }
