@@ -199,9 +199,9 @@ fn display_managed(
     unlocked: impl FnMut() -> bool,
     clock: impl FnMut() -> Option<u64>,
 ) -> Option<Zeroizing<[u8; 6]>> {
-    let config = crate::config::path()?;
+    let dir = audit::managed_dir()?;
     audited_display(
-        &config.parent()?.join("otp-audit"),
+        &dir,
         secret,
         Some(env!("RETE_NATIVE_OTP_POLICY")),
         unlocked,

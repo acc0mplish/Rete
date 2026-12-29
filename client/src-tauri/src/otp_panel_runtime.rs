@@ -74,6 +74,9 @@ impl<W> Drop for Panel<W> {
     }
 }
 
+#[path = "otp_panel_audit.rs"]
+mod audit;
+
 #[path = "otp_panel_deadline.rs"]
 pub(super) mod deadline;
 
@@ -151,29 +154,41 @@ fn take_with<W>(
     out: &mut [u8; 6],
     clock: impl Fn() -> Option<(u64, Instant)>,
 ) -> bool {
+    take_audited_with(state, token, out, clock, |_| true)
+}
+
+fn take_audited_with<W>(
+    state: &Mutex<State<W>>,
+    token: u64,
+    out: &mut [u8; 6],
+    clock: impl Fn() -> Option<(u64, Instant)>,
+    record_attempt: impl FnOnce(u64) -> bool,
+) -> bool {
     out.zeroize();
-    let Ok(mut state) = state.lock() else {
-        return false;
-    };
-    let Some(panel) = state.matching(token) else {
-        return false;
-    };
+    let Ok(mut state) = state.lock() else { return false; };
+    let Some(panel) = state.matching(token) else { return false; };
+    let wall = panel.checked(&clock, |panel| {
+        if matches!(panel.phase, Phase::Ready(_)) {
+            panel.validity.map(|(_, wall)| wall)
+        } else {
+            None
+        }
+    });
+    let Some(Some(wall)) = wall else { return false; };
+    // Disk I/O can outlive authority. Only the protected copy returns a receipt.
+    if !record_attempt(wall) { return false; }
     panel
         .checked(&clock, |panel| {
-            if !matches!(panel.phase, Phase::Ready(_)) {
-                return false;
-            }
-            let Phase::Ready(code) = std::mem::replace(&mut panel.phase, Phase::Done) else {
-                return false;
-            };
-            out.copy_from_slice(&*code);
+            let Phase::Ready(code) = &panel.phase else { return false; };
+            out.copy_from_slice(&**code);
+            panel.phase = Phase::Done;
             true
         })
         .unwrap_or(false)
 }
 
 pub(super) fn take(token: u64, out: &mut [u8; 6]) -> bool {
-    take_with(&STATE, token, out, now)
+    take_audited_with(&STATE, token, out, now, audit::record_attempt)
 }
 
 #[cfg(test)]

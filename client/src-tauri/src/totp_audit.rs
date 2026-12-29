@@ -10,13 +10,34 @@ use std::time::{Duration, Instant};
 
 const LIMIT: u64 = 1024 * 1024;
 const LOG: &CStr = c"otp-display.log";
+const DISPLAY: &str = "otp-display-request";
+const LEGACY_HANDOFF: &str = "otp-panel-handoff";
+const ATTEMPT: &str = "otp-panel-attempt";
 const SAFE_OPEN: libc::c_int = libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC;
 
 pub(super) fn append(dir: &Path, seconds: u64) -> bool {
-    append_record(dir, seconds, || {}).is_ok()
+    append_event(dir, seconds, DISPLAY, || {}).is_ok()
+}
+
+pub(super) fn append_panel_attempt(dir: &Path, seconds: u64) -> bool {
+    append_event(dir, seconds, ATTEMPT, || {}).is_ok()
+}
+
+#[cfg(all(target_os = "macos", rete_managed_otp_policy))]
+pub(super) fn managed_dir() -> Option<std::path::PathBuf> {
+    Some(crate::config::path()?.parent()?.join("otp-audit"))
 }
 
 pub(super) fn append_record(dir: &Path, seconds: u64, on_wait: impl FnOnce()) -> io::Result<()> {
+    append_event(dir, seconds, DISPLAY, on_wait)
+}
+
+fn append_event(
+    dir: &Path,
+    seconds: u64,
+    event: &str,
+    on_wait: impl FnOnce(),
+) -> io::Result<()> {
     static APPEND_LOCK: Mutex<()> = Mutex::new(());
     let _guard = APPEND_LOCK
         .lock()
@@ -108,7 +129,7 @@ pub(super) fn append_record(dir: &Path, seconds: u64, on_wait: impl FnOnce()) ->
         Ok(file)
     };
     let metadata = revalidate(&log)?;
-    let record = format!("{seconds} otp-display-request\n");
+    let record = format!("{seconds} {event}\n");
     if metadata.len() > LIMIT - record.len() as u64 {
         return Err(invalid());
     }
@@ -165,11 +186,18 @@ fn open_at(dir: &File, name: &CStr, flags: libc::c_int, mode: libc::mode_t) -> i
 
 fn valid_records(bytes: &[u8]) -> bool {
     bytes.split_inclusive(|&byte| byte == b'\n').all(|line| {
-        let Some(seconds) = line.strip_suffix(b" otp-display-request\n") else {
-            return false;
-        };
-        !seconds.is_empty()
-            && seconds.iter().all(u8::is_ascii_digit)
-            && std::str::from_utf8(seconds).is_ok_and(|value| value.parse::<u64>().is_ok())
+        line.strip_suffix(b"\n").is_some_and(|line| {
+            [DISPLAY, LEGACY_HANDOFF, ATTEMPT].iter().any(|event| {
+                line.strip_suffix(event.as_bytes())
+                    .and_then(|prefix| prefix.strip_suffix(b" "))
+                    .is_some_and(valid_seconds)
+            })
+        })
     })
+}
+
+fn valid_seconds(seconds: &[u8]) -> bool {
+    !seconds.is_empty()
+        && seconds.iter().all(u8::is_ascii_digit)
+        && std::str::from_utf8(seconds).is_ok_and(|value| value.parse::<u64>().is_ok())
 }
