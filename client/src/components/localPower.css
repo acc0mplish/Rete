@@ -1,0 +1,51 @@
+.local-power {
+  flex: 0 0 auto;
+}
+
+.local-power .local-power-button {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  min-inline-size: 44px;
+  min-block-size: 34px;
+  padding: 2px 4px;
+  color: var(--text);
+  background: var(--sunken);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  font-size: 11px;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.local-power .local-power-button:hover,
+.local-power .local-power-button[aria-expanded="true"] {
+  background: var(--accent-soft);
+}
+
+.local-power .local-power-button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+
+.local-power .local-power-panel {
+  inline-size: min(12rem, calc(100vw - 16px));
+  max-block-size: var(--pop-max-h);
+  padding: 8px 10px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+
+@media (max-width: 360px) {
+  .popout-bar:not(.side-bar):has(> .local-power) {
+    gap: 4px;
+    padding-inline: 6px;
+  }
+
+  .popout-bar > .local-power .local-power-button {
+    inline-size: 44px;
+    white-space: normal;
+  }
+}

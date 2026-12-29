@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "../lib/api";
 import { useT } from "../lib/i18n";
 import { store, useStore } from "../lib/store";
@@ -6,7 +6,7 @@ import { TOOLBAR_EDGES, watchToolbarEdge } from "../lib/toolbar";
 import { IconExpand, IconShrink, IconToolbar } from "./Icons";
 import { Popover } from "./Popover";
 import { useToolbarPreferences } from "./ToolbarPreferences";
-
+const LocalPower = import.meta.env.VITE_RETE_LOCAL_POWER === "1" ? lazy(() => import("./LocalPower")) : null;
 /** 桌面、终端和单独窗口共用。只有网页版的应用弹窗从顶部唤出工具栏。 */
 export function SessionToolbar({ fullscreen, popout = false, application = false, children }: {
   fullscreen: boolean;
@@ -39,7 +39,7 @@ export function SessionToolbar({ fullscreen, popout = false, application = false
     <>
       {edge && !pinned && <div className="hot-edge" data-edge={edge} />}
       <header ref={bar} className={classes.join(" ")} data-edge={edge}>
-        {children}
+        {children}{LocalPower && <Suspense fallback={null}><LocalPower toolbar={bar} /></Suspense>}
       </header>
     </>
   );
