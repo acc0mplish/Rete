@@ -1,6 +1,9 @@
 import { useId, useState, useSyncExternalStore } from "react";
 import type { Lang } from "../lib/i18n";
 import type { TransferApproval, TransferQueueModel, TransferRow } from "../lib/transfer-queue";
+import type { DropAccessSource } from "../lib/drop-access";
+import type { FolderQueue } from "../lib/transfer-folder-reader";
+import { TransferFolderPicker } from "./TransferFolderPicker";
 import styles from "./transferQueue.css?inline";
 
 const strings = {
@@ -28,7 +31,19 @@ const strings = {
 
 const selectable = ({ state }: TransferRow) => state === "ready" || state === "failed";
 
-export function TransferQueue({ model, lang }: { model: TransferQueueModel; lang: Lang }) {
+export function TransferQueue({ model, lang, folderSource }: {
+  model: TransferQueueModel;
+  lang: Lang;
+  folderSource?: DropAccessSource;
+}) {
+  return <>
+    <QueuePanel model={model} lang={lang} />
+    {folderSource && <TransferFolderPicker source={folderSource} lang={lang}
+      renderQueue={(batch) => <QueuePanel model={batch.model} lang={lang} batch={batch} />} />}
+  </>;
+}
+
+function QueuePanel({ model, lang, batch }: { model: TransferQueueModel; lang: Lang; batch?: FolderQueue }) {
   const title = useId();
   const rows = useSyncExternalStore(model.subscribe, model.snapshot);
   const [selection, setSelection] = useState<{ model: TransferQueueModel; ids: Set<number> }>();
@@ -63,9 +78,14 @@ export function TransferQueue({ model, lang }: { model: TransferQueueModel; lang
   function approve(ids: readonly number[], action: TransferApproval) {
     if (model.isBusy() || model.block(ids, action)) return;
     select(ids, false);
-    void model.approve(ids, action);
+    if (batch) void batch.approve(ids, action);
+    else void model.approve(ids, action);
   }
 
+  const localStatus = lang === "ko"
+    ? { complete: "로컬 준비 완료", receiving: "로컬 준비 중" }
+    : { complete: "Ready locally", receiving: "Preparing locally" };
+  const scopeBlocked = !!batch?.block();
   return (
     <section className="transfer-queue" aria-labelledby={title} lang={lang} data-testid="transfer-queue">
       <style>{styles}</style>
@@ -92,7 +112,8 @@ export function TransferQueue({ model, lang }: { model: TransferQueueModel; lang
                   onChange={(event) => select([row.id], event.currentTarget.checked)} />}
                 <bdi>{row.path.join(" / ")}</bdi>
               </label>
-              <p>{copy[row.origin]} · <span role="status">{copy[row.state]}</span></p>
+              <p>{copy[row.origin]} · <span role="status">{batch && (row.state === "complete" || row.state === "receiving")
+                ? localStatus[row.state] : copy[row.state]}</span></p>
               <progress max={row.size || 1} value={row.size ? row.bytes : Number(row.state === "complete")}
                 aria-label={row.path.join(" / ")} />
               <p>{row.bytes.toLocaleString(lang)} / {row.size.toLocaleString(lang)} B</p>
@@ -109,14 +130,14 @@ export function TransferQueue({ model, lang }: { model: TransferQueueModel; lang
         ))}
       </ol>}
       {rows.some((row) => row.state === "complete") && rows.some((row) => row.state === "failed")
-        && <p role="status">{copy.partial}</p>}
+        && <p role="status">{batch ? (lang === "ko" ? "일부 파일 준비 실패" : "Some files could not be prepared") : copy.partial}</p>}
       {blocked.length > 0 && <p role="status">{[...new Set(blocked)].map((reason) => copy[reason]).join(" · ")}</p>}
       <div className="transfer-queue__actions">
-        <button type="button" disabled={busy || !start.length || !!model.block(start, "start")}
-          onClick={() => approve(start, "start")}>{copy.start}</button>
+        <button type="button" disabled={busy || scopeBlocked || !start.length || !!model.block(start, "start")}
+          onClick={(event) => { if (!batch || event.nativeEvent.isTrusted) approve(start, "start"); }}>{copy.start}</button>
         {rows.some((row) => row.state === "failed") && <button type="button"
-          disabled={busy || !retry.length || !!model.block(retry, "retry")}
-          onClick={() => approve(retry, "retry")}>{copy.retry}</button>}
+          disabled={busy || scopeBlocked || !retry.length || !!model.block(retry, "retry")}
+          onClick={(event) => { if (!batch || event.nativeEvent.isTrusted) approve(retry, "retry"); }}>{copy.retry}</button>}
         {busy && <button type="button" onClick={() => model.cancel()}>{copy.cancel}</button>}
       </div>
     </section>

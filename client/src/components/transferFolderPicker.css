@@ -1,0 +1,13 @@
+.transfer-folder-picker {
+  margin-block-start: var(--transfer-gap);
+}
+
+.transfer-folder-picker > .transfer-queue {
+  min-inline-size: 0;
+  margin: 0;
+}
+
+.transfer-folder-picker > [role="status"] {
+  padding-inline-start: var(--transfer-gap);
+  border-inline-start: 2px solid var(--klic-component-block-color-control-border, var(--transfer-border));
+}
