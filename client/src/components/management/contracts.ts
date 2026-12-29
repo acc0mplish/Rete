@@ -1,13 +1,13 @@
+import type { RelayNoticeInventory } from "./relayNoticeTypes.ts";
+export type * from "./relayNoticeTypes.ts";
 export type ReportedFeatureStatus =
   | "available"
   | "not-included"
   | "policy-blocked"
   | "permission-required"
   | "not-applicable";
-
 export type FeatureId = "terminal" | "clipboard.text-image" | "core.host";
 export type FeatureStatus = ReportedFeatureStatus | "unknown";
-
 export const CONTRACT_VERSION = 1;
 export const DEFAULT_PAGE_SIZE = 50;
 export const MAX_PAGE_SIZE = 100;
@@ -1573,7 +1573,7 @@ export interface AssetBatch {
   readonly items: readonly { readonly id: string; readonly record: AssetRecord | null }[];
 }
 
-export interface Inventory<Request extends LiveInventoryRequest = InventoryRequest> {
+export interface Inventory<Request extends LiveInventoryRequest = InventoryRequest> extends RelayNoticeInventory {
   myLogins?(expected: MyLoginsPage | null, request: {
     readonly scopeRevision: ScopeRevision;
     readonly sessionRevision: string;

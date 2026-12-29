@@ -49,6 +49,7 @@ import { receiptHistoryPath, validReceiptPage } from "./receiptHistory.ts";
 import { serviceAuditSummaryPath, validServiceAuditSummary } from "./serviceAuditSummary.ts";
 import { validRelayAlertSummary } from "./relayAlerts.ts";
 import { validRelayIncidentSummary } from "./relayIncidents.ts";
+import { relayNoticeMethods } from "./relayNotices.ts";
 import { validSiteReviewQueue } from "./siteReviewQueue.ts";
 import { validSiteReviewHistory } from "./reviewHistory.ts";
 import { groupHealthPath, validGroupHealth } from "./groupHealth.ts";
@@ -62,7 +63,6 @@ import { SESSION_REVISION_HEADER, validSessionRevision } from "./sessionIdentity
 import { teamBookRequest } from "./teamBook.ts";
 import { myLoginsRequest } from "./myLogins.ts";
 import { teamBookAuditPath, validTeamBookAuditCursor, validTeamBookAuditPage } from "./teamBookAudit.ts";
-
 const API = "/api/management";
 const UNAVAILABLE = { status: 503, code: "unavailable" } as const;
 const FORBIDDEN = { status: 403, code: "forbidden" } as const;
@@ -269,8 +269,8 @@ async function requestSiteReview(
     return { ok: false, error: UNAVAILABLE };
   }
 }
-
 export const inventory: Inventory<LiveInventoryRequest> = {
+  ...relayNoticeMethods(API, REQUEST_OPTIONS, responseError),
   myLogins: myLoginsRequest(API, REQUEST_OPTIONS, responseError),
   teamBook: teamBookRequest(API, REQUEST_OPTIONS, responseError),
   async listTeamBookAudit(query, { scopeRevision, signal }) {

@@ -509,7 +509,7 @@ function ConsoleSession({
                   <EnrollmentAudit key={JSON.stringify(["EnrollmentAudit", sessionKey, refreshVersion])}
                     inventory={inventory} session={account} onAccessError={onSelectionAccessError} />
                 )}
-                serviceAuditSummary={mountAdminPanels && (inventory.getServiceAuditSummary || inventory.getRelayAlerts || inventory.getRelayIncidents) && (
+                serviceAuditSummary={mountAdminPanels && (inventory.getServiceAuditSummary || inventory.getRelayAlerts || inventory.getRelayIncidents || inventory.getRelayNotices) && (
                   <ServiceOperations sessionKey={sessionKey} refreshVersion={refreshVersion}
                     inventory={inventory} session={account} onAccessError={onSelectionAccessError} onRelayIncidentAccessError={onRelayIncidentAccessError} />
                 )}

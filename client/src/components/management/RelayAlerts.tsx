@@ -1,6 +1,7 @@
 import { useCallback, useId, useState } from "react";
 import type { Inventory, InventoryError, ManagementSession, ScopeRevision } from "./contracts.ts";
 import { RelayIncidents } from "./RelayIncidents.tsx";
+import { RelayNotices } from "./RelayNotices.tsx";
 import { ServiceAuditSummary } from "./ServiceAuditSummary.tsx";
 import { useLoad } from "./useLoad.ts";
 import "./relayAlerts.css";
@@ -107,5 +108,9 @@ export function ServiceOperations({ sessionKey, refreshVersion, onRelayIncidentA
     {inventory.getRelayIncidents &&
       <RelayIncidents key={sessionKey} read={inventory.getRelayIncidents}
         scopeRevision={session.scopeRevision} onAccessError={onRelayIncidentAccessError} />}
+    {inventory.getRelayNotices && inventory.getRelayNoticeDevices && inventory.ackRelayNotice &&
+      <RelayNotices key={JSON.stringify(["RelayNotices", sessionKey])}
+        read={inventory.getRelayNotices} readDevices={inventory.getRelayNoticeDevices}
+        acknowledge={inventory.ackRelayNotice} session={session} onAccessError={onRelayIncidentAccessError} />}
   </div>;
 }
