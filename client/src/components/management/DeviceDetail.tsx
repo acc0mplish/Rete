@@ -1,3 +1,4 @@
+import { detailPolicyFreshness } from "../../../management/policyFreshness.ts";
 import { createRef, useId, useState } from "react";
 import type { ReactNode } from "react";
 import { OS_LABELS, REPORT_STATE_LABELS, VERSION_STATE_LABELS } from "./contracts.ts";
@@ -236,7 +237,6 @@ export function DeviceDetail({
   const classificationHistory = recentReports !== undefined || Boolean(device?.editVersion);
   const history = device?.history;
   const showHistory = history && !(recentReports !== undefined && history.kind === "missing" && history.reason === "forbidden");
-
   return (
     <section
       className={`mgmt-detail mgmt-detail--${layout}`}
@@ -457,7 +457,7 @@ export function DeviceDetail({
             </section>
 
             {!refreshing && device.policyEvidence && (
-              <PolicyEvidencePanel evidence={device.policyEvidence} parseTimestamp={parseUtcTimestamp} headingRef={policyHeading} />
+              <PolicyEvidencePanel evidence={device.policyEvidence} parseTimestamp={parseUtcTimestamp} headingRef={policyHeading} freshness={detailPolicyFreshness(device)} />
             )}
             {!refreshing && device.policyEvidence && device.policyHistory && recentReports
               && device.reportState === "normal" && !reportSuspended && !outage && device.lastReportAt !== null && (

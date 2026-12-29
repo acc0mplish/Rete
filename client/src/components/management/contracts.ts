@@ -2,6 +2,7 @@ import type { EnrollmentHoldInventory } from "./enrollmentHoldTypes.ts";
 import type { RelayNoticeInventory } from "./relayNoticeTypes.ts";
 import type { LinuxPreflight } from "./linuxCapturePath.ts";
 import type { TrustRolloutInventory } from "./trustRolloutTypes.ts";
+import type { DetailFreshness } from "../../../management/policyFreshness.ts";
 export type * from "./relayNoticeTypes.ts";
 export type ReportedFeatureStatus =
   | "available"
@@ -18,7 +19,6 @@ const POLICY_COMPARISONS = [
   "terminal:same", "terminal:different", "terminal:unverified",
   "clipboard.text-image:same", "clipboard.text-image:different", "clipboard.text-image:unverified",
 ] as const;
-
 export const POLICY_REPORTS = [
   "terminal:allow", "terminal:approval_required", "terminal:deny", "terminal:unknown",
   "terminal:lower", "terminal:changed", "terminal:incomparable",
@@ -135,7 +135,6 @@ export interface ManagementSession {
   readonly scope: ScopeOptions;
   readonly syncedAt: string;
 }
-
 export interface DeviceRow {
   readonly id: DeviceId;
   readonly name: string;
@@ -698,6 +697,7 @@ export interface DeviceRecord extends DeviceRow {
   readonly fieldReturn?: FieldReturn | null;
   readonly reportCertificate?: ReportCertificate | null;
   readonly policyEvidence?: PolicyEvidence;
+  readonly policyFreshness?: DetailFreshness;
   readonly policyHistory?: readonly PolicyHistoryEntry[];
   readonly reportControl?: ReportControl;
   readonly reportWatchSupported?: true;

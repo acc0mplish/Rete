@@ -41,6 +41,7 @@ import { batchHistoryPath, validBatchHistoryCursor, validBatchHistoryPage, valid
 import { bulkPreflightIdentityMismatch, validBulkPreflightPage, validBulkPreflightRequest } from "./bulkPreflight.ts";
 import { validPolicyPreview } from "./policyPreview.ts";
 import { validPolicyEvidence } from "./policyEvidence.ts";
+import { createDetailFreshnessSession } from "./policyFreshness.ts";
 import { validPolicyHistory } from "./policyHistory.ts";
 import { validReportModePage } from "./reportMode.ts";
 import { retiredPath, validGeneration, validRetiredDates, validRetiredPage, validRetiredRecovery } from "./retired.ts";
@@ -66,6 +67,7 @@ import { teamBookAuditPath, validTeamBookAuditCursor, validTeamBookAuditPage } f
 import { enrollmentHoldMethods } from "./enrollmentHold.ts";
 import { enrollmentHoldHistoryRequest } from "./enrollmentHoldHistory.ts";
 import { parseTrustRolloutJson, trustRolloutRequest } from "./trustRollout.ts";
+const detailFreshness = createDetailFreshnessSession();
 const API = "/api/management";
 const UNAVAILABLE = { status: 503, code: "unavailable" } as const;
 const FORBIDDEN = { status: 403, code: "forbidden" } as const;
@@ -89,7 +91,6 @@ function responseError(status: number, code: unknown): InventoryError {
     default: return UNAVAILABLE;
   }
 }
-
 async function get<T>(
   path: string, signal?: AbortSignal, revision?: ScopeRevision, statusOnlyAuthErrors = false,
   detailOptions?: Pick<Parameters<Inventory["getDevice"]>[1],
@@ -142,12 +143,10 @@ function checkRevision<T extends { readonly scopeRevision: ScopeRevision }>(
     ? { ok: false, error: FORBIDDEN }
     : result;
 }
-
 type FeatureQuery = ClientQuery & {
   readonly feature?: string | null;
   readonly featureStatus?: string | null;
 };
-
 type FeaturePage = Omit<ClientPage, "items"> & {
   readonly featureFilters?: unknown;
   readonly featureCounts?: Readonly<Record<string, number>>;
@@ -1028,8 +1027,10 @@ export const inventory: Inventory<LiveInventoryRequest> = {
     const { signal, scopeRevision, includePolicy, includePolicyHistory, includeDesktopHistory,
       includeReportCertificate, includePreflightHistory, includeFieldReturn, includeFirstReceipt } = request;
     if (!DEVICE_ID.test(id)) return { ok: false, error: { status: 404, code: "not-found" } };
-    const result = checkRevision(await get<{ scopeRevision: ScopeRevision; device: DeviceRecord }>(
-      "/clients/" + id, signal, scopeRevision, false, request,
+    const account = detailFreshness.capture(scopeRevision);
+    let responseRevision: string | null = null;
+    const result = checkRevision(await get<{ scopeRevision: ScopeRevision; device: DeviceRecord; policyFreshness?: unknown }>(
+      "/clients/" + id, signal, scopeRevision, false, request, headers => { responseRevision = headers.get(SESSION_REVISION_HEADER); },
     ), scopeRevision);
     if (!result.ok) return result;
     const { device } = result.data;
@@ -1043,14 +1044,14 @@ export const inventory: Inventory<LiveInventoryRequest> = {
       validFirstReceipt(device, includeFirstReceipt) &&
       validReportCertificate(device, includeReportCertificate) &&
       (device.reportWatchSupported === undefined || device.reportWatchSupported === true)
-      ? result
+      ? { ok: true, data: detailFreshness.parse(result.data, account, responseRevision, includePolicy) }
       : { ok: false, error: UNAVAILABLE };
   },
 };
-
 export async function readConsoleSession(
   signal?: AbortSignal,
 ): Promise<{ result: InventoryResult<ManagementSession>; revision: string | null; deadline?: number }> {
+  const ticket = detailFreshness.begin();
   const started = performance.now();
   let revision: string | null = null;
   let deadline = NaN;
@@ -1061,13 +1062,12 @@ export async function readConsoleSession(
       deadline = started + Number(value);
     }
   });
+  const verified = validSessionRevision(revision) && deadline > performance.now();
+  detailFreshness.confirm(ticket, result.ok && verified ? result.data : undefined, revision ?? undefined, deadline);
   if (!result.ok) return { result, revision: null };
-  if (!validSessionRevision(revision) || !(deadline > performance.now())) {
-    return { result: { ok: false, error: UNAVAILABLE }, revision: null };
-  }
+  if (!verified) return { result: { ok: false, error: UNAVAILABLE }, revision: null };
   return { result, revision, deadline };
 }
-
 export async function postLogout(revision?: string): Promise<boolean> {
   const options: RequestInit = {
     ...REQUEST_OPTIONS, method: "POST", referrerPolicy: "strict-origin",

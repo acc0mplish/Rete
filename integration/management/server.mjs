@@ -9,6 +9,7 @@ import { browserQueryRouteFor, createSoftwareReader, softwarePreviewSession } fr
 import { createEnrollmentCodeLimiter, enrollmentCodeRoutes } from './server/enrollment-code.mjs';
 import { enrollmentHoldRouteFor, requireCurrentSession } from './server/enrollment-hold-route.mjs';
 import { readConfig, resolveUi, validId, validateConfig } from './server/config.mjs';
+import { createPolicyFreshnessDetailRoute } from './server/policy-freshness-route.mjs';
 import { DEVICE_AUDIT_PATH, deviceAuditBody } from './server/device-audit.mjs';
 import {
   assignmentBody, assignmentOperationId, decodeSiteId, enrollmentExceptionBody, enrollmentProofBody, enrollmentReviewBody,
@@ -227,7 +228,7 @@ async function watchBatchRoute(auth, registry, origin, req, res, path) {
     : registry.startWatchBatch(member, body));
 }
 
-function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimit, softwareReader) {
+function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimit, softwareReader, detailRoute) {
   const enrollmentCodes = enrollmentCodeRoutes(registry, origin, enrollmentLimit,
     req => authorizedMember(auth, registry, req, true), auth);
   return async (req, res, { path, params }) => {
@@ -571,60 +572,7 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
     if (revision?.length !== 1 || revision[0] !== session.scopeRevision) {
       return fail(res, 403, 'forbidden');
     }
-    if (!list) {
-      const observation = req.headersDistinct['x-rete-policy-observation'];
-      const history = req.headersDistinct['x-rete-policy-history'];
-      const desktopHistory = req.headersDistinct['x-rete-desktop-history'];
-      const reportCertificate = req.headersDistinct['x-rete-report-certificate'];
-      const preflightHistory = req.headersDistinct['x-rete-preflight-history'];
-      const fieldReturn = req.headersDistinct['x-rete-field-return'];
-      const firstReceipt = req.headersDistinct['x-rete-first-receipt'];
-      if (observation !== undefined && (observation.length !== 1 || observation[0] !== '1')) {
-        return fail(res, 400, 'invalid-query');
-      }
-      if (history !== undefined && (!observation || history.length !== 1 || history[0] !== '1')) {
-        return fail(res, 400, 'invalid-query');
-      }
-      if (desktopHistory !== undefined && (desktopHistory.length !== 1 || desktopHistory[0] !== '1')) {
-        return fail(res, 400, 'invalid-query');
-      }
-      if ([reportCertificate, preflightHistory, fieldReturn, firstReceipt].some(values =>
-        values !== undefined && (values.length !== 1 || values[0] !== '1'))) {
-        return fail(res, 400, 'invalid-query');
-      }
-      if ((reportCertificate || preflightHistory || fieldReturn || firstReceipt) && !session.permissions.organization) {
-        return fail(res, 403, 'forbidden');
-      }
-      if (firstReceipt) {
-        return json(res, 200, registry.detail(
-          member, id, Boolean(observation), Boolean(history), Boolean(desktopHistory),
-          Boolean(reportCertificate), Boolean(preflightHistory), Boolean(fieldReturn), true,
-        ));
-      }
-      if (fieldReturn) {
-        return json(res, 200, registry.detail(
-          member, id, Boolean(observation), Boolean(history), Boolean(desktopHistory),
-          Boolean(reportCertificate), Boolean(preflightHistory), true,
-        ));
-      }
-      if (preflightHistory) {
-        return json(res, 200, registry.detail(
-          member, id, Boolean(observation), Boolean(history), Boolean(desktopHistory), Boolean(reportCertificate), true,
-        ));
-      }
-      if (reportCertificate) {
-        return json(res, 200, registry.detail(
-          member, id, Boolean(observation), Boolean(history), Boolean(desktopHistory), true,
-        ));
-      }
-      if (desktopHistory) {
-        return json(res, 200, registry.detail(member, id, Boolean(observation), Boolean(history), true));
-      }
-      if (history) return json(res, 200, registry.detail(member, id, true, true));
-      return json(res, 200, observation
-        ? registry.detail(member, id, true)
-        : registry.detail(member, id));
-    }
+    if (!list) return detailRoute(req, res, member, session, id);
     if (!validClientQuery(params)) return fail(res, 400, 'invalid-query');
     return json(res, 200, registry.list(member, params));
   };
@@ -754,7 +702,8 @@ export async function startServer(config, dependencies = {}) {
       [SERVICE_WATCHES_PATH, serviceWatchesRoute(registry, serviceReaders)],
       [SERVICE_POLICY_PATH, servicePolicyRoute(registry, serviceReaders)],
     ]);
-    browser.on('request', listener(browserHost, browserRoutes(auth, registry, ui, config.origin, serviceRoutes, enrollmentLimit, createSoftwareReader(dependencies))));
+    browser.on('request', listener(browserHost, browserRoutes(auth, registry, ui, config.origin, serviceRoutes, enrollmentLimit, createSoftwareReader(dependencies),
+      createPolicyFreshnessDetailRoute(auth, registry, dependencies.policyFreshness))));
     report.on('request', listener(reportHost, reportRoutes(registry, syntheticDeviceAudits)));
     ready = true;
   } catch (error) {
