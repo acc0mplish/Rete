@@ -1,0 +1,56 @@
+.text-send {
+  flex: none;
+  position: relative;
+}
+
+.text-send-popover {
+  inline-size: min(340px, calc(100vw - 16px));
+  max-block-size: var(--pop-max-h, calc(100vh - 24px));
+  overflow: auto;
+  padding: 12px;
+}
+
+.text-send-popover section {
+  display: grid;
+  gap: 8px;
+}
+
+.text-send-popover textarea {
+  box-sizing: border-box;
+  inline-size: 100%;
+  padding: 8px;
+  resize: vertical;
+  color: var(--text);
+  background: var(--sunken);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  font: inherit;
+}
+
+.text-send-popover textarea:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+
+.text-send-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.text-send-status {
+  position: absolute;
+  inset-block-start: calc(100% + 4px);
+  inset-inline-end: 0;
+  box-sizing: border-box;
+  inline-size: max-content;
+  max-inline-size: calc(100vw - 16px);
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  padding: 6px 8px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+}

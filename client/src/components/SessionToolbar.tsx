@@ -11,6 +11,9 @@ const LocalPower = import.meta.env.VITE_RETE_LOCAL_POWER === "1" ? lazy(() => im
 const KeystrokeDisplay = import.meta.env.VITE_RETE_KEYSTROKE === "1"
   ? lazy(() => import("./KeystrokeDisplay"))
   : null;
+const TextSend = import.meta.env.VITE_RETE_TEXT_SEND === "1" && import.meta.env.VITE_RETE_TEXT_SEND_POLICY === "allow"
+  ? lazy(() => import("./TextSend"))
+  : null;
 /** 桌面、终端和单独窗口共用。只有网页版的应用弹窗从顶部唤出工具栏。 */
 export function SessionToolbar({ fullscreen, popout = false, application = false, children }: {
   fullscreen: boolean;
@@ -45,6 +48,9 @@ export function SessionToolbar({ fullscreen, popout = false, application = false
       {edge && !pinned && <div className="hot-edge" data-edge={edge} />}
       <header ref={bar} className={classes.join(" ")} data-edge={edge}>
         {children}
+        {TextSend && !popout && !application && (
+          <Suspense fallback={null}><TextSend toolbar={bar} /></Suspense>
+        )}
         {KeystrokeDisplay && !popout && !application && (
           <Suspense fallback={null}><KeystrokeDisplay toolbar={bar} /></Suspense>
         )}

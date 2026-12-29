@@ -95,8 +95,12 @@ import { ViewScroll } from "./scroll-style";
 import { toolbarModuleEnabled } from "../components/toolbarModules";
 import { ViewerFitSession, captureMonitorWindows, displaySnapshot, measureViewer, sameDisplaySettings, sameLayoutSettings, updateScaleView, wantedDisplays, wantedStreamView } from "./viewer-fit-session";
 import type { ViewerFitContext, ViewerFitPlan, ViewerFitState } from "./viewer-fit";
+import { textSendBuildAllowed, textSendConnection, validTypedText } from "./text-send";
 
 declare const __RETE_APP_LOCK_MS__: number | null | undefined;
+declare const __RETE_MANAGED_QUALITY__: unknown;
+declare const __RETE_BRANDING__: unknown;
+declare const __RETE_OTP_POLICY__: unknown;
 
 /** waiting = 对方掉线了，等它重新上线（服务器会通知，见 hostOnline） */
 export type SessionState = "connecting" | "live" | "reconnecting" | "waiting" | "closed";
@@ -640,6 +644,11 @@ export class RemoteSession implements GamepadTarget {
       // 入队和发送时都检查，包括失焦时的 releaseAll、菜单快捷键以及所有弹出窗口。
       () => !this.viewOnly && (!this.extension || this.extensionState === "on") && this.sid !== null && !this.disposed,
       (events) => {
+        const typed = this.pendingTypedText;
+        if (screen === this.screen && typed && this.typedTextConnection(typed.toolbar) !== typed.connection) {
+          events = events.filter((event) => event.type !== "text");
+          if (!events.length) return;
+        }
         // 标注或等应用首帧时仍允许松开之前按着的键，不转发晚到的移动或快捷键。
         if (this.annotating || (this.application && !this.appInteractive)) {
           if (!events.some((e) => e.type === "releaseAll")) return;
@@ -2330,12 +2339,14 @@ export class RemoteSession implements GamepadTarget {
 
   setInteractive(v: boolean) {
     // 主画面仍可放大、滚动、增强；仅关闭发往对方的输入。
+    const changed = this.interactive !== v;
     this.interactive = v;
     if (!v) this.setAnnotating(false);
     this.input.interactive = v && !this.viewOnly && !this.annotating;
     if (!v) this.releaseAll();
     this.syncGamepads();
     this.layout();
+    if (changed && typeof textSendBuildAllowed !== "undefined" && this.typedTextBuildAllowed()) this.emit();
   }
 
   private clearQualityConnection() {
@@ -3077,6 +3088,54 @@ export class RemoteSession implements GamepadTarget {
 
   sendText(text: string) {
     this.input.sendText(text);
+  }
+
+  private pendingTypedText?: { toolbar: HTMLElement; connection: number };
+
+  private typedTextBuildAllowed() {
+    const managed = (typeof __RETE_APP_LOCK_MS__ !== "undefined" && __RETE_APP_LOCK_MS__ !== null)
+      || (typeof __RETE_MANAGED_QUALITY__ !== "undefined" && __RETE_MANAGED_QUALITY__ !== null)
+      || (typeof __RETE_BRANDING__ !== "undefined" && __RETE_BRANDING__ !== null)
+      || (typeof __RETE_OTP_POLICY__ !== "undefined" && __RETE_OTP_POLICY__ !== null)
+      || Boolean(store.get().app?.brandId);
+    return (BUILD_PROFILE === "full" || BUILD_PROFILE === "controller")
+      && !EXCLUDED_MODULE_IDS.includes("core.controller")
+      && !EXCLUDED_MODULE_IDS.includes(api.kind === "desktop" ? "core.ui-shell" : "console.web")
+      && textSendBuildAllowed(managed);
+  }
+
+  typedTextConnection(toolbar: HTMLElement): number | null {
+    const st = store.get();
+    const doc = toolbar.ownerDocument;
+    const root = this.screen.closest(".session-view");
+    return textSendConnection({
+      allowed: this.typedTextBuildAllowed(),
+      connection: this.hostKey ? this.qualityConnection : null,
+      active: this.foreground && !st.consoleHidden && !st.confirm && st.view === this.id
+        && st.sessions.find((session) => session.id === st.view) === this && !st.parkedTabs.includes(this)
+        && toolbar.isConnected && root !== null && toolbar.parentElement === root,
+      interactive: this.interactive && this.mainVideo === "active" && this.mode === "desktop" && !this.extension
+        && (this.hostPlatform === "windows" || this.hostPlatform === "mac" || this.hostPlatform === "linux"),
+      unlocked: this.viewOnlyLocked === false && !this.viewOnlyPending && !this.annotating
+        && !this.pointerLocked && !this.gamePaused && !this.privacyWanted
+        && this.notice?.kind !== "missingPermissions" && this.notice?.kind !== "noDisplays",
+      focused: doc.visibilityState === "visible" && doc.hasFocus(),
+    });
+  }
+
+  sendTypedText(toolbar: HTMLElement, connection: number, text: string): boolean {
+    if (this.pendingTypedText || !validTypedText(text) || this.typedTextConnection(toolbar) !== connection) return false;
+    const pending = { toolbar, connection };
+    this.pendingTypedText = pending;
+    try {
+      this.input.sendText(text);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      // RemoteInput queues urgent chunks for the current task.
+      queueMicrotask(() => { this.pendingTypedText = undefined; });
+    }
   }
 
   get modifierModeAvailable(): boolean {
