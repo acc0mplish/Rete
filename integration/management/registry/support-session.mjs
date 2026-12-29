@@ -2,11 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { createSupportConsent } from './support-consent.mjs'
 import { createSupportEvidence } from './support-evidence.mjs'
 import { createSupportScope } from './support-scope.mjs'
+import { createSupportTermination } from './support-termination.mjs'
 import { fail } from './validation.mjs'
-
-function stopStatus(stop) {
-  return { id: stop.id, state: stop.state }
-}
 
 // A database reopen can retain the same live clock. A new process cannot.
 const epochs = new WeakMap()
@@ -61,73 +58,8 @@ export function createSyntheticSupport({
     return { wall, effective, epoch, rollback, unavailable }
   }
 
-  function updateStop(operator, sessionId, stopId, update) {
-    return evidence.transact(() => {
-      const session = scope.requireOperator(operator, sessionId)
-      const state = evidence.readSession(session.id)
-      if (!state.stop || state.stop.id !== stopId) fail(404, 'not-found')
-      update(state.stop)
-      evidence.saveSession(session.id, state)
-      return stopStatus(state.stop)
-    })
-  }
-
   return {
     ...createSupportConsent({ scope, evidence, clock, organizationId, generation }),
-    listSessions(operator, query) {
-      return evidence.transact(() => scope.list(operator, query).map(({ id, siteId, transport }) => {
-        const { stop } = evidence.readSession(id)
-        return { id, siteId, transport, state: stop?.state ?? 'active' }
-      }))
-    },
-    canReconnect(operator, sessionId) {
-      return evidence.transact(() => {
-        const session = scope.requireOperator(operator, sessionId)
-        return evidence.readSession(session.id).stop === null
-      })
-    },
-    requestStop(operator, sessionId) {
-      return evidence.transact(() => {
-        const session = scope.requireOperator(operator, sessionId)
-        const state = evidence.readSession(session.id)
-        if (state.stop === null) {
-          state.stop = { id: randomUUID(), state: 'pending', receipt: null }
-          evidence.saveSession(session.id, state)
-        }
-        return stopStatus(state.stop)
-      })
-    },
-    markUnreached(operator, sessionId, stopId) {
-      return updateStop(operator, sessionId, stopId, stop => {
-        if (stop.state !== 'terminated') stop.state = 'unreached'
-      })
-    },
-    hostActivity(host, sessionId) {
-      return evidence.transact(() => {
-        const session = scope.requireHost(host, sessionId)
-        const { input, transfer } = evidence.readSession(session.id)
-        return { input, transfer }
-      })
-    },
-    receiveStop(host, sessionId, stopId) {
-      return evidence.transact(() => {
-        const session = scope.requireHost(host, sessionId)
-        const state = evidence.readSession(session.id)
-        if (!state.stop || state.stop.id !== stopId) fail(404, 'not-found')
-        if (state.stop.receipt === null) {
-          state.input = false
-          state.transfer = false
-          state.stop.receipt = randomUUID()
-          evidence.saveSession(session.id, state)
-        }
-        return { stopId, receipt: state.stop.receipt }
-      })
-    },
-    confirmStop(operator, sessionId, reply) {
-      return updateStop(operator, sessionId, reply?.stopId, stop => {
-        if (stop.receipt === null || stop.receipt !== reply.receipt) fail(409, 'unverified-stop')
-        stop.state = 'terminated'
-      })
-    },
+    ...createSupportTermination({ db, scope, evidence, generation }),
   }
 }

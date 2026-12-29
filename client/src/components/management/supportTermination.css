@@ -1,0 +1,30 @@
+.mgmt-support-termination {
+  color: var(--klic-component-block-color-text);
+  font-family: var(--klic-component-text-body-font-family), system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+
+.mgmt-support-termination ul {
+  display: grid;
+  gap: var(--klic-component-field-spacing-internal);
+  padding: 0;
+  list-style: none;
+}
+
+.mgmt-support-termination__card {
+  border: 1px solid var(--klic-component-block-color-border);
+  border-radius: var(--klic-component-card-radius-default);
+  background: var(--klic-component-card-background-default);
+  padding: var(--klic-component-card-spacing-default);
+}
+
+.mgmt-support-termination__card h4,
+.mgmt-support-termination__card dd {
+  margin: 0;
+}
+
+.mgmt-support-termination__card dl > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--klic-component-field-spacing-internal);
+}
