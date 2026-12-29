@@ -135,16 +135,26 @@ for (const [operation, table] of [
   })
 }
 
-test('deferred foreign key violation at commit rolls back report acceptance', t => {
-  // The trigger insert succeeds during the report. SQLite checks the missing parent at COMMIT.
-  exerciseRollback(t, db => db.exec(`
+function deferredViolation(triggerEvent) {
+  return db => db.exec(`
     CREATE TABLE report_test_parent (id INTEGER PRIMARY KEY);
     CREATE TABLE report_test_child (
       parent_id INTEGER REFERENCES report_test_parent(id) DEFERRABLE INITIALLY DEFERRED
     );
-    CREATE TRIGGER reject_report_write AFTER INSERT ON report_watch_audit
+    CREATE TRIGGER reject_report_write AFTER ${triggerEvent}
     BEGIN INSERT INTO report_test_child VALUES (1); END;
-  `), changedEvidence, { code: 'ERR_SQLITE_ERROR', errcode: 787 })
+  `)
+}
+
+test('deferred foreign key violation at commit rolls back report acceptance', t => {
+  // Keep the extra write outside the watch write count so SQLite fails at COMMIT.
+  exerciseRollback(t, deferredViolation('UPDATE OF sequence ON installation'),
+    changedEvidence, { code: 'ERR_SQLITE_ERROR', errcode: 787 })
+})
+
+test('extra watch audit trigger write rolls back report acceptance with 503 and permits retry', t => {
+  exerciseRollback(t, deferredViolation('INSERT ON report_watch_audit'),
+    changedEvidence, { status: 503, code: 'unavailable' })
 })
 
 test('omitted evidence clears prior rows and permits deletion when already absent', t => {

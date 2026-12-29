@@ -70,6 +70,12 @@ function project(watch, actor) {
   }
 }
 
+function requireStoredFields(row, expected) {
+  if (!row || !Object.entries(expected).every(([field, value]) => row[field] === value)) {
+    fail(503, 'unavailable')
+  }
+}
+
 export function timeTransition(watch, now) {
   if (watch?.state !== 'waiting') return null
   if (now >= watch.expires_at) return { ...watch, state: 'expired', finished_at: watch.expires_at }
@@ -93,13 +99,40 @@ export function createReportWatch(db, finishLease, readAttempts) {
     INSERT INTO report_watch_audit (id, generation, binding, operation_id, actor, state, recorded_at, sequence)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
   `)
+  const totalChanges = db.prepare('SELECT total_changes() AS count')
+  const readWatch = db.prepare('SELECT * FROM report_watch WHERE ordinal = ?')
+  const readAudit = db.prepare('SELECT * FROM report_watch_audit WHERE ordinal = ?')
+  const readScope = db.prepare('SELECT * FROM report_watch_scope WHERE operation_id = ?')
+
+  function requireChangeCount(before, expected) {
+    if (totalChanges.get().count - before !== expected) fail(503, 'unavailable')
+  }
+
+  function requireStoredAudit(ordinal, watch, actor, recordedAt) {
+    requireStoredFields(readAudit.get(ordinal), {
+      id: watch.id,
+      generation: watch.generation,
+      binding: watch.binding,
+      operation_id: watch.operation_id,
+      actor,
+      state: watch.state,
+      recorded_at: recordedAt,
+      sequence: watch.sequence,
+    })
+  }
 
   function transition(watch, state, now, finishedAt = now, actor = systemActor, sequence = null) {
+    const before = totalChanges.get().count
     requireReportWrite(finish.run(state, finishedAt, sequence, watch.ordinal))
-    requireReportWrite(audit.run(watch.id, watch.generation, watch.binding, watch.operation_id,
-      actor, state, now, sequence))
+    const recorded = audit.run(watch.id, watch.generation, watch.binding, watch.operation_id,
+      actor, state, now, sequence)
+    requireReportWrite(recorded)
+    requireChangeCount(before, 2)
     finishLease(watch, state, now, sequence)
-    return { ...watch, state, finished_at: finishedAt, sequence }
+    const expected = { ...watch, state, finished_at: finishedAt, sequence }
+    requireStoredFields(readWatch.get(watch.ordinal), expected)
+    requireStoredAudit(recorded.lastInsertRowid, expected, actor, now)
+    return expected
   }
 
   function settle(watch, now) {
@@ -117,14 +150,41 @@ export function createReportWatch(db, finishLease, readAttempts) {
     if (watch?.operation_id === operationId) return watch.actor_hash === actor ? watch : null
     if (saved.report_suspended || watch?.state === 'waiting' || used.get(operationId)) return null
     const expiresAt = new Date(Date.parse(now) + duration).toISOString()
-    requireReportWrite(insert.run(saved.id, saved.generation, saved.binding, operationId, actor,
-      saved.sequence, now, expiresAt))
-    if (saved.group_label !== null) {
-      const groupId = createHash('sha256').update(JSON.stringify([saved.site, saved.group_label])).digest('hex')
+    const groupId = saved.group_label === null ? null
+      : createHash('sha256').update(JSON.stringify([saved.site, saved.group_label])).digest('hex')
+    const before = totalChanges.get().count
+    const inserted = insert.run(saved.id, saved.generation, saved.binding, operationId, actor,
+      saved.sequence, now, expiresAt)
+    requireReportWrite(inserted)
+    if (groupId !== null) {
       requireReportWrite(insertScope.run(operationId, saved.binding, groupId))
     }
-    requireReportWrite(audit.run(saved.id, saved.generation, saved.binding, operationId, actor, 'waiting', now, null))
-    return latest.get(saved.binding)
+    const recorded = audit.run(saved.id, saved.generation, saved.binding, operationId, actor, 'waiting', now, null)
+    requireReportWrite(recorded)
+    requireChangeCount(before, groupId === null ? 2 : 3)
+
+    const stored = readWatch.get(inserted.lastInsertRowid)
+    requireStoredFields(stored, {
+      id: saved.id,
+      generation: saved.generation,
+      binding: saved.binding,
+      operation_id: operationId,
+      actor_hash: actor,
+      baseline_sequence: saved.sequence,
+      state: 'waiting',
+      started_at: now,
+      expires_at: expiresAt,
+      finished_at: null,
+      sequence: null,
+    })
+    requireStoredAudit(recorded.lastInsertRowid, stored, actor, now)
+    const scope = readScope.get(operationId)
+    if (groupId === null) {
+      if (scope) fail(503, 'unavailable')
+    } else {
+      requireStoredFields(scope, { operation_id: operationId, binding: saved.binding, group_id: groupId })
+    }
+    return stored
   }
 
   function cancel(watch, operationId, actor, now) {

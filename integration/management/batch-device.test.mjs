@@ -188,8 +188,8 @@ for (const [label, trigger, expected = internal] of [
     DELETE FROM report_watch_device_audit WHERE rowid = NEW.rowid; END`],
   ['rewritten audit', `AFTER INSERT ON report_watch_device_audit BEGIN
     UPDATE report_watch_device_audit SET generation = 2 WHERE rowid = NEW.rowid; END`],
-  ['failed commit', 'AFTER UPDATE ON report_watch BEGIN INSERT INTO deferred_child VALUES (1); END',
-    { code: 'ERR_SQLITE_ERROR', errcode: 787 }],
+  ['unexpected trigger write', 'AFTER UPDATE ON report_watch BEGIN INSERT INTO deferred_child VALUES (1); END',
+    { status: 503, code: 'unavailable' }],
 ]) {
   test(`detail rolls back expiry on ${label} and can retry`, t => {
     const f = fixture(t)
@@ -213,6 +213,33 @@ for (const [label, trigger, expected = internal] of [
     assert.deepEqual(f.rows('report_watch_batch_audit'), before[2])
   })
 }
+
+test('detail rolls back expiry on failed commit and can retry', t => {
+  const f = fixture(t)
+  const page = f.start()
+  const watchId = page.items[0].watchId
+  f.time(900_000)
+  f.inspect.exec(`
+    CREATE UNIQUE INDEX watch_operation_state ON report_watch(operation_id, state);
+    CREATE TABLE deferred_child (
+      operation_id TEXT NOT NULL, state TEXT NOT NULL,
+      FOREIGN KEY (operation_id, state) REFERENCES report_watch(operation_id, state)
+        DEFERRABLE INITIALLY DEFERRED
+    );
+  `)
+  f.inspect.prepare("INSERT INTO deferred_child VALUES (?, 'waiting')").run(watchId)
+  const before = f.snapshot()
+  assert.throws(() => f.read(page), { code: 'ERR_SQLITE_ERROR', errcode: 787 })
+  assert.deepEqual(f.snapshot(), before)
+  assert.deepEqual(f.rows('deferred_child'), [{ operation_id: watchId, state: 'waiting' }])
+  f.inspect.exec('DROP TABLE deferred_child')
+  assert.equal(f.read(page).item.state, 'expired')
+  assert.deepEqual(f.audit(), [{
+    operation_id: page.operationId, actor_hash: actorHash(admin), id: a.id,
+    generation: 1n, recorded_at: iso(900_000),
+  }])
+  assert.deepEqual(f.rows('report_watch_batch_audit'), before[2])
+})
 
 for (const [label, fields] of [
   ['wrong expiry', "expires_at = '2026-05-01T12:15:00.001Z'"],

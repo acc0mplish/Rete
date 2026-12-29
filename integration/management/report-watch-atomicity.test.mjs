@@ -12,6 +12,7 @@ const operationId = '12345678-abcd-4abc-8abc-123456789001'
 const now = Date.parse('2026-05-01T12:00:00.000Z')
 const deadline = new Date(now + 900_000).toISOString()
 const stale = { status: 409, code: 'stale-watch' }
+const unavailable = { status: 503, code: 'unavailable' }
 const tables = [
   'report_watch', 'report_watch_scope', 'report_watch_audit',
   'report_control', 'report_control_event', 'report_recovery',
@@ -96,6 +97,110 @@ for (const table of ['report_watch', 'report_watch_scope', 'report_watch_audit']
 }
 
 const transitionWrites = [['UPDATE', 'report_watch'], ['INSERT', 'report_watch_audit']]
+
+const auditFaults = [
+  ['deletes the audit', 'DELETE FROM report_watch_audit WHERE ordinal = NEW.ordinal;'],
+  ['changes the audit', "UPDATE report_watch_audit SET actor = 'unexpected' WHERE ordinal = NEW.ordinal;"],
+  ['replaces the audit with identical values', `
+    DELETE FROM report_watch_audit WHERE ordinal = NEW.ordinal;
+    INSERT INTO report_watch_audit (ordinal, id, generation, binding, operation_id, actor, state, recorded_at, sequence)
+    VALUES (NEW.ordinal, NEW.id, NEW.generation, NEW.binding, NEW.operation_id, NEW.actor, NEW.state,
+      NEW.recorded_at, NEW.sequence);
+  `],
+  ['duplicates the audit', `
+    INSERT INTO report_watch_audit (id, generation, binding, operation_id, actor, state, recorded_at, sequence)
+    VALUES (NEW.id, NEW.generation, NEW.binding, NEW.operation_id, NEW.actor, NEW.state, NEW.recorded_at, NEW.sequence);
+  `],
+  ['changes the watch', `
+    UPDATE report_watch SET baseline_sequence = baseline_sequence + 1 WHERE operation_id = NEW.operation_id;
+  `],
+]
+
+function assertAuditFaultRollback(f, state, sql, run) {
+  const before = f.snapshot()
+  f.inspect.exec(`
+    CREATE TRIGGER alter_watch_write AFTER INSERT ON report_watch_audit
+    WHEN NEW.state = '${state}'
+    BEGIN ${sql} END;
+  `)
+  try {
+    assert.throws(run, unavailable)
+    assert.deepEqual(f.snapshot(), before)
+  } finally {
+    f.inspect.exec('DROP TRIGGER alter_watch_write')
+  }
+}
+
+for (const [fault, sql] of [...auditFaults, [
+  'deletes the grouped scope', 'DELETE FROM report_watch_scope WHERE operation_id = NEW.operation_id;',
+]]) {
+  test(`AFTER INSERT that ${fault} rolls back a grouped start`, t => {
+    const f = fixture(t)
+    f.group()
+    assertAuditFaultRollback(f, 'waiting', sql, () => f.write('start'))
+    const started = f.write('start')
+    assert.equal(started.state, 'waiting')
+    assertWatch(f, ['waiting'])
+    const after = f.snapshot()
+    assert.deepEqual(after.report_watch_scope.map(row => [row.operation_id, row.binding]),
+      [[operationId, after.report_watch[0].binding]])
+    f.reopen()
+    assert.deepEqual(f.write('start'), started)
+    assert.deepEqual(f.snapshot(), after)
+  })
+}
+
+for (const [fault, sql] of auditFaults) {
+  test(`AFTER INSERT that ${fault} rolls back cancellation`, t => {
+    const f = fixture(t)
+    f.write('start')
+    const cancel = () => f.write('cancel')
+    assertAuditFaultRollback(f, 'cancelled', sql, cancel)
+    const cancelled = cancel()
+    assertWatch(f, ['waiting', 'cancelled'])
+    f.reopen()
+    assert.deepEqual(cancel(), cancelled)
+    assertWatch(f, ['waiting', 'cancelled'])
+  })
+
+  test(`AFTER INSERT that ${fault} rolls back report receipt`, t => {
+    const f = fixture(t)
+    f.write('start')
+    const report = () => f.report(1)
+    assertAuditFaultRollback(f, 'received', sql, report)
+    report()
+    assertWatch(f, ['waiting', 'received'])
+    assert.equal(f.watch().sequence, 1)
+  })
+
+  test(`AFTER INSERT that ${fault} rolls back interruption on suspension`, t => {
+    const f = fixture(t)
+    const initial = f.control()
+    f.write('start')
+    const suspend = () => f.change('suspend', initial.revision)
+    assertAuditFaultRollback(f, 'interrupted', sql, suspend)
+    assert.deepEqual(f.control(), initial)
+    assert.equal(suspend().suspended, true)
+    assertWatch(f, ['waiting', 'interrupted'])
+  })
+
+  test(`AFTER INSERT that ${fault} rolls back expiry during read`, t => {
+    const f = fixture(t)
+    f.write('start')
+    const observedAt = Date.parse(deadline) + 1000
+    t.mock.timers.setTime(observedAt)
+    assertAuditFaultRollback(f, 'expired', sql, f.watch)
+    f.reopen()
+    const expired = f.watch()
+    assert.equal(expired.finishedAt, deadline)
+    assertWatch(f, ['waiting', 'expired'])
+    const after = f.snapshot()
+    assert.equal(after.report_watch_audit.at(-1).recorded_at, new Date(observedAt).toISOString())
+    assert.deepEqual(f.watch(), expired)
+    assert.deepEqual(f.snapshot(), after)
+  })
+}
+
 for (const [operation, table] of transitionWrites) {
   test(`ignored ${operation} on ${table} rolls back cancellation`, t => {
     const f = fixture(t)
