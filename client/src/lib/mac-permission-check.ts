@@ -1,6 +1,8 @@
+import type { MacPermissionResult } from "./macPermissionDelta";
+
 export async function checkMacPermissions(
   invoke: (cmd: string, args: Record<string, unknown>) => Promise<unknown>,
-): Promise<{ screen: boolean; input: boolean } | null> {
+): Promise<MacPermissionResult | null> {
   try {
     const result = await invoke("host_state", { permissionCheck: true });
     if (result === null || typeof result !== "object" || Object.getPrototypeOf(result) !== Object.prototype) {

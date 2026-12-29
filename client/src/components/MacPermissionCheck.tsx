@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { t, useLang } from "../lib/i18n";
-import { macPermissionDelta, type MacPermissionResult } from "../lib/macPermissionDelta";
+import type { MacPermissionResult } from "../lib/macPermissionDelta";
 import { macPermissionReadiness } from "../lib/macPermissionReadiness";
+import { projectMacPermissionRecheck, type MacPermissionSample } from "../lib/macPermissionReport";
 import "./macPermissionCheck.css";
 
 type PermissionPane = keyof MacPermissionResult;
@@ -19,6 +20,7 @@ const readinessCopy = {
       restricted: "Remote input restricted by viewing-only mode.",
     },
     unknown: "An unconfirmed result does not establish a denial or a need to restart.",
+    usage: "Actual screen capture and remote input were not tested.",
   },
   ko: {
     viewing: { passed: "시청에 필요한 권한 점검을 통과했습니다.", unknown: "시청에 필요한 권한은 미확인 상태입니다." },
@@ -28,17 +30,13 @@ const readinessCopy = {
       restricted: "화면 보기 전용 모드에서 원격 입력이 제한됩니다.",
     },
     unknown: "미확인 결과만으로는 권한 거부 여부나 앱 재실행 필요 여부를 알 수 없습니다.",
+    usage: "실제 화면 캡처와 원격 입력은 확인하지 않았습니다.",
   },
 } as const;
 
 type CheckState =
   | { kind: "idle" | "checking" | "unavailable" }
-  | {
-      kind: "complete";
-      permissions: MacPermissionResult;
-      checkedAt: Date;
-      delta: ReturnType<typeof macPermissionDelta>;
-    };
+  | ({ kind: "complete" } & ReturnType<typeof projectMacPermissionRecheck>);
 
 export function MacPermissionCheck({ check, viewOnly, onReview }: {
   check: () => Promise<MacPermissionResult | null>;
@@ -48,7 +46,7 @@ export function MacPermissionCheck({ check, viewOnly, onReview }: {
   const lang = useLang();
   const titleId = useId();
   const pending = useRef<symbol | null>(null);
-  const lastResult = useRef<MacPermissionResult | null>(null);
+  const lastResult = useRef<MacPermissionSample | null>(null);
   const pendingReview = useRef<{ superseded: boolean } | null>(null);
   const [state, setState] = useState<CheckState>({ kind: "idle" });
   const [reviewing, setReviewing] = useState(false);
@@ -82,14 +80,9 @@ export function MacPermissionCheck({ check, viewOnly, onReview }: {
       setState({ kind: "unavailable" });
       return;
     }
-    const current = { screen: permissions.screen, input: permissions.input };
-    lastResult.current = current;
-    setState({
-      kind: "complete",
-      permissions: current,
-      checkedAt: new Date(),
-      delta: macPermissionDelta(previous, current),
-    });
+    const current = { permissions: { screen: permissions.screen, input: permissions.input }, checkedAt: new Date() };
+    if (!previous || current.checkedAt > previous.checkedAt) lastResult.current = current;
+    setState({ kind: "complete", ...projectMacPermissionRecheck(previous, current) });
   }
 
   async function runReview(pane: PermissionPane) {
@@ -141,6 +134,7 @@ export function MacPermissionCheck({ check, viewOnly, onReview }: {
               <div className="row-desc mac-permission-readiness">
                 <div data-testid="mac-permission-viewing-readiness">{copy.viewing[readiness.viewing]}</div>
                 <div data-testid="mac-permission-input-readiness">{copy.input[readiness.input]}</div>
+                <div data-testid="mac-permission-usage">{copy.usage}</div>
                 {(!permissions?.screen || !permissions?.input) && <div>{copy.unknown}</div>}
               </div>
             )}

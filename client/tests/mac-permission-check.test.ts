@@ -28,6 +28,8 @@ test("treats unsupported and malformed native replies as unknown", async () => {
     { screen: true },
     { screen: true, input: "false" },
     { screen: "restartRequired", input: "denied" },
+    { screen: "restart-required", input: true },
+    { screen: true, input: true, restarted: true },
     Object.create({ screen: true }, { input: { value: false, enumerable: true } }),
     Object.defineProperty({ screen: true, input: false }, "extra", { value: true }),
   ];
