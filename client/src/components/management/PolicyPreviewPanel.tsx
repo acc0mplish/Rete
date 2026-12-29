@@ -13,6 +13,17 @@ const ACTIONS = {
   allow: "허용",
 } satisfies Record<PolicyAction, string>;
 
+export function previewFailureMessage(code: string): string {
+  switch (code) {
+    case "invalid-preview":
+      return "초안의 조직·그룹·기기 규칙과 선택한 대상을 확인하고 수정해 주세요.";
+    case "not-found":
+      return "대상을 찾을 수 없습니다. 현재 기기 목록을 다시 조회하고 대상을 선택해 주세요.";
+    default:
+      return "서버의 정책 미리보기 결과를 확인하지 못했습니다. 잠시 뒤 다시 비교해 주세요.";
+  }
+}
+
 export function policyTargets(rows: readonly DeviceRow[]): PolicyDraft["targets"] | null {
   if (rows.length < 1 || rows.length > MAX_TARGETS) return null;
   const targets = [];
@@ -117,9 +128,7 @@ export function PolicyPreviewPanel({ rows, inventory, scopeRevision, onAccessErr
     } else if (!result.ok && result.error.code === "stale-preview") {
       onStale();
     } else {
-      setState({ kind: "error", message: !result.ok && result.error.code === "invalid-preview"
-        ? "초안 또는 선택한 기기가 올바르지 않습니다."
-        : "정책 미리보기 결과를 확인하지 못했습니다." });
+      setState({ kind: "error", message: previewFailureMessage(result.ok ? "unavailable" : result.error.code) });
     }
   }
 
@@ -163,7 +172,7 @@ export function PolicyPreviewPanel({ rows, inventory, scopeRevision, onAccessErr
       </p>}
     </form>}
     {state.kind === "loading" && <p role="status">정책 초안을 비교하는 중입니다.</p>}
-    {state.kind === "error" && <p role="alert">{state.message}</p>}
+    {state.kind === "error" && <p role="alert" data-testid="policy-preview-error">{state.message}</p>}
     {state.kind === "ready" && <PolicyPreviewResults preview={state.preview} rows={rows} />}
   </section>;
 }

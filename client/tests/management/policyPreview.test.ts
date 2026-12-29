@@ -16,9 +16,34 @@ const vite = await createServer({
 });
 after(() => vite.close());
 
-const { PolicyPreviewPanel, policyGroups, policyTargets } =
+const policyPreview =
   await vite.ssrLoadModule("/src/components/management/PolicyPreviewPanel.tsx") as
     typeof import("../../src/components/management/PolicyPreviewPanel.tsx");
+const { PolicyPreviewPanel, policyGroups, policyTargets } = policyPreview;
+
+test("미리보기 실패 코드를 원인별 한국어 복구 안내로 바꾼다", () => {
+  assert.ok("previewFailureMessage" in policyPreview, "previewFailureMessage export is missing");
+  const { previewFailureMessage } = policyPreview;
+  assert.equal(typeof previewFailureMessage, "function");
+
+  const unknownCode = "unexpected-preview-error: device=pc-internal-42, detail=storage-timeout";
+  const cases = [
+    { code: "invalid-preview", guidance: ["초안", "규칙"] },
+    { code: "not-found", guidance: ["대상", "다시 조회"] },
+    { code: "unavailable", guidance: ["결과", "다시 비교"] },
+    { code: unknownCode, guidance: ["결과", "다시 비교"] },
+  ];
+
+  for (const { code, guidance } of cases) {
+    const message = previewFailureMessage(code);
+    assert.equal(typeof message, "string");
+    for (const phrase of guidance) {
+      assert.ok(message.includes(phrase), `Expected ${code} guidance to include ${phrase}`);
+    }
+    assert.ok(!message.includes(code), "Raw preview error code leaked into the guidance");
+    assert.doesNotMatch(message, /unexpected-preview-error|pc-internal-42|storage-timeout/);
+  }
+});
 
 function row(index: number, siteId = "east", siteLabel = "센터"): DeviceRow {
   return {
