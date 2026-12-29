@@ -5,6 +5,7 @@ import { frameRates } from "../lib/frame-rates";
 import { t } from "../lib/i18n";
 import { CODEC_LABEL } from "../lib/presets";
 import type { RemoteSession } from "../lib/session";
+import { CodecCompatibility } from "./CodecCompatibility";
 import "./qualityDiagnostics.css";
 
 type Props = {
@@ -16,6 +17,7 @@ type Props = {
 
 export function QualityDiagnostics({ settings, evidence, decoders, colorStatus }: Props) {
   const rates = frameRates(settings.fps, evidence);
+  const selected = evidence.selectedCodec ?? settings.codec;
   const codecName = (codec: Codec | null) => codec === null ? t("quality.diagnostics.unreported") : CODEC_LABEL[codec];
   const fps = (value: number | null) => value === null ? t("quality.diagnostics.unknown") : `${value} FPS`;
 
@@ -24,7 +26,7 @@ export function QualityDiagnostics({ settings, evidence, decoders, colorStatus }
       <summary>{t("quality.diagnostics.title")}</summary>
       {colorStatus ?? <dl className="quality-diagnostics-values">
         <dt>{t("quality.diagnostics.selected")}</dt>
-        <dd>{codecName(settings.codec)}</dd>
+        <dd>{codecName(selected)}</dd>
         <dt>{t("quality.diagnostics.requestedCodec")}</dt>
         <dd>{codecName(evidence.requestedCodec)}</dd>
         <dt>{t("quality.diagnostics.encoderCodec")}</dt>
@@ -45,6 +47,7 @@ export function QualityDiagnostics({ settings, evidence, decoders, colorStatus }
           </li>
         ))}
       </ul>
+      <CodecCompatibility settingsCodec={settings.codec} decoders={decoders} evidence={evidence} />
       {rates.mode !== "active" && <p>{t(`quality.diagnostics.${rates.mode}`)}</p>}
       <dl className="quality-diagnostics-values">
         <dt>{t("quality.diagnostics.targetFps")}</dt>

@@ -1,0 +1,28 @@
+.codec-compatibility {
+  margin-block: .75rem;
+}
+
+.codec-compatibility-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+
+.codec-compatibility-profiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .5rem;
+  margin-block-start: .5rem;
+}
+
+.codec-compatibility-profiles section {
+  min-inline-size: 0;
+  border: 1px solid var(--klic-component-block-color-border, var(--border, #767676));
+  padding: .375rem;
+}
+
+.codec-compatibility-profiles .quality-diagnostics-values {
+  grid-template-columns: minmax(0, 1fr);
+  gap: .125rem;
+  margin-block: .25rem .5rem;
+}

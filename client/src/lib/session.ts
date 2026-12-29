@@ -108,6 +108,7 @@ export type DesktopMode = "desktop" | "viewOnly" | "application" | "extension";
 type VideoMode = "active" | "background" | "paused";
 
 type QualityReports = {
+  selectedCodec?: Codec;
   requestedCodec: Codec | null;
   requestedFps: number | null;
   receivedFps: number | null;
@@ -257,6 +258,7 @@ export class RemoteSession implements GamepadTarget {
   get qualityEvidence(): QualityReports & { videoMode: VideoMode } {
     const reports = this.qualityReports;
     return {
+      selectedCodec: reports?.selectedCodec ?? this.settings.codec,
       requestedCodec: reports?.requestedCodec ?? null,
       requestedFps: reports?.requestedFps ?? null,
       receivedFps: reports?.receivedFps ?? null,
@@ -769,6 +771,7 @@ export class RemoteSession implements GamepadTarget {
     const clipboard = !this.viewOnly && this.clipboardSync;
     try {
       this.qualityReports = {
+        selectedCodec: this.settings.codec,
         requestedCodec: sent.codec,
         requestedFps: sent.fps,
         receivedFps: null,
@@ -1294,7 +1297,7 @@ export class RemoteSession implements GamepadTarget {
       }
       console.warn(`can't decode ${codec} here, switching to ${to}`);
       this.notice = { kind: "codecFallback", codec: CODEC_LABEL[codec], to: CODEC_LABEL[to] };
-      this.updateSettings({ ...this.settings, codec: to });
+      this.updateSettings({ ...this.settings, codec: to }, "fallback");
     } else if (!web.includes(this.settings.codec)) {
       // 用户偏好在原生上仍然可用。仅本次 Canvas 播放临时改格式，不覆盖设备偏好。
       this.refreshCodec();
@@ -2388,8 +2391,15 @@ export class RemoteSession implements GamepadTarget {
     this.commitSettings(baseline);
   }
 
-  updateSettings(s: QualitySettings) {
-    if (this.presetBaseline && sameUserQuality(this.settings, s)) return;
+  updateSettings(s: QualitySettings, source: "user" | "codec" | "fallback" = "user") {
+    const reports = this.qualityReports;
+    const selectsCodec = source === "codec" || (source === "user" && s.codec !== this.settings.codec);
+    const selectionChanged = selectsCodec && reports?.selectedCodec !== s.codec;
+    if (reports && selectionChanged) reports.selectedCodec = s.codec;
+    if (this.presetBaseline && sameUserQuality(this.settings, s)) {
+      if (reports && selectionChanged) this.emit();
+      return;
+    }
     this.presetBaseline = null;
     this.commitSettings(s);
   }
@@ -2420,7 +2430,7 @@ export class RemoteSession implements GamepadTarget {
       return;
     }
     const codec = bestCodec(decoders, this.hostCodecs);
-    if (codec) this.updateSettings({ ...this.settings, codec });
+    if (codec) this.updateSettings({ ...this.settings, codec }, "fallback");
     else {
       this.notice = { kind: "noCommonCodec" };
       this.emit();

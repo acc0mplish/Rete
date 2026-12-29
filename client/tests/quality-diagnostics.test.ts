@@ -31,9 +31,9 @@ after(async () => {
   await vite?.close();
 });
 
-function render(overrides: Partial<Evidence> = {}): string {
+function render(overrides: Partial<Evidence> = {}, codec: "av1" | "h265" = "av1"): string {
   return renderToStaticMarkup(createElement(view.QualityDiagnostics, {
-    settings: { codec: "av1", fps: 60 },
+    settings: { codec, fps: 60 },
     decoders: ["av1", "av1High"],
     evidence: {
       encoderCodec: "h264",
@@ -64,9 +64,14 @@ for (const lang of ["en", "ko"] as const) {
     assert.ok(html.includes(lang === "ko" ? "세션 화질 진단" : "Session quality diagnostics"));
     assert.match(html, /<dd>AV1<\/dd>.*<dd>H\.265 \/ HEVC<\/dd>.*<dd>H\.264<\/dd>/s);
     assert.equal([...html.matchAll(/data-testid="quality-codec-row"/g)].length, 5);
+    const comparisonTitle = lang === "ko" ? "코덱 프로필 비교" : "Compare codec profiles";
+    assert.match(html, new RegExp(`aria-expanded="false"[^>]*>${comparisonTitle}</button>`));
     assert.ok(codecRow(html, "AV1 4:4:4").includes(i18n.t("quality.diagnostics.unreported")));
     assert.ok(codecRow(html, "AV1 4:4:4").includes(i18n.t("quality.diagnostics.unavailable")));
     assert.ok(codecRow(html, "AV1").includes(i18n.t("quality.diagnostics.available")));
+
+    const fallback = render({ selectedCodec: "av1", hostCodecs: ["h265", "h264"] }, "h265");
+    assert.match(fallback, /<dd>AV1<\/dd>.*<dd>H\.265 \/ HEVC<\/dd>.*<dd>H\.264<\/dd>/s);
 
     const emptyHost = codecRow(render({ hostCodecs: [] }), "H.264");
     assert.ok(emptyHost.includes(i18n.t("quality.noEncoder")));
