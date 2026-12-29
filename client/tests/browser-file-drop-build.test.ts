@@ -35,6 +35,9 @@ for (const value of [undefined, "0", "1"]) {
     for (const suffix of ["/BrowserFileDrop.tsx", "/browser-file-drop.ts", "/transfer-queue.ts"]) {
       assert.equal(modules.some(id => id.endsWith(suffix)), value === "1", suffix);
     }
+    for (const suffix of ["/SessionFileDrop.tsx", "/session-file-drop.ts", "/store.ts"]) {
+      assert.ok(!modules.some(id => id.endsWith(suffix)), suffix);
+    }
     assert.equal(outputs.some(item => item.type === "chunk" && item.isDynamicEntry), value === "1");
     assert.equal(outputs.some(item => item.type === "asset" && String(item.source).includes(".browser-file-drop")),
       value === "1");

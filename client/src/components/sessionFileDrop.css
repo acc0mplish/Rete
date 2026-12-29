@@ -1,0 +1,12 @@
+.session-file-drop {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  min-block-size: 0;
+  max-block-size: 45%;
+  overflow: auto;
+}
+
+.session-file-drop .browser-file-drop {
+  inline-size: min(100%, 32rem);
+  margin-inline: auto;
+}

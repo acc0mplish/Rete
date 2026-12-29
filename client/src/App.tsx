@@ -16,6 +16,7 @@ import { supportedWebDecoders } from "./lib/codec";
 import { entitlementView } from "./lib/entitlement";
 import { setLang, useLang } from "./lib/i18n";
 import type { MinimapApprovalProvider } from "./lib/minimap-session";
+import type { SessionFileDropBinding } from "./lib/session-file-drop";
 import type { SessionChatLiveBinding } from "./lib/session-chat-surface";
 import { markPlatform } from "./lib/platform";
 import { isDesktop, observeServer, store, useStore, type Session } from "./lib/store";
@@ -28,13 +29,13 @@ import { loadSessionChatEntry } from "./modules/session-chat-entry";
 markPlatform();
 const loadChatHost = loadSessionChatEntry;
 const ChatHost = loadChatHost && lazy(() => loadChatHost().then((m) => ({ default: m.SessionChatHost })));
+const FileDrop = import.meta.env.VITE_RETE_BROWSER_FILE_DROP === "1"
+  ? lazy(() => import("./components/SessionFileDrop")) : null;
 const WorkspaceLayout = import.meta.env.VITE_RETE_WORKSPACE_LAYOUT === "1"
   ? lazy(() => import("./components/WorkspaceLayout")) : null;
-
 /** 远程终端的标签页（和 xterm.js 一起用到时才加载，见 lib/actions.ts 的 openTerminal） */
 const TerminalView = lazy(() => loadModuleEntry<TerminalEntry>("terminal").then((m) => ({ default: m.View })));
-
-type AppContentProps = { sessionChat?: SessionChatLiveBinding; minimapApproval?: MinimapApprovalProvider };
+type AppContentProps = { sessionChat?: SessionChatLiveBinding; minimapApproval?: MinimapApprovalProvider; browserFileDrop?: SessionFileDropBinding };
 export function App({ children, ...content }: AppContentProps & { children?: ReactNode } = {}) {
   // Keep native close confirmation active even when the lock unmounts the session UI.
   useLayoutEffect(() => api.frame?.onCloseRequested(allowClose), []);
@@ -77,7 +78,7 @@ function shortcut(e: KeyboardEvent): boolean {
   return true;
 }
 
-function Main({ sessionChat, minimapApproval }: AppContentProps) {
+function Main({ sessionChat, minimapApproval, browserFileDrop }: AppContentProps) {
   const lang = useLang();
   const [parkedTargets, setParkedTargets] = useState<readonly Session[] | null>(null);
   const view = useStore((s) => s.view);
@@ -170,20 +171,18 @@ function Main({ sessionChat, minimapApproval }: AppContentProps) {
       document.removeEventListener("fullscreenchange", onFullscreenChange);
     };
   }, []);
-
   // 退出沉浸模式（包括关掉了全屏中的会话、切到了别的页面）时，窗口也退出全屏
   const wasImmersive = useRef(immersive);
   useEffect(() => {
     if (wasImmersive.current && !immersive) void applyFullscreen(false);
     wasImmersive.current = immersive;
   }, [immersive]);
-
   const active = sessions.find((s) => s.id === view);
   return (
     <div className={`app ${immersive ? "immersive" : ""}`}>
       <WallpaperProvider visible={!active && !immersive}>
         {!immersive && <TitleBar onOpenParkedTabs={import.meta.env.VITE_RETE_TABS === "1" ? setParkedTargets : undefined} />}
-        <main className="main">{renderMainView(view, sessions, active, workspaceEnabled, minimapApproval)}</main>
+        <main className="main">{renderMainView(view, sessions, active, workspaceEnabled, minimapApproval, browserFileDrop)}</main>
         {ChatHost && sessionChat && <Suspense fallback={null}><ChatHost binding={sessionChat} lang={lang} /></Suspense>}
       </WallpaperProvider>
       <ConfirmDialog />
@@ -198,12 +197,13 @@ function Main({ sessionChat, minimapApproval }: AppContentProps) {
     </div>
   );
 }
-
-function renderMainView(view: string, sessions: Session[], active: Session | undefined, workspaceEnabled: boolean, minimapApproval?: MinimapApprovalProvider) {
+function renderMainView(view: string, sessions: Session[], active: Session | undefined, workspaceEnabled: boolean, minimapApproval?: MinimapApprovalProvider, browserFileDrop?: SessionFileDropBinding) {
   if (view === "settings") return <SettingsView />;
   if (view === "grid" && sessions.some(isDesktop)) return <GridView />;
   if (active?.kind === "terminal") return <Suspense fallback={null}><TerminalView key={active.id} s={active} /></Suspense>;
-  if (active) return <SessionView key={active.id} s={active} minimapApproval={minimapApproval} />;
+  if (active) return <SessionView key={active.id} s={active} minimapApproval={minimapApproval}>
+    {FileDrop && api.kind === "web" && browserFileDrop && <Suspense fallback={null}><FileDrop session={active} binding={browserFileDrop} /></Suspense>}
+  </SessionView>;
   return <>
     {WorkspaceLayout && workspaceEnabled && <Suspense fallback={null}><WorkspaceLayout home /></Suspense>}
     <HomeView />

@@ -150,7 +150,7 @@ type Menu =
   | "sessions";
 /** 鼠标模式的图标（工具栏的鼠标按钮显示现在的） */
 const MOUSE_ICONS: Record<MouseMode, typeof IconMouse> = { auto: IconMouse, desktop: IconPointer, game: IconGamepad };
-export function SessionView({ s, minimapApproval }: SessionMinimapProps) {
+export function SessionView({ s, minimapApproval, children }: SessionMinimapProps & { children?: ReactNode }) {
   const hostMuteId = useId();
   // 订阅语言切换（文案直接用导入的 t）
   useT();
@@ -927,7 +927,7 @@ export function SessionView({ s, minimapApproval }: SessionMinimapProps) {
           </button>
         </div>
       </SessionToolbar>
-
+      {children}
       <div
         className={`stage ${dropping ? "dropping" : ""}`}
         // 拖到画面上的文件（文件夹也行）：放进对方的剪贴板，在对方那里粘贴（见 files.ts）。桌面版的窗口里拖放由 Tauri 接管
