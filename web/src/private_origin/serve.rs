@@ -5,6 +5,9 @@ use std::net::SocketAddr;
 use super::PrivateOrigin;
 
 #[cfg(unix)]
+#[path = "serve_browser.rs"]
+mod browser;
+#[cfg(unix)]
 #[path = "serve_bridge_tests.rs"]
 mod bridge_tests;
 #[path = "serve_entry_tests.rs"]
