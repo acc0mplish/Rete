@@ -76,7 +76,9 @@ export class PeripheralConsent {
   consent(deviceId: string): PeripheralConsentState | undefined {
     return this.entries.get(deviceId)?.consent;
   }
-
+  kind(deviceId: string): PeripheralKind | undefined {
+    return this.entries.get(deviceId)?.device.kind;
+  }
   approve(deviceId: string): boolean {
     const entry = this.entries.get(deviceId);
     if (!entry || entry.consent === "approved") return false;
@@ -166,7 +168,11 @@ export class PeripheralConsent {
   release(deviceId: string, ownerId: string): boolean {
     const entry = this.entries.get(deviceId);
     if (!entry?.lease || entry.lease.ownerId !== ownerId) return false;
-    const lease = entry.lease;
+    return this.releaseLease(entry.lease);
+  }
+  releaseLease(lease: OccupancyLease): boolean {
+    const entry = this.entries.get(lease.deviceId);
+    if (!entry || entry.lease !== lease) return false;
     delete entry.lease;
     return this.occupancy.release(lease);
   }

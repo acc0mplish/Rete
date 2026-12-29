@@ -42,17 +42,36 @@ function validExpiry(expiresAt: unknown, now: number): expiresAt is number | und
 
 export class PeripheralOccupancy {
   private readonly leases = new Map<string, OccupancyLease>();
+  private readonly detachListeners = new Map<symbol, () => void>();
   private readonly clock: () => number;
 
   constructor(clock: () => number = Date.now) {
     this.clock = clock;
   }
 
+  onDetach(lease: OccupancyLease, listener: () => void): boolean {
+    if (this.leases.get(lease.deviceId) !== lease || this.detachListeners.has(lease.token)) return false;
+    this.detachListeners.set(lease.token, listener);
+    return true;
+  }
+
+  private detach(lease: OccupancyLease): void {
+    this.leases.delete(lease.deviceId);
+    this.notifyDetach(lease);
+  }
+
+  private notifyDetach(lease: OccupancyLease): void {
+    const listener = this.detachListeners.get(lease.token);
+    this.detachListeners.delete(lease.token);
+    // Finish the occupancy and consent updates before notifying the channel.
+    if (listener) queueMicrotask(listener);
+  }
+
   private current(deviceId: string, now = this.clock()): OccupancyLease | undefined {
     const lease = this.leases.get(deviceId);
     if (!lease) return undefined;
     if (lease.expiresAt !== undefined && lease.expiresAt <= now) {
-      this.leases.delete(deviceId);
+      this.detach(lease);
       return undefined;
     }
     return lease;
@@ -96,6 +115,7 @@ export class PeripheralOccupancy {
     if (current.token !== lease.token) return { ok: false, reason: "stale" };
     const next = this.create(lease.deviceId, lease.ownerId, expiresAt);
     this.leases.set(lease.deviceId, next);
+    this.notifyDetach(current);
     return { ok: true, lease: next };
   }
 
@@ -106,16 +126,16 @@ export class PeripheralOccupancy {
     if (!current || current.ownerId !== lease.ownerId || current.token !== lease.token) {
       return false;
     }
-    this.leases.delete(lease.deviceId);
+    this.detach(current);
     return true;
   }
 
   releaseOwner(ownerId: string): number {
     if (!validId(ownerId)) return 0;
     let released = 0;
-    for (const [deviceId, lease] of this.leases) {
+    for (const lease of this.leases.values()) {
       if (lease.ownerId !== ownerId) continue;
-      this.leases.delete(deviceId);
+      this.detach(lease);
       released++;
     }
     return released;
@@ -131,13 +151,13 @@ export class PeripheralOccupancy {
           current.expiresAt === undefined || current.expiresAt > now) {
         return 0;
       }
-      this.leases.delete(lease.deviceId);
+      this.detach(current);
       return 1;
     }
     let released = 0;
-    for (const [deviceId, current] of this.leases) {
+    for (const current of this.leases.values()) {
       if (current.expiresAt === undefined || current.expiresAt > now) continue;
-      this.leases.delete(deviceId);
+      this.detach(current);
       released++;
     }
     return released;
