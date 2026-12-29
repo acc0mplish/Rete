@@ -1,4 +1,5 @@
 import type { DeviceId, InventoryResult, LiveInventoryRequest, ScopeRevision } from "./contracts.ts";
+import type { RelayOwnerCommand, RelayOwnerSummary } from "./relayOwnerTypes.ts";
 
 export interface RelayNoticeTarget {
   readonly pool: number;
@@ -53,4 +54,6 @@ export interface RelayNoticeInventory {
   getRelayNotices?(request: RelayNoticeRequest): Promise<RelayNoticeResult<RelayNoticeSummary>>;
   getRelayNoticeDevices?(query: RelayNoticeQuery, request: RelayNoticeRequest): Promise<RelayNoticeResult<RelayNoticePage>>;
   ackRelayNotice?(target: RelayNoticeTarget, request: RelayNoticeRequest): Promise<RelayNoticeResult<RelayNoticeAck>>;
+  getRelayOwners?(target: RelayNoticeTarget, request: RelayNoticeRequest): Promise<RelayNoticeResult<RelayOwnerSummary>>;
+  assignRelayOwner?(command: RelayOwnerCommand, request: RelayNoticeRequest): Promise<RelayNoticeResult<RelayOwnerSummary>>;
 }

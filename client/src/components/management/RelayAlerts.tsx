@@ -99,6 +99,10 @@ export function ServiceOperations({ sessionKey, refreshVersion, onRelayIncidentA
   const { inventory, session, onAccessError } = props;
   if (session.principal.role !== "admin" || !session.permissions.organization) return null;
 
+  const { getRelayOwners, assignRelayOwner } = inventory;
+  const owners = typeof getRelayOwners === "function" && typeof assignRelayOwner === "function"
+    ? { read: getRelayOwners, assign: assignRelayOwner } : undefined;
+
   return <div className="relay-alert-service-cards">
     {inventory.getServiceAuditSummary &&
       <ServiceAuditSummary key={JSON.stringify([sessionKey, refreshVersion])} {...props} />}
@@ -111,6 +115,6 @@ export function ServiceOperations({ sessionKey, refreshVersion, onRelayIncidentA
     {inventory.getRelayNotices && inventory.getRelayNoticeDevices && inventory.ackRelayNotice &&
       <RelayNotices key={JSON.stringify(["RelayNotices", sessionKey])}
         read={inventory.getRelayNotices} readDevices={inventory.getRelayNoticeDevices}
-        acknowledge={inventory.ackRelayNotice} session={session} onAccessError={onRelayIncidentAccessError} />}
+        acknowledge={inventory.ackRelayNotice} owners={owners} listVersion={refreshVersion} session={session} onAccessError={onRelayIncidentAccessError} />}
   </div>;
 }

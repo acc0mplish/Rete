@@ -6,6 +6,7 @@ import {
   validRelayNoticeAck, validRelayNoticePage, validRelayNoticeQuery, validRelayNoticeScope,
   validRelayNoticeSummary, validRelayNoticeTarget,
 } from "./relayNoticeValidation.ts";
+import { relayOwnerMethods } from "./relayOwners.ts";
 
 const INVALID = { ok: false, error: { status: 400, code: "invalid-query" } } as const;
 const FORBIDDEN = { ok: false, error: { status: 403, code: "forbidden" } } as const;
@@ -19,7 +20,7 @@ export function relayNoticeMethods(
 
   async function send<T extends { readonly scopeRevision: string }>(
     url: string, { scopeRevision, signal }: RelayNoticeRequest,
-    validate: (value: unknown) => value is T, allowStale: boolean, target?: RelayNoticeTarget,
+    validate: (value: unknown) => value is T, allowStale: boolean, body?: RelayNoticeTarget,
   ): Promise<RelayNoticeResult<T>> {
     signal?.throwIfAborted();
     if (!validRelayNoticeScope(scopeRevision)) return FORBIDDEN;
@@ -27,11 +28,11 @@ export function relayNoticeMethods(
     try {
       const headers = new Headers({ Accept: "application/json", "X-Rete-Scope-Revision": scopeRevision });
       const init: RequestInit = { ...options, headers, signal };
-      if (target !== undefined) {
+      if (body !== undefined) {
         headers.set("Content-Type", "application/json");
         init.method = "POST";
         init.referrerPolicy = "strict-origin";
-        init.body = JSON.stringify({ pool: target.pool, revision: target.revision });
+        init.body = JSON.stringify(body);
       }
       const response = await fetch(url, init);
       if (!response.ok) {
@@ -53,6 +54,8 @@ export function relayNoticeMethods(
   }
 
   return {
+    ...relayOwnerMethods(api + "/relay-owners", (url, request, validate, body) =>
+      send(url, request, validate, true, body)),
     getRelayNotices(request) {
       return send(path, request, validRelayNoticeSummary, false);
     },
