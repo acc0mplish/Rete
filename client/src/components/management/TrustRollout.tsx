@@ -4,6 +4,8 @@ import type { TrustRolloutPage, TrustRolloutStatus } from "./trustRolloutTypes.t
 import { TrustRolloutFilters, TrustRolloutResults } from "./TrustRolloutRows.tsx";
 import { TrustRolloutDevice } from "./TrustRolloutDevice.tsx";
 import { rolloutLifetimeMs } from './trustRolloutExpiry.ts';
+import { compareTrustReports, type TrustReportComparison } from './trustReportComparison.ts';
+import { TrustReportDelta } from './TrustReportDelta.tsx';
 import "./trustRollout.css";
 
 const PAGE_SIZE = 20;
@@ -39,11 +41,13 @@ export function OrganizationTrustRollout({
     read={read} scopeRevision={account.scopeRevision} checking={checking} onAccessError={onAccessError} />;
 }
 
+type ReadyPage = { page: TrustRolloutPage; remaining: () => number };
+
 type PanelState =
   | { kind: "closed" }
   | { kind: "loading" }
   | { kind: "error"; message: string }
-  | { kind: "ready"; page: TrustRolloutPage };
+  | ({ kind: "ready"; comparison: TrustReportComparison | null } & ReadyPage);
 
 function TrustRollout({ read, scopeRevision, checking, onAccessError }: PanelProps) {
   const panelId = useId();
@@ -55,6 +59,14 @@ function TrustRollout({ read, scopeRevision, checking, onAccessError }: PanelPro
   const request = useRef<AbortSignal | null>(null);
   const revision = useRef<number | null | undefined>(undefined);
   const stopExpiry = useRef<(() => void) | null>(null);
+  const stopComparison = useRef<(() => void) | null>(null);
+
+  function stopWatches() {
+    stopExpiry.current?.();
+    stopExpiry.current = null;
+    stopComparison.current?.();
+    stopComparison.current = null;
+  }
 
   useLayoutEffect(() => {
     revision.current = undefined;
@@ -64,7 +76,7 @@ function TrustRollout({ read, scopeRevision, checking, onAccessError }: PanelPro
       ? { kind: "error", message: FAILED } : previous);
     return () => {
       request.current = null;
-      stopExpiry.current?.();
+      stopWatches();
     };
   }, [read, scopeRevision]);
 
@@ -81,9 +93,12 @@ function TrustRollout({ read, scopeRevision, checking, onAccessError }: PanelPro
     setDeviceDraft("");
   }
 
-  async function load(offset: number, selected?: TrustRolloutStatus, continuing = offset !== 0, selectedDevice?: string) {
+  async function load(
+    offset: number, selected?: TrustRolloutStatus, continuing = offset !== 0,
+    selectedDevice?: string, previous?: ReadyPage,
+  ) {
     if (checking) return;
-    stopExpiry.current?.();
+    stopWatches();
     const signal = new AbortController().signal;
     request.current = signal;
     const current = () => request.current === signal;
@@ -131,10 +146,7 @@ function TrustRollout({ read, scopeRevision, checking, onAccessError }: PanelPro
         setState({ kind: "error", message: FAILED });
         return;
       }
-      const lifetime = rolloutLifetimeMs(page);
-      const remaining = () => lifetime - Math.max(
-        performance.now() - startedMonotonic, Date.now() - startedAt,
-      );
+      const remaining = remainingTime(rolloutLifetimeMs(page), startedAt, startedMonotonic);
       const delay = remaining();
       if (!(delay > 0)) {
         restart(SNAPSHOT_EXPIRED);
@@ -145,9 +157,22 @@ function TrustRollout({ read, scopeRevision, checking, onAccessError }: PanelPro
         restart(CHANGED);
         return;
       }
+      const previousDelay = previous?.remaining() ?? 0;
+      const comparison = previous && previousDelay > 0
+        ? compareTrustReports(previous.page, page) : null;
       revision.current = page.revision;
-      stopExpiry.current = watchExpiry(remaining, delay, () => restart(SNAPSHOT_EXPIRED));
-      setState({ kind: "ready", page });
+      stopExpiry.current = watchExpiry(remaining, delay, () => {
+        stopWatches();
+        restart(SNAPSHOT_EXPIRED);
+      });
+      if (previous && comparison !== null) {
+        stopComparison.current = watchExpiry(previous.remaining, previousDelay, () => {
+          stopComparison.current = null;
+          setState(latest => latest.kind === "ready" && latest.remaining === remaining
+            ? { ...latest, comparison: null } : latest);
+        });
+      }
+      setState({ kind: "ready", page, remaining, comparison });
     } catch {
       if (current()) setState({ kind: "error", message: FAILED });
     } finally {
@@ -162,7 +187,7 @@ function TrustRollout({ read, scopeRevision, checking, onAccessError }: PanelPro
       return;
     }
     request.current = null;
-    stopExpiry.current?.();
+    stopWatches();
     revision.current = undefined;
     setStatus(undefined);
     clearDevice();
@@ -173,6 +198,13 @@ function TrustRollout({ read, scopeRevision, checking, onAccessError }: PanelPro
   const offset = page?.offset ?? 0;
   const matched = page?.matched ?? page?.total ?? 0;
   const busy = state.kind === "loading" || checking;
+
+  function refresh() {
+    const previous = state.kind === "ready" && device !== undefined &&
+      state.page.device === device && state.remaining() > 0
+      ? { page: state.page, remaining: state.remaining } : undefined;
+    void load(offset, status, offset !== 0, device, previous);
+  }
 
   return (
     <section className="mgmt-trust-rollout org-card">
@@ -190,7 +222,7 @@ function TrustRollout({ read, scopeRevision, checking, onAccessError }: PanelPro
           <p>키 일치 보고만으로 서명 검증, 독립 승인, 기존 키 폐기 또는 세션 종료를 확인할 수 없습니다.
             조회 결과로 기존 키를 폐기할 수 없습니다.</p>
           <button type="button" className="org-button" data-testid="trust-rollout-refresh"
-            disabled={busy} onClick={() => void load(offset, status, offset !== 0, device)}>
+            disabled={busy} onClick={refresh}>
             {state.kind === "error" ? "다시 시도" : "새로고침"}
           </button>
           <TrustRolloutDevice draft={deviceDraft} device={device} disabled={checking}
@@ -200,6 +232,7 @@ function TrustRollout({ read, scopeRevision, checking, onAccessError }: PanelPro
           {state.kind === "loading" && <p role="status">조직 신뢰 교체 정보를 불러오는 중입니다.</p>}
           {state.kind === "error" && <p role="alert">{state.message}</p>}
           {page && <TrustRolloutResults page={page} />}
+          {state.kind === "ready" && state.comparison !== null && <TrustReportDelta comparison={state.comparison} />}
           {page && device === undefined && matched > 0 && <nav aria-label="조직 신뢰 교체 점검 페이지">
             <button type="button" className="org-button" data-testid="trust-rollout-prev"
               disabled={busy || offset === 0} onClick={() => void load(offset - PAGE_SIZE, status, true)}>이전</button>
@@ -213,11 +246,18 @@ function TrustRollout({ read, scopeRevision, checking, onAccessError }: PanelPro
   );
 }
 
+function remainingTime(lifetime: number, startedAt: number, startedMonotonic: number) {
+  return () => lifetime - Math.max(
+    performance.now() - startedMonotonic, Date.now() - startedAt,
+  );
+}
+
 function watchExpiry(remaining: () => number, delay: number, expire: () => void) {
   let active = true;
   let timer = window.setTimeout(recheck, Math.ceil(delay));
 
   function stop() {
+    if (!active) return;
     active = false;
     window.clearTimeout(timer);
     window.removeEventListener("focus", recheck);

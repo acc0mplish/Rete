@@ -2,7 +2,7 @@ import { trustRowAction, trustKst } from "./trustRowEvidence.ts";
 import type { TrustRolloutPage, TrustRolloutStatus } from "./trustRolloutTypes.ts";
 import { TRUST_ROLLOUT_STATUSES } from "./trustRolloutTypes.ts";
 
-const STATUS_LABELS: Readonly<Record<TrustRolloutStatus, string>> = {
+export const STATUS_LABELS: Readonly<Record<TrustRolloutStatus, string>> = {
   target: "새 키 보고",
   previous: "이전 키 보고",
   unexpected: "다른 키 보고",
