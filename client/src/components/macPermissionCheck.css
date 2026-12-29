@@ -13,6 +13,10 @@
   position: absolute;
 }
 
+.mac-permission-readiness {
+  margin-block-end: var(--klic-component-field-spacing-internal, .5rem);
+}
+
 .mac-permission-results {
   display: grid;
   gap: var(--klic-component-field-spacing-internal, .5rem);
