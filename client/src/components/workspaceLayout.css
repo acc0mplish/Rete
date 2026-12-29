@@ -51,6 +51,32 @@
   white-space: normal;
 }
 
+.workspace-layout-reorder select {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  padding: var(--klic-component-field-spacing-internal, .5rem);
+  border: 1px solid var(--klic-component-block-color-border, var(--border));
+  border-radius: var(--r-lg);
+  background: var(--klic-component-button-background-default, var(--surface));
+  color: inherit;
+  font: inherit;
+}
+
+.workspace-layout-reorder button[aria-disabled="true"] {
+  opacity: .55;
+  cursor: default;
+}
+
+.workspace-layout .workspace-layout-order {
+  margin-block-start: var(--klic-component-field-spacing-internal, .5rem);
+}
+
+@media (max-width: 360px) {
+  .workspace-layout-reorder label {
+    flex-basis: 100%;
+  }
+}
+
 .workspace-layout-slots {
   display: grid;
   grid-template-columns: repeat(var(--workspace-layout-columns), minmax(0, 1fr));

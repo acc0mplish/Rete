@@ -78,7 +78,11 @@ test("invalid saves leave the last valid layout intact", () => {
   const storage = fakeStorage();
   const previous = { columns: 4, tabCount: maxWorkspaceTabs };
   assert.equal(saveWorkspaceLayout(previous, storage), true);
+  const extraField = { columns: 2, tabCount: 3, unexpected: true };
   for (const layout of [
+    { ...extraField, order: [3, 1, 2] },
+    { columns: 2, tabCount: 3, order: [3, 1, 2], session: { id: "session-id" } },
+    { columns: 2, tabCount: 3, order: [3, 1, 2], deviceKey: "device-key" },
     { columns: 0, tabCount: 0 },
     { columns: 5, tabCount: 0 },
     { columns: 1.5, tabCount: 3 },
@@ -92,6 +96,58 @@ test("invalid saves leave the last valid layout intact", () => {
   assert.deepEqual(restoreWorkspaceLayout(storage), { status: "restored", layout: previous });
 });
 
+test("v2 saves and restores the exact anonymous permutation using the existing key", () => {
+  const storage = fakeStorage();
+  const layout = { columns: 2, tabCount: 3, order: [3, 1, 2] as const };
+  assert.equal(saveWorkspaceLayout(layout, storage), true);
+  assert.deepEqual([...storage.entries], [[key, '{"version":2,"columns":2,"tabCount":3,"order":[3,1,2]}']]);
+  assert.deepEqual(restoreWorkspaceLayout(storage), { status: "restored", layout });
+
+  for (const order of [[], Array.from({ length: maxWorkspaceTabs }, (_, i) => maxWorkspaceTabs - i)]) {
+    const boundary = { columns: 4, tabCount: order.length, order };
+    assert.equal(saveWorkspaceLayout(boundary, storage), true);
+    assert.deepEqual(restoreWorkspaceLayout(storage), { status: "restored", layout: boundary });
+  }
+  assert.equal(saveWorkspaceLayout({ columns: 2, tabCount: 3 }, storage), true);
+  assert.equal(storage.getItem(key), '{"version":1,"columns":2,"tabCount":3}');
+});
+
+test("invalid v2 permutations are rejected on save and restore", () => {
+  const storage = fakeStorage();
+  const previous = { columns: 2, tabCount: 3, order: [3, 1, 2] };
+  assert.equal(saveWorkspaceLayout(previous, storage), true);
+  for (const order of [
+    null, "312", { 0: 3, 1: 1, 2: 2 }, [3, 1], [3, 1, 2, 4], [3, 1, 1],
+    [0, 1, 2], [4, 1, 2], [1.5, 1, 2], ["3", 1, 2], [NaN, 1, 2],
+    [3, , 2], Array.from({ length: maxWorkspaceTabs + 1 }, (_, i) => i + 1),
+  ]) {
+    assert.equal(saveWorkspaceLayout({ ...previous, order: order as readonly number[] }, storage), false);
+    assert.deepEqual(restoreWorkspaceLayout(storage), { status: "restored", layout: previous });
+
+    const raw = JSON.stringify({ version: 2, ...previous, order });
+    const reopened = fakeStorage();
+    reopened.setItem(key, raw);
+    assert.deepEqual(restoreWorkspaceLayout(reopened), { status: "invalid" });
+    assert.equal(reopened.getItem(key), raw);
+  }
+  const extraArrayField = Object.assign([3, 1, 2], { unexpected: true });
+  assert.equal(saveWorkspaceLayout({ ...previous, order: extraArrayField }, storage), false);
+});
+
+test("snapshot length limits are inclusive and version-specific", () => {
+  const storage = fakeStorage();
+  for (const [raw, limit] of [
+    ['{"version":1,"columns":2,"tabCount":3}', 256],
+    ['{"version":2,"columns":2,"tabCount":3,"order":[3,1,2]}', 512],
+  ] as const) {
+    const atLimit = raw.padEnd(limit);
+    storage.setItem(key, atLimit);
+    assert.equal(restoreWorkspaceLayout(storage).status, "restored");
+    storage.setItem(key, atLimit + " ");
+    assert.deepEqual(restoreWorkspaceLayout(storage), { status: "invalid" });
+  }
+});
+
 test("corrupt, unsupported, oversized, and non-anonymous snapshots are rejected", () => {
   const storage = fakeStorage();
   for (const raw of [
@@ -99,6 +155,10 @@ test("corrupt, unsupported, oversized, and non-anonymous snapshots are rejected"
     "null",
     "[]",
     '{"version":2,"columns":2,"tabCount":3}',
+    '{"version":1,"columns":2,"tabCount":3,"order":[3,1,2]}',
+    '{"version":2,"columns":2,"tabCount":3,"order":[3,1,2],"unexpected":true}',
+    '{"version":2,"columns":2,"tabCount":3,"order":[3,1,2],"session":{"id":"session-id"}}',
+    '{"version":2,"columns":2,"tabCount":3,"order":[3,1,2],"deviceKey":"device-key"}',
     '{"version":1,"columns":"2","tabCount":3}',
     '{"version":1,"columns":2}',
     '{"version":1,"columns":2,"tabCount":-1}',
