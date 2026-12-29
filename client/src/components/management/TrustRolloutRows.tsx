@@ -1,3 +1,4 @@
+import { trustRowAction, trustKst } from "./trustRowEvidence.ts";
 import type { TrustRolloutPage, TrustRolloutStatus } from "./trustRolloutTypes.ts";
 import { TRUST_ROLLOUT_STATUSES } from "./trustRolloutTypes.ts";
 
@@ -38,7 +39,8 @@ export function TrustRolloutResults({ page }: { page: TrustRolloutPage }) {
     <div>
       <p>조회 범위 {page.status === undefined ? "전체" : STATUS_LABELS[page.status]}
         {" · 전체 "}{page.total}대 · 일치 {page.matched ?? page.total}대</p>
-      <p role="status">응답 기준 시각 <time dateTime={page.asOf}>{page.asOf}</time> · 각 조회는 해당 시점의 집계입니다.</p>
+      <p role="status">응답 기준 시각 <time dateTime={page.asOf}>{page.asOf}</time>
+        {" · "}{trustKst(page.asOf)} · 각 조회는 해당 시점의 집계입니다.</p>
       {page.revision === null ? <p role="status">조직 신뢰 교체가 설정되지 않았습니다.</p> : <>
         <p>기준 번호 {page.revision}</p>
         {page.total > 0 && <TrustRolloutSummary page={page} />}
@@ -102,9 +104,14 @@ function TrustRolloutRows({ page }: { page: TrustRolloutPage }) {
                   <dd className="mgmt-trust-rollout__status">{STATUS_LABELS[row.status]}</dd>
                 </div>
                 <div>
+                  <dt>다음 확인</dt>
+                  <dd>{trustRowAction(row.status)}</dd>
+                </div>
+                <div>
                   <dt>근거 수신 시각 (UTC)</dt>
                   <dd>{row.receivedAt
-                    ? <time dateTime={row.receivedAt}>{row.receivedAt}</time>
+                    ? <><time dateTime={row.receivedAt}>{row.receivedAt}</time>
+                      {" · "}{trustKst(row.receivedAt)}</>
                     : <span className="mgmt-trust-rollout__missing">
                       {row.status === "unreported" ? "수신 기록 없음" : "수신 시각 확인 불가"}
                     </span>}</dd>
