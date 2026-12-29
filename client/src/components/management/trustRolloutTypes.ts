@@ -23,6 +23,7 @@ export interface TrustRolloutPage {
   readonly offset: number;
   readonly items: readonly TrustRolloutRow[];
   readonly status?: TrustRolloutStatus;
+  readonly device?: string;
   readonly matched?: number;
 }
 
@@ -31,5 +32,6 @@ export interface TrustRolloutInventory {
     readonly scopeRevision: ScopeRevision;
     readonly signal: AbortSignal;
     readonly status?: TrustRolloutStatus | undefined;
+    readonly device?: string | undefined;
   }): Promise<InventoryResult<TrustRolloutPage>>;
 }

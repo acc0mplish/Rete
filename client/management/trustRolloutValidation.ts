@@ -4,7 +4,8 @@ import { exactRecord, positiveInteger, timestamp } from "./batchValidation.ts";
 import { validCount } from "./groupHealth.ts";
 
 const PAGE_FIELDS = ["scopeRevision", "asOf", "revision", "counts", "total", "offset", "items"];
-const FILTERED_PAGE_FIELDS = [...PAGE_FIELDS, "status", "matched"];
+const STATUS_PAGE_FIELDS = [...PAGE_FIELDS, "status", "matched"];
+const DEVICE_PAGE_FIELDS = [...PAGE_FIELDS, "device", "matched"];
 const ROW_FIELDS = ["id", "site", "generation", "status", "receivedAt"];
 const STATUSES: ReadonlySet<unknown> = new Set(TRUST_ROLLOUT_STATUSES);
 const DEVICE_ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -23,9 +24,13 @@ export function validTrustRolloutStatus(value: unknown): value is TrustRolloutSt
   return STATUSES.has(value);
 }
 
+export function validTrustRolloutDevice(value: unknown): value is string {
+  return typeof value === "string" && DEVICE_ID.test(value);
+}
+
 function validRow(value: unknown, asOf: number): value is TrustRolloutRow {
   if (!exactRecord(value, ROW_FIELDS) ||
-      typeof value.id !== "string" || !DEVICE_ID.test(value.id) ||
+      !validTrustRolloutDevice(value.id) ||
       typeof value.site !== "string" || value.site.length === 0 ||
       !positiveInteger(value.generation) || !validTrustRolloutStatus(value.status)) return false;
 
@@ -38,9 +43,10 @@ function validRow(value: unknown, asOf: number): value is TrustRolloutRow {
 }
 
 export function validTrustRolloutPage(
-  value: unknown, offset: number, status?: TrustRolloutStatus,
+  value: unknown, offset: number, status?: TrustRolloutStatus, device?: string,
 ): value is TrustRolloutPage {
-  const fields = status === undefined ? PAGE_FIELDS : FILTERED_PAGE_FIELDS;
+  if (device !== undefined && (!validTrustRolloutDevice(device) || status !== undefined || offset !== 0)) return false;
+  const fields = device !== undefined ? DEVICE_PAGE_FIELDS : status !== undefined ? STATUS_PAGE_FIELDS : PAGE_FIELDS;
   if (!exactRecord(value, fields) || !validTrustRolloutScope(value.scopeRevision)) return false;
   const { asOf, revision, counts, total, items } = value;
   const time = timestamp(asOf);
@@ -48,8 +54,9 @@ export function validTrustRolloutPage(
       (revision === null ? total !== 0 : !positiveInteger(revision)) ||
       !exactRecord(counts, TRUST_ROLLOUT_STATUSES) || !Array.isArray(items)) return false;
 
-  const pageTotal = status === undefined ? total : value.matched;
+  const pageTotal = status === undefined && device === undefined ? total : value.matched;
   if (!validCount(pageTotal) || (status !== undefined && (value.status !== status || pageTotal !== counts[status])) ||
+      (device !== undefined && (value.device !== device || pageTotal > 1 || pageTotal > total)) ||
       (pageTotal === 0 ? offset !== 0 : offset >= pageTotal) ||
       items.length !== Math.min(PAGE_SIZE, pageTotal - offset)) return false;
 
@@ -65,7 +72,8 @@ export function validTrustRolloutPage(
 
   let previousId = "";
   for (const item of items) {
-    if (!validRow(item, time) || item.id <= previousId || (status !== undefined && item.status !== status)) return false;
+    if (!validRow(item, time) || item.id <= previousId ||
+        (status !== undefined && item.status !== status) || (device !== undefined && item.id !== device)) return false;
     const available = remaining.get(item.status);
     if (!available) return false;
     remaining.set(item.status, available - 1);

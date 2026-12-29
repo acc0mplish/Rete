@@ -8,6 +8,11 @@ const invalidQuery = () => fail(400, 'invalid-query')
 
 function parseQuery(params) {
   if (!(params instanceof URLSearchParams)) invalidQuery()
+  const device = params.get('device')
+  if (device !== null) {
+    if (params.size !== 1 || !isDeviceId(device)) invalidQuery()
+    return { device, offset: 0, status: null }
+  }
   const rawOffset = params.get('offset')
   const status = params.get('status')
   const recognizedCount = Number(rawOffset !== null) + Number(status !== null)
@@ -16,7 +21,7 @@ function parseQuery(params) {
   const offset = Number(raw)
   if (!Number.isSafeInteger(offset) || offset < 0 || offset % pageSize !== 0 ||
       String(offset) !== raw) invalidQuery()
-  return { offset, status }
+  return { device, offset, status }
 }
 
 function projectStatus(saved, evidence, revision, now, receivedTime, outage) {
@@ -71,19 +76,22 @@ export function createTrustRolloutReader(options) {
     store.checkCurrent()
     const access = scope(member)
     if (!access.admin) fail(403, 'forbidden')
-    const { offset, status } = parseQuery(params)
+    const { device, offset, status } = parseQuery(params)
     options.checkRoster()
     const now = Date.now()
     const asOf = new Date(now).toISOString()
     const counts = { ...emptyCounts }
     const rows = revision === null ? [] : projectRows(access, options, revision, now, counts)
     const total = rows.length
-    const matchingRows = status === null ? rows : rows.filter(row => row.status === status)
+    let matchingRows = rows
+    if (device !== null) matchingRows = rows.filter(row => row.id === device)
+    else if (status !== null) matchingRows = rows.filter(row => row.status === status)
     if (offset >= Math.max(matchingRows.length, 1)) invalidQuery()
     const items = matchingRows.slice(offset, offset + pageSize)
     audit(access.configured, asOf, revision, offset, items.length)
     store.checkCurrent()
     const result = { scopeRevision: access.revision, asOf, revision, counts, total, offset, items }
+    if (device !== null) return { ...result, device, matched: items.length }
     return status === null ? result : { ...result, status, matched: counts[status] }
   }))
 }

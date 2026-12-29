@@ -12,21 +12,22 @@ const STATUS_LABELS: Readonly<Record<TrustRolloutStatus, string>> = {
   outage: "수집 장애",
 };
 
-export function TrustRolloutFilters({ counts, selected, disabled, onSelect }: {
+export function TrustRolloutFilters({ counts, selected, deviceSelected, disabled, onSelect }: {
   counts: TrustRolloutPage["counts"] | undefined;
   selected: TrustRolloutStatus | undefined;
+  deviceSelected: boolean;
   disabled: boolean;
   onSelect: (status: TrustRolloutStatus | undefined) => void;
 }) {
   return (
     <div className="mgmt-trust-rollout__counts" role="group" aria-label="기기 상태 필터">
       <button type="button" className="org-button" data-testid="trust-rollout-filter-all"
-        aria-pressed={selected === undefined} disabled={disabled} onClick={() => onSelect(undefined)}>
+        aria-pressed={!deviceSelected && selected === undefined} disabled={disabled} onClick={() => onSelect(undefined)}>
         전체
       </button>
       {TRUST_ROLLOUT_STATUSES.map(status => (
         <button key={status} type="button" className="org-button" data-testid={`trust-rollout-filter-${status}`}
-          aria-pressed={selected === status} disabled={disabled} onClick={() => onSelect(status)}>
+          aria-pressed={!deviceSelected && selected === status} disabled={disabled} onClick={() => onSelect(status)}>
           {STATUS_LABELS[status]}{counts && ` · ${counts[status]}대`}
         </button>
       ))}
@@ -35,18 +36,21 @@ export function TrustRolloutFilters({ counts, selected, disabled, onSelect }: {
 }
 
 export function TrustRolloutResults({ page }: { page: TrustRolloutPage }) {
+  const deviceSearch = page.device !== undefined;
+  const scopeLabel = deviceSearch ? "기기 검색" : page.status === undefined ? "전체" : STATUS_LABELS[page.status];
   return (
     <div>
-      <p>조회 범위 {page.status === undefined ? "전체" : STATUS_LABELS[page.status]}
+      <p>조회 범위 {scopeLabel}
         {" · 전체 "}{page.total}대 · 일치 {page.matched ?? page.total}대</p>
       <p role="status">응답 기준 시각 <time dateTime={page.asOf}>{page.asOf}</time>
         {" · "}{trustKst(page.asOf)} · 각 조회는 해당 시점의 집계입니다.</p>
+      {deviceSearch && page.matched === 0 && <p role="status">일치하는 기기가 없습니다.</p>}
       {page.revision === null ? <p role="status">조직 신뢰 교체가 설정되지 않았습니다.</p> : <>
         <p>기준 번호 {page.revision}</p>
         {page.total > 0 && <TrustRolloutSummary page={page} />}
         {page.status !== undefined && page.matched === 0
           ? <p role="status">선택한 상태에 해당하는 기기가 없습니다.</p>
-          : page.total === 0 && <p role="status">등록된 기기가 없습니다.</p>}
+          : !deviceSearch && page.total === 0 && <p role="status">등록된 기기가 없습니다.</p>}
         <TrustRolloutRows page={page} />
       </>}
     </div>
