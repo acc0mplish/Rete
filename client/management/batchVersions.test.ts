@@ -257,7 +257,7 @@ test("recheck rejects versions on either side while accepting ordinary follow-up
   };
   const after = { ...before, asOf: "2026-12-27T00:15:02.000Z" };
   const versions = [{ id, baselineSequence: 0, baseline: null, latest: null }, excluded];
-  assert.deepEqual(compareRecheck(before, after, [id]), [{ id, changed: false }]);
+  assert.deepEqual(compareRecheck(before, after, [id]), [{ id, changed: false, beforeStatus: "never-reported", afterStatus: "never-reported", fields: [] }]);
   assert.equal(compareRecheck({ ...before, versions }, after, [id]), null);
   assert.equal(compareRecheck(before, { ...after, versions }, [id]), null);
 });

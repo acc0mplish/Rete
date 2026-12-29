@@ -54,24 +54,55 @@ test("eligibility includes the exact finish time and rejects reports one millise
 });
 
 test("comparison independently detects each changed evidence field", () => {
-  const itemChanges: Partial<BatchWatchItem>[] = [
-    { state: "interrupted" },
-    { finishedAt: startedAt },
-    { sequence: 11 },
-  ];
-  const rowChanges: Partial<FollowUpRow>[] = [
-    { status: "suspended" },
-    { lastReportAt: nextReportAt },
-    { lastSequence: 11 },
-  ];
-  for (const change of itemChanges) {
+  const itemChanges = [
+    ["state", { state: "interrupted" }],
+    ["finishedAt", { finishedAt: startedAt }],
+    ["sequence", { sequence: 11 }],
+  ] as const satisfies readonly (readonly [string, Partial<BatchWatchItem>])[];
+  const rowChanges = [
+    ["status", { status: "suspended" }],
+    ["lastReportAt", { lastReportAt: nextReportAt }],
+    ["lastSequence", { lastSequence: 11 }],
+  ] as const satisfies readonly (readonly [string, Partial<FollowUpRow>])[];
+  for (const [field, change] of itemChanges) {
     const updated = { ...after, items: [{ ...item, ...change }, beta, gamma] };
-    assert.deepEqual(compareRecheck(before, updated, [item.id]), [{ id: item.id, changed: true }], JSON.stringify(change));
+    assert.deepEqual(compareRecheck(before, updated, [item.id]), [
+      { id: item.id, changed: true, beforeStatus: "delayed", afterStatus: "delayed", fields: [field] },
+    ], field);
   }
-  for (const change of rowChanges) {
-    const updated = { ...after, followUp: [{ ...row, ...change }, ...before.followUp.slice(1)] };
-    assert.deepEqual(compareRecheck(before, updated, [item.id]), [{ id: item.id, changed: true }], JSON.stringify(change));
+  for (const [field, change] of rowChanges) {
+    const latestRow = { ...row, ...change };
+    const updated = { ...after, followUp: [latestRow, ...before.followUp.slice(1)] };
+    assert.deepEqual(compareRecheck(before, updated, [item.id]), [
+      { id: item.id, changed: true, beforeStatus: "delayed", afterStatus: latestRow.status, fields: [field] },
+    ], field);
   }
+});
+
+test("comparison lists all changed fields in contract order without mutating either page or selection", () => {
+  const original = structuredClone(before);
+  const updated: BatchWatchPage = {
+    ...structuredClone(after),
+    items: [{ ...item, sequence: 11, finishedAt: startedAt, state: "interrupted" }, { ...beta }, { ...gamma }],
+    followUp: [
+      { ...row, lastSequence: 11, lastReportAt: nextReportAt, status: "outage" },
+      ...structuredClone(before.followUp.slice(1)),
+    ],
+  };
+  const ids = [beta.id, item.id];
+  const snapshot = structuredClone({ original, updated, ids });
+
+  assert.deepEqual(compareRecheck(original, updated, ids), [
+    { id: beta.id, changed: false, beforeStatus: "delayed", afterStatus: "delayed", fields: [] },
+    {
+      id: item.id,
+      changed: true,
+      beforeStatus: "delayed",
+      afterStatus: "outage",
+      fields: ["state", "finishedAt", "sequence", "status", "lastReportAt", "lastSequence"],
+    },
+  ]);
+  assert.deepEqual({ original, updated, ids }, snapshot);
 });
 
 test("comparison keeps selection order, omits unselected changes, and allows equal asOf", () => {
@@ -84,10 +115,31 @@ test("comparison keeps selection order, omits unselected changes, and allows equ
     ],
   };
   assert.deepEqual(compareRecheck(before, updated, [beta.id, item.id]), [
-    { id: beta.id, changed: false },
-    { id: item.id, changed: true },
+    { id: beta.id, changed: false, beforeStatus: "delayed", afterStatus: "delayed", fields: [] },
+    {
+      id: item.id,
+      changed: true,
+      beforeStatus: "delayed",
+      afterStatus: "normal",
+      fields: ["status", "lastReportAt", "lastSequence"],
+    },
   ]);
-  assert.deepEqual(compareRecheck(before, after, [item.id]), [{ id: item.id, changed: false }]);
+  assert.deepEqual(compareRecheck(before, after, [item.id]), [
+    { id: item.id, changed: false, beforeStatus: "delayed", afterStatus: "delayed", fields: [] },
+  ]);
+});
+
+test("both pages reject misordered, missing, or duplicate unselected follow-up rows", () => {
+  const [selected, second, third] = before.followUp;
+  const malformedRows = {
+    misordered: [selected, third, second],
+    missing: [selected, second],
+    duplicate: [selected, second, second],
+  };
+  for (const [reason, followUp] of Object.entries(malformedRows)) {
+    assert.equal(compareRecheck({ ...before, followUp }, after, [item.id]), null, `before: ${reason}`);
+    assert.equal(compareRecheck(before, { ...after, followUp }, [item.id]), null, `after: ${reason}`);
+  }
 });
 
 test("comparison rejects empty, duplicate, unknown, and ineligible original selections", () => {

@@ -22,6 +22,22 @@
   word-break: break-word;
 }
 
+.rm-batch-recheck [data-testid="batch-recheck-results"] :where(p, ul, li) {
+  min-inline-size: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.rm-batch-recheck [data-testid="batch-recheck-results"] > ul {
+  padding-inline-start: var(--klic-component-field-spacing-internal);
+}
+
+.rm-batch-recheck [data-testid="batch-recheck-results"] > ul > li + li {
+  margin-block-start: var(--klic-component-field-spacing-internal);
+  padding-block-start: var(--klic-component-field-spacing-internal);
+  border-block-start: 1px solid var(--klic-component-block-color-border);
+}
+
 @media (max-width: 320px) {
   .rm-batch-recheck :where(button, [role="button"], .rm-button) {
     max-width: 100%;

@@ -1,8 +1,17 @@
 import type { BatchWatchItem, BatchWatchPage, DeviceId } from "./contracts.ts";
+import { followUpCounts } from "./followUpStatus.ts";
 
 type FollowUpRow = NonNullable<BatchWatchPage["followUp"]>[number];
 
-export type RecheckRow = { readonly id: DeviceId; readonly changed: boolean };
+export type RecheckField = "state" | "finishedAt" | "sequence" | "status" | "lastReportAt" | "lastSequence";
+
+export type RecheckRow = {
+  readonly id: DeviceId;
+  readonly changed: boolean;
+  readonly beforeStatus: FollowUpRow["status"];
+  readonly afterStatus: FollowUpRow["status"];
+  readonly fields: readonly RecheckField[];
+};
 
 export function canRecheck(item: BatchWatchItem, row: FollowUpRow | undefined): boolean {
   return row !== undefined && item.id === row.id &&
@@ -25,7 +34,8 @@ export function compareRecheck(
       before.items.length !== after.items.length || ids.length === 0 ||
       new Set(ids).size !== ids.length) return null;
 
-  // The adapter validates that follow-up rows align with the full item list.
+  if (!followUpCounts(before) || !followUpCounts(after)) return null;
+
   const indices = new Map<DeviceId, number>();
   for (const [index, item] of before.items.entries()) {
     const latest = after.items[index];
@@ -43,11 +53,19 @@ export function compareRecheck(
     const row = before.followUp[index];
     const latestRow = after.followUp[index];
     if (!row || !latestRow || !canRecheck(item, row)) return null;
+    const fields: RecheckField[] = [];
+    if (item.state !== latest.state) fields.push("state");
+    if (item.finishedAt !== latest.finishedAt) fields.push("finishedAt");
+    if (item.sequence !== latest.sequence) fields.push("sequence");
+    if (row.status !== latestRow.status) fields.push("status");
+    if (row.lastReportAt !== latestRow.lastReportAt) fields.push("lastReportAt");
+    if (row.lastSequence !== latestRow.lastSequence) fields.push("lastSequence");
     results.push({
       id,
-      changed: item.state !== latest.state || item.finishedAt !== latest.finishedAt ||
-        item.sequence !== latest.sequence || row.status !== latestRow.status ||
-        row.lastReportAt !== latestRow.lastReportAt || row.lastSequence !== latestRow.lastSequence,
+      changed: fields.length > 0,
+      beforeStatus: row.status,
+      afterStatus: latestRow.status,
+      fields,
     });
   }
   return results;
