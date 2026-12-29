@@ -882,6 +882,20 @@ node integration/management/report.mjs "$TEST_DIR/report.json" --check
 - `policy-cli.mjs`는 `--module terminal|clipboard.text-image`와 `--comparison different|same|unknown`을 함께 받는다. `different`와 `same`은 선택한 모듈의 로컬 정책과 유효값을 비교한다. `unknown`은 최신 결속에서 쓸 수 있는 근거가 없는 경우다. 미보고, 오래된 보고, 보고 정지, 수집 장애 등이 포함된다.
 - `policy-cli.mjs`에서 `--change lower|changed|incomparable`과 `--comparison`은 각각 `--module terminal|clipboard.text-image`이 필요하며 서로 함께 쓸 수 없다. 합성 서버의 단일 그룹용 `serviceReaders[]` 항목에 `"permission": "policy-evidence:read"`와 `"policyChangeFilter": true`를 함께 지정한다. 정책 조회 권한이 있는 서비스가 이 옵션 없이 `change`를 요청하면 HTTP 403 `forbidden`이다. 정책 조회 경로가 있을 때 유효하지 않거나 다른 권한용인 토큰은 HTTP 401 `unauthenticated`, 경로가 없으면 HTTP 404 `not-found`다. API는 현재 결속에서 수락한 최근 두 보고의 순번이 연속이고 비교 가능할 때 버전 하락을 `lower`, 동일 버전의 유효값 변경을 `changed`로 분류한다. 비교 근거가 부족하면 `incomparable`이다. `change` 조회에서만 각 행에 `"change": "<module>:<change>"`(예: `"change": "terminal:lower"`)를 추가한다. 과거 값과 발급 이력은 제공하지 않는다.
 - `watch-cli.mjs --state waiting|received|expired|interrupted|cancelled|attention`은 조회 시점의 보고 확인 상태로 검색한다. `attention`은 만료·중단·취소(`expired`, `interrupted`, `cancelled`)를 포함한다. `--device`, `--operation-id`와 함께 쓰면 모든 조건을 적용한다.
+
+### 중단된 보고 확인 작업 대조 (PRD-306)
+
+POSIX 환경에서 보고기를 먼저 중지한다. 운영자가 관리하는 신뢰된 로컬 상태 파일의 절대 경로와 서버 작업의 소문자 UUID v4를 지정한다. 아래 경로와 UUID는 예시다.
+
+```sh
+node integration/management/watch-recovery.mjs /absolute/path/to/state.json abcdef00-0000-4000-8000-000000000001
+```
+
+CLI는 상태 파일과 같은 디렉터리의 `<상태 파일명>.watch-<작업 UUID>.jsonl`을 읽는다. 두 파일 모두 실행 사용자 소유의 단일 링크 일반 파일이어야 하며, 권한은 `0600`, 크기는 1~4096바이트여야 한다. 작성기가 저장한 JSON 필드 순서와 바이트를 그대로 유지해야 한다. 중복 키, 추가 공백, 잘린 줄, 마지막 LF 누락은 거부한다. 입력이나 파일이 유효하지 않으면 표준 오류에 `Watch evidence unavailable`만 출력하고 비정상 종료한다.
+
+성공 출력의 `phase`, `attempt`, `sequence`, `localSequence`, `state`를 확인한다. 명령에 넣은 작업 ID와 출력된 시도 번호(`attempt`), 보고 순번(`sequence`)을 서버 기록과 수동 대조한다. `localSequence`는 로컬 상태 파일에 저장된 순번이다. `recorded`는 마지막 journal 단계가 `accepted`이고 로컬 순번이 보고 순번 이상인 로컬 수락 기록을 뜻한다. 실제 원격 작업 성공 여부는 서버에서 별도로 확인한다.
+
+그 외에는 `checking`이다. 기록 시간이 역행하거나, 한 행이라도 기록 시간이 만료 시각 이상이거나 만료까지 60초를 초과하면 `accepted` 행이 있어도 `checking`이다. 로컬 파일만으로 서버 인증을 증명하거나 과거 인증서 지문을 대조할 수 없다. 이 명령은 네트워크 요청이나 자동 재시도 없이 로컬 증거만 읽는다.
 - 세 CLI 모두 `--device`를 함께 쓸 수 있다. 필터 적용 후 건수를 계산하고 한 페이지에 최대 20건을 반환한다. 결과가 없으면 `total: 0`, `items: []`, `nextCursor: null`이다.
 - 이어받을 때는 동일한 그룹 권한, 기기 조건, 필터를 유지하고 직전 응답의 `nextCursor`를 `--cursor`에 전달한다. 커서가 만료되거나 조회 범위·필터·서버 스냅샷이 바뀌면 이어받기가 거부될 수 있다. 이 경우 커서를 빼고 첫 페이지부터 조회한다.
 

@@ -8,7 +8,7 @@ const positive = value => Number.isSafeInteger(value) && value > 0;
 const fields = ['id', 'generation', 'sequence', 'requestId', 'operationId', 'attempt', 'expiresAt'];
 const nextPhase = { starting: 'sending', sending: 'accepted' };
 
-function validateRecord(record) {
+export function validateRecord(record) {
   if (!record || typeof record !== 'object' || Array.isArray(record) ||
       Reflect.ownKeys(record).length !== fields.length ||
       !fields.every(field => Object.hasOwn(record, field))) {
