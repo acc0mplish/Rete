@@ -1,7 +1,8 @@
-import { useEffect, useId, useState, type PointerEvent, type RefObject } from "react";
+import { useEffect, useId, useMemo, useState, type PointerEvent, type RefObject } from "react";
 import { useLang, type Lang } from "../lib/i18n";
 import { guardMinimapKeyDown, minimapAxis, minimapKey, minimapPointer, viewportRange } from "../lib/minimap";
 import type { MinimapFrameCapability } from "../lib/minimap-frame";
+import { createMinimapApproval, type MinimapApproval } from "../lib/minimap-approval";
 import MinimapFrame from "./MinimapFrame";
 import "./viewportMinimap.css";
 
@@ -24,14 +25,21 @@ function measure(host: HTMLDivElement, screen: HTMLDivElement) {
   return x && y ? { x, y, width: screen.offsetWidth, height: screen.offsetHeight } : null;
 }
 
-export default function ViewportMinimap({ hostRef, screen, frame }: {
+export default function ViewportMinimap({ hostRef, screen, frame, approval }: {
   hostRef: RefObject<HTMLDivElement | null>;
   screen: HTMLDivElement;
   frame?: { sessionId: string; capability: MinimapFrameCapability };
+  approval?: MinimapApproval;
 }) {
   const messages = copy[useLang()];
   const helpId = useId();
   const [geometry, setGeometry] = useState<ReturnType<typeof measure>>(null);
+  const captureFrame = useMemo(() => {
+    if (!approval) return undefined;
+    const capability = createMinimapApproval(approval, screen);
+    return capability ? { sessionId: approval.sessionId, capability } : undefined;
+  }, [approval?.capability, approval?.sessionId, approval?.surfaceId, screen]);
+  const minimapFrame = frame ?? captureFrame;
 
   useEffect(() => {
     const host = hostRef.current;
@@ -103,7 +111,7 @@ export default function ViewportMinimap({ hostRef, screen, frame }: {
         }}
         onKeyUp={(event) => event.stopPropagation()}
       >
-        {frame && <MinimapFrame hostRef={hostRef} screen={screen} {...frame} />}
+        {minimapFrame && <MinimapFrame hostRef={hostRef} screen={screen} {...minimapFrame} />}
         <span
           className="rete-viewport-minimap-window"
           aria-hidden="true"
