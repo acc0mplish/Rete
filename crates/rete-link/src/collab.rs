@@ -150,3 +150,8 @@ mod relay_tests;
 
 #[cfg(test)]
 mod gate_tests;
+
+#[cfg(test)]
+mod stream_resume_tests;
+#[cfg(test)]
+mod stream_tests;
