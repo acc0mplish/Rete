@@ -406,4 +406,77 @@ mod tests {
             "previously_stored",
         );
     }
+
+    #[tokio::test]
+    async fn remembering_relay_keeps_organization_certificate_and_registration_status() {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let cases = [
+            (
+                enrollment::tests::signed_trust(u64::MAX),
+                "verified",
+                true,
+                "registration_unavailable",
+                None,
+            ),
+            (
+                enrollment::tests::signed_trust(100),
+                "expired",
+                false,
+                "verified_organization_trust_required",
+                None,
+            ),
+            (
+                enrollment::tests::revoked_trust(now),
+                "invalid",
+                false,
+                "verified_organization_trust_required",
+                Some("admin_key_revoked"),
+            ),
+        ];
+
+        for (trust, certificate_status, verified, block_reason, revocation_reason) in cases {
+            let store = Arc::new(MemoryTrust::default());
+            let link = LinkConfig::new(RELAY, "", "private identity", "test")
+                .unwrap()
+                .with_store(store.clone());
+            let router = trust_router(link, Some(Auth::new("secret".into())), Some(trust));
+            store.save("other-relay.example:4433", [1; 32]);
+
+            for relay_status in ["not_observed", "previously_stored"] {
+                let request = axum::http::Request::builder()
+                    .uri(MANAGEMENT_TRUST_PATH)
+                    .header(AUTHORIZATION, BASIC);
+                let response = send(&router, request).await;
+                assert_eq!(
+                    response
+                        .headers()
+                        .get("rete-admin-revocation-reason")
+                        .map(|value| value.to_str().unwrap()),
+                    revocation_reason,
+                    "{certificate_status}, {relay_status}",
+                );
+                assert_eq!(
+                    body(response).await,
+                    json!({
+                        "relay_pin": { "source": "trust_on_first_use", "status": relay_status },
+                        "organization_registration": {
+                            "pin": { "status": "configured", "verified": false },
+                            "certificate": { "status": certificate_status, "verified": verified },
+                            "registration_allowed": false,
+                            "auto_registration_allowed": false,
+                            "block_reason": block_reason,
+                        },
+                    }),
+                    "{certificate_status}, {relay_status}",
+                );
+
+                if relay_status == "not_observed" {
+                    store.save(RELAY, [2; 32]);
+                }
+            }
+        }
+    }
 }

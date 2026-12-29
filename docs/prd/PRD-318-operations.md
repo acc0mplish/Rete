@@ -1,0 +1,6 @@
+# PRD-318 조직 등록과 중계 지문의 독립 검증 (#56)
+목표는 웹 최초 연결 지문 유무로 조직 등록이 허용되지 않는지 실증하는 것이다. 제품 동작 변경 금지. 전부 격리한 임시 파일·루프백·합성 공개 값만 사용. 실제 키와 계정 접근, 외부망, 원격 제어, 인증정보 출력 금지.
+A1 coder-medium은 web/tests/trust_isolation.py 신규만. python3 -B web/tests/trust_isolation.py BINARY. private_origin.py helpers 재사용. 직접 TLS 비공개 출처·무작위 임시 비밀번호·로컬 임의 포트, RETE_ 환경 초기화. RETE_SERVER_TRUST에 파일 없음, 다른 중계, 같은 중계 모의 저장을 RETE_WEB_ORG_TRUST 미설정 또는 공개 핀만 설정한 두 경우와 교차. 공개 핀은 RFC8032 벡터 1의 공개키만, org_id 16바이트 base64. 인증 전 401, 인증 후 GET 200 no-store, 응답 정확히 일치·미검증·등록/자동등록 false, 파일 무변경 확인. Python 표준 라이브러리.
+A2 implement-med는 web/src/http.rs 기존 tests만. 기존 signed_trust, revoked_trust, MemoryTrust, trust_router로 미관측→기억 상태 전환 시 검증됨·만료·폐기 각 경우 인증서 상태와 사유, pin 미검증, 자동·수동 등록 차단 유지 확인. 기존 시험 보존. 실제 키 금지.
+A3 implement-xhigh는 web/tests/trust_browser.py 신규만. python3 -B web/tests/trust_browser.py BINARY BUILT_CLIENT_DIR. private_origin helpers 활용, 임시 직접 TLS 루프백 및 개인 데이터 없는 Chrome Playwright 격리 컨텍스트. 임시 비밀번호는 origin 제한, 로컬 외 통신 금지. 미관측과 사전 저장 지문 두 시나리오를 320px 한국어 실제 Settings 화면에서 중계 지문과 조직 미설정·등록 차단 문구 분리, 새로고침 후 유지 확인. 사전 저장 파일과 설정 테스트 디렉터리 분리, 전달한 빌드 디렉터리 읽기 전용. 비밀 출력 금지. 실제 패킷으로 첫 연결을 했다고 표현 금지.
+세 시험 모두 메인이 실행. 실물 최초 연결 및 실제 조직 등록·회전·복구는 별개.
