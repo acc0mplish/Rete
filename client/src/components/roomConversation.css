@@ -1,0 +1,62 @@
+.room-conversation {
+  --room-conversation-gap: var(--klic-component-field-spacing-internal, .5rem);
+  padding: var(--room-conversation-gap);
+  background: var(--klic-component-card-background-default, #fff);
+  color: var(--klic-component-block-color-text, #132c46);
+  border: 1px solid var(--klic-component-block-color-border, #dfe5ee);
+  border-radius: var(--klic-component-card-radius-default, .25rem);
+}
+
+.room-conversation,
+.room-conversation :is(form, label) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--room-conversation-gap);
+  min-inline-size: 0;
+}
+
+.room-conversation :is(h2, h3, ol, p) {
+  margin: 0;
+}
+
+.room-conversation ol {
+  padding-inline-start: 1.5em;
+}
+
+.room-conversation :is(p, strong, label, button) {
+  overflow-wrap: anywhere;
+}
+
+.room-conversation [role="log"] p,
+.room-conversation [role="region"] p {
+  white-space: pre-wrap;
+}
+
+.room-conversation :is(textarea, button) {
+  box-sizing: border-box;
+  max-inline-size: 100%;
+  min-block-size: var(--klic-component-button-size-default-height, 2rem);
+  padding: var(--room-conversation-gap);
+  border-radius: var(--klic-component-card-radius-default, .25rem);
+  font: inherit;
+}
+
+.room-conversation textarea {
+  inline-size: 100%;
+  resize: vertical;
+  border: 1px solid var(--klic-component-block-color-border, #dfe5ee);
+  background: var(--klic-component-card-background-default, #fff);
+  color: inherit;
+}
+
+.room-conversation button {
+  justify-self: start;
+  border: 0;
+  background: var(--klic-component-button-background-default, #2641b9);
+  color: var(--klic-component-block-color-on-accent, #fff);
+}
+
+.room-conversation :is(textarea, button):focus-visible {
+  outline: 2px solid var(--klic-component-interaction-focus-color, #1e4c8a);
+  outline-offset: 2px;
+}
