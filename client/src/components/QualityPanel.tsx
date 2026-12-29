@@ -1,5 +1,7 @@
 import { lazy, Suspense, useId, useLayoutEffect, useRef, useState } from "react";
-import type { QualitySettings } from "../lib/api";
+import { BUILD_PROFILE, EXCLUDED_MODULE_IDS } from "virtual:rete-module-routes";
+import { api, type QualitySettings } from "../lib/api";
+import { COLOR_MODE_MODULE, COLOR_MODE_TIER, colorModeAllowed } from "../lib/color-mode";
 import { useT } from "../lib/i18n";
 import { codecDiagnostics } from "../lib/codec-diagnostics";
 import { ENHANCE_LEVELS } from "../lib/enhance";
@@ -9,6 +11,7 @@ import {
 } from "../lib/presets";
 import type { RemoteSession } from "../lib/session";
 import { store, useSession, useStore } from "../lib/store";
+import { moduleUiRegistration } from "../modules/ui-registry";
 import { IconInfo } from "./Icons";
 import { Popover } from "./Popover";
 import { QualityComparison } from "./QualityComparison";
@@ -33,6 +36,25 @@ function commitBitrate(s: RemoteSession, connection: number | null, bitrateKbps:
 const ViewFilterControls = import.meta.env.VITE_RETE_VIEW_FILTER === "1"
   ? lazy(() => import("./ViewFilter"))
   : null;
+
+const ColorModeStatus = import.meta.env.VITE_RETE_COLOR_MODE === "1" &&
+  import.meta.env.VITE_RETE_COLOR_MODE_POLICY === "allow"
+  ? lazy(() => import("./ColorModeStatus"))
+  : null;
+
+function showColorMode(s: RemoteSession): boolean {
+  const owners = [api.kind === "web" ? "console.web" : "core.ui-shell", "core.controller"] as const;
+  const excluded: readonly string[] = EXCLUDED_MODULE_IDS;
+  return colorModeAllowed({
+    feature: import.meta.env.VITE_RETE_COLOR_MODE,
+    policy: import.meta.env.VITE_RETE_COLOR_MODE_POLICY,
+    profile: BUILD_PROFILE,
+    ownersEnabled: !excluded.includes(COLOR_MODE_MODULE) && owners.every((id) =>
+      !EXCLUDED_MODULE_IDS.includes(id) && moduleUiRegistration(id)?.manifest.defaultEnabled === true),
+    runtimeEligible: s.mode === "desktop" || s.mode === "viewOnly",
+    tier: COLOR_MODE_TIER,
+  });
+}
 
 const FPS = [15, 24, 30, 60, 90, 120];
 /** 没有 label 的是"原始分辨率"（文字随界面语言） */
@@ -77,6 +99,7 @@ export function QualityPanel({ s, onClose }: { s: RemoteSession; onClose: () => 
   const t = useT();
   useSession(s);
   const decoders = useStore((st) => s.nativeAvailable ? st.decoders : st.webDecoders);
+  const hasColorDecoder = useStore((st) => st.webDecoders.includes("av1High"));
   const enhance = useStore((st) => st.enhance);
   const [draftKbps, setDraftKbps] = useState<number | null>(null);
   const [selection, setSelection] = useState<PresetPreview | null>(null);
@@ -85,6 +108,8 @@ export function QualityPanel({ s, onClose }: { s: RemoteSession; onClose: () => 
   const cur = s.settings;
   const connection = s.qualityConnection;
   const evidence = s.qualityEvidence;
+  const ColorStatus = ColorModeStatus && showColorMode(s) ? ColorModeStatus : null;
+  const colorEvidence = { ...evidence, selectedCodec: cur.codec, connection, hasDecoder: hasColorDecoder };
   const { requestedCodec } = evidence;
   const preset = matchSessionPreset(cur);
   const original = connection === null ? null : s.qualityBeforePreset;
@@ -140,9 +165,9 @@ export function QualityPanel({ s, onClose }: { s: RemoteSession; onClose: () => 
     s.restoreQualityPreset();
   };
   // 面板内用短名称；工具栏仍显示完整编码格式。
-  const codecNames = { ...CODEC_LABEL, h265: "H.265", av1High: t("quality.trueColor") };
+  const codecNames = { ...CODEC_LABEL, h265: "H.265", av1High: ColorStatus ? CODEC_LABEL.av1High : t("quality.trueColor") };
   const encoder = s.encoder?.codec === evidence.encoderCodec ? s.encoder : null;
-  const activeCodec = encoder?.codec ?? cur.codec;
+  const activeCodec = ColorStatus ? cur.codec : encoder?.codec ?? cur.codec;
   const encoderLine =
     encoder &&
     t("quality.encoder", {
@@ -310,7 +335,11 @@ export function QualityPanel({ s, onClose }: { s: RemoteSession; onClose: () => 
           {ViewFilterControls && <Suspense fallback={null}><ViewFilterControls s={s} /></Suspense>}
         </div>
 
-        <QualityDiagnostics settings={cur} evidence={evidence} decoders={decoders} />
+        {ColorStatus && <Suspense fallback={null}><ColorStatus evidence={colorEvidence} /></Suspense>}
+        <QualityDiagnostics settings={cur} evidence={evidence} decoders={decoders}
+          colorStatus={ColorStatus ? (
+            <Suspense fallback={null}><ColorStatus evidence={colorEvidence} detailed /></Suspense>
+          ) : undefined} />
       </div>
 
       {encoderLine && (

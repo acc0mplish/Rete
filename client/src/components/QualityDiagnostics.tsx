@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { Codec, QualitySettings } from "../lib/api";
 import { codecDiagnostics } from "../lib/codec-diagnostics";
 import { frameRates } from "../lib/frame-rates";
@@ -10,9 +11,10 @@ type Props = {
   settings: Pick<QualitySettings, "fps" | "codec">;
   evidence: RemoteSession["qualityEvidence"];
   decoders: Codec[];
+  colorStatus?: ReactNode;
 };
 
-export function QualityDiagnostics({ settings, evidence, decoders }: Props) {
+export function QualityDiagnostics({ settings, evidence, decoders, colorStatus }: Props) {
   const rates = frameRates(settings.fps, evidence);
   const codecName = (codec: Codec | null) => codec === null ? t("quality.diagnostics.unreported") : CODEC_LABEL[codec];
   const fps = (value: number | null) => value === null ? t("quality.diagnostics.unknown") : `${value} FPS`;
@@ -20,14 +22,14 @@ export function QualityDiagnostics({ settings, evidence, decoders }: Props) {
   return (
     <details className="quality-diagnostics" data-testid="quality-diagnostics">
       <summary>{t("quality.diagnostics.title")}</summary>
-      <dl className="quality-diagnostics-values">
+      {colorStatus ?? <dl className="quality-diagnostics-values">
         <dt>{t("quality.diagnostics.selected")}</dt>
         <dd>{codecName(settings.codec)}</dd>
         <dt>{t("quality.diagnostics.requestedCodec")}</dt>
         <dd>{codecName(evidence.requestedCodec)}</dd>
         <dt>{t("quality.diagnostics.encoderCodec")}</dt>
         <dd>{codecName(evidence.encoderCodec)}</dd>
-      </dl>
+      </dl>}
       <ul className="quality-diagnostics-codecs" role="list">
         {codecDiagnostics(decoders, evidence.hostCodecs).map(({ codec, local, remote, selectable }) => (
           <li key={codec} data-testid="quality-codec-row">

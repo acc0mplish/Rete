@@ -1,0 +1,26 @@
+.color-mode-status {
+  min-inline-size: 0;
+  padding-block: var(--klic-component-field-spacing-internal, .5rem);
+  border-block-start: 1px solid var(--klic-component-block-color-border, var(--border, #767676));
+  font-size: var(--klic-component-block-typography-label-font-size, .8125rem);
+  overflow-wrap: anywhere;
+}
+
+.color-mode-status dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--klic-component-field-spacing-internal, .5rem);
+  margin-block: var(--klic-component-field-spacing-internal, .5rem) 0;
+}
+
+.color-mode-status dt {
+  color: var(--klic-component-block-color-muted, var(--text-2, inherit));
+}
+
+.color-mode-status dd {
+  margin: 0;
+}
+
+.color-mode-status p {
+  margin-block: var(--klic-component-field-spacing-internal, .5rem) 0;
+}
