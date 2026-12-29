@@ -1,0 +1,33 @@
+.software-preview,
+.software-preview-patch,
+.software-preview-patch label {
+  display: grid;
+  gap: var(--klic-component-field-spacing-internal, .5rem);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.software-preview {
+  margin-block-end: var(--klic-component-field-spacing-internal, .5rem);
+}
+
+.software-preview button,
+.software-preview select {
+  box-sizing: border-box;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: var(--klic-component-button-size-default-height, 2rem);
+  font: inherit;
+}
+
+.software-preview button {
+  justify-self: start;
+  white-space: normal;
+}
+
+.software-preview select {
+  inline-size: 100%;
+  color: var(--klic-component-block-color-text, CanvasText);
+  background: var(--klic-component-block-color-surface, Canvas);
+  border: 1px solid var(--klic-component-block-color-control-border, GrayText);
+}

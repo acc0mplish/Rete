@@ -107,6 +107,7 @@ export interface ScopeOptions {
 
 export interface ManagementSession {
   readonly deviceAuditExportSupported?: true;
+  readonly softwarePreviewSupported?: true;
   readonly assetBatchSupported?: true;
   readonly assetBatchFirstReceiptSupported?: true;
   readonly queueEscalationSupported?: true;
@@ -1733,7 +1734,6 @@ export interface Inventory<Request extends LiveInventoryRequest = InventoryReque
     readonly device: DeviceRecord;
   }>>;
 }
-
 export interface SiteReviewAccess {
   readonly inventory: Pick<Inventory, "getSiteReview" | "reviewSite">;
   readonly scopeRevision: ScopeRevision;

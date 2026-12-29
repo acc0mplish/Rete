@@ -15,6 +15,7 @@ import type { ReceiptCheck, ReceiptOperation } from "./AssignmentReceiptView.tsx
 import { DeviceDetail } from "./DeviceDetail.tsx";
 import { LoginView } from "./LoginView.tsx";
 import { MyLogins } from "./MyLogins.tsx";
+import { SoftwarePreview } from "./SoftwarePreview.tsx";
 import { ManagementHome } from "./ManagementHome.tsx";
 import { deviceReaderTarget, MemberScopes } from "./MemberScopes.tsx";
 import { TeamBookAudit } from "./TeamBookAudit.tsx";
@@ -56,7 +57,6 @@ import "./shell.css";
 declare const __RETE_MANAGEMENT_PREVIEW__: boolean;
 // Preview entry points do not set the live build's compile-time flag.
 const previewControls = typeof __RETE_MANAGEMENT_PREVIEW__ === "undefined" || __RETE_MANAGEMENT_PREVIEW__;
-
 const CLIENTS = "#/manage/clients";
 const ORGANIZATION = "#/manage/organization";
 const LOGIN = "#/manage/login";
@@ -70,7 +70,6 @@ const DEFAULT_FILTERS: ClientFilters = {
 const formatSyncedAt = new Intl.DateTimeFormat("ko-KR", {
   dateStyle: "short", timeStyle: "medium", timeZone: "Asia/Seoul",
 });
-
 function readRoute(): string {
   const hash = window.location.hash;
   if (hash === LOGIN || hash === ORGANIZATION || hash === CLIENTS) return hash;
@@ -86,11 +85,9 @@ function readRoute(): string {
   }
   return CLIENTS;
 }
-
 type ListOrigin = { page: string; x: number; y: number };
 type ClientBrowse = { site: string; group: string | null; sessionKey: string; filter?: GroupBrowseFilter };
 type Navigation = { route: string; browse: ClientBrowse | null };
-
 function canBrowseSite(account: ManagementSession, site: string, group: string | null): boolean {
   return account.permissions.organization && account.permissions.clients &&
     account.scope.sites.some(option => option.id === site) &&
@@ -162,7 +159,6 @@ function useRoute() {
   }, []);
   return { ...navigation, go };
 }
-
 interface ShellActions {
   readonly onSignIn: () => void;
   readonly onLogout: () => void;
@@ -174,7 +170,6 @@ type AccessSession = { session: object; report: (error: InventoryError) => void 
 export function reportSessionAccessError(current: AccessSession | null, origin: object, failure: InventoryError) {
   if (current?.session === origin) current.report(failure);
 }
-
 type LiveSessionProps = {
   sessionRevision?: string;
   liveSession?: LoadState<ManagementSession>;
@@ -495,6 +490,13 @@ function ConsoleSession({
             aria-label="시험 시나리오" hidden={!showScenarios}>{scenarioControls}</section>}
         </header>
         <main className="rete-ms-main" aria-label="조직 관리">
+          {!previewControls && liveSession && !checking && !backgroundCheck && browseValid && route === CLIENTS &&
+            sessionKey && sessionRevision && /^[0-9a-f]{32}$/.test(sessionRevision) &&
+            account?.principal.role === "admin" && account.permissions.clients &&
+            account.permissions.organization && account.softwarePreviewSupported === true &&
+            <SoftwarePreview key={JSON.stringify([sessionKey, sessionRevision, myLoginsRefresh])}
+              sessionRevision={sessionRevision} scopeRevision={account.scopeRevision}
+              onAccessError={onSelectionAccessError} onRefresh={refresh} />}
           {!account || route === LOGIN ? !concealed && login(loginState) : organizationRoute
             ? concealed && !backgroundCheck ? null : account.permissions.organization
               ? <OrganizationView key={liveSession ? sessionKey : undefined} organization={{ kind: "ready", data: account,

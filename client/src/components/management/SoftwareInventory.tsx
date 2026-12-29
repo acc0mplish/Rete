@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   currentSoftwareDetail, softwareQuery, type SoftwareDetail, type SoftwareInventoryReader, type SoftwareRow,
 } from "../../../management/softwareInventory.ts";
@@ -34,13 +34,15 @@ type Props = {
   scopeKey: string;
   scopeRevision: number;
   reader: SoftwareInventoryReader;
+  renderRejected?: (deviceId: string) => ReactNode;
+  renderSnapshot?: (snapshot: NonNullable<SoftwareDetail["snapshot"]>) => ReactNode;
 };
 
 export function SoftwareInventory(props: Props) {
   return <InventoryPanel key={JSON.stringify([props.scopeKey, props.scopeRevision])} {...props} />;
 }
 
-function InventoryPanel({ locale, scopeRevision, reader }: Props) {
+function InventoryPanel({ locale, scopeRevision, reader, renderSnapshot, renderRejected }: Props) {
   const labels = copy[locale];
   const heading = useId();
   const help = useId();
@@ -123,7 +125,7 @@ function InventoryPanel({ locale, scopeRevision, reader }: Props) {
           <input value={version} maxLength={39} autoComplete="off" spellCheck={false}
             onChange={event => { clear(); setVersion(event.target.value); }} />
         </label>
-        <button className="org-button" type="submit">{labels.search}</button>
+        <button className="org-button" type="submit" data-testid="software-preview-search">{labels.search}</button>
       </form>
       {error && <p role="alert">{labels[error]}</p>}
       {items && items.length > 0 && (
@@ -164,6 +166,8 @@ function InventoryPanel({ locale, scopeRevision, reader }: Props) {
           </>
         )}
       </div>
+      {detail?.status === "rejected" && renderRejected?.(detail.deviceId)}
+      {snapshot && renderSnapshot?.(snapshot)}
     </section>
   );
 }

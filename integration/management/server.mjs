@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { parseBatchDevice } from './registry/batch-device.mjs';
 import { parseRetiredQuery } from './registry/retired.mjs';
 import { validServiceAuditSummaryQuery } from './registry/service-audit-summary.mjs';
-import { auditQueryRouteFor } from './server/audit-queries.mjs';
+import { browserQueryRouteFor, createSoftwareReader, softwarePreviewSession } from './server/software-preview.mjs';
 import { createEnrollmentCodeLimiter, enrollmentCodeRoutes } from './server/enrollment-code.mjs';
 import { enrollmentHoldRouteFor, requireCurrentSession } from './server/enrollment-hold-route.mjs';
 import { readConfig, resolveUi, validId, validateConfig } from './server/config.mjs';
@@ -227,15 +227,15 @@ async function watchBatchRoute(auth, registry, origin, req, res, path) {
     : registry.startWatchBatch(member, body));
 }
 
-function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimit) {
+function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimit, softwareReader) {
   const enrollmentCodes = enrollmentCodeRoutes(registry, origin, enrollmentLimit,
     req => authorizedMember(auth, registry, req, true), auth);
   return async (req, res, { path, params }) => {
     const enrollmentRoute = enrollmentCodes(path);
     if (enrollmentRoute) return enrollmentRoute(req, res);
     if (REPORT_COMMANDS.has(path)) return rejectRequest(res, 404, 'not-found');
-    const auditQueryRoute = auditQueryRouteFor(path);
-    if (auditQueryRoute) return auditQueryRoute(auth, registry, origin, req, res, path);
+    const queryRoute = browserQueryRouteFor(path);
+    if (queryRoute) return queryRoute(auth, registry, origin, req, res, path, softwareReader);
     const serviceRoute = serviceRoutes.get(path);
     if (serviceRoute) return serviceRoute(req, res, params);
     if (path === TRUST_ROLLOUT_PATH) {
@@ -565,7 +565,7 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
         res.setHeader('X-Rete-Session-Remaining-Ms', String(remainingMs));
       }
       if (revision != null) res.setHeader('X-Rete-Session-Revision', revision);
-      return json(res, 200, session);
+      return json(res, 200, softwarePreviewSession(softwareReader, req, member, session, revision));
     }
     const revision = req.headersDistinct['x-rete-scope-revision'];
     if (revision?.length !== 1 || revision[0] !== session.scopeRevision) {
@@ -754,7 +754,7 @@ export async function startServer(config, dependencies = {}) {
       [SERVICE_WATCHES_PATH, serviceWatchesRoute(registry, serviceReaders)],
       [SERVICE_POLICY_PATH, servicePolicyRoute(registry, serviceReaders)],
     ]);
-    browser.on('request', listener(browserHost, browserRoutes(auth, registry, ui, config.origin, serviceRoutes, enrollmentLimit)));
+    browser.on('request', listener(browserHost, browserRoutes(auth, registry, ui, config.origin, serviceRoutes, enrollmentLimit, createSoftwareReader(dependencies))));
     report.on('request', listener(reportHost, reportRoutes(registry, syntheticDeviceAudits)));
     ready = true;
   } catch (error) {
