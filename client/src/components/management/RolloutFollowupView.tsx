@@ -2,10 +2,12 @@ import { useId, useState } from "react";
 import { OS_LABELS } from "./contracts.ts";
 import { PreflightTime } from "./PreflightVersions.tsx";
 import { RolloutActionFilter, RolloutActionRow } from "./RolloutActionFilter.tsx";
+import { RolloutConditions } from "./RolloutConditions.tsx";
 import { RolloutPilot } from "./RolloutPilot.tsx";
 import { RolloutSequence } from "./RolloutSequence.tsx";
 import { RolloutStageEvidence, RolloutStageNotice } from "./RolloutStageEvidence.tsx";
 import { RolloutStageFilter } from "./RolloutStageFilter.tsx";
+import type { StageInstallationEvidence } from "../../../management/rolloutConditions.ts";
 import type { RolloutAction } from "./rolloutAction.ts";
 import type { FollowupRow, RolloutFollowup } from "./rolloutFollowup.ts";
 import { pilotImpact } from "./rolloutPilot.ts";
@@ -44,7 +46,10 @@ function stageLabel(stage: number) {
   return stage === 0 ? "시험군" : `후속 ${stage}단계`;
 }
 
-export function RolloutFollowupView({ result }: { result: RolloutFollowup }) {
+export function RolloutFollowupView({ result, installationEvidence }: {
+  result: RolloutFollowup;
+  installationEvidence?: ReadonlyMap<string, StageInstallationEvidence>;
+}) {
   const heading = useId();
   const [stageFilter, setStageFilter] = useState("");
   const [pilotFilter, setPilotFilter] = useState<"all" | "gaps" | "affected">("all");
@@ -101,6 +106,8 @@ export function RolloutFollowupView({ result }: { result: RolloutFollowup }) {
           <p>{stageLabel(stage)} · 최초 {rows.length}대</p>
           <p>{outcomeCounts(rows)}</p>
           <RolloutStageEvidence rows={rows} />
+          <RolloutConditions rows={rows} baselineAt={result.baselineAt} asOf={result.asOf}
+            evidence={installationEvidence?.get(key)} />
         </li>;
       })}
     </ul>}

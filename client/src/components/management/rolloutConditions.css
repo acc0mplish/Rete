@@ -1,0 +1,14 @@
+.rm-rollout-conditions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--klic-component-field-spacing-internal);
+  min-inline-size: 0;
+  padding-block-start: var(--klic-component-field-spacing-internal);
+  border-block-start: 1px solid var(--klic-component-input-border-default);
+  overflow-wrap: anywhere;
+}
+
+.rm-rollout-conditions h5 {
+  margin: 0;
+  font-size: inherit;
+}
