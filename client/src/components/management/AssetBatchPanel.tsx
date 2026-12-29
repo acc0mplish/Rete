@@ -10,7 +10,7 @@ import { AssetException } from "./AssetException.tsx";
 import { AssetEvidence } from "./AssetEvidence.tsx";
 import { AssetEvidenceFilters } from "./AssetEvidenceFilters.tsx";
 import { AssetHealthFilters } from "./AssetHealthFilters.tsx";
-import { assetHealth, healthLabels, type AssetHealth } from "./assetHealth.ts";
+import { assetHealth, healthLabels, reportAge, reportAgeLabels, type AssetHealth, type ReportAge } from "./assetHealth.ts";
 import { AssetFirstReceipt, receiptKind, type ReceiptKind } from "./AssetFirstReceipt.tsx";
 import { AssetReceiptSummary } from "./AssetReceiptSummary.tsx";
 import { RolloutWindow, rolloutLabels } from "./RolloutWindow.tsx";
@@ -47,10 +47,16 @@ function BatchResults({ rows, inventory, session, onAccessError }: AssetBatchPro
   const [reviewOnly, setReviewOnly] = useState(false);
   const [site, setSite] = useState("");
   const [health, setHealth] = useState<AssetHealth | "all">("all");
+  const [age, setAge] = useState<ReportAge | "all">("all");
   const [rolloutInput, setRolloutInput] = useState("");
   const [rolloutFilter, setRolloutFilter] = useState<RolloutFilter>("all");
   const exceptionKey = JSON.stringify([event, report, generation, receipt, reviewOnly, site, health,
-    rolloutInput, rolloutFilter]);
+    age, rolloutInput, rolloutFilter]);
+  function changeHealth(value: AssetHealth | "all") {
+    setHealth(value);
+    setAge("all");
+  }
+
   function changeRolloutInput(value: string) {
     setRolloutInput(value);
     setRolloutFilter("all");
@@ -68,12 +74,15 @@ function BatchResults({ rows, inventory, session, onAccessError }: AssetBatchPro
     const comparison = compareAssetGeneration(row.record, row.expected);
     counts[status]++;
     if (comparison === "mismatch") mismatches++;
-    return { ...row, status, comparison, recentHealth: assetHealth(row),
+    const recentHealth = assetHealth(row);
+    return { ...row, status, comparison, recentHealth,
+      ageBand: recentHealth === "long-unreported" ? reportAge(row) : null,
       rollout: rolloutStart === null ? null : rolloutAssessment(row, rolloutStart),
       reviewReason: reviewActive ? receiptReviewReason(row) : null };
   });
-  const shown = results.filter(({ record, expected, asOf, recentHealth, reviewReason, rollout }) =>
+  const shown = results.filter(({ record, expected, asOf, recentHealth, ageBand, reviewReason, rollout }) =>
     (site === "" || record?.siteId === site) && (health === "all" || recentHealth === health) &&
+    (health !== "long-unreported" || age === "all" || ageBand === age) &&
     matchesAssetEvidence(record, asOf, event, report) && matchesGeneration(record, expected, generation) &&
     (!supportsFirstReceipt || receipt === "all" || receiptKind(record) === receipt) &&
     (!reviewActive || reviewReason !== null) && matchesRollout(rollout?.result ?? null, rolloutFilter));
@@ -93,18 +102,18 @@ function BatchResults({ rows, inventory, session, onAccessError }: AssetBatchPro
       {supportsFirstReceipt && <RolloutWindow rows={rows} value={rolloutInput} onChange={changeRolloutInput}
         filter={rolloutFilter} onFilter={setRolloutFilter} />}
       <AssetHealthFilters rows={rows} sites={session.scope.sites} site={site} health={health}
-        onSite={setSite} onHealth={setHealth} />
+        onSite={setSite} onHealth={changeHealth} age={age} onAge={setAge} />
       <AssetEvidenceFilters event={event} report={report} onEvent={setEvent} onReport={setReport}
         generation={generation} onGeneration={setGeneration}
         onResetHealth={() => {
           setSite("");
-          setHealth("all");
+          changeHealth("all");
           changeRolloutInput("");
         }}
         {...(supportsFirstReceipt ? { receipt, onReceipt: setReceipt, reviewOnly, onReviewOnly: setReviewOnly } : {})}
         total={results.length} shown={shown.length} />
       {shown.length > 0 && <ul className="onboarding-list">
-        {shown.map(({ id, expected, record, status, comparison, asOf, recentHealth, reviewReason, rollout }) => (
+        {shown.map(({ id, expected, record, status, comparison, asOf, recentHealth, ageBand, reviewReason, rollout }) => (
           <li key={id} className="onboarding-row" data-testid="asset-batch-row">
             <strong><bdi className="org-mono">{id}</bdi> · {STATUS_LABELS[status]}</strong>
             <dl>
@@ -126,6 +135,9 @@ function BatchResults({ rows, inventory, session, onAccessError }: AssetBatchPro
               </>}
               <AssetEvidence record={record} asOf={asOf} />
               <dt>최근 보고 상태</dt><dd data-testid="asset-batch-health-row">{healthLabels[recentHealth]}</dd>
+              {ageBand !== null && <>
+                <dt>마지막 수신 후 경과</dt><dd data-testid="asset-batch-age-row">{reportAgeLabels[ageBand]}</dd>
+              </>}
               {supportsFirstReceipt && record?.kind === "active" && <AssetFirstReceipt record={record} />}
               {rollout !== null && <>
                 <dt>등록·첫 수신 대조</dt>

@@ -35,6 +35,10 @@
   outline-offset: 2px;
 }
 
+.rm-asset-evidence .rm-asset-evidence-age {
+  grid-column: 1 / -1;
+}
+
 .rm-asset-evidence p {
   grid-column: 1 / -1;
   min-width: 0;

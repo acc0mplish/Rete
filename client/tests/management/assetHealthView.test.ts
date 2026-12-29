@@ -60,9 +60,19 @@ const records: Record<AssetHealth, AssetRecord> = {
 const rows: AssetReadRow[] = [...Object.values(records), { ...active, siteId: "second" }]
   .map((record, index) => ({ id: `asset-${index}`, record, expected: 3, asOf }));
 
-function render(site: string, health: AssetHealth | "all"): string {
+function render(
+  site: string,
+  health: AssetHealth | "all",
+  inputRows: readonly AssetReadRow[] = rows,
+  age?: "all" | "under-hour" | "under-day" | "day-plus",
+): string {
+  const ageProps = age === undefined ? {} : {
+    age,
+    onAge: () => assert.fail("onAge called during render"),
+  };
   return renderToStaticMarkup(createElement(view.AssetHealthFilters, {
-    rows, sites, site, health,
+    ...ageProps,
+    rows: inputRows, sites, site, health,
     onSite: () => assert.fail("onSite called during render"),
     onHealth: () => assert.fail("onHealth called during render"),
   }));
@@ -111,5 +121,47 @@ test("summarizes every status for the selected site independently of the health 
       const count = value === "normal" ? normalCount : site === "second" ? 0 : 1;
       assert.match(summaryText, new RegExp(`${label}\\s*${count}(?!\\d)`));
     }
+  }
+});
+
+const ageRows: AssetReadRow[] = [
+  ...rows,
+  ...[
+    { ...active, lastReportAt: "2026-12-28T23:30:00.000Z" },
+    { ...active, siteId: "second", lastReportAt: "2026-12-27T23:00:00.000Z" },
+    { ...active, siteId: "second", lastReportAt: "2026-12-27T22:00:00.000Z" },
+    { ...active, suspended: true, lastReportAt: "2026-12-27T21:00:00.000Z" },
+  ].map((record, index) => ({ id: `age-asset-${index}`, record, expected: 3, asOf })),
+];
+
+test("shows report age only for long-unreported health and defaults to all with legacy props", () => {
+  const html = render("", "long-unreported", ageRows);
+  const ageOptions = options(html, "asset-batch-age");
+  assert.deepEqual(ageOptions.filter(({ selected }) => selected).map(({ value }) => value), ["all"]);
+  assert.match(html, /<label\b[^>]*>\s*마지막 수신 후 경과\s*<select\b[^>]*data-testid="asset-batch-age"/);
+  const copy = html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
+  assert.match(copy, /행별 조회 기준 시각/);
+  assert.match(copy, /실시간[^.!?]*(?:아닙니다|아니며|판단할 수 없|뜻하지 않|의미하지 않)/);
+  assert.match(copy, /장애 원인[^.!?]*(?:아닙니다|아니며|판단할 수 없|뜻하지 않|의미하지 않|단정할 수 없|알 수 없)/);
+
+  for (const health of ["all", ...Object.keys(records)] as (AssetHealth | "all")[]) {
+    if (health === "long-unreported") continue;
+    assert.doesNotMatch(render("", health, ageRows, "day-plus"), /data-testid="asset-batch-age"/, health);
+  }
+});
+
+test("shows report age counts for the selected site independently of the selected age", () => {
+  for (const [site, counts] of [
+    ["", [4, 1, 1, 2]],
+    [siteId, [2, 1, 1, 0]],
+    ["second", [2, 0, 0, 2]],
+  ] as const) {
+    const ageOptions = options(render(site, "long-unreported", ageRows, "under-day"), "asset-batch-age");
+    assert.deepEqual(ageOptions, [
+      { value: "all", selected: false, label: `전체 (${counts[0]}건)` },
+      { value: "under-hour", selected: false, label: `15분 초과 1시간 미만 (${counts[1]}건)` },
+      { value: "under-day", selected: true, label: `1시간 이상 24시간 미만 (${counts[2]}건)` },
+      { value: "day-plus", selected: false, label: `24시간 이상 (${counts[3]}건)` },
+    ]);
   }
 });
