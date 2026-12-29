@@ -13,17 +13,19 @@ export type ColorModeEvidence = {
   encoderCodec: Codec | null;
 };
 
-export function colorModeAllowed(access: {
+export type ColorModeAccess = {
   feature: unknown;
   policy: unknown;
   profile: string;
   ownersEnabled: boolean;
   runtimeEligible: boolean;
   tier: unknown;
-}): boolean {
+};
+
+export function colorModeAllowed(access: ColorModeAccess): boolean {
   return access.feature === "1" && access.policy === "allow" &&
     (access.profile === "full" || access.profile === "controller") &&
-    access.ownersEnabled && access.runtimeEligible && access.tier === "free";
+    access.ownersEnabled === true && access.runtimeEligible === true && access.tier === "free";
 }
 
 export function colorModeStatus(input: ColorModeEvidence) {
