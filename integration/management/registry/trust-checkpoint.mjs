@@ -28,3 +28,8 @@ export function checkTrustCheckpoint(checkpoint, revision, previousKeyId, target
       (revision === checkpoint.revision &&
         (previousKeyId !== checkpoint.previousKeyId || targetKeyId !== checkpoint.targetKeyId))) unavailable()
 }
+
+export function requireExactTrustCheckpoint(checkpoint, revision, previousKeyId, targetKeyId) {
+  if (!checkpoint || revision !== checkpoint.revision) unavailable()
+  checkTrustCheckpoint(checkpoint, revision, previousKeyId, targetKeyId)
+}

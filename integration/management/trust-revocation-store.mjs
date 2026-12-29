@@ -1,7 +1,25 @@
+import { statSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { validKeyId } from './registry/trust-rollout-config.mjs'
 import { isDeviceId } from './registry/validation.mjs'
+
+const identities = new WeakMap()
+
+function storageId(db) {
+  const path = db.location()
+  if (!path) throw new Error('Missing trust ledger location')
+  const file = statSync(path, { bigint: true })
+  if (!file.isFile() || file.ino === 0n) throw new Error('Unknown trust ledger identity')
+  return [file.dev, file.ino].join('/')
+}
+
+export function independentLedgers(candidate, trusted) {
+  const left = identities.get(candidate)
+  const right = identities.get(trusted)
+  return !!left && !!right && left.id !== right.id &&
+    storageId(left.db) === left.id && storageId(right.db) === right.id
+}
 
 const organizationPattern = /^[A-Za-z0-9_-]{1,64}(?![\s\S])/
 const positive = value => Number.isSafeInteger(value) && value > 0
@@ -72,6 +90,7 @@ export function openTrustRevocationStore(path, organizationId) {
   }
   const db = new DatabaseSync(resolve(path))
   try {
+    const id = storageId(db)
     const tables = ['trust_host_termination', 'trust_revocation', 'trust_revocation_organization']
     transact(db, () => {
       const existing = db.prepare("SELECT name, type FROM sqlite_schema WHERE type IN ('table', 'view')").all()
@@ -190,7 +209,9 @@ export function openTrustRevocationStore(path, organizationId) {
         return true
       })
     }
-    return Object.freeze({ organizationId, record, confirm, latest, revocations, confirmations, close: () => db.close() })
+    const store = Object.freeze({ organizationId, record, confirm, latest, revocations, confirmations, close: () => db.close() })
+    identities.set(store, { id, db })
+    return store
   } catch (error) {
     db.close()
     throw error
