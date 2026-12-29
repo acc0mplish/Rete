@@ -1,6 +1,7 @@
-import { auditConflict, maxAuditRecords, validateAuditCheckpoint } from './device-audit-checkpoint.mjs'
+import { auditConflict, initialAuditHead, maxAuditRecords, validateAuditCheckpoint } from './device-audit-checkpoint.mjs'
 import { encodeDeviceAuditRecord, prepareDeviceAuditRead } from './device-audit-read.mjs'
 import { validateDeviceAuditRecord } from './device-audit-record.mjs'
+import { prepareDeviceAuditRetention, prepareRetentionSchema, readAuditClock } from './device-audit-retention.mjs'
 import { fail, isDeviceId } from './validation.mjs'
 
 function validateScope(scope) {
@@ -30,17 +31,31 @@ function validateBatch(scope, body) {
   return records
 }
 
+// The trusted anchor commits to every link in the expired prefix.
+function validateExpiredPrefix(first, records, anchor) {
+  const count = anchor.next - first
+  if (count > records.length) auditConflict()
+  let head = records[0].previous
+  if ((first === 1) !== (head === initialAuditHead)) auditConflict()
+  for (const record of records.slice(0, count)) {
+    if (record.previous !== head) auditConflict()
+    head = record.hash
+  }
+  if (head !== anchor.head) auditConflict()
+  return count
+}
+
 function withStorage(operation) {
   try {
     return operation()
   } catch (error) {
-    if (error?.status === 409 || error?.status === 503) throw error
+    if ([400, 409, 503].includes(error?.status)) throw error
     fail(503, 'unavailable')
   }
 }
 
-export function createDeviceAuditStore(db) {
-  const { read, insert, saveTip, totalChanges, hasRecord, hasTip } = withStorage(() => {
+export function createDeviceAuditStore(db, { now = Date.now } = {}) {
+  const { read, expire, insert, saveTip, totalChanges, hasRecord, hasTip } = withStorage(() => {
     db.exec(`
       CREATE TABLE IF NOT EXISTS device_audit_records (
         organization TEXT NOT NULL,
@@ -59,13 +74,16 @@ export function createDeviceAuditStore(db) {
         PRIMARY KEY (organization, id, generation)
       ) STRICT, WITHOUT ROWID;
     `)
+    prepareRetentionSchema(db)
+    const read = prepareDeviceAuditRead(db)
     return {
-      read: prepareDeviceAuditRead(db),
+      read,
+      expire: prepareDeviceAuditRetention(db, read, now),
       totalChanges: db.prepare('SELECT total_changes() AS count'),
       hasRecord: db.prepare(`
         SELECT 1 FROM device_audit_records
         WHERE organization = $organization AND id = $id AND generation = $generation
-          AND sequence = $sequence AND record = $record
+          AND sequence = $sequence AND record = $record AND received_at = $receivedAt
       `),
       hasTip: db.prepare(`
         SELECT 1 FROM device_audit_tips
@@ -73,8 +91,8 @@ export function createDeviceAuditStore(db) {
           AND next = $next AND head = $head
       `),
       insert: db.prepare(`
-        INSERT INTO device_audit_records (organization, id, generation, sequence, record)
-        VALUES ($organization, $id, $generation, $sequence, $record)
+        INSERT INTO device_audit_records (organization, id, generation, sequence, record, received_at)
+        VALUES ($organization, $id, $generation, $sequence, $record, $receivedAt)
       `),
       saveTip: db.prepare(`
         INSERT INTO device_audit_tips (organization, id, generation, next, head)
@@ -94,11 +112,15 @@ export function createDeviceAuditStore(db) {
         const current = read(key)
         const { first } = body
         if (first > current.next) fail(409, 'audit-gap')
+        const expired = first < current.anchor.next ? validateExpiredPrefix(first, records, current.anchor) : 0
+        if (expired === records.length) return { accepted: 0, duplicate: expired, ...current.anchor }
 
         let { next, head } = current
         const duplicate = Math.min(next - first, records.length)
-        for (let index = 0; index < duplicate; index++) {
-          if (records[index].hash !== current.hashes[first + index]) auditConflict()
+        for (let index = expired; index < duplicate; index++) {
+          if (records[index].hash !== current.hashes[first + index - current.anchor.next + 1]) {
+            auditConflict()
+          }
         }
         const pending = records.slice(duplicate)
         for (const record of pending) {
@@ -107,11 +129,12 @@ export function createDeviceAuditStore(db) {
           next++
         }
         // Fail closed when a scope reaches the full-replay limit.
-        if (next > maxAuditRecords + 1) fail(503, 'unavailable')
+        if (next - current.anchor.next > maxAuditRecords) fail(503, 'unavailable')
 
         if (pending.length > 0) {
+          const receivedAt = readAuditClock(now)
           const rows = pending.map((record, index) => ({
-            ...key, sequence: current.next + index, record: encodeDeviceAuditRecord(record),
+            ...key, sequence: current.next + index, record: encodeDeviceAuditRecord(record), receivedAt,
           }))
           const tip = { ...key, next, head }
           const before = totalChanges.get().count
@@ -130,11 +153,17 @@ export function createDeviceAuditStore(db) {
       })
     },
 
+    expire(scope, policy) {
+      const key = validateScope(scope)
+      const { days, checkpoint } = policy ?? {}
+      return withStorage(() => expire(key, days, checkpoint))
+    },
+
     verify(scope, checkpoint) {
       const key = validateScope(scope)
-      validateAuditCheckpoint(checkpoint)
+      const snapshot = validateAuditCheckpoint(checkpoint)
       return withStorage(() => {
-        const { next, head } = read(key, checkpoint)
+        const { next, head } = read(key, snapshot)
         return { next, head }
       })
     },
