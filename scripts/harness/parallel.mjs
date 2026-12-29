@@ -3,7 +3,7 @@
 //
 //   plan [--max N] [--all]     지금 함께 시작할 수 있는 이슈. --all은 끝까지의 예상 순서
 //                              ID는 M2-05, 나눈 조각은 M2-05a, 문서 절이 없는 GitHub 이슈는 GH-33이다
-//   start <ID>                 이슈를 맡고 작업 폴더 .lanes/<ID>와 브랜치 lane/<ID>를 만든다
+//   start <ID> [--explicit-scope]  이슈를 맡는다. 옵션을 쓰면 이슈 고유 범위에서 시작한다
 //   resume <ID>                중단된 작업의 상태와 지시문을 다시 보여준다
 //   status                     진행 중인 작업 전체
 //   widen <ID> <경로>          쓰기 범위를 넓힌다. 다른 작업과 겹치면 거부한다. 동결된 절은 --approved 필요
@@ -313,6 +313,7 @@ function brief(repo, lane) {
     `브랜치: lane/${lane.id} (기준: ${INTEGRATION} ${lane.base.slice(0, 7)})`,
     `쓰기 범위: ${whole(lane).join(", ")}`,
     `함께 쓰는 파일(범위에 넣지 않아도 됨): ${Object.keys(shared).join(", ")}`,
+    ...(lane.explicitScope ? [`명시 범위 모드 (--explicit-scope). 추가 파일마다 node ${SELF} widen ${lane.id} <파일 경로>를 실행할 것`] : []),
     ...(it.note ? [`참고: ${it.note}`] : []),
     ...(it.soft.length ? [`맞춰 볼 이슈: ${it.soft.join(", ")}`] : []),
     ...(partial.length ? [`일부만 가능: ${partial.join(", ")}이(가) 끝나기 전이다. 그 결과가 필요 없는 부분까지만 하고 완료로 표시하지 않는다`] : []),
@@ -337,7 +338,7 @@ function addWorktree(repo, dir, ...args) {
   git(repo.main, "worktree", "add", "-q", ...args.slice(0, -1), dir, args.at(-1));
 }
 
-function start(repo, id) {
+function start(repo, id, explicitScope) {
   const lane = claim(repo, () => {
     init(repo);
     const { issues } = plans(repo);
@@ -353,7 +354,7 @@ function start(repo, id) {
       stop(`${id}의 선행이 아직 끝나지 않음: ${lack.join(", ")}${own.length ? `\n${id}은(는) 나눠 둔 이슈라 조각부터 맡길 것` : ""}`);
     }
     if (it.blocked) stop(`${id}은(는) 사용자가 먼저 정해야 함: ${it.blocked}\n정해졌으면 ${LIST}에서 blocked를 지우고 커밋할 것`);
-    const made = { id, doc: it.doc, state: "working", base: repo.tip(), scope: it.scope, started: new Date().toISOString() };
+    const made = { id, doc: it.doc, state: "working", base: repo.tip(), scope: explicitScope ? [] : it.scope, started: new Date().toISOString(), ...(explicitScope && { explicitScope: true }) };
     apart(repo, made);
     put(repo, made, {}); // 폴더를 만들다 꺼져도 다른 작업이 이 범위를 알 수 있게 먼저 적는다
     try {
@@ -1054,9 +1055,11 @@ function land(repo, test, accepted) {
 function main() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
-    options: { max: { type: "string", default: "4" }, all: { type: "boolean" }, title: { type: "string" }, why: { type: "string" }, "no-test": { type: "boolean" }, approved: { type: "boolean" }, "accept-unrun": { type: "string", default: "" }, sha: { type: "string" }, reviewer: { type: "string" }, verdict: { type: "string" }, evidence: { type: "string" } },
+    options: { max: { type: "string", default: "4" }, all: { type: "boolean" }, title: { type: "string" }, why: { type: "string" }, "no-test": { type: "boolean" }, approved: { type: "boolean" }, "accept-unrun": { type: "string", default: "" }, sha: { type: "string" }, reviewer: { type: "string" }, verdict: { type: "string" }, evidence: { type: "string" }, "explicit-scope": { type: "boolean" } },
   });
   const [cmd, rawId, path] = positionals;
+  if (values["explicit-scope"] && cmd !== "start") stop("--explicit-scope는 start에서만 사용할 수 있음");
+  if (values["explicit-scope"] && positionals.length !== 2) stop("사용법: start <ID> --explicit-scope");
   if (cmd === "merge-batch") {
     const ids = positionals.slice(1);
     if (values["no-test"]) stop("merge-batch requires tests. Remove --no-test");
@@ -1071,7 +1074,7 @@ function main() {
   if (!Number.isInteger(max) || max < 1) stop("--max는 1 이상의 정수");
   const test = !values["no-test"];
   const id = rawId && canonical(rawId);
-  const withId = { start: () => start(repo, id), resume: () => resume(repo, id), widen: () => widen(repo, id, path, values.approved), sync: () => sync(repo, id), scope: () => scope(repo, id), ready: () => ready(repo, id, values.title), review: () => review(repo, id, values), merge: () => merge(repo, id, test), drop: () => drop(repo, id),
+  const withId = { start: () => start(repo, id, values["explicit-scope"]), resume: () => resume(repo, id), widen: () => widen(repo, id, path, values.approved), sync: () => sync(repo, id), scope: () => scope(repo, id), ready: () => ready(repo, id, values.title), review: () => review(repo, id, values), merge: () => merge(repo, id, test), drop: () => drop(repo, id),
     hold: () => {
       if (!values.why) stop('--why "결정이 필요한 내용"이 필요함');
       claim(repo, () => put(repo, need(repo, id), { state: "hold", note: values.why }));
