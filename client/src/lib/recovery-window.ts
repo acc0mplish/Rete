@@ -135,6 +135,10 @@ export class RecoveryWindow {
     }
   }
 
+  cancel(): void {
+    if (this.connection) this.block("unavailable");
+  }
+
   private block(reason: RecoveryReason): null {
     this.reason = reason;
     this.connection = null;

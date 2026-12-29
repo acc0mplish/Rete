@@ -1,22 +1,38 @@
-import { useId, useState } from "react";
+import { useId, useLayoutEffect, useState, type ReactNode } from "react";
 import { closeTab } from "../lib/actions";
 import { codeDigits, requestsPairing, validPairing } from "../lib/connection-form";
-import { useT } from "../lib/i18n";
+import { getLang, useT } from "../lib/i18n";
 import { problemText } from "../lib/messages";
+import type { RecoverySession } from "../lib/recovery-session";
 import type { Session } from "../lib/store";
+import RecoveryStatus, { SessionRecoveryStatus } from "./RecoveryStatus";
 import { IconKey, IconRefresh, IconWarn } from "./Icons";
 
 /** 桌面和终端共用。每次离开断开状态时卸载，避免保留上一次的配对码。 */
-export function SessionOverlay({ s }: { s: Session }) {
+export function SessionOverlay({ s, recovery }: { s: Session; recovery?: RecoverySession }) {
   const t = useT();
   const id = useId();
   const [pairing, setPairing] = useState("");
   const needsPairing = requestsPairing(s.closedReason?.kind);
+  const sessionRecovery = recovery?.owner === s ? recovery : undefined;
+  useLayoutEffect(() => {
+    if (needsPairing) sessionRecovery?.cancel();
+  }, [needsPairing, sessionRecovery]);
+  let recoveryPanel: ReactNode = null;
+  if (recovery && !needsPairing) {
+    const lang = getLang();
+    recoveryPanel = sessionRecovery
+      ? <SessionRecoveryStatus recovery={sessionRecovery} lang={lang} />
+      : <RecoveryStatus state={{ phase: "blocked", reason: "approval" }} lang={lang} overlay />;
+  }
   const waiting = s.state === "waiting";
   const reason = s.closedReason && problemText(s.closedReason);
-  const close = <button type="button" className="ghost-btn" onClick={() => closeTab(s.id)}>{t("session.close")}</button>;
+  const close = <button type="button" className="ghost-btn" onClick={() => {
+    sessionRecovery?.cancel();
+    closeTab(s.id);
+  }}>{t("session.close")}</button>;
   return (
-    <div className="stage-overlay">
+    <div className={recovery ? "stage-overlay stage-overlay-recovery rete-ms" : "stage-overlay"}>
       {s.state === "closed" ? (
         <form className="overlay-card" method="post" onSubmit={(e) => {
           e.preventDefault();
@@ -34,6 +50,7 @@ export function SessionOverlay({ s }: { s: Session }) {
               aria-describedby={`${id}-detail`} inputMode="numeric" autoComplete="off" enterKeyHint="go"
               placeholder="000 000" onChange={(e) => setPairing(codeDigits(e.currentTarget.value).slice(0, 6))} />
           )}
+          {recoveryPanel}
           <div className="overlay-actions">
             <button type="submit" className="primary-btn" disabled={needsPairing && !validPairing(pairing)}>
               <IconRefresh size={16} />{t(needsPairing ? "session.pairAndReconnect" : "session.reconnect")}
@@ -47,8 +64,9 @@ export function SessionOverlay({ s }: { s: Session }) {
           <h2 className="overlay-title" role="status">
             {t(waiting ? "session.waiting" : s.state === "reconnecting" ? "session.reconnecting" : "session.connecting")}
           </h2>
-          {(waiting || reason) && <p className="muted">{waiting ? t("session.waitingHint") : reason}</p>}
+          {((waiting && !recovery) || reason) && <p className="muted">{waiting && !recovery ? t("session.waitingHint") : reason}</p>}
           {!waiting && s.retries > 0 && <p className="muted small">{t("session.attempt", { n: s.retries })}</p>}
+          {recoveryPanel}
           <div className="overlay-actions">{close}</div>
         </div>
       )}

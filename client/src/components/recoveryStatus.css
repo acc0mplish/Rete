@@ -58,3 +58,13 @@
   outline: 2px solid var(--klic-component-interaction-focus-color, Highlight);
   outline-offset: 2px;
 }
+
+.stage-overlay.stage-overlay-recovery {
+  background: var(--klic-component-block-color-panel, Canvas);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.stage-overlay-recovery .overlay-card {
+  box-sizing: border-box;
+}
