@@ -11,14 +11,24 @@ import { IconCheck, IconChevron, IconCopy, IconInfo, IconLock, IconMonitor, Icon
 import { PairingCode } from "./PairingCode";
 import { AccessToggle } from "./SettingsView";
 import { loadModuleEntry, type TerminalEntry } from "../modules/runtime";
+import { localToolPreferences } from "../lib/local-tool-preferences";
+import { localToolAvailable, localToolEnabled, useLocalToolEnabled } from "../modules/local-tools";
 const LocalTerminals = lazy(() => loadModuleEntry<TerminalEntry>("terminal").then((m) => ({ default: m.LocalView })));
 const HomeQuickTools = import.meta.env.VITE_RETE_HOME === "1"
-  ? lazy(() => import("./HomeQuickTools").then((m) => ({ default: m.HomeQuickTools })))
-  : null;
-const LocalHistory = import.meta.env.VITE_RETE_LOCAL_HISTORY === "1" ? lazy(() => import("./LocalHistory")) : null;
-
+  ? lazy(() => import("./HomeQuickTools").then((m) => ({ default: m.HomeQuickTools }))) : null;
+const loadHistory = import.meta.env.VITE_RETE_LOCAL_HISTORY === "1" ? () => import("./LocalHistory") : null;
+const LocalHistory = loadHistory ? lazy(loadHistory) : null;
+if (loadHistory && typeof window !== "undefined" && localToolAvailable("ui.history")) {
+  const activate = () => {
+    if (localToolEnabled("ui.history")) void loadHistory().then(unsubscribe, () => {});
+  };
+  const unsubscribe = localToolPreferences().subscribe(activate);
+  activate();
+}
 export function HomeView() {
   const t = useT();
+  const homeEnabled = useLocalToolEnabled("ui.home");
+  const historyEnabled = useLocalToolEnabled("ui.history");
   const host = useStore((s) => s.host);
   const root = useRef<HTMLDivElement>(null);
   const showHost = !!api.host && (host === null || host.available);
@@ -64,9 +74,9 @@ export function HomeView() {
         <aside className="device-pane glass-panel">
           <div className="device-scroll">
             {showHost && <ThisDevice host={host} />}
-            {HomeQuickTools && <Suspense fallback={null}><HomeQuickTools /></Suspense>}
+            {HomeQuickTools && homeEnabled && <Suspense fallback={null}><HomeQuickTools /></Suspense>}
             <DeviceList />
-            {LocalHistory && <Suspense fallback={null}><LocalHistory /></Suspense>}
+            {LocalHistory && historyEnabled && <Suspense fallback={null}><LocalHistory /></Suspense>}
             {showHost && host?.runtime === "running" && host.controllers.length === 0 && (
               <p className="card-foot"><IconLock size={19} />{t("host.share")}</p>
             )}
@@ -76,9 +86,7 @@ export function HomeView() {
     </div>
   );
 }
-
 type Tone = "good" | "warn" | "bad" | "muted";
-
 function hostStatus(h: HostState | null): { tone: Tone; label: MsgKey } {
   if (!h) return { tone: "muted", label: "host.status.starting" };
   if (h.runtime === "stopped") return { tone: "bad", label: "host.status.stopped" };
@@ -88,7 +96,6 @@ function hostStatus(h: HostState | null): { tone: Tone; label: MsgKey } {
   if (h.server.state === "disconnected") return { tone: "bad", label: "host.status.offline" };
   return { tone: "warn", label: "host.status.connecting" };
 }
-
 function ThisDevice({ host }: { host: HostState | null }) {
   const t = useT();
   const name = useStore((s) => s.app?.hostname);
@@ -96,9 +103,7 @@ function ThisDevice({ host }: { host: HostState | null }) {
   const running = host?.runtime === "running";
   const [viewing, setViewing] = useState(false);
   const count = host?.terminals.length ?? 0;
-  useEffect(() => {
-    if (!count) setViewing(false);
-  }, [count]);
+  useEffect(() => { if (!count) setViewing(false); }, [count]);
   return (
     <section className="card host-card" aria-labelledby="host-title">
       <header className="card-head">
@@ -114,11 +119,9 @@ function ThisDevice({ host }: { host: HostState | null }) {
           <button className="ghost-btn small" onClick={() => setViewing(true)}>
             <IconTerminal size={17} />{t("terminal.viewLocal", { n: count })}
           </button>
-          {viewing && (
-            <Suspense fallback={<span className="spinner tiny" />}>
-              <LocalTerminals terminals={host.terminals} onClose={() => setViewing(false)} />
-            </Suspense>
-          )}
+          {viewing && <Suspense fallback={<span className="spinner tiny" />}>
+            <LocalTerminals terminals={host.terminals} onClose={() => setViewing(false)} />
+          </Suspense>}
         </>
       )}
       {host && <HostAlerts host={host} />}
@@ -136,7 +139,6 @@ function ThisDevice({ host }: { host: HostState | null }) {
     </section>
   );
 }
-
 /** 要本机的用户处理的问题：服务没运行、在别的用户那里、macOS 没给权限、Windows To Go */
 function HostAlerts({ host }: { host: HostState }) {
   const t = useT();
@@ -196,7 +198,6 @@ function HostAlerts({ host }: { host: HostState }) {
     </>
   );
 }
-
 function Codes({ host }: { host: HostState }) {
   const t = useT();
   const primary = useStore((st) => st.servers.length > 1 ? st.servers[0].server : null);
@@ -264,7 +265,6 @@ function Codes({ host }: { host: HostState }) {
     </div>
   );
 }
-
 /** 控制者和断开操作始终放在本机控制码上方，避免被长权限提示挤到屏幕外。 */
 function Controllers({ host }: { host: HostState }) {
   const t = useT();

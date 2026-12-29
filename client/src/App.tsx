@@ -21,7 +21,7 @@ import { requestTabClose, tabsEnabled } from "./lib/tab-close";
 import { setEntitlementFallback } from "./lib/theme";
 import { watchVisibility } from "./lib/visibility";
 import { loadModuleEntry, type TerminalEntry } from "./modules/runtime";
-
+import { useLocalToolEnabled } from "./modules/local-tools";
 markPlatform();
 const WorkspaceLayout = import.meta.env.VITE_RETE_WORKSPACE_LAYOUT === "1"
   ? lazy(() => import("./components/WorkspaceLayout")) : null;
@@ -80,7 +80,7 @@ function Main() {
   const view = useStore((s) => s.view);
   const sessions = useStore((s) => s.sessions);
   const immersive = useStore((s) => s.immersive);
-
+  const workspaceEnabled = useLocalToolEnabled("ui.workspace");
   useEffect(() => {
     const unVisibility = watchVisibility(document, store.setConsoleHidden, api.frame?.visibilityWindow());
     const unLang = api.onLangChanged(setLang);
@@ -193,7 +193,7 @@ function Main() {
             <SessionView key={active.id} s={active} />
           ) : (
             <>
-              {WorkspaceLayout && <Suspense fallback={null}><WorkspaceLayout home /></Suspense>}
+              {WorkspaceLayout && workspaceEnabled && <Suspense fallback={null}><WorkspaceLayout home /></Suspense>}
               <HomeView />
             </>
           )}

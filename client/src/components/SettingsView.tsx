@@ -41,6 +41,7 @@ import {
   IconWarn,
 } from "./Icons";
 import { LocalToolSettings } from "./LocalToolSettings";
+import { useLocalToolEnabled } from "../modules/local-tools";
 import { Logo } from "./Logo";
 import { MacPermissionCheck } from "./MacPermissionCheck";
 import { OfflineNotices } from "./OfflineNotices";
@@ -61,9 +62,7 @@ import { moduleUiRegistration, paidProductDisplay } from "../modules/ui-registry
 
 const otpPolicy = typeof __RETE_OTP_POLICY__ === "undefined" ? null : __RETE_OTP_POLICY__;
 const LocalSnippets = import.meta.env.VITE_RETE_LOCAL_SNIPPETS === "1" ? lazy(() => import("./LocalSnippets")) : null;
-const OtpPolicyStatus = import.meta.env.RETE_DESKTOP && otpPolicy
-  ? lazy(() => import("./OtpPolicyStatus"))
-  : null;
+const OtpPolicyStatus = import.meta.env.RETE_DESKTOP && otpPolicy ? lazy(() => import("./OtpPolicyStatus")) : null;
 
 const SECTIONS: { id: SettingsSection; label: MsgKey; icon: typeof IconSettings }[] = [
   { id: "general", label: "settings.general", icon: IconSettings },
@@ -249,6 +248,7 @@ function CopyButton({ text }: { text: string }) {
 }
 
 function GeneralPage() {
+  const snippetsEnabled = useLocalToolEnabled("ui.snippets");
   const t = useT();
   const lang = useLang();
   const [languageSaveFailed, setLanguageSaveFailed] = useState(false);
@@ -310,10 +310,7 @@ function GeneralPage() {
           <ToolbarPositionPicker />
         </Row>
         {import.meta.env.VITE_RETE_TOOLBAR === "1" && <ToolbarPreferencesRows platform={api.kind} lang={lang} />}
-        {(import.meta.env.VITE_RETE_HOME === "1"
-          || import.meta.env.VITE_RETE_PALETTE === "1"
-          || (import.meta.env.RETE_DESKTOP && import.meta.env.VITE_RETE_KEYS === "1"))
-          && <LocalToolSettings lang={lang} />}
+        <LocalToolSettings lang={lang} />
         {!web && OtpPolicyStatus && otpPolicy && (
           <Suspense fallback={null}>
             <OtpPolicyStatus lang={lang} policy={otpPolicy} />
@@ -331,7 +328,7 @@ function GeneralPage() {
           </span>
         </Row>
       </Group>
-      {LocalSnippets && <Suspense fallback={null}><LocalSnippets /></Suspense>}
+      {LocalSnippets && snippetsEnabled && <Suspense fallback={null}><LocalSnippets /></Suspense>}
     </>
   );
 }

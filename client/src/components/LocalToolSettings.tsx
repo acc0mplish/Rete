@@ -39,6 +39,46 @@ export function LocalToolSettings({ lang }: { lang: Language }) {
             : ["Show shortcut presets", "Hiding presets restores the standard shortcut picker and leaves the session input mode unchanged."]}
         />
       )}
+      {import.meta.env.VITE_RETE_MINIMAP === "1" && localToolAvailable("ui.minimap") && (
+        <LocalToolRow
+          tool="ui.minimap"
+          lang={lang}
+          testId="local-tool-minimap"
+          messages={lang === "ko"
+            ? ["화면 미니맵 사용", "원격 화면에서 현재 보고 있는 영역을 미니맵에 표시합니다."]
+            : ["Use viewport minimap", "Show the visible area of the remote screen on a minimap."]}
+        />
+      )}
+      {import.meta.env.VITE_RETE_LOCAL_HISTORY === "1" && localToolAvailable("ui.history") && (
+        <LocalToolRow
+          tool="ui.history"
+          lang={lang}
+          testId="local-tool-history"
+          messages={lang === "ko"
+            ? ["로컬 연결 이력 사용", "기록에는 별도 동의가 필요합니다. 이 도구를 끄면 기록이 중단되고 기존 이력과 기록 동의는 보존됩니다."]
+            : ["Use local connection history", "Recording requires separate consent. Turning off this tool stops recording and keeps existing history and recording consent."]}
+        />
+      )}
+      {import.meta.env.VITE_RETE_WORKSPACE_LAYOUT === "1" && localToolAvailable("ui.workspace") && (
+        <LocalToolRow
+          tool="ui.workspace"
+          lang={lang}
+          testId="local-tool-workspace"
+          messages={lang === "ko"
+            ? ["작업 공간 배치 사용", "홈과 그리드에서 배치를 미리 봅니다. 도구를 꺼도 저장한 배치는 보존됩니다."]
+            : ["Use workspace layout", "Preview the layout on Home and in the grid. Turning off this tool keeps the saved layout."]}
+        />
+      )}
+      {import.meta.env.VITE_RETE_LOCAL_SNIPPETS === "1" && localToolAvailable("ui.snippets") && (
+        <LocalToolRow
+          tool="ui.snippets"
+          lang={lang}
+          testId="local-tool-snippets"
+          messages={lang === "ko"
+            ? ["로컬 스니펫 사용", "도구를 끄면 미저장 본문과 검색어가 지워지고 저장한 스니펫은 보존됩니다."]
+            : ["Use local snippets", "Turning off this tool clears unsaved text and the search query and keeps saved snippets."]}
+        />
+      )}
     </>
   );
 }

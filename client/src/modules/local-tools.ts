@@ -10,6 +10,11 @@ function ownerEnabled(id: ModuleId): boolean {
   return !EXCLUDED_MODULE_IDS.includes(id) && moduleUiRegistration(id)?.manifest.defaultEnabled === true;
 }
 
+function interactiveOwnerEnabled(): boolean {
+  if (api.kind === "web") return ownerEnabled("console.web");
+  return import.meta.env.RETE_DESKTOP && api.kind === "desktop" && ownerEnabled("core.ui-shell");
+}
+
 export function localToolAvailable(tool: LocalTool): boolean {
   if (BUILD_PROFILE !== "full" && BUILD_PROFILE !== "controller") return false;
 
@@ -23,28 +28,41 @@ export function localToolAvailable(tool: LocalTool): boolean {
       && ownerEnabled(api.kind === "web" ? "console.web" : "core.ui-shell");
   }
 
-  return import.meta.env.RETE_DESKTOP
-    && import.meta.env.VITE_RETE_KEYS === "1"
-    && api.kind === "desktop"
-    && OS === "win"
-    && ownerEnabled("core.ui-shell")
-    && ownerEnabled("core.controller");
+  switch (tool) {
+    case "ui.minimap":
+      return import.meta.env.VITE_RETE_MINIMAP === "1" && interactiveOwnerEnabled();
+    case "ui.history":
+      return import.meta.env.VITE_RETE_LOCAL_HISTORY === "1" && interactiveOwnerEnabled();
+    case "ui.workspace":
+      return import.meta.env.VITE_RETE_WORKSPACE_LAYOUT === "1" && interactiveOwnerEnabled();
+    case "ui.snippets":
+      return import.meta.env.VITE_RETE_LOCAL_SNIPPETS === "1" && interactiveOwnerEnabled();
+    case "ui.keys":
+      return import.meta.env.RETE_DESKTOP
+        && import.meta.env.VITE_RETE_KEYS === "1"
+        && api.kind === "desktop"
+        && OS === "win"
+        && ownerEnabled("core.ui-shell")
+        && ownerEnabled("core.controller");
+    default:
+      return false;
+  }
 }
 
 export function localToolEnabled(tool: LocalTool): boolean {
   return localToolAvailable(tool) && localToolPreferences().get(tool);
 }
 
-export const useLocalToolEnabled = import.meta.env.VITE_RETE_HOME === "1"
-  || import.meta.env.VITE_RETE_PALETTE === "1"
-  || (import.meta.env.RETE_DESKTOP && import.meta.env.VITE_RETE_KEYS === "1")
-  ? function useEnabledLocalTool(tool: LocalTool): boolean {
-      const available = localToolAvailable(tool);
-      const subscribe = useCallback((listener: () => void) => {
-        if (available) return localToolPreferences().subscribe(listener);
-        return () => {};
-      }, [available]);
-      const getSnapshot = useCallback(() => available && localToolPreferences().get(tool), [available, tool]);
-      return useSyncExternalStore(subscribe, getSnapshot, () => available);
-    }
-  : (_tool: LocalTool): boolean => false;
+export function useLocalToolEnabled(tool: LocalTool): boolean {
+  const available = localToolAvailable(tool);
+  const subscribe = useCallback((listener: () => void) => {
+    if (available) return localToolPreferences().subscribe(listener);
+    return () => {};
+  }, [available]);
+  const getSnapshot = useCallback(() => available && localToolPreferences().get(tool), [available, tool]);
+  const getServerSnapshot = useCallback(
+    () => available && (tool === "ui.home" || tool === "ui.keys" || tool === "ui.palette"),
+    [available, tool],
+  );
+  return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+}

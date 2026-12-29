@@ -1,7 +1,9 @@
-import { useId, useRef, useState } from "react";
+import { useId, useRef, useState, useSyncExternalStore } from "react";
+import { localToolPreferences } from "../lib/local-tool-preferences";
 import { useLang, type Lang } from "../lib/i18n";
 import { searchSnippets, type Snippet } from "../lib/snippets";
 import { changeSnippets, readSnippets } from "../lib/snippet-storage";
+import { localToolAvailable } from "../modules/local-tools";
 import "./localSnippets.css";
 
 type CopyKey = "title" | "hint" | "search" | "text" | "save" | "edit" | "cancel" | "remove" |
@@ -55,6 +57,16 @@ const storage: Parameters<typeof readSnippets>[0] = {
 };
 
 export default function LocalSnippets() {
+  return localToolAvailable("ui.snippets") ? <SnippetSwitch /> : null;
+}
+
+function SnippetSwitch() {
+  const preferences = localToolPreferences();
+  const key = useSyncExternalStore(preferences.subscribe, preferences.snippetPanelKey, () => null);
+  return key === null ? null : <SnippetPanel key={key} />;
+}
+
+function SnippetPanel() {
   const lang = useLang();
   const [open, setOpen] = useState(false);
 

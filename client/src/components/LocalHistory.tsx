@@ -1,11 +1,13 @@
 import { useId, useState, useSyncExternalStore } from "react";
 import { useLang, type Lang } from "../lib/i18n";
+import { localToolPreferences } from "../lib/local-tool-preferences";
 import { store, type Session } from "../lib/store";
+import { localToolAvailable, useLocalToolEnabled } from "../modules/local-tools";
 import {
-  historyExpiryDelay, historyMatches, observeSessionHistory,
-  type HistoryEntry, type HistoryPhase, type HistoryStatus, type HistoryType,
+  historyMatches, observeSessionHistory,
+  type HistoryPhase, type HistoryStatus, type HistoryType,
 } from "../lib/session-history";
-import { createHistoryStorage, HISTORY_KEY } from "../lib/session-history-storage";
+import { createBrowserHistory, refreshHistoryOnStorage } from "../lib/session-history-storage";
 import "./localHistory.css";
 
 type Copy = Record<HistoryType | HistoryStatus |
@@ -47,45 +49,52 @@ function inspect(session: Session): { type: HistoryType; phase: HistoryPhase } {
   return { type, phase: active ? "active" : "pending" };
 }
 
-const storage = createHistoryStorage(() => window.localStorage);
-const listeners = new Set<() => void>();
-let snapshot = { enabled: false, entries: [] as HistoryEntry[], error: false };
-let expiryTimer: number | undefined;
-
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-  return () => { listeners.delete(listener); };
-}
-
 const setRecording = observeSessionHistory(
   { get: () => store.get().sessions, subscribe: store.subscribe },
   inspect,
   (session, update) => session.subscribe(update),
-  (entry) => refresh(() => storage.append(entry)),
+  (entry, generation): void => { void history.append(entry, generation); },
+  undefined,
+  (): string | null => history.captureGeneration(),
 );
 
-function refresh(change?: () => void) {
-  clearTimeout(expiryTimer);
-  snapshot = storage.refresh(snapshot, change);
-  setRecording(snapshot.enabled);
-  const delay = historyExpiryDelay(snapshot.entries, Date.now());
-  if (delay !== undefined) expiryTimer = window.setTimeout(() => refresh(), delay);
-  for (const listener of listeners) listener();
+const history = createBrowserHistory(
+  () => window.localStorage,
+  () => localToolAvailable("ui.history") && localToolPreferences().historyAccessAllowed(),
+  setRecording,
+  (refresh, delay) => {
+    const timer = window.setTimeout(refresh, delay);
+    return () => window.clearTimeout(timer);
+  },
+);
+const { refresh } = history;
+
+if (typeof window !== "undefined" && localToolAvailable("ui.history")) {
+  // Keep the preference subscription for the window lifetime, including off home.
+  localToolPreferences().subscribe(() => refresh());
+  window.addEventListener("storage", (event) => {
+    refreshHistoryOnStorage(event, setRecording, refresh);
+  });
+  window.addEventListener("focus", () => refresh());
+  refresh();
 }
 
-window.addEventListener("storage", (event) => {
-  if (event.key === HISTORY_KEY || event.key === null) refresh();
-});
-window.addEventListener("focus", () => refresh());
-refresh();
-
 export default function LocalHistory() {
+  return useLocalToolEnabled("ui.history") ? <HistoryPanel /> : null;
+}
+
+function HistoryPanel() {
   const lang = useLang();
   const t = copy[lang];
   const titleId = useId();
   const hintId = useId();
   const [query, setQuery] = useState("");
-  const { enabled, entries, error } = useSyncExternalStore(subscribe, () => snapshot);
+  const { enabled, entries, error } = useSyncExternalStore(history.subscribe, history.getSnapshot);
+  const [pending, setPending] = useState<boolean | null>(null);
+  function changeConsent(checked: boolean) {
+    setPending(checked);
+    void history.setEnabled(checked).finally(() => setPending(null));
+  }
   const dates = new Intl.DateTimeFormat(lang, { dateStyle: "medium", timeStyle: "short" });
   const rows = entries.map((entry, index) => {
     const time = dates.format(entry.timestamp);
@@ -96,15 +105,15 @@ export default function LocalHistory() {
     <section className="local-history" aria-labelledby={titleId}>
       <h2 id={titleId} className="card-title">{t.title}</h2>
       <label className="local-history-consent">
-        <input type="checkbox" checked={enabled} aria-describedby={hintId}
-          onChange={(event) => refresh(() => storage.setEnabled(event.currentTarget.checked))} />
+        <input type="checkbox" checked={pending ?? enabled} disabled={pending !== null} aria-describedby={hintId}
+          onChange={(event) => changeConsent(event.currentTarget.checked)} />
         {t.enable}
       </label>
       <p id={hintId}>{t.hint}</p>
       {error && (
         <>
           <p role="alert">{t.error}</p>
-          <button type="button" className="ghost-btn small" onClick={() => refresh(() => storage.setEnabled(false))}>
+          <button type="button" className="ghost-btn small" disabled={pending !== null} onClick={() => changeConsent(false)}>
             {t.reset}
           </button>
         </>
@@ -115,8 +124,8 @@ export default function LocalHistory() {
             {t.search}
             <input type="search" value={query} onChange={(event) => setQuery(event.currentTarget.value)} />
           </label>
-          <button type="button" className="ghost-btn small" disabled={!entries.length}
-            onClick={() => refresh(() => storage.clear())}>{t.clear}</button>
+          <button type="button" className="ghost-btn small" disabled={!entries.length || pending !== null}
+            onClick={() => void history.clear()}>{t.clear}</button>
           {!rows.length && <p role="status">{entries.length ? t.noMatches : t.empty}</p>}
           <ul aria-label={t.title}>
             {rows.map(({ entry, index, time }) => (
@@ -125,7 +134,7 @@ export default function LocalHistory() {
                 <span>{t[entry.type]} · {entry.durationSeconds} {t.seconds} · {t[entry.status]}</span>
                 <button type="button" className="ghost-btn small"
                   aria-label={`${t.remove} · ${time} · ${t[entry.type]} · ${t[entry.status]}`}
-                  onClick={() => refresh(() => storage.remove(entry))}>{t.remove}</button>
+                  disabled={pending !== null} onClick={() => void history.remove(entry)}>{t.remove}</button>
               </li>
             ))}
           </ul>

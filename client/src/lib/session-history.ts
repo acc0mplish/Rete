@@ -39,49 +39,103 @@ export function historyMatches(fields: readonly string[], query: string): boolea
   return normalize(query).split(/\s+/u).every((word) => text.includes(word));
 }
 
+type HistorySnapshot = { enabled: boolean; entries: HistoryEntry[]; error: boolean };
+const hiddenHistory: HistorySnapshot = { enabled: false, entries: [], error: false };
+
+export function createSessionHistorySwitch(
+  toolEnabled: () => boolean,
+  read: (previous: HistorySnapshot, change?: () => void) => HistorySnapshot,
+  setRecording: (enabled: boolean) => void,
+  scheduleExpiry: (refresh: () => void, delay: number) => () => void,
+  now = Date.now,
+) {
+  const listeners = new Set<() => void>();
+  let snapshot = hiddenHistory;
+  let cancelExpiry: (() => void) | undefined;
+
+  function refresh(change?: () => void) {
+    cancelExpiry?.();
+    cancelExpiry = undefined;
+    const previous = snapshot;
+    snapshot = toolEnabled() ? read(previous, change) : hiddenHistory;
+    setRecording(snapshot.enabled);
+    const delay = historyExpiryDelay(snapshot.entries, now());
+    if (delay !== undefined) cancelExpiry = scheduleExpiry(refresh, delay);
+    if (snapshot !== previous) listeners.forEach((listener) => listener());
+  }
+
+  return {
+    refresh,
+    reportError() {
+      if (snapshot === hiddenHistory || snapshot.error) return;
+      snapshot = { ...snapshot, error: true };
+      listeners.forEach((listener) => listener());
+    },
+    getSnapshot: () => snapshot,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+  };
+}
+
 export function observeSessionHistory<T>(
   source: { get: () => readonly T[]; subscribe: (sync: () => void) => () => unknown },
   inspect: (session: T) => { type: HistoryType; phase: HistoryPhase },
   watch: (session: T, update: () => void) => () => unknown,
-  append: (entry: HistoryEntry) => void,
+  append: (entry: HistoryEntry, generation: string) => void,
   clock = { wall: () => Date.now(), elapsed: () => performance.now() },
+  captureGeneration: () => string | null = () => "",
 ) {
   const observed = new Map<T, { update: () => void; stop: () => unknown }>();
   let recording = false;
+  let stopSource: (() => unknown) | undefined;
 
   function sync() {
     const sessions = new Set(recording ? source.get() : []);
     for (const [session, listener] of observed) {
       if (sessions.has(session)) continue;
-      if (recording) listener.update();
-      listener.stop();
       observed.delete(session);
+      listener.stop();
+      if (recording) listener.update();
     }
 
     for (const session of sessions) {
+      if (!recording) break;
       if (observed.has(session)) continue;
       const type = inspect(session).type;
-      let started: number | undefined;
+      let started: { elapsed: number; generation: string | null } | undefined;
       const update = (removed = false) => {
+        if (!recording) return;
         const { phase } = inspect(session);
         if (phase === "active" && !removed) {
-          started ??= clock.elapsed();
+          started ??= { generation: captureGeneration(), elapsed: clock.elapsed() };
           return;
         }
         if ((!removed && phase === "pending") || started === undefined) return;
-        const durationSeconds = Math.max(0, Math.floor((clock.elapsed() - started) / 1000));
+        const { elapsed, generation } = started;
         started = undefined;
-        append({ timestamp: clock.wall(), type, durationSeconds, status: phase === "interrupted" ? phase : "ended" });
+        if (generation === null) return;
+        const durationSeconds = Math.max(0, Math.floor((clock.elapsed() - elapsed) / 1000));
+        append({ timestamp: clock.wall(), type, durationSeconds, status: phase === "interrupted" ? phase : "ended" }, generation);
       };
-      observed.set(session, { update: () => update(true), stop: watch(session, () => update()) });
+      const onRemoved = () => update(true);
+      observed.set(session, {
+        update: onRemoved,
+        stop: watch(session, () => { if (observed.get(session)?.update === onRemoved) update(); }),
+      });
       update();
     }
   }
 
-  source.subscribe(sync);
   return (enabled: boolean) => {
     if (recording === enabled) return;
     recording = enabled;
+    if (enabled) stopSource = source.subscribe(sync);
+    else {
+      stopSource?.();
+      stopSource = undefined;
+    }
     sync();
   };
 }

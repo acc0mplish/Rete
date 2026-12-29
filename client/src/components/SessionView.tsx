@@ -59,12 +59,13 @@ import { ApplicationPicker, ApplicationStatus, DetachedApplication, ExtensionPos
 import { AnnotationPanel, AnnotationToggle } from "./Annotation";
 import { ModifierPicker } from "./ModifierPicker";
 import { toolbarModuleEnabled } from "./toolbarModules";
-
+import { useLocalToolEnabled } from "../modules/local-tools";
 const ViewportMinimap = import.meta.env.VITE_RETE_MINIMAP === "1" ? lazy(() => import("./ViewportMinimap")) : null;
 /** 把会话的 canvas 挂到当前位置（同一时刻只会挂在一个地方） */
 export function CanvasHost({ s, interactive }: { s: RemoteSession; interactive: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const scrollStyle = useStore((st) => st.scrollStyle);
+  const minimapEnabled = useLocalToolEnabled("ui.minimap");
   useLayoutEffect(() => {
     const el = ref.current!;
     s.attach(el);
@@ -77,9 +78,8 @@ export function CanvasHost({ s, interactive }: { s: RemoteSession; interactive: 
     };
   }, [s, interactive]);
   const native = interactive && s.scaleMode === "native";
-  // 自动滚动、边缘滚动时不显示滚动条（见 scroll-style.ts）
   return <><div ref={ref} className={`canvas-host ${native ? "native" : ""} ${native && !s.annotating && s.zoom === 1 && scrollStyle !== "bar" ? "auto-scroll" : ""}`} />
-    {ViewportMinimap && native && s.zoom > 1 && !s.annotating && !s.pointerLocked && <Suspense fallback={null}>
+    {ViewportMinimap && minimapEnabled && native && s.zoom > 1 && !s.annotating && !s.pointerLocked && <Suspense fallback={null}>
       <ViewportMinimap key={s.id} hostRef={ref} screen={s.screen} />
     </Suspense>}</>;
 }
