@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { prepareBatchAttemptIntegrity } from './batch-attempts.mjs'
+import { requireWaitingWatch } from './lease-history.mjs'
 import { actorHash, isOperationId } from './receipts.mjs'
 import { requireReportWrite } from './report-write.mjs'
 import { fail } from './validation.mjs'
@@ -242,7 +243,9 @@ export function createReportWatch(db, finishLease, readAttempts) {
     },
     received(saved, sequence, now) {
       const watch = current(saved, now)
-      if (watch?.state === 'waiting' && sequence > watch.baseline_sequence) {
+      if (watch?.state !== 'waiting') return
+      requireWaitingWatch(watch, saved, now)
+      if (sequence > watch.baseline_sequence) {
         transition(watch, 'received', now, now, systemActor, sequence)
       }
     },

@@ -1,3 +1,4 @@
+import { createAttemptEvidence } from './attempt-evidence.mjs'
 import { isOperationId } from './receipts.mjs'
 import { fail } from './validation.mjs'
 
@@ -12,6 +13,64 @@ function timestamp(value) {
 function sameBinding(row, expected) {
   return row.id === expected.id && row.generation === expected.generation &&
     row.binding === expected.binding
+}
+
+function requireClaim(lease, watch, index, previousEnd, deadline) {
+  const { claimed_at: claimedAt, expires_at: expiresAt } = lease
+  if (lease.attempt !== index + 1 || !sameBinding(lease, watch) ||
+      !isOperationId(lease.request_id) || !Number.isSafeInteger(lease.sequence) ||
+      lease.sequence <= watch.baseline_sequence || !timestamp(claimedAt) ||
+      claimedAt < previousEnd || claimedAt >= watch.expires_at ||
+      !timestamp(expiresAt) || expiresAt !== deadline(claimedAt, watch)) unavailable()
+}
+
+export function createLeaseResultCheck(db, deadline) {
+  const checkEvidence = createAttemptEvidence(db)
+  const attempts = db.prepare('SELECT * FROM report_lease WHERE operation_id = ? ORDER BY attempt LIMIT 4')
+  const audits = db.prepare(`
+    SELECT id, generation, binding, actor, state, recorded_at, sequence
+    FROM report_watch_audit WHERE operation_id = ? ORDER BY ordinal LIMIT 3
+  `)
+
+  return (watch, now, sequence) => {
+    const history = audits.all(watch.operation_id)
+    const [waiting, result] = history
+    if (!timestamp(watch.started_at) || !timestamp(watch.expires_at) ||
+        Date.parse(watch.expires_at) - Date.parse(watch.started_at) !== 900_000 ||
+        !Number.isSafeInteger(watch.baseline_sequence) || watch.baseline_sequence < 0 ||
+        !timestamp(now) || now < watch.started_at || now >= watch.expires_at ||
+        history.length !== 2 || !sameBinding(waiting, watch) || !sameBinding(result, watch) ||
+        waiting.state !== 'waiting' || waiting.actor !== watch.actor_hash ||
+        waiting.recorded_at !== watch.started_at || waiting.sequence !== null ||
+        result.state !== 'received' || result.actor !== 'system' ||
+        result.recorded_at !== now || result.sequence !== sequence) unavailable()
+
+    const rows = attempts.all(watch.operation_id)
+    // An empty or truncated lease history can still have independent audit entries.
+    checkEvidence(watch, rows)
+    let previousEnd = watch.started_at
+    for (const [index, row] of rows.entries()) {
+      requireClaim(row, watch, index, previousEnd, deadline)
+      if (index < rows.length - 1 && row.state !== 'expired') unavailable()
+      if (row.state === 'started' || (row.state === 'checking' && row.started_at !== null)) {
+        if (!timestamp(row.started_at) || row.started_at < row.claimed_at ||
+            row.started_at >= row.expires_at) unavailable()
+      } else if (!['leased', 'expired', 'checking'].includes(row.state) || row.started_at !== null) unavailable()
+      previousEnd = row.expires_at
+    }
+    return rows.at(-1)
+  }
+}
+
+export function requireWaitingWatch(watch, saved, now) {
+  const { started_at: startedAt, expires_at: watchExpiry, baseline_sequence: baseline } = watch
+  if (watch.state !== 'waiting' || !sameBinding(watch, saved) ||
+      !Number.isSafeInteger(watch.generation) || watch.generation < 1 ||
+      !isOperationId(watch.operation_id) || !Number.isSafeInteger(baseline) ||
+      baseline < 0 || baseline !== saved.sequence || watch.finished_at !== null ||
+      watch.sequence !== null || !timestamp(startedAt) || !timestamp(watchExpiry) ||
+      Date.parse(watchExpiry) - Date.parse(startedAt) !== 900_000 ||
+      !timestamp(now) || now < startedAt || now >= watchExpiry) unavailable()
 }
 
 export function createLeaseHistoryCheck(db, deadline) {
@@ -29,14 +88,8 @@ export function createLeaseHistoryCheck(db, deadline) {
   `)
 
   return (watch, saved, now) => {
-    const { started_at: startedAt, expires_at: watchExpiry, baseline_sequence: baseline } = watch
-    if (watch.state !== 'waiting' || !sameBinding(watch, saved) ||
-        !Number.isSafeInteger(watch.generation) || watch.generation < 1 ||
-        !isOperationId(watch.operation_id) || !Number.isSafeInteger(baseline) ||
-        baseline < 0 || baseline !== saved.sequence || watch.finished_at !== null ||
-        watch.sequence !== null || !timestamp(startedAt) || !timestamp(watchExpiry) ||
-        Date.parse(watchExpiry) - Date.parse(startedAt) !== 900_000 ||
-        !timestamp(now) || now < startedAt || now >= watchExpiry) unavailable()
+    requireWaitingWatch(watch, saved, now)
+    const startedAt = watch.started_at
 
     let watchAudit, leases, leaseAudit
     try {
@@ -59,11 +112,8 @@ export function createLeaseHistoryCheck(db, deadline) {
     for (const [index, lease] of leases.entries()) {
       const { attempt, state, claimed_at: claimedAt, expires_at: expiresAt } = lease
       const claimed = leaseAudit[nextAudit++]
-      if (attempt !== index + 1 || !sameBinding(lease, watch) ||
-          !isOperationId(lease.request_id) || !Number.isSafeInteger(lease.sequence) ||
-          lease.sequence <= baseline || lease.started_at !== null ||
-          !timestamp(claimedAt) || claimedAt < previousEnd || claimedAt > now ||
-          !timestamp(expiresAt) || expiresAt !== deadline(claimedAt, watch) ||
+      requireClaim(lease, watch, index, previousEnd, deadline)
+      if (lease.started_at !== null || claimedAt > now ||
           claimed?.attempt !== attempt || claimed.state !== 'leased' ||
           claimed.recorded_at !== claimedAt) unavailable()
 

@@ -62,6 +62,9 @@ export async function openWatchJournal(statePath, record) {
     }
   } catch (error) {
     if (file) await file.close();
+    if (error.code === 'EEXIST') {
+      throw Object.assign(new Error('Watch journal already exists'), { code: 'EEXIST' });
+    }
     throw error;
   }
 

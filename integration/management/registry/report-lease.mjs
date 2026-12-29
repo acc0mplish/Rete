@@ -1,4 +1,4 @@
-import { createLeaseHistoryCheck } from './lease-history.mjs'
+import { createLeaseHistoryCheck, createLeaseResultCheck } from './lease-history.mjs'
 import { prepareLeaseWrite } from './lease-write.mjs'
 import { requireReportWrite } from './report-write.mjs'
 import { fail } from './validation.mjs'
@@ -59,6 +59,7 @@ function response(lease, state = lease.state) {
 export function createReportLease(db) {
   const writeLease = prepareLeaseWrite(db)
   const checkHistory = createLeaseHistoryCheck(db, reportLeaseDeadline)
+  const checkResult = createLeaseResultCheck(db, reportLeaseDeadline)
   const waiting = db.prepare(`
     SELECT * FROM report_watch WHERE binding = ? AND id = ? AND generation = ? AND state = 'waiting'
   `)
@@ -173,8 +174,16 @@ export function createReportLease(db) {
     },
 
     finish(watch, state, now, sequence) {
-      const lease = latest.get(watch.operation_id)
-      if (!active(lease)) return
+      let lease
+      try {
+        lease = state === 'received'
+          ? checkResult(watch, now, sequence)
+          : latest.get(watch.operation_id)
+        if (!active(lease)) return
+      } catch (error) {
+        if (error.code === 'ERR_OUT_OF_RANGE') fail(503, 'unavailable')
+        throw error
+      }
       if (lease.state === 'leased') {
         transition(lease, 'closed', now)
         return
