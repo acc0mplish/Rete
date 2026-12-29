@@ -5,6 +5,7 @@ export type StylusGate = {
   surfaceApproved: boolean;
   pointerEventsSupported: boolean;
   deviceSupported: boolean;
+  device?: object | null;
   connection: object | null;
   host: MockStylusHost | "unsupported";
   policyAllowed: boolean;
@@ -16,7 +17,7 @@ export function stylusBlockReason(gate: StylusGate) {
   if (gate.compiled !== true) return "compile-disabled";
   if (gate.runtimeEnabled !== true) return "runtime-disabled";
   if (gate.surfaceApproved !== true) return "surface-unapproved";
-  if (gate.pointerEventsSupported !== true || gate.deviceSupported !== true) {
+  if (gate.pointerEventsSupported !== true || gate.deviceSupported !== true || gate.device === null) {
     return "device-unsupported";
   }
   if (gate.host !== "windows" && gate.host !== "linux") return "host-unsupported";
@@ -40,6 +41,14 @@ export type StylusSample = {
   contact: boolean;
 };
 
+export const stylusContactButtons = 1 | 32;
+
+export function validStylusButtons(buttons: number): boolean {
+  return Number.isInteger(buttons) && buttons >= 0 && buttons <= 35
+    && (buttons & ~(stylusContactButtons | 2)) === 0
+    && (buttons & stylusContactButtons) !== stylusContactButtons;
+}
+
 export function stylusSample(
   input: StylusInput, bounds: StylusBounds, released: boolean,
 ): StylusSample | null {
@@ -48,13 +57,12 @@ export function stylusSample(
   if (![clientX, clientY, pressure, tiltX, tiltY, left, top, width, height].every(Number.isFinite)
     || width <= 0 || height <= 0 || pressure < 0 || pressure > 1
     || Math.abs(tiltX) > 90 || Math.abs(tiltY) > 90
-    || !Number.isInteger(buttons) || buttons < 0 || buttons > 63
-    || (buttons & ~35) !== 0) return null;
+    || !validStylusButtons(buttons)) return null;
 
   const x = (clientX - left) / width;
   const y = (clientY - top) / height;
   if (x < 0 || x >= 1 || y < 0 || y >= 1) return null;
 
-  const contact = !released && (buttons & 1) !== 0;
+  const contact = !released && (buttons & stylusContactButtons) !== 0;
   return { x, y, pressure: contact ? pressure ** 2 : 0, tiltX, tiltY, buttons, contact };
 }

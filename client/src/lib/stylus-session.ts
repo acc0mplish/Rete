@@ -1,5 +1,6 @@
-import { stylusBlockReason, stylusSample } from "./stylus.ts";
+import { stylusBlockReason, stylusContactButtons, stylusSample } from "./stylus.ts";
 import type { MockStylusHost, StylusBounds, StylusGate, StylusSample } from "./stylus.ts";
+import type { StylusControllerEndpoint, StylusSender } from "./stylus-channel.ts";
 
 type CancelReason = NonNullable<ReturnType<typeof stylusBlockReason>>
   | "connection-changed" | "pointer-cancel" | "pointer-left" | "capture-lost"
@@ -23,15 +24,18 @@ const pointerEvents = [
   "lostpointercapture",
 ] as const;
 
-// Only the isolated fixture imports this adapter. Receiver records stay in memory.
-export function attachStylusSurface(surface: HTMLElement, initialGate: StylusGate) {
+export function attachStylusSurface(
+  surface: HTMLElement, initialGate: StylusGate, endpoint?: StylusControllerEndpoint,
+) {
   const document = surface.ownerDocument;
   const view = document.defaultView;
   const Pointer = view?.PointerEvent;
   const compiled = initialGate.compiled === true;
   const listeners = new AbortController();
   const options = { passive: true, signal: listeners.signal };
+  const penOptions = { capture: true, signal: listeners.signal };
   const seen = new WeakSet<PointerEvent>();
+  const claimed = new WeakSet<PointerEvent>();
   const records: StylusMetadata[] = [];
   let gate = { ...initialGate };
   let active: Gesture | null = null;
@@ -39,73 +43,133 @@ export function attachStylusSurface(surface: HTMLElement, initialGate: StylusGat
   let disposed = false;
   let lastGestureEvent = -Infinity;
   let validAfter = -Infinity;
+  // Keep the canceled pointer claimed through its physical release edge.
+  let held: Pick<Gesture, "pointerId" | "time"> | null = null;
+  let send: StylusSender | null = null;
 
   function reason() {
     return stylusBlockReason({
-      ...gate,
+      ...gate, device: endpoint ? gate.device ?? null : gate.device,
       surfaceApproved: gate.surfaceApproved === true && surface.isConnected,
       pointerEventsSupported: gate.pointerEventsSupported === true && typeof Pointer === "function",
     });
   }
 
-  function receiveMockMetadata(entry: StylusMetadata) {
+  function bind() {
+    if (!endpoint) return;
+    const { connection, device, host } = gate;
+    send = endpoint.bind(!reason() && connection && device && host !== "unsupported"
+      ? { connection, device, host } : null);
+  }
+
+  function publish(entry: StylusMetadata) {
+    if (endpoint) return send?.(entry);
     if (records.length === 256) records.shift();
     records.push(entry);
   }
 
-  function cancel(reason: CancelReason) {
+  function cancel(reason: CancelReason, released = false) {
     if (!active) return;
     const { host, gesture } = active;
     lastGestureEvent = Math.max(active.time, view?.performance.now() ?? active.time);
+    if (endpoint && !released) held = active;
     active = null;
-    receiveMockMetadata({ host, gesture, phase: "cancel", reason });
+    publish({ host, gesture, phase: "cancel", reason });
+  }
+
+  function consume(event: PointerEvent) {
+    if (!endpoint) return;
+    claimed.add(event);
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+
+  function consumeHeld(event: PointerEvent): boolean {
+    if (!held || event.pointerId !== held.pointerId) return false;
+    consume(event);
+    if (Number.isFinite(event.timeStamp) && event.timeStamp >= held.time && (event.type === "pointercancel"
+      || (event.type === "pointerup" && (event.buttons & stylusContactButtons) === 0))) {
+      held = null;
+      validAfter = Math.max(validAfter, event.timeStamp);
+      if (disposed) listeners.abort();
+    }
+    return true;
   }
 
   function handle(event: PointerEvent) {
     if (!Pointer || !(event instanceof Pointer) || event.isTrusted
-      || event.target !== surface || event.pointerType !== "pen" || seen.has(event)) return;
+      || event.target !== surface || event.pointerType !== "pen") return;
+    if (seen.has(event)) {
+      if (claimed.has(event)) consume(event);
+      return;
+    }
     seen.add(event);
 
+    if (consumeHeld(event) || disposed) return;
+    const { type, pointerId, timeStamp } = event;
+    if (!Number.isSafeInteger(pointerId) || pointerId < 0 || !Number.isFinite(timeStamp)) return;
+    if (active?.pointerId === pointerId) consume(event);
     const blocked = reason();
     if (blocked) {
       cancel(blocked);
+      consumeHeld(event);
+      if (send) bind();
       return;
     }
-    const { type, pointerId, timeStamp } = event;
-    if (!Number.isSafeInteger(pointerId) || pointerId < 0 || !Number.isFinite(timeStamp)) return;
     // A queued event can share a rounded timestamp with the gate transition.
     if (timeStamp <= validAfter) return;
     if (type === "pointerdown") {
-      if (active || timeStamp < lastGestureEvent || event.button !== 0 || gate.host === "unsupported") return;
+      if (active || held || timeStamp < lastGestureEvent || gate.host === "unsupported") return;
+      if (event.button !== 0 && event.button !== 5) return;
       const bounds = surface.getBoundingClientRect();
       const sample = stylusSample(event, bounds, false);
-      if (!sample?.contact) return;
+      if (!sample?.contact || (event.button === 5) !== Boolean(sample.buttons & 32)) return;
+      if (endpoint && !send) bind();
+      consume(event);
       const host = gate.host;
       const gesture = ++serial;
       lastGestureEvent = timeStamp;
       active = { pointerId, host, gesture, bounds, time: timeStamp };
-      receiveMockMetadata({ host, gesture, phase: "down", sample });
+      publish({ host, gesture, phase: "down", sample });
       return;
     }
 
     if (!active || active.pointerId !== pointerId || timeStamp < active.time) return;
-    if (type === "pointercancel") return cancel("pointer-cancel");
+    if (type === "pointercancel") return cancel("pointer-cancel", true);
     if (type === "pointerleave") return cancel("pointer-left");
     if (type === "lostpointercapture") return cancel("capture-lost");
     const { host, gesture, bounds } = active;
     const released = type === "pointerup";
     const sample = stylusSample(event, bounds, released);
-    if (!sample || (released ? (sample.buttons & 1) !== 0 : !sample.contact)) {
-      return cancel("invalid-sample");
+    if (!sample || (released ? (sample.buttons & stylusContactButtons) !== 0 : !sample.contact)) {
+      return cancel("invalid-sample", released && (event.buttons & stylusContactButtons) === 0);
     }
     active.time = timeStamp;
     lastGestureEvent = timeStamp;
     if (released) active = null;
-    receiveMockMetadata({ host, gesture, phase: released ? "up" : "move", sample });
+    publish({ host, gesture, phase: released ? "up" : "move", sample });
   }
 
   if (compiled && typeof Pointer === "function") {
-    for (const type of pointerEvents) surface.addEventListener(type, handle, options);
+    bind();
+    for (const type of pointerEvents) surface.addEventListener(type, handle, endpoint ? penOptions : options);
+    if (endpoint) {
+      const outside = (event: Event) => {
+        if (!(event instanceof Pointer) || event.isTrusted || event.pointerType !== "pen"
+          || event.target === surface || !Number.isFinite(event.timeStamp)) return;
+        const pointer = active ?? held;
+        if (pointer?.pointerId !== event.pointerId) return;
+        consume(event);
+        if (seen.has(event)) return;
+        seen.add(event);
+        if (active && event.timeStamp >= active.time
+          && (event.type === "pointerup" || event.type === "pointercancel")) {
+          cancel(event.type === "pointercancel" ? "pointer-cancel" : "pointer-left");
+        }
+        consumeHeld(event);
+      };
+      for (const type of pointerEvents) document.addEventListener(type, outside, penOptions);
+    }
     view?.addEventListener("blur", () => cancel("window-blur"), options);
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) cancel("document-hidden");
@@ -116,7 +180,8 @@ export function attachStylusSurface(surface: HTMLElement, initialGate: StylusGat
     reason,
     updateGate(next: StylusGate) {
       if (disposed) return;
-      const replaced = gate.connection !== next.connection || gate.host !== next.host;
+      const replaced = gate.connection !== next.connection || gate.host !== next.host
+        || gate.device !== next.device;
       const wasBlocked = reason() !== null;
       gate = { ...next, compiled: compiled && next.compiled === true };
       const blocked = reason();
@@ -125,6 +190,7 @@ export function attachStylusSurface(surface: HTMLElement, initialGate: StylusGat
       }
       if (blocked) cancel(blocked);
       else if (replaced) cancel("connection-changed");
+      if (wasBlocked || blocked || replaced) bind();
     },
     readMetadata: () => records.map((entry) => entry.phase === "cancel"
       ? { ...entry } : { ...entry, sample: { ...entry.sample } }),
@@ -132,8 +198,9 @@ export function attachStylusSurface(surface: HTMLElement, initialGate: StylusGat
       if (disposed) return;
       disposed = true;
       gate.runtimeEnabled = false;
-      listeners.abort();
       cancel("disposed");
+      bind();
+      if (!held) listeners.abort();
     },
   };
 }
