@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { RemoteInput, isLockShortcut, physicalCode } from "../src/lib/input.ts";
-import type { ModifierMode } from "../src/lib/api.ts";
+import type { InputEvent, ModifierMode } from "../src/lib/api.ts";
 import { effectiveModifierSwap } from "../src/lib/modifier-mode.ts";
 import { ApplicationWindow } from "../src/lib/application-window.ts";
 
@@ -533,6 +533,102 @@ test("拖动标注时恢复控制：松开画笔和本地 Esc 不会被当作远
     { type: "key", code: "Escape", down: true },
   ]);
   input.dispose();
+});
+
+test("a missing pointer target suppresses the press and does not replay it on drag reentry", async (t) => {
+  const { canvas, fire } = fakeCanvas();
+  const sent: InputEvent[] = [];
+  const target = { x: 0.25, y: 0.5, stream: 2 };
+  const locate = (x: number) => x < 20 ? null : target;
+  const input = new RemoteInput(canvas, () => true, events => sent.push(...events),
+    locate as NonNullable<ConstructorParameters<typeof RemoteInput>[3]>);
+  t.after(() => input.dispose());
+  input.interactive = true;
+  const at = { pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 30 };
+
+  assert.doesNotThrow(() => {
+    fire("pointermove", { ...at, button: -1, buttons: 0 });
+    input.repoint(at);
+    fire("pointerdown", { ...at, button: 0, buttons: 1 });
+  });
+  await Promise.resolve();
+  assert.deepEqual(sent.splice(0), []);
+
+  const inside = { ...at, clientX: 30 };
+  fire("pointermove", { ...inside, button: -1, buttons: 1 });
+  fire("pointerup", { ...inside, button: 0, buttons: 0 });
+  await Promise.resolve();
+  assert.deepEqual(sent.splice(0).filter(event => event.type === "mouseButton"), []);
+
+  fire("pointerdown", { ...inside, button: 0, buttons: 1 });
+  fire("pointerup", { ...inside, button: 0, buttons: 0 });
+  await Promise.resolve();
+  assert.deepEqual(sent, [
+    { type: "mouseMove", ...target },
+    { type: "mouseButton", button: "left", down: true },
+    { type: "mouseMove", ...target },
+    { type: "mouseButton", button: "left", down: false },
+  ]);
+});
+
+test("repoint losing the target cancels a caption press after earlier target loss", async (t) => {
+  const { canvas, fire } = fakeCanvas();
+  const sent: InputEvent[] = [];
+  let available = false;
+  const locate = (x: number, y: number) => available ? { x: x / 100, y: y / 100, stream: 2 } : null;
+  const input = new RemoteInput(canvas, () => true, events => sent.push(...events), locate);
+  t.after(() => input.dispose());
+  input.interactive = true;
+  input.windowDrag = { hit: (_, y) => y < 0.05, start: () => assert.fail("unexpected drag") };
+  const at = { pointerType: "mouse", pointerId: 1, clientX: 50, clientY: 2, button: 0 };
+
+  fire("pointermove", { ...at, button: -1, buttons: 0 });
+  available = true;
+  fire("pointerdown", { ...at, buttons: 1 });
+  available = false;
+  input.repoint(at);
+  available = true;
+  fire("pointerup", { ...at, buttons: 0 });
+  await Promise.resolve();
+  assert.deepEqual(sent.filter(event => event.type === "mouseButton"), []);
+
+  const content = { ...at, clientY: 40 };
+  fire("pointerdown", { ...content, buttons: 1 });
+  fire("pointerup", { ...content, buttons: 0 });
+  await Promise.resolve();
+  assert.deepEqual(sent.filter(event => event.type === "mouseButton"), [
+    { type: "mouseButton", button: "left", down: true },
+    { type: "mouseButton", button: "left", down: false },
+  ]);
+});
+
+test("losing the pointer target during a press sends only the existing button release", async (t) => {
+  const { canvas, fire } = fakeCanvas();
+  const sent: InputEvent[] = [];
+  const target = { x: 0.25, y: 0.5, stream: 2 };
+  let available = true;
+  const locate = () => available ? target : null;
+  const input = new RemoteInput(canvas, () => true, events => sent.push(...events),
+    locate as NonNullable<ConstructorParameters<typeof RemoteInput>[3]>);
+  t.after(() => input.dispose());
+  input.interactive = true;
+  const at = { pointerType: "mouse", pointerId: 1, clientX: 30, clientY: 40 };
+
+  fire("pointerdown", { ...at, button: 0, buttons: 1 });
+  await Promise.resolve();
+  assert.deepEqual(sent.splice(0), [
+    { type: "mouseMove", ...target },
+    { type: "mouseButton", button: "left", down: true },
+  ]);
+
+  available = false;
+  assert.doesNotThrow(() => {
+    fire("pointermove", { ...at, button: 2, buttons: 3 });
+    fire("pointermove", { ...at, button: 2, buttons: 1 });
+    fire("pointerup", { ...at, button: 0, buttons: 0 });
+  });
+  await Promise.resolve();
+  assert.deepEqual(sent, [{ type: "mouseButton", button: "left", down: false }]);
 });
 
 test("pending input cannot leak into a replacement session", async () => {

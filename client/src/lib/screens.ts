@@ -67,13 +67,35 @@ export function hitTest(
   x: number,
   y: number,
 ): { index: number; x: number; y: number } | null {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
   let best = -1;
   let bestDist = Infinity;
+  let bestOverflowDist = Infinity;
   for (let i = 0; i < rects.length; i++) {
-    const r = rects[i];
-    const dx = Math.max(r.left - x, 0, x - (r.left + r.width));
-    const dy = Math.max(r.top - y, 0, y - (r.top + r.height));
+    const { left, top, width, height } = rects[i];
+    const right = left + width;
+    const bottom = top + height;
+    if (!(width > 0 && height > 0) ||
+        !Number.isFinite(left) || !Number.isFinite(top) ||
+        !Number.isFinite(right) || !Number.isFinite(bottom)) continue;
+    if (left <= x && x < right && top <= y && y < bottom) {
+      best = i;
+      break;
+    }
+    const dx = Math.max(left - x, 0, x - right);
+    const dy = Math.max(top - y, 0, y - bottom);
     const d = dx * dx + dy * dy;
+    if (d === Infinity && bestDist === Infinity) {
+      // Scale before subtraction so even opposite finite extremes remain comparable.
+      const distance = Math.hypot(
+        Math.max(left / 4 - x / 4, 0, x / 4 - right / 4),
+        Math.max(top / 4 - y / 4, 0, y / 4 - bottom / 4),
+      );
+      if (distance < bestOverflowDist) {
+        bestOverflowDist = distance;
+        best = i;
+      }
+    }
     if (d < bestDist) {
       bestDist = d;
       best = i;
@@ -84,7 +106,7 @@ export function hitTest(
   const clamp = (v: number) => Math.min(1, Math.max(0, v));
   return {
     index: best,
-    x: clamp((x - r.left) / Math.max(1, r.width)),
-    y: clamp((y - r.top) / Math.max(1, r.height)),
+    x: clamp((x - r.left) / r.width),
+    y: clamp((y - r.top) / r.height),
   };
 }

@@ -105,7 +105,8 @@ export function isLockShortcut(e: KeyboardEvent): boolean {
 type Lockable = HTMLElement & { requestPointerLock(options?: { unadjustedMovement?: boolean }): Promise<void> | void };
 
 /** 指针（屏幕坐标）在第几路画面上、在它上面的归一化坐标（0..1） */
-export type Locate = (clientX: number, clientY: number) => { x: number; y: number; stream: number };
+export type Locate = (clientX: number, clientY: number) => { x: number; y: number; stream: number } | null;
+type PointerPosition = { x: number; y: number; stream?: number };
 
 export class RemoteInput {
   readonly cursor: LocalCursor;
@@ -350,6 +351,10 @@ export class RemoteInput {
    */
   repoint(at?: Point) {
     if (!this._interactive || this.relative || this.gamePaused) return;
+    if (this.captionPress && !this.pos(at ?? this.captionPress)) {
+      this.losePointerTarget();
+      return;
+    }
     // 在画面外按下后，边缘滚动也只能更新本机光标，不能拿上一次的坐标补发移动。
     if (this.waitForPress) {
       if (at) this.cursor.repoint(at);
@@ -357,7 +362,12 @@ export class RemoteInput {
     }
     if (at) this.lastPointer = { clientX: at.clientX, clientY: at.clientY };
     if (!this.lastPointer) return;
-    this.enqueue([{ type: "mouseMove", ...this.pos(this.lastPointer) }], false);
+    const pos = this.pos(this.lastPointer);
+    if (!pos) {
+      this.losePointerTarget();
+      return;
+    }
+    this.enqueue([{ type: "mouseMove", ...pos }], false);
     if (at) this.cursor.repoint(this.lastPointer, this.buttons !== 0);
   }
 
@@ -521,14 +531,28 @@ export class RemoteInput {
   // ───────────────────────── 事件 ─────────────────────────
 
   /** 绝对坐标：在第几路画面上的哪里（第 0 路不写 stream） */
-  private pos(e: Point): { x: number; y: number; stream?: number } {
+  private pos(e: Point): PointerPosition | null {
     if (this.locate) {
-      const { x, y, stream } = this.locate(e.clientX, e.clientY);
+      const hit = this.locate(e.clientX, e.clientY);
+      if (!hit) return null;
+      const { x, y, stream } = hit;
       return stream ? { x, y, stream } : { x, y };
     }
     const r = this.canvas.getBoundingClientRect();
     return { x: Math.min(1, Math.max(0, (e.clientX - r.left) / Math.max(1, r.width))),
       y: Math.min(1, Math.max(0, (e.clientY - r.top) / Math.max(1, r.height))) };
+  }
+
+  private losePointerTarget() {
+    this.lastPointer = null;
+    this.captionPress = null;
+    // A held local button must not become a new remote press when the target returns.
+    this.waitForPress = true;
+    const releases = this.buttonEvents(0);
+    if (releases.length) {
+      this.enqueue(releases, true);
+      this.settleRemoteCursor();
+    }
   }
 
   /** 按着的鼠标键变了：发按下 / 松开（同时按几个键时，后按的键也只在 pointermove 里出现） */
@@ -564,9 +588,15 @@ export class RemoteInput {
   }
 
   /** 一个指针事件：位置（绝对坐标时）+ 按键变化。`move`：是 pointermove；`edge`：pointerdown / pointerup */
-  private pointer(e: PointerEvent, urgent: boolean, move = false, edge?: "down" | "up") {
+  private pointer(e: PointerEvent, urgent: boolean, move = false, edge?: "down" | "up", position?: PointerPosition) {
     // 游戏模式没锁定：什么也不发（不发绝对坐标，对方的光标留在原处）；点画面重新锁定的那一下也不发
     if (this.gamePaused || this.swallowing) return;
+    const relative = this.relative;
+    const pos = relative ? null : position ?? this.pos(e);
+    if (!relative && !pos) {
+      this.losePointerTarget();
+      return;
+    }
     if (this.waitForPress) {
       if (edge !== "down" && (edge === "up" || e.buttons)) {
         if (e.pointerType === "mouse" && !this.relative) this.cursor.move({ clientX: e.clientX, clientY: e.clientY });
@@ -575,7 +605,7 @@ export class RemoteInput {
       this.waitForPress = false;
     }
     const buttons = this.buttonEvents(this.buttonsAfter(e, move, edge));
-    if (this.relative) {
+    if (!pos) {
       this.moveBy(e);
       if (this._mode === "auto" && !this.locked && this.remoteHidden && !this.userUnlocked && move) {
         // 光标隐藏着一直在移动（第一人称游戏）：锁定，指针才不会碰到屏幕边就停下。刚被拒绝过就等一会儿再试
@@ -587,7 +617,6 @@ export class RemoteInput {
     } else {
       // 绝对坐标：先移到按下 / 松开的位置
       this.lastPointer = { clientX: e.clientX, clientY: e.clientY };
-      const pos = this.pos(e);
       this.enqueue([{ type: "mouseMove", ...pos }, ...buttons], urgent || buttons.length > 0);
       if (edge === "down" && e.button === 0) this.ime?.position(pos.x, pos.y);
       // 先量画面（pos），再改光标的 transform，避免一次移动里写完样式又读取布局。
@@ -633,6 +662,10 @@ export class RemoteInput {
       const down = this.captionPress;
       if (down) {
         if (down.pointerId !== e.pointerId) return;
+        if (!this.relative && !this.pos(e)) {
+          this.losePointerTarget();
+          return;
+        }
         if (!(e.buttons & 1)) this.captionPress = null;
         else if (Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) >= 4) {
           this.captionPress = null;
@@ -647,18 +680,26 @@ export class RemoteInput {
     });
     on("pointerdown", e => {
       if (!this._interactive) return;
-      e.preventDefault(); this.focus();
+      e.preventDefault();
       // 游戏模式没锁定：这一下只是锁定，从按下到松开都不发给对方（游戏里点一下可能就是开枪、选中东西）
       if (this.gamePaused) {
+        this.focus();
         this.swallowing = true;
         this.lock();
         return;
       }
+      const relative = this.relative;
+      const pos = relative ? null : this.pos(e);
+      if (!relative && !pos) {
+        this.losePointerTarget();
+        return;
+      }
+      this.focus();
       // 锁定时不能再捕获指针（会抛异常），也用不着
       if (!this.locked) try { c.setPointerCapture(e.pointerId); } catch { /* 已经锁定 */ }
       if (this.windowDrag && e.button === 0 && !this.buttons) {
-        const { x, y } = this.pos(e);
-        if (this.windowDrag.hit(x, y, e.altKey)) {
+        const hit = pos ?? this.pos(e);
+        if (hit && this.windowDrag.hit(hit.x, hit.y, e.altKey)) {
           this.captionPress = e;
           return;
         }
@@ -666,13 +707,17 @@ export class RemoteInput {
       // 点一下：Esc 之后暂停的自动锁定恢复；被控端光标隐藏着就锁定（这次按下就是用户操作）
       if (this.userUnlocked) { this.userUnlocked = false; this.onModeChange?.(); }
       if (this._mode === "auto" && this.remoteHidden) this.lock();
-      this.pointer(e, true, false, "down");
+      this.pointer(e, true, false, "down", pos ?? undefined);
     });
     on("pointerup", e => {
       if (!this._interactive) return;
       e.preventDefault();
       if (this.captionPress) {
         if (this.captionPress.pointerId !== e.pointerId) return;
+        if (!this.relative && !this.pos(e)) {
+          this.losePointerTarget();
+          return;
+        }
         this.pointer(this.captionPress, true, false, "down");
         this.captionPress = null;
       }

@@ -66,7 +66,7 @@ import type { CameraCapture, CameraError } from "./camera";
 import { ConnectionAttempt } from "./connection-attempt";
 import { extensionResolution, oriented, validVirtualLayout, type ExtensionChoice, type Orientation } from "./connection-form";
 import { watchLocalScreen } from "./local-screen";
-import { RemoteInput } from "./input";
+import { RemoteInput, type Locate } from "./input";
 import {
   effectiveModifierSwap, isModifierHost, isModifierMode, modifierControllerPlatform, modifierModulesAvailable,
   MODIFIER_BUILD_ENABLED,
@@ -629,7 +629,7 @@ export class RemoteSession implements GamepadTarget {
    * 一个画面（主窗口的，或者弹出窗口的，见 popout.ts）上的鼠标键盘。`locate`：指针在第几路画面上的哪里。
    * 几个画面的鼠标模式是同一个：在哪个画面上换了（快捷键），别的也跟着换
    */
-  private newInput(screen: HTMLElement, locate: (x: number, y: number) => { x: number; y: number; stream: number }) {
+  private newInput(screen: HTMLElement, locate: Locate) {
     const input = new RemoteInput(
       screen,
       // 入队和发送时都检查，包括失焦时的 releaseAll、菜单快捷键以及所有弹出窗口。
@@ -1817,18 +1817,18 @@ export class RemoteSession implements GamepadTarget {
   }
 
   /** 指针（屏幕坐标）在主窗口里的第几路画面上的哪里：落在缝里、外面时是最近的那一路的边上 */
-  private locate(x: number, y: number): { x: number; y: number; stream: number } {
+  private locate(x: number, y: number): ReturnType<Locate> {
     const main = this.mainStreams;
     const hit = hitTest(main.map((i) => this.canvases[i].getBoundingClientRect()), x, y);
-    return hit ? { x: hit.x, y: hit.y, stream: main[hit.index] } : { x: 0, y: 0, stream: main[0] ?? 0 };
+    return hit ? { x: hit.x, y: hit.y, stream: main[hit.index] } : null;
   }
 
   /** 指针（弹出窗口里的坐标）在那个窗口的画面上的哪里 */
-  private locatePopout(popout: Popout, x: number, y: number): { x: number; y: number; stream: number } {
+  private locatePopout(popout: Popout, x: number, y: number): ReturnType<Locate> {
     const i = this.canvasHome.indexOf(popout);
     const c = this.canvases[i];
     const hit = c ? hitTest([c.getBoundingClientRect()], x, y) : null;
-    return hit ? { x: hit.x, y: hit.y, stream: i } : { x: 0, y: 0, stream: Math.max(0, i) };
+    return hit ? { x: hit.x, y: hit.y, stream: i } : null;
   }
 
   /**
