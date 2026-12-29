@@ -1,0 +1,31 @@
+.tail-address-draft,
+.tail-address-draft-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--klic-component-field-spacing-internal, .5rem);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.tail-address-draft .field-hint {
+  margin: 0;
+}
+
+.tail-address-draft .text-input {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.tail-address-draft-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--klic-component-field-spacing-internal, .5rem);
+}
+
+.tail-address-draft .ghost-btn {
+  justify-self: start;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  white-space: normal;
+}

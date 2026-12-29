@@ -1,0 +1,8 @@
+# PRD-307 데스크톱 Tailscale 수동 주소 선택 (#79 #80 #56)
+서버 추가·편집 중 사용자가 별도로 확인한 한 기기의 MagicDNS 이름 또는 IP와 UDP 포트를 직접 입력해 주소 초안을 만든다. 검토 후 명시적 적용만 현재 주소 입력으로 옮기고 기존 지문 경고를 초기화한다. 취소 시 기존 주소·지문 불변. 로컬 목록 자동 조회는 #56 선행 대기라 제외. 저장·접속·등록·인증·외부 요청·로그·클립보드 읽기 없음. 개인 모드와 웹 기본 동작 유지.
+- C1 client/tests/private-relay.test.ts만. namespace import로 새 tailDraftAddress(host:string,port:string):string|null 존재 및 형식 검증. 공백·스킴·경로·사용자정보·IPv4 축약·중복 포트·범위 초과·호스트:포트 거부. IPv4, 대괄호 있거나 없는 IPv6, 이름·끝점·사용자 포트 수락.
+- C2 client/src/lib/private-relay.ts 및 client/src/components/SettingsView.tsx만. 위 함수를 기존 relayPort·relayAddressKind 사용해 구현. 1~65535 정규 십진수. IPv6는 [주소]:포트로. 데스크톱 ServerForm 내 PrivateRelayCheck 앞에 W3 컴포넌트 <TailAddressDraft key={JSON.stringify([original,address])} lang={lang} busy={busy} onApply={(next)=>...}/> 삽입. 적용 시 setReviewConfirmed(false), setAddress(next)만. 기존 지문·저장·권한 로직 그대로.
+- C3 client/src/components/TailAddressDraft.tsx 및 tailAddressDraft.css 신규, client/src/locales/ko.ts와 en.ts만. named export TailAddressDraft props {lang:ModuleLang,busy:boolean,onApply:(address:string)=>void}. 기존 KLIC 스타일과 moduleText 사용. type=button 열기(tail-open), 호스트(tail-host)·포트(tail-port,기본 7383) 입력, 유효한 경우 주소 미리보기(tail-preview), 명시적 초안 반영(tail-apply), 취소(tail-cancel). 괄호는 data-testid. 키보드 Enter 제출 차단, Escape 취소, 닫기·반영 때 값 폐기. 자동완성·맞춤법 끔. 사용자 직접 입력이며 검증·저장·접속 없음 명시. 기존 module 키 체계와 320px 대응. busy 시 변경 차단.
+C1 후 메인 해시 확인·assertion RED 뒤 C2·3. 임시 Chrome에서 주소 적용과 취소·지문 검토·저장 없음 확인.
+C3는 W3와 동일. 기존 주소와 지문을 자동 변경하지 않는다. UI의 Enter 차단은 입력 필드만, 버튼 키보드 활성화 유지.
+검토 반영. C2 removing이면 컴포넌트 언마운트. C3 Escape는 입력과 버튼 모두 preventDefault, stopPropagation으로 상위 설정 닫힘 방지. 적용·취소 시 폼 제출 금지. 모듈 import는 named export로 맞추고 호스트·포트는 별도 필드.

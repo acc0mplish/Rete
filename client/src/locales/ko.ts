@@ -20,6 +20,12 @@ export const koModuleStrings: Record<ModuleMsgKey, string> = {
   "relayGuide.scheme": "URL 스킴 없이 host:port 또는 [IPv6]:port 형식으로 입력하세요.",
   "relayGuide.port443": "중계 연결은 443 포트에서도 UDP를 사용합니다. TCP로 전환하지 않습니다.",
 
+  "tailAddressDraft.open": "Tailscale 주소 초안 작성",
+  "tailAddressDraft.hint": "별도로 확인한 기기의 MagicDNS 이름 또는 IP 주소와 UDP 포트를 직접 입력하세요. 초안을 반영하면 서버 주소 입력란만 채워집니다. 이 단계에서는 Rete가 기기를 검증하거나 주소를 저장하거나 접속하지 않습니다.",
+  "tailAddressDraft.host": "MagicDNS 이름 또는 IP 주소",
+  "tailAddressDraft.preview": "주소 미리보기",
+  "tailAddressDraft.apply": "초안 반영",
+  "tailAddressDraft.cancel": "취소",
   "privateRelay.summary": "제한망 중계 자가 점검",
   "privateRelay.invalid": "중계 주소가 host:port 또는 [IPv6]:port 형식인지 확인하세요.",
   "privateRelay.web": "웹 콘솔 서버가 중계 서버에 연결합니다. 웹 콘솔 서버에서 중계까지의 경로를 확인하세요.",

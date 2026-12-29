@@ -930,6 +930,12 @@ export const moduleStrings = {
   "relayGuide.scheme": "Enter host:port or [IPv6]:port without a URL scheme.",
   "relayGuide.port443": "The relay uses UDP on port 443 too. It does not switch to TCP.",
 
+  "tailAddressDraft.open": "Draft a Tailscale address",
+  "tailAddressDraft.hint": "Manually enter the MagicDNS name or IP address and UDP port of a device you checked separately. Applying the draft only fills the server address field. Rete does not verify the device, save the address, or connect to it here.",
+  "tailAddressDraft.host": "MagicDNS name or IP address",
+  "tailAddressDraft.preview": "Address preview",
+  "tailAddressDraft.apply": "Apply draft",
+  "tailAddressDraft.cancel": "Cancel",
   "privateRelay.summary": "Private relay self-check",
   "privateRelay.invalid": "Check the relay address format: host:port or [IPv6]:port.",
   "privateRelay.web": "The web console server connects to the relay. Check relay reachability from that server.",

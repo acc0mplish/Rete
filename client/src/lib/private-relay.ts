@@ -79,3 +79,16 @@ export function relayAddressKind(address: string): "name" | "ipv4" | "ipv6" | nu
   const host = value.slice(0, value.lastIndexOf(":"));
   return /^[0-9]+(?:\.[0-9]+){3}$/.test(host) ? "ipv4" : "name";
 }
+
+export function tailDraftAddress(host: string, port: string): string | null {
+  if (/\s/.test(host) || /\s/.test(port) || !/^[1-9][0-9]{0,4}$/.test(port)) return null;
+
+  if (host.includes(":")) {
+    const ipv6 = host.startsWith("[") ? host : `[${host}]`;
+    const address = `${ipv6}:${port}`;
+    return relayAddressKind(address) === "ipv6" ? address : null;
+  }
+
+  const address = `${host}:${port}`;
+  return relayPort(address) === null ? null : address;
+}

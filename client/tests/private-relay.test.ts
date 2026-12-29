@@ -142,3 +142,48 @@ test("수동 중계 주소 대조는 주소 원문 없이 호스트와 UDP 포�
   }
   assert.equal(compareRelayAddress("", ""), "invalid", "두 주소 모두 빈 값");
 });
+
+test("Tailscale 주소 초안은 호스트와 UDP 포트를 검증해 조합한다", () => {
+  const tailDraftAddress: unknown = Reflect.get(privateRelay, "tailDraftAddress");
+  assert.ok(typeof tailDraftAddress === "function", "tailDraftAddress 내보내기");
+
+  const validCases = [
+    ["device-01", "7383", "device-01:7383"],
+    ["device-01.example.ts.net", "443", "device-01.example.ts.net:443"],
+    ["device-01.example.ts.net.", "443", "device-01.example.ts.net.:443"],
+    ["192.0.2.1", "1", "192.0.2.1:1"],
+    ["2001:db8::1", "65535", "[2001:db8::1]:65535"],
+    ["[2001:db8::1]", "7383", "[2001:db8::1]:7383"],
+  ] as const;
+  for (const [host, port, expected] of validCases) {
+    assert.equal(tailDraftAddress(host, port), expected, JSON.stringify([host, port]));
+  }
+
+  const invalidCases = [
+    ["", "7383"],
+    [" relay.example", "7383"],
+    ["relay.example\t", "7383"],
+    ["relay example", "7383"],
+    ["relay.example", " 7383"],
+    ["relay.example", "7383\n"],
+    ["https://relay.example", "7383"],
+    ["relay.example/path", "7383"],
+    ["user@relay.example", "7383"],
+    ["192.0.2", "7383"],
+    ["192.0.02.1", "7383"],
+    ["relay.example:443", "7383"],
+    ["192.0.2.1:443", "7383"],
+    ["[2001:db8::1]:443", "7383"],
+    ["2001:db8:::1", "7383"],
+    ["relay.example", ""],
+    ["relay.example", "0"],
+    ["relay.example", "65536"],
+    ["relay.example", "07383"],
+    ["relay.example", "+7383"],
+    ["relay.example", "7383.0"],
+    ["relay.example", "443:7383"],
+  ] as const;
+  for (const [host, port] of invalidCases) {
+    assert.equal(tailDraftAddress(host, port), null, JSON.stringify([host, port]));
+  }
+});

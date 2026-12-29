@@ -49,6 +49,7 @@ import { PrivateRelayCheck } from "./PrivateRelayCheck";
 import { RelayDiagnostics, RelayDraftHint } from "./RelayDiagnostics";
 import { RelayTrustReview } from "./RelayTrustReview";
 import { ToolbarPositionPicker } from "./SessionToolbar";
+import { TailAddressDraft } from "./TailAddressDraft";
 import { ToolbarPreferencesRows, toolbarPositionHint, toolbarPreferencesAvailable } from "./ToolbarPreferences";
 import { RoutePreference } from "./Route";
 import { WallpaperPicker } from "./Wallpaper";
@@ -1159,6 +1160,15 @@ function ServerForm({ original, onCancel, onSaved }: {
         <div id={`${addressId}-hint`} className="relay-draft-description">
           <RelayDraftHint address={address} lang={lang} />
         </div>
+        {!removing && <TailAddressDraft
+          key={JSON.stringify([original, address])}
+          lang={lang}
+          busy={busy}
+          onApply={(next) => {
+            setReviewConfirmed(false);
+            setAddress(next);
+          }}
+        />}
         <PrivateRelayCheck address={address} lang={lang} web={false} />
       </div>
 
