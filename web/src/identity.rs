@@ -81,6 +81,12 @@ mod tests {
 }
 
 #[cfg(test)]
+mod account_handoff_tests;
+#[cfg(test)]
+mod login_epochs;
+#[cfg(test)]
+mod login_epochs_tests;
+#[cfg(test)]
 mod organization;
 #[cfg(test)]
 mod organization_tests;
