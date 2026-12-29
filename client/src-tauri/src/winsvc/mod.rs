@@ -38,9 +38,9 @@
 mod agent;
 pub mod clip;
 pub mod ipc;
+pub(crate) mod reporter;
 mod service;
 pub mod user;
-
 /// 本进程是服务里的被控端（`--agent`，SYSTEM）
 static AGENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -354,18 +354,17 @@ pub fn installed_here() -> bool {
 /// 这台电脑为所有用户安装了 Rete：服务在，而且它登记的程序还在（不是卸载失败留下的服务）。
 /// 仅为当前用户安装的那一份看到它就不再运行（见 [`user::step_aside`]）
 pub fn service_present() -> bool {
-    let check = || -> Result<bool> {
-        let Some(svc) = open_service(SERVICE_QUERY_CONFIG)? else {
-            return Ok(false);
-        };
-        Ok(service_exe(&svc)?.exists())
-    };
-    check().unwrap_or_else(|e| {
+    system_install_present().unwrap_or_else(|e| {
         warn!("can't check the Rete service: {e:#}");
         false
     })
 }
-
+fn system_install_present() -> Result<bool> {
+    match open_service(SERVICE_QUERY_CONFIG)? {
+        Some(svc) => Ok(service_exe(&svc)?.try_exists()?),
+        None => Ok(false),
+    }
+}
 /// Rete 服务属于这个 rete.exe：服务运行的就是它，或者服务登记的程序已经不在了（残留的服务，顺手清掉）。
 /// `--stop`、`--uninstall` 只动这样的服务：仅为当前用户安装的那一份不会停掉、删掉为所有用户安装的服务
 fn service_is_mine() -> Result<bool> {
@@ -737,6 +736,7 @@ pub fn watch_quit(on_quit: impl FnOnce() + Send + 'static) {
     let raw = event.0 as usize;
     std::thread::spawn(move || {
         if unsafe { WaitForSingleObject(HANDLE(raw as _), INFINITE) } == WAIT_OBJECT_0 {
+            reporter::stop();
             info!("the installer asked Rete to quit");
             on_quit();
         }

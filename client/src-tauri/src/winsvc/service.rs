@@ -39,7 +39,7 @@ use windows::Win32::System::Threading::{
 };
 use windows::core::{HSTRING, PCWSTR, PWSTR};
 
-use super::SERVICE_NAME;
+use super::{SERVICE_NAME, reporter};
 
 /// 句柄，Drop 时关闭
 struct Owned(HANDLE);
@@ -113,15 +113,13 @@ fn report(state: SERVICE_STATUS_CURRENT_STATE, wait_hint: Duration) {
         },
         dwWaitHint: wait_hint.as_millis() as u32,
     };
-    unsafe {
-        let _ = SetServiceStatus(g.status.0, &st);
-    }
+    reporter::service_status(state, || unsafe { SetServiceStatus(g.status.0, &st).is_ok() });
 }
 
 unsafe extern "system" fn handler(
     control: u32,
-    _event_type: u32,
-    _data: *mut core::ffi::c_void,
+    event_type: u32,
+    data: *mut core::ffi::c_void,
     _context: *mut core::ffi::c_void,
 ) -> u32 {
     let Some(g) = GLOBALS.get() else {
@@ -137,6 +135,7 @@ unsafe extern "system" fn handler(
         }
         SERVICE_CONTROL_SESSIONCHANGE => {
             unsafe {
+                reporter::session_notification(event_type, data);
                 let _ = SetEvent(g.session.0);
             }
             NO_ERROR.0
@@ -214,7 +213,7 @@ fn supervise(stop: &Owned, session_changed: &Owned) {
     let mut next_try = Instant::now();
     loop {
         // 0xFFFFFFFF：正在切换会话；会话 0 不能显示界面
-        let console = unsafe { WTSGetActiveConsoleSessionId() };
+        let console = reporter::observe_console(|| unsafe { WTSGetActiveConsoleSessionId() });
         if let Some(a) = &agent {
             if a.exited() {
                 let mut code = 0;

@@ -1,16 +1,8 @@
-//! 系统托盘：图标和常用操作。完整设置、配对码、谁在控制本机都在主窗口里（见 `client/src/components/HomeView.tsx`、
-//! `SettingsView.tsx`）。
-//!
-//! * 第一行是本机的控制码（没连上服务器时是现在的状态），一眼看得到；
-//! * 打开 Rete（Windows / Linux 上单击图标也是）、复制控制码；
-//! * 有人在控制本机时：谁在控制、一键全部断开；
-//! * 有要处理的事（macOS 没给权限、被控端服务没运行、配对暂停了）：一项"打开 Rete 处理"；
-//! * 找到了新版本：一项"更新"；
-//! * 结束远程后锁屏；macOS 还有不自动睡眠、远程控制时暂停隔空投送；
-//! * 卸载 Rete（macOS 的 App）、退出 Rete。
-//!
-//! 被控端一直运行，打开主窗口也不停：菜单和图标显示的总是被控端的状态（主窗口的控制端自己显示它和服务器的连接）。
+//! Tray controls and host status.
 
+#[cfg(all(test, not(windows)))]
+#[path = "winsvc/reporter.rs"]
+mod reporter;
 use std::sync::OnceLock;
 
 use tauri::image::Image;
@@ -98,7 +90,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<TrayIcon> {
     // Linux 的 AppIndicator 只接受图标文件：放到单独的临时目录里，退出时整个删掉
     #[cfg(target_os = "linux")]
     let builder = builder.temp_dir_path(crate::ephemeral::process_dir().join("tray"));
-    builder
+    let tray = builder
         .icon(icon_offline())
         .tooltip(crate::build_info::PRODUCT_NAME)
         .menu(&build_menu(app, &st, i18n::current())?)
@@ -118,7 +110,10 @@ pub fn create(app: &AppHandle) -> tauri::Result<TrayIcon> {
                 crate::open_console(tray.app_handle());
             }
         })
-        .build(app)
+        .build(app)?;
+    #[cfg(all(windows, not(feature = "profile-controller"), not(feature = "profile-agent")))]
+    crate::winsvc::reporter::tray_created(app);
+    Ok(tray)
 }
 
 /// 拿掉托盘图标（在主线程上调用）：
@@ -127,7 +122,12 @@ pub fn create(app: &AppHandle) -> tauri::Result<TrayIcon> {
 /// * Windows 仅为当前用户安装的那一份让开时：被控端已经停了，菜单里的控制码、连接状态都不对了
 #[cfg(any(target_os = "macos", windows))]
 pub fn remove(app: &AppHandle) {
-    drop(app.remove_tray_by_id(TRAY_ID));
+    let tray = app.remove_tray_by_id(TRAY_ID);
+    #[cfg(all(windows, not(feature = "profile-controller"), not(feature = "profile-agent")))]
+    if tray.is_some() {
+        crate::winsvc::reporter::stop();
+    }
+    drop(tray);
 }
 
 /// 菜单栏程序没有前台窗口，把选目录面板、提示和卸载确认带到用户面前。
