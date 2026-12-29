@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { watchLocalScreen } from "../lib/local-screen";
 import type { ExtensionPosition, VirtualDisplaySettings, VirtualLayoutStatus, VirtualMonitor } from "../lib/api";
 import { extensionResolution, resolutionPresets, screenResolution, validVirtualLayout } from "../lib/connection-form";
@@ -7,6 +7,7 @@ import type { RemoteSession } from "../lib/session";
 import { GlassSelect } from "./LiquidGlass";
 import { ExtensionPositionPicker } from "../modules/lazy";
 import { ViewerFitControls, ViewerFitSupportNote } from "./ViewerFitControls";
+import { VirtualLayoutReview } from "./VirtualLayoutReview";
 import { toolbarModuleEnabled } from "./toolbarModules";
 
 const layoutConflictMessage = {
@@ -35,13 +36,52 @@ function layoutHint(state: VirtualLayoutStatus["state"]) {
   }
 }
 
+type LayoutReview = Readonly<{
+  requestId: number;
+  session: RemoteSession;
+  sid: number;
+  status: RemoteSession["virtualDisplay"];
+  layout: RemoteSession["virtualLayout"];
+  action: "apply" | "clear";
+  invoke: () => void;
+}>;
+
+function canReviewLayout(s: RemoteSession) {
+  return s.virtualLayoutConflict && s.sid !== null && s.state === "live" && s.mode === "desktop"
+    && s.virtualDisplay?.state !== "shared" && s.virtualDisplay?.state !== "applying"
+    && s.virtualLayout?.state !== "shared" && s.virtualLayout?.state !== "applying";
+}
+
+function reviewIsCurrent(review: LayoutReview, s: RemoteSession) {
+  return review.session === s && review.sid === s.sid && review.status === s.virtualDisplay
+    && review.layout === s.virtualLayout && canReviewLayout(s);
+}
+
 export function VirtualDisplayPanel({ s }: { s: RemoteSession }) {
   const id = useId();
   const lang = useLang();
   const status = s.virtualDisplay;
   const layout = s.virtualLayout;
+  const sid = s.sid;
+  const [pending, setPending] = useState<LayoutReview | null>(null);
+  const pendingRef = useRef<LayoutReview | null>(null);
+  const reviewRequestId = useRef(0);
+  const cancelReview = useCallback(() => {
+    pendingRef.current = null;
+    setPending(null);
+  }, []);
+  useLayoutEffect(() => () => { pendingRef.current = null; }, []);
+  useLayoutEffect(() => {
+    if (pendingRef.current && !reviewIsCurrent(pendingRef.current, s)) cancelReview();
+  });
   const [screen, setScreen] = useState(screenResolution);
-  useEffect(() => watchLocalScreen(setScreen), []);
+  const screenRef = useRef(screen);
+  useEffect(() => watchLocalScreen(size => {
+    if (screenRef.current.width === size.width && screenRef.current.height === size.height) return;
+    screenRef.current = size;
+    cancelReview();
+    setScreen(size);
+  }), [cancelReview]);
   const initial = status?.settings;
   const [mode, setMode] = useState(initial?.follow ? "local" : initial?.width ? "custom" : "host");
   const [single, setSingle] = useState(() => draft({
@@ -57,11 +97,13 @@ export function VirtualDisplayPanel({ s }: { s: RemoteSession }) {
   const current = list[index] ?? single;
   const { width, height, scale } = current;
   const update = (change: Partial<typeof single>) => {
+    cancelReview();
     setError(null);
     if (!manual) setSingle({ ...single, ...change });
     else setList(list.map((d, i) => i === index ? { ...d, ...change } : d));
   };
   const select = (i: number) => {
+    cancelReview();
     setIndex(i);
     setError(null);
     requestAnimationFrame(() => widthInput.current?.focus());
@@ -71,6 +113,20 @@ export function VirtualDisplayPanel({ s }: { s: RemoteSession }) {
   const busy = !state || state === "applying" || state === "shared" || layout?.state === "shared";
   const actual = manual ? layout?.actual[index] : status;
   const active = !!layout?.monitors.length;
+  const requestLayoutChange = (action: LayoutReview["action"], invoke: () => void) => {
+    cancelReview();
+    if (!s.virtualLayoutConflict) {
+      invoke();
+      return;
+    }
+    if (sid === null || s.sid !== sid || s.virtualDisplay !== status || s.virtualLayout !== layout
+      || screenRef.current !== screen || !canReviewLayout(s)) return;
+    const review: LayoutReview = {
+      requestId: ++reviewRequestId.current, session: s, sid, status, layout, action, invoke,
+    };
+    pendingRef.current = review;
+    setPending(review);
+  };
   return (
     <form className="virtual-panel" aria-label={t("virtual.title")} onChange={() => setError(null)}
       onSubmit={(event) => {
@@ -92,7 +148,7 @@ export function VirtualDisplayPanel({ s }: { s: RemoteSession }) {
             widthInput.current?.focus();
             return;
           }
-          s.configureVirtualLayout(monitors);
+          requestLayoutChange("apply", () => s.configureVirtualLayout(monitors));
           return;
         }
         const size = mode === "host" ? { width: 0, height: 0 }
@@ -102,7 +158,8 @@ export function VirtualDisplayPanel({ s }: { s: RemoteSession }) {
           event.currentTarget.querySelector<HTMLElement>(mode === "local" ? "select" : "input")?.focus();
           return;
         }
-        s.configureVirtualDisplay({ ...size, scale, follow: mode === "local" });
+        const settings = { ...size, scale, follow: mode === "local" };
+        requestLayoutChange("apply", () => s.configureVirtualDisplay(settings));
       }}>
       <strong>{t("virtual.title")}</strong>
       {s.virtualLayoutConflict && (
@@ -139,7 +196,10 @@ export function VirtualDisplayPanel({ s }: { s: RemoteSession }) {
             const value = e.currentTarget.value;
             const preset = sizes[Number(value)];
             if (preset) update({ width: String(preset.width), height: String(preset.height) });
-            if (!manual) setMode(preset ? "custom" : value);
+            if (!manual) {
+              if (!preset) cancelReview();
+              setMode(preset ? "custom" : value);
+            }
           }}>
           {!manual && <option value="host">{t("virtual.primary")}</option>}
           {!manual && <option value="local">{t("virtual.follow")} · {screen.width} × {screen.height}</option>}
@@ -178,13 +238,24 @@ export function VirtualDisplayPanel({ s }: { s: RemoteSession }) {
       </div>
       <div className="virtual-actions">
         {manual && <button type="button" className="text-btn" disabled={busy} onClick={() => {
-          if (active) s.configureVirtualLayout([]);
-          else { setList([]); setIndex(0); setError(null); }
+          if (active) requestLayoutChange("clear", () => s.configureVirtualLayout([]));
+          else { cancelReview(); setList([]); setIndex(0); setError(null); }
         }}>{t(active ? "virtual.clear" : "connect.cancel")}</button>}
         {(manual || status) && <button type="submit" className="primary-btn" disabled={busy}>
           {t(manual ? "virtual.applyLayout" : "virtual.apply")}
         </button>}
       </div>
+      {pending && reviewIsCurrent(pending, s) && (
+        <VirtualLayoutReview key={pending.requestId} lang={lang} action={pending.action}
+          onConfirm={() => {
+            if (pendingRef.current !== pending) return;
+            cancelReview();
+            if (reviewIsCurrent(pending, s)) pending.invoke();
+          }}
+          onCancel={() => {
+            if (pendingRef.current === pending) cancelReview();
+          }} />
+      )}
       {(status || layout) && <ViewerFitControls s={s} lang={lang} />}
     </form>
   );
