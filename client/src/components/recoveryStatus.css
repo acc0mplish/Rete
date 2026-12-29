@@ -1,0 +1,60 @@
+.recovery-status {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-inline-size: 0;
+  max-inline-size: var(--klic-component-block-right-panel-width-default, 32rem);
+  padding: var(--klic-component-block-container-padding, 1rem);
+  border: 1px solid var(--klic-component-block-color-border, #767676);
+  border-radius: var(--klic-component-block-surface-radius, .25rem);
+  background: var(--klic-component-block-color-panel, Canvas);
+  color: var(--klic-component-block-color-text, CanvasText);
+  font: var(--klic-component-block-typography-body-font-size, 1rem)/1.5 system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+
+.recovery-status h2 {
+  margin: 0;
+  font-size: inherit;
+}
+
+.recovery-status p {
+  margin-block: var(--klic-component-field-spacing-internal, .5rem) 0;
+}
+
+.recovery-status [role="timer"] {
+  color: var(--klic-component-block-color-muted, CanvasText);
+  font-size: var(--klic-component-block-typography-label-font-size, .875rem);
+  font-variant-numeric: tabular-nums;
+}
+
+.recovery-status-preview {
+  block-size: 3rem;
+  margin-block-start: var(--klic-component-field-spacing-internal, .5rem);
+  background: linear-gradient(135deg,
+    var(--klic-component-block-color-soft, #e8eaef),
+    var(--klic-component-block-color-selected, #b6c3d8));
+  filter: blur(3px);
+}
+
+.recovery-status button {
+  margin-block-start: var(--klic-component-field-spacing-internal, .5rem);
+  min-block-size: var(--klic-component-button-size-lg-height, 2.75rem);
+  max-inline-size: 100%;
+  padding-inline: var(--klic-component-block-container-padding, 1rem);
+  border: 1px solid transparent;
+  border-radius: var(--klic-component-block-surface-radius, .25rem);
+  background: var(--klic-component-button-background-default, #2641b9);
+  color: var(--klic-component-block-color-on-accent, white);
+  font: inherit;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.recovery-status button:hover {
+  background: var(--klic-component-button-background-hover, #183e71);
+}
+
+.recovery-status button:focus-visible {
+  outline: 2px solid var(--klic-component-interaction-focus-color, Highlight);
+  outline-offset: 2px;
+}
