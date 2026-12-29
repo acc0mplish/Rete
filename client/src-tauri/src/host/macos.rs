@@ -9,7 +9,6 @@ use std::ptr::NonNull;
 use std::sync::OnceLock;
 use std::time::Instant;
 
-use rete_proto::session::DisplayInfo;
 use anyhow::{Result, anyhow};
 use objc2_core_foundation::{CFBoolean, CFDictionary, CFRetained, CFString, CFType};
 use objc2_core_graphics::{
@@ -18,6 +17,7 @@ use objc2_core_graphics::{
     CGGetOnlineDisplayList, CGSessionCopyCurrentDictionary,
 };
 use objc2_core_media::{CMClock, CMTime, CMTimeFlags};
+use rete_proto::session::DisplayInfo;
 
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
@@ -346,19 +346,32 @@ const SCREEN_IS_LOCKED: &str = "CGSSessionScreenIsLocked";
 /// 屏幕锁着没有（锁屏界面、屏幕保护要了密码）。不在图形会话里（例如 SSH 里运行）时是 `None`。
 /// 采集线程据此在锁屏、解锁时重新打开采集（见 `capture::sck`）
 pub fn screen_locked() -> Option<bool> {
+    let session = current_session()?;
+    Some(is_locked(&session))
+}
+
+pub(super) fn managed_screen_locked() -> Option<bool> {
+    let session = current_session()?;
+    lock_flag_value(&session)
+}
+
+fn current_session() -> Option<CFRetained<CFDictionary<CFString, CFType>>> {
     let session = CGSessionCopyCurrentDictionary()?;
     // 键都是字符串，值是各种 CF 类型
     let session: CFRetained<CFDictionary<CFString, CFType>> =
         unsafe { CFRetained::cast_unchecked(session) };
-    Some(is_locked(&session))
+    Some(session)
 }
 
 /// 会话信息里说屏幕锁着（没有这一项、不是布尔值都算没锁）
 fn is_locked(session: &CFDictionary<CFString, CFType>) -> bool {
+    lock_flag_value(session).unwrap_or(false)
+}
+
+fn lock_flag_value(session: &CFDictionary<CFString, CFType>) -> Option<bool> {
     session
         .get(&CFString::from_static_str(SCREEN_IS_LOCKED))
         .and_then(|v| v.downcast_ref::<CFBoolean>().map(CFBoolean::as_bool))
-        .unwrap_or(false)
 }
 
 // ───────────────────────────── 时间 ─────────────────────────────
@@ -453,8 +466,10 @@ mod tests {
         assert!(!is_locked(&dict(&key, no)));
         assert!(!is_locked(&dict(&other, yes)));
         assert!(!is_locked(&dict(&key, &text)));
-        // 跑测试的电脑一般没锁着；没有图形会话时是 None
-        println!("screen locked: {:?}", screen_locked());
+        assert_eq!(lock_flag_value(&dict(&key, yes)), Some(true));
+        assert_eq!(lock_flag_value(&dict(&key, no)), Some(false));
+        assert_eq!(lock_flag_value(&dict(&other, yes)), None);
+        assert_eq!(lock_flag_value(&dict(&key, &text)), None);
     }
 
     /// "缺少权限"包在别的错误说明里也要认得出来（采集线程据此不把它当作采集失败）

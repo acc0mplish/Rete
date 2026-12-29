@@ -5,6 +5,8 @@
 //!   [`rete_link::host::pairing`]；这里只管保存到哪里、托盘里显示什么；
 //! * 更换控制码时配对码也换一个、配对过的控制端全部忘掉（见 [`DesktopGate::reset`]）。
 
+pub mod managed_recheck;
+
 use std::path::Path;
 use std::sync::{Arc, LazyLock};
 use tokio::sync::watch;
@@ -1037,9 +1039,7 @@ mod tests {
 
         use rete_link::enforcement::EnforcementSignal;
         use rete_module::constraints::Constraints;
-        use rete_module::decision::{
-            ApprovalRequest, Approver, Decision, ParamsHash, PeerKeyHash,
-        };
+        use rete_module::decision::{ApprovalRequest, Approver, Decision, ParamsHash, PeerKeyHash};
         use rete_module::identity::OrgId;
         use rete_module::manifest::ModuleId;
 
