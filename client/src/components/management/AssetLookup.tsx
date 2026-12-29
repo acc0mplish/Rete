@@ -1,9 +1,10 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import type {
-  AssetLookup as Lookup, AssetRecord, Inventory, InventoryError, InventoryResult, ManagementSession,
+  AssetLookup as Lookup, Inventory, InventoryError, InventoryResult, ManagementSession,
 } from "./contracts.ts";
 import { AssetBatchPanel } from "./AssetBatchPanel.tsx";
+import { InstallationReview } from "./InstallationReview.tsx";
 import { AssetException } from "./AssetException.tsx";
 import { useImeForm } from "./useImeForm.ts";
 import "./onboarding.css";
@@ -11,14 +12,6 @@ import "./assetLookup.css";
 
 const DEVICE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const UNAVAILABLE = { ok: false, error: { status: 503, code: "unavailable" } } as const;
-const EVENTS: Record<Extract<AssetRecord, { kind: "active" }>["event"], string> = {
-  registered: "등록",
-  baseline: "기준 등록 기록",
-  moved: "사업장 이동",
-  replaced: "설치본 교체",
-  reactivated: "재등록",
-};
-
 interface AssetLookupProps {
   readonly inventory: Pick<Inventory, "getAssetLookup" | "getAssetBatch" | "enrollmentException">;
   readonly session: ManagementSession;
@@ -63,49 +56,7 @@ export async function readAssetLookup(
   return result;
 }
 
-function Timestamp({ value }: { readonly value: string }) {
-  return <time dateTime={value}>{value.replace("T", " ").replace("Z", " UTC")}</time>;
-}
-
-export function AssetLookupResult({ data, expected }: {
-  readonly data: Lookup;
-  readonly expected: number | null;
-}) {
-  const { record } = data;
-  return (
-    <div className="asset-lookup-result onboarding-row" data-testid="asset-lookup-result">
-      <strong>{record?.kind === "planned" ? "설치 예정" : record?.kind === "active" ? "활성 등록"
-        : record?.kind === "retired" ? "퇴역" : "확인 가능한 기록 없음"}</strong>
-      <dl>
-        <dt>설치본 ID</dt><dd><bdi className="org-mono">{data.id}</bdi></dd>
-        <dt>조회 기준 시각</dt><dd><Timestamp value={data.asOf} /></dd>
-        {record && <><dt>사업장 ID</dt><dd><bdi>{record.siteId}</bdi></dd></>}
-        {record && record.kind !== "retired" && <><dt>표시 이름</dt><dd><bdi>{record.name}</bdi></dd></>}
-        {record && record.kind !== "planned" && <><dt>등록 세대</dt><dd>{record.generation}</dd></>}
-        {record?.kind === "active" && <>
-          <dt>마지막 등록 사건</dt><dd>{EVENTS[record.event]} · <Timestamp value={record.recordedAt} /></dd>
-          <dt>마지막 보고 수신</dt>
-          <dd>{record.lastReportAt !== null ? <Timestamp value={record.lastReportAt} />
-            : record.suspended ? "보고 수신 이력 없음" : "첫 보고 대기"}</dd>
-        </>}
-        {record?.kind === "retired" && <><dt>퇴역 시각</dt><dd><Timestamp value={record.retiredAt} /></dd></>}
-        {expected !== null && <>
-          <dt>기대 세대 대조 ({expected})</dt>
-          <dd>{!record || record.kind === "planned" ? "비교 불가"
-            : record.generation === expected ? "일치" : "불일치"}</dd>
-        </>}
-      </dl>
-      {record?.kind === "planned" && <p>설치 예정 자산은 등록 대수에 포함되지 않습니다.</p>}
-      {record?.kind === "retired" && <p>퇴역 기록이 보존되어 있습니다.</p>}
-      {record?.kind === "active" && <>
-        {record.suspended && <p className="org-notice org-notice--warn">보고 정지</p>}
-        {record.collectionOutage && <p className="org-notice org-notice--warn">사업장 보고 수집 장애</p>}
-        {record.lastReportAt !== null && Date.parse(record.lastReportAt) > Date.parse(data.asOf) &&
-          <p className="org-notice org-notice--warn">보고 수신 시각이 조회 기준 시각보다 늦습니다.</p>}
-      </>}
-    </div>
-  );
-}
+export { InstallationReview as AssetLookupResult };
 
 type LookupState =
   | { kind: "idle" | "loading" | "error" }
@@ -168,7 +119,7 @@ function AssetLookupForm(props: AssetLookupProps) {
       {state.kind === "error" && <p role="alert">설치본 기록을 불러오지 못했습니다. 다시 조회해 주세요.</p>}
       <div role="status">
         {state.kind === "loading" && <p>설치본 기록을 조회하는 중입니다.</p>}
-        {state.kind === "ready" && <AssetLookupResult data={state.data} expected={state.expected} />}
+        {state.kind === "ready" && <InstallationReview data={state.data} expected={state.expected} />}
       </div>
       {state.kind === "ready" && (
         <AssetException inventory={props.inventory} session={props.session} id={state.data.id}
@@ -184,15 +135,19 @@ export function AssetLookup(props: AssetLookupProps) {
   const { inventory, session } = props;
   if (!inventory.getAssetLookup || session.principal.role !== "admin" || !session.permissions.organization) return null;
 
+  const context = JSON.stringify([
+    session.organization.id, session.principal.id, session.scopeRevision,
+    session.scope.sites.map(site => site.id),
+  ]);
   return (
     <section className="org-card onboarding-queue asset-lookup" aria-label="설치본 ID 조회">
       <button type="button" className="org-button" data-testid="asset-lookup-toggle" aria-expanded={open}
         aria-controls={panelId} onClick={() => setOpen(value => !value)}>
         설치본 ID 조회
       </button>
-      <div id={panelId} hidden={!open}>{open && <AssetLookupForm {...props} />}</div>
+      <div id={panelId} hidden={!open}>{open && <AssetLookupForm key={context} {...props} />}</div>
       {session.assetBatchSupported === true && inventory.getAssetBatch &&
-        <AssetBatchPanel key={JSON.stringify([session.organization.id, session.principal.id, session.scopeRevision])}
+        <AssetBatchPanel key={context}
           inventory={inventory} session={session} onAccessError={props.onAccessError} />}
     </section>
   );
