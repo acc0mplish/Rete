@@ -28,7 +28,7 @@ use super::*;
 mod device_presence;
 mod file_boundary;
 mod relay_bench;
-
+mod relay_session_check;
 /// 认得所有控制端的被控端（测试用：省掉配对）
 struct KnownGate(Identity);
 
