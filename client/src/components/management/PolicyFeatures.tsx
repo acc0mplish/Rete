@@ -5,7 +5,7 @@ import { policyFeatureRows } from "./policyFeatures.ts";
 import type { PolicyFeatureRow } from "./policyFeatures.ts";
 import { PolicyReceiptTime } from "./PolicyHistory.tsx";
 import { PolicyTransitionFilter, transitionLabels } from "./PolicyTransitionFilter.tsx";
-import { policyTransitions } from "./policyTransitions.ts";
+import { policyDeltas } from "./policyTransitions.ts";
 import type { TransitionKind } from "./policyTransitions.ts";
 import "./policyFeatures.css";
 
@@ -26,6 +26,14 @@ const kindLabels: Record<PolicyFeatureRow["kind"], string> = {
   other: "기타 조합",
 };
 
+const deltaReasonLabels: Record<NonNullable<ReturnType<typeof policyDeltas>[number]["reason"]>, string> = {
+  "no-previous": "조회 범위 내 직전 보고 없음",
+  gap: "중간 순번 누락",
+  clock: "수신 시각 대조 불가",
+  "current-missing": "현재 보고 근거 부족",
+  "previous-missing": "직전 보고 근거 부족",
+};
+
 type ModuleFilter = PolicyModule | "all";
 type KindFilter = PolicyFeatureRow["kind"] | "all";
 const reportedStatuses = ["available", "permission-required", "policy-blocked", "not-included"] as const;
@@ -41,13 +49,13 @@ export function PolicyFeatures({ device }: { device: DeviceRecord }) {
 
   const reviewCount = rows.filter(({ kind }) => kind === "review").length;
   const missingCount = rows.filter(({ kind }) => kind === "missing").length;
-  const transitions = policyTransitions(rows);
-  const visibleRows = rows.map((row, index) => ({ ...row, transition: transitions[index] }))
-    .filter(({ module, kind, status, transition }) =>
+  const deltas = policyDeltas(rows);
+  const visibleRows = rows.map((row, index) => ({ ...row, delta: deltas[index] }))
+    .filter(({ module, kind, status, delta }) =>
       (moduleFilter === "all" || moduleFilter === module) &&
       (kindFilter === "all" || kindFilter === kind) &&
       (statusFilter === "all" || (statusFilter === "missing" ? status === null : statusFilter === status)) &&
-      (transitionFilter === "all" || transitionFilter === transition));
+      (transitionFilter === "all" || transitionFilter === delta.kind));
 
   return (
     <details className="mgmt-policy-features" data-testid="policy-features">
@@ -110,22 +118,39 @@ export function PolicyFeatures({ device }: { device: DeviceRecord }) {
       </p>
       {visibleRows.length > 0 && (
         <ol role="list">
-          {visibleRows.map(({ sequence, receivedAt, module, status, effective, version, kind, transition }) => (
-            <li key={`${sequence}-${module}`} data-testid="policy-features-row">
-              <dl>
-                <dt>순번</dt><dd>{sequence}</dd>
-                <dt>서버 수신 시각</dt>
-                <dd><PolicyReceiptTime receivedAt={receivedAt} instant={Date.parse(receivedAt)} /></dd>
-                <dt>모듈</dt><dd>{moduleLabels[module]}</dd>
-                <dt>기능 보고 상태</dt><dd>{status === null ? "미확인" : reportedFeatureLabels[status]}</dd>
-                <dt>유효 설정</dt><dd>{effective === null ? "미확인" : actionLabels[effective]}</dd>
-                <dt>정책 버전</dt><dd>{version ?? "미확인"}</dd>
-                <dt>판정</dt><dd>{kindLabels[kind]}</dd>
-                <dt>직전 순번 대비</dt>
-                <dd data-testid="policy-features-transition">{transitionLabels[transition]}</dd>
-              </dl>
-            </li>
-          ))}
+          {visibleRows.map(({ sequence, receivedAt, module, status, effective, version, kind, delta }) => {
+            const { previous, reason } = delta;
+            const statusLabel = status === null ? "미확인" : reportedFeatureLabels[status];
+            const effectiveLabel = effective === null ? "미확인" : actionLabels[effective];
+            const versionLabel = version ?? "미확인";
+            return (
+              <li key={`${sequence}-${module}`} data-testid="policy-features-row">
+                <dl>
+                  <dt>순번</dt><dd>{sequence}</dd>
+                  <dt>서버 수신 시각</dt>
+                  <dd><PolicyReceiptTime receivedAt={receivedAt} instant={Date.parse(receivedAt)} /></dd>
+                  <dt>모듈</dt><dd>{moduleLabels[module]}</dd>
+                  <dt>기능 보고 상태</dt><dd>{statusLabel}</dd>
+                  <dt>유효 설정</dt><dd>{effectiveLabel}</dd>
+                  <dt>정책 버전</dt><dd>{versionLabel}</dd>
+                  <dt>판정</dt><dd>{kindLabels[kind]}</dd>
+                  <dt>직전 순번 대비</dt>
+                  <dd data-testid="policy-features-transition">{transitionLabels[delta.kind]}</dd>
+                  <dt>변경 전후</dt>
+                  <dd className="mgmt-policy-features__delta" data-testid="policy-features-delta">
+                    {reason !== null ? deltaReasonLabels[reason] : (
+                      <>
+                        <span>순번 {previous.sequence} → {sequence}</span>
+                        <span>기능 {previous.status === null ? "미확인" : reportedFeatureLabels[previous.status]} → {statusLabel}</span>
+                        <span>유효 설정 {previous.effective === null ? "미확인" : actionLabels[previous.effective]} → {effectiveLabel}</span>
+                        <span>정책 버전 {previous.version ?? "미확인"} → {versionLabel}</span>
+                      </>
+                    )}
+                  </dd>
+                </dl>
+              </li>
+            );
+          })}
         </ol>
       )}
     </details>

@@ -80,10 +80,21 @@ function render(data: DeviceRecord = device, refreshing = false): string {
 }
 
 const comparisonMarker = /data-testid="policy-features"/;
-const transitionMarker = /data-testid="policy-features-(?:change|transition)"/;
+const transitionMarker = /data-testid="policy-features-(?:change|transition|delta)"/;
 
 function visibleText(html: string): string {
   return html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function policyDelta(row: string): string {
+  const delta = row.match(/<dt>변경 전후<\/dt>\s*<dd\b[^>]*data-testid="policy-features-delta"[^>]*>(.*?)<\/dd>/s);
+  assert.ok(delta, "Expected a 변경 전후 field in the policy feature row");
+  return visibleText(delta[1]);
+}
+
+function policyDeltaTexts(html: string): string[] {
+  return [...html.matchAll(/<li\b[^>]*data-testid="policy-features-row"[^>]*>(.*?)<\/li>/gs)]
+    .map(([, row]) => policyDelta(row));
 }
 
 test("DeviceDetail renders a collapsed policy and feature comparison alongside existing histories", () => {
@@ -226,4 +237,81 @@ test("DeviceDetail hides the comparison when role-scoped evidence is absent", ()
 test("DeviceDetail hides the comparison during refresh and when reporting stops", () => {
   assert.doesNotMatch(render(device, true), comparisonMarker);
   assert.doesNotMatch(render({ ...device, reportSuspended: true }), comparisonMarker);
+});
+
+const consecutivePrevious: RecentReport = { ...previous, sequence: latest.sequence - 1 };
+const beforeTerminal = { ...terminal, effective: "approval_required", version: 20 } as const;
+const afterTerminal = { ...terminal, effective: "allow" } as const;
+const consecutive: DeviceRecord = {
+  ...device,
+  recentReports: [latest, consecutivePrevious],
+  policyEvidence: {
+    ...device.policyEvidence!,
+    terminal: { ...afterTerminal, receivedAt: latest.receivedAt },
+  },
+  policyHistory: [
+    { sequence: latest.sequence, observation: { terminal: afterTerminal, "clipboard.text-image": clipboard } },
+    { sequence: consecutivePrevious.sequence, observation: {
+      terminal: beforeTerminal, "clipboard.text-image": { ...clipboard, version: 33 },
+    } },
+  ],
+  featureHistory: [
+    { sequence: latest.sequence, modules: { terminal: "policy-blocked", "clipboard.text-image": "policy-blocked" } },
+    { sequence: consecutivePrevious.sequence, modules: {
+      terminal: "permission-required", "clipboard.text-image": "policy-blocked",
+    } },
+  ],
+};
+
+test("DeviceDetail shows before and after values for consecutive reports, including version-only changes", () => {
+  assert.deepEqual(policyDeltaTexts(render(consecutive)), [
+    "순번 41 → 42 기능 현장 권한 필요 → 정책 차단 유효 설정 승인 필요 → 허용 정책 버전 20 → 21",
+    "순번 41 → 42 기능 정책 차단 → 정책 차단 유효 설정 허용 → 허용 정책 버전 33 → 34",
+    "조회 범위 내 직전 보고 없음",
+    "조회 범위 내 직전 보고 없음",
+  ]);
+});
+
+test("DeviceDetail shows only the reason for gaps and for the oldest report in the query", () => {
+  assert.deepEqual(policyDeltaTexts(render()), [
+    "중간 순번 누락",
+    "중간 순번 누락",
+    "조회 범위 내 직전 보고 없음",
+    "조회 범위 내 직전 보고 없음",
+  ]);
+});
+
+test("DeviceDetail shows only the clock reason when receipt times reverse", () => {
+  const reversedPrevious = { ...consecutivePrevious, receivedAt: "2026-12-28T00:03:00.000Z" };
+  assert.deepEqual(policyDeltaTexts(render({ ...consecutive, recentReports: [latest, reversedPrevious] })), [
+    "수신 시각 대조 불가",
+    "수신 시각 대조 불가",
+    "조회 범위 내 직전 보고 없음",
+    "조회 범위 내 직전 보고 없음",
+  ]);
+});
+
+test("DeviceDetail shows only the reason when current or previous feature or policy evidence is missing", () => {
+  const oldest = "조회 범위 내 직전 보고 없음";
+  assert.deepEqual(policyDeltaTexts(render({
+    ...consecutive,
+    featureHistory: [
+      { sequence: latest.sequence, modules: { "clipboard.text-image": "policy-blocked" } },
+      { sequence: consecutivePrevious.sequence, modules: { terminal: "permission-required" } },
+    ],
+  })), ["현재 보고 근거 부족", "직전 보고 근거 부족", oldest, oldest]);
+
+  assert.deepEqual(policyDeltaTexts(render({
+    ...consecutive,
+    policyHistory: [
+      { sequence: latest.sequence, observation: { terminal: afterTerminal } },
+      { sequence: consecutivePrevious.sequence, observation: { "clipboard.text-image": { ...clipboard, version: 33 } } },
+    ],
+  })), ["직전 보고 근거 부족", "현재 보고 근거 부족", oldest, oldest]);
+});
+
+test("DeviceDetail omits deltas when the query excludes evidence or while refreshing", () => {
+  assert.equal(policyDeltaTexts(render(consecutive)).length, 4);
+  assert.doesNotMatch(render({ ...consecutive, policyHistory: undefined }), transitionMarker);
+  assert.doesNotMatch(render(consecutive, true), transitionMarker);
 });

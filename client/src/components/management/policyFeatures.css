@@ -87,3 +87,13 @@
 .mgmt-policy-features ol > li > dl dd {
   margin: 0;
 }
+
+.mgmt-policy-features .mgmt-policy-features__delta {
+  min-inline-size: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.mgmt-policy-features .mgmt-policy-features__delta > span {
+  display: block;
+}
