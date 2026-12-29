@@ -6,7 +6,7 @@ import { parseBatchDevice } from './registry/batch-device.mjs';
 import { parseRetiredQuery } from './registry/retired.mjs';
 import { validServiceAuditSummaryQuery } from './registry/service-audit-summary.mjs';
 import { createEnrollmentCodeLimiter, enrollmentCodeRoutes } from './server/enrollment-code.mjs';
-import { ENROLLMENT_HOLD_PATH, enrollmentHoldRoute } from './server/enrollment-hold-route.mjs';
+import { enrollmentHoldRouteFor } from './server/enrollment-hold-route.mjs';
 import { readConfig, resolveUi, validId, validateConfig } from './server/config.mjs';
 import {
   assignmentBody, assignmentOperationId, decodeSiteId, enrollmentExceptionBody, enrollmentProofBody, enrollmentReviewBody,
@@ -236,9 +236,9 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
     if (path === TRUST_ROLLOUT_PATH) {
       return trustRolloutRoute(registry, () => authorizedMember(auth, registry, req, true), req, res, params);
     }
-    if (path === ENROLLMENT_HOLD_PATH) {
-      return enrollmentHoldRoute(registry, () => authorizedMember(auth, registry, req, true), req, res, origin);
-    }
+    const holdRoute = enrollmentHoldRouteFor(path);
+    if (holdRoute) return holdRoute(registry, () => authorizedMember(auth, registry, req, true),
+      req, res, origin);
     if ((path === API || path.startsWith(`${API}/`)) && hasServiceBearer(req)) {
       return rejectRequest(res, 401, 'unauthenticated');
     }

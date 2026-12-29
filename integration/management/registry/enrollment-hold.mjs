@@ -79,6 +79,20 @@ export function createEnrollmentHold({ db, organizationId, store, scope, transac
       return execute(member, (access, state) =>
         project(access.revision, state, readEnrollmentHoldImpact(db, organizationId, state)))
     },
+    enrollmentHoldHistory(member) {
+      return execute(member, (access, state) => {
+        // The store's replay uses unqualified names. Reject shadowed tables before returning main rows.
+        const shadow = db.prepare(`SELECT 1 FROM temp.sqlite_schema
+          WHERE lower(name) IN ('enrollment_hold_state', 'enrollment_hold_audit')`).get()
+        if (shadow) holdUnavailable()
+        readEnrollmentHoldImpact(db, organizationId, state)
+        const events = db.prepare(`
+          SELECT sequence, action, changed_at AS changedAt, approved, proofs, codes
+          FROM main.enrollment_hold_audit ORDER BY sequence DESC LIMIT 20
+        `).all().map(row => ({ ...row }))
+        return { scopeRevision: access.revision, sequence: state.sequence, events }
+      })
+    },
     changeEnrollmentHold(member, body) {
       return execute(member, (access, state) => {
         const command = parseCommand(body)

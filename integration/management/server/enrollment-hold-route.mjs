@@ -3,6 +3,31 @@ import { hasBody } from './relay-notices-route.mjs';
 import { hasServiceBearer } from './service-readers.mjs';
 
 export const ENROLLMENT_HOLD_PATH = '/api/management/enrollment-hold';
+const ENROLLMENT_HOLD_HISTORY_PATH = `${ENROLLMENT_HOLD_PATH}/history`;
+
+export function enrollmentHoldRouteFor(path) {
+  if (path === ENROLLMENT_HOLD_PATH) return enrollmentHoldRoute;
+  if (path === ENROLLMENT_HOLD_HISTORY_PATH) return enrollmentHoldHistoryRoute;
+}
+
+function enrollmentHoldHistoryRoute(registry, authorize, req, res) {
+  if (req.method !== 'GET') return rejectRequest(res, 404, 'not-found');
+  if (hasServiceBearer(req)) return rejectRequest(res, 401, 'unauthenticated');
+  const member = authorize();
+  if (req.url !== ENROLLMENT_HOLD_HISTORY_PATH || hasBody(req)) {
+    return rejectRequest(res, 400, 'invalid-query');
+  }
+  const { scopeRevision, sequence, events } = registry.enrollmentHoldHistory(member);
+  if (scopeRevision !== req.headersDistinct['x-rete-scope-revision'][0]) {
+    return rejectRequest(res, 403, 'forbidden');
+  }
+  return json(res, 200, {
+    scopeRevision,
+    sequence,
+    events: events.map(({ sequence, action, changedAt, approved, proofs, codes }) =>
+      ({ sequence, action, changedAt, approved, proofs, codes })),
+  });
+}
 
 async function readCommand(req) {
   if (req.headersDistinct['content-type']?.length !== 1 || !hasJsonType(req)) {

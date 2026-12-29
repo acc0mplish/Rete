@@ -298,13 +298,11 @@ export function createRegistry(config) {
       scope, transact, enrollmentCodesEnabled,
     )
     const holdContext = { db, organizationId: organization.id, store, scope }
-    const holdOperations = {
-      // A rejected legacy write can still own the writer lock until its savepoint ends.
-      enrollmentHold: createEnrollmentHold({
-        ...holdContext, transact: operation => transaction(db, operation, 'BEGIN'),
-      }).enrollmentHold,
-      changeEnrollmentHold: createEnrollmentHold({ ...holdContext, transact }).changeEnrollmentHold,
-    }
+    // A rejected legacy write can still own the writer lock until its savepoint ends.
+    const { enrollmentHold, enrollmentHoldHistory } = createEnrollmentHold({
+      ...holdContext, transact: operation => transaction(db, operation, 'BEGIN'),
+    })
+    const { changeEnrollmentHold } = createEnrollmentHold({ ...holdContext, transact })
     const checkActiveBinding = createActiveBindingGuard(db, organization.id)
     const enrollmentExceptions = createEnrollmentException(db, organization.id, exceptionBindings)
     const writeConsoleLoginAudit = createConsoleLoginAudit(db, organization.id)
@@ -501,7 +499,7 @@ export function createRegistry(config) {
       },
       enrollmentProof,
       ...enrollmentCodes,
-      ...holdOperations,
+      enrollmentHold, enrollmentHoldHistory, changeEnrollmentHold,
       previewPreflight: createBulkPreflight(db, bound, scope, inScope, assignments, outages,
         operation => transaction(db, operation, 'BEGIN'), targets, desktopBuilds.readIds),
       groupPreflight: createGroupPreflight(db, bound, scope, inScope, outages,
