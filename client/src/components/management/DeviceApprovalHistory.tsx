@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 import type { DeviceId, DeviceRecord, InventoryError, LoadState, ManagementSession } from "./contracts.ts";
 import { EnrollmentAuditRow } from "./EnrollmentAudit.tsx";
+import { readRecovery } from "./readRecovery.ts";
 import { EMPTY_AUDIT_FILTERS, useEnrollmentAudit, type EnrollmentAuditReader } from "./useEnrollmentAudit.ts";
 import "./deviceApprovalHistory.css";
 
@@ -32,6 +33,7 @@ export function ApprovalList({ id, inventory, session, onAccessError, siteId }: 
       {failure ? (
         <div role="alert">
           <p>{expired ? "이력 페이지가 만료되었습니다." : "기기 사전 승인 내역을 조회할 수 없습니다."}</p>
+          <p>{readRecovery(failure.code, expired, false)}</p>
           <button className="org-button" type="button" onClick={first}>
             {expired ? "첫 페이지로 돌아가기" : "다시 시도"}
           </button>

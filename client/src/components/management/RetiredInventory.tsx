@@ -2,6 +2,7 @@ import { useId, useState } from "react";
 import type { EnrollmentEvent, Inventory, InventoryError, ManagementSession, RetiredInstallation } from "./contracts.ts";
 import { GenerationComparison, EnrollmentTime } from "./GenerationComparison.tsx";
 import { RetiredShareAudit } from "./RetiredShareAudit.tsx";
+import { readRecovery } from "./readRecovery.ts";
 import { buildRetiredFilters, useRetiredInventory, validRetiredGeneration } from "./useRetiredInventory.ts";
 import type { RetiredReader } from "./useRetiredInventory.ts";
 import "./retired.css";
@@ -186,6 +187,7 @@ export function RetiredList({ inventory, session, onAccessError, enableShareAudi
       {failure ? (
         <div role="alert">
           <p>{expired ? "목록 페이지가 만료되었습니다." : "퇴역 기기를 조회할 수 없습니다."}</p>
+          <p>{readRecovery(failure.code, expired)}</p>
           <button className="org-button" type="button" onClick={expired ? first : retry}>
             {expired ? "첫 페이지로 돌아가기" : "다시 시도"}
           </button>

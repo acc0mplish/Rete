@@ -4,6 +4,7 @@ import {
   EMPTY_AUDIT_FILTERS, useEnrollmentAudit,
   type EnrollmentAuditFilters, type EnrollmentAuditReader,
 } from "./useEnrollmentAudit.ts";
+import { readRecovery } from "./readRecovery.ts";
 import "./onboarding.css";
 import "./enrollmentAudit.css";
 
@@ -91,6 +92,7 @@ function EnrollmentAuditList({ inventory, session, onAccessError }: EnrollmentAu
         <div role="alert">
           <p>{expired ? "이력 페이지가 만료되었습니다." : invalid
             ? "조회 조건을 확인해 주세요." : "사전 승인 변경 이력을 조회할 수 없습니다."}</p>
+          <p>{readRecovery(failure.code, expired)}</p>
           {!invalid && <button className="org-button" type="button"
             data-testid={expired ? "enrollment-audit-first" : undefined} onClick={first}>
             {expired ? "첫 페이지로 돌아가기" : "다시 시도"}

@@ -6,6 +6,7 @@ import type {
 import { useLoad } from "./useLoad.ts";
 import { AuditTime, GrantAuditPair } from "./GrantAuditPair.tsx";
 import { auditGenerationLabel } from "./auditGenerationLabel.ts";
+import { readRecovery } from "./readRecovery.ts";
 import "./onboarding.css";
 import "./teamBookAudit.css";
 
@@ -210,6 +211,7 @@ function AuditList({ inventory, session, onAccessError, fixedDevice }: Props) {
     </form>
     {error ? <div role="alert">
       <p>{expired ? "페이지가 만료되었습니다." : "팀 주소록 공유 이력을 불러오지 못했습니다."}</p>
+      <p>{readRecovery(error.code, expired)}</p>
       {expired ? <button className="org-button" type="button" data-testid="team-audit-first"
         onClick={() => apply(filters)}>첫 페이지로 돌아가기</button>
         : <button className="org-button" type="button" onClick={() =>
