@@ -161,6 +161,74 @@ test('preview preserves order and matches exceptions by current site-specific gr
   assert.deepEqual(audit(), [...beforeAudit, auditRow(body.module, 3, 0, 0), auditRow(body.module, 3, 0, 0)])
 })
 
+test('live collection outage hides observations without changing the policy draft', t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  const { registry, db, devices: [device], detail, assignGroup, draft } = fixture(t, 3)
+  const { audit, snapshot } = inspectAudit(t, db)
+  assignGroup('pc1', 'Office')
+  assignGroup('pc3', 'Office')
+  const groupId = detail('pc1').group.id
+  assert.equal(detail('pc3').group.id, groupId)
+
+  const observed = { version: 2, local: 'deny', effective: 'deny' }
+  registry.report(device.fingerprint, {
+    id: device.id, generation: device.generation, sequence: 1, os: 'linux', version: '1.2.3',
+    policyObservation: { terminal: observed },
+  })
+  const receivedAt = detail(device.id).lastReportAt
+  assert.ok(receivedAt)
+  const body = {
+    ...draft(['pc3', 'pc1']),
+    group: { id: groupId, action: 'approval_required' },
+    device: { id: 'pc1', action: 'deny' },
+  }
+  const withoutEvidence = {
+    scopeRevision: registry.me(admin).scopeRevision, module: body.module,
+    items: [
+      {
+        id: 'pc3', generation: 3, groupId, organization: 'allow',
+        group: 'approval_required', device: null, proposed: 'approval_required', conflict: true,
+        local: 'unknown', effective: 'unknown',
+      },
+      {
+        id: 'pc1', generation: 1, groupId, organization: 'allow',
+        group: 'approval_required', device: 'deny', proposed: 'deny', conflict: true,
+        local: 'unknown', effective: 'unknown',
+      },
+    ],
+  }
+  const withEvidence = {
+    ...withoutEvidence,
+    items: [withoutEvidence.items[0], {
+      ...withoutEvidence.items[1], local: observed.local, effective: observed.effective,
+      observation: { version: observed.version, receivedAt },
+    }],
+  }
+  const writer = new DatabaseSync(db)
+  t.after(() => writer.close())
+  const setOutage = writer.prepare('UPDATE site_review_outage SET active = ? WHERE site = ?')
+  const before = snapshot()
+  const beforeAudit = audit()
+  assert.deepEqual(registry.previewPolicy(admin, body, true), withEvidence)
+  assert.deepEqual(snapshot(), before)
+
+  assert.equal(setOutage.run(1, device.site).changes, 1)
+  const duringOutage = snapshot()
+  assert.deepEqual(registry.previewPolicy(admin, body, true), withoutEvidence)
+  assert.deepEqual(snapshot(), duringOutage)
+
+  assert.equal(setOutage.run(0, device.site).changes, 1)
+  assert.deepEqual(snapshot(), before)
+  assert.deepEqual(registry.previewPolicy(admin, body, true), withEvidence)
+  assert.deepEqual(snapshot(), before)
+  assert.deepEqual(audit(), [
+    ...beforeAudit,
+    auditRow(body.module, 2, 1, 1),
+    auditRow(body.module, 2, 1, 0),
+    auditRow(body.module, 2, 1, 1),
+  ])
+})
+
 test('preview checks administrator, shape, access, versions and exception membership in order', t => {
   const { registry, db, detail, assignGroup, draft } = fixture(t)
   const { audit } = inspectAudit(t, db)

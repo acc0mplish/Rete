@@ -43,6 +43,7 @@ import { policyObservationEligible, readPolicyEvidence } from './registry/policy
 import { createPolicyObservations, reconcilePolicyObservations } from './registry/policy-observation.mjs'
 import { previewPolicy } from './registry/policy-preview.mjs'
 import { createPolicyPreviewAudit, reconcilePolicyPreviewAudit } from './registry/policy-preview-audit.mjs'
+import { createPreviewTargets } from './registry/policy-preview-targets.mjs'
 import { createPreflightStore, reconcilePreflight } from './registry/preflight-store.mjs'
 import { createReceiptHistory, reconcileReceiptAudit } from './registry/receipt-history.mjs'
 import { reconcileReceipts } from './registry/receipts.mjs'
@@ -316,6 +317,7 @@ export function createRegistry(config) {
     const suspended = db.prepare(`${bound} AND c.suspended = 1 ORDER BY i.id COLLATE BINARY`)
     const unreported = db.prepare(`${bound} AND i.received_at IS NULL`)
     const findPreviewTargets = db.prepare(`${bound} AND i.id IN (SELECT value FROM json_each(?))`)
+    const readPreviewTargets = createPreviewTargets({ db, findPreviewTargets, inScope, assignments, checkActiveBinding, outages })
     const findBound = db.prepare(`${bound} AND i.id = ?`)
     const updateReport = db.prepare(`
       UPDATE installation SET sequence = ?, os = ?, version = ?, received_at = ? WHERE id = ?
@@ -627,18 +629,10 @@ export function createRegistry(config) {
         try {
           return transact(() => {
             const access = scope(member)
-            const page = previewPolicy(access, body, ids => {
-              const scoped = findPreviewTargets.all(JSON.stringify(ids))
-                .filter(saved => inScope(saved, access.allowed))
-              const metadata = assignments.projectScoped(scoped.map(saved => saved.id), true)
-              const asOf = includeObservation ? new Date().toISOString() : null
-              return new Map(scoped.map(saved => [saved.id, {
-                generation: saved.generation,
-                groupId: metadata.get(saved.id).group?.id ?? null,
-                editVersion: metadata.get(saved.id).editVersion,
-                observationEligible: asOf !== null && policyObservationEligible(saved, asOf, outages),
-              }]))
-            }, includeObservation ? policyObservations.readMany : undefined)
+            const page = previewPolicy(
+              access, body, ids => readPreviewTargets(ids, access, includeObservation),
+              includeObservation ? policyObservations.readMany : undefined,
+            )
             savePolicyPreviewAudit(access.configured, page, includeObservation)
             return page
           })
