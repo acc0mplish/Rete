@@ -132,3 +132,69 @@ test("local development preserves the other release, security, and organization 
     }
   }
 });
+
+// Frozen direct hard dependencies from issues.json before PRD-442.
+const pilotDependencies = {
+  "CMP-02": ["CMP-18", "CMP-23", "CMP-24"],
+  "CMP-06": ["CMP-18", "CMP-24"],
+  "CMP-07": ["CMP-06"],
+  "CMP-14": ["CMP-07"],
+  "CMP-15": ["CMP-07"],
+  "CMP-16": ["CMP-02", "CMP-22"],
+  "CMP-18": ["CMP-23", "CMP-24"],
+  "CMP-40": ["CMP-06", "CMP-24"],
+  "CMP-42": ["CMP-22"],
+  "CMP-43": ["CMP-07", "CMP-39"],
+  "CMP-44": ["CMP-14", "CMP-15"],
+};
+
+test("PRD-442 pilots can start independently with their original prerequisites open", () => {
+  const catalog = structuredClone(list);
+  const entries = Object.entries(pilotDependencies);
+  for (const [id, dependencies] of entries) {
+    const entry = list.issues[id];
+    assert.deepEqual(Object.keys(entry.partial ?? {}), ["문서"], id);
+    assert.deepEqual([...entry.partial["문서"]].sort(), [...dependencies].sort(), id);
+    for (const openId of [id, ...dependencies]) {
+      catalog.githubStates[issues.get(openId).github] = "OPEN";
+    }
+  }
+  catalog.githubStates["52"] = "OPEN";
+  const open = withCatalog(catalog);
+  for (const [id, dependencies] of entries) {
+    const pilot = open.get(id);
+    assert.deepEqual([...pilot.partial].sort(), [...dependencies].sort(), id);
+    assert.deepEqual(pilot.hard, [], id);
+    assert.equal(pilot.done, false, id);
+    assert.ok(pilot.scope.length, `${id}: missing write scope`);
+    assert.deepEqual(lacks(open, pilot), [], id);
+  }
+  const m3 = open.get("CMP-24");
+  assert.equal(m3.github, "55");
+  assert.match(m3.blocked ?? "", /M3 정책·감사 게이트/);
+  assert.ok(m3.partial.includes(gate));
+  const release = open.get(gate);
+  assert.equal(release.github, "52");
+  assert.deepEqual([...release.hard].sort(), [
+    "M2-01", "M2-02", "M2-03", "M2-04", "M2-05", "M2-06",
+    "M2-07", "M2-08", "M2-09", "M2-10", "M2-E01",
+  ]);
+});
+
+test("PRD-442 keeps each closed pilot pending with any single direct prerequisite open", () => {
+  for (const [id, dependencies] of Object.entries(pilotDependencies)) {
+    for (const prerequisite of dependencies) {
+      const catalog = structuredClone(list);
+      catalog.githubStates[issues.get(id).github] = "CLOSED";
+      for (const dependency of dependencies) {
+        catalog.githubStates[issues.get(dependency).github] =
+          dependency === prerequisite ? "OPEN" : "CLOSED";
+      }
+      const pilot = withCatalog(catalog).get(id);
+      const label = `${id} with ${prerequisite} open`;
+      assert.equal(pilot.closedPending, true, label);
+      assert.equal(pilot.done, false, label);
+      assert.deepEqual([...pilot.pendingDependencies].sort(), [...dependencies].sort(), label);
+    }
+  }
+});

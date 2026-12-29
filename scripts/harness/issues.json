@@ -679,7 +679,7 @@
       "github": 74,
       "title": "웹 제어자 신원 분리와 로그아웃 시 세션 회수",
       "size": "M",
-      "hard": {
+      "partial": {
         "문서": [
           "CMP-18",
           "CMP-23",
@@ -695,11 +695,7 @@
         "추정": [
           "web/src/identity.rs",
           "web/src/auth.rs",
-          "web/src/console.rs",
-          "web/src/main.rs",
-          "client/src/lib/backend/web.ts",
-          "client/src/lib/session.ts",
-          "docs/prd/remote-features/CMP-02.md"
+          "web/src/organization/"
         ]
       }
     },
@@ -775,7 +771,7 @@
       "github": 58,
       "title": "조직 설치본 등록부와 교체·퇴역 관리",
       "size": "M",
-      "hard": {
+      "partial": {
         "문서": [
           "CMP-18",
           "CMP-24"
@@ -783,11 +779,9 @@
       },
       "scope": {
         "추정": [
-          "client/src/lib/devices.ts",
-          "web/src/devices.rs",
-          "web/src/main.rs",
-          "web/src/management/store.rs",
-          "docs/prd/remote-features/CMP-06.md"
+          "integration/management/registry/lifecycle.mjs",
+          "integration/management/registry/asset-reconciliation.mjs",
+          "integration/management/asset-reconciliation.test.mjs"
         ]
       }
     },
@@ -795,20 +789,16 @@
       "github": 59,
       "title": "클라이언트 상태 보고와 중복 없는 관리 작업 처리",
       "size": "M",
-      "hard": {
+      "partial": {
         "문서": [
           "CMP-06"
         ]
       },
       "scope": {
         "추정": [
-          "client/src-tauri/src/status.rs",
-          "client/src-tauri/src/update/mod.rs",
-          "client/src-tauri/src/management/",
-          "web/src/reports.rs",
-          "web/src/main.rs",
-          "web/src/management/store.rs",
-          "docs/prd/remote-features/CMP-07.md"
+          "integration/management/registry/report-lease.mjs",
+          "integration/management/watch-once.mjs",
+          "integration/management/registry/report-watch.mjs"
         ]
       }
     },
@@ -944,7 +934,7 @@
       "github": 77,
       "title": "Android 기기 역할과 화면 공유 상태 관리",
       "size": "M",
-      "hard": {
+      "partial": {
         "문서": [
           "CMP-07"
         ]
@@ -952,12 +942,7 @@
       "scope": {
         "추정": [
           "android/app/src/main/java/app/rete/android/host/",
-          "android/app/src/main/java/app/rete/android/controller/",
-          "android/app/src/main/java/app/rete/android/ui/session/",
-          "android/native/src/",
-          "crates/rete-mobile/src/host/",
-          "web/src/reports.rs",
-          "docs/prd/remote-features/CMP-14.md"
+          "android/app/src/main/java/app/rete/android/controller/"
         ]
       }
     },
@@ -965,7 +950,7 @@
       "github": 78,
       "title": "iPhone·iPad의 제어기 등록 및 시청 전용 공유 표시",
       "size": "M",
-      "hard": {
+      "partial": {
         "문서": [
           "CMP-07"
         ]
@@ -978,11 +963,7 @@
       "scope": {
         "추정": [
           "ios/Rete/Controller/",
-          "ios/Rete/Core/",
-          "ios/Broadcast/",
-          "ios/native/src/",
-          "web/src/reports.rs",
-          "docs/prd/remote-features/CMP-15.md"
+          "ios/Broadcast/"
         ]
       }
     },
@@ -990,7 +971,7 @@
       "github": 83,
       "title": "웹 콘솔 사설 HTTPS 링크·QR과 안전한 뷰어 진입",
       "size": "M",
-      "hard": {
+      "partial": {
         "문서": [
           "CMP-02",
           "CMP-22"
@@ -998,13 +979,9 @@
       },
       "scope": {
         "추정": [
-          "web/src/console.rs",
-          "web/src/auth.rs",
-          "web/src/http.rs",
-          "web/src/main.rs",
-          "client/src/lib/backend/web.ts",
-          "docs/deploy.md",
-          "docs/prd/remote-features/CMP-16.md"
+          "web/src/private_origin.rs",
+          "web/src/private_origin/",
+          "web/private-origin.md"
         ]
       }
     },
@@ -1033,7 +1010,7 @@
       "github": 57,
       "title": "조직 설치본 등록·일회용 승인 코드와 기존 기기 편입",
       "size": "M",
-      "hard": {
+      "partial": {
         "문서": [
           "CMP-23",
           "CMP-24"
@@ -1047,13 +1024,9 @@
       },
       "scope": {
         "추정": [
-          "client/src-tauri/src/management/",
-          "web/src/enrollment.rs",
-          "web/src/devices.rs",
-          "web/src/main.rs",
-          "web/src/management/store.rs",
-          "client/src/lib/devices.ts",
-          "docs/prd/remote-features/CMP-18.md"
+          "integration/management/registry/enrollment.mjs",
+          "integration/management/registry/enrollment-code.mjs",
+          "integration/management/enrollment-validation.test.mjs"
         ]
       },
       "note": "조직 등록 증명과 원격 승인 요청 등록의 경계를 유지한다."
@@ -1519,7 +1492,7 @@
       "github": 63,
       "title": "기기 그룹·팀 주소록·태그와 소속 변경 추적",
       "size": "M",
-      "hard": {
+      "partial": {
         "문서": [
           "CMP-06",
           "CMP-24"
@@ -1527,15 +1500,9 @@
       },
       "scope": {
         "추정": [
-          "client/src/components/DeviceList.tsx",
-          "client/src/lib/devices.ts",
-          "web/src/devices.rs",
-          "web/src/groups.rs",
-          "web/src/main.rs",
-          "web/src/organization/",
-          "web/src/management/store.rs",
-          "web/src/audit/",
-          "docs/prd/remote-features/CMP-40.md"
+          "integration/management/registry/member-scopes.mjs",
+          "integration/management/registry/group-changes.mjs",
+          "client/src/components/management/MemberScopes.tsx"
         ]
       }
     },
@@ -1567,19 +1534,16 @@
       "github": 94,
       "title": "세션 숨김·복귀와 지원 종료를 분리",
       "size": "M",
-      "hard": {
+      "partial": {
         "문서": [
           "CMP-22"
         ]
       },
       "scope": {
         "추정": [
-          "client/src/components/TitleBar.tsx",
           "client/src/components/SessionView.tsx",
-          "client/src/lib/session.ts",
-          "client/src/lib/terminal.ts",
-          "client/src-tauri/src/update/mod.rs",
-          "docs/prd/remote-features/CMP-42.md"
+          "client/src/lib/session-visibility.ts",
+          "client/tests/session-visibility.test.ts"
         ]
       }
     },
@@ -1587,7 +1551,7 @@
       "github": 72,
       "title": "기기 장애 알림과 중계·품질 원인별 진단",
       "size": "M",
-      "hard": {
+      "partial": {
         "문서": [
           "CMP-07",
           "CMP-39"
@@ -1595,14 +1559,9 @@
       },
       "scope": {
         "추정": [
-          "client/src/components/Route.tsx",
-          "client/src/components/SessionToolbar.tsx",
-          "client/src/components/management/ManagementHome.tsx",
-          "client/src-tauri/src/status.rs",
-          "client/src-tauri/src/management/",
-          "web/src/reports.rs",
-          "web/src/main.rs",
-          "docs/prd/remote-features/CMP-43.md"
+          "client/src/components/management/SiteDiagnostics.tsx",
+          "client/management/siteDiagnostics.ts",
+          "client/tests/management/siteDiagnostics.test.ts"
         ]
       }
     },
@@ -1610,7 +1569,7 @@
       "github": 98,
       "title": "모바일 한 손 단축 조작과 지원 범위 안내",
       "size": "M",
-      "hard": {
+      "partial": {
         "문서": [
           "CMP-14",
           "CMP-15"
@@ -1618,11 +1577,8 @@
       },
       "scope": {
         "추정": [
-          "android/app/src/main/java/app/rete/android/ui/session/",
-          "ios/Rete/Session/",
-          "ios/Rete/Controller/RemoteSession.swift",
-          "web/src/reports.rs",
-          "docs/prd/remote-features/CMP-44.md"
+          "android/app/src/main/java/app/rete/android/ui/session/TouchControls.kt",
+          "ios/Rete/Session/TouchControls.swift"
         ]
       }
     },
@@ -2793,7 +2749,7 @@
     "76": "CLOSED",
     "77": "OPEN",
     "78": "OPEN",
-    "79": "OPEN",
+    "79": "CLOSED",
     "80": "OPEN",
     "81": "OPEN",
     "82": "OPEN",
@@ -2824,7 +2780,7 @@
     "110": "OPEN",
     "112": "OPEN",
     "113": "OPEN",
-    "114": "OPEN",
+    "114": "CLOSED",
     "115": "OPEN",
     "116": "OPEN",
     "117": "OPEN",
@@ -2842,21 +2798,21 @@
     "129": "OPEN",
     "130": "OPEN",
     "131": "CLOSED",
-    "132": "OPEN",
+    "132": "CLOSED",
     "133": "CLOSED",
     "134": "OPEN",
     "135": "CLOSED",
     "136": "CLOSED",
     "137": "OPEN",
     "138": "CLOSED",
-    "139": "OPEN",
+    "139": "CLOSED",
     "140": "CLOSED",
     "141": "CLOSED",
     "142": "OPEN",
     "143": "CLOSED",
     "144": "CLOSED",
     "145": "CLOSED",
-    "146": "OPEN",
+    "146": "CLOSED",
     "147": "OPEN",
     "148": "CLOSED"
   }
