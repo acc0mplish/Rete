@@ -1,3 +1,4 @@
+import { createAttemptEvidence } from './attempt-evidence.mjs'
 import { isOperationId } from './receipts.mjs'
 import { reportLeaseDeadline } from './report-lease.mjs'
 import { fail } from './validation.mjs'
@@ -51,31 +52,48 @@ function validAttempt(row, watch, index, rows) {
 }
 
 export function createWatchAttempts(db, settleLease) {
-  const find = db.prepare('SELECT * FROM report_lease WHERE operation_id = ? ORDER BY attempt')
+  const find = db.prepare('SELECT * FROM report_lease WHERE operation_id = ? ORDER BY attempt LIMIT 4')
+  const checkEvidence = createAttemptEvidence(db)
 
-  return (saved, watch, now) => {
+  function read(saved, watch, now) {
     if (!watch) return []
     if (!validWatch(watch, saved)) fail(503, 'unavailable')
-    let rows
-    try {
-      rows = find.all(watch.operation_id)
-    } catch (error) {
-      if (error.code === 'ERR_OUT_OF_RANGE') fail(503, 'unavailable')
-      throw error
+    let rows = find.all(watch.operation_id)
+    if (rows.length > 3 || !rows.every((row, index) => validAttempt(row, watch, index, rows))) {
+      fail(503, 'unavailable')
     }
-    if (rows.length === 0) return []
-
-    if (!rows.every((row, index) => validAttempt(row, watch, index, rows))) fail(503, 'unavailable')
 
     const latest = rows.at(-1)
-    const latestState = watch.state === 'waiting' ? settleLease(watch, latest, now) : latest.state
+    if (latest && watch.state === 'waiting') {
+      const state = settleLease(watch, latest, now)
+      if (state !== latest.state) {
+        const settled = find.all(watch.operation_id)
+        if (settled.length !== rows.length || !rows.every((row, index) =>
+          Object.entries(row).every(([key, value]) =>
+            settled[index][key] === (row === latest && key === 'state' ? state : value)))) {
+          fail(503, 'unavailable')
+        }
+        rows = settled
+      }
+    }
+
+    checkEvidence(watch, rows)
     return rows.map(row => ({
       attempt: row.attempt,
-      state: row === latest ? latestState : row.state,
+      state: row.state,
       sequence: row.sequence,
       claimedAt: row.claimed_at,
       startedAt: row.started_at,
       expiresAt: row.expires_at,
     }))
+  }
+
+  return (saved, watch, now) => {
+    try {
+      return read(saved, watch, now)
+    } catch (error) {
+      if (error.code === 'ERR_OUT_OF_RANGE') fail(503, 'unavailable')
+      throw error
+    }
   }
 }

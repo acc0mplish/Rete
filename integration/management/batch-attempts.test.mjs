@@ -214,3 +214,71 @@ for (const [label, sql] of [
     assert.deepEqual(f.snapshot(), before)
   })
 }
+
+for (const [label, sql, ...parameters] of [
+  ['missing first claim audit', "DELETE FROM report_lease_audit WHERE operation_id = ? AND attempt = 1 AND state = 'leased'"],
+  ['changed first claim audit time', `UPDATE report_lease_audit SET recorded_at = ?
+    WHERE operation_id = ? AND attempt = 1 AND state = 'leased'`, iso(1)],
+  ['duplicate first claim audit', `INSERT INTO report_lease_audit (operation_id, attempt, state, recorded_at)
+    SELECT operation_id, attempt, state, recorded_at FROM report_lease_audit
+    WHERE operation_id = ? AND attempt = 1 AND state = 'leased'`],
+  ['prior expiry audit after the next claim', `UPDATE report_lease_audit SET recorded_at = ?
+    WHERE operation_id = ? AND attempt = 1 AND state = 'expired'`, iso(60_001)],
+]) {
+  test(`selected read rejects ${label} and restores batch settlement after repair`, t => {
+    const f = fixture(t)
+    const { operationId, items } = f.batch()
+    const watchId = items[1].watchId
+    f.claim(second, 2)
+    f.time(1)
+    f.claim(first, 1).start()
+    f.time(60_000)
+    const retry = f.claim(second, 3)
+    assert.equal(retry.attempt, 2)
+    retry.start()
+
+    // Equal expiry and next claim timestamps are valid.
+    const healthy = f.read(operationId)
+    assert.deepEqual(healthy.attempts[1].attempts.map(({ state }) => state), ['expired', 'started'])
+    const plain = f.registry.watchBatch(admin, operationId)
+    const originalAudits = f.rows('report_lease_audit').filter(row => row.operation_id === watchId)
+    const originalLeases = f.rows('report_lease')
+    assert.deepEqual(originalAudits.map(({ attempt, state, recorded_at }) => [attempt, state, recorded_at]), [
+      [1, 'leased', iso(0)], [1, 'expired', iso(60_000)],
+      [2, 'leased', iso(60_000)], [2, 'started', iso(60_000)],
+    ])
+
+    assert.equal(f.inspect.prepare(sql).run(...parameters, watchId).changes, 1)
+    assert.deepEqual(f.rows('report_lease'), originalLeases)
+    assert.deepEqual(
+      f.rows('report_lease_audit').filter(row => row.operation_id === watchId && row.attempt === 2),
+      originalAudits.filter(row => row.attempt === 2),
+    )
+    assert.deepEqual(f.registry.watchBatch(admin, operationId), plain)
+
+    f.time(900_000)
+    const before = f.snapshot()
+    assert.throws(() => f.read(operationId), unavailable)
+    assert.deepEqual(f.snapshot(), before)
+
+    f.inspect.prepare('DELETE FROM report_lease_audit WHERE operation_id = ? AND attempt = 1').run(watchId)
+    const restore = f.inspect.prepare(`INSERT INTO report_lease_audit
+      (ordinal, operation_id, attempt, state, recorded_at) VALUES (?, ?, ?, ?, ?)`)
+    for (const { ordinal, attempt, state, recorded_at } of originalAudits.filter(row => row.attempt === 1)) {
+      restore.run(ordinal, watchId, attempt, state, recorded_at)
+    }
+
+    const repaired = f.read(operationId)
+    assert.equal(repaired.asOf, iso(900_000))
+    assert.deepEqual(repaired.items.map(({ state }) => state), ['expired', 'expired'])
+    assert.deepEqual(
+      repaired.attempts.map(({ attempts }) => attempts.map(({ state }) => state)),
+      [['checking'], ['expired', 'checking']],
+    )
+    assert.deepEqual(f.rows('report_lease_audit').slice(-2).map(({ state, recorded_at }) => [state, recorded_at]),
+      [['checking', repaired.asOf], ['checking', repaired.asOf]])
+    const batchAudits = f.rows('report_watch_batch_audit')
+    assert.equal(batchAudits.length, before.at(-1).length + 1)
+    assert.equal(batchAudits.at(-1).recorded_at, repaired.asOf)
+  })
+}

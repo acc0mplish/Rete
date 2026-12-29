@@ -261,3 +261,107 @@ test('clock reversal preserves interrupted watch finishing at start before its c
   assert.equal(view.watch.finishedAt, iso(100))
   assert.deepEqual(f.attempts(), view)
 })
+
+function rejectDamagedAudit(f, operationId, damage) {
+  const original = f.snapshot()
+  damage()
+  const damaged = f.snapshot()
+  assert.deepEqual(damaged.slice(0, 3), original.slice(0, 3))
+  assert.notDeepEqual(damaged[3], original[3])
+  assert.throws(f.attempts, { status: 503, code: 'unavailable' })
+  assert.deepEqual(f.snapshot(), damaged)
+
+  f.inspect.prepare('DELETE FROM report_lease_audit WHERE operation_id = ?').run(operationId)
+  const restore = f.inspect.prepare(`
+    INSERT INTO report_lease_audit (ordinal, operation_id, attempt, state, recorded_at)
+    VALUES (?, ?, ?, ?, ?)
+  `)
+  for (const row of original[3]) {
+    if (row.operation_id === operationId) {
+      restore.run(row.ordinal, row.operation_id, row.attempt, row.state, row.recorded_at)
+    }
+  }
+  assert.deepEqual(f.snapshot(), original)
+}
+
+const damagedAuditCases = [
+  ['missing claim audit', "DELETE FROM report_lease_audit WHERE state = 'leased'"],
+  ['missing start audit', "DELETE FROM report_lease_audit WHERE state = 'started'"],
+  ['changed claim time', "UPDATE report_lease_audit SET recorded_at = ? WHERE state = 'leased'", iso(1)],
+  ['changed start time', "UPDATE report_lease_audit SET recorded_at = ? WHERE state = 'started'", iso(11)],
+  ['orphan audit', `INSERT INTO report_lease_audit (operation_id, attempt, state, recorded_at)
+    SELECT operation_id, 2, state, recorded_at FROM report_lease_audit WHERE state = 'leased'`],
+  ['duplicate claim audit', `INSERT INTO report_lease_audit (operation_id, attempt, state, recorded_at)
+    SELECT operation_id, attempt, state, recorded_at FROM report_lease_audit WHERE state = 'leased'`],
+  ['start audit before claim audit', "UPDATE report_lease_audit SET ordinal = 0 WHERE state = 'started'"],
+]
+
+for (const state of ['started', 'received']) {
+  const cases = state === 'received' ? [...damagedAuditCases, [
+    'changed receipt time', "UPDATE report_lease_audit SET recorded_at = ? WHERE state = 'received'", iso(21),
+  ]] : damagedAuditCases
+  for (const [label, sql, ...params] of cases) {
+    test(`${state} attempt rejects ${label} and reads after audit repair`, t => {
+      const f = fixture(t)
+      const { watch } = f.command()
+      const claim = f.claim()
+      f.time(10)
+      assert.equal(claim.start().state, 'started')
+      f.time(20)
+      if (state === 'received') assert.deepEqual(f.report(1), { accepted: true })
+      const view = f.attempts()
+      assert.equal(view.attempts[0].state, state)
+      rejectDamagedAudit(f, watch.operationId, () => f.inspect.prepare(sql).run(...params))
+      assert.deepEqual(f.attempts(), view)
+    })
+  }
+}
+
+test('watch without attempts rejects an orphan audit', t => {
+  const f = fixture(t)
+  const { watch } = f.command()
+  const view = f.attempts()
+  assert.deepEqual(view.attempts, [])
+  rejectDamagedAudit(f, watch.operationId, () => f.inspect.prepare(`
+    INSERT INTO report_lease_audit (operation_id, attempt, state, recorded_at)
+    VALUES (?, 1, 'leased', ?)
+  `).run(watch.operationId, iso(0)))
+  assert.deepEqual(f.attempts(), view)
+})
+
+test('missing earlier claim audit rolls back expiry settlement', t => {
+  const f = fixture(t)
+  const { watch } = f.command()
+  assert.equal(f.claim().result.state, 'leased')
+  f.time(870_000)
+  assert.equal(f.claim().result.attempt, 2)
+  assert.deepEqual(f.attempts().attempts.map(row => row.state), ['expired', 'leased'])
+  f.time(900_000)
+  rejectDamagedAudit(f, watch.operationId, () => f.inspect.prepare(`
+    DELETE FROM report_lease_audit WHERE operation_id = ? AND attempt = 1 AND state = 'leased'
+  `).run(watch.operationId))
+  const view = f.attempts()
+  assert.equal(view.watch.state, 'expired')
+  assert.deepEqual(view.attempts.map(row => row.state), ['expired', 'expired'])
+})
+
+test('previous expiry audit can equal the next claim time but cannot follow it', t => {
+  const f = fixture(t)
+  const { watch } = f.command()
+  assert.equal(f.claim().result.state, 'leased')
+  f.time(60_000)
+  assert.equal(f.claim().result.attempt, 2)
+  f.time(60_001)
+  const expiry = f.inspect.prepare(`
+    SELECT recorded_at FROM report_lease_audit
+    WHERE operation_id = ? AND attempt = 1 AND state = 'expired'
+  `)
+  const view = f.attempts()
+  assert.deepEqual(view.attempts.map(row => row.state), ['expired', 'leased'])
+  assert.equal(expiry.get(watch.operationId).recorded_at, view.attempts[1].claimedAt)
+  rejectDamagedAudit(f, watch.operationId, () => f.inspect.prepare(`
+    UPDATE report_lease_audit SET recorded_at = ?
+    WHERE operation_id = ? AND attempt = 1 AND state = 'expired'
+  `).run(iso(60_001), watch.operationId))
+  assert.deepEqual(f.attempts(), view)
+})
