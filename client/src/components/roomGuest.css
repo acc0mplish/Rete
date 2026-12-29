@@ -1,0 +1,40 @@
+.room-guest {
+  --room-guest-space: var(--klic-component-field-spacing-internal, .5rem);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--room-guest-space);
+  min-inline-size: 0;
+  padding: var(--room-guest-space);
+  overflow-wrap: anywhere;
+  color: var(--klic-component-block-color-text, #132c46);
+  background: var(--klic-component-card-background-default, #fff);
+}
+
+.room-guest :is(h2, p) {
+  margin: 0;
+}
+
+.room-guest button {
+  justify-self: start;
+  max-inline-size: 100%;
+  min-block-size: var(--klic-component-button-size-default-height, 2rem);
+  padding: var(--room-guest-space);
+  border: 0;
+  border-radius: var(--klic-component-card-radius-default, .25rem);
+  color: var(--klic-component-block-color-on-accent, #fff);
+  background: var(--klic-component-button-background-default, #2641b9);
+  font: inherit;
+  white-space: normal;
+}
+
+.room-guest button:focus-visible {
+  outline: 2px solid var(--klic-component-interaction-focus-color, #1e4c8a);
+  outline-offset: 2px;
+}
+
+.room-guest svg {
+  inline-size: min(100%, 6rem);
+  block-size: auto;
+  background: var(--klic-primitive-color-blue-050, #eaf0fb);
+  fill: var(--klic-component-button-background-default, #2641b9);
+}
