@@ -1,0 +1,146 @@
+.peripheral-consent {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+}
+
+.peripheral-consent > .row-text {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+}
+
+.peripheral-consent__empty {
+  margin-block-start: var(--klic-component-field-spacing-internal, .5rem);
+  color: var(--klic-component-block-color-muted, var(--text-3, GrayText));
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.peripheral-consent__list {
+  display: grid;
+  gap: var(--klic-component-field-spacing-internal, .5rem);
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  margin: var(--klic-component-field-spacing-internal, .5rem) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.peripheral-consent__device {
+  display: grid;
+  gap: var(--klic-component-field-spacing-internal, .5rem);
+  box-sizing: border-box;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  padding: var(--klic-component-field-spacing-internal, .5rem);
+  border: 1px solid var(--klic-component-block-color-border, var(--border, GrayText));
+  border-radius: var(--klic-component-card-radius-default, var(--r-md));
+  background: var(--klic-component-block-color-surface, var(--surface-2, Canvas));
+  overflow-wrap: anywhere;
+}
+
+.peripheral-consent__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: calc(var(--klic-component-field-spacing-internal, .5rem) / 2);
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.peripheral-consent__kind {
+  min-inline-size: 0;
+  color: var(--klic-component-block-color-text, var(--text, CanvasText));
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.peripheral-consent__id {
+  min-inline-size: 0;
+  color: var(--klic-component-block-color-muted, var(--text-3, GrayText));
+  font-size: var(--klic-component-block-typography-label-font-size, var(--type-caption));
+  overflow-wrap: anywhere;
+}
+
+.peripheral-consent__status {
+  display: grid;
+  gap: 2px;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.peripheral-consent__reason {
+  color: var(--klic-component-block-color-danger, var(--bad, CanvasText));
+  font-size: var(--klic-component-block-typography-label-font-size, var(--type-caption));
+  overflow-wrap: anywhere;
+}
+
+.peripheral-consent__occupancy {
+  color: var(--klic-component-block-color-muted, var(--text-2, CanvasText));
+  font-size: var(--klic-component-block-typography-label-font-size, var(--type-caption));
+  overflow-wrap: anywhere;
+}
+
+.peripheral-consent__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--klic-component-field-spacing-internal, .5rem);
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.peripheral-consent__actions button {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  min-block-size: var(--klic-component-button-size-default-height, 2rem);
+  padding-block: 0;
+  padding-inline: var(--klic-component-field-spacing-internal, .5rem);
+  border: 1px solid var(--klic-component-block-color-control-border, var(--border-2, GrayText));
+  border-radius: var(--klic-component-card-radius-default, var(--r-md));
+  background: var(--klic-component-block-color-surface, var(--well, ButtonFace));
+  color: var(--klic-component-block-color-text, var(--text, CanvasText));
+  font: inherit;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.peripheral-consent__actions button:not(:disabled):hover {
+  border-color: var(--klic-component-block-color-control-border, var(--text-3, ButtonText));
+  background: var(--klic-component-block-color-selected, var(--press, ButtonFace));
+}
+
+.peripheral-consent__actions button:disabled {
+  border-color: var(--klic-component-block-color-border, var(--border, GrayText));
+  color: var(--klic-component-block-color-muted, var(--text-3, GrayText));
+}
+
+.peripheral-consent__actions button:focus-visible {
+  outline: calc(var(--klic-component-field-spacing-internal, .5rem) / 4) solid var(--klic-component-interaction-focus-color, var(--primary, Highlight));
+  outline-offset: calc(var(--klic-component-field-spacing-internal, .5rem) / 4);
+}
+
+@media (max-width: 390px) {
+  .peripheral-consent__actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .peripheral-consent__actions button {
+    inline-size: 100%;
+  }
+}
+
+@media (forced-colors: active) {
+  .peripheral-consent__actions button:focus-visible {
+    outline-color: Highlight;
+  }
+}
