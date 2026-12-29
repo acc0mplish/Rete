@@ -59,7 +59,7 @@ export async function selectLanguage(next: Lang, backend: Pick<Backend, "kind" |
     const storage = globalThis.localStorage;
     if (storage) {
       storage.setItem(LANGUAGE_KEY, next);
-      savedLocally = true;
+      savedLocally = storage.getItem(LANGUAGE_KEY) === next;
     }
   } catch {
     // A local storage failure must not prevent updating the native shell.
