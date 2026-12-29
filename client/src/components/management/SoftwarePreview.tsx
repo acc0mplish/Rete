@@ -1,4 +1,4 @@
-import { useCallback, useId, useMemo, useState } from "react";
+import { type ReactElement, useCallback, useId, useMemo, useState } from "react";
 import {
   createSoftwarePreviewReader, fixtureDevice, fixtureProduct, fixtureScopeRevision, type SoftwarePreviewError,
 } from "../../../management/softwarePreviewReader.ts";
@@ -84,7 +84,9 @@ function PatchPreview({ deviceId, snapshot, read, labels }: {
   </div>;
 }
 
-export function SoftwarePreview({ scopeRevision, sessionRevision, onAccessError, onRefresh }: Props) {
+export const SoftwarePreview: ((props: Props) => ReactElement) | null = function SoftwarePreview({
+  scopeRevision, sessionRevision, onAccessError, onRefresh,
+}) {
   const [open, setOpen] = useState(false);
   const [invalidated, setInvalidated] = useState(false);
   const heading = useId();
@@ -114,4 +116,4 @@ export function SoftwarePreview({ scopeRevision, sessionRevision, onAccessError,
           <PatchPreview key={snapshot.deviceId} deviceId={snapshot.deviceId} snapshot={snapshot} read={reader.posture} labels={labels} />} />}
     </div>
   </section>;
-}
+};

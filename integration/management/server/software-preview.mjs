@@ -17,14 +17,16 @@ const adminScope = (member, session) => session.principal?.id === member.id &&
   session.principal.role === 'admin' && session.permissions?.organization === true &&
   typeof session.organization?.id === 'string' && session.organization.id.length > 0 &&
   typeof session.scopeRevision === 'string' && session.scopeRevision.length > 0;
+const allowedScope = (reader, member, session) => adminScope(member, session) &&
+  session.permissions.clients === true && reader.allowsOrganization?.(session.organization.id) === true;
 const cookieOnly = req => !req.headersDistinct.authorization && Boolean(req.headers.cookie);
 
 export function softwarePreviewSession(reader, req, member, session, login) {
-  return reader && cookieOnly(req) && validLogin(login) && adminScope(member, session)
+  return reader && cookieOnly(req) && validLogin(login) && allowedScope(reader, member, session)
     ? { ...session, softwarePreviewSupported: true } : session;
 }
 
-function authorize(auth, registry, req) {
+function authorize(reader, auth, registry, req) {
   const member = cookieOnly(req) && auth.member(req);
   if (!member) throw new RequestError(401, 'unauthenticated');
   requireCurrentSession(auth, req);
@@ -32,7 +34,7 @@ function authorize(auth, registry, req) {
 
   const session = registry.me(member);
   const revisions = req.headersDistinct['x-rete-scope-revision'];
-  if (!adminScope(member, session) || revisions?.length !== 1 || revisions[0] !== session.scopeRevision) {
+  if (!allowedScope(reader, member, session) || revisions?.length !== 1 || revisions[0] !== session.scopeRevision) {
     throw new RequestError(403, 'forbidden');
   }
   return [login, member.id, member.issuer, member.subject, session.organization.id, session.scopeRevision];
@@ -53,13 +55,13 @@ export function browserQueryRouteFor(path) {
 
 async function softwarePreviewRoute(auth, registry, origin, req, res, path, reader) {
   if (!reader || req.method !== 'POST') return rejectRequest(res, 404, 'not-found');
-  const initial = authorize(auth, registry, req);
+  const initial = authorize(reader, auth, registry, req);
   const origins = req.headersDistinct.origin;
   if (origins?.length !== 1 || origins[0] !== origin) throw new RequestError(403, 'forbidden');
   if (req.url !== path || req.headersDistinct['content-type']?.length !== 1 || !hasJsonType(req)) throw invalid();
 
   function requireSamePrincipal() {
-    const current = authorize(auth, registry, req);
+    const current = authorize(reader, auth, registry, req);
     if (current.some((value, index) => value !== initial[index])) throw new RequestError(409, 'stale-session');
   }
 

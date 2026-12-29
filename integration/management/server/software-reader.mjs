@@ -2,11 +2,21 @@ import { createPatchPosture } from '../registry/patch-posture.mjs';
 import { createSoftwareInventory } from '../registry/software-report.mjs';
 import { softwareReportingAllowed } from '../registry/software-authorization.mjs';
 
-export function createSoftwareReader({ syntheticSoftwarePreview }) {
-  if (syntheticSoftwarePreview !== true) return null;
+export function createSoftwareReader(dependencies) {
+  if (dependencies.syntheticSoftwarePreview !== true) return null;
+  const productId = 'fixture-editor';
+  const organizationScope = dependencies.softwarePreviewProfile?.organizationId;
+  const consentRevision = dependencies.softwarePreviewProfile?.consentRevision;
+  function allowsOrganization(id) {
+    const profile = dependencies.softwarePreviewProfile;
+    return dependencies.syntheticSoftwarePreview === true && profile?.mode === 'synthetic' &&
+      typeof id === 'string' && id.length > 0 && id === organizationScope && profile.organizationId === id &&
+      profile.consentRevision === consentRevision &&
+      softwareReportingAllowed(profile) && profile.allowedProducts.has(productId);
+  }
+  if (!allowsOrganization(organizationScope)) return null;
   const organizationId = 'fixture-org';
   const groupId = 'fixture-group';
-  const productId = 'fixture-editor';
   const version = '1.2.0';
   const approvalRevision = 'fixture-baseline';
   const scopeRevision = 'fixture-scope';
@@ -16,7 +26,7 @@ export function createSoftwareReader({ syntheticSoftwarePreview }) {
   const observedAt = Date.now();
   const device = {
     deviceId, organizationId, groupId, generation, bindingId: 'fixture-binding',
-    management: 'managed', lifecycle: 'active', consentRevision: 1,
+    management: 'managed', lifecycle: 'active', consentRevision,
     reportingEnabled: true, inventoryConsent: true, policy: 'allow', moduleDecision: 'Allow',
     allowedProducts: new Set([productId]),
   };
@@ -86,6 +96,7 @@ export function createSoftwareReader({ syntheticSoftwarePreview }) {
     maxAgeMs: 1,
   });
   return {
+    allowsOrganization,
     list: body => inventory.listSoftwareInventory(adminKey, body),
     detail: body => inventory.readSoftwareInventory(adminKey, body.deviceId),
     posture: body => posture(adminKey, { ...selection, deviceId: body.deviceId, productId: body.productId }),

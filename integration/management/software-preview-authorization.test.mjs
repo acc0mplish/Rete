@@ -8,16 +8,23 @@ import {
 const origin = 'https://console.localhost';
 
 function routeFixture() {
-  const reader = createSoftwareReader({ syntheticSoftwarePreview: true });
   const state = {
     member: { id: 'admin', issuer: 'https://issuer.localhost', subject: 'admin' },
     login: 'a'.repeat(32), role: 'admin', organizationId: 'real-org', scopeRevision: 'real-scope',
   };
+  const reader = createSoftwareReader({
+    syntheticSoftwarePreview: true,
+    softwarePreviewProfile: {
+      mode: 'synthetic', organizationId: state.organizationId, policy: 'allow', moduleDecision: 'Allow',
+      reportingEnabled: true, inventoryConsent: true, consentRevision: 1,
+      allowedProducts: new Set(['fixture-editor']),
+    },
+  });
   const auth = { member: () => state.member, sessionRevision: () => state.login };
   const registry = {
     me: member => ({
       principal: { id: member.id, role: state.role },
-      permissions: { organization: state.role === 'admin' },
+      permissions: { organization: state.role === 'admin', clients: state.role === 'admin' },
       organization: { id: state.organizationId },
       scopeRevision: state.scopeRevision,
     }),
@@ -85,24 +92,26 @@ test('software preview requires browser cookie, real login, same origin and curr
 });
 
 test('software route discards requests when identity, organization, role or scope changes during JSON read', async () => {
-  for (const [change, status] of [
+  for (const [change, status, code] of [
     [state => { state.login = 'b'.repeat(32); }, 409],
     [state => { state.member = { ...state.member, id: 'other-admin' }; }, 409],
-    [state => { state.organizationId = 'other-org'; }, 409],
+    [state => { state.organizationId = 'other-org'; }, 403, 'forbidden'],
     [state => { state.role = 'viewer'; }, 403],
     [state => { state.scopeRevision = 'new-scope'; }, 403],
     [state => { state.member = null; }, 401],
   ]) {
-    const { state, send } = routeFixture();
-    const handler = { list: () => assert.fail('stale request reached software reader') };
+    const { state, send, reader } = routeFixture();
+    const handler = { ...reader, list: () => assert.fail('stale request reached software reader') };
     const response = await send('list', { duringBody: () => change(state), handler });
     assert.equal(response.status, status);
+    if (code) assert.deepEqual(response.body, { code });
   }
 });
 
 test('software route discards results if authorization changes at reader handoff', async () => {
   const { state, send, reader } = routeFixture();
   const handler = {
+    ...reader,
     list(body) {
       const result = reader.list(body);
       state.role = 'viewer';

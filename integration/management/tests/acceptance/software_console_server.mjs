@@ -16,6 +16,8 @@ try {
   const [, , configPath, scratch, mode] = process.argv;
   assert.equal(process.argv.length, 5);
   assert(mode === 'enabled' || mode === 'disabled');
+  const enabled = mode === 'enabled';
+  if (enabled) assert.equal(process.env.RETE_MANAGEMENT_SOFTWARE_RUNTIME, 'synthetic');
   const fixture = await loadFixture(configPath, scratch, mode);
   stage = 'port availability';
   await checkPorts();
@@ -31,8 +33,15 @@ try {
     new X509Certificate(await readFile(fixture.providerCert)).raw);
   stage = 'management startup';
   setDefaultResultOrder('ipv4first');
-  server = mode === 'enabled'
-    ? await startServer(fixture.config, { syntheticSoftwarePreview: true })
+  server = enabled
+    ? await startServer(fixture.config, {
+      syntheticSoftwarePreview: true,
+      softwarePreviewProfile: {
+        mode: 'synthetic', organizationId: fixture.config.organization.id,
+        reportingEnabled: true, inventoryConsent: true, consentRevision: 1,
+        policy: 'allow', moduleDecision: 'Allow', allowedProducts: new Set(['fixture-editor']),
+      },
+    })
     : await startServer(fixture.config);
   const finished = once(process.stdin, 'end');
   process.stdin.resume();
@@ -40,7 +49,7 @@ try {
   stage = 'fixture operation';
   await Promise.race([finished, closed.then(() => { throw new Error('Provider stopped'); })]);
 } catch {
-  console.error(`PRD-525 fixture failed during ${stage}`);
+  console.error(`PRD-572 fixture failed during ${stage}`);
   process.exitCode = 1;
 } finally {
   try {

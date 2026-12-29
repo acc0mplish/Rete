@@ -9,7 +9,14 @@ const origin = 'https://console.localhost';
 const deviceId = 'fixture-device';
 const productId = 'fixture-editor';
 
-function routeFixture(dependencies = { syntheticSoftwarePreview: true }) {
+function routeFixture(dependencies = {
+  syntheticSoftwarePreview: true,
+  softwarePreviewProfile: {
+    mode: 'synthetic', organizationId: 'real-org', policy: 'allow', moduleDecision: 'Allow',
+    reportingEnabled: true, inventoryConsent: true, consentRevision: 1,
+    allowedProducts: new Set([productId]),
+  },
+}) {
   const reader = createSoftwareReader(dependencies);
   const member = { id: 'admin', issuer: 'https://issuer.localhost', subject: 'admin' };
   const state = {
@@ -19,7 +26,7 @@ function routeFixture(dependencies = { syntheticSoftwarePreview: true }) {
   const registry = {
     me: principal => ({
       principal: { id: principal.id, role: state.role },
-      permissions: { organization: state.role === 'admin' },
+      permissions: { organization: state.role === 'admin', clients: state.role === 'admin' },
       organization: { id: state.organizationId },
       scopeRevision: state.scopeRevision,
     }),

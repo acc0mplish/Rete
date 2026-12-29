@@ -1,5 +1,5 @@
-"""Exercise PRD-525 with a fresh setup.py directory and the built management console."""
-import argparse, json, os, select, signal, subprocess, sys, tempfile
+"""Exercise PRD-572 with a fresh setup.py directory and the built management console."""
+import argparse, http.client, json, os, select, signal, ssl, stat, subprocess, sys, tempfile
 from contextlib import contextmanager
 from pathlib import Path
 sys.dont_write_bytecode = True
@@ -173,17 +173,36 @@ def check_disabled(page, expect):
     scope = check_session(page, expect, "u1", "admin", False)
     assert_hidden(page, expect)
     for path, payload in QUERIES: denied(page, path, scope, payload, 404, "not-found")
+def check_collection_denied(config):
+    fixture = config.parent
+    for name in ("ca.pem", "pc1.pem", "pc1.key"):
+        info = (fixture / name).lstat()
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077,
+                "Expected a private fixture TLS file")
+    tls = ssl.create_default_context(cafile=str(fixture / "ca.pem"))
+    tls.load_cert_chain(fixture / "pc1.pem", fixture / "pc1.key")
+    connection = http.client.HTTPSConnection("127.0.0.1", 9444, context=tls, timeout=5)
+    try:
+        connection.request("POST", API + "/software-report", "{}", {"Content-Type": "application/json"})
+        reply = connection.getresponse()
+        require((reply.status, json.loads(reply.read())) == (404, {"code": "not-found"}), "Collection route exposed")
+    finally:
+        connection.close()
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, required=True, help="Fresh setup.py server.json")
+    parser.add_argument("--enabled-config", type=Path, required=True, help="Separate fixture with opt-in UI build")
     args = parser.parse_args()
     from playwright.sync_api import expect, sync_playwright
-    config = args.config.absolute()
-    require(config.resolve(strict=True) == config, "Use the canonical fixture server.json path")
+    require(os.environ.get("RETE_MANAGEMENT_SOFTWARE_RUNTIME") == "synthetic", "Set the synthetic runtime flag")
+    configs = [args.config.absolute(), args.enabled_config.absolute()]
+    require(configs[0].parent != configs[1].parent, "Use separate fixture directories")
+    require(all(path.resolve(strict=True) == path for path in configs), "Use canonical fixture server.json paths")
     with tempfile.TemporaryDirectory(prefix="rete-software-console-") as directory, sync_playwright() as playwright:
         scratch = Path(directory).resolve()
-        for mode, exercise in (("disabled", check_disabled), ("enabled", check_enabled)):
+        for config, mode, exercise in zip(configs, ("disabled", "enabled"), (check_disabled, check_enabled)):
             with fixture(config, scratch, mode):
+                check_collection_denied(config)
                 pins = ",".join(spki_pin(config.with_name(name)) for name in ("server.pem", "provider.pem"))
                 browser = playwright.chromium.launch(channel="chrome", args=[
                     f"--ignore-certificate-errors-spki-list={pins}",
@@ -195,5 +214,5 @@ def main():
                     exercise(context.new_page(), expect)
                 finally:
                     browser.close()
-    print("PASS PRD-525 Chrome OIDC/TLS, admin inventory and posture, logout, viewer denial, and default off")
+    print("PASS PRD-572 Chrome OIDC/TLS, admin inventory and posture, logout, viewer denial, and default off")
 if __name__ == "__main__": main()

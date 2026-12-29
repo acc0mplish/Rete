@@ -16,6 +16,7 @@ import { DeviceDetail } from "./DeviceDetail.tsx";
 import { LoginView } from "./LoginView.tsx";
 import { MyLogins } from "./MyLogins.tsx";
 import { SoftwarePreview } from "./SoftwarePreview.tsx";
+import { canOpenSoftwarePreview } from "./softwareProfile.ts";
 import { ManagementHome } from "./ManagementHome.tsx";
 import { deviceReaderTarget, MemberScopes } from "./MemberScopes.tsx";
 import { TeamBookAudit } from "./TeamBookAudit.tsx";
@@ -491,9 +492,7 @@ function ConsoleSession({
         </header>
         <main className="rete-ms-main" aria-label="조직 관리">
           {!previewControls && liveSession && !checking && !backgroundCheck && browseValid && route === CLIENTS &&
-            sessionKey && sessionRevision && /^[0-9a-f]{32}$/.test(sessionRevision) &&
-            account?.principal.role === "admin" && account.permissions.clients &&
-            account.permissions.organization && account.softwarePreviewSupported === true &&
+            SoftwarePreview && sessionKey && account && sessionRevision && canOpenSoftwarePreview(account, sessionRevision) &&
             <SoftwarePreview key={JSON.stringify([sessionKey, sessionRevision, myLoginsRefresh])}
               sessionRevision={sessionRevision} scopeRevision={account.scopeRevision}
               onAccessError={onSelectionAccessError} onRefresh={refresh} />}
