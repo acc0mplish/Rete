@@ -49,3 +49,17 @@
     white-space: normal;
   }
 }
+
+.session-power-panel {
+  display: grid;
+  gap: 6px;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+}
+
+.session-power-panel button {
+  justify-self: start;
+  max-inline-size: 100%;
+  white-space: normal;
+}
