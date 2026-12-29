@@ -11,6 +11,7 @@ export type ClipboardScope = Readonly<{
   sessionId: string;
   targetId: string;
   generation: number;
+  approvalGeneration?: number;
 }>;
 
 export type ClipboardRoute = Readonly<{
@@ -49,7 +50,8 @@ const androidController: Cells<ClipboardMethod> = {
 };
 
 export function sameClipboardScope(a: ClipboardScope, b: ClipboardScope): boolean {
-  return a.sessionId === b.sessionId && a.targetId === b.targetId && a.generation === b.generation;
+  return a.sessionId === b.sessionId && a.targetId === b.targetId && a.generation === b.generation &&
+    a.approvalGeneration === b.approvalGeneration;
 }
 
 export function clipboardDecision(
@@ -67,6 +69,8 @@ export function clipboardDecision(
   if (!state || !method || typeof state.scope.sessionId !== "string" || !state.scope.sessionId ||
       typeof state.scope.targetId !== "string" || !state.scope.targetId ||
       !Number.isSafeInteger(state.scope.generation) || state.scope.generation < 0 ||
+      (state.scope.approvalGeneration !== undefined &&
+        (!Number.isSafeInteger(state.scope.approvalGeneration) || state.scope.approvalGeneration < 0)) ||
       state.capabilities[type]?.[direction] !== true) {
     return { status: "unavailable" };
   }

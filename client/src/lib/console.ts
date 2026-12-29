@@ -96,9 +96,9 @@ type Incoming =
   | { type: "hostOnline"; code: number }
   | { type: "devicePresence"; generation: number; online: number[]; offline: number[] }
   /** 被控端要这里复制的文件（见 files.ts）：列出目录 */
-  | { type: "fileList"; req: number; path: string[] }
+  | { type: "fileList"; sid?: number; offerId?: string; req: number; path: string[] }
   /** 读一块（二进制地答 `3 | req | 错误 | 数据`） */
-  | { type: "fileRead"; req: number; path: string[]; offset: number; len: number };
+  | { type: "fileRead"; sid?: number; offerId?: string; req: number; path: string[]; offset: number; len: number };
 
 /** 二进制消息的类型：这里复制的文件的内容（console.rs 的 BINARY_FILE） */
 const BINARY_FILE = 3;
@@ -157,7 +157,8 @@ export class ConsoleLink {
   /** 到控制端服务的往返时间（毫秒，平滑后） */
   private rtt: number | null = null;
   /** 这里复制的文件（最新的在后面，见 files.ts） */
-  private local: LocalFiles[] = [];
+  private retiredLegacyNames?: Set<string>;
+  private local: { files: LocalFiles; sid: number; offerId: string; legacy: boolean; current: () => boolean }[] = [];
   /** 在等的被控端的文件的一块 */
   private reads = new Map<number, { resolve: (d: Uint8Array) => void; reject: (e: FileError) => void; timer: ReturnType<typeof setTimeout> }>();
   private nextRead = 1;
@@ -209,6 +210,8 @@ export class ConsoleLink {
   }
   private onClose() {
     this.transportEpoch++;
+    this.local = [];
+    this.retiredLegacyNames = undefined;
     this.connected = false;
     this.rtt = null;
     for (const r of this.reads.values()) { clearTimeout(r.timer); r.reject("closed"); }
@@ -388,39 +391,47 @@ export class ConsoleLink {
         return;
       }
       case "fileList":
-        void this.answerList(msg.req, msg.path);
+        void this.answerList(msg.req, msg.path, msg.sid, msg.offerId);
         return;
       case "fileRead":
-        void this.answerRead(msg.req, msg.path, msg.offset, msg.len);
+        void this.answerRead(msg.req, msg.path, msg.offset, msg.len, msg.sid, msg.offerId);
         return;
     }
   }
 
-  /** 复制了这一项的那一次（新的优先） */
-  private localFor(path: string[]): LocalFiles | null {
-    for (let i = this.local.length - 1; i >= 0; i--) if (this.local[i].has(path[0] ?? "")) return this.local[i];
-    return null;
+  private localFor(path: string[], sid?: number, offerId?: string) {
+    const name = path[0] ?? "";
+    const matches = this.local.filter(o => (sid === undefined || sid === o.sid) && o.files.has(name));
+    const offer = offerId === undefined ? matches[0] : matches.find(o => o.sid === sid && o.offerId === offerId);
+    if (!offer || !offer.current()) throw "denied";
+    if (offerId === undefined && (matches.length !== 1 || !offer.legacy || offer.files.governed ||
+        this.retiredLegacyNames?.has(name))) throw "denied";
+    return offer;
   }
 
-  private async answerList(req: number, path: string[]) {
+  private async answerList(req: number, path: string[], sid?: number, offerId?: string) {
     let reply: object;
     try {
-      const files = this.localFor(path);
-      if (!files) throw "expired";
-      reply = { cmd: "fileListed", req, entries: await files.list(path) };
+      const { files, current } = this.localFor(path, sid, offerId);
+      const entries = await files.list(path, sid, current);
+      if (this.localFor(path, sid, offerId).current !== current) throw "denied";
+      files.checkAccess(sid, current);
+      reply = { cmd: "fileListed", req, entries };
     } catch (e) {
       reply = { cmd: "fileListed", req, error: fileError(e) };
     }
     this.post({ t: "send", text: JSON.stringify(reply) });
   }
 
-  private async answerRead(req: number, path: string[], offset: number, len: number) {
+  private async answerRead(req: number, path: string[], offset: number, len: number, sid?: number, offerId?: string) {
     let data: Uint8Array = new Uint8Array(0);
     let err = NO_ERROR;
     try {
-      const files = this.localFor(path);
-      if (!files) throw "expired";
-      data = await files.read(path, offset, len);
+      const { files, current } = this.localFor(path, sid, offerId);
+      const bytes = await files.read(path, offset, len, sid, current);
+      if (this.localFor(path, sid, offerId).current !== current) throw "denied";
+      files.checkAccess(sid, current);
+      data = bytes;
     } catch (e) {
       err = FILE_ERRORS.indexOf(fileError(e));
     }
@@ -581,9 +592,41 @@ export class ConsoleLink {
   // ───────────────────────── 剪贴板里的文件（见 files.ts） ─────────────────────────
 
   async offerFiles(sid: number, files: LocalFiles): Promise<void> {
-    this.local.push(files);
-    while (this.local.length > KEEP_LOCAL) this.local.shift();
-    await this.call<void>("offerFiles", { sid, items: files.items() });
+    const items = files.items(sid);
+    const channel = [...this.chans].find(([, chan]) => chan.sid === sid);
+    const legacy = !files.governed && !channel;
+    let valid = true;
+    const current = () => valid && this.connected && !this.disposed && (legacy ||
+      (!!channel && this.chans.get(channel[0]) === channel[1] && channel[1].sid === sid));
+    files.bindChannel(sid, channel?.[1], current);
+    const offerId = crypto.randomUUID();
+    const offer = { files, sid, current, offerId, legacy };
+    this.local = this.local.filter(entry => {
+      if (!entry.current()) return false;
+      try {
+        entry.files.checkAccess(entry.sid, entry.current);
+        return true;
+      } catch {
+        return false;
+      }
+    });
+    this.local.push(offer);
+    try {
+      await this.call<void>("offerFiles", { sid, items, offerId });
+      files.checkAccess(sid, current);
+      while (this.local.length > KEEP_LOCAL) {
+        const retired = this.local.shift()!;
+        if (retired.legacy) {
+          // An ID-less request cannot distinguish a reused name after eviction.
+          const names = this.retiredLegacyNames ??= new Set<string>();
+          for (const item of retired.files.items()) names.add(item.path[0]);
+        }
+      }
+    } catch (error) {
+      valid = false;
+      this.local = this.local.filter(entry => entry !== offer);
+      throw error;
+    }
   }
 
   async remoteList(sid: number, clip: number, path: string[], recursive: boolean): Promise<FileEntry[]> {

@@ -1,25 +1,17 @@
-// 剪贴板里的文件（见 crates/rete-link/src/files、console.rs 的"剪贴板里的文件"）：复制时只发清单，粘贴时才传。
-//
-// * 这里的文件（只有网页版：在画面上粘贴、拖到画面上；桌面版的本机剪贴板由 Rust 端自己同步）：
-//   LocalFiles 记着它们（File、目录的 FileSystemDirectoryEntry），公告给被控端；被控端粘贴时控制端服务来问
-//   （fileList / fileRead，console.ts 转到这里），这里读出来答；
-// * 被控端复制的文件（clipboardFiles 事件，只有网页版）：用户点"下载"时才一个个取下来（download）。
-//   Chromium 写进用户选的文件夹 / 文件（showDirectoryPicker / showSaveFilePicker，边取边写），
-//   别的浏览器在内存里拼成文件（几个文件、文件夹时打成 ZIP，不压缩）再交给浏览器下载。
+// Clipboard file offers carry metadata. Bytes are read on demand.
+
 import type { FileEntry, SessionLink } from "./api";
+import type { ClipboardApproval } from "./clipboard-reentry.ts";
 
 export { FILE_ERRORS, isPasteKey } from "./file-protocol.ts";
 
-/** 一次取多少 */
 const CHUNK = 1 << 20;
-/** 在内存里拼的（没有文件夹选择器的浏览器）最多这么大 */
 const MAX_IN_MEMORY = 1 << 30;
 
 type Node =
   | { kind: "file"; name: string; file: File | null; entry: FileSystemFileEntry | null; size: number; mtime: number | null }
   | { kind: "dir"; name: string; entry: FileSystemDirectoryEntry; children: Map<string, Node> | null };
 
-/** 名字能不能用在协议里（见 rete_proto::files::valid_name） */
 function validName(n: string): boolean {
   return n !== "" && n !== "." && n !== ".." && !/[/\\\0]/.test(n);
 }
@@ -28,12 +20,13 @@ function fileOf(entry: FileSystemFileEntry): Promise<File> {
   return new Promise((resolve, reject) => entry.file(resolve, reject));
 }
 
-/** 目录下面的一层（readEntries 一次只给一部分，读到空为止） */
-async function readDir(dir: FileSystemDirectoryEntry): Promise<FileSystemEntry[]> {
+async function readDir(dir: FileSystemDirectoryEntry, check: () => void): Promise<FileSystemEntry[]> {
   const reader = dir.createReader();
   const out: FileSystemEntry[] = [];
   for (;;) {
+    check();
     const batch = await new Promise<FileSystemEntry[]>((resolve, reject) => reader.readEntries(resolve, reject));
+    check();
     if (batch.length === 0) return out;
     out.push(...batch);
   }
@@ -45,19 +38,29 @@ function entryOf(n: Node): FileEntry {
     : { path: [n.name], kind: "dir", size: 0, mtime: null };
 }
 
-/** 这里复制的一组文件（见文件开头） */
 export class LocalFiles {
   private readonly roots: Map<string, Node>;
+  private readonly approval?: ClipboardApproval;
+  #channel?: object;
 
-  private constructor(roots: Map<string, Node>) {
+  bindChannel(sid: number, channel: object | undefined, current: () => boolean) {
+    if (!this.approval) return;
+    this.checkAccess(sid, current);
+    if (!channel || (this.#channel && this.#channel !== channel)) {
+      throw new DOMException("Clipboard channel changed", "AbortError");
+    }
+    this.#channel ??= channel;
+  }
+
+  private constructor(roots: Map<string, Node>, approval?: ClipboardApproval) {
+    this.approval = approval;
     this.roots = roots;
   }
 
-  /**
-   * 粘贴、拖放带来的文件（要在事件里同步地调用：事件结束后 DataTransfer 就空了）。目录只有拖放才拿得到。
-   * 一个都没有时为 null
-   */
-  static fromDataTransfer(dt: DataTransfer | null): LocalFiles | null {
+  // DataTransfer must be consumed synchronously during paste or drop.
+  static fromDataTransfer(dt: DataTransfer | null, approval?: ClipboardApproval | null): LocalFiles | null {
+    if (approval === null) return null;
+    approval?.check("paste-files");
     if (!dt) return null;
     const roots = new Map<string, Node>();
     for (const item of Array.from(dt.items)) {
@@ -74,37 +77,56 @@ export class LocalFiles {
         roots.set(file.name, { kind: "file", name: file.name, file, entry: null, size: file.size, mtime: file.lastModified });
       }
     }
-    return roots.size > 0 ? new LocalFiles(roots) : null;
+    return roots.size > 0 ? new LocalFiles(roots, approval) : null;
   }
 
-  /** 公告里的那几项 */
-  items(): FileEntry[] {
+  // Personal captures cannot be promoted to governed offers.
+  withClipboardApproval(approval: ClipboardApproval | null, sid: number): LocalFiles | null {
+    if (!approval) return null;
+    approval.check("paste-files", String(sid));
+    if (this.approval !== approval) throw new DOMException("Clipboard approval changed", "AbortError");
+    return this;
+  }
+
+  get governed() { return this.approval !== undefined; }
+
+  checkAccess(sid?: number, current?: () => boolean) {
+    if (!this.approval) return;
+    if (current && !current()) throw new DOMException("Clipboard channel expired", "AbortError");
+    this.approval.check("paste-files", sid === undefined ? this.approval.sessionId : String(sid));
+  }
+
+  items(sid?: number): FileEntry[] {
+    this.checkAccess(sid);
     return [...this.roots.values()].map(entryOf);
   }
 
-  /** 有没有这一项（控制端服务问的时候找是哪一次复制的） */
+  // Keep revoked names indexed so lookup cannot fall back to an older offer.
   has(name: string): boolean {
     return this.roots.has(name);
   }
 
-  private async node(path: string[]): Promise<Node | null> {
+  private async node(path: string[], check: () => void): Promise<Node | null> {
     let n = this.roots.get(path[0] ?? "") ?? null;
     for (const part of path.slice(1)) {
       if (!n || n.kind !== "dir") return null;
-      n = (await this.children(n)).get(part) ?? null;
+      n = (await this.children(n, check)).get(part) ?? null;
     }
     return n;
   }
 
-  private async children(dir: Extract<Node, { kind: "dir" }>): Promise<Map<string, Node>> {
+  private async children(dir: Extract<Node, { kind: "dir" }>, check: () => void): Promise<Map<string, Node>> {
+    check();
     if (dir.children) return dir.children;
     const map = new Map<string, Node>();
-    for (const e of await readDir(dir.entry)) {
+    for (const e of await readDir(dir.entry, check)) {
+      check();
       if (!validName(e.name)) continue;
       if (e.isDirectory) {
         map.set(e.name, { kind: "dir", name: e.name, entry: e as FileSystemDirectoryEntry, children: null });
       } else if (e.isFile) {
         const file = await fileOf(e as FileSystemFileEntry).catch(() => null);
+        check();
         if (file) map.set(e.name, { kind: "file", name: e.name, file, entry: e as FileSystemFileEntry, size: file.size, mtime: file.lastModified });
       }
     }
@@ -112,27 +134,33 @@ export class LocalFiles {
     return map;
   }
 
-  /** 列出目录（第一段是公告里的一项）下面的一层 */
-  async list(path: string[]): Promise<FileEntry[]> {
-    const n = await this.node(path);
+  async list(path: string[], sid?: number, current?: () => boolean): Promise<FileEntry[]> {
+    const check = () => this.checkAccess(sid, current);
+    check();
+    const n = await this.node(path, check);
+    check();
     if (!n || n.kind !== "dir") throw "notFound";
-    return [...(await this.children(n)).values()].map(entryOf).sort((a, b) => (a.path[0] < b.path[0] ? -1 : 1));
+    const children = await this.children(n, check);
+    check();
+    return [...children.values()].map(entryOf).sort((a, b) => (a.path[0] < b.path[0] ? -1 : 1));
   }
 
-  /** 从 offset 开始最多读 len 字节（比 len 短就是到末尾了） */
-  async read(path: string[], offset: number, len: number): Promise<Uint8Array> {
-    const n = await this.node(path);
+  async read(path: string[], offset: number, len: number, sid?: number, current?: () => boolean): Promise<Uint8Array> {
+    const check = () => this.checkAccess(sid, current);
+    check();
+    const n = await this.node(path, check);
+    check();
     if (!n || n.kind !== "file") throw "notFound";
     const file = n.file ?? (n.entry ? await fileOf(n.entry) : null);
+    check();
     if (!file) throw "notFound";
     if (file.size !== n.size) throw "changed";
-    return new Uint8Array(await file.slice(offset, offset + len).arrayBuffer());
+    const bytes = await file.slice(offset, offset + len).arrayBuffer();
+    check();
+    return new Uint8Array(bytes);
   }
 }
 
-// ───────────────────────── 下载被控端复制的文件 ─────────────────────────
-
-/** 要取下来的一项：对方那里的路径，大小 */
 interface Wanted {
   path: string[];
   kind: "file" | "dir";
@@ -142,14 +170,16 @@ interface Wanted {
 
 let nextFile = 1;
 
-/** 列出整棵树（文件夹里的链接这里表示不了，跳过） */
-async function plan(api: SessionLink, sid: number, clip: number, items: FileEntry[]): Promise<Wanted[]> {
+async function plan(api: Pick<SessionLink, "remoteList">, sid: number, clip: number, items: FileEntry[], check: () => void): Promise<Wanted[]> {
   const out: Wanted[] = [];
   for (const item of items) {
     if (item.kind === "file") out.push({ path: item.path, kind: "file", size: item.size, mtime: item.mtime });
     if (item.kind !== "dir") continue;
     out.push({ path: item.path, kind: "dir", size: 0, mtime: null });
-    for (const e of await api.remoteList(sid, clip, item.path, true)) {
+    check();
+    const entries = await api.remoteList(sid, clip, item.path, true);
+    check();
+    for (const e of entries) {
       if (e.kind !== "file" && e.kind !== "dir") continue;
       out.push({ path: [...item.path, ...e.path], kind: e.kind, size: e.size, mtime: e.mtime });
     }
@@ -157,22 +187,25 @@ async function plan(api: SessionLink, sid: number, clip: number, items: FileEntr
   return out;
 }
 
-/** 取一个文件，一块一块交给 sink */
 async function fetchFile(
-  api: SessionLink,
+  api: Pick<SessionLink, "remoteList" | "remoteRead" | "remoteClose">,
   sid: number,
   clip: number,
   w: Wanted,
   sink: (chunk: Uint8Array) => Promise<void>,
   progress: (n: number) => void,
+  check: () => void,
 ) {
   const file = nextFile++;
   try {
     let offset = 0;
     while (offset < w.size) {
+      check();
       const chunk = await api.remoteRead(sid, clip, file, w.path, w.size, w.mtime, offset, Math.min(CHUNK, w.size - offset));
+      check();
       if (chunk.length === 0) throw "io";
       await sink(chunk);
+      check();
       offset += chunk.length;
       progress(chunk.length);
     }
@@ -186,68 +219,139 @@ type Picker = {
   showSaveFilePicker?: (o?: { suggestedName?: string }) => Promise<FileSystemFileHandle>;
 };
 
-/**
- * 把被控端复制的文件（clipboardFiles 的 items）取下来（见文件开头）。`progress(已取, 一共)` 按字节。
- * 用户取消了选择框时什么也不做（返回 false）
- */
+type DownloadLink = Pick<SessionLink, "remoteList" | "remoteRead" | "remoteClose">;
+type DownloadOffer = { readonly link: DownloadLink; sid: number; clip: number; approval: ClipboardApproval; entries: FileEntry[] };
+const offers = new WeakMap<FileEntry[], DownloadOffer>();
+const issued = new WeakSet<FileEntry>();
+// Each directly dispatched entry belongs to one connection for its lifetime.
+const dispatched = new WeakMap<FileEntry, { link: DownloadLink; clips: Map<number, ClipboardApproval> }>();
+
+function copyEntries(items: FileEntry[]) {
+  return items.map(({ path, kind, size, mtime }) => ({ path: [...path], kind, size, mtime }));
+}
+
+// Bind at receipt, before the user can defer a save. Keep the paths private.
+export function captureDownloadOffer(api: DownloadLink, sid: number, clip: number, items: FileEntry[], approval: ClipboardApproval | null) {
+  if (!api || !approval || offers.has(items) || items.some(item => issued.has(item) || dispatched.has(item))) return false;
+  try {
+    approval.check("download-files", String(sid));
+    const entries = copyEntries(items);
+    for (const item of items) issued.add(item);
+    offers.set(items, { link: api, sid, clip, approval, entries });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Managed callers pass the approval captured with the offer. null means denied.
 export async function download(
-  api: SessionLink,
+  api: Pick<SessionLink, "remoteList" | "remoteRead" | "remoteClose">,
   sid: number,
   clip: number,
   items: FileEntry[],
   progress: (done: number, total: number) => void,
+  approval?: ClipboardApproval | null,
 ): Promise<boolean> {
-  const wanted = await plan(api, sid, clip, items);
+  // Legacy managed callers supply a fresh array at dispatch.
+  if (approval && !offers.has(items) && !items.some(item => issued.has(item))) {
+    let entries: FileEntry[];
+    try {
+      approval.check("download-files", String(sid));
+      entries = copyEntries(items);
+      approval.check("download-files", String(sid));
+    } catch {
+      return false;
+    }
+    for (const item of items) {
+      const prior = dispatched.get(item);
+      if (prior && prior.link !== api) return false;
+      const grant = prior?.clips.get(clip);
+      if (grant && grant !== approval) return false;
+    }
+    for (const item of items) {
+      const clips = dispatched.get(item)?.clips ?? new Map<number, ClipboardApproval>();
+      clips.set(clip, approval);
+      dispatched.set(item, { link: api, clips });
+    }
+    offers.set(items, { link: api, sid, clip, approval, entries });
+  }
+  const offer = offers.get(items);
+  if (offer) {
+    if (offer.approval !== approval || offer.sid !== sid || offer.clip !== clip) return false;
+    if (offer.link !== api) return false;
+  } else if (approval !== undefined || items.some(item => issued.has(item) || dispatched.has(item))) return false;
+  const check = () => approval?.check("download-files", String(sid));
+  try {
+    check();
+    return await downloadApproved(api, sid, clip, offer?.entries ?? items, progress, check);
+  } catch (e) {
+    if (e instanceof DOMException && e.name === "AbortError") return false;
+    throw e;
+  }
+}
+
+async function downloadApproved(
+  api: Pick<SessionLink, "remoteList" | "remoteRead" | "remoteClose">,
+  sid: number,
+  clip: number,
+  items: FileEntry[],
+  progress: (done: number, total: number) => void,
+  check: () => void,
+): Promise<boolean> {
+  const wanted = await plan(api, sid, clip, items, check);
+  check();
   const total = wanted.reduce((n, w) => n + w.size, 0);
   let done = 0;
   const step = (n: number) => progress((done += n), total);
   progress(0, total);
+  check();
   const picker = window as unknown as Picker;
   const single = wanted.length === 1 && wanted[0].kind === "file" ? wanted[0] : null;
-  try {
-    if (single && picker.showSaveFilePicker) {
-      const handle = await picker.showSaveFilePicker({ suggestedName: single.path[single.path.length - 1] });
-      const w = await handle.createWritable();
-      try {
-        await fetchFile(api, sid, clip, single, (c) => w.write(c as unknown as BufferSource), step);
-        await w.close();
-      } catch (e) {
-        await w.abort();
-        throw e;
-      }
-      return true;
+  async function write(handle: FileSystemFileHandle, want: Wanted) {
+    check();
+    const stream = await handle.createWritable();
+    try {
+      check();
+      await fetchFile(api, sid, clip, want, (bytes) => stream.write(bytes as unknown as BufferSource), step, check);
+      check();
+      await stream.close();
+    } catch (error) {
+      await stream.abort().catch(() => {});
+      throw error;
     }
-    if (!single && picker.showDirectoryPicker) {
-      const root = await picker.showDirectoryPicker({ mode: "readwrite" });
-      for (const want of wanted) {
-        let dir = root;
-        for (const part of want.path.slice(0, -1)) dir = await dir.getDirectoryHandle(part, { create: true });
-        const name = want.path[want.path.length - 1];
-        if (want.kind === "dir") {
-          await dir.getDirectoryHandle(name, { create: true });
-          continue;
-        }
-        const w = await (await dir.getFileHandle(name, { create: true })).createWritable();
-        try {
-          await fetchFile(api, sid, clip, want, (c) => w.write(c as unknown as BufferSource), step);
-          await w.close();
-        } catch (e) {
-          await w.abort();
-          throw e;
-        }
-      }
-      return true;
-    }
-  } catch (e) {
-    // 用户关掉了选择框
-    if (e instanceof DOMException && e.name === "AbortError") return false;
-    throw e;
   }
-  // 没有选择器：在内存里拼
+
+  if (single && picker.showSaveFilePicker) {
+    const handle = await picker.showSaveFilePicker({ suggestedName: single.path[single.path.length - 1] });
+    await write(handle, single);
+    return true;
+  }
+  if (!single && picker.showDirectoryPicker) {
+    const root = await picker.showDirectoryPicker({ mode: "readwrite" });
+    for (const want of wanted) {
+      let dir = root;
+      for (const part of want.path.slice(0, -1)) {
+        check();
+        dir = await dir.getDirectoryHandle(part, { create: true });
+      }
+      check();
+      const name = want.path[want.path.length - 1];
+      if (want.kind === "dir") {
+        await dir.getDirectoryHandle(name, { create: true });
+      } else {
+        const handle = await dir.getFileHandle(name, { create: true });
+        await write(handle, want);
+      }
+    }
+    check();
+    return true;
+  }
   if (total > MAX_IN_MEMORY) throw "tooLarge";
   if (single) {
     const parts: Uint8Array[] = [];
-    await fetchFile(api, sid, clip, single, async (c) => void parts.push(c), step);
+    await fetchFile(api, sid, clip, single, async (c) => void parts.push(c), step, check);
+    check();
     save(new Blob(parts as BlobPart[]), single.path[single.path.length - 1]);
     return true;
   }
@@ -259,10 +363,12 @@ export async function download(
       continue;
     }
     const parts: Uint8Array[] = [];
-    await fetchFile(api, sid, clip, want, async (c) => void parts.push(c), step);
+    await fetchFile(api, sid, clip, want, async (c) => void parts.push(c), step, check);
+    check();
     zip.file(name, parts, want.mtime);
   }
   const first = items[0]?.path[0] ?? "files";
+  check();
   save(zip.finish(), `${items.length === 1 ? first : "rete-files"}.zip`);
   return true;
 }
@@ -277,8 +383,6 @@ function save(blob: Blob, name: string) {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
-
-// ───────────────────────── ZIP（不压缩） ─────────────────────────
 
 const CRC_TABLE = (() => {
   const t = new Uint32Array(256);
@@ -296,7 +400,6 @@ export function crc32(parts: Uint8Array[]): number {
   return (c ^ 0xffffffff) >>> 0;
 }
 
-/** DOS 时间、日期（ZIP 里的修改时间，本地时间，精确到 2 秒） */
 function dosTime(ms: number | null): [number, number] {
   const d = new Date(ms ?? Date.now());
   const time = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1);
@@ -304,7 +407,6 @@ function dosTime(ms: number | null): [number, number] {
   return [time, date];
 }
 
-/** 不压缩的 ZIP（名字是 UTF-8），在内存里拼（见 download） */
 export class ZipWriter {
   private parts: BlobPart[] = [];
   private central: Uint8Array[] = [];
@@ -327,7 +429,7 @@ export class ZipWriter {
     const local = new DataView(new ArrayBuffer(30));
     local.setUint32(0, 0x04034b50, true);
     local.setUint16(4, 20, true);
-    // 第 11 位：名字是 UTF-8
+    // Bit 11 marks UTF-8 filenames.
     local.setUint16(6, 0x0800, true);
     local.setUint16(8, 0, true);
     local.setUint16(10, time, true);

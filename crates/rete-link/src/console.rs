@@ -282,6 +282,8 @@ pub enum Call {
     /// 控制台这边复制了文件（用户选中的那几项）：公告给被控端（见模块说明的"剪贴板里的文件"）
     OfferFiles {
         sid: u32,
+        #[serde(default)]
+        offer_id: Option<String>,
         items: Vec<FileEntry>,
     },
     /// 回答服务的 `fileList`
@@ -361,11 +363,17 @@ pub enum Out<'a> {
     DevicePresence(&'a DevicePresence),
     /// 被控端要控制台这边复制的文件：列出目录（答 `fileListed`）
     FileList {
+        sid: u32,
+        #[serde(rename = "offerId", skip_serializing_if = "Option::is_none")]
+        offer_id: Option<String>,
         req: u32,
         path: Vec<String>,
     },
     /// 读一块（答二进制的 `3u8 | req | 错误 | 数据`）
     FileRead {
+        sid: u32,
+        #[serde(rename = "offerId", skip_serializing_if = "Option::is_none")]
+        offer_id: Option<String>,
         req: u32,
         path: Vec<String>,
         offset: u64,
@@ -689,98 +697,10 @@ impl LocalLink {
     }
 }
 
-/// 控制台这边复制的文件（网页版：在浏览器里）：被控端来取时问控制台
-struct ConsoleFiles {
-    link: Arc<LocalLink>,
-    items: Vec<FileEntry>,
-    /// 列过的（打开时要它的大小、修改时间）：完整路径 → 样子
-    known: Mutex<HashMap<Vec<String>, FileEntry>>,
-}
-
-impl Provider for ConsoleFiles {
-    fn items(&self) -> Vec<FileEntry> {
-        self.items.clone()
-    }
-
-    fn read_dir(&self, path: &[String]) -> Result<Vec<FileEntry>, FileError> {
-        let p = path.to_vec();
-        let got = self.link.call(|req| Out::FileList { req, path: p });
-        let entries = match got {
-            Some(Reply::Listed(r)) => r?,
-            _ => return Err(FileError::Closed),
-        };
-        let mut known = self.known.lock().unwrap();
-        for e in &entries {
-            let mut full = path.to_vec();
-            full.extend(e.path.iter().cloned());
-            known.insert(full, e.clone());
-        }
-        Ok(entries)
-    }
-
-    fn open(
-        &self,
-        path: &[String],
-        offset: u64,
-    ) -> Result<(Box<dyn std::io::Read + Send>, FileEntry), FileError> {
-        let entry = match path {
-            [one] => self.items.iter().find(|i| i.name() == one).cloned(),
-            _ => self.known.lock().unwrap().get(path).cloned(),
-        }
-        .ok_or(FileError::NotFound)?;
-        let reader = ConsoleReader {
-            link: self.link.clone(),
-            path: path.to_vec(),
-            pos: offset,
-            size: entry.size,
-        };
-        Ok((
-            Box::new(reader),
-            FileEntry {
-                path: vec![entry.name().to_string()],
-                ..entry
-            },
-        ))
-    }
-}
-
-/// 控制台这边的一个文件
-struct ConsoleReader {
-    link: Arc<LocalLink>,
-    path: Vec<String>,
-    pos: u64,
-    size: u64,
-}
-
-impl std::io::Read for ConsoleReader {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        if buf.is_empty() || self.pos >= self.size {
-            return Ok(0);
-        }
-        let len = (buf.len() as u64)
-            .min(FILE_CHUNK as u64)
-            .min(self.size - self.pos) as u32;
-        let (path, offset) = (self.path.clone(), self.pos);
-        let got = self.link.call(|req| Out::FileRead {
-            req,
-            path,
-            offset,
-            len,
-        });
-        match got {
-            Some(Reply::Data(Ok(data))) => {
-                let n = data.len().min(buf.len());
-                buf[..n].copy_from_slice(&data[..n]);
-                self.pos += n as u64;
-                Ok(n)
-            }
-            Some(Reply::Data(Err(FileError::Denied))) => {
-                Err(std::io::ErrorKind::PermissionDenied.into())
-            }
-            _ => Err(std::io::Error::other("the console didn't give the file")),
-        }
-    }
-}
+mod file_offers;
+use file_offers::ConsoleFiles;
+#[cfg(test)]
+mod file_offer_tests;
 
 impl Console {
     fn handle(&mut self, text: &str) {
@@ -882,8 +802,14 @@ impl Console {
             }
             Call::Ping => Ok(Value::Null),
             Call::MeasurementFence => Ok(Value::from(crate::controller::measurement_us())),
-            Call::OfferFiles { sid, items } => {
+            Call::OfferFiles {
+                sid,
+                offer_id,
+                items,
+            } => {
                 let files = ConsoleFiles {
+                    sid,
+                    offer_id,
                     link: self.local.clone(),
                     items,
                     known: Mutex::default(),
@@ -1071,73 +997,7 @@ mod tests {
         assert_eq!(&m[8..], [2, 0, 0, 0]);
     }
 
-    /// 被控端来取控制台这边复制的文件：服务问控制台（fileList、fileRead），控制台的回答交给在等的
-    #[test]
-    fn console_files_ask_the_console() {
-        use rete_proto::files::FileKind;
-        let (out, mut rx) = outbox(16, 1 << 20);
-        let link = Arc::new(LocalLink {
-            out,
-            next: std::sync::atomic::AtomicU32::new(1),
-            pending: Mutex::default(),
-        });
-        let item = |path: &[&str], kind, size| FileEntry {
-            path: path.iter().map(|s| s.to_string()).collect(),
-            kind,
-            size,
-            mtime: None,
-            target: None,
-        };
-        let files = Arc::new(ConsoleFiles {
-            link: link.clone(),
-            items: vec![item(&["d"], FileKind::Dir, 0)],
-            known: Mutex::default(),
-        });
-        let f = files.clone();
-        let worker = std::thread::spawn(move || {
-            let listed = f.read_dir(&["d".to_string()]).unwrap();
-            assert_eq!(listed[0].name(), "x.txt");
-            let (mut r, e) = f.open(&["d".into(), "x.txt".into()], 1).unwrap();
-            assert_eq!(e.size, 5);
-            let mut out = Vec::new();
-            std::io::Read::read_to_end(&mut r, &mut out).unwrap();
-            out
-        });
-        let next = |rx: &mut mpsc::Receiver<Queued>| -> Value {
-            let q = rx.blocking_recv().unwrap();
-            let WsMessage::Text(t) = q.message else {
-                panic!()
-            };
-            serde_json::from_str(&t).unwrap()
-        };
-        let m = next(&mut rx);
-        assert_eq!(m["type"], "fileList");
-        assert_eq!(m["path"], json!(["d"]));
-        let req: Request = serde_json::from_value(json!({
-            "cmd": "fileListed", "req": m["req"],
-            "entries": [{ "path": ["x.txt"], "kind": "file", "size": 5, "mtime": null }]
-        }))
-        .unwrap();
-        let Call::FileListed {
-            req: r, entries, ..
-        } = req.call
-        else {
-            panic!()
-        };
-        link.reply(r, Reply::Listed(Ok(entries)));
-        let m = next(&mut rx);
-        assert_eq!(
-            (m["type"].as_str(), m["offset"].as_u64(), m["len"].as_u64()),
-            (Some("fileRead"), Some(1), Some(4))
-        );
-        link.reply(
-            m["req"].as_u64().unwrap() as u32,
-            Reply::Data(Ok(Bytes::from_static(b"ello"))),
-        );
-        assert_eq!(worker.join().unwrap(), b"ello");
-    }
-
-    fn outbox(messages: usize, bytes: usize) -> (Outbox, mpsc::Receiver<Queued>) {
+    pub(super) fn outbox(messages: usize, bytes: usize) -> (Outbox, mpsc::Receiver<Queued>) {
         let (tx, rx) = mpsc::channel(messages);
         let out = Outbox {
             tx,

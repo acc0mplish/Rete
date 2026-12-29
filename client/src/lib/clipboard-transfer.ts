@@ -45,7 +45,7 @@ function snapshot(state: ClipboardAccessState | undefined) {
   );
   return Object.freeze({
     scope: Object.freeze({ sessionId: state.scope.sessionId, targetId: state.scope.targetId,
-      generation: state.scope.generation }),
+      generation: state.scope.generation, approvalGeneration: state.scope.approvalGeneration }),
     platform: state.platform,
     active: state.active,
     consent: state.consent,
@@ -114,15 +114,18 @@ export function createClipboardTransfer(adapter: ClipboardAdapter) {
         entry.route.type !== route.type || entry.route.direction !== route.direction ||
         decision.status !== "allowed") {
       pending.delete(ticket);
+      entry.item = undefined;
+      entry.abort.abort();
       audit(entry.route, "rejected");
       return "rejected";
     }
 
+    const approved = state;
     entry.preparing = true;
     let outcome: Outcome;
     try {
       const send = await adapter.prepare(entry.route, decision.method, entry.abort.signal);
-      if (!pending.delete(ticket)) return "cancelled";
+      if (state !== approved || entry.abort.signal.aborted || !pending.delete(ticket)) return "cancelled";
       const item = entry.item;
       entry.item = undefined;
       if (!item) return "cancelled";
