@@ -98,7 +98,7 @@ const HAS_PRIVACY: bool = cfg!(any(windows, target_os = "macos"));
 /// 万一没人叫它，本机的显示器也不会一直黑着、键盘鼠标一直不能用
 const PRIVACY_HOLD_MAX: Duration = Duration::from_secs(90);
 /// 最后一个会话结束之后，补屏的虚拟显示器再留这么久（等断线重连）
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", test))]
 const SESSION_LINGER: Duration = Duration::from_secs(30);
 /// 会话开始时没有显示器：最多等虚拟显示器这么久
 pub const APPEAR_WAIT: Duration = Duration::from_secs(15);
@@ -285,7 +285,7 @@ impl Wanted {
     }
 
     fn leave(&mut self, id: u64, now: Instant) {
-        self.sessions.remove(&id);
+        let was_active = self.sessions.remove(&id);
         #[cfg(windows)]
         if self.controls.desktops.remove(&id) {
             displays_changed();
@@ -299,7 +299,7 @@ impl Wanted {
             // 等 host::ending 先锁屏，或者给断线的控制端重连的时间。
             self.linger = Some(now + PRIVACY_HOLD_MAX);
         }
-        if self.sessions.is_empty() {
+        if was_active && self.sessions.is_empty() {
             self.idle_since = Some(now);
         }
     }
@@ -470,7 +470,7 @@ impl Wanted {
         }
     }
 
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, target_os = "macos", test))]
     fn sessions(&self, now: Instant) -> bool {
         !self.sessions.is_empty() || self.idle_since.is_some_and(|t| now < t + SESSION_LINGER)
     }
@@ -1002,6 +1002,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_the_last_active_departure_starts_reconnect_grace() {
+        let mut w = Wanted::default();
+        let now = Instant::now();
+        w.leave(99, now);
+        assert_eq!(w.idle_since, None);
+        assert!(!w.sessions(now));
+
+        w.sessions.extend([1, 2]);
+        w.leave(1, now);
+        assert_eq!(w.idle_since, None);
+        assert!(w.sessions(now));
+
+        let last_departure = now + Duration::from_secs(1);
+        w.leave(2, last_departure);
+        assert_eq!(w.idle_since, Some(last_departure));
+        let expiry = last_departure + Duration::from_secs(30);
+        let before_expiry = expiry - Duration::from_millis(1);
+        w.leave(2, before_expiry);
+        assert_eq!(w.idle_since, Some(last_departure));
+        w.leave(99, before_expiry);
+        assert_eq!(w.idle_since, Some(last_departure));
+        assert!(w.sessions(before_expiry));
+        assert!(!w.sessions(expiry));
+
+        w.leave(1, expiry);
+        assert!(!w.sessions(expiry));
+    }
+
+    #[test]
     fn wakes_only_a_sleeping_standby_mirror_once_per_close() {
         let mut w = Wanted {
             ready: true,
@@ -1309,6 +1338,54 @@ mod tests {
         ExtensionLayout {
             size: ExtensionResolution { width, height },
             position,
+        }
+    }
+
+    #[test]
+    fn departure_preserves_the_remaining_sessions_extension() {
+        let now = Instant::now();
+        let shared_layout = layout(1080, 1920, ExtensionPosition::Left);
+        let other_layout = layout(1920, 1080, ExtensionPosition::Right);
+
+        for (departed, remaining) in [(1, 2), (2, 1)] {
+            for placement_pending in [true, false] {
+                let mut w = Wanted {
+                    running: true,
+                    usable: true,
+                    sessions: HashSet::from([1, 2]),
+                    ..Wanted::default()
+                };
+                w.set_extension(1, true, Some(shared_layout), now);
+                w.set_extension(2, true, Some(shared_layout), now);
+                assert!(w.placement_pending);
+                let expected_state = if placement_pending {
+                    ExtensionState::Starting
+                } else {
+                    // Simulate completed placement without notifying the global display watcher.
+                    w.placement_pending = false;
+                    ExtensionState::On
+                };
+                assert_eq!(w.extension(1, true, now), expected_state);
+                assert_eq!(w.extension(2, true, now), expected_state);
+
+                w.leave(departed, now);
+                assert_eq!(w.sessions, HashSet::from([remaining]));
+                assert_eq!(w.idle_since, None);
+                assert_eq!(w.extension(departed, true, now), ExtensionState::Off);
+                assert_eq!(w.extension(remaining, true, now), expected_state);
+                assert_eq!(w.extension_layout, Some(shared_layout));
+                assert_eq!(w.placement_pending, placement_pending);
+
+                w.leave(departed, now);
+                w.set_extension(departed, true, Some(other_layout), now);
+                assert_eq!(w.orient_extension(departed, true, now), None);
+                assert!(!w.position_extension(departed, ExtensionPosition::Right, now));
+                w.set_extension(departed, false, None, now);
+                assert_eq!(w.extension(departed, true, now), ExtensionState::Off);
+                assert_eq!(w.extension(remaining, true, now), expected_state);
+                assert_eq!(w.extension_layout, Some(shared_layout));
+                assert_eq!(w.placement_pending, placement_pending);
+            }
         }
     }
 

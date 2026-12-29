@@ -507,6 +507,51 @@ mod tests {
     };
 
     #[test]
+    fn manual_shared_screen_stays_enabled_until_the_last_request_is_gone() {
+        let mut plan = Plan::default();
+        let now = Instant::now();
+        let requested = Wants {
+            layout: true,
+            ..SESSION
+        };
+        let on = facts(true, true, true);
+        let off = facts(false, false, true);
+        assert_eq!(plan.step(requested, &off, now), Step::Enable);
+        assert_eq!(plan.step(requested, &on, now), Step::Idle);
+
+        // Plan sees aggregate demand. One desktop leaves and another still requests the layout.
+        let after_departure = now + SETTLE;
+        assert_eq!(plan.step(requested, &on, after_departure), Step::Idle);
+        let after_last_departure = after_departure + SETTLE;
+        assert_eq!(plan.step(NOBODY, &on, after_last_departure), Step::Disable);
+        assert_eq!(plan.step(NOBODY, &off, after_last_departure), Step::Idle);
+    }
+
+    #[test]
+    fn manual_shared_screen_survives_missing_topology_while_requested() {
+        let mut plan = Plan::default();
+        let now = Instant::now();
+        let requested = Wants {
+            layout: true,
+            ..SESSION
+        };
+        let on = facts(true, true, true);
+        assert_eq!(plan.step(requested, &on, now), Step::Idle);
+
+        let after_departure = now + SETTLE;
+        assert_eq!(plan.without_topology(requested, true, after_departure), None);
+        let after_last_departure = after_departure + SETTLE;
+        assert_eq!(
+            plan.without_topology(NOBODY, true, after_last_departure),
+            Some(Step::Disable)
+        );
+        assert_eq!(
+            plan.without_topology(NOBODY, false, after_last_departure),
+            None
+        );
+    }
+
+    #[test]
     fn explicit_layout_survives_local_hotplug_and_yields_to_isolation() {
         let t = Instant::now();
         let mut p = Plan::default();
