@@ -114,14 +114,14 @@ test("an incomplete M2-11 holds simulated GitHub closures and their downstream c
 test("local development preserves the other release, security, and organization prerequisites", () => {
   assert.ok(issues.get("CMP-24")?.blocked?.includes("M3 정책·감사 게이트"));
   const prerequisites = [
-    ["GH-108", "hard", ["CMP-05", "CMP-25"]],
-    ["GH-110", "hard", ["CMP-05", "CMP-25"]],
+    ["GH-108", "partial", ["CMP-05", "CMP-25"]],
+    ["GH-110", "partial", ["CMP-05", "CMP-25"]],
     ["GH-112", "soft", ["GH-124"]],
     ["GH-115", "hard", ["CMP-24"]],
-    ["GH-116", "hard", ["CMP-41", "CMP-43"]],
+    ["GH-116", "partial", ["CMP-41", "CMP-43"]],
     ["GH-116", "partial", ["CMP-05", "CMP-07", "CMP-24", "CMP-25"]],
-    ["GH-117", "hard", ["GH-116", "CMP-41"]],
-    ["GH-128", "hard", ["CMP-42"]],
+    ["GH-117", "partial", ["GH-116", "CMP-41"]],
+    ["GH-128", "partial", ["CMP-42"]],
     ["GH-147", "hard", ["GH-141"]],
     ["CMP-25", "hard", [byNumber.get("34") ?? "GH-34"]],
     ["CMP-25", "partial", ["CMP-24"]],
