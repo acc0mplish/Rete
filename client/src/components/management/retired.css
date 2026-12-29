@@ -123,6 +123,17 @@
   inline-size: 100%;
 }
 
+.retired-recovery-counts .org-button {
+  max-inline-size: 100%;
+  margin-block-start: calc(var(--klic-component-field-spacing-internal) / 2);
+  white-space: normal;
+}
+
+.retired-recovery-counts .org-button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
 .retired-share-audit {
   margin-block-start: var(--klic-component-field-spacing-internal);
   min-inline-size: 0;

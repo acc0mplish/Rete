@@ -1,9 +1,12 @@
-import { useId, useState } from "react";
-import type { EnrollmentEvent, Inventory, InventoryError, ManagementSession, RetiredInstallation } from "./contracts.ts";
+import { useId, useRef, useState } from "react";
+import type {
+  EnrollmentEvent, Inventory, InventoryError, ManagementSession, RetiredInstallation, RetiredRecoveryState,
+} from "./contracts.ts";
 import { GenerationComparison, EnrollmentTime } from "./GenerationComparison.tsx";
 import { RECOVERY_LABELS, RetiredRecoverySites } from "./RetiredRecoverySites.tsx";
 import { RetiredShareAudit } from "./RetiredShareAudit.tsx";
 import { readRecovery } from "./readRecovery.ts";
+import { canDrillRetired, retiredDrill } from "./retiredDrill.ts";
 import {
   buildRetiredFilters, canReadRetiredRecovery, useRetiredInventory, validRetiredGeneration,
 } from "./useRetiredInventory.ts";
@@ -109,6 +112,10 @@ export function RetiredList({ inventory, session, onAccessError, enableShareAudi
   const [site, setSite] = useState("");
   const [retiredFrom, setRetiredFrom] = useState("");
   const [retiredTo, setRetiredTo] = useState("");
+  const fromInput = useRef<HTMLInputElement>(null);
+  const toInput = useRef<HTMLInputElement>(null);
+  const [dateInputsValid, setDateInputsValid] = useState(true);
+  const [dateReset, setDateReset] = useState(0);
   const [generation, setGeneration] = useState("");
   const [includeRecovery, setIncludeRecovery] = useState(false);
   const [includeRecoverySites, setIncludeRecoverySites] = useState(false);
@@ -119,7 +126,7 @@ export function RetiredList({ inventory, session, onAccessError, enableShareAudi
   const recoveryHelpId = useId();
   const recoveryAllowed = canReadRetiredRecovery(session);
   const recoveryEnabled = recoveryAllowed && includeRecovery;
-  const datesValid = buildRetiredFilters(q, site, retiredFrom, retiredTo) !== null;
+  const datesValid = dateInputsValid && buildRetiredFilters(q, site, retiredFrom, retiredTo) !== null;
   const generationValid = validRetiredGeneration(generation);
   const dateDescription = datesValid ? dateHelpId : `${dateHelpId} ${dateErrorId}`;
   const {
@@ -127,17 +134,41 @@ export function RetiredList({ inventory, session, onAccessError, enableShareAudi
   } = useRetiredInventory(inventory, session, onAccessError);
   const sites = new Map(session.scope.sites.map(option => [option.id, option.label.trim() || option.id]));
   const expired = failure?.code === "cursor-expired";
+  const recoverySites = recoveryAllowed && filters.recovery === true && filters.recoverySites === true
+    ? page?.recoverySites
+    : undefined;
+  const draft = !datesValid ? null : buildRetiredFilters(
+    q, site, retiredFrom, retiredTo, generation, recoveryEnabled ? true : undefined,
+    recoveryEnabled && recoveryState !== "" ? recoveryState : undefined,
+    recoveryEnabled && includeRecoverySites ? true : undefined,
+  );
+
+  // Editing or clearing a partial date can leave value empty without firing change.
+  function syncDates() {
+    const from = fromInput.current;
+    const to = toInput.current;
+    if (!from || !to) return false;
+    const valid = from.validity.valid && to.validity.valid;
+    setDateInputsValid(valid);
+    setRetiredFrom(from.value);
+    setRetiredTo(to.value);
+    return valid && from.value === retiredFrom && to.value === retiredTo;
+  }
+
+  function drill(siteId: string, state: RetiredRecoveryState) {
+    if (!recoverySites || !sites.has(siteId) || !syncDates()) return;
+    const selection = retiredDrill(filters, draft, recoverySites, siteId, state);
+    if (!selection) return;
+    setSite(siteId);
+    setRecoveryState(state);
+    apply(selection);
+  }
 
   return (
     <div className="retired-list">
       <form className="retired-filters" onSubmit={event => {
         event.preventDefault();
-        const draft = buildRetiredFilters(
-          q, site, retiredFrom, retiredTo, generation, recoveryEnabled ? true : undefined,
-          recoveryEnabled && recoveryState !== "" ? recoveryState : undefined,
-          recoveryEnabled && includeRecoverySites ? true : undefined,
-        );
-        if (draft) apply(draft);
+        if (syncDates() && draft) apply(draft);
       }}>
         <label>
           기기 ID
@@ -161,15 +192,15 @@ export function RetiredList({ inventory, session, onAccessError, enableShareAudi
         </label>
         <label>
           퇴역 시작일
-          <input type="date" data-testid="retired-from" value={retiredFrom}
+          <input key={dateReset} ref={fromInput} type="date" data-testid="retired-from" value={retiredFrom}
             aria-describedby={dateDescription} aria-invalid={!datesValid}
-            onChange={event => setRetiredFrom(event.target.value)} />
+            onInput={syncDates} onChange={syncDates} onKeyUp={syncDates} onBlur={syncDates} />
         </label>
         <label>
           퇴역 종료일
-          <input type="date" data-testid="retired-to" value={retiredTo}
+          <input key={dateReset} ref={toInput} type="date" data-testid="retired-to" value={retiredTo}
             aria-describedby={dateDescription} aria-invalid={!datesValid}
-            onChange={event => setRetiredTo(event.target.value)} />
+            onInput={syncDates} onChange={syncDates} onKeyUp={syncDates} onBlur={syncDates} />
         </label>
         <p id={dateHelpId} className="retired-filter-note">
           마지막 퇴역일을 한국 시간(KST, UTC+09:00)으로 조회합니다. 시작일과 종료일을 모두 포함합니다.
@@ -219,6 +250,8 @@ export function RetiredList({ inventory, session, onAccessError, enableShareAudi
             setSite("");
             setRetiredFrom("");
             setRetiredTo("");
+            setDateInputsValid(true);
+            setDateReset(value => value + 1);
             setGeneration("");
             setIncludeRecovery(false);
             setIncludeRecoverySites(false);
@@ -254,8 +287,9 @@ export function RetiredList({ inventory, session, onAccessError, enableShareAudi
         </p>
       )}
 
-      {recoveryAllowed && filters.recoverySites === true && page?.recoverySites && (
-        <RetiredRecoverySites rows={page.recoverySites} sites={sites} />
+      {recoverySites && (
+        <RetiredRecoverySites rows={recoverySites} sites={sites}
+          canDrill={canDrillRetired(filters, draft)} onDrill={drill} />
       )}
 
       {page && page.items.length > 0 && (
