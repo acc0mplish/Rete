@@ -50,6 +50,7 @@ profile-controller = []
 profile-agent = []
 # Default-off SESSION 2 wire release flag (PRD-2 section 8 release rule).
 session2 = ["rete-proto/session2"]
+usb-serial-preview = []
 
 [dependencies]
 # wire、udp 用的（总是有）

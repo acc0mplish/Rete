@@ -86,6 +86,8 @@ pub mod tasks;
 #[cfg(feature = "client")]
 pub mod transport;
 pub mod udp;
+#[cfg(feature = "usb-serial-preview")]
+pub mod usb;
 pub mod wire;
 
 #[cfg(feature = "client")]
