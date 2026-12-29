@@ -27,7 +27,9 @@ The prior audit verification recorded 31 passing tests.
 
 - Original PRD-542 evidence lacked site-only denial for an otherwise authorized
   admin because the other-site viewer also failed the role gate. PRD-543 adds
-  that case at the operator-access boundary. Registry wiring is pending Stage 2.
+  that case at the operator-access boundary and wires it through the registry in
+  Stage 2. At `ddcd9493`, the coordinator verified 46 targeted tests, including
+  file-backed Stage 2.
 - The witness verifies deletion boundaries and surviving receipt times.
   Historical policy values and individual expired receipt times are absent.
   The fixture supplies a retention duration directly.

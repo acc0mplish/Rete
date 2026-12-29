@@ -39,5 +39,6 @@ with Node 26.
 node --test integration/management/audit-limit-revision.test.mjs integration/management/audit-limit.test.mjs integration/management/audit-operator-access.test.mjs integration/management/audit-query.test.mjs integration/management/audit-export.test.mjs integration/management/audit-privacy-e2e.test.mjs integration/management/audit-synthetic-reconciliation.test.mjs
 ```
 
-Stage 2 fixture execution is pending. Coverage uses synthetic registry data
+At `ddcd9493`, the coordinator verified 46 targeted tests, including the
+file-backed Stage 2 fixture. Coverage uses synthetic registry data
 and does not exercise a production authority provider, real SSO, or HTTP.
