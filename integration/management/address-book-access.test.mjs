@@ -11,7 +11,7 @@ import { targetFields } from './registry/address-book-history.mjs'
 import { indexMemberTeams } from './registry/member-teams.mjs'
 import { fail } from './registry/validation.mjs'
 
-export function addressBookFixture(t) {
+export function addressBookFixture(t, readMoveDestination) {
   const path = mkdtempSync(join(tmpdir(), 'rete-book-permissions-'))
   const handles = new Set()
   t.after(() => {
@@ -42,7 +42,7 @@ export function addressBookFixture(t) {
     const db = new DatabaseSync(join(path, 'book.sqlite'))
     handles.add(db)
     const book = createAddressBookAccess({
-      db, initial: seed, now: () => now, memberTeams: () => indexMemberTeams(teams),
+      db, initial: seed, readMoveDestination, now: () => now, memberTeams: () => indexMemberTeams(teams),
       organizationId: 'org', members, scope, retentionMs: 50, retainUntilFor: () => 1000,
     })
     return { ...book, db, close() { db.close(); handles.delete(db) } }
@@ -122,14 +122,17 @@ accessTest('audit failure rolls back edit, version and receipt together', t => {
 })
 
 accessTest('retention move invalidates saved grant scope even on return to the same site', t => {
-  const { book, principal, request, share, read, target, version } = addressBookFixture(t)
+  const destination = { siteId: 'west', groupId: 'b'.repeat(64) }
+  const { book, principal, request, share, read, target, version } = addressBookFixture(t, lookup => ({
+    ...lookup, destination, version: 'c'.repeat(64), allowed: true,
+    sourcePolicy: 'west-default', destinationPolicy: 'west-group',
+  }))
   const command = request('admin', 'grant', version, share('editor'))
   const root = book.change(principal('admin'), command)
   const cached = read(book, 'editor')
-  const move = book.retention.change(principal('admin'), {
-    action: 'move', target, scopeRevision: 'admin-1', editVersion: root.editVersion,
-    destination: { siteId: 'west', groupId: 'b'.repeat(64) },
-  })
+  const input = { action: 'move', target, scopeRevision: 'admin-1', editVersion: root.editVersion, destination }
+  const { previewToken } = book.retention.previewMove(principal('admin'), input)
+  const move = book.retention.change(principal('admin'), { ...input, previewToken })
   const moved = Object.fromEntries(targetFields.map(field => [field, cached[field]]))
   Object.assign(moved, { groupId: 'b'.repeat(64), scopeEpoch: move.scopeEpoch })
   assert.equal(read(book, 'editor'), null)

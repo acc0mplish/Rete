@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { createMoveProof, validGroup } from './address-book-move-proof.mjs'
 import { projectAddressBook } from './address-book-projection.mjs'
 import {
   addressBookEvent, latestTransitions, matchesDeletion, relayCode, retireAddressBookGrants,
@@ -12,16 +13,17 @@ const conflict = () => fail(409, 'stale-address-book')
 const timestamp = value => Number.isSafeInteger(value) && value >= 0
 const positive = value => timestamp(value) && value > 0
 const deadline = (at, limit, duration) => duration >= limit - at ? limit : at + duration
-const validGroup = group => group === null || (typeof group === 'string' && /^[0-9a-f]{64}$/.test(group))
 const trashItem = row => ({
   ...Object.fromEntries(targetFields.map(field => [field, row[field]])),
   alias: row.alias, editVersion: row.editVersion, recoverUntil: row.recoverUntil,
 })
 
 // transact supplies one current snapshot and its audit ledger, committing both or neither.
-export function createAddressBookRetention({ organizationId, scope, members, transact, retentionMs, retainUntilFor }) {
+export function createAddressBookRetention({ organizationId, scope, members, transact, retentionMs, retainUntilFor,
+  readMoveDestination }) {
   if (!positive(retentionMs) || typeof retainUntilFor !== 'function') throw new RangeError('invalid retention')
   const context = { organizationId, scope, members }
+  const inspectMove = createMoveProof(readMoveDestination)
 
   function validator(snapshot, events) {
     const latest = latestTransitions(events, organizationId)
@@ -44,17 +46,23 @@ export function createAddressBookRetention({ organizationId, scope, members, tra
     }
   }
 
+  function adminAccess(principal, scopeRevision) {
+    const access = scope(principal)
+    if (!access.admin) fail(403, 'forbidden')
+    if (access.revision !== scopeRevision) conflict()
+    return access
+  }
+
   function admin(principal, scopeRevision, operation) {
     return transact((snapshot, events) => {
-      const access = scope(principal)
-      if (!access.admin) fail(403, 'forbidden')
-      if (access.revision !== scopeRevision) conflict()
+      const access = adminAccess(principal, scopeRevision)
       if (snapshot.organizationId !== organizationId || !timestamp(snapshot.now)) unavailable()
       return operation(snapshot, events, access)
     })
   }
 
-  function change(principal, { action, target, editVersion, scopeRevision, destination }) {
+  function change(principal, request, preview = false) {
+    const { action, target, editVersion, scopeRevision } = request ?? {}
     if (!['delete', 'restore', 'move'].includes(action) || !target) fail(400, 'invalid-query')
     return admin(principal, scopeRevision, (snapshot, events, access) => {
       const rows = snapshot.devices.filter(row => row.organizationId === organizationId &&
@@ -70,10 +78,9 @@ export function createAddressBookRetention({ organizationId, scope, members, tra
 
       const previousSite = row.siteId
       if (action === 'move') {
-        if (!destination || !isSiteId(destination.siteId) || !validGroup(destination.groupId)) {
-          fail(400, 'invalid-query')
-        }
-        if (!access.allowed.has(destination.siteId)) unavailable()
+        const result = inspectMove(snapshot, row, access, request, () => adminAccess(principal, scopeRevision), preview)
+        if (preview) return result
+        const destination = result
         row.siteId = destination.siteId
         row.groupId = destination.groupId
       }
@@ -113,7 +120,9 @@ export function createAddressBookRetention({ organizationId, scope, members, tra
   }
 
   return {
-    change, purge,
+    change: (principal, request) => change(principal, request),
+    previewMove: (principal, request) => change(principal, { ...request, action: 'move' }, true),
+    purge,
     read: (principal, query) => transact((snapshot, events) => {
       const valid = validator(snapshot, events)
       // Keep invalid identities in the projection's duplicate checks.

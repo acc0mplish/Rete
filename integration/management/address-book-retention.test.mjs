@@ -168,3 +168,16 @@ test('missing recovery deadline after expiry never falls back to original retent
   assert.deepEqual(book.trash(admin, revision), [])
   assert.equal(saved().devices[0].state, 'deleted')
 })
+
+test('legacy snapshot without a reader stays readable and cannot move', () => {
+  const { book, row, read, saved, change } = fixture()
+  const before = structuredClone(saved())
+  const move = { action: 'move', target, editVersion: row.editVersion,
+    scopeRevision: revision, destination: { siteId: 'west', groupId: null } }
+  assert.equal(read(target).alias, row.alias)
+  assert.throws(() => book.previewMove(admin, move), denied)
+  assert.throws(() => book.change(admin, move), denied)
+  assert.deepEqual(saved(), before)
+  assert.deepEqual(book.history(admin, revision), [])
+  assert.equal(change('delete', row).scopeEpoch, 2)
+})

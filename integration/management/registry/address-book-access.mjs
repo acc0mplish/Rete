@@ -2,7 +2,7 @@ import { createAddressBookRetention } from './address-book-retention.mjs'
 import { createAddressBookPermissions } from './address-book-permissions.mjs'
 
 // A dedicated synthetic store. The caller owns the connection and supplies live authority.
-export function createAddressBookAccess({ db, initial, now, memberTeams, ...context }) {
+export function createAddressBookAccess({ db, initial, now, memberTeams, readMoveDestination, ...context }) {
   db.exec(`
     PRAGMA busy_timeout = 5000;
     CREATE TABLE IF NOT EXISTS address_book_snapshot (
@@ -62,7 +62,7 @@ export function createAddressBookAccess({ db, initial, now, memberTeams, ...cont
   }
 
   return {
-    retention: createAddressBookRetention({ ...context, transact }),
+    retention: createAddressBookRetention({ ...context, transact, readMoveDestination }),
     change: createAddressBookPermissions(context, transact),
     transact,
   }

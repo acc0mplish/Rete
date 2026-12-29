@@ -69,6 +69,10 @@ function fixture(t) {
     }
     const book = createAddressBookRetention({
       organizationId: 'org', scope, members, retentionMs: 50, retainUntilFor: () => row.retainUntil,
+      readMoveDestination: lookup => ({
+        ...lookup, destination: lookup.destination.siteId === 'east' ? east : { siteId: 'west', groupId: null },
+        version: 'c'.repeat(64), allowed: true, sourcePolicy: 'current', destinationPolicy: 'next',
+      }),
       transact: operation => transaction(() => {
         const before = body()
         const snapshot = JSON.parse(before)
@@ -131,15 +135,16 @@ test('competing revisions, scoped reassignment and restart invalidate both read 
     first.db.exec('ROLLBACK')
   }
   assert.equal(book.history(admin, 'admin-3').length, 0)
+  move.previewToken = book.previewMove(admin, move).previewToken
   const moved = book.change(admin, move)
   const updated = { ...target, ...east, scopeEpoch: moved.scopeEpoch }
   assert.throws(() => second.book.change(admin, { ...move, target: updated }), stale)
   // Return to the old scope before reading the old shortcut.
-  book.change(admin, command('move', {
-    target: updated, editVersion: moved.editVersion, scopeRevision: 'admin-3', destination: {
-      siteId: target.siteId, groupId: target.groupId,
-    },
-  }))
+  const back = command('move', {
+    target: updated, editVersion: moved.editVersion, scopeRevision: 'admin-3',
+    destination: { siteId: 'west', groupId: null },
+  })
+  book.change(admin, { ...back, previewToken: book.previewMove(admin, back).previewToken })
   assert.throws(() => second.book.change(admin, move), stale)
   assert.throws(() => withActiveGrant(shortcut, () => assert.fail('revived')), { status: 404 })
   assert.deepEqual(teamBook(reader).items, [])
@@ -161,6 +166,9 @@ test('audit write failure rolls back row changes and grant retirement', t => {
   const { db, book, current } = fixture(t).open(true)
   db.exec("CREATE TRIGGER reject_audit BEFORE INSERT ON audit BEGIN SELECT RAISE(ABORT, 'audit failure'); END")
   const before = current()
+  const move = command('move', { destination: east })
+  assert.throws(() => book.change(admin, { ...move, previewToken: book.previewMove(admin, move).previewToken }),
+    /audit failure/)
   assert.throws(() => book.change(admin, command('delete')), /audit failure/)
   assert.deepEqual(current(), before)
   assert.equal(read(book, target).alias, row.alias)
