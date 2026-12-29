@@ -6,6 +6,7 @@
 .service-audit-content,
 .service-audit-filters,
 .service-audit-rows,
+.service-audit-counts,
 .service-audit-row dl {
   display: grid;
   gap: var(--klic-component-field-spacing-internal);
@@ -49,14 +50,19 @@
   margin: 0;
 }
 
-.service-audit-rows {
+.service-audit-rows,
+.service-audit-counts {
   inline-size: 100%;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+}
+
+.service-audit-rows {
   padding: 0;
   list-style: none;
 }
 
-.service-audit-row {
+.service-audit-row,
+.service-audit-counts > div {
   min-inline-size: 0;
   padding: var(--klic-component-field-spacing-internal);
   border: 1px solid var(--klic-component-block-color-border);
@@ -76,6 +82,7 @@
 }
 
 .service-audit-row dd,
+.service-audit-counts dd,
 .service-audit-content time {
   font-variant-numeric: tabular-nums;
 }
