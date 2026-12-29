@@ -4,8 +4,12 @@ use std::net::SocketAddr;
 
 use super::PrivateOrigin;
 
+#[path = "serve_entry_tests.rs"]
+mod entry_tests;
 #[path = "serve_gate.rs"]
 mod gate;
+#[path = "serve_identity.rs"]
+mod identity;
 #[path = "serve_tests.rs"]
 mod tests;
 

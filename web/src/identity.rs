@@ -70,8 +70,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir =
-            std::env::temp_dir().join(format!("rete-web-id-{}-{nanos}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("rete-web-id-{}-{nanos}", std::process::id()));
         let path = dir.join("controller-key.txt");
         let a = load(Some(&path));
         let b = load(Some(&path));
@@ -98,3 +97,6 @@ mod session_grants;
 mod session_grants_tests;
 #[cfg(test)]
 mod session_registry;
+
+#[cfg(test)]
+pub(crate) mod serve_bridge;

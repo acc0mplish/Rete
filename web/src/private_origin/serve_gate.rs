@@ -6,6 +6,15 @@ use super::{EntryEvidence, ServePolicy};
 mod tests;
 
 impl ServePolicy<'_> {
+    pub(super) fn permits_same_origin(
+        &self,
+        evidence: EntryEvidence<'_>,
+        request: &Request<()>,
+    ) -> bool {
+        request.headers().contains_key(header::ORIGIN)
+            && Self::permits(Some(self), Some(evidence), request)
+    }
+
     fn permits(
         policy: Option<&Self>,
         evidence: Option<EntryEvidence<'_>>,
