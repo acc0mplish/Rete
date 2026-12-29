@@ -82,3 +82,7 @@ impl<H, F: FnMut() -> Option<H>> SessionHold<H, F> {
 #[cfg(test)]
 #[path = "session_hold_tests.rs"]
 mod tests;
+
+#[cfg(all(test, target_os = "macos"))]
+#[path = "session_hold_platform_tests.rs"]
+mod platform_tests;
