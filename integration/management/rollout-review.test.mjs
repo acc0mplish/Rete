@@ -116,3 +116,25 @@ test('a later report supersedes a stale review and replacement reports keep the 
   assert.deepEqual(late.targets[0], { ...current.targets[0], registration: 'replaced' })
   assert.equal(f.db.prepare('SELECT generation FROM rollout_receipt WHERE id = ?').get(a.id).generation, 1)
 })
+
+test('synthetic admission history does not change report evidence or retry selection', t => {
+  const f = fixture(t)
+  const [a] = f.devices
+  f.time(1000)
+  f.claim(a)
+  f.time(900_000)
+  const page = f.read()
+  const tables = ['report_watch', 'report_watch_batch', 'report_lease', 'rollout_receipt']
+  const before = tables.map(table => count(f.db, table))
+  const request = selection(page, a.id)
+  const retry = f.confirm(request)
+  f.review.executeSynthetic({ parentOperationId: f.operationId, operationId: retry.operationId,
+    snapshotHash: page.snapshotHash })
+  const after = f.read()
+  assert.deepEqual(after.targets, page.targets)
+  assert.deepEqual(after.counts, page.counts)
+  assert.deepEqual(after.retries, [retry])
+  assert.deepEqual(after.admissions, [{ operationId: retry.operationId, id: a.id, generation: 1,
+    decidedAt: new Date(epoch + 900_000).toISOString(), decision: 'simulated' }])
+  assert.deepEqual(tables.map(table => count(f.db, table)), before)
+})

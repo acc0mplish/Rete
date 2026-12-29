@@ -27,6 +27,9 @@ const labels = {
     busy: "Report check already active", "attempt-checking": "Attempt needs verification",
     "receipt-mismatch": "Receipt mismatch", "receipt-unmatched": "Receipt unmatched",
     "evidence-mismatch": "Evidence mismatch",
+    admissions: "Synthetic delivery history", simulated: "Simulated",
+    "role-revoked": "Administrator access revoked", "device-paused": "Installation paused",
+    "device-unavailable": "Installation unavailable", "target-excluded": "Target excluded",
   },
   ko: {
     title: "작업 결과 검토", original: "최초 확정 대상", evaluated: "근거 있는 결과",
@@ -47,6 +50,9 @@ const labels = {
     busy: "보고 확인 진행 중", "attempt-checking": "시도 확인 필요",
     "receipt-mismatch": "수신 기록 불일치", "receipt-unmatched": "일치하는 수신 기록 없음",
     "evidence-mismatch": "결과 근거 불일치",
+    admissions: "합성 전달 이력", simulated: "합성 실행",
+    "role-revoked": "관리자 권한 회수", "device-paused": "설치 정지",
+    "device-unavailable": "설치 사용 불가", "target-excluded": "대상 제외",
   },
 } as const;
 
@@ -158,6 +164,14 @@ function ReviewPanel({ projection, scope, locale, onConfirm, newOperationId }: P
       }}>{label.cancel}</button>
     </fieldset>}
     {status && <p role={status === "rejected" ? "alert" : "status"}>{label[status]}</p>}
+    {!!projection.admissions?.length && <>
+      <h3>{label.admissions}</h3>
+      <ul className="rm-review-targets">{projection.admissions.map(row =>
+        <li key={JSON.stringify([row.operationId, row.id])}>
+          <code>{row.operationId}</code> · {row.id} · {label.generation} {row.generation}
+          <p>{label[row.decision]} · <time dateTime={row.decidedAt}>{row.decidedAt}</time></p>
+        </li>)}</ul>
+    </>}
     {projection.retries.length > 0 && <>
       <h3>{label.history}</h3>
       <ul className="rm-review-targets">{projection.retries.map(retry => <li key={retry.operationId}>

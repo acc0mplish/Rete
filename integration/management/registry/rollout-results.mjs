@@ -1,6 +1,6 @@
 import { classifyRollout, prepareRolloutEvidence, verifyReceiptRequests } from './rollout-evidence.mjs'
 export { verifyReceiptRequests }
-import { isOperationId } from './receipts.mjs'
+import { actorHash, isOperationId } from './receipts.mjs'
 import { defaultTransact, loadSnapshot, reconcileRolloutRetain } from './rollout-retain.mjs'
 import { fail } from './validation.mjs'
 const missing = () => fail(404, 'not-found')
@@ -10,6 +10,33 @@ const isTimestamp = value => {
   const time = typeof value === 'string' && value.length === 24 ? Date.parse(value) : NaN
   return Number.isFinite(time) && new Date(time).toISOString() === value
 }
+function reconcileRolloutAdmission(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS rollout_admission (
+      operation_id TEXT NOT NULL, parent_operation_id TEXT NOT NULL REFERENCES rollout_snapshot(operation_id),
+      id TEXT NOT NULL, generation INTEGER NOT NULL, decided_at TEXT NOT NULL,
+      decision TEXT NOT NULL CHECK (decision IN ('simulated', 'role-revoked', 'device-paused',
+        'scope-changed', 'registration-changed', 'device-unavailable', 'target-excluded')),
+      PRIMARY KEY (operation_id, id),
+      FOREIGN KEY (parent_operation_id, id) REFERENCES rollout_target(operation_id, id)
+    ) STRICT;
+  `)
+}
+
+function rolloutAdmissionHistory(db, snapshot, access, asOf) {
+  if (access.configured?.role !== 'admin' || snapshot.actor_hash !== actorHash(access.configured)) return []
+  return db.prepare(`
+    SELECT d.operation_id AS operationId, d.id, d.generation, d.decided_at AS decidedAt, d.decision
+    FROM rollout_admission AS d
+    JOIN rollout_target AS t ON t.operation_id = d.parent_operation_id AND t.id = d.id
+      AND t.generation = d.generation
+    JOIN installation AS i ON i.id = t.id AND i.generation = t.generation AND i.active = 1
+    JOIN assignment AS a ON a.id = i.id AND a.generation = i.generation AND a.binding = t.binding
+    WHERE d.parent_operation_id = ? AND a.site = ? AND a."group" IS ? AND d.decided_at <= ?
+    ORDER BY d.decided_at, d.operation_id, t.ordinal
+  `).all(snapshot.operation_id, snapshot.site_id, snapshot.group_label, asOf).map(row => ({ ...row }))
+}
+
 export function reconcileRolloutResults(db) {
   reconcileRolloutRetain(db)
   db.exec(`
@@ -30,6 +57,7 @@ export function reconcileRolloutResults(db) {
     db.exec('ALTER TABLE rollout_result ADD COLUMN proof TEXT')
   }
   verifyReceiptRequests(db)
+  reconcileRolloutAdmission(db)
 }
 export function aggregateOutcomes(items) {
   const counts = { waiting: 0, 'in-progress': 0, failed: 0, unreported: 0, checking: 0, success: 0, total: 0 }
@@ -111,7 +139,9 @@ export function createRolloutResults({ db, organizationId, transact }) {
     const loaded = loadSnapshot(db, operationId)
     if (!loaded || loaded.snapshot.organization_id !== organizationId) missing()
     if (!access.allowed.has(loaded.snapshot.site_id)) missing()
-    return { ...evaluateRollout(db, operationId, now), scopeRevision: access.revision }
+    const results = evaluateRollout(db, operationId, now)
+    return { ...results, scopeRevision: access.revision,
+      admissions: rolloutAdmissionHistory(db, loaded.snapshot, access, results.asOf) }
   }
   return {
     collect: (access, operationId, now) => run(() => authorized(access, operationId, now)),

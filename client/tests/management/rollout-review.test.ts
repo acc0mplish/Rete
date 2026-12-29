@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { prepareRolloutRetry, retryReasons } from "../../management/rolloutReview.ts";
+import { inReviewScope, prepareRolloutRetry, retryReasons } from "../../management/rolloutReview.ts";
 import type { RolloutReviewProjection } from "../../management/rolloutReview.ts";
 
 const scope = { principalId: "admin", scopeRevision: "scope-1" };
@@ -39,4 +39,17 @@ test("rejects mixed reasons, missing or ineligible targets and mismatched scope"
   }
   assert.equal(prepareRolloutRetry({ ...review, block: "registration-changed" }, scope,
     "retry", "attempt-expired", ids), null);
+});
+
+test("synthetic admission decisions stay scoped and do not become retry reasons", () => {
+  const recorded: RolloutReviewProjection = {
+    ...review,
+    admissions: [{ operationId: "parent", id: "a", generation: 1,
+      decision: "role-revoked", decidedAt: review.asOf },
+    { operationId: "retry", id: "b", generation: 2, decision: "device-paused", decidedAt: review.asOf }],
+  };
+  assert.equal(inReviewScope(recorded, { ...scope, scopeRevision: "revoked" }), false);
+  assert.equal(inReviewScope(recorded, scope), true);
+  assert.deepEqual(retryReasons(recorded), retryReasons(review));
+  assert.equal(prepareRolloutRetry(recorded, scope, "retry", "device-paused", new Set(["b"])), null);
 });

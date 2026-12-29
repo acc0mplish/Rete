@@ -19,6 +19,12 @@ export type RolloutRetryRecord = Readonly<{
   createdAt: string;
   targets: readonly Target[];
 }>;
+export type RolloutAdmissionRecord = Target & Readonly<{
+  operationId: string;
+  decidedAt: string;
+  decision: "simulated" | "role-revoked" | "device-paused" | "scope-changed" |
+    "registration-changed" | "device-unavailable" | "target-excluded";
+}>;
 export type RolloutReviewProjection = RolloutScope & Readonly<{
   operationId: string;
   siteId: string;
@@ -32,6 +38,7 @@ export type RolloutReviewProjection = RolloutScope & Readonly<{
   block: "actor-changed" | "registration-changed" | null;
   targets: readonly ReviewTarget[];
   retries: readonly RolloutRetryRecord[];
+  admissions?: readonly RolloutAdmissionRecord[];
 }>;
 export type RolloutRetrySelection = RolloutScope & Readonly<{
   operationId: string;

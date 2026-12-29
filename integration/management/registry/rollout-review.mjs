@@ -1,3 +1,4 @@
+import { createRolloutAdmission } from './rollout-admission.mjs'
 import { actorHash, isOperationId } from './receipts.mjs'
 import { createRolloutRetain, defaultTransact, loadSnapshot } from './rollout-retain.mjs'
 import { createRolloutResults } from './rollout-results.mjs'
@@ -35,16 +36,17 @@ export function createRolloutReview({ db, organizationId, getAccess }) {
     return { access, original, targets, block }
   }
   return {
+    executeSynthetic: createRolloutAdmission({ db, organizationId, getAccess }),
     read(operationId, asOf) {
       return defaultTransact(db, () => {
         const { access, original, targets, block } = authorized(operationId)
-        const { counts, unbacked, items, asOf: evaluatedAt } = results.read(access, operationId, asOf)
+        const { counts, unbacked, items, admissions, asOf: evaluatedAt } = results.read(access, operationId, asOf)
         const { retries } = retry.history(access, operationId)
         return {
           operationId, siteId: original.siteId, group: original.group, cutoffAt: original.cutoffAt,
           snapshotHash: original.snapshotHash, targetCount: original.targetCount,
           principalId: access.configured.id, scopeRevision: access.revision, asOf: evaluatedAt,
-          block, counts, unbacked,
+          block, counts, unbacked, admissions,
           targets: targets.map((target, index) => {
             const { outcome, reason, attempt, sequence, receivedAt, evidenceBacked } = items[index]
             return { ...target, outcome, reason, attempt, sequence, receivedAt, evidenceBacked }
