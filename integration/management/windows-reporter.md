@@ -69,15 +69,40 @@ replaces the previous revision, including an abandoned run slot. In-flight
 network requests cannot be recalled. If the process stops between server
 acceptance and the SQLite commit, reconcile with the existing server receipt.
 
+## PRD-468 synthetic registry proof
+
+On Linux or macOS, run the Node tests with a Node version that supports
+`node:sqlite`:
+
+```sh
+node --test integration/management/windows-reporter-secure.test.mjs integration/management/windows-reporter-handoff.test.mjs
+```
+
+Each child opens its own connection to the shared reporter database. IPC
+connects the existing runner callbacks to a parent-owned `createRegistry`
+using temporary SQLite files and synthetic fingerprints. The parent supplies
+the fixture fingerprint at the registry API boundary. There are no sockets,
+TLS handshakes, certificates, or HTTP authentication in this proof.
+
+The race covers service versus tray and two contenders for the same tray
+owner. It checks lease attempt, installation binding, operation, sequence,
+single receipt, and the durable local result after reopening. The actual
+registry returns idle for a completed watch. A separate assertion through the
+reopened ownership state checks that the existing result cannot be overwritten.
+
+The handoff holds the acceptance reply in IPC while ownership changes. An
+old tray cannot commit locally after logout or release the new tray's slot.
+SIGTERM after server acceptance leaves the local slot abandoned and the result
+unrecorded. After registry reopen and owner replacement, the server receipt
+survives and the same sequence is rejected. Re-registration fences the old
+fingerprint, generation, and owner, and permits a fresh sequence for the new
+binding. Sequence reservation is an in-memory fixture assertion. Recovery
+here does not synthesize a missing local result from a server receipt.
+
 ## Remaining
 
 - Installer and Windows service/tray lifecycle wiring, ACL provisioning, and
   integration with the reporter's sequence store. The existing POSIX
   `report.mjs --watch-once` entry point keeps its platform guard.
-- Execute the synthetic tests in `windows-reporter.test.mjs` and
-  `windows-reporter-recovery.test.mjs`. They use separate connections to an
-  on-disk database, reconnect after an abandoned run, and cover owner turnover,
-  late acknowledgement, and single completion. Synthetic report envelopes use
-  fixture IDs and a version marker. Transport callbacks use no sockets.
-- Validate independent OS processes and real Windows service/tray startup,
-  login, logoff, restart, and ACL behavior before rollout.
+- Validate real Windows service/tray startup, login, logoff, restart, ACL
+  behavior, and certificate-backed transport before rollout.
