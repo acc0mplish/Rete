@@ -16,6 +16,11 @@ export type JournalTarget = {
   attempts: readonly ReportWatchAttempt[];
 };
 
+export type JournalRecovery = {
+  state: string;
+  localSequence: string;
+};
+
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 function positiveInteger(value: string): number | null {
@@ -27,7 +32,9 @@ function positiveInteger(value: string): number | null {
 export function compareJournal(
   target: JournalTarget,
   fields: JournalFields,
-): "invalid" | "device" | "generation" | "operation" | "attempt" | "sequence" | "received" | "unconfirmed" {
+  recovery?: JournalRecovery,
+): "invalid" | "device" | "generation" | "operation" | "attempt" | "sequence" |
+   "checking" | "inconsistent" | "received" | "unconfirmed" {
   const { id, operationId, phase } = fields;
   const generation = positiveInteger(fields.generation);
   const attempt = positiveInteger(fields.attempt);
@@ -39,6 +46,12 @@ export function compareJournal(
     (phase !== "starting" && phase !== "sending" && phase !== "accepted")
   ) return "invalid";
 
+  const hasRecovery = recovery !== undefined && (recovery.state !== "" || recovery.localSequence !== "");
+  const localSequence = hasRecovery ? positiveInteger(recovery.localSequence) : null;
+  if (hasRecovery && (
+    (recovery.state !== "recorded" && recovery.state !== "checking") || localSequence === null
+  )) return "invalid";
+
   if (id !== target.id) return "device";
   if (generation !== target.generation) return "generation";
   if (operationId !== target.operationId) return "operation";
@@ -47,6 +60,9 @@ export function compareJournal(
   const [match] = matches;
   if (matches.length !== 1 || match === undefined) return "attempt";
   if (match.sequence !== sequence) return "sequence";
+
+  if (hasRecovery && recovery.state === "checking") return "checking";
+  if (localSequence !== null && (localSequence < sequence || phase !== "accepted")) return "inconsistent";
 
   return match.state === "received" && phase === "accepted" ? "received" : "unconfirmed";
 }

@@ -1,0 +1,5 @@
+# PRD-310 현장 점검 명령의 결과와 서버 시도 대조 (#59 #71)
+기기 상세의 현장 저널 대조에서 관리자가 watch-recovery.mjs의 state와 localSequence도 선택 입력한다. 기존 수동 필드만 입력할 때는 기존 대조를 보존한다. 원문 붙여넣기·저장·전송·자동 재시도 없음.
+- B1 client/tests/management/journalComparison.test.ts만. compareJournal(target,fields, recovery?) 세 번째 선택 인자 {state:string,localSequence:string} 추가 예정. 잘못된 형식, 순번 뒤처짐, checking 보류, 정상 recorded, 이전 키 불일치 및 기존 2인자 호환 assertion RED. 기존 검사 유지.
+- B2 client/src/components/management/journalComparison.ts 및 JournalComparison.tsx만. compareJournal 추가 인자는 생략 가능. state recorded 또는 checking 및 기존 양의 안전 정수 규칙을 적용한 localSequence만 허용, 일부만 입력·잘못된 값은 invalid. 기존 키·시도·순번 검증 후 checking은 "checking", recorded이지만 localSequence가 예정 순번보다 작거나 phase가 accepted 아님은 "inconsistent". 나머지 기존 판단 유지. 두 값이 모두 비면 기존 호출. UI에 선택 필드 journal-state(select 빈 값/recorded/checking), journal-local-sequence 추가. 현장 명령 결과를 사용할 때 둘 다 입력, 확인 중·불일치 시 작업 재실행 금지와 현장 확인 안내. 기존 KLIC 스타일. 변경 시 결과 해제, 초기화·닫기·대상 변경 시 값 폐기. 입력값을 저장·전송하지 않는다.
+B1 RED 후 B2. 메인 실제 OIDC·임시 보고기 320px 검증.

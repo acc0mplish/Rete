@@ -29,6 +29,53 @@ const target: JournalTarget = {
   attempts: [received],
 };
 
+test("rejects malformed or partial recovery input", () => {
+  const invalidRecovery = [
+    { state: "unknown", localSequence: "42" },
+    { state: "Recorded", localSequence: "42" },
+    { state: "", localSequence: "42" },
+    { state: "recorded", localSequence: "" },
+    ...["0", "-42", "042", "4.2e1", "42 ", "9007199254740992"].map(
+      (localSequence) => ({ state: "recorded", localSequence }),
+    ),
+  ];
+
+  for (const recovery of invalidRecovery) {
+    assert.equal(compareJournal(target, fields, recovery), "invalid", JSON.stringify(recovery));
+  }
+});
+
+test("recorded recovery requires an accepted phase and a current local sequence", () => {
+  assert.equal(compareJournal(target, fields, { state: "recorded", localSequence: "41" }), "inconsistent");
+  assert.equal(compareJournal(target, { ...fields, phase: "sending" }, {
+    state: "recorded",
+    localSequence: "42",
+  }), "inconsistent");
+  assert.equal(compareJournal(target, fields, { state: "recorded", localSequence: "42" }), "received");
+});
+
+test("checking recovery holds matching attempts for field verification", () => {
+  assert.equal(compareJournal(target, fields, { state: "checking", localSequence: "41" }), "checking");
+});
+
+test("recovery state cannot override older keys or a mismatched attempt or sequence", () => {
+  for (const state of ["checking", "recorded"]) {
+    const recovery = { state, localSequence: "41" };
+    assert.equal(compareJournal(target, { ...fields, generation: "1" }, recovery), "generation");
+    assert.equal(compareJournal(target, { ...fields, attempt: "2" }, recovery), "attempt");
+    assert.equal(compareJournal(target, { ...fields, sequence: "43" }, recovery), "sequence");
+  }
+});
+
+test("omitted and blank recovery preserve manual comparison", () => {
+  const blank = { state: "", localSequence: "" };
+  const sending = { ...fields, phase: "sending" };
+  assert.equal(compareJournal(target, fields), "received");
+  assert.equal(compareJournal(target, sending), "unconfirmed");
+  assert.equal(compareJournal(target, fields, blank), "received");
+  assert.equal(compareJournal(target, sending, blank), "unconfirmed");
+});
+
 test("invalid journal input takes precedence over key mismatches", () => {
   const invalidValues: Record<keyof JournalFields, readonly string[]> = {
     id: ["", "device 001", "device\t001", "device-001\n", "device.001", "x".repeat(65)],
