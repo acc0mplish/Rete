@@ -63,6 +63,7 @@ import { SESSION_REVISION_HEADER, validSessionRevision } from "./sessionIdentity
 import { teamBookRequest } from "./teamBook.ts";
 import { myLoginsRequest } from "./myLogins.ts";
 import { teamBookAuditPath, validTeamBookAuditCursor, validTeamBookAuditPage } from "./teamBookAudit.ts";
+import { parseTrustRolloutJson, trustRolloutRequest } from "./trustRollout.ts";
 const API = "/api/management";
 const UNAVAILABLE = { status: 503, code: "unavailable" } as const;
 const FORBIDDEN = { status: 403, code: "forbidden" } as const;
@@ -77,7 +78,6 @@ const REQUEST_OPTIONS = {
   redirect: "error",
   mode: "same-origin",
 } as const;
-
 function responseError(status: number, code: unknown): InventoryError {
   switch (status) {
     case 400: return { status, code: code === "cursor-expired" ? code : "invalid-query" };
@@ -121,7 +121,9 @@ async function get<T>(
       if (response.status !== 401 && response.status !== 403) signal?.throwIfAborted();
       return { ok: false, error: responseError(response.status, body?.code) };
     }
-    const data = await response.json() as T;
+    const data = (path === "/trust-rollout" || path.startsWith("/trust-rollout?")
+      ? parseTrustRolloutJson(await response.text())
+      : await response.json()) as T;
     signal?.throwIfAborted();
     onSuccessHeaders?.(response.headers);
     return { ok: true, data };
@@ -130,7 +132,6 @@ async function get<T>(
     return { ok: false, error: UNAVAILABLE };
   }
 }
-
 function checkRevision<T extends { readonly scopeRevision: ScopeRevision }>(
   result: InventoryResult<T>,
   expected: ScopeRevision,
@@ -270,6 +271,7 @@ async function requestSiteReview(
   }
 }
 export const inventory: Inventory<LiveInventoryRequest> = {
+  getTrustRollout: trustRolloutRequest(get),
   ...relayNoticeMethods(API, REQUEST_OPTIONS, responseError),
   myLogins: myLoginsRequest(API, REQUEST_OPTIONS, responseError),
   teamBook: teamBookRequest(API, REQUEST_OPTIONS, responseError),

@@ -1,5 +1,6 @@
 import type { RelayNoticeInventory } from "./relayNoticeTypes.ts";
 import type { LinuxPreflight } from "./linuxCapturePath.ts";
+import type { TrustRolloutInventory } from "./trustRolloutTypes.ts";
 export type * from "./relayNoticeTypes.ts";
 export type ReportedFeatureStatus =
   | "available"
@@ -12,7 +13,6 @@ export type FeatureStatus = ReportedFeatureStatus | "unknown";
 export const CONTRACT_VERSION = 1;
 export const DEFAULT_PAGE_SIZE = 50;
 export const MAX_PAGE_SIZE = 100;
-
 const POLICY_COMPARISONS = [
   "terminal:same", "terminal:different", "terminal:unverified",
   "clipboard.text-image:same", "clipboard.text-image:different", "clipboard.text-image:unverified",
@@ -1570,7 +1570,8 @@ export interface AssetBatch {
   readonly items: readonly { readonly id: string; readonly record: AssetRecord | null }[];
 }
 
-export interface Inventory<Request extends LiveInventoryRequest = InventoryRequest> extends RelayNoticeInventory {
+export interface Inventory<Request extends LiveInventoryRequest = InventoryRequest>
+  extends RelayNoticeInventory, TrustRolloutInventory {
   myLogins?(expected: MyLoginsPage | null, request: {
     readonly scopeRevision: ScopeRevision;
     readonly sessionRevision: string;
@@ -1733,7 +1734,6 @@ export interface SiteReviewAccess {
  * detail IDs behind the same 404 as unknown IDs.
  */
 export type CreateInventory = () => Inventory;
-
 export type LoadState<Value> =
   | { readonly kind: "loading" }
   | { readonly kind: "error"; readonly error: InventoryError }

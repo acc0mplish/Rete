@@ -285,7 +285,7 @@ function ScopeList({
 
 function OrganizationContent({
   session, refreshing, onBrowseClients, onboardingQueue, enrollmentAudit, retiredInventory, receiptHistory,
-  serviceAuditSummary, groupHealth, siteReviewQueue, memberScopes, assetLookup,
+  serviceAuditSummary, groupHealth, siteReviewQueue, memberScopes, assetLookup, trustRollout,
 }: {
   readonly session: ManagementSession;
   readonly refreshing: boolean;
@@ -299,6 +299,7 @@ function OrganizationContent({
   readonly siteReviewQueue: ReactNode;
   readonly memberScopes: ReactNode;
   readonly assetLookup: ReactNode;
+  readonly trustRollout: ReactNode;
 }) {
   const { navigation, destination, showNavigation } = useOrganizationNavigation({
     asset: assetLookup,
@@ -512,6 +513,7 @@ function OrganizationContent({
         </section>
       </div>)}
 
+      {trustRollout}
       {destination("health", groupHealth)}
       {destination("review", siteReviewQueue)}
       {destination("onboarding", onboardingQueue)}
@@ -534,12 +536,12 @@ function OrganizationContent({
 
 export function OrganizationView({
   organization, onRetry, onBrowseClients, onboardingQueue, enrollmentAudit, retiredInventory, receiptHistory,
-  serviceAuditSummary, groupHealth, siteReviewQueue, memberScopes, assetLookup,
-}: OrganizationViewProps) {
+  serviceAuditSummary, groupHealth, siteReviewQueue, memberScopes, assetLookup, trustRollout,
+}: OrganizationViewProps & { readonly trustRollout?: ReactNode }) {
   if (organization.kind === "loading") return <OrganizationLoading />;
   if (organization.kind === "error") return <OrganizationError error={organization.error} onRetry={onRetry} />;
   return <OrganizationContent session={organization.data} refreshing={organization.refreshing}
     onBrowseClients={onBrowseClients} onboardingQueue={onboardingQueue} enrollmentAudit={enrollmentAudit}
     retiredInventory={retiredInventory} receiptHistory={receiptHistory} serviceAuditSummary={serviceAuditSummary}
-    groupHealth={groupHealth} siteReviewQueue={siteReviewQueue} memberScopes={memberScopes} assetLookup={assetLookup} />;
+    groupHealth={groupHealth} siteReviewQueue={siteReviewQueue} memberScopes={memberScopes} assetLookup={assetLookup} trustRollout={trustRollout} />;
 }

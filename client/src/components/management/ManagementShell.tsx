@@ -18,6 +18,7 @@ import { ManagementHome } from "./ManagementHome.tsx";
 import { deviceReaderTarget, MemberScopes } from "./MemberScopes.tsx";
 import { TeamBookAudit } from "./TeamBookAudit.tsx";
 import { OrganizationView } from "./OrganizationView.tsx";
+import { OrganizationTrustRollout } from "./TrustRollout.tsx";
 import { BulkPreflight } from "./BulkPreflight.tsx";
 import { PolicyPreviewPanel } from "./PolicyPreviewPanel.tsx";
 import { ReceiptHistory } from "./ReceiptHistory.tsx";
@@ -474,7 +475,9 @@ function ConsoleSession({
             ? concealed && !backgroundCheck ? null : account.permissions.organization
               ? <OrganizationView key={liveSession ? sessionKey : undefined} organization={{ kind: "ready", data: account,
                 refreshing: session.kind === "ready" && session.refreshing }} onRetry={refresh}
-                onBrowseClients={onBrowseClients}
+                onBrowseClients={onBrowseClients} trustRollout={<OrganizationTrustRollout inventory={inventory} account={account}
+                  sessionKey={sessionKey} sessionRevision={sessionRevision} liveSession={liveSession}
+                  checking={checking} onAccessError={onSelectionAccessError} />}
                 assetLookup={mountAdminPanels && inventory.getAssetLookup && (
                     <AssetLookup key={JSON.stringify(["AssetLookup", sessionKey, refreshVersion])}
                       inventory={inventory} session={account} onAccessError={onAssetAccessError} />
