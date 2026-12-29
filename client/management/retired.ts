@@ -1,4 +1,6 @@
-import type { EnrollmentEvent, RetiredPage, RetiredQuery } from "../src/components/management/contracts.ts";
+import type {
+  EnrollmentEvent, RetiredPage, RetiredQuery, RetiredRecoveryState,
+} from "../src/components/management/contracts.ts";
 
 const PAGE_SIZE = 20;
 const MAX_CURSOR_LENGTH = 512;
@@ -33,7 +35,7 @@ export function validRetiredDates(query: RetiredDates): boolean {
 }
 
 export function retiredPath({
-  q, site, cursor, retiredFrom, retiredTo, generation, recovery, recoveryState,
+  q, site, cursor, retiredFrom, retiredTo, generation, recovery, recoveryState, recoverySites,
 }: RetiredQuery): string {
   const params = new URLSearchParams();
   if (q !== "") params.set("q", q);
@@ -45,6 +47,7 @@ export function retiredPath({
   if (recovery === true) {
     params.set("recovery", "1");
     if (recoveryState !== undefined) params.set("recoveryState", recoveryState);
+    if (recoverySites === true) params.set("recoverySites", "1");
   }
   return params.size ? "/retired?" + params : "/retired";
 }
@@ -69,9 +72,50 @@ function validRecoveryState(value: unknown): boolean {
   return value === "pending" || value === "confirmed" || value === "unknown";
 }
 
-export function validRetiredRecovery({ recovery, recoveryState }: RetiredQuery): boolean {
-  if (recovery === true) return recoveryState === undefined || validRecoveryState(recoveryState);
-  return recovery === undefined && recoveryState === undefined;
+export function validRetiredRecovery({ recovery, recoveryState, recoverySites }: RetiredQuery): boolean {
+  if (recovery === true) {
+    return (recoveryState === undefined || validRecoveryState(recoveryState)) &&
+      (recoverySites === undefined || recoverySites === true);
+  }
+  return recovery === undefined && recoveryState === undefined && recoverySites === undefined;
+}
+
+const RECOVERY_STATES = ["pending", "confirmed", "unknown"] as const;
+
+function validRecoverySites(data: RetiredPage, query: RetiredQuery): boolean {
+  const { recoverySites, items, total } = data;
+  const { site, recoveryState } = query;
+  if (!Array.isArray(recoverySites)) return false;
+
+  const remaining = new Map<string, Record<RetiredRecoveryState, number>>();
+  let previousSite: string | undefined;
+  let sum = 0;
+  let matching = 0;
+  for (const row of recoverySites) {
+    if (row == null || typeof row !== "object" || Array.isArray(row) ||
+        Object.keys(row).length !== 4 || !Object.hasOwn(row, "siteId") ||
+        !nonempty(row.siteId) || (previousSite !== undefined && row.siteId <= previousSite) ||
+        (site !== null && row.siteId !== site)) return false;
+
+    for (const state of RECOVERY_STATES) {
+      if (!Object.hasOwn(row, state) || !Number.isSafeInteger(row[state]) || row[state] < 0) return false;
+    }
+    const rowSum = row.pending + row.confirmed + row.unknown;
+    if (rowSum === 0) return false;
+    sum += rowSum;
+    if (!Number.isSafeInteger(sum)) return false;
+    matching += recoveryState === undefined ? rowSum : row[recoveryState];
+    remaining.set(row.siteId, { pending: row.pending, confirmed: row.confirmed, unknown: row.unknown });
+    previousSite = row.siteId;
+  }
+  if (matching !== total) return false;
+
+  for (const { siteId, recoveryAtRetirement } of items) {
+    const counts = remaining.get(siteId);
+    if (counts === undefined || recoveryAtRetirement === undefined || counts[recoveryAtRetirement] === 0) return false;
+    counts[recoveryAtRetirement]--;
+  }
+  return true;
 }
 
 export function validRetiredPage(data: RetiredPage, query: RetiredQuery): boolean {
@@ -80,13 +124,16 @@ export function validRetiredPage(data: RetiredPage, query: RetiredQuery): boolea
   const hasGeneration = generation !== undefined;
   const includeRecovery = recovery === true;
   const hasRecoveryState = recoveryState !== undefined;
-  const pageKeyCount = 4 + Number(hasGeneration) + Number(includeRecovery) + Number(hasRecoveryState);
+  const hasRecoverySites = query.recoverySites === true;
+  const pageKeyCount = 4 + Number(hasGeneration) + Number(includeRecovery) +
+    Number(hasRecoveryState) + Number(hasRecoverySites);
   if (!(start < end) || !validRetiredRecovery(query)) return false;
   if (!nonempty(data?.scopeRevision) || Object.keys(data).length !== pageKeyCount ||
       Object.prototype.hasOwnProperty.call(data, "generation") !== hasGeneration ||
       data.generation !== generation || (hasGeneration && !validGeneration(generation)) ||
       Object.hasOwn(data, "recovery") !== includeRecovery || data.recovery !== recovery ||
       Object.hasOwn(data, "recoveryState") !== hasRecoveryState || data.recoveryState !== recoveryState ||
+      Object.hasOwn(data, "recoverySites") !== hasRecoverySites ||
       !Number.isSafeInteger(data.total) || !Array.isArray(data.items) ||
       data.items.length > PAGE_SIZE || data.items.length > data.total) return false;
 
@@ -131,5 +178,5 @@ export function validRetiredPage(data: RetiredPage, query: RetiredQuery): boolea
     }
     ids.add(row.id);
   }
-  return true;
+  return !hasRecoverySites || validRecoverySites(data, query);
 }

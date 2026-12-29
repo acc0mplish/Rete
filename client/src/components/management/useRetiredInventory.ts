@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { validRetiredDates } from "../../../management/retired.ts";
+import { validRetiredDates, validRetiredPage } from "../../../management/retired.ts";
 import type {
   Inventory, InventoryError, InventoryResult, ManagementSession, RetiredPage, RetiredQuery,
 } from "./contracts.ts";
@@ -31,10 +31,11 @@ function validRecoveryState(state: RecoveryState) {
 
 export function buildRetiredFilters(
   q: string, site: string, retiredFrom: string, retiredTo: string, generation = "", recovery?: true,
-  recoveryState?: RecoveryState,
+  recoveryState?: RecoveryState, recoverySites?: true,
 ) {
   if (!validRetiredGeneration(generation) || (recovery !== undefined && recovery !== true)) return null;
   if (recoveryState !== undefined && (recovery !== true || !validRecoveryState(recoveryState))) return null;
+  if (recoverySites !== undefined && (recovery !== true || recoverySites !== true)) return null;
   const filters: RetiredFilters = {
     q,
     site: site || null,
@@ -43,6 +44,7 @@ export function buildRetiredFilters(
     ...(generation === "" ? {} : { generation: Number(generation) }),
     ...(recovery === true ? { recovery } : {}),
     ...(recoveryState === undefined ? {} : { recoveryState }),
+    ...(recoverySites === true ? { recoverySites } : {}),
   };
   return validRetiredDates(filters) ? filters : null;
 }
@@ -54,7 +56,10 @@ export function scopeRetiredPage(
   generation?: number,
   recovery?: true,
   recoveryState?: RecoveryState,
+  recoverySites?: true,
 ): InventoryResult<RetiredPage> {
+  if (recoverySites === undefined && "recoverySites" in page) return UNAVAILABLE;
+  if (recoverySites !== undefined && (recoverySites !== true || recovery !== true)) return UNAVAILABLE;
   if (recoveryState === undefined && "recoveryState" in page) return UNAVAILABLE;
   if (recoveryState !== undefined &&
     (recovery !== true || !validRecoveryState(recoveryState) || page.recoveryState !== recoveryState)) {
@@ -82,6 +87,11 @@ export function scopeRetiredPage(
   const allowed = new Set(session.scope.sites.map(site => site.id));
   if (page.scopeRevision !== session.scopeRevision || page.items.some(row => !allowed.has(row.siteId))) {
     return UNAVAILABLE;
+  }
+  if (recoverySites === true) {
+    const cursor = cursors[cursors.length - 1] ?? null;
+    if (!validRetiredPage(page, { q: "", site: null, cursor, generation, recovery, recoveryState, recoverySites }) ||
+        !page.recoverySites?.every(row => allowed.has(row.siteId))) return UNAVAILABLE;
   }
   return {
     ok: true,
@@ -120,6 +130,7 @@ export function useRetiredInventory(
     return result?.ok
       ? scopeRetiredPage(
         result.data, session, cursors, filters.generation, filters.recovery, filters.recoveryState,
+        filters.recoverySites,
       )
       : result ?? UNAVAILABLE;
   }, [inventory, session, filters, cursor, cursors, onAccessError, recoveryAllowed]);

@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 import type { EnrollmentEvent, Inventory, InventoryError, ManagementSession, RetiredInstallation } from "./contracts.ts";
 import { GenerationComparison, EnrollmentTime } from "./GenerationComparison.tsx";
+import { RECOVERY_LABELS, RetiredRecoverySites } from "./RetiredRecoverySites.tsx";
 import { RetiredShareAudit } from "./RetiredShareAudit.tsx";
 import { readRecovery } from "./readRecovery.ts";
 import {
@@ -16,12 +17,6 @@ const EVENT_LABELS: Record<EnrollmentEvent["kind"], string> = {
   retired: "퇴역",
   reactivated: "재편입",
   baseline: "기준 기록",
-};
-
-const RECOVERY_LABELS: Record<NonNullable<RetiredInstallation["recoveryAtRetirement"]>, string> = {
-  pending: "현장 회수 대기",
-  confirmed: "실물 회수 확인 기록",
-  unknown: "회수 여부 미확인",
 };
 
 type GenerationFilter = "all" | "current" | "older";
@@ -116,6 +111,7 @@ export function RetiredList({ inventory, session, onAccessError, enableShareAudi
   const [retiredTo, setRetiredTo] = useState("");
   const [generation, setGeneration] = useState("");
   const [includeRecovery, setIncludeRecovery] = useState(false);
+  const [includeRecoverySites, setIncludeRecoverySites] = useState(false);
   const [recoveryState, setRecoveryState] = useState<keyof typeof RECOVERY_LABELS | "">("");
   const dateHelpId = useId();
   const dateErrorId = useId();
@@ -139,6 +135,7 @@ export function RetiredList({ inventory, session, onAccessError, enableShareAudi
         const draft = buildRetiredFilters(
           q, site, retiredFrom, retiredTo, generation, recoveryEnabled ? true : undefined,
           recoveryEnabled && recoveryState !== "" ? recoveryState : undefined,
+          recoveryEnabled && includeRecoverySites ? true : undefined,
         );
         if (draft) apply(draft);
       }}>
@@ -189,7 +186,10 @@ export function RetiredList({ inventory, session, onAccessError, enableShareAudi
             <input type="checkbox" data-testid="retired-recovery" checked={includeRecovery}
               aria-describedby={recoveryHelpId} onChange={event => {
                 setIncludeRecovery(event.target.checked);
-                if (!event.target.checked) setRecoveryState("");
+                if (!event.target.checked) {
+                  setRecoveryState("");
+                  setIncludeRecoverySites(false);
+                }
               }} />
             <span>퇴역 당시 현장 회수 기록 포함</span>
           </label>
@@ -206,6 +206,11 @@ export function RetiredList({ inventory, session, onAccessError, enableShareAudi
               ))}
             </select>
           </label>}
+          {recoveryEnabled && <label className="retired-recovery-option">
+            <input type="checkbox" data-testid="retired-recovery-sites" checked={includeRecoverySites}
+              onChange={event => setIncludeRecoverySites(event.target.checked)} />
+            <span>사업장별 회수 집계</span>
+          </label>}
         </>}
         <div className="retired-actions">
           <button className="org-button" type="submit" data-testid="retired-apply">적용</button>
@@ -216,6 +221,7 @@ export function RetiredList({ inventory, session, onAccessError, enableShareAudi
             setRetiredTo("");
             setGeneration("");
             setIncludeRecovery(false);
+            setIncludeRecoverySites(false);
             setRecoveryState("");
             reset();
           }}>초기화</button>
@@ -230,6 +236,7 @@ export function RetiredList({ inventory, session, onAccessError, enableShareAudi
         {recoveryAllowed && filters.recovery === true && (
           <>{" · "}회수 상태 {filters.recoveryState === undefined ? "전체" : RECOVERY_LABELS[filters.recoveryState]}</>
         )}
+        {recoveryAllowed && filters.recoverySites === true && " · 사업장별 회수 집계"}
       </p>
 
       {failure ? (
@@ -245,6 +252,10 @@ export function RetiredList({ inventory, session, onAccessError, enableShareAudi
           {page ? `총 ${page.total}대 · ${pageNumber}페이지` : "퇴역 기기를 불러오는 중입니다."}
           {page?.items.length === 0 && " · 조건에 맞는 퇴역 기기가 없습니다."}
         </p>
+      )}
+
+      {recoveryAllowed && filters.recoverySites === true && page?.recoverySites && (
+        <RetiredRecoverySites rows={page.recoverySites} sites={sites} />
       )}
 
       {page && page.items.length > 0 && (

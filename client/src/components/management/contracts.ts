@@ -218,9 +218,17 @@ export interface RetiredQuery {
   readonly generation?: number;
   readonly recovery?: true;
   readonly recoveryState?: RetiredRecoveryState;
+  readonly recoverySites?: true;
 }
 
 export type RetiredRecoveryState = "pending" | "confirmed" | "unknown";
+
+export interface RetiredRecoverySite {
+  readonly siteId: string;
+  readonly pending: number;
+  readonly confirmed: number;
+  readonly unknown: number;
+}
 
 export interface RetiredInstallation {
   readonly id: DeviceId;
@@ -239,6 +247,7 @@ export interface RetiredPage {
   readonly generation?: number;
   readonly recovery?: true;
   readonly recoveryState?: RetiredRecoveryState;
+  readonly recoverySites?: readonly RetiredRecoverySite[];
 }
 
 export type EnrollmentAuditAction = "approve" | "revoke" | "invalidate";

@@ -7,6 +7,7 @@
 .retired-filters,
 .retired-rows,
 .retired-row,
+.retired-recovery-sites,
 .retired-history {
   display: grid;
   gap: var(--klic-component-field-spacing-internal);
@@ -107,6 +108,19 @@
 
 .retired-history > :is(p, ol) {
   margin: 0;
+}
+
+.retired-recovery-sites > :is(h3, p),
+.retired-recovery-counts,
+.retired-recovery-counts dd {
+  margin: 0;
+}
+
+.retired-recovery-counts {
+  display: grid;
+  gap: var(--klic-component-field-spacing-internal);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  inline-size: 100%;
 }
 
 .retired-share-audit {
