@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { moduleText } from "../src/lib/module-i18n.ts";
 import { overlayPaths, symptoms } from "../src/lib/private-relay.ts";
-import { lastRelayFailure, relayDiagnosis, relayDraftHint, relayFollowUp } from "../src/lib/relay-diagnostics.ts";
+import { connectionReadiness, lastRelayFailure, relayDiagnosis, relayDraftHint, relayFollowUp } from "../src/lib/relay-diagnostics.ts";
 
 const followUpKinds = ["dns", "udp", "trust", "version", "response", "lost"] as const;
 
@@ -160,4 +160,41 @@ test("draft hint prioritizes scheme, then URL parts, then valid port 443", () =>
   ]) {
     assert.equal(relayDraftHint(address), null, address);
   }
+});
+
+test("requires independent observations for web login, relay UDP, and direct", () => {
+  assert.deepEqual(connectionReadiness(), {
+    policy: "configured", webLogin: "unknown", relayUdp: "unknown",
+    relayAddress: "unknown", direct: "unknown",
+  });
+  assert.deepEqual(connectionReadiness({ privateOnly: true, webLogin: "ready" }), {
+    policy: "private-only", webLogin: "ready", relayUdp: "unknown",
+    relayAddress: "unknown", direct: "unknown",
+  });
+  assert.deepEqual(connectionReadiness({
+    privateOnly: true,
+    webLogin: "authentication",
+    relay: { problem: { kind: "incompatible", server: 2, client: 1 } },
+    direct: "pairingFailed",
+  }), {
+    policy: "private-only", webLogin: "authentication", relayUdp: "version",
+    relayAddress: "unknown", direct: "authentication",
+  });
+  assert.equal(connectionReadiness({ relay: { outcome: "authentication" } }).relayUdp, "authentication");
+  assert.equal(connectionReadiness({ direct: "peerIncompatible" }).direct, "version");
+  assert.equal(connectionReadiness({ direct: "hostKeyChanged" }).direct, "trust");
+  assert.equal(connectionReadiness({ relay: { problem: { kind: "certMismatch" } } }).relayUdp, "trust");
+  assert.equal(connectionReadiness({ relay: { outcome: "ready" } }).relayUdp, "ready");
+  assert.equal(connectionReadiness({ relay: { problem: null } }).relayUdp, "unknown");
+});
+
+test("returns fixed codes and scopes the existing UDP diagnosis to relay", () => {
+  const detail = "중계 UDP/QUIC 연결 시간 초과 (relay.example:443).";
+  assert.deepEqual(connectionReadiness({
+    relay: { outcome: "ready", problem: { kind: "serverUnreachable", detail } },
+    direct: "ready",
+  }), {
+    policy: "configured", webLogin: "unknown", relayUdp: "udp",
+    relayAddress: "unknown", direct: "ready",
+  });
 });

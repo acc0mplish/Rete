@@ -135,3 +135,12 @@ test("problemText switches the same transport error between Korean and English i
     i18n.setLang(previousLang);
   }
 });
+
+test("native transport rejection is address evidence only", () => {
+  assert.deepEqual(diagnostics.connectionReadiness({
+    privateOnly: true, webLogin: "ready", relay: { problem: transportProblem, outcome: "ready" },
+  }), {
+    policy: "private-only", webLogin: "ready", relayUdp: "unknown",
+    relayAddress: "unsupported-transport", direct: "unknown",
+  });
+});

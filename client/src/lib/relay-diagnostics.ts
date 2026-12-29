@@ -55,3 +55,55 @@ export function relayDraftHint(address: string): "scheme" | "urlParts" | "port44
   const port = address.slice(address.lastIndexOf(":") + 1);
   return Number(port) === 443 ? "port443" : null;
 }
+
+type WebLoginObservation = "ready" | "authentication" | "unreachable";
+type DirectObservation = "ready" | Extract<Problem["kind"],
+  "pairingRequired" | "pairingFailed" | "pairingUnavailable" | "hostKeyChanged" |
+  "peerIncompatible" | "serverTimeout"
+>;
+
+type RelayObservation = {
+  problem?: Problem | null;
+  outcome?: "ready" | "authentication";
+};
+
+function directReadiness(observed: DirectObservation | undefined) {
+  switch (observed) {
+    case "ready":
+      return "ready";
+    case "pairingRequired":
+    case "pairingFailed":
+    case "pairingUnavailable":
+      return "authentication";
+    case "hostKeyChanged":
+      return "trust";
+    case "peerIncompatible":
+      return "version";
+    case "serverTimeout":
+      return "timeout";
+    default:
+      return "unknown";
+  }
+}
+
+export function connectionReadiness(observed: {
+  privateOnly?: boolean;
+  webLogin?: WebLoginObservation;
+  relay?: RelayObservation;
+  direct?: DirectObservation;
+} = {}) {
+  const webLogin = observed.webLogin;
+  const problem = observed.relay?.problem;
+  const diagnosis = relayDiagnosis(problem);
+  const outcome = observed.relay?.outcome;
+  return {
+    policy: observed.privateOnly === true ? "private-only" : "configured",
+    webLogin: webLogin === "ready" || webLogin === "authentication" || webLogin === "unreachable"
+      ? webLogin : "unknown",
+    relayUdp: diagnosis === "transport" ? "unknown" : problem
+      ? diagnosis ?? "unknown"
+      : outcome === "ready" || outcome === "authentication" ? outcome : "unknown",
+    relayAddress: diagnosis === "transport" ? "unsupported-transport" : "unknown",
+    direct: directReadiness(observed.direct),
+  } as const;
+}
