@@ -2,11 +2,13 @@ import { useId, useLayoutEffect, useRef, useState } from "react";
 import type { Inventory, InventoryError, LiveInventoryRequest, LoadState, ManagementSession, ScopeRevision } from "./contracts.ts";
 import type { TrustRolloutPage, TrustRolloutStatus } from "./trustRolloutTypes.ts";
 import { TrustRolloutFilters, TrustRolloutResults } from "./TrustRolloutRows.tsx";
+import { rolloutLifetimeMs } from './trustRolloutExpiry.ts';
 import "./trustRollout.css";
 
 const PAGE_SIZE = 20;
 const CHANGED = "교체 기준 번호가 바뀌었습니다. 전체 첫 페이지를 다시 조회해 주세요.";
 const PAGE_EXPIRED = "조회 범위가 바뀌었습니다. 전체 첫 페이지를 다시 조회해 주세요.";
+const SNAPSHOT_EXPIRED = "조회 유효 시간이 지났습니다. 전체 첫 페이지를 다시 조회해 주세요.";
 const SCOPE_CHANGED = "권한 범위가 바뀌었거나 조회 권한이 없습니다.";
 const FAILED = "조직 신뢰 교체 정보를 불러오지 못했습니다. 다시 시도해 주세요.";
 
@@ -49,6 +51,7 @@ function TrustRollout({ read, scopeRevision, checking, onAccessError }: PanelPro
   // Retire the view without aborting transport. Access failures belong to the shell.
   const request = useRef<AbortSignal | null>(null);
   const revision = useRef<number | null | undefined>(undefined);
+  const stopExpiry = useRef<(() => void) | null>(null);
 
   useLayoutEffect(() => {
     revision.current = undefined;
@@ -56,6 +59,7 @@ function TrustRollout({ read, scopeRevision, checking, onAccessError }: PanelPro
       ? { kind: "error", message: FAILED } : previous);
     return () => {
       request.current = null;
+      stopExpiry.current?.();
     };
   }, [read, scopeRevision]);
 
@@ -67,6 +71,7 @@ function TrustRollout({ read, scopeRevision, checking, onAccessError }: PanelPro
 
   async function load(offset: number, selected?: TrustRolloutStatus, continuing = offset !== 0) {
     if (checking) return;
+    stopExpiry.current?.();
     const signal = new AbortController().signal;
     request.current = signal;
     const current = () => request.current === signal;
@@ -78,6 +83,8 @@ function TrustRollout({ read, scopeRevision, checking, onAccessError }: PanelPro
     setStatus(selected);
     setState({ kind: "loading" });
     try {
+      const startedAt = Date.now();
+      const startedMonotonic = performance.now();
       const result = await read(offset, {
         scopeRevision, signal, ...(selected === undefined ? {} : { status: selected }),
       });
@@ -107,12 +114,22 @@ function TrustRollout({ read, scopeRevision, checking, onAccessError }: PanelPro
         setState({ kind: "error", message: FAILED });
         return;
       }
+      const lifetime = rolloutLifetimeMs(page);
+      const remaining = () => lifetime - Math.max(
+        performance.now() - startedMonotonic, Date.now() - startedAt,
+      );
+      const delay = remaining();
+      if (!(delay > 0)) {
+        restart(SNAPSHOT_EXPIRED);
+        return;
+      }
       if ((continuing || selected !== undefined) &&
           revision.current !== undefined && revision.current !== page.revision) {
         restart(CHANGED);
         return;
       }
       revision.current = page.revision;
+      stopExpiry.current = watchExpiry(remaining, delay, () => restart(SNAPSHOT_EXPIRED));
       setState({ kind: "ready", page });
     } catch {
       if (current()) setState({ kind: "error", message: FAILED });
@@ -128,6 +145,7 @@ function TrustRollout({ read, scopeRevision, checking, onAccessError }: PanelPro
       return;
     }
     request.current = null;
+    stopExpiry.current?.();
     revision.current = undefined;
     setStatus(undefined);
     setState({ kind: "closed" });
@@ -150,6 +168,7 @@ function TrustRollout({ read, scopeRevision, checking, onAccessError }: PanelPro
         {open && <>
           <p>중계 지문은 중계 연결 대상을 식별하고, 조직 등록 키는 기기가 신뢰할 조직을 식별합니다.</p>
           <p>표본 생성 시각과 서버 수신 시각은 다릅니다. 보고가 오래됐는지는 서버 수신 시각을 180초 기준으로 비교합니다.</p>
+          <p>상태별 기기 수는 응답 기준 시각에 전체 기기를 집계한 값이며, 조회 유효 시간이 지나면 결과와 함께 숨겨집니다.</p>
           <p>키 일치 보고만으로 서명 검증, 독립 승인, 기존 키 폐기 또는 세션 종료를 확인할 수 없습니다.
             조회 결과로 기존 키를 폐기할 수 없습니다.</p>
           <button type="button" className="org-button" data-testid="trust-rollout-refresh"
@@ -172,6 +191,36 @@ function TrustRollout({ read, scopeRevision, checking, onAccessError }: PanelPro
       </div>
     </section>
   );
+}
+
+function watchExpiry(remaining: () => number, delay: number, expire: () => void) {
+  let active = true;
+  let timer = window.setTimeout(recheck, Math.ceil(delay));
+
+  function stop() {
+    active = false;
+    window.clearTimeout(timer);
+    window.removeEventListener("focus", recheck);
+    window.removeEventListener("pageshow", recheck);
+    document.removeEventListener("visibilitychange", recheck);
+  }
+
+  function recheck() {
+    if (!active) return;
+    const nextDelay = remaining();
+    if (nextDelay <= 0) {
+      stop();
+      expire();
+      return;
+    }
+    window.clearTimeout(timer);
+    timer = window.setTimeout(recheck, Math.ceil(nextDelay));
+  }
+
+  window.addEventListener("focus", recheck);
+  window.addEventListener("pageshow", recheck);
+  document.addEventListener("visibilitychange", recheck);
+  return stop;
 }
 
 function matchesRequest(page: TrustRolloutPage, offset: number, status?: TrustRolloutStatus) {
