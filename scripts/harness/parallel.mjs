@@ -14,6 +14,7 @@
 //                              조정자가 원래 작업 폴더에서 구현에 참여하지 않은 검토자의 실제 PASS를 기록한다
 //   hold <ID> --why "..."      사용자 결정이 필요해 멈춘다
 //   merge <ID> [--no-test]     통합 브랜치에 커밋 하나로 합친다. 검증에 실패하면 아무것도 바뀌지 않는다
+//   merge-batch <ID> <ID> ...  독립 작업을 각각 한 커밋으로 만들고 검증 한 번으로 함께 반영한다
 //   drop <ID>                  작업을 접는다. 내용은 refs/lanes/에 남는다
 //   full                       통합 브랜치의 지금 커밋에서 테스트 전부를 돌려 기록한다
 //   land                       통합 브랜치를 원래 브랜치로 옮긴다(fast-forward). 푸시는 하지 않는다
@@ -168,8 +169,7 @@ function locked(repo, name, waitMs, fn) {
 const claim = (repo, fn) => locked(repo, "claims", 30_000, fn);
 
 /** 통합 브랜치에 있는 이슈와 목록. 작업 폴더에서 고친 것은 합쳐진 뒤에야 효력이 있다. */
-function plans(repo) {
-  const at = repo.tip() ?? "HEAD";
+function plans(repo, at = repo.tip() ?? "HEAD") {
   const show = (path) => {
     const r = run("git", ["show", `${at}:${path}`], repo.main);
     if (r.code !== 0) stop(`${at === "HEAD" ? "현재 커밋" : INTEGRATION}에 ${path}가 없음. 하네스를 커밋한 뒤 실행할 것`);
@@ -410,18 +410,19 @@ function behind(repo, id) {
 }
 
 /** 갈라진 뒤 범위를 벗어난 변경. sha를 생략하면 스테이지와 작업 폴더도 본다. */
-function outside(repo, lane, sha) {
+function outside(repo, lane, sha, batch) {
   const dir = sha ? repo.main : folder(repo, lane.id);
   const head = sha ?? ref(dir, "HEAD");
-  const base = git(dir, "merge-base", head, INTEGRATION).trim();
-  const diff = (...args) => git(dir, "diff", "--name-only", "--no-renames", "-z", ...args, "--").split("\0").filter(Boolean);
+  const base = git(dir, "merge-base", head, batch?.from ?? INTEGRATION).trim();
+  const diff = (...args) => git(dir, "diff", "--name-only", "--no-renames", "--ignore-submodules=none", "-z", ...args, "--").split("\0").filter(Boolean);
   const committed = diff(base, head);
   const staged = sha ? [] : diff("--cached", base);
   const working = sha ? [] : changedFiles(dir, base);
   const files = [...new Set([...committed, ...staged, ...working])];
   const before = snapshot(dir, base, files);
-  const shared = plans(repo).shared;
-  const check = (paths, read) => violations(lane, shared, paths, before, read);
+  const shared = batch?.shared ?? plans(repo).shared;
+  const scopes = batch ? [lane, { ...lane, scope: [...batch.issue.scope, ...(lane.widened ?? [])] }] : [lane];
+  const check = (paths, read) => scopes.flatMap((owner) => violations(owner, shared, paths, before, read));
   const bad = new Set(check(committed, snapshot(dir, head, committed)));
   if (!sha) {
     for (const path of check(staged, snapshot(dir, "", staged))) bad.add(path);
@@ -430,8 +431,8 @@ function outside(repo, lane, sha) {
   return { base, files, bad: [...bad] };
 }
 
-function checkScope(repo, lane, sha) {
-  const result = outside(repo, lane, sha);
+function checkScope(repo, lane, sha, batch) {
+  const result = outside(repo, lane, sha, batch);
   if (result.bad.length) stop(`${lane.id}의 쓰기 범위를 벗어남:\n  ${result.bad.join("\n  ")}\n필요한 변경이면 widen으로 넓힐 것`);
   return result;
 }
@@ -582,11 +583,27 @@ function ready(repo, id, title) {
   if (!it.done) console.log(it.of ? `"done": true가 없어 합쳐도 조각이 열린 채 남음` : it.doc ? `수용 기준 ${it.met}/${it.total}만 표시됨. 합쳐도 이슈는 열린 채 남아 plan에 다시 나옴` : `${id}은(는) 합쳐도 열린 채 남음. 끝났는지는 GitHub와 매핑 표에서 사용자가 정함`);
 }
 
-/** 통합 폴더를 그 커밋의 깨끗한 상태로 만든다. 의존성처럼 무시되는 파일은 남긴다. */
-function integration(repo, from) {
-  const dir = join(repo.lanes, "_integration");
+function assertIntegrationDetached(repo) {
   if (git(repo.main, "worktree", "list", "--porcelain").includes(`branch refs/heads/${INTEGRATION}\n`)) stop(`${INTEGRATION}이(가) 어떤 폴더에 체크아웃돼 있어 옮길 수 없음. 다른 브랜치로 바꿀 것`);
-  if (!isTree(dir)) addWorktree(repo, dir, "--detach", INTEGRATION);
+}
+
+/** 통합 폴더를 그 커밋의 깨끗한 상태로 만든다. 의존성처럼 무시되는 파일은 남긴다. */
+function integration(repo, from, batch = false) {
+  const dir = join(repo.lanes, "_integration");
+  assertIntegrationDetached(repo);
+  if (batch && existsSync(dir)) {
+    const top = git(dir, "rev-parse", "--show-toplevel").trim();
+    const common = (cwd) => realpathSync.native(git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir").trim());
+    const head = run("git", ["symbolic-ref", "-q", "HEAD"], dir);
+    if (lstatSync(dir).isSymbolicLink() || !lstatSync(join(dir, ".git")).isFile() ||
+        realpathSync.native(top) !== realpathSync.native(dir) || common(dir) !== common(repo.main) || head.error || head.code !== 1) {
+      stop(`Invalid detached integration worktree: ${dir}`);
+    }
+  } else if (batch) {
+    git(repo.main, "worktree", "add", "-q", "--detach", dir, from);
+  } else if (!isTree(dir)) {
+    addWorktree(repo, dir, "--detach", INTEGRATION);
+  }
   const stale = join(git(dir, "rev-parse", "--absolute-git-dir").trim(), "index.lock");
   if (existsSync(stale) && Date.now() - statSync(stale).mtimeMs > 10_000) rmSync(stale, { force: true }); // 통합은 한 번에 하나라 남은 잠금은 꺼진 통합의 것이다
   git(dir, "reset", "-q", "--hard");
@@ -599,26 +616,56 @@ function integration(repo, from) {
  * 통합 후보를 따로 만든 폴더에서 조립하고 검증한 뒤에만 통합 브랜치를 옮긴다.
  * compose가 던지거나 검증이 실패하면 브랜치는 그대로다.
  */
-function integrate(repo, name, test, compose) {
-  const from = repo.tip();
-  const dir = integration(repo, from);
-  compose(dir);
+function integrate(repo, name, test, compose, batch) {
+  const from = batch?.from ?? repo.tip();
+  const dir = integration(repo, from, Boolean(batch));
+  const candidate = compose(dir);
+  if (batch) {
+    clean(dir, INTEGRATION);
+    if (git(dir, "rev-parse", "--verify", "HEAD^{commit}").trim() !== candidate) stop("Integration candidate changed before verification");
+  }
   previous(repo, dir, from);
-  judge(repo, dir, name, ["--base", from, ...(test ? ["--test"] : [])], `합친 결과가 검증에 실패함. ${INTEGRATION}은(는) 바뀌지 않음`);
-  git(repo.main, "update-ref", "-m", `harness: ${name}`, `refs/heads/${INTEGRATION}`, ref(dir, "HEAD"), from);
+  judge(repo, dir, name, ["--base", from, ...(test ? ["--test"] : [])], `합친 결과가 검증에 실패함. ${INTEGRATION}은(는) 바뀌지 않음`, candidate || undefined);
+  if (batch) {
+    claim(repo, () => {
+      clean(dir, INTEGRATION);
+      if (git(dir, "rev-parse", "--verify", "HEAD^{commit}").trim() !== candidate) stop("Integration candidate changed during verification");
+      batch.recheck();
+      assertIntegrationDetached(repo);
+      batch.publish(candidate);
+    });
+  } else git(repo.main, "update-ref", "-m", `harness: ${name}`, `refs/heads/${INTEGRATION}`, ref(dir, "HEAD"), from);
 }
 
 /** 통합 폴더에서 verify를 돌리고, 어느 커밋에서 무엇이 돌았는지 남긴다. */
-function judge(repo, dir, name, args, title) {
+function judge(repo, dir, name, args, title, candidate) {
   const log = join(repo.dir, `${name}.log`);
-  const sha = ref(dir, "HEAD");
+  const sha = candidate ?? ref(dir, "HEAD");
   const proof = proofOf(repo, sha);
   mkdirSync(dirname(proof), { recursive: true });
+  if (candidate) rmSync(proof, { force: true });
   const r = run(process.execPath, [join(dir, "scripts/harness/verify.mjs"), "--evidence", proof, ...args], dir);
   writeFileSync(log, r.out + r.err);
   const tail = r.out.split("\n").filter((l) => /^(FAIL|미실행|환경 문제|통과|규칙 검사|테스트:|  \S)/.test(l)).slice(-25).join("\n");
   if (r.code === 4) throw new Outside(`테스트가 환경 문제로 시작하지 못해 판정하지 않음. ${INTEGRATION}은(는) 바뀌지 않음. 네트워크나 디스크를 고친 뒤 같은 명령을 다시 실행할 것\n${tail}\n전체 기록: ${log}`);
-  if (r.code !== 0 && r.code !== 3) stop(`${title}\n${tail}\n전체 기록: ${log}`);
+  if (r.error || (r.code !== 0 && r.code !== 3)) stop(`${title}\n${tail}\n전체 기록: ${log}`);
+  if (candidate) {
+    const failure = `${title}\n${tail}\n전체 기록: ${log}`;
+    let p;
+    try {
+      p = proven(repo, candidate);
+    } catch {
+      stop(failure);
+    }
+    if (p?.sha !== candidate || p.base !== args[args.indexOf("--base") + 1] || p.dirty !== false ||
+        p.rules !== "pass" || !p.suites || typeof p.suites !== "object" || Array.isArray(p.suites)) stop(failure);
+    const suites = Object.entries(p.suites);
+    if (r.code === 3) {
+      const unrun = suites.filter(([, s]) => s?.state === "unrun").map(([name, s]) => `  ${name}: ${s.why}`);
+      stop(`${failure}\n바뀐 곳에 걸리지만 돌지 않은 테스트가 있어 반영하지 않음:\n${unrun.join("\n")}`);
+    }
+    if (suites.some(([, s]) => s?.state !== "pass")) stop(failure);
+  }
   console.log(tail);
 }
 const proofOf = (repo, sha) => join(repo.dir, "evidence", `${sha}.json`);
@@ -683,9 +730,19 @@ function absorb(repo, test) {
 }
 
 /** 브랜치 내용을 refs/lanes/에 남기고 작업 폴더와 상태를 치운다. 폴더에 커밋하지 않은 변경이 있으면 false. */
-function retire(repo, id, kind) {
+function retire(repo, id, kind, reviewedSha) {
   const dir = pathOf(repo, id);
-  const sha = ref(repo.main, `refs/heads/lane/${id}`);
+  const branch = `refs/heads/lane/${id}`;
+  const sha = reviewedSha ? git(repo.main, "rev-parse", "--verify", `${branch}^{commit}`).trim() : ref(repo.main, branch);
+  if (reviewedSha && sha !== reviewedSha) return false;
+  if (reviewedSha) {
+    folder(repo, id);
+    git(repo.main, "worktree", "remove", dir);
+    git(repo.main, "update-ref", `refs/lanes/${kind}/${id}/${sha.slice(0, 12)}`, sha);
+    git(repo.main, "update-ref", "-d", branch, sha);
+    rmSync(stateFile(repo, id), { force: true });
+    return true;
+  }
   if (isTree(dir)) {
     const r = run("git", ["worktree", "remove", dir], repo.main); // --force 없이: 바뀐 파일이 있으면 git이 거부한다
     if (r.code !== 0 && isTree(dir) && git(dir, "status", "--porcelain").trim()) return false;
@@ -701,8 +758,15 @@ function retire(repo, id, kind) {
 }
 
 /** 합친 작업을 치운다. 합치는 동안 새 커밋이나 변경이 생겼으면 지우지 않고 이어서 할 작업으로 돌린다. */
-function finish(repo, lane) {
+function finish(repo, lane, batch = false) {
   claim(repo, () => {
+    if (batch) {
+      const current = need(repo, lane.id);
+      if (JSON.stringify(current) !== JSON.stringify(lane) || !retire(repo, lane.id, "merged", lane.sha)) {
+        stop(`${lane.id} is published but its state changed. Review the worktree before cleanup`);
+      }
+      return;
+    }
     const tip = ref(repo.main, `refs/heads/lane/${lane.id}`);
     if ((!tip || tip === lane.sha) && retire(repo, lane.id, "merged")) return;
     put(repo, need(repo, lane.id), { state: "working", sha: undefined, note: "합친 뒤에 생긴 변경이 남아 있음. 필요하면 커밋하고 sync, ready를 다시 하고, 필요 없으면 drop" });
@@ -769,6 +833,17 @@ function reviewTrailers(repo, lane) {
   });
 }
 
+function squashMessage(repo, lane, from, reviews) {
+  const own = `${from}..${lane.sha}`;
+  const carried = [APPROVED, REMOVED, "Co-Authored-By"].flatMap((key) => [...new Set(git(repo.main, "log", `--format=%(trailers:key=${key})`, own).split("\n").filter(Boolean))]);
+  const label = lane.id.replace(/^GH-/, "#");
+  const subject = lane.title.includes(label) ? lane.title : `${lane.title} (${label})`;
+  const commits = git(repo.main, "log", "--reverse", "--no-merges", "--format=- %s", own).trim();
+  const widened = lane.widened?.length ? `\nWidened scope: ${lane.widened.join(", ")}\n` : "";
+  const footer = [`Lane: ${lane.id} ${lane.sha}`, ...reviews, ...carried].join("\n");
+  return `${subject}\n\n${commits}\n${widened}\n${footer}`;
+}
+
 function merge(repo, id, test) {
   locked(repo, "merge", 0, () => {
     const lane = need(repo, id);
@@ -786,12 +861,7 @@ function merge(repo, id, test) {
     absorb(repo, test);
     // 아래는 모두 ready 때의 커밋만 본다. 그 뒤에 생긴 커밋은 들어가지 않는다.
     checkScope(repo, lane, lane.sha);
-    const own = `${INTEGRATION}..${lane.sha}`;
-    const trailers = [APPROVED, REMOVED, "Co-Authored-By"].flatMap((key) => [...new Set(git(repo.main, "log", `--format=%(trailers:key=${key})`, own).split("\n").filter(Boolean))]);
-    const label = id.replace(/^GH-/, "#");
-    const subject = lane.title.includes(label) ? lane.title : `${lane.title} (${label})`;
-    const commits = git(repo.main, "log", "--reverse", "--no-merges", "--format=- %s", own).trim();
-    const widened = lane.widened?.length ? `\nWidened scope: ${lane.widened.join(", ")}\n` : "";
+    const message = squashMessage(repo, lane, INTEGRATION, reviews);
     try {
       integrate(repo, id, test, (dir) => {
         run("git", ["merge", "--squash", lane.sha], dir);
@@ -799,7 +869,7 @@ function merge(repo, id, test) {
         if (left.length) stop(`${id}이(가) 먼저 합쳐진 작업과 충돌함: ${left.join(", ")}\n${id} 작업 폴더에서 sync ${id}로 풀고 ready를 다시 할 것`);
         regenerate(dir);
         if (run("git", ["diff", "--cached", "--quiet"], dir).code === 0) stop(`${id}을(를) 합쳐도 바뀌는 것이 없음`);
-        git(dir, "commit", "-q", "-m", `${subject}\n\n${commits}\n${widened}\n${[trailer, ...reviews, ...trailers].join("\n")}`);
+        git(dir, "commit", "-q", "-m", message);
       });
     } catch (e) {
       if (!(e instanceof Outside)) update(repo, id, (l) => (l.sha === lane.sha && l.state === "ready" ? { state: "returned", note: [e.message.split("\n")[0], ...e.message.split("\n").slice(1).filter((l, i, all) => (all.some((x) => /^FAIL /.test(x)) ? /^FAIL /.test(l) : i === 0))].join(" / ") } : {}));
@@ -807,6 +877,145 @@ function merge(repo, id, test) {
     }
     console.log(`${id} 합침: ${git(repo.main, "log", "-1", "--format=%h %s", INTEGRATION).trim()}`);
     finish(repo, lane);
+  });
+}
+
+const INVENTORY = "docs/prd/INVENTORY.md";
+const batchProtected = /^(?:scripts\/(?:harness|ci)(?:\/|$)|\.github(?:\/|$)|docs\/prd\/gen_inventory\.py$)/;
+
+// Raw tree deltas retain object IDs and modes, including deletions and type changes.
+function batchDelta(dir, from, to) {
+  const raw = git(dir, "diff-tree", "-r", "--no-commit-id", "--raw", "--no-abbrev", "--no-renames", "--ignore-submodules=none", "-z", from, to, "--");
+  const entries = raw ? raw.slice(0, -1).split("\0") : [];
+  const paths = new Map();
+  for (let i = 0; i < entries.length; i += 2) {
+    const [change, path] = [entries[i], entries[i + 1]];
+    if (!change.startsWith(":") || !path || paths.has(path)) stop("Invalid Git tree delta");
+    const [oldMode, newMode] = change.slice(1).split(" ", 2);
+    if (oldMode === "160000" || newMode === "160000") stop(`Batch merge cannot safely restore or verify gitlink changes at ${path}`);
+    paths.set(path, change);
+  }
+  return paths;
+}
+
+function assertBatchDelta(dir, from, to, expected) {
+  const actual = batchDelta(dir, from, to);
+  actual.delete(INVENTORY);
+  if (actual.size !== expected.size || [...expected].some(([path, change]) => actual.get(path) !== change)) {
+    stop("Integration changes do not match the reviewed file results");
+  }
+}
+
+function mergeBatch(repo, ids) {
+  locked(repo, "merge", 0, () => {
+    const integrationRef = `refs/heads/${INTEGRATION}`;
+    const commitAt = (name) => git(repo.main, "rev-parse", "--verify", `${name}^{commit}`).trim();
+    const from = commitAt(integrationRef);
+    const trunk = trunkOf(repo);
+    if (!nonblank(trunk)) stop("Missing integration trunk configuration");
+    const trunkRef = `refs/heads/${trunk}`;
+    git(repo.main, "check-ref-format", trunkRef);
+    if (trunkRef === integrationRef) stop("Trunk and integration must use separate refs");
+    const trunkSha = commitAt(trunkRef);
+    const requireTrunk = () => {
+      if (trunkOf(repo) !== trunk || git(repo.main, "rev-list", "--count", `${from}..${trunkSha}`).trim() !== "0") {
+        stop("Trunk must already be an ancestor of the integration tip. Integrate trunk before batching");
+      }
+    };
+    requireTrunk();
+    const { issues, shared } = plans(repo, from);
+    const combined = new Map();
+    const checkReady = (lane) => {
+      assertReady(repo, lane);
+      const dir = folder(repo, lane.id);
+      if (git(dir, "rev-parse", "--verify", "HEAD^{commit}").trim() !== lane.sha) stop(`${lane.id} worktree HEAD changed`);
+      clean(dir, lane.id);
+      return reviewTrailers(repo, lane);
+    };
+    const lanes = ids.map((id) => {
+      const lane = need(repo, id);
+      if (lane.id !== id) stop(`Invalid lane state for ${id}`);
+      if (lane.sha && git(repo.main, "log", "--format=%H", "-F", `--grep=Lane: ${id} ${lane.sha}`, from).trim()) {
+        stop(`${id} is already published. Run merge ${id} to finish cleanup`);
+      }
+      const issue = issues.get(id);
+      if (!issue?.listed || !issue.scope.length || issue.done || issue.closedPending || issue.githubState === "CLOSED" || issue.blocked || issue.outside) {
+        stop(`${id} is closed, blocked, or unavailable for integration`);
+      }
+      const lack = missing(issues, issue.hard);
+      if (lack.length) stop(`${id} has unfinished hard dependencies: ${lack.join(", ")}`);
+      const reviews = checkReady(lane);
+      const scopeContext = { from, shared, issue };
+      checkScope(repo, lane, undefined, scopeContext);
+      const { files: committed } = checkScope(repo, lane, lane.sha, scopeContext);
+      const bases = git(repo.main, "merge-base", "--all", from, lane.sha).trim().split("\n");
+      if (bases.length !== 1 || !bases[0]) stop(`${id} needs a unique integration merge base`);
+      const base = bases[0];
+      const delta = batchDelta(repo.main, base, lane.sha);
+      if (delta.size !== committed.length || committed.some((path) => !delta.has(path))) {
+        stop(`${id} batch paths do not match scope-checked committed paths`);
+      }
+      if ([...delta.keys()].some((path) => batchProtected.test(path))) stop(`${id} changes harness or CI files. Use individual merge`);
+      delta.delete(INVENTORY);
+      const paths = [...delta.keys()];
+      if (!paths.length) stop(`${id} has no reviewed changes outside the generated inventory`);
+      if (git(repo.main, "--literal-pathspecs", "rev-list", "--full-history", "-1", `${base}..${from}`, "--", ...paths).trim()) {
+        stop(`${id} changes paths touched since its merge base. Sync and review again`);
+      }
+      for (const [path, change] of delta) {
+        if ([...combined.keys()].some((other) => other === path || other.startsWith(`${path}/`) || path.startsWith(`${other}/`))) {
+          stop(`${id} overlaps another batch lane at ${path}`);
+        }
+        combined.set(path, change);
+      }
+      return { lane, delta, paths, message: squashMessage(repo, lane, from, reviews), reviews };
+    });
+
+    integrate(repo, "merge-batch", true, (dir) => {
+      let parent = git(dir, "rev-parse", "--verify", "HEAD^{commit}").trim();
+      if (parent !== from) stop("Integration worktree is at the wrong base");
+      clean(dir, INTEGRATION);
+      for (const { lane, delta, paths, message } of lanes) {
+        git(dir, "--literal-pathspecs", "restore", `--source=${lane.sha}`, "--staged", "--worktree", "--", ...paths);
+        regenerate(dir);
+        git(dir, "commit", "-q", "--cleanup=verbatim", "-m", message);
+        const head = git(dir, "rev-parse", "--verify", "HEAD^{commit}").trim();
+        if (git(dir, "log", "-1", "--format=%P", head).trim() !== parent || git(dir, "log", "-1", "--format=%B", head).trimEnd() !== message.trimEnd()) {
+          stop(`${lane.id} squash commit parent or message changed`);
+        }
+        assertBatchDelta(dir, parent, head, delta);
+        clean(dir, INTEGRATION);
+        parent = head;
+      }
+      assertBatchDelta(dir, from, parent, combined);
+      return parent;
+    }, {
+      from,
+      recheck: () => {
+        for (const { lane, reviews } of lanes) {
+          const current = need(repo, lane.id);
+          if (JSON.stringify(current) !== JSON.stringify(lane) || JSON.stringify(checkReady(current)) !== JSON.stringify(reviews)) {
+            stop(`${lane.id} state or reviews changed during integration`);
+          }
+        }
+        requireTrunk();
+      },
+      publish: (candidate) => {
+        const input = [
+          "start",
+          `verify ${trunkRef} ${trunkSha}`,
+          ...lanes.map(({ lane }) => `verify refs/heads/lane/${lane.id} ${lane.sha}`),
+          `update ${integrationRef} ${candidate} ${from}`,
+          "prepare",
+          "commit",
+          "",
+        ].join("\n");
+        const result = run("git", ["update-ref", "--stdin", "-m", "harness: merge-batch"], repo.main, { input });
+        if (result.error || result.code !== 0) stop(`Batch publication failed: ${(result.error?.message ?? result.err).trim()}`);
+      },
+    });
+    console.log(`Batch merged: ${ids.join(", ")}`);
+    for (const { lane } of lanes) finish(repo, lane, true);
   });
 }
 
@@ -847,6 +1056,15 @@ function main() {
     options: { max: { type: "string", default: "4" }, all: { type: "boolean" }, title: { type: "string" }, why: { type: "string" }, "no-test": { type: "boolean" }, approved: { type: "boolean" }, "accept-unrun": { type: "string", default: "" }, sha: { type: "string" }, reviewer: { type: "string" }, verdict: { type: "string" }, evidence: { type: "string" } },
   });
   const [cmd, rawId, path] = positionals;
+  if (cmd === "merge-batch") {
+    const ids = positionals.slice(1);
+    if (values["no-test"]) stop("merge-batch requires tests. Remove --no-test");
+    if (ids.length < 2 || ids.some((id) => !LANE_ID.test(id) || canonical(id) !== id)) {
+      stop("Usage: merge-batch <ID> <ID> ... (at least two distinct canonical lane IDs)");
+    }
+    if (new Set(ids).size !== ids.length) stop("Duplicate lane IDs in merge-batch");
+    return mergeBatch(open(process.cwd()), ids);
+  }
   const repo = open(process.cwd());
   const max = Number(values.max);
   if (!Number.isInteger(max) || max < 1) stop("--max는 1 이상의 정수");
@@ -865,7 +1083,7 @@ function main() {
     claim(repo, () => init(repo));
     return locked(repo, "merge", 0, () => full(repo, trunkOf(repo)));
   }
-  if (!Object.hasOwn(withId, cmd ?? "")) stop("사용법: plan | start | resume | status | widen | sync | scope | ready | review | hold | merge | drop | full | land (파일 머리말 참고)");
+  if (!Object.hasOwn(withId, cmd ?? "")) stop("사용법: plan | start | resume | status | widen | sync | scope | ready | review | hold | merge | merge-batch | drop | full | land (파일 머리말 참고)");
   if (!LANE_ID.test(id ?? "")) stop(`이슈 ID가 필요함: ${cmd} M2-05a`);
   withId[cmd]();
 }

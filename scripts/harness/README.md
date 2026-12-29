@@ -129,3 +129,18 @@ node --test "tests/management/*.test.ts" "management/*.test.ts"
 로컬 실행 결과는 검증한 체크아웃의 증거다. 원격 CI 결과는 대상 커밋 SHA의 GitHub Actions 실행에서 `management-tests` job이 성공했는지 별도로 확인한다.
 
 네트워크를 사용하는 Chrome 인수 시험은 별도로 실행한다. [조직 관리 인수 시험 절차](../../integration/management/README.md)에 따라 합성 환경의 로컬 서버를 기동한 뒤, 저장소 루트에서 해당 `--chrome` 인수 시험을 실행한다.
+
+## 독립 작업을 묶어서 통합하기
+
+각 작업에 ready와 서로 다른 두 검토자의 PASS를 먼저 기록한다. 저장소 루트에서 현재 통합본을 사용한다. 다음 예시는 준비된 두 작업에만 적용한다.
+
+```sh
+source .local/rete-forge/activate &&
+  node .lanes/_integration/scripts/harness/parallel.mjs merge-batch CMP-20 GH-148
+```
+
+서로 다른 정식 ID를 두 개 이상 지정한다. 기본 브랜치의 변경이 통합본에 이미 포함되어 있어야 한다. 하네스·CI 수정은 개별 merge로 처리한다. 자동 생성하는 인벤토리를 제외하고 서로 같은 경로를 수정하거나 기준 이후 그 경로가 변경된 경우, 최신 기준에 맞춰 작업을 조정하고 재검토한다.
+
+각 작업의 커밋과 검토 기록은 따로 남는다. 변경 전체에 필요한 검사를 한 번 실행한 뒤 통합 브랜치를 한 번만 옮긴다. 검사 생략 옵션은 허용하지 않는다. 실패하거나 관련 검사를 실행하지 못하면 기존 통합 지점을 유지한다. 결과는 .git/rete-lanes/merge-batch.log와 최종 커밋의 검사 증거에서 확인한다.
+
+통합 직후 정리 중 중단된 경우 먼저 통합 로그의 Lane 항목과 남은 작업의 ready SHA가 일치하는지 확인한다. 일치한 작업만 각각 기존 merge 명령으로 정리를 마친다. 이후 전체 검사와 출시 조건은 동일하다.

@@ -25,8 +25,28 @@ const git = (dir, ...args) => {
 };
 const bin = join(tmp, "bin");
 mkdirSync(bin);
+const batchEdits = [
+  { id: "M9-01", file: "server/src/batch_first.rs", source: "pub const BATCH_FIRST: u8 = 1;" },
+  { id: "M9-E04", file: "server/src/batch_second.rs", source: "pub const BATCH_SECOND: u8 = 2;" },
+];
+const batchCargo = `if [ "$1" = test ] && [ -n "$CARGO_FAKE_BATCH" ]; then
+  root="$(git rev-parse --show-toplevel)" || exit 1
+  tree=partial
+  if [ -f "$root/${batchEdits[0].file}" ] && [ -f "$root/${batchEdits[1].file}" ] &&
+     grep -Fxq '${batchEdits[0].source}' "$root/${batchEdits[0].file}" &&
+     grep -Fxq '${batchEdits[1].source}' "$root/${batchEdits[1].file}"; then
+    tree=combined
+  fi
+  echo "$tree $*" >> "$CARGO_FAKE_LOG.batch"
+  if [ "$tree" = combined ] && [ "$2" = --workspace ] && [ "$CARGO_FAKE_BATCH" = fail ]; then
+    echo "test result: FAILED. 0 passed; 1 failed"
+    exit 1
+  fi
+fi
+`;
 // CARGO_FAKE_SLEEP이 있으면 그동안 멈춰 있고, 저장소에 BROKEN 파일이 있으면 실패한다. cargo run은 CI 검사가 읽는 표를 그대로 돌려준다.
-writeFileSync(join(bin, "cargo"), '#!/bin/sh\nif [ "$1" = run ]; then exec cat client/src/modules/pilot-targets.json; fi\necho started >> "$CARGO_FAKE_LOG"\nsleep "${CARGO_FAKE_SLEEP:-0}"\nd="$(git rev-parse --show-toplevel)/crates/rete-module"\nif test -e "$d/OFFLINE"; then echo "error: failed to download x" >&2; exit 101; fi\necho "test result: ok. $(test -e "$d/EMPTY" && echo 0 || echo 3) passed; 0 failed"\ntest ! -e "$d/BROKEN"\n');
+writeFileSync(join(bin, "cargo"), '#!/bin/sh\nif [ "$1" = run ]; then exec cat client/src/modules/pilot-targets.json; fi\n' + batchCargo +
+  'echo started >> "$CARGO_FAKE_LOG"\nsleep "${CARGO_FAKE_SLEEP:-0}"\nd="$(git rev-parse --show-toplevel)/crates/rete-module"\nif test -e "$d/OFFLINE"; then echo "error: failed to download x" >&2; exit 101; fi\necho "test result: ok. $(test -e "$d/EMPTY" && echo 0 || echo 3) passed; 0 failed"\ntest ! -e "$d/BROKEN"\n');
 chmodSync(join(bin, "cargo"), 0o755);
 
 let n = 0;
@@ -59,7 +79,7 @@ function fresh() {
   git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
   assert.ok(!git(root, "for-each-ref", "--format=%(refname)", integrationRef).split("\n").includes(integrationRef),
     `fresh clone must start without ${integrationRef}`);
-  const env = { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}`, CARGO_FAKE_LOG: join(tmp, `cargo ${n}.log`), HARNESS_SELF_TEST: "1", ANDROID_HOME: "", ANDROID_SDK_ROOT: "" };
+  const env = { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}`, CARGO_FAKE_LOG: join(tmp, `cargo ${n}.log`), CARGO_FAKE_BATCH: "", HARNESS_SELF_TEST: "1", ANDROID_HOME: "", ANDROID_SDK_ROOT: "" };
   const cli = (args, extra = {}) => {
     const p = spawn(process.execPath, [join(root, "scripts/harness/parallel.mjs"), ...args], { cwd: root, env: { ...env, ...extra } });
     let out = "";
@@ -862,6 +882,219 @@ test("merge --no-test requires independent review evidence for the exact ready S
     assert.equal(review.sessionId, `${sha}-${review.reviewer}`);
     assert.match(review.digest, /^[a-f0-9]{64}$/);
   }
+});
+
+const batchIds = batchEdits.map(({ id }) => id);
+const batchCommand = ["merge-batch", ...batchIds];
+const batchState = (r, id) => join(r.root, ".git/rete-lanes", `${id}.json`);
+
+async function prepareBatch(r, { unreviewed, edits = batchEdits, catalogOnly } = {}) {
+  for (const { id, file } of edits) {
+    await r.good("start", id);
+    if (file !== catalogOnly) await r.good("widen", id, file);
+  }
+  for (const { id, file, source } of edits) {
+    const prefix = existsSync(join(r.lane(id), file)) ? "\n" : "";
+    r.add(id, file, `${prefix}${source}\n`);
+    r.commit(id);
+    await r.good("ready", id, ...T);
+    if (id !== unreviewed) await r.approve(id);
+  }
+}
+
+const batchCargoLog = (r) => readFileSync(`${r.log}.batch`, "utf8").trim().split("\n").sort();
+const batchRefs = (r) => git(r.root, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads", "refs/lanes");
+const batchHeads = (r) => batchIds.map((id) => git(r.lane(id), "rev-parse", "HEAD"));
+
+function assertBatchPreserved(r, refs, heads, edits = batchEdits) {
+  assert.equal(batchRefs(r), refs);
+  assert.deepEqual(batchHeads(r), heads);
+  for (const { id, file } of edits) {
+    assert.ok(existsSync(batchState(r, id)), id);
+    assert.equal(readFileSync(join(r.lane(id), file), "utf8").trimEnd(),
+      git(r.lane(id), "show", `HEAD:${file}`));
+  }
+}
+
+test("merge-batch publishes both reviewed edits and runs the combined Cargo suites once", { skip }, async () => {
+  const r = fresh();
+  await prepareBatch(r);
+  const base = r.tip();
+  const heads = batchHeads(r);
+  const result = await r.cli(batchCommand, { CARGO_FAKE_BATCH: "record" });
+  assert.equal(result.code, 0, result.out);
+  assert.notEqual(r.tip(), base);
+  const log = git(r.root, "log", "--format=%B", `${base}..lanes/integration`);
+  const trailers = log.split("\n").filter((line) => line.startsWith("Lane: ")).sort();
+  assert.deepEqual(trailers, batchIds.map((id, index) => `Lane: ${id} ${heads[index]}`).sort());
+  const reviews = [...log.matchAll(/^Lane-Review: (.+)$/gm)].map(([, json]) => JSON.parse(json));
+  assert.equal(reviews.length, batchIds.length * reviewers.length);
+  for (const [index, { id, file }] of batchEdits.entries()) {
+    const sha = heads[index];
+    assert.equal(r.show(file), git(r.root, "show", `${sha}:${file}`));
+    const ownReviews = reviews.filter((review) => review.sha === sha);
+    assert.deepEqual(ownReviews.map((review) => review.reviewer).sort(), [...reviewers].sort());
+    for (const { reviewer, verdict, evidence, sessionId, digest } of ownReviews) {
+      assert.equal(verdict, "PASS");
+      assert.equal(evidence, `.git/${id}-${reviewer}.json`);
+      assert.equal(sessionId, `${sha}-${reviewer}`);
+      assert.match(digest, /^[a-f0-9]{64}$/);
+    }
+    assert.ok(!existsSync(r.lane(id)), id);
+    assert.ok(!existsSync(batchState(r, id)), id);
+    assert.equal(git(r.root, "for-each-ref", "--format=%(refname)", `refs/heads/lane/${id}`), "");
+    assert.equal(git(r.root, "rev-parse", `refs/lanes/merged/${id}/${sha.slice(0, 12)}`), sha);
+  }
+  const combined = batchCargoLog(r);
+  assert.deepEqual(combined.filter((line) => line.includes(" --workspace")), ["combined test --workspace --locked"]);
+  assert.ok(combined.every((line) => line.startsWith("combined ")));
+
+  const sequential = fresh();
+  await prepareBatch(sequential);
+  for (const id of batchIds) {
+    const merge = await sequential.cli(["merge", id], { CARGO_FAKE_BATCH: "record" });
+    assert.equal(merge.code, 0, merge.out);
+  }
+  assert.deepEqual(batchCargoLog(sequential),
+    [...combined, ...combined.map((line) => line.replace(/^combined /, "partial "))].sort());
+});
+
+test("merge-batch rejects invalid input and missing or tampered reviews before testing", { skip }, async () => {
+  const r = fresh();
+  const [first, second] = batchIds;
+  await prepareBatch(r, { unreviewed: second });
+  const refs = batchRefs(r);
+  const heads = batchHeads(r);
+  const rejected = async (pattern, args) => {
+    await r.bad(pattern, ...args);
+    assertBatchPreserved(r, refs, heads);
+    assert.ok(!existsSync(r.log), "rejected batch invoked Cargo");
+  };
+  await rejected(/distinct canonical lane IDs/, ["merge-batch", first]);
+  await rejected(/distinct canonical lane IDs/, ["merge-batch", first.toLowerCase(), second]);
+  await rejected(/Duplicate lane IDs/i, ["merge-batch", first, second, first]);
+  await rejected(/--no-test/, [...batchCommand, "--no-test"]);
+  await rejected(/독립 검토 PASS 2건/, batchCommand);
+
+  await r.approve(second);
+  const [reviewer] = reviewers;
+  const evidence = join(r.root, `.git/${second}-${reviewer}.json`);
+  const approved = readFileSync(evidence);
+  rmSync(evidence);
+  await rejected(/JSON 보고서/, batchCommand);
+  writeFileSync(evidence, approved);
+  r.report(second, reviewer, { summary: "Changed after approval" });
+  await rejected(/검토 증거가 변경됨/, batchCommand);
+});
+
+test("merge-batch rejects an out-of-scope gitlink before merge with diff.ignoreSubmodules=all", { skip }, async () => {
+  const r = fresh();
+  const { id, file, source } = batchEdits[0];
+  await r.good("start", id);
+  const original = r.tip();
+  const lane = r.lane(id);
+  git(lane, "config", "diff.ignoreSubmodules", "all");
+  await r.good("widen", id, file);
+  r.add(id, file, `${source}\n`);
+  git(lane, "add", "--", file);
+  await r.good("scope", id);
+
+  git(lane, "update-index", "--add", "--cacheinfo", "160000", original, "outside/gitlink");
+  git(lane, "commit", "-qm", "include out-of-scope gitlink");
+  assert.equal(git(lane, "ls-tree", "HEAD", "--", "outside/gitlink"), `160000 commit ${original}\toutside/gitlink`);
+  await r.bad(/쓰기 범위를 벗어남:[\s\S]*outside\/gitlink/, "scope", id);
+  assert.equal(r.tip(), original);
+});
+
+test("merge-batch rejects a server path removed from integration scope after ready", { skip }, async () => {
+  const r = fresh();
+  const { id, file } = batchEdits[0];
+  const path = join(r.root, issueListPath);
+  const catalog = JSON.parse(readFileSync(path, "utf8"));
+  const commitCatalog = (message) => {
+    writeFileSync(path, `${JSON.stringify(catalog, null, 2)}\n`);
+    git(r.root, "commit", "-qm", message, "--", issueListPath);
+  };
+  const scope = catalog.issues[id].scope.추정;
+  scope.push(file);
+  commitCatalog("grant server path before start");
+  await prepareBatch(r, { catalogOnly: file });
+  const state = JSON.parse(readFileSync(batchState(r, id), "utf8"));
+  assert.ok(state.scope.includes(file));
+  assert.ok(!state.widened?.includes(file));
+
+  git(r.root, "checkout", "-q", "lanes/integration");
+  assert.equal(scope.pop(), file);
+  commitCatalog("revoke server path after review");
+  git(r.root, "checkout", "-q", "main");
+  const refs = batchRefs(r);
+  const heads = batchHeads(r);
+  const result = await r.cli(batchCommand);
+  assert.equal(result.code, 1, result.out);
+  assert.match(result.out, /쓰기 범위를 벗어남/);
+  assert.ok(result.out.includes(file), result.out);
+  assert.ok(!existsSync(r.log), "revoked scope reached Cargo");
+  assertBatchPreserved(r, refs, heads);
+});
+
+test("merge-batch leaves integration unchanged when a lane advances at publication", { skip }, async () => {
+  const r = fresh();
+  await prepareBatch(r);
+  const before = r.tip();
+  const refs = batchRefs(r);
+  const heads = batchHeads(r);
+  const laneRef = `refs/heads/lane/${batchIds[1]}`;
+  const next = git(r.root, "commit-tree", `${heads[1]}^{tree}`, "-p", heads[1], "-m", "late lane commit");
+  const wrapper = mkdtempSync(join(tmp, "publish "));
+  writeFileSync(join(wrapper, "git"), `#!/bin/sh
+export PATH="$BATCH_GIT_PATH"
+case " $* " in
+  *" update-ref "*" refs/heads/lanes/integration "*|*" update-ref --stdin -m harness: merge-batch "*)
+    git -C "$BATCH_ROOT" update-ref "${laneRef}" "${next}" "${heads[1]}" </dev/null || exit 1
+    ;;
+esac
+exec git "$@"
+`, { mode: 0o755 });
+  const result = await r.cli(batchCommand, {
+    PATH: [wrapper, bin, process.env.PATH].join(delimiter),
+    BATCH_GIT_PATH: process.env.PATH,
+    BATCH_ROOT: r.root,
+  });
+  assert.equal(git(r.root, "rev-parse", laneRef), next, result.out);
+  assert.equal(r.tip(), before, result.out);
+  assert.equal(result.code, 1, result.out);
+  assert.match(result.out, /Batch publication failed/);
+  assert.ok(result.out.includes(laneRef), result.out);
+  assertBatchPreserved(r, refs.replace(`${laneRef} ${heads[1]}`, `${laneRef} ${next}`), [heads[0], next]);
+});
+
+test("merge-batch preserves both lanes and refs when the combined Cargo test fails", { skip }, async () => {
+  const r = fresh();
+  await prepareBatch(r);
+  const refs = batchRefs(r);
+  const heads = batchHeads(r);
+  const result = await r.cli(batchCommand, { CARGO_FAKE_BATCH: "fail" });
+  assert.equal(result.code, 1, result.out);
+  assert.match(result.out, /FAIL rust/);
+  assert.deepEqual(batchCargoLog(r).filter((line) => line.includes(" --workspace")),
+    ["combined test --workspace --locked"]);
+  assertBatchPreserved(r, refs, heads);
+});
+
+test("merge-batch preserves both lanes and refs when touched UI and mobile suites are unrun", { skip }, async () => {
+  const r = fresh();
+  const edits = [
+    { ...batchEdits[0], file: "crates/rete-link/src/lib.rs" },
+    { ...batchEdits[1], file: "crates/rete-link/src/wire.rs" },
+  ];
+  await prepareBatch(r, { edits });
+  const refs = batchRefs(r);
+  const heads = batchHeads(r);
+  const result = await r.cli(batchCommand);
+  assert.equal(result.code, 1, result.out);
+  assert.match(result.out, /미실행 client-ui\n\s+client\/node_modules 없음/);
+  assert.match(result.out, /미실행 android\n\s+Android SDK 없음/);
+  assertBatchPreserved(r, refs, heads, edits);
 });
 
 // 시험마다 저장소가 따로라 함께 돌려도 된다.
