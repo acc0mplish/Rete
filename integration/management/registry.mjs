@@ -339,6 +339,15 @@ export function createRegistry(config) {
       UPDATE installation SET sequence = ?, os = ?, version = ?, received_at = ? WHERE id = ?
     `)
 
+    function readControlBinding(id) {
+      try {
+        return findBound.get(id)
+      } catch (error) {
+        if (error.code === 'ERR_OUT_OF_RANGE') fail(503, 'unavailable')
+        throw error
+      }
+    }
+
     function requireReportBinding(fingerprint, { id, generation }) {
       const approved = devices.get(id)
       const saved = approved ? findBound.get(id) : null
@@ -711,13 +720,20 @@ export function createRegistry(config) {
         return transaction(db, () => {
           const { configured, admin, allowed } = scope(member)
           if (!admin) fail(403, 'forbidden')
-          const saved = isDeviceId(id) && findBound.get(id)
+          const saved = isDeviceId(id) && readControlBinding(id)
           if (!saved || !inScope(saved, allowed)) fail(404, 'not-found')
-          const control = reportControl.write(saved, configured.id, body)
+          checkActiveBinding(saved)
+          const { control, verify } = reportControl.write(saved, configured.id, body)
           if (control.suspended) reportWatches.suspended(saved, control.events[0].recordedAt)
           else fieldReturn.resume(saved, control.events[0].recordedAt)
           reportRecovery.remove(saved.binding)
-          return control
+          const verified = verify()
+          verifyStoredReportBinding({
+            ...saved,
+            report_suspended: Number(control.suspended),
+            report_control_revision: (saved.report_control_revision ?? 0) + 1,
+          }, readControlBinding(saved.id))
+          return verified
         })
       },
       enrollmentAudit(member, params) {
