@@ -41,3 +41,9 @@
 .quality-comparison-values dd {
   font-variant-numeric: tabular-nums;
 }
+
+.quality-comparison-feedback {
+  margin: 0;
+  padding-block-start: var(--klic-component-field-spacing-internal, .5rem);
+  border-block-start: 1px solid var(--klic-component-block-color-border, var(--border, #767676));
+}

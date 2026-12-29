@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { runInNewContext } from "node:vm";
 import type { Codec } from "../src/lib/api.ts";
 import {
   DEFAULT_PRESET,
@@ -10,6 +11,7 @@ import {
   presetSettings,
   sessionPresetSettings,
 } from "../src/lib/presets.ts";
+import { viewerFitSessionSource } from "./viewer-fit-session.ts";
 
 test("document is session-only and existing connection presets are reused", () => {
   assert.deepEqual(PRESETS.map(({ id }) => id), ["saver", "balanced", "smooth", "hd", "native"]);
@@ -23,6 +25,34 @@ test("document is session-only and existing connection presets are reused", () =
   assert.equal(matchPreset(savedQuality), "saver");
   assert.equal(matchSessionPreset(savedQuality), null);
   assert.equal(matchPreset(sessionPresetSettings("document", "h265")), null);
+});
+
+test("session restore returns the original manual values after switching presets", () => {
+  const manual = { fps: 60, bitrateKbps: 5200, maxShort: 1080, adaptive: false, codec: "h264" } as const;
+  const sent: unknown[] = [];
+  const saved: unknown[] = [];
+  const s = runInNewContext(viewerFitSessionSource() + "\nObject.create(RemoteSession.prototype)");
+  Object.assign(s, {
+    state: "live",
+    sid: 1,
+    qualityHello: true,
+    qualityConnectionId: 1,
+    settings: manual,
+    pushSettings() { sent.push({ ...s.settings }); },
+    emit() {},
+    onSettingsChange() { saved.push({ ...s.settings }); },
+  });
+
+  const choices = (["document", "balanced", "saver"] as const)
+    .map((id) => sessionPresetSettings(id, manual.codec));
+  for (const choice of choices) s.applyQualityPreset(choice);
+  assert.deepEqual({ ...s.qualityBeforePreset }, manual);
+  s.restoreQualityPreset();
+  s.restoreQualityPreset();
+  assert.deepEqual({ ...s.settings }, manual);
+  assert.equal(s.qualityBeforePreset, null);
+  assert.deepEqual(sent, [...choices, manual]);
+  assert.deepEqual(saved, sent);
 });
 
 test("session presets keep the supplied codec and match persistent quality fields", () => {
