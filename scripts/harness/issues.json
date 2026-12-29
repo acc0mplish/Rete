@@ -2420,19 +2420,19 @@
       "github": 131,
       "title": "[RND3-06] [스파이크] 로컬 커서 예측 에코",
       "size": "M",
-      "hard": {
+      "partial": {
         "추정": [
           "M2-11"
         ]
       },
       "scope": {
         "추정": [
-          "client/src/lib/cursor.ts",
-          "client/src/lib/input.ts",
-          "client/src/components/SessionView.tsx"
+          "client/src/lib/cursor-echo.ts",
+          "client/tests/cursor-echo.test.ts",
+          "docs/prd/GH-131-spike.md"
         ]
       },
-      "note": "S3 M2 게이트 후. 선행 M2-11(#52)."
+      "note": "PRD-365. M2-11(#52) 미완료 시 로컬 커서 표시 실험만 로컬 독립 개발·격리 검증 허용. 기본 비활성 또는 기존 정책 경계 안에서 검증. 키 입력 전송·원격 자동 실행·재접속·호스트 제어·조직 권한 변경·캡처 정책 우회·제품 출시 제외. 실제 패키징·서명·기기 검증과 출시 판정에는 M2-11(#52) 완료 필수."
     },
     "GH-132": {
       "github": 132,
@@ -2469,7 +2469,7 @@
       "github": 134,
       "title": "[RND3-09] 미니맵/뷰포트 내비게이션 (확대 상태에서만)",
       "size": "M",
-      "hard": {
+      "partial": {
         "추정": [
           "M2-11"
         ]
@@ -2481,7 +2481,7 @@
           "client/src/lib/fit.ts"
         ]
       },
-      "note": "S3 M2 게이트 후. 선행 M2-11(#52)."
+      "note": "PRD-365. M2-11(#52) 미완료 시 수신 프레임의 로컬 뷰포트 표시와 이동만 로컬 독립 개발·격리 검증 허용. 기본 비활성 또는 기존 정책 경계 안에서 검증. 키 입력 전송·원격 자동 실행·재접속·호스트 제어·조직 권한 변경·캡처 정책 우회·제품 출시 제외. 실제 패키징·서명·기기 검증과 출시 판정에는 M2-11(#52) 완료 필수."
     },
     "GH-135": {
       "github": 135,
@@ -2514,7 +2514,7 @@
       "github": 137,
       "title": "[RND4-03] 절전 방지 토글 + 전원/배터리 상태 표시",
       "size": "M",
-      "hard": {
+      "partial": {
         "추정": [
           "M2-11"
         ]
@@ -2526,7 +2526,7 @@
           "client/src-tauri/src/power.rs"
         ]
       },
-      "note": "S3 M2 게이트 후. 선행 M2-11(#52). 신규 모듈 ID 대상에서 제외한다."
+      "note": "PRD-365. M2-11(#52) 미완료 시 로컬 기기의 읽기 전용 전원·배터리 상태 표시(절전 방지 토글 및 호스트 전원 조회·제어 제외)만 로컬 독립 개발·격리 검증 허용. 기본 비활성 또는 기존 정책 경계 안에서 검증. 키 입력 전송·원격 자동 실행·재접속·호스트 제어·조직 권한 변경·캡처 정책 우회·제품 출시 제외. 실제 패키징·서명·기기 검증과 출시 판정에는 M2-11(#52) 완료 필수. 신규 모듈 ID 대상에서 제외한다."
     },
     "GH-138": {
       "github": 138,
@@ -2550,7 +2550,7 @@
       "github": 139,
       "title": "[RND4-05] 내 세션 히스토리 검색 (개인 로컬)",
       "size": "M",
-      "hard": {
+      "partial": {
         "추정": [
           "M2-11"
         ]
@@ -2559,10 +2559,11 @@
         "추정": [
           "client/src/components/HomeView.tsx",
           "client/src/lib/session-history.ts",
-          "client/src/lib/store.ts"
+          "client/src/lib/session-history-storage.ts",
+          "client/tests/session-history.test.ts"
         ]
       },
-      "note": "S3 M2 게이트 후. 선행 M2-11(#52)."
+      "note": "PRD-365. M2-11(#52) 미완료 시 로컬 세션 이력 검색·삭제만 로컬 독립 개발·격리 검증 허용. 기본 비활성 또는 기존 정책 경계 안에서 검증. 키 입력 전송·원격 자동 실행·재접속·호스트 제어·조직 권한 변경·캡처 정책 우회·제품 출시 제외. 실제 패키징·서명·기기 검증과 출시 판정에는 M2-11(#52) 완료 필수."
     },
     "GH-140": {
       "github": 140,
@@ -2638,7 +2639,7 @@
       "github": 145,
       "title": "[RND5-05] 워크스페이스 레이아웃 저장/복원",
       "size": "M",
-      "hard": {
+      "partial": {
         "추정": [
           "M2-11"
         ]
@@ -2647,16 +2648,17 @@
         "추정": [
           "client/src/components/GridView.tsx",
           "client/src/lib/popout.ts",
-          "client/src/lib/store.ts"
+          "client/src/lib/workspace-layout-storage.ts",
+          "client/tests/workspace-layout.test.ts"
         ]
       },
-      "note": "S3 M2 게이트 후. 선행 M2-11(#52)."
+      "note": "PRD-365. M2-11(#52) 미완료 시 로컬 레이아웃 보존과 복원 미리보기만 로컬 독립 개발·격리 검증 허용. 기본 비활성 또는 기존 정책 경계 안에서 검증. 키 입력 전송·원격 자동 실행·재접속·호스트 제어·조직 권한 변경·캡처 정책 우회·제품 출시 제외. 실제 패키징·서명·기기 검증과 출시 판정에는 M2-11(#52) 완료 필수."
     },
     "GH-146": {
       "github": 146,
       "title": "[RND5-06] 스니펫 라이브러리 (로컬 기본, 비밀번호 금지)",
       "size": "M",
-      "hard": {
+      "partial": {
         "추정": [
           "M2-11"
         ]
@@ -2665,10 +2667,11 @@
         "추정": [
           "client/src/components/SettingsView.tsx",
           "client/src/lib/snippets.ts",
-          "client/src/lib/store.ts"
+          "client/src/lib/snippet-storage.ts",
+          "client/tests/snippets.test.ts"
         ]
       },
-      "note": "S3 M2 게이트 후. 선행 M2-11(#52)."
+      "note": "PRD-365. M2-11(#52) 미완료 시 비밀값을 제외한 로컬 스니펫 편집만 로컬 독립 개발·격리 검증 허용. 기본 비활성 또는 기존 정책 경계 안에서 검증. 키 입력 전송·원격 자동 실행·재접속·호스트 제어·조직 권한 변경·캡처 정책 우회·제품 출시 제외. 실제 패키징·서명·기기 검증과 출시 판정에는 M2-11(#52) 완료 필수."
     },
     "GH-147": {
       "github": 147,

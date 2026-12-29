@@ -1,0 +1,123 @@
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { collect, ISSUE_DOC, lacks, LIST, MAP_DOC, parse } from "./issues.mjs";
+import { overlap, whole } from "./scopes.mjs";
+
+const root = new URL("../../", import.meta.url);
+const gate = "M2-11";
+const localIssues = ["GH-131", "GH-134", "GH-137", "GH-139", "GH-145", "GH-146"];
+const { issues, list, byNumber } = parse(fileURLToPath(root));
+
+function withCatalog(catalog) {
+  const paths = readdirSync(new URL("docs/prd/", root))
+    .map((name) => `docs/prd/${name}`)
+    .filter((path) => ISSUE_DOC.test(path) || MAP_DOC.test(path));
+  return collect(paths, (path) =>
+    path === LIST ? JSON.stringify(catalog) : readFileSync(new URL(path, root), "utf8")
+  ).issues;
+}
+
+test("PRD-365 permits limited local development through six partial M2-11 edges", () => {
+  for (const id of localIssues) {
+    const entry = list.issues[id];
+    assert.ok(entry?.partial?.["추정"]?.includes(gate), `${id}: missing partial.추정 edge to ${gate}`);
+    const issue = issues.get(id);
+    assert.ok(issue.partial.includes(gate), `${id}: missing parsed partial edge to ${gate}`);
+    assert.ok(!issue.hard.includes(gate), `${id}: still has a hard edge to ${gate}`);
+  }
+});
+
+test("PRD-365 local write scopes can be assigned in parallel", () => {
+  const reservedStore = "client/src/lib/store.ts";
+  for (const [index, id] of localIssues.entries()) {
+    const issue = issues.get(id);
+    assert.ok(issue?.scope.length, `${id}: missing write scope`);
+    const scope = whole(issue);
+    assert.deepEqual(overlap(scope, [reservedStore]), [], `${id}: store.ts is reserved for integration`);
+    for (const other of localIssues.slice(index + 1)) {
+      assert.deepEqual(overlap(scope, whole(issues.get(other))), [], `${id} overlaps ${other}`);
+    }
+  }
+
+  const cursor = issues.get("GH-131");
+  const dedicated = cursor.scope.filter((path) => /\/cursor-?echo[.-]/i.test(path));
+  assert.ok(dedicated.some((path) => /\.(?:ts|tsx)$/.test(path) && !/\.test\./.test(path)),
+    "GH-131 needs dedicated cursor-echo source");
+  assert.ok(dedicated.some((path) => /\.test\.[cm]?[jt]sx?$/.test(path)),
+    "GH-131 needs dedicated cursor-echo tests");
+  assert.deepEqual(overlap(whole(cursor), [
+    "client/src/lib/cursor.ts",
+    "client/src/lib/input.ts",
+    "client/src/components/SessionView.tsx",
+  ]), [], "GH-131 must keep the cursor experiment isolated");
+});
+
+test("an incomplete M2-11 holds simulated GitHub closures and their downstream child", () => {
+  const catalog = structuredClone(list);
+  const gateNumber = issues.get(gate).github;
+  assert.equal(gateNumber, "52");
+  catalog.githubStates[gateNumber] = "OPEN";
+  for (const id of localIssues) catalog.githubStates[issues.get(id).github] = "OPEN";
+  const open = withCatalog(catalog);
+  for (const id of localIssues) {
+    assert.ok(!lacks(open, open.get(id)).includes(gate), `${id}: local work must not wait for ${gate}`);
+  }
+  for (const id of localIssues) catalog.githubStates[issues.get(id).github] = "CLOSED";
+
+  let childNumber = 1_000_000;
+  while (byNumber.has(String(childNumber)) || Object.hasOwn(catalog.githubStates, childNumber)) {
+    childNumber++;
+  }
+  const childId = `GH-${childNumber}`;
+  catalog.issues[childId] = {
+    github: childNumber,
+    title: "Downstream release",
+    hard: { "추정": localIssues },
+  };
+  catalog.githubStates[childNumber] = "CLOSED";
+
+  const pending = withCatalog(catalog);
+  assert.equal(pending.get(gate).done, false);
+  for (const id of localIssues) {
+    const issue = pending.get(id);
+    assert.equal(issue.done, false, id);
+    assert.equal(issue.closedPending, true, id);
+    assert.ok(issue.pendingDependencies.includes(gate), `${id}: release must wait for ${gate}`);
+  }
+  const child = pending.get(childId);
+  assert.equal(child.done, false);
+  assert.equal(child.closedPending, true);
+  const missing = lacks(pending, child);
+  for (const id of localIssues) {
+    assert.ok(missing.includes(id), `${childId}: release must wait for ${id}`);
+  }
+});
+
+test("PRD-365 preserves the other release, security, and organization prerequisites", () => {
+  const otherReleaseIssues = [
+    "CMP-24", "CMP-25", "GH-102", "GH-104", "GH-108", "GH-109", "GH-110", "GH-112",
+    "GH-113", "GH-114", "GH-118", "GH-130", "GH-132", "GH-138", "GH-142",
+  ];
+  for (const id of otherReleaseIssues) {
+    assert.ok(issues.get(id)?.hard.includes(gate), `${id}: missing hard release gate ${gate}`);
+  }
+  const prerequisites = [
+    ["GH-108", "hard", ["CMP-05", "CMP-25"]],
+    ["GH-110", "hard", ["CMP-05", "CMP-25"]],
+    ["GH-115", "hard", ["CMP-24"]],
+    ["GH-116", "hard", ["CMP-41", "CMP-43"]],
+    ["GH-116", "partial", ["CMP-05", "CMP-07", "CMP-24", "CMP-25"]],
+    ["GH-117", "hard", ["GH-116", "CMP-41"]],
+    ["GH-128", "hard", ["CMP-42"]],
+    ["GH-147", "hard", ["GH-141"]],
+    ["CMP-25", "hard", [byNumber.get("34") ?? "GH-34"]],
+    ["CMP-25", "partial", ["CMP-24"]],
+  ];
+  for (const [id, kind, dependencies] of prerequisites) {
+    for (const dependency of dependencies) {
+      assert.ok(issues.get(id)?.[kind].includes(dependency), `${id}: missing ${kind} edge to ${dependency}`);
+    }
+  }
+});
