@@ -29,9 +29,12 @@ for (const reason of ["unsupported", "denied"] as const) {
     assert.equal(session.getSnapshot().cleanup, "pending");
     assert.equal(session.runSensitiveAction(), false);
     assert.equal(session.request(true), undefined);
-    assert.equal(session.acknowledgeRelease(id), true);
-    assert.equal(session.getSnapshot().cleanup, "confirmed");
+    assert.equal(session.acknowledgeRelease(id, "occupied"), true);
     assert.equal(adapter.getResources().occupied, false);
+    assert.equal(session.getSnapshot().cleanup, "pending");
+    assert.equal(session.request(true), undefined);
+    assert.equal(session.acknowledgeRelease(id, "pressed"), true);
+    assert.equal(session.getSnapshot().cleanup, "confirmed");
     assert.notEqual(session.request(true), id);
   });
 }
@@ -47,13 +50,17 @@ for (const [phase, invalidate] of [
     session[invalidate]();
     assert.equal(session.getSnapshot().phase, phase);
     assert.equal(session.getSnapshot().canRequest, false);
+    assert.equal(session.acknowledgeRelease(id, "pressed"), true);
+    assert.equal(session.getSnapshot().cleanup, "pending");
     assert.equal(session.signal(id, "input", "confirmed"), true);
     assert.equal(session.getSnapshot().lateSignal, true);
     assert.equal(session.getSnapshot().phase, phase);
     assert.equal(session.runSensitiveAction(), false);
     assert.equal(adapter.getResources().occupied, true);
-    assert.equal(session.acknowledgeRelease(id + 1), false);
-    assert.equal(session.acknowledgeRelease(id), true);
+    assert.equal(session.acknowledgeRelease(id + 1, "occupied"), false);
+    assert.equal(session.acknowledgeRelease(id), false);
+    assert.equal(session.getSnapshot().cleanup, "pending");
+    assert.equal(session.acknowledgeRelease(id, "occupied"), true);
     assert.equal(session.getSnapshot().cleanup, "confirmed");
     assert.deepEqual(adapter.getResources(), { pressed: false, occupied: false });
     assert.equal(session.signal(id, "input", "confirmed"), false);
@@ -85,7 +92,10 @@ test("exit lock waits for cleanup and a later onsite release cancels permission"
   session.end(true);
   assert.equal(session.getSnapshot().exitLock, "awaitingRelease");
   assert.equal(session.runSensitiveAction(), false);
-  assert.equal(session.acknowledgeRelease(id), true);
+  assert.equal(session.acknowledgeRelease(id, "pressed"), true);
+  assert.deepEqual(adapter.getResources(), { pressed: false, occupied: true });
+  assert.equal(session.getSnapshot().exitLock, "awaitingRelease");
+  assert.equal(session.acknowledgeRelease(id, "occupied"), true);
   assert.deepEqual(adapter.getResources(), { pressed: false, occupied: false });
   assert.equal(session.getSnapshot().exitLock, "allowed");
   session.releaseOnsite();

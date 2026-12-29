@@ -57,7 +57,6 @@ COPY = {
 
 async def exercise(context, files, lang, approve_lock):
     errors = []
-
     async def serve(route):
         url = route.request.url
         path = url.removeprefix(ORIGIN)
@@ -84,7 +83,6 @@ async def exercise(context, files, lang, approve_lock):
      cleanup_pending, cleanup_confirmed, late, allowed, blocked, waiting) = COPY[lang]
     panel = page.get_by_role("region", name=title)
     status = panel.get_by_role("status")
-
     def button(label):
         return panel.get_by_role("button", name=label, exact=True)
 
@@ -95,6 +93,12 @@ async def exercise(context, files, lang, approve_lock):
 
     async def assert_fit():
         assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+    async def confirm_release():
+        for resource in ("pressed", "occupied"):
+            await expect(status).to_contain_text(cleanup_pending)
+            assert await page.evaluate("resource => protectionFixture.release(resource)", resource)
+        await expect(status).to_contain_text(cleanup_confirmed)
 
     await assert_fit()
     await expect(button(action)).to_be_disabled()
@@ -109,8 +113,7 @@ async def exercise(context, files, lang, approve_lock):
         await expect(status).to_contain_text(message)
         await expect(button(action)).to_be_disabled()
         await expect(button(request)).to_be_disabled()
-        assert await page.evaluate("protectionFixture.release()")
-        await expect(status).to_contain_text(cleanup_confirmed)
+        await confirm_release()
 
     await reject_scripted_click(request)
     await button(request).click()
@@ -136,18 +139,15 @@ async def exercise(context, files, lang, approve_lock):
         assert await page.evaluate("protectionFixture.resources()") == {"pressed": False, "occupied": True}
 
     await expect(status).to_contain_text(disconnected)
-    await expect(status).to_contain_text(cleanup_pending)
     await expect(button(action)).to_be_disabled()
     await expect(button(request)).to_be_disabled()
     await expect(button(end)).to_have_count(0)
-    assert await page.evaluate("protectionFixture.release()")
-    await expect(status).to_contain_text(cleanup_confirmed)
+    await confirm_release()
     await expect(status).to_contain_text(allowed if approve_lock else blocked)
     assert await page.evaluate("protectionFixture.resources()") == {"pressed": False, "occupied": False}
     assert not await page.evaluate("protectionFixture.reply('input')")
     await assert_fit()
     assert not errors, errors
-
 
 async def run():
     with TemporaryDirectory(prefix="rete-local-protection-") as directory:

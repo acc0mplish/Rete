@@ -17,7 +17,7 @@ const session = createProtectionSession({
 
 window.protectionFixture = {
   reply: (kind, signal = "confirmed") => session.signal(requestId, kind, signal),
-  release: () => session.acknowledgeRelease(requestId),
+  release: (resource) => session.acknowledgeRelease(requestId, resource),
   resources: adapter.getResources,
   snapshot: session.getSnapshot,
   allowLock: () => session.setExitLockConditions(true, true),

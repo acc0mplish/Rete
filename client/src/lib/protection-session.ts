@@ -1,4 +1,8 @@
-import { createLocalProtection, protections, type Protection, type ProtectionSignal } from "./local-protection.ts";
+import {
+  createLocalProtection, protections, releaseResources,
+  type Protection, type ProtectionSignal, type ReleaseResource,
+} from "./local-protection.ts";
+import { createProtectionDelivery } from "./protection-delivery.ts";
 
 type Phase = "idle" | "pending" | "confirmed" | "unsupported" | "denied" |
   "revoked" | "onsite" | "disconnected";
@@ -9,6 +13,8 @@ export function createProtectionSession(adapter = createLocalProtection()) {
   let phase: Phase = "idle";
   let signals: Partial<Record<Protection, ProtectionSignal>> = {};
   let cleanup: "none" | "pending" | "confirmed" = "none";
+  const acknowledged = new Set<ReleaseResource>();
+  const delivery = createProtectionDelivery();
   let lateSignal = false;
   let closed = false;
   let onsite = false;
@@ -25,6 +31,8 @@ export function createProtectionSession(adapter = createLocalProtection()) {
       phase,
       signals: { ...signals },
       cleanup,
+      releaseAcknowledgements: [...acknowledged],
+      queuedActions: delivery.size,
       lateSignal,
       canApproveLock: !closed && !onsite && !revoked && lockConditions.policyAllows && lockConditions.onsiteAllows,
       canRequest: !closed && !onsite && !revoked && id === undefined,
@@ -43,9 +51,15 @@ export function createProtectionSession(adapter = createLocalProtection()) {
   }
 
   function release() {
-    if (id === undefined) return;
+    delivery.cancel();
+    if (id === undefined || cleanup === "pending") return;
     cleanup = "pending";
     adapter.release(id);
+  }
+
+  function deliver(requestId: number, ticket: symbol) {
+    return current.canAct && id === requestId && delivery.take(requestId, ticket) &&
+      adapter.simulateSensitiveAction(requestId);
   }
 
   return {
@@ -59,6 +73,8 @@ export function createProtectionSession(adapter = createLocalProtection()) {
       id = adapter.request();
       if (id === undefined) return undefined;
       signals = {};
+      acknowledged.clear();
+      delivery.open(id);
       cleanup = "none";
       lateSignal = false;
       phase = "pending";
@@ -83,7 +99,27 @@ export function createProtectionSession(adapter = createLocalProtection()) {
       return true;
     },
     runSensitiveAction() {
-      return current.canAct && id !== undefined && adapter.simulateSensitiveAction(id);
+      if (!current.canAct || id === undefined) return false;
+      const ticket = delivery.enqueue(id);
+      return ticket !== undefined && deliver(id, ticket);
+    },
+    enqueueSensitiveAction(requestId: number) {
+      const ticket = delivery.enqueue(requestId);
+      if (ticket !== undefined) publish();
+      return ticket;
+    },
+    deliverSensitiveAction(requestId: number, ticket: symbol) {
+      if (!current.canAct || id !== requestId) return false;
+      const delivered = deliver(requestId, ticket);
+      publish();
+      return delivered;
+    },
+    expire(requestId: number) {
+      if (id !== requestId || phase !== "pending" || cleanup === "pending") return false;
+      phase = "unsupported";
+      release();
+      publish();
+      return true;
     },
     revoke() {
       revoked = true;
@@ -110,11 +146,15 @@ export function createProtectionSession(adapter = createLocalProtection()) {
       release();
       publish();
     },
-    acknowledgeRelease(requestId: number) {
-      if (id !== requestId || cleanup !== "pending" || !adapter.acknowledgeRelease(requestId)) return false;
-      id = undefined;
-      cleanup = "confirmed";
-      signals = {};
+    acknowledgeRelease(requestId: number, resource?: ReleaseResource) {
+      if (id !== requestId || cleanup !== "pending" || resource === undefined ||
+          !adapter.acknowledgeRelease(requestId, resource)) return false;
+      acknowledged.add(resource);
+      if (releaseResources.every((kind) => acknowledged.has(kind))) {
+        id = undefined;
+        cleanup = "confirmed";
+        signals = {};
+      }
       publish();
       return true;
     },
