@@ -15,6 +15,11 @@ function change(patch) {
   model.setAccess(access);
   for (const listener of listeners) listener();
 }
+function cycleContext(field, value) {
+  const original = access[field];
+  change({ [field]: value });
+  change({ [field]: original });
+}
 const source = {
   snapshot: () => access,
   subscribe(listener) {
@@ -49,7 +54,7 @@ function render(enabled) {
 }
 render(false);
 window.transferFolderFixture = {
-  render, change,
+  render, change, cycleContext,
   fault: (next) => { fault = next; },
   reads: () => [...reads],
   legacyCalls: () => legacyCalls,

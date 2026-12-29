@@ -1,5 +1,5 @@
 import {
-  SYNTHETIC_FILE_COUNT, SYNTHETIC_FILE_LIMIT, transferBlock, validTransferFile,
+  SYNTHETIC_FILE_COUNT, SYNTHETIC_FILE_LIMIT, transferBlock, transferPolicyBlocked, transferRowBlock, validTransferFile,
   type TransferAccess, type TransferBlock, type TransferFile,
 } from "./transfer-eligibility.ts";
 import { TransferStage, type SyntheticRead } from "./transfer-stage.ts";
@@ -7,9 +7,7 @@ import { TransferAttemptAudit, type TransferAuditSummary } from "./transfer-audi
 
 export type TransferState = "ready" | "pending" | "receiving" | "complete" | "failed" | "cancelled";
 export type TransferRow = TransferFile & Readonly<{
-  id: number;
-  state: TransferState;
-  bytes: number;
+  id: number; state: TransferState; bytes: number;
 }>;
 export type TransferApproval = "start" | "retry";
 type TransferAudit = Readonly<{
@@ -67,13 +65,9 @@ export class TransferQueueModel {
   setAccess(access: TransferAccess): void {
     const before = this.#access;
     this.#access = this.#copyAccess(access);
-    const remaining = this.#rows.filter(({ state }) => state === "pending" || state === "receiving");
-    if (remaining.length && (before.route !== access.route || before.direction !== access.direction
-      || transferBlock(remaining, this.#access))) {
-      this.#stop("revoked");
-      return;
-    }
-    this.#publish([...this.#rows]);
+    const revokeAll = before.route !== access.route || before.direction !== access.direction
+      || transferPolicyBlocked(this.#access);
+    this.#stop("revoked", (row) => revokeAll || transferRowBlock(row, this.#access) !== null);
   }
 
   move(id: number, step: -1 | 1): void {
@@ -96,8 +90,7 @@ export class TransferQueueModel {
     const scope = this.#scope(ids, approval);
     if (!scope || transferBlock(scope, this.#access)) return false;
 
-    const active = new AbortController();
-    this.#active = active;
+    this.#active = new AbortController();
     const selected = new Set(scope.map(({ id }) => id));
     const route = this.#access.route;
     const decision = approval === "retry" ? "retryApproved" : "approved";
@@ -108,7 +101,9 @@ export class TransferQueueModel {
       this.#publish(this.#rows.map((row) => selected.has(row.id)
         ? this.#change(row, "pending") : row));
       for (const { id, size } of scope) {
-        if (active.signal.aborted) break;
+        if (!this.#rows.some((row) => row.id === id && row.state === "pending")) continue;
+        if (this.#active.signal.aborted) this.#active = new AbortController();
+        const active = this.#active;
         let staged = 0;
         this.#update(id, "receiving");
         try {
@@ -118,13 +113,13 @@ export class TransferQueueModel {
               this.#update(id, "receiving", bytes);
             });
         } catch {
-          if (active.signal.aborted) break;
+          if (active.signal.aborted) continue;
           attemptAudit.record("failed", staged);
           this.#record("failed", 1);
           this.#update(id, "failed");
           continue;
         }
-        if (active.signal.aborted) break;
+        if (active.signal.aborted) continue;
         attemptAudit.record("complete", size);
         this.#record("complete", 1);
         this.#update(id, "complete", size);
@@ -168,11 +163,13 @@ export class TransferQueueModel {
     return rows.length === ids.length ? rows : null;
   }
 
-  #stop(event: "cancelled" | "revoked"): void {
-    if (!this.#active || this.#active.signal.aborted) return;
+  #stop(event: "cancelled" | "revoked", affects: (row: TransferRow) => boolean = () => true): void {
+    const active = this.#active;
+    let abort = false;
     let count = 0;
     const next = this.#rows.map((row) => {
-      if (row.state !== "pending" && row.state !== "receiving") return row;
+      if (!active || (row.state !== "pending" && row.state !== "receiving") || !affects(row)) return row;
+      abort ||= row.state === "receiving";
       if (this.#stage.has(row.id)) {
         this.#attemptAudit?.record("complete", row.size);
         this.#record("complete", 1);
@@ -183,8 +180,9 @@ export class TransferQueueModel {
       return this.#change(row, event === "revoked" ? "failed" : "cancelled");
     });
     if (count) this.#record(event, count);
-    this.#active.abort();
-    if (!this.#destroyed) this.#publish(next);
+    if (!this.#destroyed) this.#rows = Object.freeze(next);
+    if (abort) active?.abort();
+    if (!this.#destroyed) this.#publish([...this.#rows]);
   }
 
   #copyAccess(access: TransferAccess): TransferAccess {

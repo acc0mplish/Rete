@@ -21,7 +21,7 @@ const calls = [];
 let fail = true;
 let abortSignal;
 let release;
-const model = new TransferQueueModel(files, access, async (id, route, offset, length, signal) => {
+const read = async (id, route, offset, length, signal) => {
   calls.push([id, route]);
   if (fail && (id === 1 || id === 2)) throw new Error("synthetic-private-body");
   if (id === 3 && offset > 0) {
@@ -29,10 +29,23 @@ const model = new TransferQueueModel(files, access, async (id, route, offset, le
     return new Promise((resolve) => { release = () => resolve(Uint8Array.of(77)); });
   }
   return new Uint8Array(length).fill(77);
-});
+};
 
-createRoot(document.querySelector("#root")).render(h(TransferQueue, { model, lang }));
+const root = createRoot(document.querySelector("#root"));
+let model = new TransferQueueModel(files, access, read);
+root.render(h(TransferQueue, { model, lang }));
 window.transferFixture = {
+  reset: (origin) => {
+    model.destroy();
+    calls.length = 0;
+    fail = false;
+    abortSignal = release = undefined;
+    model = new TransferQueueModel(files, access, read);
+    model.setAccess({ ...access, negotiated: { independent: origin === "independent", clipboard: origin === "clipboard" } });
+    root.render(h(TransferQueue, { model, lang }));
+  },
+  negotiate: (independent) => model.setAccess({ ...access, negotiated: { independent, clipboard: true } }),
+  approveUnsupported: (id) => model.approve([id], "start"),
   retry: () => { fail = false; },
   release: () => release(),
   stalled: () => !!release,

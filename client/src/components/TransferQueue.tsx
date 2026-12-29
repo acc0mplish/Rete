@@ -3,6 +3,7 @@ import type { Lang } from "../lib/i18n";
 import type { TransferApproval, TransferQueueModel, TransferRow } from "../lib/transfer-queue";
 import type { DropAccessSource } from "../lib/drop-access";
 import type { FolderQueue } from "../lib/transfer-folder-reader";
+import { transferRowBlock } from "../lib/transfer-eligibility";
 import { TransferFolderPicker } from "./TransferFolderPicker";
 import styles from "./transferQueue.css?inline";
 
@@ -50,14 +51,16 @@ function QueuePanel({ model, lang, batch }: { model: TransferQueueModel; lang: L
   const selected = selection?.model === model ? selection.ids : new Set<number>();
   const busy = model.isBusy();
   const copy = strings[lang];
-  const start = rows.filter((row) => row.state === "ready" && selected.has(row.id)).map(({ id }) => id);
-  const retry = rows.filter((row) => row.state === "failed" && selected.has(row.id)).map(({ id }) => id);
+  const access = model.access();
+  const eligible = rows.filter((row) => selectable(row) && !transferRowBlock(row, access));
+  const start = eligible.filter((row) => row.state === "ready" && selected.has(row.id)).map(({ id }) => id);
+  const retry = eligible.filter((row) => row.state === "failed" && selected.has(row.id)).map(({ id }) => id);
   const blocked = ([["start", start], ["retry", retry]] as const).flatMap(([action, ids]) => {
     const reason = ids.length ? model.block(ids, action) : null;
     return reason ? [reason] : [];
   });
   const folders = new Map<string, { name: string; origin: TransferRow["origin"]; ids: number[] }>();
-  for (const row of rows.filter(selectable)) {
+  for (const row of eligible) {
     if (row.path.length < 2) continue;
     const name = row.path[0];
     const key = JSON.stringify([row.origin, name]);
@@ -90,7 +93,7 @@ function QueuePanel({ model, lang, batch }: { model: TransferQueueModel; lang: L
     <section className="transfer-queue" aria-labelledby={title} lang={lang} data-testid="transfer-queue">
       <style>{styles}</style>
       <h2 id={title}>{copy.title}</h2>
-      <p>{copy[model.access().route]}</p>
+      <p>{copy[access.route]}</p>
       {rows.length === 0 && <p>{copy.empty}</p>}
       {Array.from(folders, ([key, folder]) => (
         <label className="transfer-queue__choice" key={key}>
@@ -104,30 +107,36 @@ function QueuePanel({ model, lang, batch }: { model: TransferQueueModel; lang: L
         </label>
       ))}
       {rows.length > 0 && <ol>
-        {rows.map((row, index) => (
-          <li key={row.id} data-testid={`transfer-row-${row.id}`} data-state={row.state}>
-            <div className="transfer-queue__row">
-              <label className="transfer-queue__choice">
-                {selectable(row) && <input type="checkbox" disabled={busy} checked={selected.has(row.id)}
-                  onChange={(event) => select([row.id], event.currentTarget.checked)} />}
-                <bdi>{row.path.join(" / ")}</bdi>
-              </label>
-              <p>{copy[row.origin]} · <span role="status">{batch && (row.state === "complete" || row.state === "receiving")
-                ? localStatus[row.state] : copy[row.state]}</span></p>
-              <progress max={row.size || 1} value={row.size ? row.bytes : Number(row.state === "complete")}
-                aria-label={row.path.join(" / ")} />
-              <p>{row.bytes.toLocaleString(lang)} / {row.size.toLocaleString(lang)} B</p>
-              <div className="transfer-queue__actions">
-                <button type="button" disabled={busy || index === 0} onClick={() => model.move(row.id, -1)}>
-                  {copy.up}
-                </button>
-                <button type="button" disabled={busy || index === rows.length - 1} onClick={() => model.move(row.id, 1)}>
-                  {copy.down}
-                </button>
+        {rows.map((row, index) => {
+          const reason = selectable(row) ? transferRowBlock(row, access) : null;
+          const reasonId = `${title}-block-${row.id}`;
+          return (
+            <li key={row.id} data-testid={`transfer-row-${row.id}`} data-state={row.state}>
+              <div className="transfer-queue__row">
+                <label className="transfer-queue__choice">
+                  {selectable(row) && <input type="checkbox" disabled={busy || !!reason}
+                    checked={!reason && selected.has(row.id)} aria-describedby={reason ? reasonId : undefined}
+                    onChange={(event) => select([row.id], event.currentTarget.checked)} />}
+                  <bdi>{row.path.join(" / ")}</bdi>
+                </label>
+                <p>{copy[row.origin]} · <span role="status">{batch && (row.state === "complete" || row.state === "receiving")
+                  ? localStatus[row.state] : copy[row.state]}</span></p>
+                {reason && <p id={reasonId} role="status">{copy[reason]}</p>}
+                <progress max={row.size || 1} value={row.size ? row.bytes : Number(row.state === "complete")}
+                  aria-label={row.path.join(" / ")} />
+                <p>{row.bytes.toLocaleString(lang)} / {row.size.toLocaleString(lang)} B</p>
+                <div className="transfer-queue__actions">
+                  <button type="button" disabled={busy || index === 0} onClick={() => model.move(row.id, -1)}>
+                    {copy.up}
+                  </button>
+                  <button type="button" disabled={busy || index === rows.length - 1} onClick={() => model.move(row.id, 1)}>
+                    {copy.down}
+                  </button>
+                </div>
               </div>
-            </div>
-          </li>
-        ))}
+            </li>
+          );
+        })}
       </ol>}
       {rows.some((row) => row.state === "complete") && rows.some((row) => row.state === "failed")
         && <p role="status">{batch ? (lang === "ko" ? "일부 파일 준비 실패" : "Some files could not be prepared") : copy.partial}</p>}

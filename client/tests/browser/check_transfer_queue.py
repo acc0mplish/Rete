@@ -1,4 +1,4 @@
-"""Exercise the PRD-471 synthetic queue in Chrome with intercepted fixture assets."""
+"""Exercise the synthetic queue in Chrome with intercepted fixture assets."""
 import asyncio
 import os
 from pathlib import Path
@@ -32,10 +32,10 @@ process.stdout.write(entry.code);
 COPY = {
     "en": ("File transfer queue", "Approve selected files", "Approve selected retries", "Cancel transfer",
            "Move down", "Select folder", "Selected files exceed the 50 MiB relay limit",
-           "Some files could not be transferred"),
+           "Some files could not be transferred", "File transfer is unavailable on this connection"),
     "ko": ("파일 전송 대기열", "선택 파일 승인", "선택 파일 재시도 승인", "전송 취소",
            "아래로 이동", "폴더 선택", "선택 파일이 중계 한도 50 MiB를 초과합니다",
-           "일부 파일을 전송하지 못했습니다"),
+           "일부 파일을 전송하지 못했습니다", "이 연결은 파일 전송을 지원하지 않습니다"),
 }
 
 
@@ -71,7 +71,7 @@ async def exercise(context, bundle, lang):
       addEventListener("securitypolicyviolation", e => fixtureViolations.push(e.violatedDirective));
     """)
     await page.goto(page_url)
-    title, start, retry, cancel, down, folder, cap, partial = COPY[lang]
+    title, start, retry, cancel, down, folder, cap, partial, unsupported = COPY[lang]
     panel = page.get_by_role("region", name=title)
     await expect(panel).to_have_attribute("lang", lang)
     start_button = panel.get_by_role("button", name=start, exact=True)
@@ -130,6 +130,44 @@ async def exercise(context, bundle, lang):
     assert all(set(entry) == {"event", "count"} for entry in audit)
     assert {"event": "retryApproved", "count": 2} in audit
     assert {"event": "cancelled", "count": 1} in audit
+
+    for origin, allowed, blocked in (("independent", 0, 1), ("clipboard", 1, 0)):
+        await page.evaluate("origin => transferFixture.reset(origin)", origin)
+        await expect(checkbox(blocked)).to_be_disabled()
+        await expect(checkbox(blocked)).not_to_be_checked()
+        await expect(row(blocked).get_by_text(unsupported, exact=True)).to_be_visible()
+        await expect(start_button).to_be_disabled()
+        assert not await page.evaluate("id => transferFixture.approveUnsupported(id)", blocked)
+        assert await page.evaluate("transferFixture.calls()") == []
+        await checkbox(allowed).check()
+        await start_button.click()
+        await expect(row(allowed)).to_have_attribute("data-state", "complete")
+        await expect(row(allowed).get_by_role("progressbar")).to_have_attribute("value", "1")
+        assert await page.evaluate("transferFixture.calls()") == [[allowed, "relay"]]
+        await check_width()
+
+    await page.evaluate("transferFixture.negotiate(true)")
+    await row(2).get_by_role("button", name=down, exact=True).click()
+    await checkbox(2).check()
+    await checkbox(3).check()
+    await start_button.click()
+    await page.wait_for_function("transferFixture.stalled()")
+    await expect(row(3).get_by_role("progressbar")).to_have_attribute("value", "262144")
+    await page.evaluate("transferFixture.negotiate(false)")
+    await expect(row(3)).to_have_attribute("data-state", "failed")
+    await expect(row(3).get_by_role("progressbar")).to_have_attribute("value", "0")
+    await expect(checkbox(3)).to_be_disabled()
+    await expect(row(3).get_by_text(unsupported, exact=True)).to_be_visible()
+    await expect(row(2)).to_have_attribute("data-state", "complete")
+    await expect(row(2).get_by_role("progressbar")).to_have_attribute("value", "1")
+    await expect(row(1)).to_have_attribute("data-state", "complete")
+    await page.evaluate("transferFixture.release()")
+    assert await page.evaluate("transferFixture.cancelled()")
+    assert await page.evaluate("transferFixture.calls()") == [[i, "relay"] for i in (1, 3, 3, 2)]
+    await page.evaluate("transferFixture.negotiate(true)")
+    await expect(checkbox(3)).to_be_enabled()
+    await expect(retry_button).to_be_disabled()
+
     assert not await page.evaluate("fixtureViolations")
     assert not errors, errors
     await check_width()
@@ -170,4 +208,4 @@ async def run():
 
 if __name__ == "__main__":
     asyncio.run(run())
-    print("PASS: PRD-471 transfer queue EN/KO at 320px")
+    print("PASS: PRD-471 and PRD-604 transfer queue EN/KO at 320px")

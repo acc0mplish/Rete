@@ -20,6 +20,16 @@ export type TransferAccess = Readonly<{
 
 export type TransferBlock = "policy" | "unsupported" | "relayLimit" | "invalid";
 
+export function transferPolicyBlocked(access: TransferAccess): boolean {
+  return access.filePolicy !== "allow"
+    && !(access.filePolicy === "downloadOnly" && access.direction === "download");
+}
+
+export function transferRowBlock(file: TransferFile, access: TransferAccess): "policy" | "unsupported" | null {
+  if (transferPolicyBlocked(access)) return "policy";
+  return access.negotiated[file.origin] === true ? null : "unsupported";
+}
+
 export function validTransferFile(file: TransferFile): boolean {
   const encoder = new TextEncoder();
   return (file.origin === "independent" || file.origin === "clipboard")
@@ -34,9 +44,8 @@ export function transferBlock(files: readonly TransferFile[], access: TransferAc
   const bytes = files.reduce((sum, file) => sum + file.size, 0);
   if (files.length === 0 || files.length > SYNTHETIC_FILE_COUNT
     || bytes > SYNTHETIC_FILE_LIMIT || !files.every(validTransferFile)) return "invalid";
-  if (access.filePolicy !== "allow"
-    && !(access.filePolicy === "downloadOnly" && access.direction === "download")) return "policy";
-  if (files.some(({ origin }) => access.negotiated[origin] !== true)) return "unsupported";
+  if (transferPolicyBlocked(access)) return "policy";
+  if (files.some((file) => transferRowBlock(file, access))) return "unsupported";
   if (access.route === "relay" && bytes > RELAY_FILE_LIMIT) return "relayLimit";
   return null;
 }

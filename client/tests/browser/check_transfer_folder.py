@@ -3,9 +3,7 @@ import asyncio
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
-
 from playwright.async_api import async_playwright, expect
-
 from check_transfer_queue import CLIENT, CSP, HTML, VITE, WAIT
 
 ORIGIN = "http://transfer-folder.test"
@@ -29,11 +27,9 @@ async def exercise(context, bundle, lang, folder):
         else:
             errors.append("unexpected request")
             await route.abort()
-
     async def reject_socket(socket):
         errors.append("unexpected socket")
         await socket.close()
-
     await context.route("**/*", serve)
     await context.route_web_socket("**/*", reject_socket)
     page = await context.new_page()
@@ -55,23 +51,29 @@ async def exercise(context, bundle, lang, folder):
     pick_folder = panel.get_by_test_id("pick-folder")
     pick_files = panel.get_by_test_id("pick-files")
     status = panel.get_by_test_id("folder-status")
+    approve = panel.get_by_role("button", name=start, exact=True)
     await expect(panel).to_have_attribute("lang", lang)
 
-    async def choose(button, payload):
+    async def cycle(field, value):
+        await page.evaluate("args => transferFolderFixture.cycleContext(...args)", [field, value])
+    async def change(**patch):
+        await page.evaluate("patch => transferFolderFixture.change(patch)", patch)
+    async def reads():
+        return await page.evaluate("transferFolderFixture.reads()")
+    async def choose(button, payload, stale=None):
         async with page.expect_file_chooser() as pending:
             await button.click()
         chooser = await pending.value
+        if stale:
+            await cycle(*stale)
         await chooser.set_files(payload)
-
-    async def change(**patch):
-        await page.evaluate("patch => transferFolderFixture.change(patch)", patch)
-
-    async def reads():
-        return await page.evaluate("transferFolderFixture.reads()")
+        if stale:
+            await expect(status).to_have_attribute("data-reason", "contextChanged")
+            await expect(approve).to_have_count(0)
+            assert await reads() == []
 
     def row(index):
         return panel.get_by_test_id(f"transfer-row-{index}")
-
     def checkbox(index):
         return row(index).get_by_role("checkbox")
 
@@ -86,6 +88,7 @@ async def exercise(context, bundle, lang, folder):
     await expect(pick_files).to_be_disabled()
     await expect(legacy.get_by_role("button", name=start, exact=True)).to_be_disabled()
     await change(filePolicy="allow")
+    await choose(pick_folder, str(folder), ("sessionEpoch", "fixture-replacement"))
     await choose(pick_folder, str(folder))
     count = "Files" if lang == "en" else "파일 수"
     await expect(panel.get_by_test_id("folder-total")).to_have_text(f"{count} 2 · 20 B")
@@ -99,23 +102,27 @@ async def exercise(context, bundle, lang, folder):
           return box.left >= 0 && box.right <= width;
         });
     }""")
-
-    # Changing peer invalidates the review even if the old epoch reappears.
-    await change(sessionEpoch="fixture-replacement")
-    await change(sessionEpoch="fixture-session")
-    await expect(status).to_have_attribute("data-reason", "contextChanged")
-    await checkbox(0).check()
-    await expect(panel.get_by_role("button", name=start, exact=True)).to_be_disabled()
-    assert await reads() == []
-
+    for field, value in (("sessionEpoch", "fixture-replacement"), ("route", "direct"),
+                         ("direction", "download"), ("platform", "desktop")):
+        await choose(pick_folder, str(folder))
+        await checkbox(0).check()
+        await expect(approve).to_be_enabled()
+        await cycle(field, value)
+        await expect(status).to_have_attribute("data-reason", "contextChanged")
+        for item in (checkbox(0), checkbox(1)):
+            await expect(item).to_be_disabled()
+            await expect(item).not_to_be_checked()
+        await expect(approve).to_be_disabled()
+        assert await reads() == []
     payload = [
         {"name": "sample-a.txt", "mimeType": "text/plain", "buffer": b"sample-private-body"},
         {"name": "sample-b.txt", "mimeType": "text/plain", "buffer": b"x"},
     ]
+    await panel.get_by_test_id("clear-selection").click()
+    await choose(pick_files, payload, ("route", "direct"))
     await choose(pick_files, payload)
     await expect(panel.get_by_test_id("files-input")).to_have_value("")
     await checkbox(0).check()
-    approve = panel.get_by_role("button", name=start, exact=True)
     await approve.evaluate("button => button.click()")
     assert await reads() == []
     await page.evaluate("transferFolderFixture.fault('revoke')")
@@ -125,7 +132,6 @@ async def exercise(context, bundle, lang, folder):
     await expect(row(0).get_by_role("progressbar")).to_have_attribute("value", "0")
     await expect(status).to_have_attribute("data-reason", "policy")
     assert await reads() == [19]
-
     await change(filePolicy="allow")
     await checkbox(0).check()
     retry_button = panel.get_by_role("button", name=retry, exact=True)
