@@ -78,17 +78,24 @@ for (const lang of ["en", "ko"] as const) {
     const renderDraft = (address: string) =>
       renderToStaticMarkup(createElement(view.RelayDraftHint, { address, lang }));
     const scheme = copy("relayGuide.scheme", lang);
+    const urlParts = copy("relayGuide.urlParts", lang);
     const port443 = copy("relayGuide.port443", lang);
+    const pastedAddress = "draft-user:draft-secret@draft-relay.invalid:443/draft-path?draft-query#draft-fragment";
 
     assert.equal(renderDraft(""), "");
-    for (const [address, expected, other] of [
-      ["https://draft-relay.invalid:443", scheme, port443],
-      ["draft-relay.invalid:443", port443, scheme],
+    for (const [address, expected] of [
+      [`https://${pastedAddress}`, scheme],
+      [pastedAddress, urlParts],
+      ["draft-relay.invalid:443", port443],
     ]) {
       const html = renderDraft(address);
       assert.ok(html.includes(expected));
-      assert.ok(!html.includes(other));
-      assert.ok(!html.includes("draft-relay.invalid"));
+      for (const other of [scheme, urlParts, port443]) {
+        if (other !== expected) assert.ok(!html.includes(other));
+      }
+      for (const rawPart of ["draft-user", "draft-secret", "draft-relay.invalid", "draft-path", "draft-query", "draft-fragment"]) {
+        assert.ok(!html.includes(rawPart));
+      }
     }
     assert.equal(renderDraft("draft-relay.invalid:3478"), "");
   });

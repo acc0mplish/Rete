@@ -140,9 +140,15 @@ test("provides dedicated relay disconnect copy for each surface in both language
   }
 });
 
-test("draft hint prioritizes the scheme marker and requires a valid address for numeric port 443", () => {
-  for (const address of ["https://relay.example:443", " TCP://relay.example:443 ", "://"]) {
+test("draft hint prioritizes scheme, then URL parts, then valid port 443", () => {
+  for (const address of ["https://relay.example:443", " TCP://relay.example:443 ", "://", "https://user@relay.example:443/path?query#fragment"]) {
     assert.equal(relayDraftHint(address), "scheme", address);
+  }
+  for (const address of [
+    "user:password@relay.example:443", "user@relay.example:443",
+    "relay.example:443/path", "[2001:db8::1]:443?query", "relay.example:443#fragment",
+  ]) {
+    assert.equal(relayDraftHint(address), "urlParts");
   }
   for (const address of ["relay.example:443", "[2001:db8::1]:443", " relay.example:00443\t"]) {
     assert.equal(relayDraftHint(address), "port443", address);
@@ -150,7 +156,7 @@ test("draft hint prioritizes the scheme marker and requires a valid address for 
   for (const address of [
     "", " ", "relay443", "relay443:7383", "relay:4433", "[2001:db8::443]:7383",
     "2001:db8::1:443", "[2001:db8::1:443", ":443", "re lay:443", "relay: 443",
-    "relay:+443", "relay:443/path",
+    "relay:+443",
   ]) {
     assert.equal(relayDraftHint(address), null, address);
   }

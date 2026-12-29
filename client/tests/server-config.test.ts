@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { normalizeFingerprint, validServer } from "../src/lib/server-config.ts";
+import { hasRelayUrlParts, normalizeFingerprint, validServer } from "../src/lib/server-config.ts";
 
 test("전송 방식이 포함된 주소는 거부하고 UDP 포트 443은 허용한다", () => {
   assert.ok(validServer("relay.example.com:443"));
@@ -9,10 +9,9 @@ test("전송 방식이 포함된 주소는 거부하고 UDP 포트 443은 허용
   assert.ok(!validServer("https://relay.example.com:443"));
 });
 
-test("服务器地址：和 Rust 的 config::check_server 相同的规则", () => {
-  // 与 client/src-tauri/src/config.rs 的 server_address_rules 相同
+test("relay addresses accept hostnames and bracketed IPv6 with a valid port", () => {
   assert.ok(validServer("relay.example.com:7383"));
-  for (const ok of ["relay.example.com:4433", "127.0.0.1:1", "[2001:db8::1]:65535", "中转.example:4433", " relay:4433 "]) {
+  for (const ok of ["relay.example.com:4433", "127.0.0.1:1", "[2001:db8::1]:65535", "중계.example:4433", " relay:4433 "]) {
     assert.ok(validServer(ok), ok);
   }
   for (const bad of [
@@ -32,7 +31,27 @@ test("服务器地址：和 Rust 的 config::check_server 相同的规则", () =
   }
 });
 
-test("证书指纹：整理成 64 位小写十六进制，空的是不固定", () => {
+test("relay URL component detection does not require a port", () => {
+  for (const part of ["/path", "\\path", "@relay", "?query", "#fragment"]) {
+    assert.equal(hasRelayUrlParts(`relay${part}`), true, part);
+    assert.equal(validServer(`relay${part}:7383`), false, part);
+    assert.equal(validServer(`[fe80::1%zone${part}]:7383`), false, part);
+  }
+  for (const address of ["relay", "중계.example:7383", "127.0.0.1:443", "[fe80::1%en0]:4433"]) {
+    assert.equal(hasRelayUrlParts(address), false, address);
+  }
+});
+
+test("relay brackets enclose a valid IPv6 literal with an optional scope", () => {
+  for (const host of ["[::]", "[::ffff:192.0.2.1]", "[fe80::1%en0]"]) {
+    assert.ok(validServer(`${host}:7383`), host);
+  }
+  for (const host of ["[]", "[relay]", "[127.0.0.1]", "[not:ipv6]", "[fe80::1%]", "relay[extra]", "[[::1]]", "[::1]extra", "relay]"]) {
+    assert.equal(validServer(`${host}:7383`), false, host);
+  }
+});
+
+test("fingerprint normalizes to 64 lowercase hex digits and allows blank input", () => {
   const hex = "ab".repeat(32);
   assert.equal(normalizeFingerprint(hex), hex);
   assert.equal(normalizeFingerprint(Array(32).fill("AB").join(":")), hex);

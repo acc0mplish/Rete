@@ -69,13 +69,27 @@ test("자가 점검은 저장 주소의 포트와 기본 형식 경계를 지킨
   }
 });
 
-test("자가 점검은 저장 검증이 허용하는 주소에도 별도 호스트 제한을 적용한다", () => {
+test("저장 검증과 자가 점검은 URL 구성 요소와 잘못된 대괄호 호스트를 거부한다", () => {
   for (const address of [
     "user@relay.example:443",
     "relay.example/path:443",
     "relay.example\\path:443",
     "relay.example?mode=test:443",
     "relay.example#fragment:443",
+    "[]:443",
+    "[relay.example]:443",
+    "[2001:db8:::1]:443",
+    "[::ffff:192.0.2.256]:443",
+    "[::1]/path]:443",
+  ]) {
+    assert.equal(validServer(address), false, address);
+    assert.equal(relayPort(address), null, address);
+    assert.equal(relayAddressKind(address), null, address);
+  }
+});
+
+test("자가 점검은 저장 검증이 허용하는 주소에도 별도 호스트 제한을 적용한다", () => {
+  for (const address of [
     "%72elay.example:443",
     "중계.example:443",
     "-relay.example:443",
@@ -87,12 +101,7 @@ test("자가 점검은 저장 검증이 허용하는 주소에도 별도 호스�
     "192.0.2.256:443",
     "192.0.02.1:443",
     "192.0.2:443",
-    "[]:443",
-    "[relay.example]:443",
-    "[2001:db8:::1]:443",
-    "[::ffff:192.0.2.256]:443",
     "[fe80::1%25test]:443",
-    "[::1]/path]:443",
   ]) {
     assert.equal(validServer(address), true, address);
     assert.equal(relayPort(address), null, address);
