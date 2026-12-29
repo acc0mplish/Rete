@@ -1,6 +1,8 @@
 .mgmt-detail .mgmt-support-recheck__status {
   display: grid;
   gap: var(--klic-component-field-spacing-internal);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
 }
 
 .mgmt-detail .mgmt-support-recheck__status:not(:empty) {

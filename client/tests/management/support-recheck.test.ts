@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  compareSupportRecheck, createSyntheticSupportDispatch, type SyntheticSupportCheck,
+  compareSupportRecheck as compare, createSyntheticSupportDispatch, type SyntheticSupportCheck,
 } from "../../management/supportRecheck.ts";
 import type { DeviceRecord } from "../../src/components/management/contracts.ts";
 
 const receivedAt = "2026-12-30T00:00:00.000Z";
+const compareSupportRecheck = (before: DeviceRecord, current: DeviceRecord, now = Date.parse(receivedAt) + 60_000) =>
+  compare(before, current, now);
 const missing = { kind: "missing", reason: "not-collected", observedAt: null } as const;
 const device: DeviceRecord = {
   id: "device-1", site: { id: "site-1", label: "Site" }, name: "Device", alias: null,
@@ -125,5 +127,43 @@ test("synthetic dispatch requires the same organization, registration and unchan
   for (const [label, latest, expected] of cases) {
     const run = createSyntheticSupportDispatch(initial, async () => latest, () => initial.context);
     assert.equal(await run(() => assert.fail(label)), expected, label);
+  }
+});
+
+test("same receipt with conflicting platform, policy or sequence has no projection", () => {
+  const preflight = {
+    receivedAt, arch: "x64", requiredMiB: 256, space: "enough",
+    install: "system", service: "running", session: "active", tray: "running",
+  } as const;
+  const terminal = { receivedAt, version: 2, local: "allow", effective: "allow" } as const;
+  const recent = { receivedAt, sequence: 12, os: "windows", version: "1" } as const;
+  const baseline = { ...device, preflight, recentReports: [recent],
+    policyEvidence: { terminal, "clipboard.text-image": null } };
+  for (const current of [
+    { ...baseline, preflight: { ...preflight, session: "signed-out" } as const },
+    { ...baseline, recentReports: [{ ...recent, sequence: 13 }] },
+    { ...baseline, policyEvidence: { ...baseline.policyEvidence, terminal: { ...terminal, effective: "deny" } as const } },
+  ]) {
+    assert.deepEqual(compareSupportRecheck(baseline, current), { kind: "report-conflict" });
+  }
+  assert.equal(compareSupportRecheck(baseline, {
+    ...baseline, reportControl: { id: "different-id", generation: 3, suspended: false, revision: "", events: [] },
+  }).kind, "binding-changed");
+});
+
+test("projection keeps unavailable support facts unknown and masks stale or withdrawn policy", () => {
+  const terminal = { receivedAt, version: 42, local: "allow", effective: "allow" } as const;
+  const baseline: DeviceRecord = { ...device, policyEvidence: { terminal, "clipboard.text-image": null } };
+  const now = Date.parse(receivedAt);
+  const fresh = compareSupportRecheck(baseline, baseline, now);
+  if (fresh.kind !== "checked") assert.fail(fresh.kind);
+  assert.ok(fresh.fields.some(field => field.label === "터미널 정책 보고" && field.after.startsWith("v42")));
+  for (const current of [device, { ...baseline, reportState: "delayed" } as const, baseline]) {
+    const result = compareSupportRecheck(baseline, current, current === baseline ? now - 1 : now);
+    if (result.kind !== "checked") assert.fail(result.kind);
+    for (const label of ["현재 화면 잠금", "원격 접속 정책", "현장 승인", "터미널 정책 보고"]) {
+      assert.deepEqual(result.fields.find(field => field.label === label), { label, before: "미확인", after: "미확인" });
+    }
+    assert.ok(result.steps.length > 0);
   }
 });

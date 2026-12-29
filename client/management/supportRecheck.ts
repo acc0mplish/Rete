@@ -1,14 +1,18 @@
 import { OS_LABELS, REPORT_STATE_LABELS } from "../src/components/management/contracts.ts";
 import type { DeviceRecord } from "../src/components/management/contracts.ts";
 import { copyPreflight } from "../src/components/management/preflightCompare.ts";
-import { unattendedBlockers, type UnattendedEvidence } from "../src/lib/unattended-readiness.ts";
+import { validTimestamp } from "./groupHealth.ts";
+import { validPolicyEvidence } from "./policyEvidence.ts";
+
+export { createSyntheticSupportDispatch, type SyntheticSupportCheck } from "./supportCheckpoint.ts";
 
 export function supportBinding(device: DeviceRecord) {
   const { enrollment, reportControl } = device;
   if (reportControl && (reportControl.id !== device.id ||
       (enrollment && enrollment.generation !== reportControl.generation))) return null;
   const generation = enrollment?.generation ?? reportControl?.generation;
-  if (generation === undefined || !Number.isSafeInteger(generation) || generation < 1) return null;
+  if (!device.id || !device.site.id || generation === undefined || !Number.isSafeInteger(generation) ||
+      generation < 1) return null;
   return JSON.stringify([device.id, device.site.id, generation]);
 }
 
@@ -18,10 +22,20 @@ function supportFacts(device: DeviceRecord) {
   const windows = current && "install" in current ? current : null;
   const linux = current && "capture" in current ? current : null;
   const mac = current && "screen" in current ? current : null;
-  const host = device.capabilities.find(item => item.id === "core.host");
-  const hostStatus = host?.available.kind === "observed" && host.available.observedAt === device.lastReportAt
+  const hosts = device.capabilities.filter(item => item.id === "core.host");
+  const host = hosts.length === 1 ? hosts[0] : undefined;
+  const hostStatus = host?.available.kind === "observed" && host.available.observedAt === device.lastReportAt &&
+    host.available.value === (host.reportedStatus === "available")
     ? host.reportedStatus : undefined;
   return { windows, linux, mac, hostStatus };
+}
+
+function reportFreshness(device: DeviceRecord, now: number) {
+  if (!Number.isFinite(now) || !validTimestamp(device.lastReportAt) || Date.parse(device.lastReportAt) > now ||
+      device.reportSuspended || device.reportControl?.suspended || device.collectionOutage) return "미확인";
+  if (device.reportState === "normal") return "조회 시 정상";
+  if (device.reportState === "delayed" || device.reportState === "long-unreported") return "이전 보고";
+  return "미확인";
 }
 
 const labels: Record<string, string> = {
@@ -34,11 +48,15 @@ const labels: Record<string, string> = {
   "policy-blocked": "정책 차단으로 보고됨", "permission-required": "권한 필요",
 };
 
-const signal = (value: string | undefined) => labels[value ?? "unknown"] ?? "미확인";
+const signal = (value: string | undefined) => value && Object.hasOwn(labels, value) ? labels[value] : "미확인";
 
-function describe(device: DeviceRecord) {
-  const { windows, linux, mac, hostStatus } = supportFacts(device);
-  const policy = device.policyEvidence;
+function describe(device: DeviceRecord, freshness: string, visiblePolicy: DeviceRecord["policyEvidence"]) {
+  // Compare facts attached to the supplied receipt even when the browser clock cannot confirm freshness.
+  const hasReportFacts = validTimestamp(device.lastReportAt) && device.reportState === "normal" &&
+    !device.reportSuspended && !device.reportControl?.suspended && !device.collectionOutage;
+  const { windows, linux, mac, hostStatus } = hasReportFacts
+    ? supportFacts(device) : { windows: null, linux: null, mac: null, hostStatus: undefined };
+  const policy = freshness === "조회 시 정상" ? device.policyEvidence : undefined;
   const policyLabel = (entry: NonNullable<typeof policy>["terminal"] | undefined) =>
     entry && entry.receivedAt === device.lastReportAt
       ? `v${entry.version} · 기기 ${entry.local === "allow" ? "허용" : "차단"} · 적용 ${{
@@ -49,6 +67,7 @@ function describe(device: DeviceRecord) {
     "보고 상태": device.reportSuspended || device.reportControl?.suspended ? "보고 정지"
       : device.collectionOutage ? "수집 장애" : REPORT_STATE_LABELS[device.reportState],
     "운영체제": OS_LABELS[device.os],
+    "보고 신선도": freshness,
     "설치 범위": signal(windows?.install),
     "Windows 서비스": signal(windows?.service),
     "Windows 트레이": signal(windows?.tray),
@@ -56,17 +75,20 @@ function describe(device: DeviceRecord) {
     "화면 캡처": signal(mac?.screen ?? linux?.capture),
     "입력 제어": signal(mac?.input ?? linux?.input),
     "호스트 기능": signal(hostStatus),
-    "터미널 정책 보고": policyLabel(policy?.terminal),
-    "클립보드 정책 보고": policyLabel(policy?.["clipboard.text-image"]),
+    "터미널 정책 보고": policyLabel(visiblePolicy?.terminal ? policy?.terminal : undefined),
+    "클립보드 정책 보고": policyLabel(visiblePolicy?.["clipboard.text-image"] ? policy?.["clipboard.text-image"] : undefined),
+    "현재 화면 잠금": "미확인",
+    "원격 접속 정책": "미확인",
+    "현장 승인": "미확인",
   };
 }
 
-function recovery(device: DeviceRecord): string[] {
+function recovery(device: DeviceRecord, freshness: string): string[] {
   if (device.reportSuspended || device.reportControl?.suspended) {
     return ["조직 관리자에게 보고 정지 상태를 확인하고, 보고 재개 후 다시 조회하세요."];
   }
   if (device.collectionOutage) return ["조직 관리자에게 수집 장애를 확인하고, 복구 후 다시 조회하세요."];
-  if (device.reportState !== "normal" || !device.lastReportAt) {
+  if (freshness !== "조회 시 정상") {
     return ["기기의 전원, 네트워크와 Rete 실행 상태를 확인하고 새 보고가 수신되면 다시 조회하세요."];
   }
   const { windows, linux, mac, hostStatus } = supportFacts(device);
@@ -92,62 +114,53 @@ function recovery(device: DeviceRecord): string[] {
   }
   if (hostStatus === "policy-blocked") steps.push("조직 관리자에게 호스트 기능 정책을 확인하세요.");
   if (hostStatus === "permission-required") steps.push("현장 기기에서 호스트 기능에 필요한 권한을 확인하세요.");
+  steps.push("현장 담당자에게 잠금과 승인 상태를 확인하고 조직 관리자에게 접속 정책을 확인하세요.");
   return steps;
 }
 
-export function compareSupportRecheck(before: DeviceRecord, current: DeviceRecord) {
+function reportMatches(device: DeviceRecord) {
+  const latest = device.recentReports?.[0];
+  return !latest ? !device.recentReports || device.lastReportAt === null :
+    Number.isSafeInteger(latest.sequence) && latest.sequence > 0 &&
+    latest.receivedAt === device.lastReportAt && latest.os === device.os && latest.version === device.version &&
+    !device.recentReports?.slice(1).some(report => report.receivedAt === latest.receivedAt);
+}
+
+function policySnapshot(device: DeviceRecord) {
+  const policy = device.policyEvidence;
+  if (!policy || !validPolicyEvidence(device, true)) return null;
+  return [policy.terminal, policy["clipboard.text-image"]].map(entry =>
+    entry && [entry.version, entry.local, entry.effective]);
+}
+
+export function compareSupportRecheck(before: DeviceRecord, current: DeviceRecord, now = Date.now()) {
   const binding = supportBinding(before);
   if (binding === null || binding !== supportBinding(current)) return { kind: "binding-changed" } as const;
   const previous = before.recentReports?.[0];
   const latest = current.recentReports?.[0];
-  if ((before.lastReportAt && (!current.lastReportAt || current.lastReportAt < before.lastReportAt)) ||
-      (previous && latest && latest.sequence < previous.sequence)) return { kind: "report-regressed" } as const;
-  const after = describe(current);
-  const prior = describe(before);
+  const receipt = current.lastReportAt;
+  if ((before.lastReportAt && (!receipt || receipt < before.lastReportAt)) ||
+      (previous && (!latest || latest.sequence < previous.sequence))) return { kind: "report-regressed" } as const;
+  const sameReceipt = receipt !== null && receipt === before.lastReportAt;
+  const previousPolicy = policySnapshot(before);
+  const currentPolicy = policySnapshot(current);
+  if (!reportMatches(before) || !reportMatches(current) ||
+      (before.lastReportAt !== null && !validTimestamp(before.lastReportAt)) ||
+      (receipt !== null && !validTimestamp(receipt)) ||
+      (previous && latest && previous.sequence === latest.sequence && !sameReceipt) ||
+      (sameReceipt && (before.os !== current.os || before.version !== current.version ||
+        (before.reportControl && current.reportControl &&
+          before.reportControl.revision !== current.reportControl.revision) ||
+        (previous && latest && previous.sequence !== latest.sequence) ||
+        JSON.stringify(supportFacts(before)) !== JSON.stringify(supportFacts(current)) ||
+        (previousPolicy && currentPolicy && JSON.stringify(previousPolicy) !== JSON.stringify(currentPolicy))))) {
+    return { kind: "report-conflict" } as const;
+  }
+  const freshness = reportFreshness(current, now);
+  const visiblePolicy = currentPolicy && freshness === "조회 시 정상" ? current.policyEvidence : undefined;
+  const after = describe(current, freshness, visiblePolicy);
+  const prior = describe(before, reportFreshness(before, now), previousPolicy ? visiblePolicy : undefined);
   const fields = (Object.keys(after) as (keyof typeof after)[])
     .map(label => ({ label, before: prior[label], after: after[label] }));
-  return { kind: "checked", fields, steps: recovery(current), receivedAt: current.lastReportAt } as const;
-}
-
-export interface SyntheticSupportCheck {
-  readonly organization: string;
-  readonly device: string;
-  readonly generation: number;
-  // The caller replaces this identity on selection, permission or login invalidation.
-  readonly context: object;
-  readonly report: string;
-  readonly policyRevision: string;
-  readonly evidence: UnattendedEvidence;
-}
-
-export function createSyntheticSupportDispatch(
-  initial: SyntheticSupportCheck,
-  readLatest: () => Promise<SyntheticSupportCheck | null>,
-  currentContext: () => object | null,
-) {
-  const baseline = { ...initial, evidence: { ...initial.evidence } };
-  let attempted = false;
-  return async (dispatch: () => void) => {
-    if (attempted) return "duplicate";
-    attempted = true;
-    if (currentContext() !== baseline.context) return "invalidated";
-    if (unattendedBlockers(baseline.evidence).length) return "blocked";
-
-    let latest: SyntheticSupportCheck | null;
-    try {
-      latest = await readLatest();
-    } catch {
-      latest = null;
-    }
-    if (currentContext() !== baseline.context) return "invalidated";
-    if (!latest) return "unavailable";
-    if (latest.context !== baseline.context || latest.organization !== baseline.organization ||
-        latest.device !== baseline.device || latest.generation !== baseline.generation) return "invalidated";
-    if (unattendedBlockers(latest.evidence).length) return "blocked";
-    if (latest.report !== baseline.report || latest.policyRevision !== baseline.policyRevision ||
-        latest.evidence.approval !== baseline.evidence.approval) return "changed";
-
-    dispatch();
-    return "dispatched";
-  };
+  return { kind: "checked", fields, steps: recovery(current, freshness), receivedAt: receipt } as const;
 }

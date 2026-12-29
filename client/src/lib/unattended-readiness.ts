@@ -19,9 +19,9 @@ const requiredEvidence = {
   policy: "allow",
 } as const;
 
-export function unattendedBlockers(evidence: UnattendedEvidence): (keyof UnattendedEvidence)[] {
+export function unattendedBlockers(evidence: Partial<UnattendedEvidence> | null | undefined): (keyof UnattendedEvidence)[] {
   const keys = Object.keys(requiredEvidence) as (keyof typeof requiredEvidence)[];
-  const blockers: (keyof UnattendedEvidence)[] = keys.filter(key => evidence[key] !== requiredEvidence[key]);
-  if (evidence.approval !== "approved" && evidence.approval !== "not-required") blockers.push("approval");
+  const blockers: (keyof UnattendedEvidence)[] = keys.filter(key => evidence?.[key] !== requiredEvidence[key]);
+  if (evidence?.approval !== "approved" && evidence?.approval !== "not-required") blockers.push("approval");
   return blockers;
 }

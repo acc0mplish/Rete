@@ -21,3 +21,9 @@ test("reports each unresolved condition together", () => {
     lock: "locked", policy: "deny", approval: "required",
   }), ["permission", "report", "session", "lock", "policy", "approval"]);
 });
+
+test("missing evidence is unresolved", () => {
+  assert.deepEqual(unattendedBlockers(undefined), Object.keys(verified));
+  const { lock: _lock, ...withoutLock } = verified;
+  assert.deepEqual(unattendedBlockers(withoutLock), ["lock"]);
+});
