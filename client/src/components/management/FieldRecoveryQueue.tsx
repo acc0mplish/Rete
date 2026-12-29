@@ -5,6 +5,7 @@ import type {
 } from "./contracts.ts";
 import { fieldQueueCount } from "./fieldQueueCount.ts";
 import { recoveryStates } from "./recoveryStates.ts";
+import { useImeForm } from "./useImeForm.ts";
 import { useLoad } from "./useLoad.ts";
 import "./onboarding.css";
 import "./fieldQueue.css";
@@ -28,6 +29,7 @@ interface QueueProps {
 }
 
 function QueueList({ inventory, session, onAccessError, onBrowseClients, checking }: QueueProps) {
+  const imeForm = useImeForm();
   const [draft, setDraft] = useState(DEFAULT_FILTERS);
   const [request, setRequest] = useState<{ filters: Filters; cursors: (string | null)[] } | null>(
     { filters: DEFAULT_FILTERS, cursors: [null] },
@@ -79,7 +81,7 @@ function QueueList({ inventory, session, onAccessError, onBrowseClients, checkin
   return (
     <div className="onboarding-list">
       <p>관리 보고를 정지한 기기의 현재 회수 상태입니다. 원격 접속 차단 여부는 별도로 관리됩니다.</p>
-      <form className="onboarding-filters" onSubmit={event => {
+      <form className="onboarding-filters" {...imeForm} onSubmit={event => {
         event.preventDefault();
         if (!checking) first(draft);
       }}>

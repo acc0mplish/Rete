@@ -2,6 +2,7 @@ import { useCallback, useId, useState } from "react";
 import type {
   BatchHistoryItem, BatchHistoryPage, BatchHistoryResult, BatchHistoryState, BatchWatchPage, Inventory, InventoryError, ScopeRevision,
 } from "./contracts.ts";
+import { useImeForm } from "./useImeForm.ts";
 import { useLoad } from "./useLoad.ts";
 
 const FIRST_PAGE = [null] as const;
@@ -75,6 +76,7 @@ export function BatchHistory(props: HistoryProps) {
 function BatchHistoryList({
   inventory, scopeRevision, onAccessError, pending, unconfirmedId, resultId, onDiscard, onOpen,
 }: HistoryProps) {
+  const imeForm = useImeForm();
   const [device, setDevice] = useState("");
   const [selectedState, setSelectedState] = useState<BatchHistoryState | "">("");
   const stateDescriptionId = useId();
@@ -110,7 +112,7 @@ function BatchHistoryList({
   }
 
   return <>
-    <form className="rm-batch-watch-content" onSubmit={event => {
+    <form className="rm-batch-watch-content" {...imeForm} onSubmit={event => {
       event.preventDefault();
       change(device || null, selectedState || undefined);
     }}>

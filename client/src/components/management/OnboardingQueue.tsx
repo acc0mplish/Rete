@@ -17,6 +17,7 @@ import {
   supportsOnboardingOwnership, supportsOnboardingReason, supportsOnboardingReview,
   useOnboardingQueue,
 } from "./useOnboardingQueue.ts";
+import { useImeForm } from "./useImeForm.ts";
 import type { OnboardingReader } from "./useOnboardingQueue.ts";
 import "./onboarding.css";
 
@@ -125,6 +126,7 @@ function OnboardingList({ inventory, session, onAccessError, onAssetAccessError,
   readonly reasonSupported: boolean;
   readonly ownershipSupported: boolean;
 }) {
+  const imeForm = useImeForm();
   const [selection, setSelection] = useState<OnboardingSelection | null>(null);
   const reviewContent = useId();
   const exceptionContent = useId();
@@ -163,7 +165,7 @@ function OnboardingList({ inventory, session, onAccessError, onAssetAccessError,
 
   return (
     <div className="onboarding-list">
-      <form className="onboarding-filters" onSubmit={event => {
+      <form className="onboarding-filters" {...imeForm} onSubmit={event => {
         event.preventDefault();
         setSelection(null);
         apply({
