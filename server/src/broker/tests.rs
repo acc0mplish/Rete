@@ -2,15 +2,13 @@
 //! 调试构建里每次加锁都检查先后（见 [`super::lock`]），所以这些测试也守着锁的顺序。
 
 use quinn::VarInt;
-use rete_link::Problem;
 use rete_link::controller::{
     ConnectOptions, ControllerService, Frontend, SessionEvent, SessionUi, UiClosed, establish,
 };
 use rete_link::host::{Gate, HostStreams, Incoming, Request, Router};
-use rete_link::lanes::open_lane;
 use rete_link::net::{LinkConfig, Signal, connect_signal};
 use rete_link::secure::{self, Identity, Initiator, InitiatorParams};
-use rete_link::wire::{read_msg, write_msg};
+use rete_link::{Problem, lanes::open_lane, wire::{read_msg, write_msg}};
 use rete_proto::handshake::PublicKey;
 use rete_proto::session::{ByeReason, QualitySettings};
 use rete_proto::signal::{
@@ -29,6 +27,8 @@ mod device_presence;
 mod file_boundary;
 mod relay_bench;
 mod relay_session_check;
+#[cfg(feature = "test-room-replication")]
+mod room_replication;
 /// 认得所有控制端的被控端（测试用：省掉配对）
 struct KnownGate(Identity);
 

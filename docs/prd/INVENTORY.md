@@ -433,7 +433,7 @@ protocol_variants 공동 선언(ModuleStandalone)은 항목 수에 포함되고 
 매니페스트 `role_code_paths` 합집합 125개와 INVENTORY 2절 정규화 경로 125개의 양방향 차집합은 0건이다.
 exact 경로 124개는 git 추적 파일 기준으로 실재한다. glob·`...` 패턴 1개는 각각 1건 이상 매칭한다.
 공유 허용 목록 항목은 10건이며 썩은 예외는 0건이다.
-접두 겹침은 컨테이너 선언 12개에서 195쌍이고, 구체 선언을 뺀 잔여 파일 소유 실측은 1098개 파일이다(전체 피복 파일 1207개, 모두 git 추적 파일 기준).
+접두 겹침은 컨테이너 선언 12개에서 195쌍이고, 구체 선언을 뺀 잔여 파일 소유 실측은 1101개 파일이다(전체 피복 파일 1210개, 모두 git 추적 파일 기준).
 
 | 잔여 소유 컨테이너 경로 | 소유 모듈 | 잔여 파일 수 | 예시 파일 |
 |---|---|---|---|
@@ -464,7 +464,7 @@ exact 경로 124개는 git 추적 파일 기준으로 실재한다. glob·`...` 
 | crates/rete-link/src/files/ | clipboard.files | 12 | crates/rete-link/src/files/fetch.rs |
 | crates/rete-link/src/host/ | core.host | 10 | crates/rete-link/src/host/clock.rs |
 | server/src/ | server.relay | 3 | server/src/db_migrate.rs |
-| server/src/broker/ | server.limits, server.relay | 13 | server/src/broker/lock.rs |
+| server/src/broker/ | server.limits, server.relay | 16 | server/src/broker/lock.rs |
 | web/src/ | server.web-console | 38 | web/src/auth.rs |
 
 seed freeze: passing this check enables the seed freeze declaration (role_code_paths tracked source file existence).
