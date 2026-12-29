@@ -1,0 +1,68 @@
+.rete-ms .patch-posture {
+  min-inline-size: 0;
+  max-inline-size: var(--klic-component-block-right-panel-width-default);
+  padding: var(--klic-component-card-spacing-default);
+  border: 1px solid var(--klic-component-block-color-border);
+  border-radius: var(--klic-component-card-radius-default);
+  background: var(--klic-component-card-background-default);
+  color: var(--klic-component-block-color-text);
+  font-family: var(--klic-component-text-body-font-family, sans-serif);
+  font-size: var(--klic-component-text-body-font-size);
+  overflow-wrap: anywhere;
+}
+
+.patch-posture h2 {
+  margin-block-start: 0;
+  font-size: var(--klic-component-heading-section-font-size);
+}
+
+.patch-posture dl {
+  display: grid;
+  gap: var(--klic-component-field-spacing-internal);
+}
+
+.patch-posture dl > div {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: var(--klic-component-field-spacing-internal);
+}
+
+.patch-posture dt {
+  color: var(--klic-component-block-color-muted);
+}
+
+.patch-posture dd {
+  margin: 0;
+}
+
+.patch-posture button {
+  max-inline-size: 100%;
+  min-block-size: var(--klic-component-button-size-lg-height);
+  padding-inline: var(--klic-component-card-spacing-default);
+  border: 1px solid var(--klic-component-input-border-default);
+  border-radius: var(--klic-component-card-radius-default);
+  background: var(--klic-component-button-background-default);
+  color: var(--klic-component-block-color-on-accent);
+  font: inherit;
+}
+
+.patch-posture button:focus-visible {
+  outline: 2px solid var(--klic-component-interaction-focus-color);
+  outline-offset: 2px;
+}
+
+.patch-posture-status {
+  padding: var(--klic-component-card-spacing-default);
+  border-radius: var(--klic-component-card-radius-default);
+  background: var(--klic-component-block-color-soft);
+}
+
+.patch-posture-status[data-state="compliant"] {
+  background: var(--klic-component-block-color-success-surface);
+  color: var(--klic-component-block-color-success);
+}
+
+.patch-posture-status[data-state="noncompliant"] {
+  background: var(--klic-component-block-color-warning-surface);
+  color: var(--klic-component-block-color-warning);
+}
