@@ -1,6 +1,9 @@
 // 이슈별 쓰기 범위(issues.json)를 해석한다. 두 이슈를 동시에 해도 되는지와, 변경이 범위 안인지를 판정한다.
 import { DOC_ID, ISSUE_DOC, LIST } from "./issues.mjs";
 
+const GITHUB_STATES = "githubStates";
+export const GITHUB_STATES_SCOPE = `${LIST}#${GITHUB_STATES}`;
+
 const split = (entry) => {
   const [path, section] = entry.split("#");
   return { path, section };
@@ -29,11 +32,16 @@ export function overlap(a, b) {
 export function sections(path, text) {
   const out = new Map();
   if (path === LIST) {
-    const { issues, ...rest } = JSON.parse(text || "{}");
+    const { issues, githubStates, ...rest } = JSON.parse(text || "{}");
+    const addIssueSection = (key, value) => {
+      if (key === GITHUB_STATES || out.has(key)) throw new Error(`${path}#${key}: JSON 절 이름 충돌`);
+      out.set(key, JSON.stringify(value));
+    };
     out.set("머리말", JSON.stringify(rest));
+    if (githubStates !== undefined) out.set(GITHUB_STATES, JSON.stringify(githubStates));
     for (const [id, { parts = {}, ...entry }] of Object.entries(issues ?? {})) {
-      out.set(id, JSON.stringify(entry));
-      for (const [letter, part] of Object.entries(parts)) out.set(id + letter, JSON.stringify(part));
+      addIssueSection(id, entry);
+      for (const [letter, part] of Object.entries(parts)) addIssueSection(id + letter, part);
     }
     return out;
   }

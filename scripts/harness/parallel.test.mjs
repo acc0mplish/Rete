@@ -8,7 +8,8 @@ import { delimiter, dirname, join } from "node:path";
 import { after, describe, test as each } from "node:test";
 import { fileURLToPath } from "node:url";
 import { python, repoRoot, run } from "./checks.mjs";
-import { mayTouch, violations } from "./scopes.mjs";
+import { parse } from "./issues.mjs";
+import { mayTouch, sections, violations } from "./scopes.mjs";
 import { writeIssues } from "./fixture.mjs";
 
 const reviewers = ["adversarial-review-fix-1", "adversarial-review-fix-2"];
@@ -654,6 +655,144 @@ test("CMP-01 scope checks committed, staged and untracked changes", { skip }, as
   await r.ready(id, ...T);
   await r.good("merge", id, "--no-test");
   assert.match(git(r.root, "log", "-1", "--format=%B", "lanes/integration"), /^Lane: CMP-01 /m);
+});
+
+const issueListPath = "scripts/harness/issues.json";
+const githubStateScope = `${issueListPath}#githubStates`;
+
+test("githubStates widen coexists with implicit issue sections and grants only the snapshot", { skip }, async () => {
+  const r = fresh();
+  const owner = "M9-E04";
+  const peer = "M9-E08";
+  await r.good("start", owner);
+  await r.good("start", peer);
+  await r.good("widen", owner, githubStateScope);
+  await r.bad(/M9-E04가 쓰는 중/, "widen", peer, githubStateScope);
+  for (const whole of [issueListPath, "scripts/harness/"]) {
+    await r.bad(/M9-E04가 쓰는 중/, "widen", peer, whole);
+  }
+  for (const invalid of [
+    `${issueListPath}#missing`,
+    `${issueListPath}#머리말`,
+    `${issueListPath}#M9-E08`,
+    `${githubStateScope}#missing`,
+    `${githubStateScope}#`,
+    `${issueListPath}##githubStates`,
+    `${githubStateScope} `,
+    `./${githubStateScope}`,
+  ]) {
+    const result = await r.cli(["widen", owner, invalid]);
+    assert.equal(result.code, 1, `widen accepted ${JSON.stringify(invalid)}: ${result.out}`);
+  }
+
+  const baseline = JSON.parse(r.show(issueListPath));
+  const write = (id, list) => writeFileSync(join(r.lane(id), issueListPath), JSON.stringify(list));
+  const snapshot = structuredClone(baseline);
+  snapshot.githubStates[35] = "CLOSED";
+  write(owner, snapshot);
+  assert.match(await r.good("scope", owner), /통과 \(1개 변경 경로\)/);
+  write(peer, snapshot);
+  await r.bad(/scripts\/harness\/issues\.json#githubStates/, "scope", peer);
+
+  const ownIssue = structuredClone(baseline);
+  ownIssue.issues[peer].note = "own issue edit";
+  write(peer, ownIssue);
+  assert.match(await r.good("scope", peer), /통과 \(1개 변경 경로\)/);
+  const withoutSnapshot = structuredClone(baseline);
+  delete withoutSnapshot.githubStates;
+  write(peer, withoutSnapshot);
+  await r.bad(/scripts\/harness\/issues\.json#githubStates/, "scope", peer);
+
+  const mixed = structuredClone(snapshot);
+  mixed.issues[peer].note = "other lane's issue edit";
+  mixed.issues["M9-26"].parts.a.title = "other lane's part edit";
+  write(owner, mixed);
+  await r.bad(/issues\.json#M9-E08/, "scope", owner);
+  await r.bad(/issues\.json#M9-26a/, "scope", owner);
+
+  write(owner, { ...snapshot, outside: { ...snapshot.outside, "M9-E04": "new outside metadata" } });
+  await r.bad(/issues\.json#머리말/, "scope", owner);
+  write(owner, { ...baseline, githubStates: [] });
+  assert.throws(() => parse(r.lane(owner)), /githubStates 객체 필요/);
+  write(owner, { ...baseline, githubStates: { 35: "MERGED" } });
+  assert.throws(() => parse(r.lane(owner)), /githubStates: GitHub #35 번호 또는 상태 오류/);
+});
+
+test("existing whole-file and directory widen still exclude other issue lanes", { skip }, async () => {
+  for (const whole of [issueListPath, "scripts/harness/"]) {
+    const r = fresh();
+    await r.good("start", "M9-E04");
+    await r.good("widen", "M9-E04", whole);
+    await r.bad(/진행 중인 M9-E04와 겹침/, "start", "M9-E08");
+  }
+});
+
+test("githubStates widen requires the section in the tracked issues list", { skip }, async () => {
+  const r = fresh();
+  const id = "M9-E04";
+  const tracked = join(r.root, issueListPath);
+  const baseline = readFileSync(tracked, "utf8");
+  const list = JSON.parse(baseline);
+  delete list.githubStates;
+  writeFileSync(tracked, JSON.stringify(list));
+  git(r.root, "add", "--", issueListPath);
+  git(r.root, "commit", "-qm", "fixture without tracked GitHub states");
+  await r.good("start", id);
+  writeFileSync(join(r.lane(id), issueListPath), baseline);
+  await r.bad(/githubStates.*절이 없음/, "widen", id, githubStateScope);
+  await r.bad(/issues\.json#githubStates/, "scope", id);
+});
+
+test("githubStates section keeps all other sections when the snapshot was absent", () => {
+  const lane = { id: "M9-E04", scope: [githubStateScope] };
+  const before = {
+    about: "header",
+    generated: [{ run: "fixture", files: ["generated.txt"] }],
+    shared: { "shared.txt": "shared metadata" },
+    outside: { "GH-99": "excluded" },
+    issues: { "M9-26": { note: "issue body", parts: { a: { title: "part body" } } } },
+  };
+  const after = { ...before, githubStates: { 35: "CLOSED" } };
+  const check = (next) => violations(lane, {}, [issueListPath],
+    () => JSON.stringify(before), () => JSON.stringify(next));
+  assert.deepEqual(check(after), []);
+  const originalSections = sections(issueListPath, JSON.stringify(before));
+  const updatedSections = sections(issueListPath, JSON.stringify(after));
+  assert.deepEqual(JSON.parse(updatedSections.get("githubStates")), after.githubStates);
+  updatedSections.delete("githubStates");
+  assert.deepEqual(updatedSections, originalSections);
+  assert.deepEqual([...originalSections.keys()].sort(), ["M9-26", "M9-26a", "머리말"].sort());
+
+  for (const key of ["about", "generated", "shared", "outside"]) {
+    const changed = { ...after, [key]: null };
+    const removed = { ...after };
+    delete removed[key];
+    for (const next of [changed, removed]) {
+      assert.deepEqual(check(next), [`${issueListPath}#머리말`], key);
+    }
+  }
+  assert.deepEqual(check({ ...after, extraMetadata: true }), [`${issueListPath}#머리말`]);
+  assert.deepEqual(check({ ...after, issues: {} }).sort(),
+    [`${issueListPath}#M9-26`, `${issueListPath}#M9-26a`]);
+  assert.deepEqual(check({ ...after, issues: { ...after.issues, "M9-E08": { note: "added" } } }),
+    [`${issueListPath}#M9-E08`]);
+});
+
+test("issues.json rejects collisions between reserved sections, issue IDs and part keys", () => {
+  const cases = [
+    { githubStates: {} },
+    { github: { parts: { States: {} } } },
+    { 머리말: {} },
+    { 머리: { parts: { 말: {} } } },
+    { "M9-26": { parts: { a: {} } }, "M9-26a": {} },
+    { "M9-26a": {}, "M9-26": { parts: { a: {} } } },
+    { "M9-26": { parts: { ab: {} } }, "M9-26a": { parts: { b: {} } } },
+  ];
+  for (const issues of cases) {
+    const list = { githubStates: { 35: "OPEN" }, issues };
+    assert.throws(() => sections(issueListPath, JSON.stringify(list)),
+      `colliding sections were accepted: ${JSON.stringify(issues)}`);
+  }
 });
 
 test("inherited paths are not shared unless explicitly listed", () => {
