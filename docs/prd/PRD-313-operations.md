@@ -1,0 +1,5 @@
+# PRD-313 관리형 OTP 표시 요청의 로컬 감사 (#147)
+B1 implement-xhigh는 totp_audit_tests.rs만. totp.rs의 자식 테스트 모듈. super::audit::append(dir: &Path, seconds:u64)->bool 확인. tempfile 전용 0700 디렉터리. otp-display.log 0600에 초 단위 십진 정수와 공백 및 otp-display-request와 LF만 누적. 잘못된 권한, 링크, 1MiB 초과, 불완전한 마지막 줄 거부. 실제 키·기기 접근 금지.
+B2 core-xhigh는 totp.rs 및 totp_audit.rs만. 위 API와 테스트 모듈 연결. macOS 한정. 기존 config::path 부모 아래 전용 otp-audit 0700, 전용 디렉터리·파일 소유자/권한/종류 확인, symlink 및 복수 하드링크 차단, O_NOFOLLOW·O_NONBLOCK, 동시 쓰기 직렬화와 내구성 동기화. 상한·오류 시 표시 거부. 기존 display 콜백 함수는 모듈 전용으로 축소, managed macOS에서 현재 시각·빌드 정책·잠금 콜백·실제 감사 함수를 강제하는 진입점 추가. 코드·키·계정·프로필 기록 금지. 표시 요청은 사용 완료 증거 아님. UI/IPC 및 키체인 조회 제외.
+검토 반영. B2는 super::audited_display(dir:&Path,secret:&[u8],policy:Option<&str>,unlocked:impl FnMut()->bool,clock:impl FnMut()->Option<u64>)->Option<[u8;6]> 비공개 함수로 실 감사와 계산을 연결. 시작 시각과 감사·잠금 재확인 뒤 시각이 역행하거나 30초 구간이 다르면 반환 금지. B1은 이 함수로 임시 파일 용량 초과·권한 오류 때 차단, 정상 반환, 시간 경계와 역행 차단 및 동시 append 무결성 확인. 동시 쓰기는 대기 후 모두 성공. 테스트 비밀값은 공개 RFC 시험용만.
+교차 검토 반영. 외부 프로세스 정상 경합 250ms 초과도 대기한다. 영구 점유로 인한 앱 정지를 피하기 위해 외부 파일 잠금 획득에 단조 시간 기준 최대 5초 대기 후 거부한다. 별도 프로세스가 잠금을 400ms 이상 점유 후 해제할 때 후속 기록 성공을 검증한다.

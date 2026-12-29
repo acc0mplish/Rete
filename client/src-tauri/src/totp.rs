@@ -5,6 +5,10 @@ use zeroize::Zeroizing;
 #[path = "totp_uri.rs"]
 mod uri;
 
+#[cfg(target_os = "macos")]
+#[path = "totp_audit.rs"]
+mod audit;
+
 pub(super) enum Operation {
     Register,
     Display,
@@ -106,12 +110,23 @@ pub(super) fn register(profile: &[u8; 16], input: &[u8], unlocked: impl FnMut() 
     )
 }
 
-pub(super) fn display(
+#[cfg(test)]
+fn display(
     secret: &[u8],
     unix_seconds: u64,
     registration: Option<&str>,
+    unlocked: impl FnMut() -> bool,
+    audit: impl FnOnce() -> bool,
+) -> Option<[u8; 6]> {
+    display_with(secret, registration, unlocked, audit, || Some(unix_seconds))
+}
+
+fn display_with(
+    secret: &[u8],
+    registration: Option<&str>,
     mut unlocked: impl FnMut() -> bool,
     audit: impl FnOnce() -> bool,
+    clock: impl FnOnce() -> Option<u64>,
 ) -> Option<[u8; 6]> {
     if !(20..=64).contains(&secret.len())
         || !authorized(Operation::Display, registration, unlocked())
@@ -121,7 +136,7 @@ pub(super) fn display(
         return None;
     }
 
-    let counter = (unix_seconds / 30).to_be_bytes();
+    let counter = (clock()? / 30).to_be_bytes();
     let key = hmac::Key::new(hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY, secret);
     let tag = hmac::sign(&key, &counter);
     let bytes = tag.as_ref();
@@ -141,6 +156,50 @@ pub(super) fn display(
     }
     Some(code)
 }
+
+#[cfg(target_os = "macos")]
+fn audited_display(
+    dir: &std::path::Path,
+    secret: &[u8],
+    policy: Option<&str>,
+    unlocked: impl FnMut() -> bool,
+    mut clock: impl FnMut() -> Option<u64>,
+) -> Option<[u8; 6]> {
+    let start = clock()?;
+    display_with(
+        secret,
+        policy,
+        unlocked,
+        || audit::append(dir, start),
+        || {
+            let end = clock()?;
+            (end >= start && end / 30 == start / 30).then_some(end)
+        },
+    )
+}
+
+#[cfg(all(target_os = "macos", rete_managed_otp_policy))]
+pub(super) fn display_managed(secret: &[u8], unlocked: impl FnMut() -> bool) -> Option<[u8; 6]> {
+    let config = crate::config::path()?;
+    audited_display(
+        &config.parent()?.join("otp-audit"),
+        secret,
+        Some(env!("RETE_NATIVE_OTP_POLICY")),
+        unlocked,
+        || {
+            Some(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .ok()?
+                    .as_secs(),
+            )
+        },
+    )
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[path = "totp_audit_tests.rs"]
+mod audit_tests;
 
 #[cfg(test)]
 #[path = "totp_tests.rs"]
