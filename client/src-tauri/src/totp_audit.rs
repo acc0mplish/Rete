@@ -13,30 +13,33 @@ const LOG: &CStr = c"otp-display.log";
 const DISPLAY: &str = "otp-display-request";
 const LEGACY_HANDOFF: &str = "otp-panel-handoff";
 const ATTEMPT: &str = "otp-panel-attempt";
+const RECEIPT: &str = "otp-panel-receipt";
 const SAFE_OPEN: libc::c_int = libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC;
 
 pub(super) fn append(dir: &Path, seconds: u64) -> bool {
-    append_event(dir, seconds, DISPLAY, || {}).is_ok()
+    append_event(dir, seconds, DISPLAY, || {}, || true).is_ok()
 }
-
 pub(super) fn append_panel_attempt(dir: &Path, seconds: u64) -> bool {
-    append_event(dir, seconds, ATTEMPT, || {}).is_ok()
+    append_event(dir, seconds, ATTEMPT, || {}, || true).is_ok()
 }
 
+#[cfg(rete_managed_otp_policy)]
+pub(super) fn append_panel_receipt(dir: &Path, seconds: u64, confirm: impl FnMut() -> bool) -> bool {
+    append_event(dir, seconds, RECEIPT, || {}, confirm).is_ok()
+}
 #[cfg(all(target_os = "macos", rete_managed_otp_policy))]
 pub(super) fn managed_dir() -> Option<std::path::PathBuf> {
     Some(crate::config::path()?.parent()?.join("otp-audit"))
 }
-
 pub(super) fn append_record(dir: &Path, seconds: u64, on_wait: impl FnOnce()) -> io::Result<()> {
-    append_event(dir, seconds, DISPLAY, on_wait)
+    append_event(dir, seconds, DISPLAY, on_wait, || true)
 }
-
 fn append_event(
     dir: &Path,
     seconds: u64,
     event: &str,
     on_wait: impl FnOnce(),
+    mut confirm: impl FnMut() -> bool,
 ) -> io::Result<()> {
     static APPEND_LOCK: Mutex<()> = Mutex::new(());
     let _guard = APPEND_LOCK
@@ -58,7 +61,6 @@ fn append_event(
     };
     let parent = open_parent()?;
     let pinned_parent = parent.metadata()?;
-
     // SAFETY: The parent descriptor and nul-terminated name are live for the call.
     if unsafe { libc::mkdirat(parent.as_raw_fd(), name.as_ptr(), 0o700) } == -1 {
         let error = io::Error::last_os_error();
@@ -66,7 +68,6 @@ fn append_event(
             return Err(error);
         }
     }
-
     let dir = open_at(&parent, &name, libc::O_RDONLY | libc::O_DIRECTORY, 0)?;
     let metadata = dir.metadata()?;
     // SAFETY: geteuid takes no arguments and has no preconditions.
@@ -74,18 +75,11 @@ fn append_event(
     if !metadata.is_dir() || metadata.uid() != owner || metadata.mode() & 0o7777 != 0o700 {
         return Err(invalid());
     }
-
-    let mut log = open_at(
-        &dir,
-        LOG,
-        libc::O_RDWR | libc::O_APPEND | libc::O_CREAT,
-        0o600,
-    )?;
+    let mut log = open_at(&dir, LOG, libc::O_RDWR | libc::O_APPEND | libc::O_CREAT, 0o600)?;
     let metadata = log.metadata()?;
     if !metadata.is_file() || metadata.uid() != owner || metadata.mode() & 0o7777 != 0o600 {
         return Err(invalid());
     }
-
     // The lock covers validation, append and synchronization, and is released on close.
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut on_wait = Some(on_wait);
@@ -109,7 +103,6 @@ fn append_event(
             return Err(io::ErrorKind::TimedOut.into());
         }
     }
-
     let revalidate = |log: &File| {
         let directory = dir.metadata()?;
         let file = log.metadata()?;
@@ -133,19 +126,29 @@ fn append_event(
     if metadata.len() > LIMIT - record.len() as u64 {
         return Err(invalid());
     }
-
     let mut existing = Vec::new();
     (&mut log).take(metadata.len()).read_to_end(&mut existing)?;
     if existing.len() as u64 != metadata.len() || !valid_records(&existing) {
         return Err(invalid());
     }
-
-    log.write_all(record.as_bytes())?;
-    log.sync_all()?;
-    dir.sync_all()?;
-    parent.sync_all()?;
-    revalidate(&log)?;
-    Ok(())
+    // Authorize the audit commit before even a buffered receipt can escape.
+    // The second check gates release of the provisional output after sync.
+    if event == RECEIPT && !confirm() {
+        return Err(invalid());
+    }
+    let result = (|| {
+        log.write_all(record.as_bytes())?;
+        log.sync_all()?;
+        dir.sync_all()?;
+        parent.sync_all()?;
+        revalidate(&log)?;
+        confirm().then_some(()).ok_or_else(invalid)
+    })();
+    if event == RECEIPT && result.is_err() {
+        log.set_len(metadata.len())?;
+        log.sync_all()?;
+    }
+    result
 }
 
 fn same_entry(dir: &File, name: &CStr, pinned: &std::fs::Metadata) -> io::Result<bool> {
@@ -166,7 +169,6 @@ fn same_entry(dir: &File, name: &CStr, pinned: &std::fs::Metadata) -> io::Result
     let entry = unsafe { entry.assume_init() };
     Ok(entry.st_dev as u64 == pinned.dev() && entry.st_ino == pinned.ino())
 }
-
 fn open_at(dir: &File, name: &CStr, flags: libc::c_int, mode: libc::mode_t) -> io::Result<File> {
     // SAFETY: The directory descriptor and nul-terminated name are live for the call.
     let fd = unsafe {
@@ -187,7 +189,7 @@ fn open_at(dir: &File, name: &CStr, flags: libc::c_int, mode: libc::mode_t) -> i
 fn valid_records(bytes: &[u8]) -> bool {
     bytes.split_inclusive(|&byte| byte == b'\n').all(|line| {
         line.strip_suffix(b"\n").is_some_and(|line| {
-            [DISPLAY, LEGACY_HANDOFF, ATTEMPT].iter().any(|event| {
+            [DISPLAY, LEGACY_HANDOFF, ATTEMPT, RECEIPT].iter().any(|event| {
                 line.strip_suffix(event.as_bytes())
                     .and_then(|prefix| prefix.strip_suffix(b" "))
                     .is_some_and(valid_seconds)
@@ -195,7 +197,6 @@ fn valid_records(bytes: &[u8]) -> bool {
         })
     })
 }
-
 fn valid_seconds(seconds: &[u8]) -> bool {
     !seconds.is_empty()
         && seconds.iter().all(u8::is_ascii_digit)

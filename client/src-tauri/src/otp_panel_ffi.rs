@@ -1,7 +1,7 @@
 use super::runtime;
 use std::ffi::{c_int, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use zeroize::Zeroizing;
+use zeroize::Zeroize;
 
 const MAX_ALIAS: usize = 48;
 const MAX_INPUT: usize = 2048;
@@ -85,13 +85,14 @@ unsafe extern "C" fn rete_otp_panel_take(token: u64, out: *mut u8, capacity: usi
     if capacity < CODE_LEN || !valid_range(out, CODE_LEN) {
         return 0;
     }
-    // SAFETY: The caller supplies writable storage for at least CODE_LEN bytes.
-    unsafe { out.write_bytes(0, CODE_LEN) };
-    let mut code = Zeroizing::new([0; CODE_LEN]);
-    if !contained(|| runtime::take(token, &mut code)).unwrap_or(false) {
-        return 0;
+    // SAFETY: The caller exclusively lends six writable bytes until return.
+    let out = unsafe {
+        out.write_bytes(0, CODE_LEN);
+        &mut *out.cast::<[u8; CODE_LEN]>()
+    };
+    if contained(|| runtime::take(token, out)).unwrap_or(false) {
+        return 1;
     }
-    // SAFETY: The native output buffer and the local code storage are disjoint.
-    unsafe { std::ptr::copy_nonoverlapping(code.as_ptr(), out, CODE_LEN) };
-    1
+    out.zeroize();
+    0
 }

@@ -148,13 +148,14 @@ pub(super) fn submit(token: u64, alias: &[u8], input: &[u8]) -> bool {
     })
 }
 
+#[cfg(test)]
 fn take_with<W>(
     state: &Mutex<State<W>>,
     token: u64,
     out: &mut [u8; 6],
     clock: impl Fn() -> Option<(u64, Instant)>,
 ) -> bool {
-    take_audited_with(state, token, out, clock, |_| true)
+    take_audited_with(state, token, out, clock, |_| true, |_, confirm| confirm())
 }
 
 fn take_audited_with<W>(
@@ -163,6 +164,7 @@ fn take_audited_with<W>(
     out: &mut [u8; 6],
     clock: impl Fn() -> Option<(u64, Instant)>,
     record_attempt: impl FnOnce(u64) -> bool,
+    record_receipt: impl FnOnce(u64, &mut dyn FnMut() -> bool) -> bool,
 ) -> bool {
     out.zeroize();
     let Ok(mut state) = state.lock() else { return false; };
@@ -175,20 +177,40 @@ fn take_audited_with<W>(
         }
     });
     let Some(Some(wall)) = wall else { return false; };
-    // Disk I/O can outlive authority. Only the protected copy returns a receipt.
-    if !record_attempt(wall) { return false; }
-    panel
-        .checked(&clock, |panel| {
-            let Phase::Ready(code) = &panel.phase else { return false; };
-            out.copy_from_slice(&**code);
-            panel.phase = Phase::Done;
-            true
-        })
-        .unwrap_or(false)
+    if !record_attempt(wall) {
+        return false;
+    }
+    let copied_at = panel.checked(&clock, |panel| {
+        let Phase::Ready(code) = &panel.phase else { return None; };
+        let (_, wall) = panel.validity?;
+        out.copy_from_slice(&**code);
+        Some(wall)
+    });
+    let Some(Some(copied_at)) = copied_at else { return false; };
+    // The synchronous caller cannot read the provisional copy before return.
+    // Consume Ready when authorizing the audit commit. Recheck the same
+    // grant and display window after journal I/O before releasing output.
+    if !record_receipt(copied_at, &mut || {
+        panel.checked(&clock, |panel| panel.phase = Phase::Done).is_some()
+    }) {
+        out.zeroize();
+        panel.access.grant.cancel();
+        panel.phase = Phase::Expired;
+        return false;
+    }
+    true
 }
 
 pub(super) fn take(token: u64, out: &mut [u8; 6]) -> bool {
-    take_audited_with(&STATE, token, out, now, audit::record_attempt)
+    let Some(dir) = totp::audit::managed_dir() else {
+        out.zeroize();
+        return false;
+    };
+    take_audited_with(
+        &STATE, token, out, now,
+        |seconds| audit::append(&dir, seconds),
+        |seconds, confirm| audit::receipt(&dir, seconds, confirm),
+    )
 }
 
 #[cfg(test)]

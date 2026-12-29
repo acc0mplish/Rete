@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::fs::{self, DirBuilder, OpenOptions, Permissions};
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
@@ -7,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use zeroize::Zeroizing;
 
-use super::append;
+use super::{append, receipt};
 use super::super::busy::{State, submit_with};
 use super::super::{Phase, now, take_audited_with};
 use crate::totp::owner::Access;
@@ -63,7 +64,7 @@ pub(super) fn prepare(
 }
 
 #[test]
-fn panel_handoff_records_only_sanitized_attempt_after_old_requests() {
+fn panel_handoff_records_sanitized_receipt_after_old_requests() {
     let root = tempfile::tempdir().unwrap();
     let dir = audit_dir(root.path());
     seed(&dir, b"58 otp-display-request\n");
@@ -72,9 +73,17 @@ fn panel_handoff_records_only_sanitized_attempt_after_old_requests() {
     let tick = Instant::now();
     let (token, _) = prepare(&state, &sessions, tick, 60);
     let mut out = Zeroizing::new([b'x'; 6]);
-    assert!(take_audited_with(&state, token, &mut out, || Some((65, tick)), |s| append(&dir, s)));
+    let wall = Cell::new(65);
+    assert!(take_audited_with(
+        &state, token, &mut out, || Some((wall.get(), tick)),
+        |seconds| {
+            wall.set(66);
+            append(&dir, seconds)
+        },
+        |seconds, confirm| receipt(&dir, seconds, confirm),
+    ));
     assert_eq!(&*out, b"987654");
-    let expected = b"58 otp-display-request\n65 otp-panel-attempt\n";
+    let expected = b"58 otp-display-request\n65 otp-panel-attempt\n66 otp-panel-receipt\n";
     assert_eq!(fs::read(dir.join(LOG)).unwrap(), expected);
     assert_eq!(fs::metadata(dir.join(LOG)).unwrap().mode() & 0o7777, 0o600);
     assert_eq!(fs::metadata(&dir).unwrap().mode() & 0o7777, 0o700);
@@ -84,8 +93,9 @@ fn panel_handoff_records_only_sanitized_attempt_after_old_requests() {
         &state,
         token,
         &mut again,
-        || Some((65, tick)),
+        || Some((66, tick)),
         |_| panic!("second take must not audit"),
+        |_, _| panic!("second take must not record a receipt"),
     ));
     assert_eq!(*again, [0; 6]);
     assert_eq!(fs::read(dir.join(LOG)).unwrap(), expected);
@@ -102,14 +112,14 @@ fn panel_handoff_audit_failure_clears_output_and_can_retry() {
     let tick = Instant::now();
     let (token, _) = prepare(&state, &sessions, tick, 60);
     let mut out = Zeroizing::new([b'x'; 6]);
-    assert!(!take_audited_with(&state, token, &mut out, || Some((60, tick)), |s| append(&dir, s)));
+    assert!(!take_audited_with(&state, token, &mut out, || Some((60, tick)), |s| append(&dir, s), |s, confirm| receipt(&dir, s, confirm)));
     assert_eq!(*out, [0; 6]);
     assert!(!dir.join(LOG).exists());
 
     fs::set_permissions(&dir, Permissions::from_mode(0o700)).unwrap();
-    assert!(take_audited_with(&state, token, &mut out, || Some((60, tick)), |s| append(&dir, s)));
+    assert!(take_audited_with(&state, token, &mut out, || Some((60, tick)), |s| append(&dir, s), |s, confirm| receipt(&dir, s, confirm)));
     assert_eq!(&*out, b"987654");
-    assert_eq!(fs::read(dir.join(LOG)).unwrap(), b"60 otp-panel-attempt\n");
+    assert_eq!(fs::read(dir.join(LOG)).unwrap(), b"60 otp-panel-attempt\n60 otp-panel-receipt\n");
 }
 
 #[test]
@@ -124,20 +134,23 @@ fn panel_handoff_checks_owner_lock_and_time_before_audit() {
         let (token, access) = prepare(&state, &sessions, tick, 60);
         let mut out = Zeroizing::new([b'x'; 6]);
         let no_audit = |_: u64| -> bool { panic!("handoff recorded after failed check") };
+        let no_receipt = |_: u64, _: &mut dyn FnMut() -> bool| -> bool {
+            panic!("unauthorized receipt")
+        };
         let result = match case {
             "owner" => {
                 sessions.invalidate(Instant::now());
-                take_audited_with(&state, token, &mut out, || Some((60, tick)), no_audit)
+                take_audited_with(&state, token, &mut out, || Some((60, tick)), no_audit, no_receipt)
             }
             "app-lock" => {
                 access.grant.cancel();
-                take_audited_with(&state, token, &mut out, || Some((60, tick)), no_audit)
+                take_audited_with(&state, token, &mut out, || Some((60, tick)), no_audit, no_receipt)
             }
-            "time-none" => take_audited_with(&state, token, &mut out, || None, no_audit),
+            "time-none" => take_audited_with(&state, token, &mut out, || None, no_audit, no_receipt),
             "time-rollover" => {
-                take_audited_with(&state, token, &mut out, || Some((90, tick)), no_audit)
+                take_audited_with(&state, token, &mut out, || Some((90, tick)), no_audit, no_receipt)
             }
-            _ => take_audited_with(&state, token, &mut out, || Some((59, tick)), no_audit),
+            _ => take_audited_with(&state, token, &mut out, || Some((59, tick)), no_audit, no_receipt),
         };
         assert!(!result, "{case}");
         assert_eq!(*out, [0; 6], "{case}");
@@ -165,6 +178,8 @@ fn panel_handoff_keeps_exact_record_validation() {
         &b"60 OTP-PANEL-HANDOFF\n"[..],
         &b"60 otp-panel-attempt \n"[..],
         &b"60 otp-panel-delivery\n"[..],
+        &b"60 otp-panel-receipt \n"[..],
+        &b"60 otp-panel-receipt"[..],
         &b"+60 otp-panel-handoff\n"[..],
         &b"60.0 otp-panel-handoff\n"[..],
         &b"18446744073709551616 otp-panel-handoff\n"[..],

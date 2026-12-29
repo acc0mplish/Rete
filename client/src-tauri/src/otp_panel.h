@@ -33,9 +33,11 @@ extern "C" {
  * - submit runs synchronously, may block on storage/audit, and must be called
  *   off the main thread. alias and input are borrowed length-delimited bytes,
  *   not C strings; no caller memory is retained, and bounded copies are wiped.
- * - take consumes the single owned six-byte result after checking validity.
- *   out must hold at least six bytes; on success exactly six ASCII bytes are
- *   copied and the Rust copy is wiped. On failure out is zeroed and 0 returned.
+ * - take consumes the single result after validity and receipt audit checks.
+ *   Lend six writable bytes exclusively until return. A valid buffer holds
+ *   six ASCII bytes on success and six zero bytes on failure.
+ *   A receipt records an authorized audit commit. It cannot attest to
+ *   buffer delivery, display, or observation by a user.
  *
  * Never log or transmit alias, input, secret, or code. No code crosses into
  * the webview or JavaScript.
