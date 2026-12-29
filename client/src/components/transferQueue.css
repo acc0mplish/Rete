@@ -1,0 +1,79 @@
+.transfer-queue {
+  --transfer-gap: var(--klic-component-field-spacing-internal, .5rem);
+  --transfer-border: var(--klic-component-block-color-border, var(--border, GrayText));
+  display: grid;
+  gap: var(--transfer-gap);
+  box-sizing: border-box;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  padding: var(--transfer-gap);
+  border: 1px solid var(--transfer-border);
+  border-radius: var(--klic-component-card-radius-default, var(--r-md, .75rem));
+  background: var(--klic-component-block-color-surface, var(--surface, Canvas));
+  color: var(--klic-component-block-color-text, var(--text, CanvasText));
+  overflow-wrap: anywhere;
+}
+
+.transfer-queue :is(h2, p, ol) { margin: 0; }
+.transfer-queue h2 { font-size: var(--type-section, 1.0625rem); }
+.transfer-queue p { font-size: var(--type-ui, .8125rem); }
+
+.transfer-queue ol {
+  display: grid;
+  gap: var(--transfer-gap);
+  padding-inline-start: 1.75rem;
+}
+
+.transfer-queue li { min-inline-size: 0; }
+
+.transfer-queue__row {
+  display: grid;
+  gap: var(--transfer-gap);
+  padding: var(--transfer-gap);
+  border: 1px solid var(--transfer-border);
+  border-radius: var(--klic-component-card-radius-default, var(--r-md, .75rem));
+}
+
+.transfer-queue__choice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--transfer-gap);
+  min-inline-size: 0;
+}
+
+.transfer-queue__choice input { flex: 0 0 auto; }
+
+.transfer-queue progress {
+  inline-size: 100%;
+  max-inline-size: 100%;
+  accent-color: var(--klic-component-interaction-focus-color, var(--primary, Highlight));
+}
+
+.transfer-queue__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--transfer-gap);
+}
+
+.transfer-queue button {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  min-block-size: var(--klic-component-button-size-default-height, 2rem);
+  padding-inline: var(--transfer-gap);
+  border: 1px solid var(--klic-component-block-color-control-border, var(--transfer-border));
+  border-radius: var(--klic-component-card-radius-default, var(--r-md, .75rem));
+  background: var(--klic-component-block-color-surface, var(--surface-2, ButtonFace));
+  color: inherit;
+  font: inherit;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.transfer-queue button:disabled {
+  color: var(--klic-component-block-color-muted, var(--text-3, GrayText));
+}
+
+.transfer-queue :is(button, input):focus-visible {
+  outline: 2px solid var(--klic-component-interaction-focus-color, var(--primary, Highlight));
+  outline-offset: 2px;
+}
