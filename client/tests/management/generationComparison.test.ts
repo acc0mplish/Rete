@@ -48,6 +48,9 @@ test("compares the first server record for the reference and greatest visible lo
   ]);
   const html = renderToStaticMarkup(createElement(GenerationComparison, { generation: 6, events }));
 
+  assert.match(html, /비교할 이전 세대/);
+  const options = html.match(/<select\b[^>]*data-testid="generation-select"[^>]*>(.*?)<\/select>/)?.[1];
+  assert.equal(options, '<option value="3" selected="">3세대</option><option value="1">1세대</option>');
   assert.match(html, /현재 세대 \(6\).*사업장 이동.*<dd>6<\/dd>.*reference-first/);
   assert.match(html, /조회 가능한 이전 세대.*퇴역.*<dd>3<\/dd>.*previous-first/);
   assert.match(html, /기록 시각 \(KST\).*datetime="2026-12-27T18:12:13Z">26\. 12\. 28\. 오전 3:12:13/i);
@@ -60,6 +63,7 @@ test("reports missing reference and previous records independently", () => {
   }));
   assert.match(missingReference, /퇴역 당시 세대 \(4\).*표시된 기록에서 미확인.*조회 가능한 이전 세대.*visible-previous/);
   assert.equal(missingReference.match(/미확인/g)?.length, 1);
+  assert.doesNotMatch(missingReference, /data-testid="generation-select"/);
 
   const missingPrevious = renderToStaticMarkup(createElement(GenerationComparison, {
     generation: 4, events: [event(4, "visible-reference", "baseline")],
@@ -67,6 +71,7 @@ test("reports missing reference and previous records independently", () => {
   assert.match(missingPrevious, /현재 세대 \(4\).*visible-reference.*조회 가능한 이전 세대.*표시된 기록에서 미확인/);
   assert.match(missingPrevious, /조회 권한이 있는 사업장.*최대 20건.*이전 세대가 있을 수 있습니다/);
   assert.equal(missingPrevious.match(/미확인/g)?.length, 1);
+  assert.doesNotMatch(missingPrevious, /data-testid="generation-select"/);
 
   const empty = renderToStaticMarkup(createElement(GenerationComparison, { generation: 4, events: [] }));
   assert.equal(empty.match(/미확인/g)?.length, 2);
@@ -141,5 +146,6 @@ test("detail renders comparison outside the existing timeline and only with enro
     enrollment: { generation: 2, events }, Timestamp,
   }));
   assert.match(html, /data-testid="enrollment-history".*<ol[^>]*>.*<li>.*current-site.*<li>.*older-site.*<\/ol><\/section><section[^>]*data-testid="generation-comparison"/);
+  assert.doesNotMatch(html, /data-testid="generation-select"/);
   assert.doesNotMatch(renderToStaticMarkup(createElement(InstallationEvidence, { Timestamp })), /generation-comparison/);
 });

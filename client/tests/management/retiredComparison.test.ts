@@ -63,10 +63,43 @@ test("expanded retired history defaults to all and keeps comparison outside the 
     ["퇴역", "교체", "이동", "등록"]);
 });
 
+test("retired comparison lists distinct older generations in descending order and defaults to the highest", () => {
+  const [reference, previous, , oldest] = row.events;
+  const events = [
+    reference,
+    oldest,
+    { ...previous, siteId: "previous-first" },
+    { ...previous, siteId: "previous-later" },
+  ];
+  const html = renderToStaticMarkup(createElement(RetiredHistory, {
+    row: { ...row, events }, sites,
+  }));
+
+  const comparison = html.match(/<section\b[^>]*data-testid="generation-comparison"[^>]*>.*?<\/section>/)?.[0];
+  assert.ok(comparison);
+  assert.match(comparison, /비교할 이전 세대/);
+  const options = comparison.match(/<select\b[^>]*data-testid="generation-select"[^>]*>(.*?)<\/select>/)?.[1];
+  assert.equal(options, '<option value="3" selected="">3세대</option><option value="1">1세대</option>');
+  assert.match(comparison, /퇴역 당시 세대 \(5\).*퇴역.*<dd>5<\/dd>/);
+  assert.match(comparison, /조회 가능한 이전 세대.*세대 교체.*<dd>3<\/dd>.*previous-first/);
+  assert.doesNotMatch(comparison, /previous-later/);
+});
+
+test("retired comparison omits the selector when records cover only one older generation", () => {
+  const [reference, previous] = row.events;
+  const html = renderToStaticMarkup(createElement(RetiredHistory, {
+    row: { ...row, events: [reference, previous, { ...previous, kind: "moved" }] }, sites,
+  }));
+
+  assert.match(html, /조회 가능한 이전 세대.*세대 교체.*<dd>3<\/dd>/);
+  assert.doesNotMatch(html, /data-testid="generation-select"/);
+});
+
 test("empty retired history displays a zero count without timeline entries", () => {
   const html = renderToStaticMarkup(createElement(RetiredHistory, {
     row: { ...row, events: [] }, sites,
   }));
   assert.match(html, /등록 이력 0건 표시 · 표시할 기록이 없습니다\./);
   assert.doesNotMatch(html, /<ol>|<li>/);
+  assert.doesNotMatch(html, /data-testid="generation-select"/);
 });

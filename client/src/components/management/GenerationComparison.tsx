@@ -1,5 +1,6 @@
-import { useId } from "react";
+import { useId, useState } from "react";
 import type { EnrollmentEvent } from "./contracts.ts";
+import { generationOptions } from "./generationOptions.ts";
 import "./generationComparison.css";
 
 export const enrollmentEventLabels: Record<EnrollmentEvent["kind"], string> = {
@@ -62,17 +63,30 @@ export function GenerationComparison({ generation, events, retired = false }: {
   retired?: boolean;
 }) {
   const headingId = useId();
+  const selectId = `${headingId}-select`;
+  const [selection, setSelection] = useState<{
+    generation: number;
+    events: readonly EnrollmentEvent[];
+    retired: boolean;
+    value: string;
+  } | null>(null);
+  const options = generationOptions(generation, events);
+  let previous: EnrollmentEvent | undefined = options[0];
+  if (selection) {
+    if (selection.generation === generation && selection.events === events && selection.retired === retired) {
+      previous = options.find(event => String(event.generation) === selection.value) ?? previous;
+    } else {
+      setSelection(null);
+    }
+  }
+
   const reference = events.find(event => event.generation === generation);
   const transition = events.find(event =>
     event.generation === generation && (event.kind === "replaced" || event.kind === "reactivated")
   );
   let previousTimestamp = Infinity;
   let timestampsOutOfOrder = false;
-  let previous: EnrollmentEvent | undefined;
   for (const event of events) {
-    if (event.generation < generation && (!previous || event.generation > previous.generation)) {
-      previous = event;
-    }
     const timestamp = Date.parse(event.recordedAt);
     if (Number.isFinite(timestamp)) {
       timestampsOutOfOrder ||= timestamp > previousTimestamp;
@@ -83,6 +97,21 @@ export function GenerationComparison({ generation, events, retired = false }: {
   return (
     <section className="generation-comparison" data-testid="generation-comparison" aria-labelledby={headingId}>
       <h3 id={headingId}>등록 세대 대조</h3>
+      {options.length >= 2 && previous && (
+        <div className="generation-comparison__field">
+          <label htmlFor={selectId}>비교할 이전 세대</label>
+          <select
+            id={selectId}
+            data-testid="generation-select"
+            value={String(previous.generation)}
+            onChange={event => setSelection({ generation, events, retired, value: event.currentTarget.value })}
+          >
+            {options.map(event => (
+              <option key={event.generation} value={String(event.generation)}>{event.generation}세대</option>
+            ))}
+          </select>
+        </div>
+      )}
       <div className="generation-comparison__records">
         <GenerationRecord retired={retired} label={`${retired ? "퇴역 당시" : "현재"} 세대 (${generation})`} event={reference} />
         <GenerationRecord retired={retired} label="조회 가능한 이전 세대" event={previous} />
