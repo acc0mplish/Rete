@@ -1162,10 +1162,11 @@
         "추정": [
           "web/src/trust.rs",
           "web/src/enrollment.rs",
-          "web/src/main.rs",
-          "web/src/audit/",
-          "client/src-tauri/src/management/",
-          "crates/rete-link/src/net.rs",
+          "integration/management/registry/trust-checkpoint.mjs",
+          "integration/management/registry/trust-rollout.mjs",
+          "integration/management/registry/trust-rollout-store.mjs",
+          "integration/management/trust-checkpoint.test.mjs",
+          "integration/management/trust-checkpoint-recovery.test.mjs",
           "docs/prd/remote-features/CMP-23.md"
         ]
       },
@@ -1215,13 +1216,14 @@
       },
       "scope": {
         "추정": [
+          "integration/management/registry/device-audit-store.mjs",
+          "integration/management/registry/device-audit-read.mjs",
+          "integration/management/registry/device-audit-checkpoint.mjs",
+          "integration/management/registry/device-audit-record.mjs",
+          "integration/management/registry/device-audit-store.test.mjs",
+          "integration/management/server/device-audit.mjs",
+          "integration/management/device-audit.test.mjs",
           "crates/rete-audit/src/",
-          "crates/rete-module/src/audit.rs",
-          "client/src-tauri/src/host/audit.rs",
-          "client/src-tauri/src/management/",
-          "web/src/audit/",
-          "web/src/main.rs",
-          "web/src/management/store.rs",
           "docs/prd/remote-features/CMP-25.md"
         ]
       },
@@ -2097,9 +2099,12 @@
       },
       "scope": {
         "추정": [
-          "crates/rete-link/src/controller/",
-          "client/src/lib/video.ts",
-          "crates/rete-dock/"
+          "client/src/lib/terminal-surface.ts",
+          "client/src/lib/terminal-graphics.ts",
+          "client/src/lib/terminal-viewport.ts",
+          "client/scripts/terminal-preview.mjs",
+          "client/tests/terminal-preview.test.ts",
+          "client/tests/terminal-surface.test.ts"
         ]
       },
       "note": "S3 M2 게이트 후. 선행 M2-11(#52)."
@@ -2195,9 +2200,9 @@
       },
       "scope": {
         "추정": [
-          "client/src-tauri/src/host/",
-          "crates/rete-proto/src/media.rs",
-          "client/src/components/QualityPanel.tsx"
+          "client/src-tauri/src/host/session_watermark.rs",
+          "client/src/lib/session-watermark.ts",
+          "client/tests/session-watermark.test.ts"
         ]
       },
       "note": "S3 M2 게이트 후. 선행 M2-11(#52)."
@@ -2417,9 +2422,9 @@
       },
       "scope": {
         "추정": [
-          "client/src/lib/local-screen.ts",
-          "client/src/components/Annotation.tsx",
-          "client/src/components/SessionToolbar.tsx"
+          "client/src/components/RegionCapture.tsx",
+          "client/src/lib/region-capture.ts",
+          "client/tests/region-capture.test.ts"
         ]
       },
       "note": "S3 M2 게이트 후. 선행 M2-11(#52)."
@@ -2529,9 +2534,11 @@
       },
       "scope": {
         "추정": [
-          "client/src/components/SessionToolbar.tsx",
-          "client/src/lib/platform.ts",
-          "client/src-tauri/src/power.rs"
+          "client/src/components/LocalPower.tsx",
+          "client/src/components/localPower.css",
+          "client/src/lib/local-power.ts",
+          "client/tests/local-power.test.ts",
+          "client/src-tauri/src/host/power.rs"
         ]
       },
       "note": "PRD-365. M2-11(#52) 미완료 시 로컬 기기의 읽기 전용 전원·배터리 상태 표시(절전 방지 토글 및 호스트 전원 조회·제어 제외)만 로컬 독립 개발·격리 검증 허용. 기본 비활성 또는 기존 정책 경계 안에서 검증. 키 입력 전송·원격 자동 실행·재접속·호스트 제어·조직 권한 변경·캡처 정책 우회·제품 출시 제외. 실제 패키징·서명·기기 검증과 출시 판정에는 M2-11(#52) 완료 필수. 신규 모듈 ID 대상에서 제외한다."
