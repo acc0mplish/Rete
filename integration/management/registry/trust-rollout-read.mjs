@@ -3,17 +3,20 @@ import { classifications, guarded, timestamp, unavailable } from './trust-rollou
 import { fail, isDeviceId } from './validation.mjs'
 
 const pageSize = 20
+const emptyCounts = { target: 0, previous: 0, unexpected: 0, unreported: 0, stale: 0, suspended: 0, outage: 0 }
 const invalidQuery = () => fail(400, 'invalid-query')
 
-function parseOffset(params) {
+function parseQuery(params) {
   if (!(params instanceof URLSearchParams)) invalidQuery()
-  if (params.size === 0) return 0
-  if (params.size !== 1 || !params.has('offset')) invalidQuery()
-  const raw = params.get('offset')
+  const rawOffset = params.get('offset')
+  const status = params.get('status')
+  const recognizedCount = Number(rawOffset !== null) + Number(status !== null)
+  if (params.size !== recognizedCount || (status !== null && !Object.hasOwn(emptyCounts, status))) invalidQuery()
+  const raw = rawOffset ?? '0'
   const offset = Number(raw)
   if (!Number.isSafeInteger(offset) || offset < 0 || offset % pageSize !== 0 ||
       String(offset) !== raw) invalidQuery()
-  return offset
+  return { offset, status }
 }
 
 function projectStatus(saved, evidence, revision, now, receivedTime, outage) {
@@ -68,17 +71,19 @@ export function createTrustRolloutReader(options) {
     store.checkCurrent()
     const access = scope(member)
     if (!access.admin) fail(403, 'forbidden')
-    const offset = parseOffset(params)
+    const { offset, status } = parseQuery(params)
     options.checkRoster()
     const now = Date.now()
     const asOf = new Date(now).toISOString()
-    const counts = { target: 0, previous: 0, unexpected: 0, unreported: 0, stale: 0, suspended: 0, outage: 0 }
+    const counts = { ...emptyCounts }
     const rows = revision === null ? [] : projectRows(access, options, revision, now, counts)
     const total = rows.length
-    if (offset >= Math.max(total, 1)) invalidQuery()
-    const items = rows.slice(offset, offset + pageSize)
+    const matchingRows = status === null ? rows : rows.filter(row => row.status === status)
+    if (offset >= Math.max(matchingRows.length, 1)) invalidQuery()
+    const items = matchingRows.slice(offset, offset + pageSize)
     audit(access.configured, asOf, revision, offset, items.length)
     store.checkCurrent()
-    return { scopeRevision: access.revision, asOf, revision, counts, total, offset, items }
+    const result = { scopeRevision: access.revision, asOf, revision, counts, total, offset, items }
+    return status === null ? result : { ...result, status, matched: counts[status] }
   }))
 }

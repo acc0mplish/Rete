@@ -1293,9 +1293,13 @@ node integration/management/report.mjs /example/private/report.json --once
 
 기기 mTLS 상태 보고에 선택 항목 `trustObservation`을 추가할 수 있으며 정확히 `{organizationId, revision, keyId}`다. 형식은 위와 같다. 현재 mTLS 지문·기기 ID·등록 세대·순번과 조직이 맞아야 한다. 미설정 상태 또는 다른 조직은 `403 forbidden`, 다른 revision은 `409 invalid-trust-revision`, 형식 오류·중복 JSON 필드는 `400 invalid-report`다. 기존 정상 보고, 다른 관측 자료의 동시 전송, 개인 모드와 로그인 동작은 유지한다.
 
-관리자 조회 `GET /api/management/trust-rollout`은 현재 조직 관리자이면서 정확한 scope revision을 가진 경우에만 사용할 수 있다. 허용 사업장 안의 활성 등록부 전체를 ASCII 기기 ID 순으로 정렬해 최대 20대씩 반환하고, 조회마다 권한·세대·활성 상태를 다시 확인한다. 감사 쓰기에 실패하면 결과를 제공하지 않는다. 쿼리는 선택적 `offset` 하나만 허용하며 생략하면 `0`, 지정하면 0 이상의 정규 십진수이자 20의 배수인 안전 정수여야 한다. 여분·중복 쿼리나 본문은 `400`, 다른 메서드는 `404`다.
+관리자 조회 `GET /api/management/trust-rollout`은 현재 조직 관리자이면서 정확한 scope revision을 가진 경우에만 사용할 수 있다. 관리자 범위에는 구성된 모든 사업장이 포함된다. 조회마다 이 범위의 활성 등록부를 기준으로 권한·세대·활성 상태를 확인하고 상태를 다시 계산한다. 선택 쿼리 `offset`과 `status`는 순서와 무관하게 각각 한 번씩 지정할 수 있다. `offset`의 기본값은 0이며, 지정할 경우 0 이상의 정규 십진수이자 20의 배수인 안전 정수여야 한다. `status`에는 `target`·`previous`·`unexpected`·`unreported`·`stale`·`suspended`·`outage` 중 하나를 정확히 지정한다. 빈 값, 중복·미지원 키, 비표준 값이나 요청 본문은 `400 invalid-query`, 다른 메서드는 `404`다.
 
-응답은 정확히 `{scopeRevision, asOf, revision, counts, total, offset, items}`이고, `counts`는 `target`·`previous`·`unexpected`·`unreported`·`stale`·`suspended`·`outage` 일곱 정수의 합이 `total`이다. 각 행은 정확히 `{id, site, generation, status, receivedAt}`다. 우선순위는 `suspended` > `outage` > `unreported` > 수신 후 180초 초과 `stale` > `target`·`previous`·`unexpected`이며 앞 세 상태의 `receivedAt`은 `null`이다. `total`이 0이면 `offset`은 0만 허용하고, 그 밖에 `offset`이 `total` 이상이면 `400 invalid-query`다. 계획 자산·퇴역·다른 등록 세대는 제외한다. 미래 시각이나 손상된 결합은 `503 unavailable`로 거부하고, revision이 바뀌면 이전 보고 대조를 중단한다. 미설정이면 `revision`은 `null`, `total`·`offset`·`counts`는 0, `items`는 `[]`다.
+기본 응답은 정확히 `{scopeRevision, asOf, revision, counts, total, offset, items}`이다. `status`를 지정하면 요청 값인 `status`와 `counts[status]`인 `matched`가 추가된다. `counts`는 허용 범위 전체의 일곱 상태별 건수이며 합계가 `total`이다. 상태를 지정하면 전체에서 일치 행을 추린 뒤 ASCII 기기 ID 순으로 최대 20대씩 반환한다. `offset`은 실제 조회 목록을 기준으로 하며, 상태 지정 시 `matched`, 생략 시 `total` 이상이면 `400 invalid-query`다. 조회 목록이 비어 있으면 `offset=0`만 허용한다. 미설정이면 `revision`은 `null`, `total`·`offset`·모든 상태별 건수는 0, `items`는 `[]`이며 필터를 지정하면 `matched`도 0이다.
+
+각 행은 정확히 `{id, site, generation, status, receivedAt}`이다. 우선순위는 `suspended` > `outage` > `unreported` > 수신 후 180초 초과 `stale` > `target`·`previous`·`unexpected`이며 앞 세 상태의 `receivedAt`은 `null`이다. 계획 자산·퇴역·다른 등록 세대는 제외한다. 미래 시각이나 손상된 결합은 `503 unavailable`로 거부하고, revision이 바뀌면 이전 보고 대조를 중단한다.
+
+성공한 조회에는 조직 ID, 관리자 식별자 해시와 역할, 조회 시각, 신뢰 교체 revision, 요청 `offset`, 실제 반환 행 수를 감사에 기록한다. 상태 필터 값, 집계, 기기 행은 감사에 포함하지 않는다. 필터 결과 0건이나 미설정 조회도 감사 대상이며, 감사 쓰기가 실패하면 `503 unavailable`로 응답한다.
 
 보고기의 30초는 표본 신선도 기준이고, 서버·콘솔의 180초는 수신 이후 표시 지연 기준이다. 두 기준을 섞어 판단하지 않는다.
 
