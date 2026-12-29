@@ -1,3 +1,4 @@
+import { lazy, Suspense } from "react";
 import { closeTab, fmtCode } from "../lib/actions";
 import { useT } from "../lib/i18n";
 import { sessionStateText } from "../lib/messages";
@@ -5,6 +6,10 @@ import type { RemoteSession } from "../lib/session";
 import { isDesktop, store, useSession, useSessionTitle, useStore } from "../lib/store";
 import { IconClose, IconPlus } from "./Icons";
 import { CanvasHost } from "./SessionView";
+
+const WorkspaceLayout = import.meta.env.VITE_RETE_WORKSPACE_LAYOUT === "1"
+  ? lazy(() => import("./WorkspaceLayout"))
+  : null;
 
 /** Live previews of unparked desktop sessions. Click a preview to take control. */
 export function GridView() {
@@ -18,6 +23,7 @@ export function GridView() {
   return (
     <div className="grid-view">
       <h1 className="grid-head muted small">{t("grid.summary", { n })}</h1>
+      {WorkspaceLayout && <Suspense fallback={null}><WorkspaceLayout tabCount={n} defaultColumns={cols} /></Suspense>}
       <div className="grid" style={{ "--cols": cols } as React.CSSProperties}>
         {sessions.map((s) => (
           <Tile key={s.id} s={s} />

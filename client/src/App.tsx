@@ -23,6 +23,8 @@ import { watchVisibility } from "./lib/visibility";
 import { loadModuleEntry, type TerminalEntry } from "./modules/runtime";
 
 markPlatform();
+const WorkspaceLayout = import.meta.env.VITE_RETE_WORKSPACE_LAYOUT === "1"
+  ? lazy(() => import("./components/WorkspaceLayout")) : null;
 
 /** 远程终端的标签页（和 xterm.js 一起用到时才加载，见 lib/actions.ts 的 openTerminal） */
 const TerminalView = lazy(() => loadModuleEntry<TerminalEntry>("terminal").then((m) => ({ default: m.View })));
@@ -190,7 +192,10 @@ function Main() {
           ) : active ? (
             <SessionView key={active.id} s={active} />
           ) : (
-            <HomeView />
+            <>
+              {WorkspaceLayout && <Suspense fallback={null}><WorkspaceLayout home /></Suspense>}
+              <HomeView />
+            </>
           )}
         </main>
       </WallpaperProvider>
