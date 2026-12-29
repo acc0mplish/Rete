@@ -1,15 +1,18 @@
 import { openSyntheticGuestRoom } from './room-guest.mjs'
 import { roomGuestGatesAllow } from './room-invitations.mjs'
 
+import { createGuestActionBridge, staleGuestAction } from './guest-action-bridge.mjs'
+
 const denied = Object.freeze({ status: 'denied' })
 const columns = 6
 const rows = 4
 let lastRevision = 0
 
-export function createGuestView({ source, gates, now } = {}) {
+export function createGuestView({ source, gates, now, hostApprovalKey } = {}) {
   const room = openSyntheticGuestRoom({ source, hostOptIn: true, gates, now })
   if (!room) return
 
+  const actions = createGuestActionBridge({ source, gates, clock: now, hostApprovalKey })
   const { operator, guest } = room
   let revision
   let invitation
@@ -46,6 +49,7 @@ export function createGuestView({ source, gates, now } = {}) {
   }
 
   function clear() {
+    actions?.clear()
     clearTimeout(expiry)
     revision = undefined
     invitation = undefined
@@ -58,6 +62,7 @@ export function createGuestView({ source, gates, now } = {}) {
   function close() {
     room.close()
     clear()
+    actions?.close()
   }
 
   return Object.freeze({
@@ -99,9 +104,30 @@ export function createGuestView({ source, gates, now } = {}) {
         return true
       }
     },
-    request(actor, tab, action, expected) {
-      if (!expected || expected !== revision) return denied
+    proposeAction(actor, expected) {
       expire()
+      if (actor === operator && participation && expected === revision) return actions?.propose()
+    },
+    approveAction(actor, token, expected) {
+      expire()
+      return actor === operator && expected === revision && actions?.approve(token) === true
+    },
+    revokeAction(actor, expected) {
+      expire()
+      if (actor !== operator || expected !== revision || actions?.clear('revoked') !== true) return false
+      actions.bind(joiningTab, participation)
+      return true
+    },
+    requestAction(actor, tab, kind, expected, frame) {
+      expire()
+      if (!actions || actor !== guest || tab !== joiningTab || expected !== revision ||
+          !room.allows(participation, 'webView') || frame !== presented ||
+          presented !== sequence || presented === 0) return staleGuestAction(kind)
+      return actions.request(tab, participation, kind)
+    },
+    request(actor, tab, action, expected) {
+      expire()
+      if (!expected || expected !== revision) return denied
       if (actor !== guest || tab === null || typeof tab !== 'object') return denied
 
       if (action === 'join') {
@@ -109,6 +135,7 @@ export function createGuestView({ source, gates, now } = {}) {
         participation = room.join(actor, invitation.membership, invitation.credential)
         if (!participation) return denied
         joiningTab = tab
+        actions?.bind(tab, participation)
         renew()
         return { status: 'joined' }
       }

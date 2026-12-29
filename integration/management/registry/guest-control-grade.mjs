@@ -35,7 +35,15 @@ export function openSyntheticGuestControl({ source, trustedBinding, ...options }
     return "approval-required";
   }
 
+  function decision(tab, membership, authority, kind) {
+    const reason = decide(tab, membership, authority, kind);
+    const action = kind === "basic-indicator" || kind === "device" || kind === "file" || kind === "shell"
+      ? kind : "unknown";
+    return Object.freeze({ action, decision: reason === "approved" ? "allow" : "deny", reason });
+  }
+
   return Object.freeze({
+    check: (tab, membership, authority) => decision(tab, membership, authority, "basic-indicator"),
     // Host-only adapter. Joining or switching authority requires a new viewer reader.
     join(binding) {
       const reader = binding?.reader;
@@ -66,10 +74,7 @@ export function openSyntheticGuestControl({ source, trustedBinding, ...options }
       bindings.clear();
     },
     request(tab, membership, authority, kind) {
-      const reason = decide(tab, membership, authority, kind);
-      const action = kind === "basic-indicator" || kind === "device" || kind === "file" || kind === "shell"
-        ? kind : "unknown";
-      const receipt = Object.freeze({ action, decision: reason === "approved" ? "allow" : "deny", reason });
+      const receipt = decision(tab, membership, authority, kind);
       if (receipts.length === 32) receipts.shift();
       receipts.push(receipt);
       return receipt;

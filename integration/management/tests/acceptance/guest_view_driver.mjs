@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
+import { guestActionDriver } from './guest_action_driver.mjs'
 import { createGuestView } from '../../registry/guest-view.mjs'
 import { ROOM_GUEST_FIXTURE_SOURCE as origin } from '../../registry/room-guest.mjs'
 import { ROOM_INVITATION_TTL_MS } from '../../registry/room-invitations.mjs'
@@ -68,18 +69,19 @@ assert.ok(styles.length > 0, 'enabled fixture emitted no styles')
 let room, observe, observerTab, invitedTab
 let time = 0
 const tabs = new Map()
+const actionDriver = guestActionDriver(() => room, tabs, () => time, () => { time += 100 })
 function reset() {
   room?.close()
   observe = observerTab = invitedTab = undefined
   time = 1_000
-  room = createGuestView({ source: origin, gates, now: () => time })
+  room = createGuestView({ source: origin, gates, now: () => time, hostApprovalKey: actionDriver.hostApprovalKey })
   for (const method of ['issue', 'revoke', 'updateGates', 'observe', 'request', 'close']) {
     assert.equal(typeof room?.[method], 'function', 'missing guest view method ' + method)
   }
   assert.ok(room.operator && room.guest && room.operator !== room.guest)
 }
 
-function command({ op, path, role, tab, action, expected, sequence, challenge }) {
+function command({ op, path, role, tab, action, expected, sequence, challenge, kind }) {
   switch (op) {
     case 'asset': {
       const asset = assets.get(path)
@@ -101,6 +103,11 @@ function command({ op, path, role, tab, action, expected, sequence, challenge })
     case 'current':
       return role === 'guest' && observerTab === tab && expected === room.revision &&
         observe?.(sequence) === true ? challenge : false
+    case 'guest-action':
+    case 'action-approve':
+    case 'action-expire':
+    case 'action-revoke':
+      return actionDriver.handle({ op, role, tab, kind, expected, sequence })
     case 'request': {
       assert.ok(['guest', 'operator'].includes(role))
       assert.ok(Number.isSafeInteger(tab) && tab > 0)

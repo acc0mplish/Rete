@@ -17,3 +17,10 @@
 .guest-surface-grade [role="status"] {
   font-weight: 600;
 }
+
+.guest-view .guest-synthetic-pointer {
+  fill: white;
+  stroke: black;
+  stroke-width: 0.06;
+  pointer-events: none;
+}

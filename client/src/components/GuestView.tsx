@@ -7,6 +7,7 @@ import { roomGatesAllow } from "../lib/room-gates.ts";
 import type { RoomGates } from "../lib/room-gates.ts";
 import "./management/klic.css";
 import "./guestView.css";
+import { GuestActionControls } from "./GuestActionControls.tsx";
 
 const copy = {
   en: {
@@ -31,6 +32,9 @@ export function GuestView({ gates, language }: { gates: RoomGates; language: key
   const title = React.useId();
   const [invitation] = React.useState(() =>
     Number(document.querySelector('meta[name="guest-revision"]')?.getAttribute("content")));
+  const [actions] = React.useState(() =>
+    document.querySelector('meta[name="guest-actions"]')?.getAttribute("content") === "synthetic");
+  const [pointer, setPointer] = React.useState(false);
   const [state, setState] = React.useState<ViewState>({ phase: "ready" });
   const active = React.useRef<AbortController | null>(null);
   const observer = React.useRef<ReturnType<typeof watchGuestView> | null>(null);
@@ -45,6 +49,7 @@ export function GuestView({ gates, language }: { gates: RoomGates; language: key
     active.current?.abort();
     active.current = null;
     sequence.current = 0;
+    setPointer(false);
   }
   function discard() {
     cancel();
@@ -81,6 +86,7 @@ export function GuestView({ gates, language }: { gates: RoomGates; language: key
     const operation = new AbortController();
     active.current = operation;
     const { signal } = operation;
+    setPointer(false);
     setState({ phase: action === "join" ? "joining" : action === "leave" ? "leaving" : "viewing" });
 
     let result = await requestGuestView(action, signal, revision);
@@ -108,14 +114,18 @@ export function GuestView({ gates, language }: { gates: RoomGates; language: key
   return (
     <section className="rete-ms guest-view" lang={language} aria-labelledby={title}>
       <h1 id={title}>{labels.title}</h1>
-      <p>{labels.limits}</p>
+      {!actions && <p>{labels.limits}</p>}
       {allowed && (state.phase === "ready" || state.phase === "joining") &&
         <button type="button" data-testid="guest-join" disabled={state.phase === "joining"}
           onClick={() => void perform("join")}>{labels.join}</button>}
       {frame && <svg role="img" aria-label={labels.frame} data-testid="guest-view"
         data-sequence={frame.sequence} viewBox="0 0 6 4">
         <rect x={frame.column} y={frame.row} width="1" height="1" />
+        {actions && pointer && <circle className="guest-synthetic-pointer" data-testid="guest-synthetic-pointer"
+          cx={frame.column + 0.5} cy={frame.row + 0.5} r="0.18" />}
       </svg>}
+      {actions && frame && <GuestActionControls key={frame.sequence} frame={frame}
+        language={language} setPointer={setPointer} />}
       {allowed && state.phase === "viewing" && <div className="guest-view-actions">
         <button type="button" data-testid="guest-refresh" disabled={!frame}
           onClick={() => void perform("frame")}>{labels.refresh}</button>

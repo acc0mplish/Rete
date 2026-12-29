@@ -7,7 +7,9 @@ const copy = {
     title: "Web guest access",
     view: "Viewing only by default",
     basic: "The basic indicator requires host approval.",
-    higher: "Device, file and shell actions are unavailable.",
+    device: "Device access denied. Web guests cannot access host devices.",
+    file: "File access denied. Web guests cannot read or transfer host files.",
+    shell: "Shell access denied. Web guests cannot run host commands.",
     allow: "Allowed",
     deny: "Denied",
     approved: "Current host approval confirmed.",
@@ -21,7 +23,9 @@ const copy = {
     title: "웹 게스트 접근",
     view: "기본은 보기 전용",
     basic: "기본 표시에는 호스트 승인이 필요합니다.",
-    higher: "장치, 파일, 셸 작업은 사용할 수 없습니다.",
+    device: "장치 접근 거부. 웹 게스트는 호스트 장치를 사용할 수 없습니다.",
+    file: "파일 접근 거부. 웹 게스트는 호스트 파일을 읽거나 전송할 수 없습니다.",
+    shell: "셸 접근 거부. 웹 게스트는 호스트 명령을 실행할 수 없습니다.",
     allow: "허용",
     deny: "거부",
     approved: "현재 호스트 승인을 확인했습니다.",
@@ -43,8 +47,9 @@ export function GuestSurfaceGrade({ language, receipt }: { language: keyof typeo
       <h2 id={title}>{labels.title}</h2>
       <p>{labels.view}</p>
       <p>{labels.basic}</p>
-      <p>{labels.higher}</p>
-      <p role="status">
+      {(["device", "file", "shell"] as const).map(kind =>
+        <p key={kind} data-testid={`guest-refusal-${kind}`}>{labels[kind]}</p>)}
+      <p role="status" data-testid="guest-action-status">
         {result ? `${labels[result.decision]}. ${labels[result.reason]}` : receipt !== undefined && labels.invalid}
       </p>
     </section>
