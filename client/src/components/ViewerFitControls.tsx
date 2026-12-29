@@ -14,6 +14,8 @@ const copy = {
     unavailable: "Temporary fit requires control of a ready, single virtual display.",
     pending: "The virtual display is not ready.",
     failed: "The virtual display reported a setup problem.",
+    driverHint: "Ask an administrator to check the virtual display driver installation and permissions on the Windows host.",
+    scaleHint: "Windows could not apply the virtual display scale. Check the current scale on the Windows host before retrying.",
     shared: "Temporary fit is unavailable while the virtual display is shared.",
     absent: "No virtual display support information for this session.",
     previewSize: "Preview size",
@@ -32,6 +34,8 @@ const copy = {
     unavailable: "임시 맞춤에는 준비된 단일 가상 화면과 제어 권한이 필요합니다.",
     pending: "가상 화면이 아직 준비되지 않았습니다.",
     failed: "가상 화면 설정에 문제가 보고되었습니다.",
+    driverHint: "관리자에게 Windows 호스트의 가상 화면 드라이버 설치 상태와 권한을 확인해 달라고 요청하세요.",
+    scaleHint: "Windows에서 가상 화면 배율을 적용하지 못했습니다. 다시 시도하기 전에 Windows 호스트의 현재 배율을 확인하세요.",
     shared: "가상 화면을 공유하는 동안에는 임시 맞춤을 사용할 수 없습니다.",
     absent: "현재 세션의 가상 화면 지원 정보 없음",
     previewSize: "미리보기 크기",
@@ -47,7 +51,13 @@ const initialVersion = () => 0;
 type Preview = { session: RemoteSession; plan: ViewerFitPlan };
 
 export function ViewerFitSupportNote({ lang }: { lang: "ko" | "en" }) {
-  return <div className="dd-foot muted small viewer-fit-note">{copy[lang].absent}</div>;
+  const words = copy[lang];
+  return (
+    <div className="dd-foot muted small viewer-fit-note" role="status">
+      {words.absent}
+      <div data-testid="viewer-fit-driver-hint">{words.driverHint}</div>
+    </div>
+  );
 }
 
 export function ViewerFitControls({ s, lang }: { s: RemoteSession; lang: "ko" | "en" }) {
@@ -79,9 +89,17 @@ export function ViewerFitControls({ s, lang }: { s: RemoteSession; lang: "ko" | 
     }
   }, [plan]);
   const appliedSize = ticket ? s.viewerFitSize : null;
-  const reported = s.virtualDisplay?.state ?? s.virtualLayout?.state;
+  const displayState = s.virtualDisplay?.state;
+  const layout = s.virtualLayout;
+  const layoutState = layout?.state;
+  const activeLayoutFailed = layout?.monitors.length
+    && (layoutState === "failed" || layoutState === "scaleFailed");
+  const reported = displayState === "shared" || layoutState === "shared"
+    ? "shared"
+    : displayState === "ready" && activeLayoutFailed ? layoutState : displayState ?? layoutState;
   const reason = reported === "shared" ? words.shared
-    : reported === "failed" || reported === "scaleFailed" ? words.failed
+    : reported === "failed" ? words.failed
+    : reported === "scaleFailed" ? words.scaleHint
     : reported && reported !== "ready" ? words.pending
     : words.unavailable;
 
@@ -111,7 +129,13 @@ export function ViewerFitControls({ s, lang }: { s: RemoteSession; lang: "ko" | 
         </>}
         {!plan && state !== "applied" && (failedSession === s || state === "conflict") && <div>{words.conflict}</div>}
         {!plan && state === "restored" && failedSession !== s && <div>{words.restored}</div>}
-        {!available && <div>{reason}</div>}
+        {(!available || reported === "shared") && (
+          <div data-testid={reported === "scaleFailed" ? "viewer-fit-scale-hint" : undefined}>
+            {reason}
+            {reported === "failed" && s.hostPlatform === "windows" &&
+              <div data-testid="viewer-fit-driver-hint">{words.driverHint}</div>}
+          </div>
+        )}
       </div>
       <div className="viewer-fit-actions">
         {!ticket && <button type="button" className="ghost-btn small" ref={previewButton}

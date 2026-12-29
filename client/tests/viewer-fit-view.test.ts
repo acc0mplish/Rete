@@ -41,6 +41,12 @@ type Lang = "en" | "ko";
 type FitState = "idle" | "applied" | "restored" | "conflict";
 type Size = { width: number; height: number; percent: number };
 type Session = Parameters<typeof View.ViewerFitControls>[0]["s"];
+type DisplayState = NonNullable<Session["virtualDisplay"]>["state"];
+type LayoutMonitors = NonNullable<Session["virtualLayout"]>["monitors"];
+
+const activeMonitors: LayoutMonitors = [
+  { position: "right", settings: { width: 1920, height: 1080, scale: 100, follow: false } },
+];
 
 const plan = Object.freeze({
   width: 1200, height: 675, percent: 63,
@@ -56,13 +62,18 @@ const context = Object.freeze({
 
 function makeSession(options: {
   canFitViewer: boolean; state: FitState; ticket: boolean; size: Size | null;
+  displayState?: DisplayState; layoutState?: DisplayState;
+  monitors?: LayoutMonitors;
 }) {
   const calls: string[] = [];
   const s = {
     sid: 7, state: "live", mode: "desktop", foreground: true, extension: null, displays: [],
-    scaleMode: "fit", zoom: 1, virtualLayout: null, viewerFitContext: context,
+    hostPlatform: "windows", scaleMode: "fit", zoom: 1, viewerFitContext: context,
+    virtualLayout: options.layoutState === undefined ? null : {
+      state: options.layoutState, monitors: options.monitors ?? [], actual: [],
+    },
     virtualDisplay: {
-      width: 1920, height: 1080, scale: 100, state: "ready",
+      width: 1920, height: 1080, scale: 100, state: options.displayState ?? "ready",
       settings: { width: 1920, height: 1080, scale: 100, follow: false },
     },
     get canFitViewer() { return options.canFitViewer; },
@@ -98,8 +109,8 @@ function buttonInfo(html: string, id: string) {
   };
 }
 
-function statusText(html: string): string | null {
-  const start = html.search(/<[^>]*\bdata-testid="viewer-fit-status"[^>]*>/);
+function statusText(html: string, id = "viewer-fit-status"): string | null {
+  const start = html.search(new RegExp(`<[^>]*\\bdata-testid="${id}"[^>]*>`));
   if (start < 0) return null;
   const open = html.slice(start).match(/^<([a-z0-9]+)\b[^>]*>/i);
   if (!open) return null;
@@ -198,3 +209,119 @@ test("applied state without its own ticket keeps undo unavailable in both langua
     for (const [, attrs] of html.matchAll(/<button\b([^>]*)>/gi)) assert.match(attrs, /\btype="button"/);
   }
 });
+
+const driverHint = "viewer-fit-driver-hint";
+const scaleHint = "viewer-fit-scale-hint";
+const advisoryCopy = {
+  en: {
+    driver: /\bdriver\b/i,
+    scale: /\bscal(?:e|ing)\b/i,
+    shared: "Temporary fit is unavailable while the virtual display is shared.",
+    pending: "The virtual display is not ready.",
+    unavailable: "Temporary fit requires control of a ready, single virtual display.",
+    promise: /\b(?:will (?:fix|restore|enable|resolve)|guarantee\w*)\b/i,
+  },
+  ko: {
+    driver: /드라이버/,
+    scale: /배율/,
+    shared: "가상 화면을 공유하는 동안에는 임시 맞춤을 사용할 수 없습니다.",
+    pending: "가상 화면이 아직 준비되지 않았습니다.",
+    unavailable: "임시 맞춤에는 준비된 단일 가상 화면과 제어 권한이 필요합니다.",
+    promise: /반드시|보장|(?:설치|재설치)하면[^.。]*(?:해결됩니다|사용할 수 있습니다)/,
+  },
+};
+
+function assertAdvisory(html: string, id: string, lang: Lang, topic: "driver" | "scale") {
+  const hint = statusText(html, id);
+  assert.ok(hint, `${lang}: expected nonempty ${id}`);
+  assert.match(hint, advisoryCopy[lang][topic]);
+  if (lang === "en") assert.doesNotMatch(hint, /[가-힣]/);
+  assert.doesNotMatch(hint, advisoryCopy[lang].promise);
+}
+
+function renderUnavailable(lang: Lang, displayState: DisplayState, layoutState?: DisplayState, monitors?: LayoutMonitors) {
+  const { s, calls } = makeSession({
+    canFitViewer: false, state: "idle", ticket: false, size: null, displayState, layoutState, monitors,
+  });
+  const html = renderToStaticMarkup(createElement(view.ViewerFitControls, { s, lang }));
+  assert.deepEqual(calls, []);
+  const preview = buttonInfo(html, "viewer-fit-preview");
+  assert.ok(preview?.disabled, `${lang}: unavailable viewer must disable preview`);
+  for (const [, attrs] of html.matchAll(/<button\b([^>]*)>/gi)) {
+    assert.match(attrs, /\sdisabled(?=[\s=/>])/, `${lang}: unavailable viewer must disable every button`);
+  }
+  return html;
+}
+
+for (const lang of languages) {
+  test(`${lang}: Windows support note gives driver guidance without offering a fit action`, () => {
+    const html = renderToStaticMarkup(createElement(view.ViewerFitSupportNote, { lang }));
+    assertAdvisory(html, driverHint, lang, "driver");
+    assert.doesNotMatch(html, /<button\b/i);
+  });
+
+  test(`${lang}: failed Windows setup gives driver guidance with fit disabled`, () => {
+    const html = renderUnavailable(lang, "failed");
+    assertAdvisory(html, driverHint, lang, "driver");
+    assert.equal(statusText(html, scaleHint), null);
+  });
+
+  test(`${lang}: scale failure gives scale guidance with fit disabled`, () => {
+    const html = renderUnavailable(lang, "scaleFailed");
+    assertAdvisory(html, scaleHint, lang, "scale");
+    assert.equal(statusText(html, driverHint), null);
+  });
+
+  test(`${lang}: active layout failure overrides stale single-display readiness`, () => {
+    const failed = renderUnavailable(lang, "ready", "failed", activeMonitors);
+    assertAdvisory(failed, driverHint, lang, "driver");
+    assert.equal(statusText(failed, scaleHint), null);
+
+    const scaleFailed = renderUnavailable(lang, "ready", "scaleFailed", activeMonitors);
+    assertAdvisory(scaleFailed, scaleHint, lang, "scale");
+    assert.equal(statusText(scaleFailed, driverHint), null);
+  });
+
+  test(`${lang}: empty layout preserves single-display status`, () => {
+    for (const layoutState of ["failed", "scaleFailed"] as const) {
+      const html = renderUnavailable(lang, "ready", layoutState, []);
+      assert.equal(statusText(html), advisoryCopy[lang].unavailable);
+      assert.equal(statusText(html, driverHint), null);
+      assert.equal(statusText(html, scaleHint), null);
+    }
+    const html = renderUnavailable(lang, "scaleFailed", "failed", []);
+    assertAdvisory(html, scaleHint, lang, "scale");
+    assert.equal(statusText(html, driverHint), null);
+  });
+
+  for (const otherState of ["failed", "scaleFailed", "ready"] as const) {
+    for (const [displayState, layoutState] of [
+      ["shared", otherState], [otherState, "shared"],
+    ] as const) {
+      test(`${lang}: sharing takes priority with display ${displayState} and layout ${layoutState}`, () => {
+        for (const monitors of [[], activeMonitors]) {
+          const html = renderUnavailable(lang, displayState, layoutState, monitors);
+          assert.equal(statusText(html), advisoryCopy[lang].shared);
+          assert.equal(statusText(html, driverHint), null);
+          assert.equal(statusText(html, scaleHint), null);
+        }
+      });
+    }
+  }
+
+  test(`${lang}: transient and unavailable states explain why fit is disabled`, () => {
+    for (const state of ["prepared", "applying", "deferred"] as const) {
+      assert.equal(statusText(renderUnavailable(lang, state)), advisoryCopy[lang].pending);
+    }
+    assert.equal(statusText(renderUnavailable(lang, "ready")), advisoryCopy[lang].unavailable);
+  });
+
+  test(`${lang}: a retained ticket cannot enable restore while fit is unavailable`, () => {
+    const { s, calls } = makeSession({ canFitViewer: false, state: "applied", ticket: true, size });
+    const html = renderToStaticMarkup(createElement(view.ViewerFitControls, { s, lang }));
+    assert.deepEqual(calls, []);
+    for (const [, attrs] of html.matchAll(/<button\b([^>]*)>/gi)) {
+      assert.match(attrs, /\sdisabled(?=[\s=/>])/, `${lang}: unavailable viewer must disable every button`);
+    }
+  });
+}
