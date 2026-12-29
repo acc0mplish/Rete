@@ -94,14 +94,23 @@ test("private relay recovery guidance is distinct and translated in English and 
 });
 
 const invalidAddresses = [
-  { address: "w6-user@w6-relay.invalid:443", hidden: ["w6-user", "w6-relay.invalid"] },
-  { address: "w6-relay.invalid/w6-path:443", hidden: ["w6-relay.invalid", "w6-path"] },
+  { address: "w6-user@w6-relay.invalid:443", hidden: ["w6-user", "w6-relay.invalid"], urlParts: true },
+  { address: "w6-relay.invalid/w6-path:443", hidden: ["w6-relay.invalid", "w6-path"], urlParts: true },
+  { address: "w6-relay.invalid\\w6-path:443", hidden: ["w6-relay.invalid", "w6-path"], urlParts: true },
+  { address: "w6-relay.invalid:443?w6-query", hidden: ["w6-relay.invalid", "w6-query"], urlParts: true },
+  { address: "w6-relay.invalid:443#w6-fragment", hidden: ["w6-relay.invalid", "w6-fragment"], urlParts: true },
   { address: "[2001:db8:::154]:443", hidden: ["2001:db8:::154"] },
   { address: "192.0.2.256:443", hidden: ["192.0.2.256"] },
   { address: "192.000.2.123:443", hidden: ["192.000.2.123"] },
   { address: "w6_bad.invalid:443", hidden: ["w6_bad.invalid"] },
   { address: "", hidden: [] },
 ];
+
+function invalidGuidance(lang: ModuleLang, urlParts?: boolean) {
+  const keys: ModuleMsgKey[] = ["privateRelay.invalid"];
+  if (urlParts) keys.push("relayGuide.urlParts");
+  return keys.map((key) => `<p>${copy(key, lang)}</p>`).join("");
+}
 
 const privateDetail = "w6-account@w6-error.invalid:9443";
 const observedFailures = {
@@ -120,11 +129,12 @@ for (const lang of ["en", "ko"] as const) {
 
     test(`private relay shows restricted network guidance in ${lang} on ${context}`, () => {
       for (const saved of [false, true]) {
-        for (const address of [" tcp://w6-scheme.invalid:443 ", "HTTPS://w6-scheme.invalid:443"]) {
+        for (const address of [" tcp://w6-scheme.invalid:443 ", "HTTPS://w6-scheme.invalid:443/w6-path"]) {
           const { html, body } = renderCheck(address, lang, web, observedFailures.dns, saved);
           const guidance = ["privateRelay.invalid", "relayGuide.scheme", "relayGuide.transport"] as const;
           assert.equal(body, guidance.map((key) => `<p>${copy(key, lang)}</p>`).join(""));
           assert.ok(!html.includes("w6-scheme.invalid"));
+          assert.ok(!html.includes("w6-path"));
         }
 
         for (const { address, host, port, kind } of [
@@ -139,9 +149,9 @@ for (const lang of ["en", "ko"] as const) {
           assert.ok(!html.includes(host));
         }
 
-        for (const { address, hidden } of invalidAddresses) {
+        for (const { address, hidden, urlParts } of invalidAddresses) {
           const { html, body } = renderCheck(address, lang, web, null, saved);
-          assert.equal(body, `<p>${copy("privateRelay.invalid", lang)}</p>`);
+          assert.equal(body, invalidGuidance(lang, urlParts));
           for (const fragment of hidden) assert.ok(!html.includes(fragment));
         }
       }
@@ -177,10 +187,10 @@ for (const lang of ["en", "ko"] as const) {
           assert.doesNotMatch(html, /w6-account|w6-error\.invalid/);
         }
       }
-      for (const { address } of invalidAddresses) {
+      for (const { address, urlParts } of invalidAddresses) {
         const { body } = renderCheck(address, lang, web, observedFailures.dns);
         assert.doesNotMatch(body, statusParagraph);
-        assert.equal(body.replace(/<[^>]+>/g, "").trim(), copy("privateRelay.invalid", lang));
+        assert.equal(body, invalidGuidance(lang, urlParts));
       }
     });
 
@@ -229,9 +239,9 @@ for (const lang of ["en", "ko"] as const) {
     });
 
     test(`private relay shows only ${lang} address guidance for invalid ${context} inputs`, () => {
-      for (const { address, hidden } of invalidAddresses) {
+      for (const { address, hidden, urlParts } of invalidAddresses) {
         const { html, body } = renderCheck(address, lang, web);
-        assert.equal(body.replace(/<[^>]+>/g, "").trim(), copy("privateRelay.invalid", lang));
+        assert.equal(body, invalidGuidance(lang, urlParts));
         assert.doesNotMatch(body, /<(?:select|option|input|button)\b/);
         for (const fragment of hidden) {
           assert.ok(!html.includes(fragment), `Rendered synthetic address fragment ${fragment}`);

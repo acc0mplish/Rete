@@ -3,6 +3,7 @@ import type { Problem } from "../lib/api";
 import { moduleText, type ModuleLang } from "../lib/module-i18n";
 import { compareRelayAddress, overlayPathFrom, overlayPaths, relayAddressKind, relayPort, symptomFrom, symptoms, type OverlayPath, type Symptom } from "../lib/private-relay";
 import { lastRelayFailure, relayFollowUp } from "../lib/relay-diagnostics";
+import { hasRelayUrlParts } from "../lib/server-config";
 import "./privateRelayCheck.css";
 
 export function PrivateRelayCheck({ address, lang, web, problem, saved = false }: {
@@ -17,6 +18,7 @@ export function PrivateRelayCheck({ address, lang, web, problem, saved = false }
   const [symptom, setSymptom] = useState<Symptom>("unknown");
   const [overlayPath, setOverlayPath] = useState<OverlayPath>("unknown");
   const [enteredAddress, setEnteredAddress] = useState("");
+  const [rejectedUrlParts, setRejectedUrlParts] = useState(false);
   const port = relayPort(address);
   const hasScheme = address.includes("://");
   const observed = port === null ? null : lastRelayFailure(problem);
@@ -31,26 +33,32 @@ export function PrivateRelayCheck({ address, lang, web, problem, saved = false }
 
   useLayoutEffect(() => {
     setEnteredAddress("");
+    setRejectedUrlParts(false);
   }, [address, web, saved]);
+
+  function clearMatch() {
+    setEnteredAddress("");
+    setRejectedUrlParts(false);
+  }
 
   return (
     <details className="private-relay-check" onToggle={(event) => {
       if (!event.currentTarget.open) {
         setSymptom("unknown");
         setOverlayPath("unknown");
-        setEnteredAddress("");
+        clearMatch();
       }
     }}>
       <summary>{moduleText("privateRelay.summary", lang)}</summary>
       {port === null ? (
         <>
           <p>{moduleText("privateRelay.invalid", lang)}</p>
-          {hasScheme && (
+          {hasScheme ? (
             <>
               <p>{moduleText("relayGuide.scheme", lang)}</p>
               <p>{moduleText("relayGuide.transport", lang)}</p>
             </>
-          )}
+          ) : hasRelayUrlParts(address) && <p>{moduleText("relayGuide.urlParts", lang)}</p>}
         </>
       ) : (
         <>
@@ -72,7 +80,7 @@ export function PrivateRelayCheck({ address, lang, web, problem, saved = false }
           <label htmlFor={overlayId}>{moduleText("privateRelay.overlayLabel", lang)}</label>
           <select id={overlayId} value={overlayPath} onChange={(event) => {
             setOverlayPath(overlayPathFrom(event.currentTarget.value));
-            setEnteredAddress("");
+            clearMatch();
           }}>
             {overlayPaths.map((option) => (
               <option key={option} value={option}>{moduleText(`privateRelay.overlayOption.${option}`, lang)}</option>
@@ -90,15 +98,28 @@ export function PrivateRelayCheck({ address, lang, web, problem, saved = false }
                   autoCapitalize="off"
                   spellCheck={false}
                   value={enteredAddress}
-                  onChange={(event) => setEnteredAddress(event.currentTarget.value)}
+                  onChange={(event) => {
+                    const value = event.currentTarget.value;
+                    const rejected = hasRelayUrlParts(value);
+                    setEnteredAddress(rejected ? "" : value);
+                    setRejectedUrlParts(rejected);
+                  }}
+                  onPaste={(event) => {
+                    if (!hasRelayUrlParts(event.clipboardData.getData("text/plain"))) return;
+                    event.preventDefault();
+                    setEnteredAddress("");
+                    setRejectedUrlParts(true);
+                  }}
                 />
               </label>
               <span aria-live="polite" data-testid="relay-match-result">
-                {moduleText(enteredAddress === ""
-                  ? "privateRelay.match.hint"
-                  : `privateRelay.match.${compareRelayAddress(address, enteredAddress)}`, lang)}
+                {rejectedUrlParts
+                  ? moduleText("relayGuide.urlParts", lang)
+                  : moduleText(enteredAddress === ""
+                    ? "privateRelay.match.hint"
+                    : `privateRelay.match.${compareRelayAddress(address, enteredAddress)}`, lang)}
               </span>
-              <button type="button" data-testid="relay-match-clear" onClick={() => setEnteredAddress("")}>
+              <button type="button" data-testid="relay-match-clear" onClick={clearMatch}>
                 {moduleText("privateRelay.match.clear", lang)}
               </button>
             </div>
