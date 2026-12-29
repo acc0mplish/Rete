@@ -21,7 +21,7 @@ import { build } from 'vite';
 const result = await build({
   configFile: false, envFile: false, publicDir: false, logLevel: 'silent',
   build: { write: false, modulePreload: false, target: 'esnext',
-    rolldownOptions: { input: 'tests/browser/screen-ocr-engine.js',
+    rolldownOptions: { input: process.argv[1],
       output: { entryFileNames: 'fixture.js' } } }
 });
 const [entry] = result.output;
@@ -43,13 +43,13 @@ def run_tesseract(argv, *, image=None):
         raise RuntimeError("Local Tesseract invocation failed") from None
 
 
-def recognize(engine, pixels):
+def recognize(engine, pixels, language, model_args):
     header = f"P6\n{WIDTH} {HEIGHT}\n255\n".encode("ascii")
     rgb = bytearray(3 * PIXELS)
     for channel in range(3):
         rgb[channel::3] = pixels
     output = run_tesseract(
-        [engine, "stdin", "stdout", "-l", "eng", "--psm", "7"],
+        [engine, "stdin", "stdout", *model_args, "-l", language, "--psm", "7"],
         image=header + rgb,
     )
     if len(output) > 256:
@@ -57,9 +57,10 @@ def recognize(engine, pixels):
     return output.removesuffix("\n")
 
 
-async def exercise(context, script, engine):
+async def exercise(context, script, engine, languages, model_args, check_font):
     violations = []
     attempts = 0
+    completed = 0
     page = await context.new_page()
     assets = {
         ORIGIN + "/": (200, PAGE, "text/html"),
@@ -84,25 +85,30 @@ async def exercise(context, script, engine):
         await socket.close()
 
     async def detect(source, width, height, encoded):
-        nonlocal attempts
+        nonlocal attempts, completed
         attempts += 1
-        if (attempts != 1 or source["page"] != page or source["frame"] != page.main_frame
+        if (attempts > len(languages) or source["page"] != page or source["frame"] != page.main_frame
                 or source["frame"].url != ORIGIN + "/"
                 or type(width) is not int or type(height) is not int
                 or (width, height) != (WIDTH, HEIGHT)
                 or not isinstance(encoded, str) or len(encoded) != ENCODED_LENGTH
                 or not encoded.isascii()):
             raise ValueError("Unexpected synthetic OCR request")
+        language = languages[attempts - 1]
         try:
             pixels = base64.b64decode(encoded, validate=True)
         except binascii.Error:
             raise ValueError("Invalid synthetic OCR encoding") from None
         if len(pixels) != PIXELS or set(pixels) != {0, 255}:
             raise ValueError("Invalid synthetic OCR pixels")
-        return await asyncio.to_thread(recognize, engine, pixels)
+        result = await asyncio.to_thread(recognize, engine, pixels, language, model_args)
+        completed += 1
+        return result
 
     await context.route("**/*", route_asset)
     await context.route_web_socket("**/*", reject_socket)
+    context.on("request", lambda request: violations.append(True)
+               if request.url not in assets or request.method != "GET" else None)
     await page.expose_binding("detectSyntheticOcr", detect)
     page.on("pageerror", lambda _error: violations.append(True))
     await page.add_init_script("""
@@ -112,8 +118,11 @@ async def exercise(context, script, engine):
         });
     """)
     await page.goto(ORIGIN + "/")
-    if not await page.evaluate("window.runScreenOcrEngineFixture()") or attempts != 1:
-        raise RuntimeError("Synthetic OCR recognition or revocation check failed")
+    if check_font:
+        await check_font(context, page)
+    result = await page.evaluate("window.runScreenOcrEngineFixture()")
+    if result is not True or attempts != len(languages) or completed != attempts:
+        raise RuntimeError("Synthetic OCR recognition or policy check failed")
     if violations or await page.evaluate("window.ocrFixtureCspViolation"):
         raise RuntimeError("OCR fixture violated offline browser restrictions")
 
@@ -124,10 +133,16 @@ async def main():
         print("SKIP: local Tesseract with eng required")
         return
 
+    await run_fixture(engine)
+    print("PASS: local Tesseract recognized synthetic text and respected revocation")
+
+
+async def run_fixture(engine, *, entry="screen-ocr-engine.js", languages=("eng",),
+                      model_args=(), check_font=None):
     from playwright.async_api import Error, async_playwright
 
     bundle = await asyncio.to_thread(
-        subprocess.run, ["node", "--input-type=module", "--eval", BUNDLE],
+        subprocess.run, ["node", "--input-type=module", "--eval", BUNDLE, f"tests/browser/{entry}"],
         cwd=CLIENT, stdout=subprocess.PIPE, check=True, timeout=30,
     )
     script = json.loads(bundle.stdout)
@@ -137,15 +152,16 @@ async def main():
             "--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND",
         ])
         try:
-            context = await browser.new_context(service_workers="block")
+            context = await browser.new_context(service_workers="block", offline=True)
             context.set_default_timeout(5_000)
             try:
-                await asyncio.wait_for(exercise(context, script, engine), 30)
+                await asyncio.wait_for(
+                    exercise(context, script, engine, languages, model_args, check_font), 95,
+                )
             except Error:
                 raise RuntimeError("OCR browser fixture failed") from None
         finally:
             await browser.close()
-    print("PASS: local Tesseract recognized synthetic text and respected revocation")
 
 
 if __name__ == "__main__":
