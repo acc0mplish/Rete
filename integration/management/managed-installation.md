@@ -15,3 +15,38 @@ PRD-457 covers offline validation of signed public bootstrap data before the exi
 The synthetic tests exercise signature and binding failures, expiration, current approval, issuer replacement, device-key rotation, existing code replay protection, enrollment metadata, and first-report acceptance after independent synthetic registration. The offline check has no persistence. A public bootstrap can validate repeatedly against the same current approval, while the registry owns single-use code consumption.
 
 Real installer and MDM integration, organization policy delivery and rollback protection, clock and revocation freshness, credential provisioning, and real first-report transport require operational validation. An offline client can only enforce revocations present in its trusted record. Issue #57 remains open.
+
+## Local managed enrollment coordination
+
+PRD-467 connects the existing signed bootstrap validator to the current registry
+approval, device proof, development code issue and check, and first receipt.
+The approver records approval before the issuer signs the resulting approved
+revision. The coordinator reads that approval with the operator's existing
+access. Use one `createManagedEnrollment` attempt per approved device rollout
+and call `run()` once. The issue and check adapters use the existing response
+shape. Keep these adapters local and keep proofs, codes, and signing material
+out of diagnostics.
+
+The coordinator reads the operator's code status independently of the check
+response and matches the issuance and proof timestamps to the attempt.
+`consumed: null` means the outcome is unknown. `reconcile()` repeats trusted
+reads without reissuing or resubmitting the code. It requests registration once
+after confirmed consumption and current approval. A registration writer's
+response carries no authority. The independently supplied registration reader
+must verify organization, site, device, generation, approved key digest and
+review revision, and provide the active report fingerprint. The coordinator
+submits the first report through that registry and reads its persisted first
+receipt, including after an uncertain report response.
+
+The rollout test uses 100 individually signed synthetic packages, the real
+development handlers and limiter through in-process requests, and the existing
+SQLite registry for first receipts. Its activation double queues requests.
+Separate synthetic registry configuration supplies 95 active bindings for the
+30-minute window and adds five delayed bindings at minute 31. The fixture tracks
+each delayed binding with a reason, owner and pending or resolved state.
+Companion cases exercise the shared quota, exact code expiry, wrong keys, stale
+approval, replay, and uncertain consumption and reporting outcomes.
+
+Attempt state and exception follow-up live in memory. Recovery across process
+restarts, durable follow-up, real installation and credential provisioning,
+network and device validation, and operational timing remain open.
