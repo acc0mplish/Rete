@@ -1,0 +1,33 @@
+.clipboard-access {
+  inline-size: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  color: var(--klic-component-block-color-text, var(--text, CanvasText));
+  background: var(--klic-component-block-color-surface, var(--well, Canvas));
+  font-size: var(--klic-component-block-typography-label-font-size, var(--type-caption, .875rem));
+  overflow-wrap: anywhere;
+}
+
+.clipboard-access caption,
+.clipboard-access th,
+.clipboard-access td {
+  padding: var(--klic-component-field-spacing-internal, .5rem);
+  text-align: start;
+}
+
+.clipboard-access caption {
+  font-weight: 600;
+}
+
+.clipboard-access th:first-child {
+  inline-size: 24%;
+}
+
+.clipboard-access td,
+.clipboard-access tbody th {
+  border-block-start: 1px solid var(--klic-component-block-color-border, var(--border, GrayText));
+}
+
+.clipboard-access td[data-status="unavailable"] {
+  color: var(--klic-component-block-color-muted, var(--text-3, CanvasText));
+}
