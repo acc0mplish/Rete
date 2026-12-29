@@ -43,7 +43,7 @@ import { validPolicyPreview } from "./policyPreview.ts";
 import { validPolicyEvidence } from "./policyEvidence.ts";
 import { validPolicyHistory } from "./policyHistory.ts";
 import { validReportModePage } from "./reportMode.ts";
-import { retiredPath, validGeneration, validRetiredDates, validRetiredPage } from "./retired.ts";
+import { retiredPath, validGeneration, validRetiredDates, validRetiredPage, validRetiredRecovery } from "./retired.ts";
 import { onboardingPath, validOnboardingPage } from "./onboarding.ts";
 import { receiptHistoryPath, validReceiptPage } from "./receiptHistory.ts";
 import { serviceAuditSummaryPath, validServiceAuditSummary } from "./serviceAuditSummary.ts";
@@ -949,7 +949,7 @@ export const inventory: Inventory<LiveInventoryRequest> = {
     const filters = { ...query };
     if (!validRetiredDates(filters) ||
         (filters.generation !== undefined && !validGeneration(filters.generation)) ||
-        (filters.recovery !== undefined && filters.recovery !== true)) {
+        !validRetiredRecovery(filters)) {
       return { ok: false, error: { status: 400, code: "invalid-query" } };
     }
     const result = await get<RetiredPage>(retiredPath(filters), signal, scopeRevision);

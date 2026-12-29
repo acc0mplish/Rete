@@ -116,11 +116,13 @@ export function RetiredList({ inventory, session, onAccessError, enableShareAudi
   const [retiredTo, setRetiredTo] = useState("");
   const [generation, setGeneration] = useState("");
   const [includeRecovery, setIncludeRecovery] = useState(false);
+  const [recoveryState, setRecoveryState] = useState<keyof typeof RECOVERY_LABELS | "">("");
   const dateHelpId = useId();
   const dateErrorId = useId();
   const generationErrorId = useId();
   const recoveryHelpId = useId();
   const recoveryAllowed = canReadRetiredRecovery(session);
+  const recoveryEnabled = recoveryAllowed && includeRecovery;
   const datesValid = buildRetiredFilters(q, site, retiredFrom, retiredTo) !== null;
   const generationValid = validRetiredGeneration(generation);
   const dateDescription = datesValid ? dateHelpId : `${dateHelpId} ${dateErrorId}`;
@@ -135,7 +137,8 @@ export function RetiredList({ inventory, session, onAccessError, enableShareAudi
       <form className="retired-filters" onSubmit={event => {
         event.preventDefault();
         const draft = buildRetiredFilters(
-          q, site, retiredFrom, retiredTo, generation, recoveryAllowed && includeRecovery ? true : undefined,
+          q, site, retiredFrom, retiredTo, generation, recoveryEnabled ? true : undefined,
+          recoveryEnabled && recoveryState !== "" ? recoveryState : undefined,
         );
         if (draft) apply(draft);
       }}>
@@ -184,12 +187,25 @@ export function RetiredList({ inventory, session, onAccessError, enableShareAudi
         {recoveryAllowed && <>
           <label className="retired-recovery-option">
             <input type="checkbox" data-testid="retired-recovery" checked={includeRecovery}
-              aria-describedby={recoveryHelpId} onChange={event => setIncludeRecovery(event.target.checked)} />
+              aria-describedby={recoveryHelpId} onChange={event => {
+                setIncludeRecovery(event.target.checked);
+                if (!event.target.checked) setRecoveryState("");
+              }} />
             <span>퇴역 당시 현장 회수 기록 포함</span>
           </label>
           <p id={recoveryHelpId} className="retired-filter-note">
             관리자가 남긴 퇴역 당시 기록입니다. 이 기록은 원격 차단이나 세션 종료를 증명하지 않습니다.
           </p>
+          {recoveryEnabled && <label className="retired-recovery-filter">
+            회수 상태
+            <select data-testid="retired-recovery-filter" value={recoveryState}
+              onChange={event => setRecoveryState(event.target.value as typeof recoveryState)}>
+              <option value="">전체</option>
+              {Object.entries(RECOVERY_LABELS).map(([state, label]) => (
+                <option key={state} value={state}>{label}</option>
+              ))}
+            </select>
+          </label>}
         </>}
         <div className="retired-actions">
           <button className="org-button" type="submit" data-testid="retired-apply">적용</button>
@@ -200,6 +216,7 @@ export function RetiredList({ inventory, session, onAccessError, enableShareAudi
             setRetiredTo("");
             setGeneration("");
             setIncludeRecovery(false);
+            setRecoveryState("");
             reset();
           }}>초기화</button>
         </div>
@@ -210,6 +227,9 @@ export function RetiredList({ inventory, session, onAccessError, enableShareAudi
         {" · "}퇴역 세대 {filters.generation ?? "전체"}
         {" · "}시작일 {filters.retiredFrom ?? "제한 없음"} · 종료일 {filters.retiredTo ?? "제한 없음"}
         {recoveryAllowed && filters.recovery === true && " · 퇴역 당시 현장 회수 기록 포함"}
+        {recoveryAllowed && filters.recovery === true && (
+          <>{" · "}회수 상태 {filters.recoveryState === undefined ? "전체" : RECOVERY_LABELS[filters.recoveryState]}</>
+        )}
       </p>
 
       {failure ? (

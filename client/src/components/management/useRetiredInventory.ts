@@ -9,6 +9,7 @@ export type RetiredReader = Pick<Inventory, "listRetired">;
 
 const RETIRED_PAGE_SIZE = 20;
 type RetiredFilters = Omit<RetiredQuery, "cursor">;
+type RecoveryState = RetiredQuery["recoveryState"];
 const EMPTY_FILTERS: RetiredFilters = { q: "", site: null };
 const UNAVAILABLE = { ok: false, error: { status: 503, code: "unavailable" } } as const;
 
@@ -24,10 +25,16 @@ export function validRetiredGeneration(generation: string) {
   );
 }
 
+function validRecoveryState(state: RecoveryState) {
+  return state === "pending" || state === "confirmed" || state === "unknown";
+}
+
 export function buildRetiredFilters(
   q: string, site: string, retiredFrom: string, retiredTo: string, generation = "", recovery?: true,
+  recoveryState?: RecoveryState,
 ) {
   if (!validRetiredGeneration(generation) || (recovery !== undefined && recovery !== true)) return null;
+  if (recoveryState !== undefined && (recovery !== true || !validRecoveryState(recoveryState))) return null;
   const filters: RetiredFilters = {
     q,
     site: site || null,
@@ -35,6 +42,7 @@ export function buildRetiredFilters(
     ...(retiredTo === "" ? {} : { retiredTo }),
     ...(generation === "" ? {} : { generation: Number(generation) }),
     ...(recovery === true ? { recovery } : {}),
+    ...(recoveryState === undefined ? {} : { recoveryState }),
   };
   return validRetiredDates(filters) ? filters : null;
 }
@@ -45,11 +53,17 @@ export function scopeRetiredPage(
   cursors: readonly (string | null)[] = [null],
   generation?: number,
   recovery?: true,
+  recoveryState?: RecoveryState,
 ): InventoryResult<RetiredPage> {
+  if (recoveryState === undefined && "recoveryState" in page) return UNAVAILABLE;
+  if (recoveryState !== undefined &&
+    (recovery !== true || !validRecoveryState(recoveryState) || page.recoveryState !== recoveryState)) {
+    return UNAVAILABLE;
+  }
   if (recovery === true) {
     if (page.recovery !== true || page.items.some(({ recoveryAtRetirement }) =>
-      recoveryAtRetirement !== "pending" && recoveryAtRetirement !== "confirmed" &&
-      recoveryAtRetirement !== "unknown")) return UNAVAILABLE;
+      !validRecoveryState(recoveryAtRetirement) ||
+      (recoveryState !== undefined && recoveryAtRetirement !== recoveryState))) return UNAVAILABLE;
   } else if (recovery !== undefined || "recovery" in page ||
     page.items.some(row => "recoveryAtRetirement" in row)) return UNAVAILABLE;
 
@@ -104,7 +118,9 @@ export function useRetiredInventory(
       onAccessError(result.error);
     }
     return result?.ok
-      ? scopeRetiredPage(result.data, session, cursors, filters.generation, filters.recovery)
+      ? scopeRetiredPage(
+        result.data, session, cursors, filters.generation, filters.recovery, filters.recoveryState,
+      )
       : result ?? UNAVAILABLE;
   }, [inventory, session, filters, cursor, cursors, onAccessError, recoveryAllowed]);
 

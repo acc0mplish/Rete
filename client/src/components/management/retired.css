@@ -43,8 +43,11 @@
   min-inline-size: 0;
 }
 
-.retired-filters label.retired-recovery-option {
+.retired-filters :is(.retired-recovery-option, .retired-recovery-filter) {
   grid-column: 1 / -1;
+}
+
+.retired-filters label.retired-recovery-option {
   grid-template-columns: auto minmax(0, 1fr);
   align-items: start;
 }

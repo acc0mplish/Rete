@@ -217,7 +217,10 @@ export interface RetiredQuery {
   readonly retiredTo?: string;
   readonly generation?: number;
   readonly recovery?: true;
+  readonly recoveryState?: RetiredRecoveryState;
 }
+
+export type RetiredRecoveryState = "pending" | "confirmed" | "unknown";
 
 export interface RetiredInstallation {
   readonly id: DeviceId;
@@ -225,7 +228,7 @@ export interface RetiredInstallation {
   readonly siteId: string;
   readonly retiredAt: string;
   readonly events: readonly EnrollmentEvent[];
-  readonly recoveryAtRetirement?: "pending" | "confirmed" | "unknown";
+  readonly recoveryAtRetirement?: RetiredRecoveryState;
 }
 
 export interface RetiredPage {
@@ -235,6 +238,7 @@ export interface RetiredPage {
   readonly nextCursor: string | null;
   readonly generation?: number;
   readonly recovery?: true;
+  readonly recoveryState?: RetiredRecoveryState;
 }
 
 export type EnrollmentAuditAction = "approve" | "revoke" | "invalidate";

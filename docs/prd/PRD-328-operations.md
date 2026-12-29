@@ -1,0 +1,5 @@
+# PRD-328 조직 퇴역 목록의 회수 상태 검색 (#58 #73)
+C1 sol-implement-5는 client/src/components/management/contracts.ts, client/management/{inventory.ts,retired.ts,retiredRecoveryFilter.test.ts}만. RetiredQuery,RetiredPage에 recoveryState?:"pending"|"confirmed"|"unknown". recovery:true 선택 때만 선택적 상태 허용. 지정 시 query에 recovery=1&recoveryState=값, 최상위 응답 echo 필수, 모든 행 recoveryAtRetirement 일치. 미지정 시 추가 응답 키 거부. 요청 전 부적절한 상태 거부. 모의 fetch 회귀 검증.
+C2 sol-implement-6는 client/src/components/management/{RetiredInventory.tsx,useRetiredInventory.ts,retired.css}, client/tests/management/retiredRecoveryFilter.test.ts만. 권한 있는 관리자 recovery 체크박스 선택 시만 '회수 상태' select data-testid=retired-recovery-filter. 전체(키 생략)·현장 회수 대기 pending·실물 회수 확인 기록 confirmed·회수 여부 미확인 unknown. 적용 전 요청 없음, 해제·초기화 시 선택 제거, 적용 조건 및 페이지 유지, scopeRetiredPage 최종 인자 recoveryState 추가해 요청과 일치 확인, buildRetiredFilters 마지막 인자도 동일 규약. 기존 기능·KLIC·좁은 폭 유지, helper 회귀 검증.
+메인은 합성 OIDC에서 전체 페이지 상태 대조와 320px 및 배율 확대 시 승인·철회 버튼 검증. 서버 선통합 후 UI 통합.
+검토 반영. 퇴역 목록의 상태 선택·적용·페이지 이동·초기화를 320px 및 확대 조건에서 확인한다. 승인·철회는 별도 설치 예정 화면에서 확인한다.

@@ -33,7 +33,7 @@ export function validRetiredDates(query: RetiredDates): boolean {
 }
 
 export function retiredPath({
-  q, site, cursor, retiredFrom, retiredTo, generation, recovery,
+  q, site, cursor, retiredFrom, retiredTo, generation, recovery, recoveryState,
 }: RetiredQuery): string {
   const params = new URLSearchParams();
   if (q !== "") params.set("q", q);
@@ -42,7 +42,10 @@ export function retiredPath({
   if (retiredFrom !== undefined) params.set("retiredFrom", retiredFrom);
   if (retiredTo !== undefined) params.set("retiredTo", retiredTo);
   if (validGeneration(generation)) params.set("generation", String(generation));
-  if (recovery === true) params.set("recovery", "1");
+  if (recovery === true) {
+    params.set("recovery", "1");
+    if (recoveryState !== undefined) params.set("recoveryState", recoveryState);
+  }
   return params.size ? "/retired?" + params : "/retired";
 }
 
@@ -62,17 +65,28 @@ export function validGeneration(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
 }
 
+function validRecoveryState(value: unknown): boolean {
+  return value === "pending" || value === "confirmed" || value === "unknown";
+}
+
+export function validRetiredRecovery({ recovery, recoveryState }: RetiredQuery): boolean {
+  if (recovery === true) return recoveryState === undefined || validRecoveryState(recoveryState);
+  return recovery === undefined && recoveryState === undefined;
+}
+
 export function validRetiredPage(data: RetiredPage, query: RetiredQuery): boolean {
   const [start, end] = retiredBounds(query);
-  const { generation, recovery } = query;
+  const { generation, recovery, recoveryState } = query;
   const hasGeneration = generation !== undefined;
   const includeRecovery = recovery === true;
-  const pageKeyCount = 4 + Number(hasGeneration) + Number(includeRecovery);
-  if (!(start < end) || (recovery !== undefined && !includeRecovery)) return false;
+  const hasRecoveryState = recoveryState !== undefined;
+  const pageKeyCount = 4 + Number(hasGeneration) + Number(includeRecovery) + Number(hasRecoveryState);
+  if (!(start < end) || !validRetiredRecovery(query)) return false;
   if (!nonempty(data?.scopeRevision) || Object.keys(data).length !== pageKeyCount ||
       Object.prototype.hasOwnProperty.call(data, "generation") !== hasGeneration ||
       data.generation !== generation || (hasGeneration && !validGeneration(generation)) ||
       Object.hasOwn(data, "recovery") !== includeRecovery || data.recovery !== recovery ||
+      Object.hasOwn(data, "recoveryState") !== hasRecoveryState || data.recoveryState !== recoveryState ||
       !Number.isSafeInteger(data.total) || !Array.isArray(data.items) ||
       data.items.length > PAGE_SIZE || data.items.length > data.total) return false;
 
@@ -100,10 +114,9 @@ export function validRetiredPage(data: RetiredPage, query: RetiredQuery): boolea
         (query.site !== null && row.siteId !== query.site) || !validTimestamp(row.retiredAt) ||
         !Array.isArray(row.events) || row.events.length < 1 || row.events.length > PAGE_SIZE) return false;
 
-    const recoveryState = row.recoveryAtRetirement;
-    if (includeRecovery
-      ? recoveryState !== "pending" && recoveryState !== "confirmed" && recoveryState !== "unknown"
-      : recoveryState !== undefined) return false;
+    const rowState = row.recoveryAtRetirement;
+    if (includeRecovery ? !validRecoveryState(rowState) : rowState !== undefined) return false;
+    if (hasRecoveryState && rowState !== recoveryState) return false;
 
     const retiredTime = Date.parse(row.retiredAt);
     if (retiredTime < start || retiredTime >= end) return false;
