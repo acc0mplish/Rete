@@ -1,0 +1,7 @@
+# PRD-321 시험 코드 상태별 작업 목록과 사용 시각 대조 (#57 #73)
+조직 설치 예정 페이지의 본인 시험 코드 상태 조회 결과를 상태별로 골라 본다. 실제 기기 등록과 코드 소비는 별개다. 기존 개발 전용·권한 제한 및 한 번 표시 원칙 유지. 임의 재발급·소비·요청·저장 금지.
+B1 core-xhigh는 client/src/components/management/codeSummaryFilter.ts와 client/tests/management/codeSummaryFilter.test.ts 신규만. export type CodeFilter = "all" | EnrollmentCodeSummary["items"][number]["state"]. export function filterCodeSummary(items:EnrollmentCodeSummary["items"], filter:CodeFilter) -> {counts:Record<CodeFilter,number>, rows:EnrollmentCodeSummary["items"]}. 전체·6상태 고정, 순서 보존, 입력 변경 금지. 중복 상태, 빈 결과, 없는 상태 0건, 미확인과 사용 확인 분리 시험.
+B2 sol-implement-5는 EnrollmentCodeSummaryPanel.tsx 및 codeSummary.css만. ready 렌더용 자식 컴포넌트로 분리, 위 helper 사용. label '시험 코드 상태 필터' select data-testid="code-summary-filter". 전체와 기존 codeSummaryLabels 6종 각각 건수 표시. role=status data-testid="code-summary-count"의 '전체 N건 중 M건 표시', 0건 안내. 기존 행 내용 보존. 재조회·닫기·페이지 변경 때 전체 초기화. 추가 API 호출 금지. KLIC 토큰, 좁은 폭.
+B3 sol-implement-6는 EnrollmentCodeStatusPanel.tsx와 enrollmentCode.css만. ready 시 존재하는 발급·만료·사용 확인 시각을 각각 UTC time 요소로 표시, data-testid="code-status-times"로 묶는다. 원문 코드·지문·개인 식별자 추가 노출 금지. pending은 조회 시점 기준, consumed는 사용한 코드 재사용 불가, elapsed·inactive는 사용 여부 단정 금지, 실제 등록 별도 유지. failed 시 수동 상태 재조회 안내. KLIC·좁은 폭.
+메인은 임시 OIDC 320px Chrome에서 상태 선택·재조회·시간·코드 미노출과 소비 거부를 확인한다.
+검토 반영. 메인은 필터 변경 요청 0건, 닫기·재조회·페이지 전환 후 초기화, elapsed 및 inactive 미단정, 조회 실패 시 수동 복구 안내를 Chrome에서 확인한다.

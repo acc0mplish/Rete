@@ -3,6 +3,7 @@ import type {
   EnrollmentCodeSummary, InventoryError, InventoryResult, ManagementSession, OnboardingPage,
 } from "./contracts.ts";
 import type { OnboardingReader } from "./useOnboardingQueue.ts";
+import { filterCodeSummary, type CodeFilter } from "./codeSummaryFilter.ts";
 import { codeSummaryLabels } from "./codeSummaryLabels.ts";
 import "./codeSummary.css";
 
@@ -88,23 +89,46 @@ export function EnrollmentCodeSummaryPanel({
       {state.kind === "loading" && <p role="status">시험 코드 상태를 조회하는 중입니다.</p>}
       {state.kind === "failed" && <p role="alert">시험 코드 상태를 조회하지 못했습니다.</p>}
       {state.kind === "denied" && <p role="alert">시험 코드 상태를 조회할 권한이 없습니다.</p>}
-      {state.kind === "ready" && <>
-        <p>현재 페이지의 사전 승인 기기를 본인의 서명 확인 기준으로 대조한 시험 코드 상태입니다.</p>
-        <p>조회 시각 (UTC)
-          <time dateTime={state.data.asOf}>
-            <span>{state.data.asOf.slice(0, 10)}</span>{" "}
-            <span>{state.data.asOf.slice(11).replace(/Z$/, "")}</span>
-          </time>
-        </p>
-        <p>실제 기기 등록 여부는 별도로 확인해야 합니다.</p>
+      {state.kind === "ready" && <ReadyCodeSummary data={state.data} />}
+    </div>
+  );
+}
+
+function ReadyCodeSummary({ data }: { readonly data: EnrollmentCodeSummary }) {
+  const [filter, setFilter] = useState<CodeFilter>("all");
+  const { counts, rows } = filterCodeSummary(data.items, filter);
+  const states = Object.keys(codeSummaryLabels) as (keyof typeof codeSummaryLabels)[];
+
+  return (
+    <>
+      <p>현재 페이지의 사전 승인 기기를 본인의 서명 확인 기준으로 대조한 시험 코드 상태입니다.</p>
+      <p>조회 시각 (UTC)
+        <time dateTime={data.asOf}>
+          <span>{data.asOf.slice(0, 10)}</span>{" "}
+          <span>{data.asOf.slice(11).replace(/Z$/, "")}</span>
+        </time>
+      </p>
+      <p>실제 기기 등록 여부는 별도로 확인해야 합니다.</p>
+      <label className="rm-code-summary-filter">
+        시험 코드 상태 필터
+        <select data-testid="code-summary-filter" value={filter}
+          onChange={event => setFilter(event.currentTarget.value as CodeFilter)}>
+          <option value="all">전체 ({counts.all}건)</option>
+          {states.map(state => (
+            <option key={state} value={state}>{codeSummaryLabels[state]} ({counts[state]}건)</option>
+          ))}
+        </select>
+      </label>
+      <p role="status" data-testid="code-summary-count">전체 {counts.all}건 중 {rows.length}건 표시</p>
+      {rows.length === 0 ? <p>표시할 시험 코드 상태가 없습니다.</p> : (
         <ul>
-          {state.data.items.map(row => (
+          {rows.map(row => (
             <li key={row.id} data-testid="code-summary-row">
               <strong>{row.id}</strong> <span>{codeSummaryLabels[row.state]}</span>
             </li>
           ))}
         </ul>
-      </>}
-    </div>
+      )}
+    </>
   );
 }

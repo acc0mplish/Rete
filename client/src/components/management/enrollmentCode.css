@@ -1,6 +1,7 @@
 .enrollment-code,
 .enrollment-code-status,
-.enrollment-code-status [role="status"] {
+.enrollment-code-status [role="status"],
+.enrollment-code-status-times {
   display: grid;
   justify-items: start;
   gap: var(--klic-component-field-spacing-internal);
@@ -8,12 +9,20 @@
   min-inline-size: 0;
 }
 
-.enrollment-code p {
+.enrollment-code p,
+.enrollment-code-status-times,
+.enrollment-code-status-times dd {
   margin: 0;
 }
 
 .enrollment-code code,
-.enrollment-code time {
+.enrollment-code time,
+.enrollment-code-status time {
   overflow-wrap: anywhere;
+  max-inline-size: 100%;
+}
+
+.enrollment-code-status-times > div {
+  min-inline-size: 0;
   max-inline-size: 100%;
 }

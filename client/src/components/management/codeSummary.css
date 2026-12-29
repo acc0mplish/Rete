@@ -17,6 +17,26 @@
   white-space: nowrap;
 }
 
+.rm-code-summary-filter {
+  display: grid;
+  gap: calc(var(--klic-component-field-spacing-internal) / 2);
+  min-inline-size: 0;
+}
+
+.rm-code-summary-filter select {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: var(--klic-component-button-size-lg-height);
+  padding-inline: var(--klic-component-field-spacing-internal);
+  border: 1px solid var(--klic-component-block-color-border);
+  border-radius: var(--klic-component-card-radius-default);
+  background: var(--klic-component-card-background-default);
+  color: inherit;
+  font: inherit;
+  text-overflow: ellipsis;
+}
+
 .rm-code-summary ul {
   margin: 0;
   padding: 0;
