@@ -1,6 +1,8 @@
 import type { InventoryResult, ScopeRevision } from "../src/components/management/contracts.ts";
 import type { TrustRolloutInventory } from "../src/components/management/trustRolloutTypes.ts";
-import { validTrustRolloutOffset, validTrustRolloutPage, validTrustRolloutScope } from "./trustRolloutValidation.ts";
+import {
+  validTrustRolloutOffset, validTrustRolloutPage, validTrustRolloutScope, validTrustRolloutStatus,
+} from "./trustRolloutValidation.ts";
 
 type ScopedGet = (
   path: string, signal: AbortSignal, scopeRevision: ScopeRevision, statusOnlyAuthErrors: true,
@@ -30,17 +32,22 @@ export function parseTrustRolloutJson(raw: string): unknown {
 }
 
 export function trustRolloutRequest(get: ScopedGet): NonNullable<TrustRolloutInventory["getTrustRollout"]> {
-  return async (offset, { scopeRevision, signal }) => {
+  return async (offset, { scopeRevision, signal, status }) => {
     signal.throwIfAborted();
-    if (!validTrustRolloutOffset(offset) || !validTrustRolloutScope(scopeRevision)) {
+    if (!validTrustRolloutOffset(offset) || !validTrustRolloutScope(scopeRevision) ||
+        (status !== undefined && !validTrustRolloutStatus(status))) {
       return { ok: false, error: { status: 400, code: "invalid-query" } };
     }
 
-    const path = offset === 0 ? "/trust-rollout" : "/trust-rollout?offset=" + offset;
+    const query = new URLSearchParams();
+    if (offset !== 0) query.set("offset", String(offset));
+    if (status !== undefined) query.set("status", status);
+    const search = query.toString();
+    const path = search === "" ? "/trust-rollout" : "/trust-rollout?" + search;
     const result = await get(path, signal, scopeRevision, true);
     if (!result.ok) return result;
     signal.throwIfAborted();
-    if (!validTrustRolloutPage(result.data, offset)) {
+    if (!validTrustRolloutPage(result.data, offset, status)) {
       return { ok: false, error: { status: 503, code: "unavailable" } };
     }
     if (result.data.scopeRevision !== scopeRevision) {

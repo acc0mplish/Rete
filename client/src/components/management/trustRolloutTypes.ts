@@ -22,11 +22,14 @@ export interface TrustRolloutPage {
   readonly total: number;
   readonly offset: number;
   readonly items: readonly TrustRolloutRow[];
+  readonly status?: TrustRolloutStatus;
+  readonly matched?: number;
 }
 
 export interface TrustRolloutInventory {
   getTrustRollout?(offset: number, options: {
     readonly scopeRevision: ScopeRevision;
     readonly signal: AbortSignal;
+    readonly status?: TrustRolloutStatus | undefined;
   }): Promise<InventoryResult<TrustRolloutPage>>;
 }

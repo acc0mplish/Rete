@@ -1,11 +1,12 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import type { Inventory, InventoryError, LiveInventoryRequest, LoadState, ManagementSession, ScopeRevision } from "./contracts.ts";
-import type { TrustRolloutPage } from "./trustRolloutTypes.ts";
-import { TrustRolloutRows } from "./TrustRolloutRows.tsx";
+import type { TrustRolloutPage, TrustRolloutStatus } from "./trustRolloutTypes.ts";
+import { TrustRolloutFilters, TrustRolloutResults } from "./TrustRolloutRows.tsx";
 import "./trustRollout.css";
 
 const PAGE_SIZE = 20;
-const CHANGED = "교체 기준 번호가 바뀌었습니다. 첫 페이지에서 다시 확인해 주세요.";
+const CHANGED = "교체 기준 번호가 바뀌었습니다. 전체 첫 페이지를 다시 조회해 주세요.";
+const PAGE_EXPIRED = "조회 범위가 바뀌었습니다. 전체 첫 페이지를 다시 조회해 주세요.";
 const SCOPE_CHANGED = "권한 범위가 바뀌었거나 조회 권한이 없습니다.";
 const FAILED = "조직 신뢰 교체 정보를 불러오지 못했습니다. 다시 시도해 주세요.";
 
@@ -31,7 +32,7 @@ export function OrganizationTrustRollout({
     typeof liveSession.sessionRevision === "string" ? liveSession.sessionRevision : undefined;
   const read = inventory.getTrustRollout;
   if (!read || sessionKey === null || !account.permissions.organization || account.principal.role !== "admin") return null;
-  return <TrustRollout key={JSON.stringify([sessionKey, sessionRevision ?? retainedRevision])}
+  return <TrustRollout key={JSON.stringify([sessionKey, sessionRevision ?? retainedRevision, account.scopeRevision])}
     read={read} scopeRevision={account.scopeRevision} checking={checking} onAccessError={onAccessError} />;
 }
 
@@ -44,38 +45,52 @@ type PanelState =
 function TrustRollout({ read, scopeRevision, checking, onAccessError }: PanelProps) {
   const panelId = useId();
   const [state, setState] = useState<PanelState>({ kind: "closed" });
-  const request = useRef<AbortController | null>(null);
+  const [status, setStatus] = useState<TrustRolloutStatus>();
+  // Retire the view without aborting transport. Access failures belong to the shell.
+  const request = useRef<AbortSignal | null>(null);
   const revision = useRef<number | null | undefined>(undefined);
 
   useLayoutEffect(() => {
-    setState(previous => previous.kind === "loading"
+    revision.current = undefined;
+    setState(previous => previous.kind === "loading" || previous.kind === "ready"
       ? { kind: "error", message: FAILED } : previous);
     return () => {
-      request.current?.abort();
       request.current = null;
     };
   }, [read, scopeRevision]);
 
   useLayoutEffect(() => {
     if (!checking || !request.current) return;
-    request.current.abort();
     request.current = null;
     setState({ kind: "error", message: "세션 확인으로 조회가 중단되었습니다. 첫 페이지를 다시 조회해 주세요." });
   }, [checking]);
 
-  async function load(offset: number) {
+  async function load(offset: number, selected?: TrustRolloutStatus, continuing = offset !== 0) {
     if (checking) return;
-    request.current?.abort();
-    const controller = new AbortController();
-    request.current = controller;
-    const current = () => request.current === controller && !controller.signal.aborted;
+    const signal = new AbortController().signal;
+    request.current = signal;
+    const current = () => request.current === signal;
+    const restart = (message: string) => {
+      revision.current = undefined;
+      setStatus(undefined);
+      setState({ kind: "error", message });
+    };
+    setStatus(selected);
     setState({ kind: "loading" });
     try {
-      const result = await read(offset, { scopeRevision, signal: controller.signal });
+      const result = await read(offset, {
+        scopeRevision, signal, ...(selected === undefined ? {} : { status: selected }),
+      });
+      if (!result.ok && (result.error.status === 401 || result.error.status === 403)) {
+        onAccessError(result.error);
+      }
       if (!current()) return;
       if (!result.ok) {
         const { error } = result;
-        if (error.status === 401 || error.status === 403) onAccessError(error);
+        if (offset !== 0 && error.status === 400 && error.code === "invalid-query") {
+          restart(PAGE_EXPIRED);
+          return;
+        }
         const scopeChanged = error.status === 403 || error.code === "cursor-expired";
         if (scopeChanged) revision.current = undefined;
         setState({ kind: "error", message: scopeChanged ? SCOPE_CHANGED : FAILED });
@@ -88,9 +103,13 @@ function TrustRollout({ read, scopeRevision, checking, onAccessError }: PanelPro
         setState({ kind: "error", message: SCOPE_CHANGED });
         return;
       }
-      if (offset !== 0 && revision.current !== page.revision) {
-        revision.current = undefined;
-        setState({ kind: "error", message: CHANGED });
+      if (!matchesRequest(page, offset, selected)) {
+        setState({ kind: "error", message: FAILED });
+        return;
+      }
+      if ((continuing || selected !== undefined) &&
+          revision.current !== undefined && revision.current !== page.revision) {
+        restart(CHANGED);
         return;
       }
       revision.current = page.revision;
@@ -108,14 +127,15 @@ function TrustRollout({ read, scopeRevision, checking, onAccessError }: PanelPro
       void load(0);
       return;
     }
-    request.current?.abort();
     request.current = null;
     revision.current = undefined;
+    setStatus(undefined);
     setState({ kind: "closed" });
   }
 
   const page = state.kind === "ready" ? state.page : null;
   const offset = page?.offset ?? 0;
+  const matched = page?.matched ?? page?.total ?? 0;
   const busy = state.kind === "loading" || checking;
 
   return (
@@ -133,29 +153,36 @@ function TrustRollout({ read, scopeRevision, checking, onAccessError }: PanelPro
           <p>키 일치 보고만으로 서명 검증, 독립 승인, 기존 키 폐기 또는 세션 종료를 확인할 수 없습니다.
             조회 결과로 기존 키를 폐기할 수 없습니다.</p>
           <button type="button" className="org-button" data-testid="trust-rollout-refresh"
-            disabled={busy} onClick={() => void load(offset)}>
+            disabled={busy} onClick={() => void load(offset, status)}>
             {state.kind === "error" ? "다시 시도" : "새로고침"}
           </button>
+          <TrustRolloutFilters counts={page?.counts} selected={status} disabled={checking}
+            onSelect={selected => void load(0, selected)} />
           {state.kind === "loading" && <p role="status">조직 신뢰 교체 정보를 불러오는 중입니다.</p>}
           {state.kind === "error" && <p role="alert">{state.message}</p>}
-          {page && <div>
-            {page.revision === null ? <p role="status">조직 신뢰 교체가 설정되지 않았습니다.</p> : <>
-              <p>기준 번호 {page.revision} · 전체 {page.total}대</p>
-              <p role="status">응답 기준 시각 <time dateTime={page.asOf}>{page.asOf}</time> · 각 조회는 해당 시점의 자료입니다.</p>
-              {page.total === 0 && <p>등록된 기기가 없습니다.</p>}
-              <TrustRolloutRows page={page} />
-              {page.counts.unexpected > 0 && <p>다른 키를 보고한 기기는 승인된 조직 등록 경로부터 다시 확인해 주세요.</p>}
-            </>}
-          </div>}
-          {page && page.total > 0 && <nav aria-label="조직 신뢰 교체 점검 페이지">
+          {page && <TrustRolloutResults page={page} />}
+          {page && matched > 0 && <nav aria-label="조직 신뢰 교체 점검 페이지">
             <button type="button" className="org-button" data-testid="trust-rollout-prev"
-              disabled={busy || offset === 0} onClick={() => void load(offset - PAGE_SIZE)}>이전</button>
+              disabled={busy || offset === 0} onClick={() => void load(offset - PAGE_SIZE, status, true)}>이전</button>
             <button type="button" className="org-button" data-testid="trust-rollout-next"
-              disabled={busy || offset + page.items.length >= page.total}
-              onClick={() => void load(offset + PAGE_SIZE)}>다음</button>
+              disabled={busy || offset + page.items.length >= matched}
+              onClick={() => void load(offset + PAGE_SIZE, status)}>다음</button>
           </nav>}
         </>}
       </div>
     </section>
   );
+}
+
+function matchesRequest(page: TrustRolloutPage, offset: number, status?: TrustRolloutStatus) {
+  if (page.offset !== offset || page.status !== status) return false;
+  if (page.revision === null ? page.total !== 0
+    : !Number.isSafeInteger(page.revision) || page.revision <= 0) return false;
+  if (status === undefined) return page.matched === undefined;
+  const matched = page.matched;
+  return matched !== undefined && Number.isSafeInteger(matched) &&
+    matched >= 0 && matched <= page.total && matched === page.counts[status] &&
+    (matched === 0 ? offset === 0 : offset < matched) &&
+    page.items.length === Math.min(PAGE_SIZE, matched - offset) &&
+    page.items.every(row => row.status === status);
 }

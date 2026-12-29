@@ -383,6 +383,11 @@ function ConsoleSession({
     reportSessionAccessError(currentAccess.current, accessSession, failure);
   }, [accessSession]);
   const onRelayIncidentAccessError = useRelayIncidentAccessError(accessSession, !!blocked, !!backgroundCheck, onSelectionAccessError);
+  // The same account can sign in again without changing accessSession.
+  const rolloutSession = useMemo(() => ({}), [accessSession, holdRevision]);
+  const onRolloutAccessError = useRelayIncidentAccessError(
+    rolloutSession, !!blocked, !!backgroundCheck || (!blocked && checking), onSelectionAccessError,
+  );
   const assetAccessSession = useMemo(() => ({}), [account, accessSession, refreshVersion]);
   useLayoutEffect(() => {
     currentAssetAccess.current = checking || !account
@@ -495,7 +500,7 @@ function ConsoleSession({
                 onBrowseClients={onBrowseClients} trustRollout={<>
                   <OrganizationTrustRollout inventory={inventory} account={account}
                     sessionKey={sessionKey} sessionRevision={sessionRevision} liveSession={liveSession}
-                    checking={checking} onAccessError={onSelectionAccessError} />
+                    checking={checking} onAccessError={onRolloutAccessError} />
                   {enrollmentHold.available && <EnrollmentHoldPanel key={holdSessionKey} {...enrollmentHold} />}
                 </>}
                 assetLookup={mountAdminPanels && inventory.getAssetLookup && (
