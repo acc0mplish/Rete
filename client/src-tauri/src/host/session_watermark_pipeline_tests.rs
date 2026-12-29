@@ -1,17 +1,6 @@
+use super::super::tests::policy_tests::{PREVIEW, id};
 use super::super::{Policy, Surface, Verifier, lookup};
 use super::*;
-
-const PREVIEW: Preview = Preview {
-    opted_in: true,
-    policy: Policy::Required,
-    surface: Surface::SyntheticBgra,
-    capture_protection_required: false,
-    capture_protection_supported: false,
-};
-
-fn id(number: u32) -> NonZeroU32 {
-    NonZeroU32::new(number).unwrap()
-}
 
 fn session() -> Session {
     Session {
@@ -41,6 +30,7 @@ fn every_consumer_borrows_the_same_rendered_digits() {
         compose(
             PREVIEW,
             id(1),
+            id(3),
             Some(&trace),
             BgraFrame {
                 bytes: &mut expected,

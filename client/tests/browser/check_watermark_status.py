@@ -15,9 +15,10 @@ import { build } from "vite";
 const { output } = await build({
   configFile: false, envFile: false, publicDir: false, logLevel: "error",
   cacheDir: process.argv[1], css: { postcss: { plugins: [] } },
+  define: { "import.meta.env.VITE_RETE_SESSION_WATERMARK_PREVIEW": JSON.stringify("1") },
   oxc: { jsx: { runtime: "automatic" } },
   build: {
-    write: false,
+    write: false, modulePreload: false,
     rolldownOptions: {
       input: "tests/browser/watermark-status.js",
       output: { format: "iife", codeSplitting: false },
@@ -36,6 +37,10 @@ COPY = {
         "Screen, recording, and recognition samples were withheld.",
         {
             "applied": "The trace number was applied to the synthetic frame.",
+            "entitlementRequired": "This session has no verified watermark entitlement.",
+            "unsupportedSource": "The frame source is unsupported.",
+            "hostCapabilityUnavailable": "Host watermark support is unavailable.",
+            "viewerCapabilityUnavailable": "Viewer watermark support is unavailable.",
             "captureProtectionUnavailable": "Required OS capture protection is unavailable.",
             "unsupportedFormat": "The preview requires a synthetic BGRA frame.",
             "hardwareOnly": "Hardware-only surfaces are unsupported.",
@@ -49,6 +54,10 @@ COPY = {
         "화면, 녹화, 인식 표본을 제공하지 않았습니다.",
         {
             "applied": "합성 프레임에 추적 번호를 표시했습니다.",
+            "entitlementRequired": "이 세션의 워터마크 사용 자격을 확인할 수 없습니다.",
+            "unsupportedSource": "이 프레임 출처는 지원되지 않습니다.",
+            "hostCapabilityUnavailable": "호스트 워터마크 지원을 사용할 수 없습니다.",
+            "viewerCapabilityUnavailable": "뷰어 워터마크 지원을 사용할 수 없습니다.",
             "captureProtectionUnavailable": "정책에서 요구하는 OS 캡처 보호를 사용할 수 없습니다.",
             "unsupportedFormat": "미리보기에는 합성 BGRA 프레임이 필요합니다.",
             "hardwareOnly": "하드웨어 전용 표면은 지원되지 않습니다.",

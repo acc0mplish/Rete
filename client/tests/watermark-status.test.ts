@@ -6,7 +6,8 @@ test("localized unavailable states retain distinct reasons and withhold every sa
   const blocked: WatermarkStatusCode[] = [
     "unknownPolicy", "runtimeOptInRequired", "untrustedSource", "unsupportedFormat",
     "hardwareOnly", "captureProtectionUnavailable", "missingApproval", "invalidLayout",
-    "insufficientSpace", "nonOpaqueTile",
+    "insufficientSpace", "nonOpaqueTile", "entitlementRequired", "unsupportedSource",
+    "hostCapabilityUnavailable", "viewerCapabilityUnavailable",
   ];
   for (const [language, withheld] of [
     ["en", "Screen, recording, and recognition samples were withheld."],

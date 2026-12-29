@@ -4,6 +4,10 @@
 
 use std::num::NonZeroU32;
 
+#[path = "session_watermark_access.rs"]
+mod access;
+pub use access::{Capability, Entitlement, Source, decide};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Policy {
     Disabled,
@@ -24,7 +28,11 @@ pub enum Surface {
 pub struct Preview {
     pub opted_in: bool,
     pub policy: Policy,
+    pub entitlement: Option<Entitlement>,
+    pub source: Source,
     pub surface: Surface,
+    pub host_capability: Capability,
+    pub viewer_capability: Capability,
     pub capture_protection_required: bool,
     pub capture_protection_supported: bool,
 }
@@ -33,7 +41,11 @@ pub struct Preview {
 pub enum Blocked {
     UnknownPolicy,
     RuntimeOptInRequired,
+    EntitlementRequired,
     UntrustedSource,
+    UnsupportedSource,
+    HostCapabilityUnavailable,
+    ViewerCapabilityUnavailable,
     UnsupportedFormat,
     HardwareOnly,
     CaptureProtectionUnavailable,
@@ -48,26 +60,6 @@ pub enum Decision {
     Inactive,
     Ready,
     Blocked(Blocked),
-}
-
-pub fn decide(preview: Preview) -> Decision {
-    use Blocked::*;
-    match preview.policy {
-        Policy::Unknown => return Decision::Blocked(UnknownPolicy),
-        Policy::Disabled => return Decision::Inactive,
-        Policy::Optional if !preview.opted_in => return Decision::Inactive,
-        Policy::Required if !preview.opted_in => return Decision::Blocked(RuntimeOptInRequired),
-        Policy::Optional | Policy::Required => {}
-    }
-    if preview.capture_protection_required && !preview.capture_protection_supported {
-        return Decision::Blocked(CaptureProtectionUnavailable);
-    }
-    match preview.surface {
-        Surface::SyntheticBgra => Decision::Ready,
-        Surface::UnsupportedFormat => Decision::Blocked(UnsupportedFormat),
-        Surface::HardwareOnly => Decision::Blocked(HardwareOnly),
-        Surface::Unknown => Decision::Blocked(UntrustedSource),
-    }
 }
 
 /// Use fixture-assigned opaque numbers only. No names or arbitrary display text.
@@ -144,16 +136,19 @@ pub mod pipeline;
 pub fn compose(
     preview: Preview,
     organization: NonZeroU32,
+    session_reference: NonZeroU32,
     trace: Option<&ApprovedTrace>,
     frame: BgraFrame<'_>,
 ) -> Result<Composition, Blocked> {
-    match decide(preview) {
+    match decide(preview, organization, session_reference) {
         Decision::Inactive => return Ok(Composition::Inactive),
         Decision::Blocked(reason) => return Err(reason),
         Decision::Ready => {}
     }
     let trace = trace
-        .filter(|trace| trace.organization == organization)
+        .filter(|trace| {
+            trace.organization == organization && trace.session_reference == session_reference
+        })
         .ok_or(Blocked::MissingApproval)?;
     render::render(trace.number, frame)
 }

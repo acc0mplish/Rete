@@ -1,11 +1,14 @@
 import { createElement } from "react";
 import { createRoot } from "react-dom/client";
-import { WatermarkStatus } from "../../src/components/WatermarkStatus";
+import { loadWatermarkEntry } from "../../src/modules/watermark-entry";
 
-const root = createRoot(document.getElementById("root"));
-const language = document.documentElement.lang;
+if (!loadWatermarkEntry) throw new Error("Watermark preview fixture requires build opt-in");
 
-window.showWatermarkStatus = (status) => {
-  root.render(createElement(WatermarkStatus, { status, language }));
-};
-window.showWatermarkStatus("applied");
+loadWatermarkEntry().then(({ WatermarkStatus }) => {
+  const root = createRoot(document.getElementById("root"));
+  const language = document.documentElement.lang;
+  window.showWatermarkStatus = (status) => {
+    root.render(createElement(WatermarkStatus, { status, language }));
+  };
+  window.showWatermarkStatus("applied");
+});

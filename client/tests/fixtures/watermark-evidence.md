@@ -52,3 +52,31 @@ empty ledger. Keep or discard the printed directory after reviewing the outputs.
 This covers a one-frame lossless local file and a synthetic numeric bitmap.
 Live capture, OS capture protection, production recording, lossy codecs, and
 general OCR remain outside this fixture's coverage.
+
+## Preview access and build boundary
+
+The FFV1 export uses an explicit synthetic entitlement bound to the fixture
+organization and session, a supported fixture source, and declared host and
+viewer support. The focused Rust tests exercise both preview entry points and
+assert that unsupported or unknown inputs withhold all samples under required
+policy.
+
+```bash
+(
+  source /Users/yong/DEV/Rete/.local/rete-forge/activate || exit $?
+  cargo test --offline --locked --manifest-path client/src-tauri/Cargo.toml --lib \
+    --features session-watermark-preview host::session_watermark::
+)
+(
+  cd client || exit $?
+  node --test tests/session-watermark.test.ts tests/watermark-status.test.ts tests/watermark-entry-build.test.ts
+)
+python3 client/tests/browser/check_watermark_status.py
+```
+
+The Vite test builds the isolated entry in memory with the flag unset, false
+values, and `VITE_RETE_SESSION_WATERMARK_PREVIEW=1`. It checks the emitted
+imports, module sources, status text, and inline CSS. The Chrome fixture
+loads the same opted-in entry in an offline synthetic page. The Rust feature
+remains default-off. The two ignored FFV1 evidence tests run via the procedure
+above.

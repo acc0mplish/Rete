@@ -59,7 +59,7 @@ pub fn prepare_samples(
     records: &[ApprovedTrace],
     mut frame: SyntheticFrame,
 ) -> Result<Option<MarkedSamples>, Blocked> {
-    match decide(preview) {
+    match decide(preview, session.organization, session.reference) {
         Decision::Inactive => return Ok(None),
         Decision::Blocked(reason) => return Err(reason),
         Decision::Ready => {}
@@ -70,6 +70,7 @@ pub fn prepare_samples(
     let result = compose(
         preview,
         session.organization,
+        session.reference,
         Some(trace),
         BgraFrame {
             bytes: &mut frame.bytes,

@@ -36,6 +36,13 @@ fn export_watermark_evidence() {
         opted_in: true,
         policy: Policy::Required,
         surface: Surface::SyntheticBgra,
+        entitlement: Some(Entitlement::synthetic(
+            trace.organization,
+            trace.session_reference,
+        )),
+        source: Source::SyntheticFixture,
+        host_capability: Capability::Supported,
+        viewer_capability: Capability::Supported,
         capture_protection_required: false,
         capture_protection_supported: false,
     };
@@ -88,7 +95,11 @@ fn lookup_watermark_evidence() {
                 organization: id(organization),
                 may_verify,
             };
-            assert_eq!(lookup(ledger, verifier, number), expected, "{source}: {case}");
+            assert_eq!(
+                lookup(ledger, verifier, number),
+                expected,
+                "{source}: {case}"
+            );
         }
     }
     assert!(lines.next().is_none(), "unexpected extra decoded values");

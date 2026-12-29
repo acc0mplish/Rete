@@ -1,7 +1,7 @@
 use super::*;
 
 #[path = "session_watermark_policy_tests.rs"]
-mod policy_tests;
+pub(super) mod policy_tests;
 
 use policy_tests::{PREVIEW, id};
 
@@ -21,6 +21,7 @@ fn repeats_readable_digits_and_preserves_alpha_padding_and_outside_bytes() {
         compose(
             PREVIEW,
             id(1),
+            id(3),
             Some(&trace),
             BgraFrame {
                 bytes: &mut bytes,
@@ -77,7 +78,10 @@ fn blocked_and_inactive_paths_leave_frame_untouched() {
             Err(Blocked::MissingApproval),
         ),
         (
-            PREVIEW,
+            Preview {
+                entitlement: Some(Entitlement::synthetic(id(2), id(3))),
+                ..PREVIEW
+            },
             id(2),
             Some(&trace),
             70,
@@ -177,6 +181,7 @@ fn blocked_and_inactive_paths_leave_frame_untouched() {
             compose(
                 preview,
                 organization,
+                id(3),
                 approved,
                 BgraFrame {
                     bytes: &mut bytes,
