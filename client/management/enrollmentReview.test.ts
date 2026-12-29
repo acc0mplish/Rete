@@ -3,7 +3,8 @@ import { test } from "node:test";
 import { inventory } from "./inventory.ts";
 
 const review = inventory.enrollmentReview!;
-const request = { scopeRevision: "scope", signal: new AbortController().signal };
+const readRequest = { scopeRevision: "scope", signal: new AbortController().signal };
+const request = { ...readRequest, sessionRevision: "a".repeat(32) };
 const pending = {
   id: "asset-1", organizationId: " 한국 조직 ", siteId: "서울 사업장",
   spkiSha256: "a".repeat(64), revision: "b".repeat(64),
@@ -38,6 +39,7 @@ test("enrollment review sends scoped GET, approval and revocation", async t => {
     assert.equal(headers.get("X-Rete-Scope-Revision"), request.scopeRevision);
     assert.equal(options.method, command ? "POST" : "GET");
     assert.equal(headers.get("Content-Type"), command ? "application/json" : null);
+    assert.equal(headers.get("X-Rete-Session-Revision"), command ? request.sessionRevision : null);
     if (command) {
       assert.equal(options.referrerPolicy, "strict-origin");
       assert.deepEqual(JSON.parse(options.body as string), command);
@@ -60,6 +62,11 @@ test("enrollment review rejects invalid IDs and commands before fetch", async t 
   ]) {
     assert.deepEqual(await review(pending.id, command as typeof approve, request), invalid);
   }
+  const unauthenticated = { ok: false, error: { status: 401, code: "unauthenticated" } };
+  assert.deepEqual(await review(pending.id, approve, readRequest), unauthenticated);
+  for (const sessionRevision of [undefined, "", "A".repeat(32), "a".repeat(31), request.sessionRevision + "\n"]) {
+    assert.deepEqual(await review(pending.id, approve, { ...request, sessionRevision }), unauthenticated);
+  }
   assert.equal(fetch.mock.callCount(), 0);
 });
 
@@ -67,7 +74,7 @@ test("enrollment review validates exact DTO and matches mutation responses", asy
   let data: unknown;
   t.mock.method(globalThis, "fetch", async () => Response.json(data));
   for (data of [pending, approved, revoked]) {
-    assert.deepEqual(await review(pending.id, null, request), { ok: true, data });
+    assert.deepEqual(await review(pending.id, null, readRequest), { ok: true, data });
   }
   for (data of [
     null, [], { ...pending, extra: true }, { ...pending, changedAt: undefined },
@@ -99,6 +106,12 @@ test("enrollment review preserves endpoint errors and never resends a lost mutat
   assert.deepEqual(await run(), invalid);
   respond = () => Response.json({ code: "stale-enrollment-review" }, { status: 409 });
   assert.deepEqual(await run(), { ok: false, error: { status: 409, code: "stale-enrollment-review" } });
+  respond = () => Response.json({ code: "stale-session" }, { status: 409 });
+  assert.deepEqual(await run(), { ok: false, error: { status: 409, code: "stale-session" } });
+  respond = () => Response.json({ code: "stale-session" }, { status: 400 });
+  assert.deepEqual(await run(), unavailable);
+  respond = () => Response.json({ code: "stale-session", extra: true }, { status: 409 });
+  assert.deepEqual(await run(), unavailable);
   for (const status of [400, 409, 500]) {
     for (const body of ["{", '{"code":"unexpected"}']) {
       respond = () => new Response(body, { status });

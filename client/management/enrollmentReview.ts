@@ -53,7 +53,7 @@ export function enrollmentReviewError(status: number, value: unknown) {
   if (status === 400 && value.code === "invalid-enrollment-review") {
     return { status, code: value.code } as const;
   }
-  if (status === 409 && value.code === "stale-enrollment-review") {
+  if (status === 409 && (value.code === "stale-enrollment-review" || value.code === "stale-session")) {
     return { status, code: value.code } as const;
   }
   return null;

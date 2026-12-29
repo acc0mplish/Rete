@@ -1068,11 +1068,13 @@ export type FieldRecoveryResult = InventoryResult<FieldRecovery>
 
 export type EnrollmentReviewResult = InventoryResult<EnrollmentReview>
   | { readonly ok: false; readonly error: { readonly status: 400; readonly code: "invalid-enrollment-review" }
-    | { readonly status: 409; readonly code: "stale-enrollment-review" } };
+    | { readonly status: 409; readonly code: "stale-enrollment-review" }
+    | { readonly status: 409; readonly code: "stale-session" } };
 
 export type EnrollmentProofResult = InventoryResult<EnrollmentProof>
   | { readonly ok: false; readonly error: { readonly status: 400; readonly code: "invalid-enrollment-proof" }
-    | { readonly status: 409; readonly code: "stale-enrollment-proof" } };
+    | { readonly status: 409; readonly code: "stale-enrollment-proof" }
+    | { readonly status: 409; readonly code: "stale-session" } };
 
 export type EnrollmentExceptionResult = InventoryResult<EnrollmentException>
   | { readonly ok: false; readonly error: { readonly status: 400; readonly code: "invalid-enrollment-exception" }
@@ -1667,9 +1669,15 @@ export interface Inventory<Request extends LiveInventoryRequest = InventoryReque
     readonly scopeRevision: ScopeRevision;
   }): Promise<InventoryResult<RetiredPage>>;
   enrollmentReview?(id: DeviceId, body: EnrollmentReviewCommand | null,
-    request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<EnrollmentReviewResult>;
+    request: LiveInventoryRequest & {
+      readonly scopeRevision: ScopeRevision;
+      readonly sessionRevision?: string | undefined;
+    }): Promise<EnrollmentReviewResult>;
   enrollmentProof?(id: DeviceId, body: EnrollmentProofCommand | null,
-    request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<EnrollmentProofResult>;
+    request: LiveInventoryRequest & {
+      readonly scopeRevision: ScopeRevision;
+      readonly sessionRevision?: string | undefined;
+    }): Promise<EnrollmentProofResult>;
   issueEnrollmentCode?(id: DeviceId, body: EnrollmentCodeRequest,
     request: LiveInventoryRequest & {
       readonly scopeRevision: ScopeRevision;

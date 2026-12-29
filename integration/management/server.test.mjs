@@ -1609,9 +1609,18 @@ test('enrollment reviews use browser admin scope and exact bounded commands', as
   });
   let scopeReads = 0;
   let changeScope = false;
+  const sessionRevision = 'a'.repeat(32);
+  const sessionHeader = 'X-Rete-Session-Revision';
+  let currentSession = sessionRevision;
+  let rotateAfterBody = false;
+  const sessionChecks = [];
   const server = await startServer(config, {
     createAuth: () => ({
       member: req => ({ admin, viewer })[req.headers.cookie] ?? null,
+      sessionRevision(req) {
+        sessionChecks.push(req.readableEnded);
+        return rotateAfterBody && req.readableEnded ? 'b'.repeat(32) : currentSession;
+      },
     }),
     createRegistry: () => ({
       me: member => ({
@@ -1627,11 +1636,12 @@ test('enrollment reviews use browser admin scope and exact bounded commands', as
     readFile(config.tls.deviceCa), readFile(join(dir, 'device.pem')), readFile(join(dir, 'device.key')),
   ]);
   const path = API + '/enrollment-reviews/' + candidate.id;
-  const send = (method, headers = {}, data, url = path) => exchange({
+  const send = (method, { [sessionHeader]: session = sessionRevision, ...headers } = {}, data, url = path) => exchange({
     port: browserPort, ca, servername: 'console.localhost', path: url, method,
     headers: {
       Host: `console.localhost:${browserPort}`, Cookie: 'admin', 'X-Rete-Scope-Revision': 'scope',
       ...(method === 'POST' && { Origin: config.origin, 'Content-Type': 'application/json' }), ...headers,
+      ...(method === 'POST' && session !== null && { [sessionHeader]: session }),
     },
   }, data);
   const encoded = JSON.stringify(approve);
@@ -1661,9 +1671,32 @@ test('enrollment reviews use browser admin scope and exact bounded commands', as
   assert.equal(enrollmentReview.mock.callCount(), 0);
 
   changeScope = false;
+
+  for (const value of [null, [sessionRevision, sessionRevision], sessionRevision.toUpperCase(),
+    'g'.repeat(32), sessionRevision.slice(1), sessionRevision + '0']) {
+    expectError(await send('POST', { [sessionHeader]: value }, encoded), 400, 'invalid-query');
+  }
+  currentSession = null;
+  expectError(await send('POST', {}, encoded), 401, 'unauthenticated');
+  // The administrator and scope stay the same when the session changes.
+  sessionChecks.length = 0;
+  currentSession = 'b'.repeat(32);
+  expectError(await send('POST', {}, encoded), 409, 'stale-session');
+  assert.deepEqual(sessionChecks, [false]);
+
+  sessionChecks.length = 0;
+  currentSession = sessionRevision;
+  rotateAfterBody = true;
+  expectError(await send('POST', {}, encoded), 409, 'stale-session');
+  assert.deepEqual(sessionChecks, [false, true]);
+  rotateAfterBody = false;
+  assert.equal(enrollmentReview.mock.callCount(), 0);
+
+  currentSession = null;
   const read = await send('GET');
   assert.equal(read.status, 200);
   assert.deepEqual(JSON.parse(read.body), pending);
+  currentSession = sessionRevision;
   const written = await send('POST', {}, encoded.padEnd(BODY_LIMIT));
   assert.equal(written.status, 200);
   assert.deepEqual(JSON.parse(written.body), approved);
@@ -2024,8 +2057,19 @@ test('enrollment proofs use browser admin scope and exact bounded commands', asy
   let scopeReads = 0;
   let changeScope = false;
   let supported = true;
+  const sessionRevision = 'a'.repeat(32);
+  const sessionHeader = 'X-Rete-Session-Revision';
+  let currentSession = sessionRevision;
+  let rotateAfterBody = false;
+  const sessionChecks = [];
   const server = await startServer(config, {
-    createAuth: () => ({ member: req => ({ admin, viewer })[req.headers.cookie] ?? null }),
+    createAuth: () => ({
+      member: req => ({ admin, viewer })[req.headers.cookie] ?? null,
+      sessionRevision(req) {
+        sessionChecks.push(req.readableEnded);
+        return rotateAfterBody && req.readableEnded ? 'b'.repeat(32) : currentSession;
+      },
+    }),
     createRegistry: () => ({
       me: member => ({
         scopeRevision: changeScope && ++scopeReads > 1 ? 'changed' : 'scope',
@@ -2041,11 +2085,12 @@ test('enrollment proofs use browser admin scope and exact bounded commands', asy
     readFile(config.tls.deviceCa), readFile(join(dir, 'device.pem')), readFile(join(dir, 'device.key')),
   ]);
   const path = API + '/enrollment-proofs/' + none.id;
-  const send = (method, headers = {}, body, url = path) => exchange({
+  const send = (method, { [sessionHeader]: session = sessionRevision, ...headers } = {}, body, url = path) => exchange({
     port: browserPort, ca, servername: 'console.localhost', path: url, method,
     headers: {
       Host: `console.localhost:${browserPort}`, Cookie: 'admin', 'X-Rete-Scope-Revision': 'scope',
       ...(method === 'POST' && { Origin: config.origin, 'Content-Type': 'application/json' }), ...headers,
+      ...(method === 'POST' && session !== null && { [sessionHeader]: session }),
     },
   }, body);
   const expectProofError = (response, status, code) => {
@@ -2098,10 +2143,31 @@ test('enrollment proofs use browser admin scope and exact bounded commands', asy
   changeScope = true;
   expectProofError(await send('POST', {}, encoded), 403, 'forbidden');
   assert.equal(scopeReads, 2);
+  changeScope = false;
+
+  for (const value of [null, [sessionRevision, sessionRevision], sessionRevision.toUpperCase(),
+    'g'.repeat(32), sessionRevision.slice(1), sessionRevision + '0']) {
+    expectProofError(await send('POST', { [sessionHeader]: value }, encoded), 400, 'invalid-query');
+  }
+  currentSession = null;
+  expectProofError(await send('POST', {}, encoded), 401, 'unauthenticated');
+  // The administrator and scope stay the same when the session changes.
+  sessionChecks.length = 0;
+  currentSession = 'b'.repeat(32);
+  expectProofError(await send('POST', {}, encoded), 409, 'stale-session');
+  assert.deepEqual(sessionChecks, [false]);
+
+  sessionChecks.length = 0;
+  currentSession = sessionRevision;
+  rotateAfterBody = true;
+  expectProofError(await send('POST', {}, encoded), 409, 'stale-session');
+  assert.deepEqual(sessionChecks, [false, true]);
+  rotateAfterBody = false;
   assert.equal(enrollmentProof.mock.callCount(), 0);
 
-  changeScope = false;
+  currentSession = null;
   expectProof(await send('GET'), none);
+  currentSession = sessionRevision;
   expectProof(await send('POST', {}, encoded.padEnd(BODY_LIMIT)), pending);
   expectProof(await send('POST', {}, JSON.stringify(verify)), verified);
   const stale = { ...verify, revision: '0'.repeat(64) };

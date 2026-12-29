@@ -1,4 +1,6 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useId, useLayoutEffect, useRef, useState } from "react";
+import { validSessionRevision } from "../../../management/sessionIdentity.ts";
+import { EnrollmentIssueSession } from "./EnrollmentIssueSession.ts";
 import { EnrollmentCodePanel } from "./EnrollmentCodePanel.tsx";
 import { enrollmentRecovery } from "./enrollmentRecovery.ts";
 import type { EnrollmentOperation } from "./enrollmentRecovery.ts";
@@ -7,6 +9,7 @@ import type {
 } from "./contracts.ts";
 import {
   canProveEnrollment, createEnrollmentProofRequest, enrollmentProofMessage, enrollmentProofVerification,
+  staleEnrollmentSessionMessage,
 } from "./useOnboardingQueue.ts";
 import type { EnrollmentProofState, OnboardingReader } from "./useOnboardingQueue.ts";
 import "./enrollmentProof.css";
@@ -23,13 +26,15 @@ const messages = {
   loading: "서명 확인 상태를 불러오는 중입니다.",
   missing: "이 자산의 사전 승인 후보를 찾을 수 없습니다. 공개키 사전 승인 영역에서 다시 조회해 주세요.",
   unavailable: "서명 확인 상태를 조회하지 못했습니다. 연결을 확인한 뒤 다시 조회해 주세요.",
+  "stale-session": staleEnrollmentSessionMessage,
   stale: "승인 또는 질문이 변경되었거나 서명 확인에 실패했습니다. 다시 조회해 현재 질문과 만료 시각을 확인해 주세요.",
   invalid: "서명 확인 요청이 거부되었습니다. 다시 조회한 뒤 현재 질문과 공개키·서명 형식을 확인해 주세요.",
   denied: "서명 확인에 접근할 권한이 없습니다.",
 };
 
-function ProofSignature({ proof, submit }: {
+function ProofSignature({ proof, submit, canWrite }: {
   readonly proof: EnrollmentProof;
+  readonly canWrite: boolean;
   readonly submit: (body: EnrollmentProofCommand) => void;
 }) {
   const [publicKey, setPublicKey] = useState("");
@@ -52,12 +57,19 @@ function ProofSignature({ proof, submit }: {
         autoComplete="off" autoCapitalize="none" spellCheck={false}
         onChange={event => setSignature(event.currentTarget.value)} />
     </label>
-    <button type="button" className="org-button" data-testid="proof-verify" disabled={!verify}
+    <button type="button" className="org-button" data-testid="proof-verify" disabled={!canWrite || !verify}
       onClick={() => { if (verify) submit(verify); }}>서명 확인</button>
   </>;
 }
 
 function OpenProof({ inventory, session, row, review, onAccessError }: Props) {
+  const issueSession = useContext(EnrollmentIssueSession);
+  const activeRevision = issueSession?.revision;
+  const revision = validSessionRevision(activeRevision) ? activeRevision : undefined;
+  const reportWriteAccessError = issueSession?.onAccessError ?? onAccessError;
+  const [staleRevision, setStaleRevision] = useState<string>();
+  const staleSession = staleRevision !== undefined && staleRevision === revision;
+  const canWrite = revision !== undefined && !staleSession;
   const [state, setState] = useState<EnrollmentProofState>({ kind: "loading" });
   const [recovery, setRecovery] = useState<EnrollmentOperation | null>(null);
   const operation = useRef<EnrollmentProofCommand["action"] | null>(null);
@@ -66,6 +78,7 @@ function OpenProof({ inventory, session, row, review, onAccessError }: Props) {
     operation.current = null;
     setRecovery(null);
     const current = createEnrollmentProofRequest(inventory, session, row, review, next => {
+      if (next.kind === "stale-session") setStaleRevision(next.revision);
       if (next.kind === "unconfirmed") setRecovery(operation.current);
       if (next.kind !== "loading") operation.current = null;
       setState(next);
@@ -78,9 +91,13 @@ function OpenProof({ inventory, session, row, review, onAccessError }: Props) {
     };
   }, [inventory, session, row, review, onAccessError]);
 
+  useLayoutEffect(() => {
+    request.current?.setSessionRevision(revision, reportWriteAccessError);
+  }, [inventory, session, row, review, onAccessError, revision, reportWriteAccessError]);
+
   const query = (body: EnrollmentProofCommand | null) => {
     if (body) {
-      if (operation.current !== null || state.kind !== "ready") return;
+      if (!canWrite || operation.current !== null || state.kind !== "ready") return;
       operation.current = body.action;
       setRecovery(null);
     }
@@ -97,14 +114,15 @@ function OpenProof({ inventory, session, row, review, onAccessError }: Props) {
         : state.kind === "unconfirmed" ? recovery && enrollmentRecovery(recovery, false)
         : state.kind !== "ready" && messages[state.kind]}
     </p>
+    {staleSession && state.kind !== "stale-session" && <p role="alert">{staleEnrollmentSessionMessage}</p>}
     {proof && recovery && <p role="status" data-testid="proof-reconciled">{enrollmentRecovery(recovery, true)}</p>}
-    {proof?.state === "pending" && <ProofSignature key={proof.nonce} proof={proof} submit={query} />}
+    {proof?.state === "pending" && <ProofSignature key={proof.nonce} proof={proof} submit={query} canWrite={canWrite} />}
     {proof?.state === "verified" && <EnrollmentCodePanel
       key={proof.verifiedAt} inventory={inventory} session={session} row={row}
       review={review} proof={proof} onAccessError={onAccessError} />}
     {proof && <>
       <p>새 질문을 만들면 이 계정의 기존 질문과 서명 확인 기록이 대체됩니다.</p>
-      <button type="button" className="org-button" data-testid="proof-challenge"
+      <button type="button" className="org-button" data-testid="proof-challenge" disabled={!canWrite}
         onClick={() => query({ action: "challenge", revision: review.revision })}>질문 생성</button>
     </>}
     {state.kind !== "denied" && <button type="button" className="org-button" data-testid="proof-refresh"

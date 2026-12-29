@@ -80,7 +80,7 @@ def prepare(path, config):
         stream.write("\n")
 
 
-def change(page, scope, asset, action):
+def change(page, scope, session_revision, asset, action):
     id_ = asset["id"]
     path = "/enrollment-reviews/" + id_
     current = api(page, path, revision=scope)
@@ -88,12 +88,14 @@ def change(page, scope, asset, action):
             and current["state"] == ("pending" if action == "approve" else "approved"),
             "Unexpected synthetic review state")
     status, result = page.evaluate(
-        """async ([url, scope, body]) => {
+        """async ([url, scope, sessionRevision, body]) => {
             const response = await fetch(url, {method: "POST", body: JSON.stringify(body),
-                headers: {"Content-Type": "application/json", "X-Rete-Scope-Revision": scope}});
+                headers: {"Content-Type": "application/json", "X-Rete-Scope-Revision": scope,
+                    "X-Rete-Session-Revision": sessionRevision}});
             return [response.status, await response.json()];
         }""",
-        [API + path, scope, dict(action=action, revision=current["revision"], spkiSha256=FINGERPRINTS[id_])],
+        [API + path, scope, session_revision,
+         dict(action=action, revision=current["revision"], spkiSha256=FINGERPRINTS[id_])],
     )
     require(status == 200 and result["actor"] == ACTOR
             and result["state"] == ("approved" if action == "approve" else "revoked"),
@@ -144,14 +146,23 @@ def check_page(page, expect, scope, body, matching, offset=0):
 
 def check_admin(page, expect):
     sign_in(page, ORIGIN, "u1")
-    session = api(page, "/me")
+    status, session, session_revision = page.evaluate(
+        """async url => {
+            const response = await fetch(url, {cache: "no-store"});
+            return [response.status, await response.json(), response.headers.get("X-Rete-Session-Revision")];
+        }""",
+        API + "/me",
+    )
+    require(status == 200, f"Unexpected administrator session HTTP {status}")
+    require(isinstance(session_revision, str) and re.fullmatch(r"[0-9a-f]{32}", session_revision),
+            "Missing or invalid administrator session revision")
     require(session["principal"]["role"] == "admin" and session.get("enrollmentAuditSupported") is True,
             "Missing administrator audit support")
     scope = session["scopeRevision"]
     inventory(page, scope, DEVICES)
     require(api(page, AUDIT, revision=scope)["total"] == 0, "Expected a fresh audit database")
-    approvals = [change(page, scope, asset, "approve") for asset in ASSETS]
-    revocations = [change(page, scope, asset, "revoke") for asset in ASSETS[:-1]]
+    approvals = [change(page, scope, session_revision, asset, "approve") for asset in ASSETS]
+    revocations = [change(page, scope, session_revision, asset, "revoke") for asset in ASSETS[:-1]]
     matching = list(reversed(approvals + revocations))
     page.get_by_test_id("nav-organization").click()
 
@@ -179,7 +190,7 @@ def check_admin(page, expect):
     cursor = load("reset", matching)
     for name in ("device", "site", "action"):
         expect(control(name)).to_have_value("")
-    matching.insert(0, change(page, scope, ASSETS[-1], "revoke"))
+    matching.insert(0, change(page, scope, session_revision, ASSETS[-1], "revoke"))
     require(capture(page, scope, control("next").click, status=400, cursor=cursor)
             == {"code": "cursor-expired"}, "Last revocation did not expire the cursor")
     expect(control("row")).to_have_count(0)

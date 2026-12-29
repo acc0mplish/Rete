@@ -10,6 +10,7 @@ import {
 import type { EnrollmentProofState, OnboardingReader } from "../../src/components/management/useOnboardingQueue.ts";
 
 const revision = "a".repeat(64);
+const sessionRevision = "d".repeat(32);
 const nonce = "b".repeat(64);
 const expiresAt = "2026-12-27T00:09:00.000Z";
 const review: EnrollmentReview = {
@@ -45,7 +46,7 @@ function setup(
   reply: (body: EnrollmentProofCommand | null) => Promise<EnrollmentProofResult>,
   account = session, item = row, approval = review,
 ) {
-  const calls: { body: EnrollmentProofCommand | null; signal?: AbortSignal }[] = [];
+  const calls: { body: EnrollmentProofCommand | null; signal?: AbortSignal; revision?: string | undefined }[] = [];
   const states: EnrollmentProofState[] = [];
   const errors: InventoryError[] = [];
   const inventory: OnboardingReader = {
@@ -53,12 +54,13 @@ function setup(
     enrollmentProof: async (id, body, options) => {
       assert.equal(id, item.id);
       assert.equal(options.scopeRevision, account.scopeRevision);
-      calls.push({ body, signal: options.signal });
+      if (!body) assert.equal(Object.hasOwn(options, "sessionRevision"), false);
+      calls.push({ body, signal: options.signal, revision: options.sessionRevision });
       return reply(body);
     },
   };
   const request = createEnrollmentProofRequest(
-    inventory, account, item, approval, state => states.push(state), error => errors.push(error),
+    inventory, account, item, approval, state => states.push(state), error => errors.push(error), sessionRevision,
   );
   return { inventory, request, calls, states, errors };
 }
@@ -173,4 +175,47 @@ test("access denial clears proof and blocks further requests", async () => {
   assert.deepEqual(calls.map(call => call.body), [null, verify]);
   assert.deepEqual(states.at(-1), { kind: "denied" });
   assert.deepEqual(errors, [error]);
+});
+
+test("missing and invalid session revisions allow GET but block challenge and verify", async () => {
+  const { request, calls } = setup(async () => ({ ok: true, data: pending }));
+  request.setSessionRevision(undefined);
+  await request.query(null);
+  for (const inactiveRevision of [undefined, "invalid"]) {
+    request.setSessionRevision(inactiveRevision);
+    await request.query(challenge);
+    await request.query(verify);
+  }
+  assert.deepEqual(calls.map(call => call.body), [null]);
+});
+
+test("replacing the session revision cancels a POST and ignores its late verified result", async () => {
+  const response = Promise.withResolvers<EnrollmentProofResult>();
+  const { request, calls, states } = setup(async body =>
+    body ? response.promise : { ok: true, data: pending });
+  await request.query(null);
+  const flight = request.query(verify);
+  assert.equal(calls.at(-1)?.revision, sessionRevision);
+  request.setSessionRevision(sessionRevision);
+  assert.equal(calls.at(-1)?.signal?.aborted, false);
+  assert.deepEqual(states.at(-1), { kind: "loading" });
+  request.setSessionRevision("e".repeat(32));
+  assert.equal(calls.at(-1)?.signal?.aborted, true);
+  response.resolve({ ok: true, data: verified });
+  await flight;
+  assert.deepEqual(states.at(-1), { kind: "unconfirmed" });
+  assert.deepEqual(calls.map(call => call.body), [null, verify]);
+});
+
+test("stale session warns separately and blocks POST even after an explicit GET", async () => {
+  const { request, calls, states } = setup(async body => body
+    ? { ok: false, error: { status: 409, code: "stale-session" } }
+    : { ok: true, data: pending });
+  await request.query(null);
+  await request.query(challenge);
+  assert.deepEqual(states.at(-1), { kind: "stale-session", revision: sessionRevision });
+  await request.query(null);
+  await request.query(verify);
+  assert.deepEqual(calls.map(call => call.body), [null, challenge, null]);
+  assert.equal(calls[1]?.revision, sessionRevision);
 });

@@ -6,7 +6,7 @@ import { parseBatchDevice } from './registry/batch-device.mjs';
 import { parseRetiredQuery } from './registry/retired.mjs';
 import { validServiceAuditSummaryQuery } from './registry/service-audit-summary.mjs';
 import { createEnrollmentCodeLimiter, enrollmentCodeRoutes } from './server/enrollment-code.mjs';
-import { enrollmentHoldRouteFor } from './server/enrollment-hold-route.mjs';
+import { enrollmentHoldRouteFor, requireCurrentSession } from './server/enrollment-hold-route.mjs';
 import { readConfig, resolveUi, validId, validateConfig } from './server/config.mjs';
 import {
   assignmentBody, assignmentOperationId, decodeSiteId, enrollmentExceptionBody, enrollmentProofBody, enrollmentReviewBody,
@@ -352,8 +352,19 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
       }
       const origins = req.headersDistinct.origin;
       if (origins?.length !== 1 || origins[0] !== origin) return rejectRequest(res, 403, 'forbidden');
-      const body = await readCommand(req);
-      const currentMember = authorizedMember(auth, registry, req, true);
+      const sessionBound = operation === 'enrollmentReview' || operation === 'enrollmentProof';
+      if (sessionBound) requireCurrentSession(auth, req);
+      let body;
+      let currentMember;
+      try {
+        body = await readCommand(req);
+      } finally {
+        if (sessionBound) {
+          currentMember = authorizedMember(auth, registry, req, true);
+          requireCurrentSession(auth, req);
+        }
+      }
+      currentMember ??= authorizedMember(auth, registry, req, true);
       return json(res, 200, registry[operation](currentMember, id, body));
     }
     if (req.method === 'POST' && path.startsWith(REPORT_CONTROLS)) {

@@ -1,11 +1,12 @@
-import { useEffect, useId, useState } from "react";
+import { useContext, useEffect, useId, useState } from "react";
+import { EnrollmentIssueSession } from "./EnrollmentIssueSession.ts";
 import { EnrollmentProofPanel } from "./EnrollmentProofPanel.tsx";
 import { enrollmentFingerprint } from "./enrollmentFingerprint.ts";
 import { enrollmentRecovery } from "./enrollmentRecovery.ts";
 import type {
   EnrollmentReview, EnrollmentReviewCommand, InventoryError, ManagementSession, OnboardingItem,
 } from "./contracts.ts";
-import { enrollmentReviewCommand, useEnrollmentReview } from "./useOnboardingQueue.ts";
+import { enrollmentReviewCommand, staleEnrollmentSessionMessage, useEnrollmentReview } from "./useOnboardingQueue.ts";
 import type { OnboardingReader } from "./useOnboardingQueue.ts";
 import "./enrollmentReview.css";
 
@@ -27,13 +28,15 @@ const errors = {
   unavailable: "사전 승인 기록을 조회하지 못했습니다. 연결을 확인한 뒤 다시 조회해 주세요.",
   unconfirmed: "변경 결과를 확인하지 못했습니다. 다시 전송하지 말고 먼저 다시 조회해 주세요.",
   mismatch: "응답의 조직, 사업장 또는 자산 정보를 확인할 수 없습니다.",
+  "stale-session": staleEnrollmentSessionMessage,
   stale: "사전 승인 정보가 변경되었습니다. 다시 조회해 주세요.",
   invalid: "사전 승인 요청이 거부되었습니다. 다시 조회한 뒤 현재 상태와 지문을 확인해 주세요.",
   denied: "사전 승인 기록에 접근할 권한이 없습니다.",
 };
 
-function ReviewActions({ review, submit }: {
+function ReviewActions({ review, submit, canWrite }: {
   readonly review: EnrollmentReview;
+  readonly canWrite: boolean;
   readonly submit: (command: EnrollmentReviewCommand) => void;
 }) {
   const [input, setInput] = useState("");
@@ -55,7 +58,7 @@ function ReviewActions({ review, submit }: {
       {fingerprintFeedback[fingerprint]}
     </p>
     <button className="org-button" type="button" data-testid="enrollment-approve"
-      disabled={!approval} onClick={() => { if (approval) submit(approval); }}>
+      disabled={!canWrite || !approval} onClick={() => { if (approval) submit(approval); }}>
       사전 승인
     </button>
   </>;
@@ -68,11 +71,11 @@ function ReviewActions({ review, submit }: {
       철회로 이미 등록된 기기의 세션이 종료됐는지 확인할 수 없습니다.
     </p>
     <div className="onboarding-actions">
-      <button className="org-button" type="button" data-testid="enrollment-confirm-revoke"
+      <button className="org-button" type="button" data-testid="enrollment-confirm-revoke" disabled={!canWrite}
         onClick={() => { if (revocation) submit(revocation); }}>철회 확인</button>
       <button className="org-button" type="button" onClick={() => setConfirmed(false)}>취소</button>
     </div>
-  </> : <button className="org-button" type="button" data-testid="enrollment-revoke"
+  </> : <button className="org-button" type="button" data-testid="enrollment-revoke" disabled={!canWrite}
     onClick={() => setConfirmed(true)}>철회</button>;
 }
 
@@ -82,7 +85,10 @@ export function EnrollmentReviewPanel({ inventory, session, row, onAccessError }
   readonly row: OnboardingItem;
   readonly onAccessError: (error: InventoryError) => void;
 }) {
-  const { state, query, version } = useEnrollmentReview(inventory, session, row, onAccessError);
+  const issueSession = useContext(EnrollmentIssueSession);
+  const { state, query, version, staleSession, canWrite } = useEnrollmentReview(
+    inventory, session, row, onAccessError, issueSession?.revision, issueSession?.onAccessError,
+  );
   const [submitted, setSubmitted] = useState<EnrollmentReviewCommand["action"] | null>(null);
   const [reconciling, setReconciling] = useState<EnrollmentReviewCommand["action"] | null>(null);
 
@@ -91,6 +97,7 @@ export function EnrollmentReviewPanel({ inventory, session, row, onAccessError }
   }, [state.kind]);
 
   function submit(command: EnrollmentReviewCommand) {
+    if (!canWrite || state.kind !== "ready") return;
     setReconciling(null);
     setSubmitted(command.action);
     void query(command);
@@ -106,6 +113,7 @@ export function EnrollmentReviewPanel({ inventory, session, row, onAccessError }
     <section className="enrollment-review" aria-label="공개키 사전 승인">
       <p>관리자의 의사를 기록합니다. 기기 등록, 인증서 검증, 보고 또는 원격 접속 권한 부여는 이루어지지 않습니다.
         수동 등록에는 기존 인증서 검증이 필요합니다.</p>
+      {staleSession && state.kind !== "stale-session" && <p role="alert">{staleEnrollmentSessionMessage}</p>}
       {state.kind === "loading" ? <p role="status">사전 승인 기록을 확인하는 중입니다.</p>
         : state.kind === "ready" ? <>
           <p data-testid="enrollment-state" role="status">{stateLabels[state.review.state]}</p>
@@ -122,7 +130,7 @@ export function EnrollmentReviewPanel({ inventory, session, row, onAccessError }
           {reconciling && <p role="status" data-testid="enrollment-reconciled">
             {enrollmentRecovery(reconciling, true)}
           </p>}
-          <ReviewActions key={version} review={state.review} submit={submit} />
+          <ReviewActions key={version} review={state.review} submit={submit} canWrite={canWrite} />
           <EnrollmentProofPanel key={JSON.stringify([
             session.organization.id, session.principal.id, session.scopeRevision, row.id, row.siteId, state.review.revision,
           ])} inventory={inventory} session={session} row={row} review={state.review} onAccessError={onAccessError} />

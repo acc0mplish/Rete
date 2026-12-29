@@ -61,7 +61,7 @@ export function enrollmentProofError(status: number, value: unknown) {
   if (status === 400 && value.code === "invalid-enrollment-proof") {
     return { status, code: value.code } as const;
   }
-  if (status === 409 && value.code === "stale-enrollment-proof") {
+  if (status === 409 && (value.code === "stale-enrollment-proof" || value.code === "stale-session")) {
     return { status, code: value.code } as const;
   }
   return null;

@@ -440,7 +440,7 @@ export const inventory: Inventory<LiveInventoryRequest> = {
       return { ok: false, error: UNAVAILABLE };
     }
   },
-  async enrollmentProof(id, body, { signal, scopeRevision }): Promise<EnrollmentProofResult> {
+  async enrollmentProof(id, body, { signal, scopeRevision, sessionRevision }): Promise<EnrollmentProofResult> {
     signal?.throwIfAborted();
     if (typeof id !== "string" || !DEVICE_ID.test(id)) {
       return { ok: false, error: { status: 404, code: "not-found" } };
@@ -453,6 +453,10 @@ export const inventory: Inventory<LiveInventoryRequest> = {
       const headers = new Headers({ Accept: "application/json", "X-Rete-Scope-Revision": scopeRevision });
       const options: RequestInit = { ...REQUEST_OPTIONS, headers, signal, method: "GET" };
       if (command !== null) {
+        if (!validSessionRevision(sessionRevision)) {
+          return { ok: false, error: responseError(401, undefined) };
+        }
+        headers.set(SESSION_REVISION_HEADER, sessionRevision);
         headers.set("Content-Type", "application/json");
         options.method = "POST";
         options.referrerPolicy = "strict-origin";
@@ -478,7 +482,7 @@ export const inventory: Inventory<LiveInventoryRequest> = {
       return { ok: false, error: UNAVAILABLE };
     }
   },
-  async enrollmentReview(id, body, { signal, scopeRevision }): Promise<EnrollmentReviewResult> {
+  async enrollmentReview(id, body, { signal, scopeRevision, sessionRevision }): Promise<EnrollmentReviewResult> {
     signal?.throwIfAborted();
     if (typeof id !== "string" || !DEVICE_ID.test(id)) {
       return { ok: false, error: { status: 404, code: "not-found" } };
@@ -491,6 +495,10 @@ export const inventory: Inventory<LiveInventoryRequest> = {
       const headers = new Headers({ Accept: "application/json", "X-Rete-Scope-Revision": scopeRevision });
       const options: RequestInit = { ...REQUEST_OPTIONS, headers, signal, method: "GET" };
       if (command !== null) {
+        if (!validSessionRevision(sessionRevision)) {
+          return { ok: false, error: responseError(401, undefined) };
+        }
+        headers.set(SESSION_REVISION_HEADER, sessionRevision);
         headers.set("Content-Type", "application/json");
         options.method = "POST";
         options.referrerPolicy = "strict-origin";

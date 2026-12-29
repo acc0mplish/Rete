@@ -330,40 +330,72 @@ export function enrollmentReviewCommand(
   return { action, revision: review.revision, spkiSha256: review.spkiSha256 };
 }
 
+export const staleEnrollmentSessionMessage =
+  "로그인 세션이 변경되었습니다. 페이지를 새로고침한 뒤 등록 검토를 다시 확인해 주세요.";
+
 type ReviewState =
-  | { kind: "loading" | "missing" | "unavailable" | "unconfirmed" | "mismatch" | "stale" | "invalid" | "denied" }
+  | { kind: "loading" | "missing" | "unavailable" | "unconfirmed" | "mismatch" | "stale" | "stale-session" | "invalid" | "denied" }
   | { kind: "ready"; review: EnrollmentReview };
 
 export function useEnrollmentReview(
   inventory: OnboardingReader, session: ManagementSession, row: OnboardingItem,
   onAccessError: (error: InventoryError) => void,
+  sessionRevision?: string, onWriteAccessError = onAccessError,
 ) {
   const [state, setState] = useState<ReviewState>({ kind: "loading" });
   const [version, setVersion] = useState(0);
   const active = useRef<AbortController | null>(null);
+  const write = useRef({ sessionRevision, onWriteAccessError });
+  const activeWrite = useRef<AbortController | null>(null);
+  const stale = useRef<string | undefined>(undefined);
+  const [staleRevision, setStaleRevision] = useState<string>();
+
+  useLayoutEffect(() => {
+    if (write.current.sessionRevision !== sessionRevision && activeWrite.current) {
+      const controller = activeWrite.current;
+      activeWrite.current = null;
+      active.current = null;
+      controller.abort();
+      setState({ kind: "unconfirmed" });
+    }
+    write.current = { sessionRevision, onWriteAccessError };
+  }, [sessionRevision, onWriteAccessError]);
+
   const { id, siteId } = row;
   const { scopeRevision, organization, principal } = session;
   const supported = canReviewEnrollment(inventory, session, row);
 
   const query = useCallback(async (body: EnrollmentReviewCommand | null) => {
     if (active.current || !supported || !inventory.enrollmentReview) return;
+    const { sessionRevision, onWriteAccessError } = write.current;
+    if (body && (!validSessionRevision(sessionRevision) || stale.current === sessionRevision)) return;
     const controller = new AbortController();
+    if (body) activeWrite.current = controller;
     active.current = controller;
     setVersion(current => current + 1);
     setState({ kind: "loading" });
     let result: EnrollmentReviewResult = UNAVAILABLE;
     try {
-      result = await inventory.enrollmentReview(id, body, { scopeRevision, signal: controller.signal });
+      const options = { scopeRevision, signal: controller.signal, ...(body ? { sessionRevision } : {}) };
+      result = await inventory.enrollmentReview(id, body, options);
     } catch {
       // A write may have reached the server even if its response was lost.
     }
     if (!result.ok && (result.error.status === 401 || result.error.status === 403)) {
-      onAccessError(result.error);
+      if (activeWrite.current === controller) activeWrite.current = null;
+      (body ? onWriteAccessError : onAccessError)(result.error);
       if (active.current === controller) setState({ kind: "denied" });
       return;
     }
     if (active.current !== controller) return;
     active.current = null;
+    activeWrite.current = null;
+    if (body && !result.ok && result.error.status === 409 && result.error.code === "stale-session") {
+      stale.current = sessionRevision;
+      setStaleRevision(sessionRevision);
+      setState({ kind: "stale-session" });
+      return;
+    }
     if (result.ok) {
       const matches = matchesEnrollmentReview(result.data, organization.id, { id, siteId }, body, principal.id);
       setState(matches ? { kind: "ready", review: result.data } : { kind: body ? "unconfirmed" : "mismatch" });
@@ -382,11 +414,13 @@ export function useEnrollmentReview(
     return () => {
       const controller = active.current;
       active.current = null;
+      activeWrite.current = null;
       controller?.abort();
     };
   }, [query]);
 
-  return { state, query, version };
+  const staleSession = staleRevision !== undefined && staleRevision === sessionRevision;
+  return { state, query, version, staleSession, canWrite: validSessionRevision(sessionRevision) && !staleSession };
 }
 
 export function canProveEnrollment(
@@ -438,14 +472,19 @@ function matchesEnrollmentProof(proof: EnrollmentProof, review: EnrollmentReview
 
 export type EnrollmentProofState =
   | { kind: "loading" | "missing" | "unavailable" | "unconfirmed" | "stale" | "invalid" | "denied" }
+  | { kind: "stale-session"; revision: string }
   | { kind: "ready"; proof: EnrollmentProof };
 
 export function createEnrollmentProofRequest(
   inventory: OnboardingReader, session: ManagementSession, row: OnboardingItem, review: EnrollmentReview,
   publish: (state: EnrollmentProofState) => void, onAccessError: (error: InventoryError) => void,
+  sessionRevision?: string,
 ) {
   let active: AbortController | null = null;
   let closed = false;
+  let writing = false;
+  let staleRevision: string | undefined;
+  let onWriteAccessError = onAccessError;
   let state: EnrollmentProofState = { kind: "loading" };
 
   function update(next: EnrollmentProofState) {
@@ -454,6 +493,17 @@ export function createEnrollmentProofRequest(
   }
 
   return {
+    setSessionRevision(revision: string | undefined, reportAccessError = onAccessError) {
+      if (sessionRevision !== revision && active && writing) {
+        const controller = active;
+        active = null;
+        writing = false;
+        controller.abort();
+        update({ kind: "unconfirmed" });
+      }
+      sessionRevision = revision;
+      onWriteAccessError = reportAccessError;
+    },
     close() {
       closed = true;
       active?.abort();
@@ -462,18 +512,23 @@ export function createEnrollmentProofRequest(
     async query(body: EnrollmentProofCommand | null) {
       if (closed || active || state.kind === "denied" || !inventory.enrollmentProof ||
           !canProveEnrollment(inventory, session, row, review)) return;
-      if (body && (state.kind !== "ready" || body.revision !== review.revision ||
+      const revision = sessionRevision;
+      const reportAccessError = body ? onWriteAccessError : onAccessError;
+      if (body && (!validSessionRevision(revision) || staleRevision === revision || state.kind !== "ready" ||
+          body.revision !== review.revision ||
           (body.action === "verify" && (body.nonce !== state.proof.nonce ||
             !enrollmentProofVerification(state.proof, body.publicKey, body.signature))))) return;
 
       const controller = new AbortController();
       active = controller;
+      writing = body !== null;
       update({ kind: "loading" });
       let result: EnrollmentProofResult = UNAVAILABLE;
       try {
-        result = await inventory.enrollmentProof(row.id, body, {
-          scopeRevision: session.scopeRevision, signal: controller.signal,
-        });
+        const options = {
+          scopeRevision: session.scopeRevision, signal: controller.signal, ...(body ? { sessionRevision: revision } : {}),
+        };
+        result = await inventory.enrollmentProof(row.id, body, options);
       } catch {
         // A POST can commit before its response is lost.
       }
@@ -481,13 +536,21 @@ export function createEnrollmentProofRequest(
         // The parent only applies access errors to the session that started the request.
         if (active === controller) {
           active = null;
+          writing = false;
           update({ kind: "denied" });
         }
-        onAccessError(result.error);
+        reportAccessError(result.error);
         return;
       }
       if (active !== controller) return;
       active = null;
+      writing = false;
+      if (body && revision !== undefined && !result.ok &&
+          result.error.status === 409 && result.error.code === "stale-session") {
+        staleRevision = revision;
+        update({ kind: "stale-session", revision });
+        return;
+      }
       if (result.ok && matchesEnrollmentProof(result.data, review, body)) {
         update({ kind: "ready", proof: result.data });
         return;
