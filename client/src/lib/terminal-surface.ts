@@ -1,7 +1,7 @@
 import { encodeTerminalFrame, validRgbFrame } from "./terminal-graphics.ts";
 import type { RgbFrame, TerminalProtocol } from "./terminal-graphics.ts";
-import { sampleTerminalViewport } from "./terminal-viewport.ts";
-import type { TerminalViewport } from "./terminal-viewport.ts";
+import { displayToSource, sampleTerminalViewport } from "./terminal-viewport.ts";
+import type { TerminalPoint, TerminalViewport } from "./terminal-viewport.ts";
 
 export interface TerminalEligibility {
   readonly featureEnabled: boolean;
@@ -31,15 +31,22 @@ const messages = {
     ko: "직접 연결된 TTY의 Kitty 또는 Sixel 지원이 확인되지 않았습니다.",
   },
   "invalid-frame": { en: "Invalid RGB frame or viewport.", ko: "RGB 프레임 또는 표시 영역이 잘못되었습니다." },
+  "invalid-input": {
+    en: "Pointer position is outside the terminal viewport.",
+    ko: "포인터 위치가 터미널 표시 영역을 벗어났습니다.",
+  },
 } as const;
 
 type TerminalFailure = keyof typeof messages;
-type TerminalRejection = {
+export type TerminalRejection = {
   readonly ok: false;
   readonly reason: TerminalFailure;
   readonly message: string;
 };
-type TerminalResult = { readonly ok: true; readonly protocol: TerminalProtocol } | TerminalRejection;
+export type TerminalResult = { readonly ok: true; readonly protocol: TerminalProtocol } | TerminalRejection;
+export type TerminalInputResult =
+  | { readonly ok: true; readonly point: TerminalPoint }
+  | TerminalRejection;
 
 export type TerminalLanguage = "en" | "ko";
 
@@ -71,14 +78,29 @@ export function createTerminalSurface(
   language: TerminalLanguage = "en",
 ) {
   let revoked = false;
+  function authorize(): TerminalResult {
+    if (revoked) return rejected("revoked", language);
+    const { access, capabilities } = readState();
+    if (revoked) return rejected("revoked", language);
+    const result = eligible(access)
+      ? selectTerminalProtocol(capabilities, language) : rejected("not-eligible", language);
+    return revoked ? rejected("revoked", language) : result;
+  }
+
   return {
     revoke() { revoked = true; },
+    attach: authorize,
+    input(view: TerminalViewport, point: TerminalPoint): TerminalInputResult {
+      const selected = authorize();
+      if (!selected.ok) return selected;
+      const source = displayToSource(view, point);
+      const live = authorize();
+      if (!live.ok) return live;
+      if (!source) return rejected("invalid-input", language);
+      return { ok: true, point: source };
+    },
     render(frame: RgbFrame, viewport?: TerminalViewport): TerminalResult {
-      if (revoked) return rejected("revoked", language);
-      const { access, capabilities } = readState();
-      if (revoked) return rejected("revoked", language);
-      if (!eligible(access)) return rejected("not-eligible", language);
-      const selected = selectTerminalProtocol(capabilities, language);
+      const selected = authorize();
       if (!selected.ok) return selected;
       if (!validRgbFrame(frame)) return rejected("invalid-frame", language);
 
@@ -92,7 +114,9 @@ export function createTerminalSurface(
         }
       }
       const graphics = encodeTerminalFrame(selected.protocol, displayFrame);
-      if (revoked) return rejected("revoked", language);
+      const live = authorize();
+      if (!live.ok) return live;
+      if (live.protocol !== selected.protocol) return rejected("unsupported", language);
       write(graphics);
       return selected;
     },
