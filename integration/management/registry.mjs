@@ -49,6 +49,8 @@ import { createPreviewTargets } from './registry/policy-preview-targets.mjs'
 import { createPreflightStore, reconcilePreflight } from './registry/preflight-store.mjs'
 import { createReceiptHistory, reconcileReceiptAudit } from './registry/receipt-history.mjs'
 import { reconcileReceipts } from './registry/receipts.mjs'
+import { createRelayAlerts } from './registry/relay-alerts.mjs'
+import { createStoredReportBindingVerifier } from './registry/report-binding-verification.mjs'
 import { createReportCertificates, reconcileReportCertificates } from './registry/report-certificate.mjs'
 import { createReportControl, reconcileReportControl } from './registry/report-control.mjs'
 import { createReportLease, reconcileReportLease } from './registry/report-lease.mjs'
@@ -361,15 +363,7 @@ export function createRegistry(config) {
       return saved
     }
 
-    function verifyStoredReportBinding(saved, stored) {
-      if (!stored || stored.id !== saved.id || stored.generation !== saved.generation ||
-          stored.fingerprint !== saved.fingerprint || stored.site !== saved.site ||
-          stored.binding !== saved.binding || stored.report_suspended !== saved.report_suspended ||
-          stored.report_control_revision !== saved.report_control_revision) {
-        fail(503, 'unavailable')
-      }
-      checkActiveBinding(stored)
-    }
+    const verifyStoredReportBinding = createStoredReportBindingVerifier(checkActiveBinding)
 
     function scope(member) {
       if (!member) fail(401, 'unauthenticated')
@@ -395,6 +389,9 @@ export function createRegistry(config) {
     const authorizeFieldRecovery = createFieldRecoveryAuthorization(db)
     const fieldReturn = createFieldReturn(db)
     const readScopedDevices = allowed => active.all().filter(saved => inScope(saved, allowed))
+    const relayAlerts = createRelayAlerts({
+      db, organizationId: organization.id, scope, transact, devices, readScopedDevices, checkActiveBinding,
+    })
     const readGroupChanges = createGroupChanges(db, organization.id, readScopedDevices)
     const readGroupPolicy = createGroupPolicyReader(db)
     const receiptHistory = createReceiptHistory(db, organization.id, readScopedDevices)
@@ -477,6 +474,7 @@ export function createRegistry(config) {
         withActiveGrant, readScopedDevices,
       }),
       teamBook,
+      relayAlerts: relayAlerts.read,
       teamBookAudit: createTeamBookAudit({ db, organizationId: organization.id, scope, transact }),
       serviceAuditSummary: createServiceAuditSummary({ db, organizationId: organization.id, scope, transact }),
       ...createServiceInventory({ ...serviceScope, targets, readStatuses: features.readStatuses }),
@@ -813,6 +811,7 @@ export function createRegistry(config) {
           const receivedAt = new Date().toISOString()
           const recheckRecovery = reportRecovery.write(saved, body.sequence, receivedAt)
           requireReportWrite(updateReport.run(body.sequence, body.os, body.version, receivedAt, body.id))
+          const verifyRelayAlert = relayAlerts.write(saved, body, receivedAt)
           reportCertificates.write(binding, body.sequence, receivedAt, certificateExpiresAt)
           const reportedFeatures = Object.hasOwn(body, 'features') ? body.features : undefined
           const observation = Object.hasOwn(body, 'policyObservation') ? body.policyObservation : undefined
@@ -841,6 +840,7 @@ export function createRegistry(config) {
           }
           preflight.verify(binding, body.sequence, receivedAt, body.os, body.version, reportedPreflight)
           verifyFirstReceipt?.()
+          verifyRelayAlert()
           return { accepted: true }
         })
       },

@@ -15,6 +15,7 @@ import {
   reportControlBody, reportLeaseBody, reportReadinessBody, reportWatchBody, RequestError, serveStatic, siteReviewBody, target, teamBookBody,
   validClientQuery, validOperationId, watchBatchBody, watchRetryBody,
 } from './server/http.mjs';
+import { hasBody, relayAlertsRoute } from './server/relay-alerts-route.mjs';
 import {
   hasServiceBearer, SERVICE_INVENTORY_PATH, SERVICE_POLICY_PATH, SERVICE_WATCHES_PATH,
   serviceInventoryRoute, servicePolicyRoute, serviceWatchesRoute,
@@ -68,10 +69,6 @@ const TLS_OPTIONS = {
   handshakeTimeout: 5000,
   keepAliveTimeout: 5000,
 };
-
-function hasBody(req) {
-  return req.headers['transfer-encoding'] !== undefined || Number(req.headers['content-length']) > 0;
-}
 
 function handleFailure(res, error) {
   if (res.destroyed || res.writableEnded) return;
@@ -248,6 +245,9 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
     if (serviceRoute) return serviceRoute(req, res, params);
     if ((path === API || path.startsWith(`${API}/`)) && hasServiceBearer(req)) {
       return rejectRequest(res, 401, 'unauthenticated');
+    }
+    if (path === `${API}/relay-alerts`) {
+      return relayAlertsRoute(registry, () => authorizedMember(auth, registry, req, true), req, res, path, params);
     }
     if (path === `${API}/my-logins`) {
       if (req.method !== 'GET' && req.method !== 'POST') return rejectRequest(res, 404, 'not-found');

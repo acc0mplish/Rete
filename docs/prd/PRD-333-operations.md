@@ -1,0 +1,13 @@
+# PRD-333 조직 중계 실패 보고와 묶음 조회 (#72 #59 #64)
+관리 mTLS 기존 보고 선택 필드 relayObservation은 정확히 {pool,status}. pool은 조직 내 운영자가 배정한 중계 번호 1..65535 정수, status는 failed 또는 ok. 주소·자유문 금지. 단말 자가 보고이며 실제 장애 확정 아님. GET /api/management/relay-alerts (쿼리·본문 없음, 기존 scopeRevision 인증, 관리자 전용) → 정확히 {scopeRevision,asOf,items:[{pool,affected,lastAt}]}. 시간은 서버 UTC ISO 밀리초. 현 활성 등록 세대와 사업장 범위에 한정, 보고 정지 제외, 최신 보고 중 최근 5분(asOf-300000,asOf] 이내 failed만 집계. pool 숫자 오름차순·중복 없음, affected 양의 안전 정수, lastAt 그룹 내 최신 실패 수신 시각. 같은 기기 반복은 한 번만. 정상·필드 생략·만료는 목록에서 제외하되 복구 판정은 하지 않는다. 개인 사용·기존 보고 호환. 외부 알림·실제 에이전트 자동 관측은 후속.
+A1 integration/management 아래 registry/validation.mjs, registry.mjs, server.mjs 단독. 기존 보고 허용 목록과 트랜잭션, 조직 관리자 GET 연결. A2의 createRelayAlerts({db,organizationId:organization.id,scope,transact})를 초기화, 반환 객체 write(saved,body,receivedAt)를 기존 report 트랜잭션 안에서 호출, read(member,params)를 registry.relayAlerts(member,params)로 노출. 기존 구조 길이 제한 준수.
+A2 registry/relay-alerts.mjs 신규 단독. export function createRelayAlerts({db,organizationId,scope,transact})가 테이블·트리거 초기화, {write,read} 제공. binding 기준 하나만 보관, assignment 삭제·재결속 시 정리. 허용 범위·sequence·received_at·활성·정지 확인. 관리자만 열람, 쿼리 거부, service-audit-summary처럼 조회 감사 relay_alert_read_audit 테이블에 actor_hash, organization_id, recorded_at, returned_count(그룹 수) 기록 실패 시 응답 금지. 저장 실패 롤백, 손상값 거부.
+A3 integration/management/relay-alerts.test.mjs 신규 단독. 공개 registry로 20대 동시 실패·반복·다른 pool·정상·생략·정지·세대/사업장·기한·부정 입력·권한·감사 실패와 재시작 검사. 메인 RED 후 A1 A2 개시.
+검토 반영. A1 server/config.mjs 추가 소유. 서버 devices 각 항목의 선택 relayPool을 1..65535 정수로 제한. A1은 createRelayAlerts에 devices(Map), readScopedDevices, checkActiveBinding 추가 전달. A2 write는 relayObservation을 보내고 현재 devices의 relayPool 미지정·불일치면 400 invalid-report, 생략 보고는 기존대로. 재시작 때 배정 변경·해제된 과거 표본 정리, 조회에서도 배정·바인딩 재확인. A2 write가 검증 함수를 반환, A1이 report 트랜잭션 성공 반환 직전 호출해 무시·변조·삭제 누락 시 롤백. A3 위 계약(테이블 relay_observation, binding, sequence, received_at, pool, status) 검증. 메인이 실제 임시 mTLS 전송, GET 거부·쿼리·본문과 OIDC UI 연결 검증.
+A3 테스트 전용 tests/relay-alerts-fixture.mjs 및 tests/relay-alerts-integrity.mjs 분리 승인.
+구조 분리 승인. A1 입력·기존 바인딩 검증·라우트는 relay-observation-input.mjs, report-binding-verification.mjs, relay-alerts-route.mjs에 분리한다. A2 SQLite 저장과 정리는 relay-alert-store.mjs에 둔다.
+
+## 운영 적용
+1. 조직의 devices 항목에 같은 중계를 사용하는 기기끼리 동일한 relayPool 번호를 설정한다. 같은 조직의 다른 중계에는 다른 번호를 할당한다. 운영 환경에서 이 설정을 배포하기 전에 구성과 설치본 등록 세대를 대조한다.
+2. 기존 인증된 보고 본문에 예를 들어 `"relayObservation":{"pool":9,"status":"failed"}`를 포함한다. 정상 표본은 같은 번호와 ok를 사용한다. 미배정이나 불일치 시 해당 보고 전체가 거부되므로 자동 보고기 배포 전에 서버 배정을 확인한다. 관측하지 않은 보고에서는 필드를 생략한다.
+3. 조직 관리 화면에서 중계 실패 카드를 열고 다시 조회한다. 5분이 지나면 기존 화면을 다시 조회해야 한다. 영향 대수는 고유 설치본 수로, 품질 측정·장애 종료·통지 이력은 별개다. 관리 서버로 보고 자체가 불가능한 기기는 이 집계에 잡히지 않을 수 있다.

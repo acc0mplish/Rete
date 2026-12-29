@@ -3,6 +3,7 @@ import { isAbsolute, join } from 'node:path';
 import { validEnrollmentCandidates } from '../registry/enrollment-review.mjs';
 import { validMemberTeams } from '../registry/member-teams.mjs';
 import { validateOutages } from '../registry/outages.mjs';
+import { validRelayPool } from '../registry/relay-observation-input.mjs';
 import { validPlannedAssets, validVersionTargets } from '../registry/validation.mjs';
 import { validateServiceReaders } from './service-readers.mjs';
 
@@ -107,6 +108,7 @@ export function validateConfig(config) {
     requireField(object(device) && validId(device.id) && nonempty(device.name) &&
       siteIds.has(device.site) && positiveInteger(device.generation) &&
       typeof device.fingerprint === 'string' && /^[0-9a-f]{64}$/.test(device.fingerprint), 'devices');
+    requireField(!Object.hasOwn(device, 'relayPool') || validRelayPool(device.relayPool), 'devices.relayPool');
     unique(deviceIds, device.id, 'device ID');
     unique(fingerprints, device.fingerprint, 'device fingerprint');
   }

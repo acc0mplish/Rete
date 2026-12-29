@@ -1,6 +1,7 @@
 import { validFeatures } from './features.mjs'
 import { validPolicyObservation } from './policy-observation.mjs'
 import { validPreflight } from './preflight.mjs'
+import { validRelayObservation } from './relay-observation-input.mjs'
 
 const idPattern = /^[A-Za-z0-9_-]{1,64}$/
 const siteIdPattern = /^[\p{L}\p{M}\p{N} _-]{1,64}$/u
@@ -81,8 +82,9 @@ export function validReportEvidence(body) {
   const hasDesktopBuild = Object.hasOwn(body, 'desktopBuild')
   const hasPreflight = Object.hasOwn(body, 'preflight')
   const hasPolicyObservation = Object.hasOwn(body, 'policyObservation')
+  const hasRelayObservation = Object.hasOwn(body, 'relayObservation')
   const buildFields = Number(hasFeatures) + Number(hasFrontendBuild) + Number(hasDesktopBuild)
-  const extraFields = buildFields + Number(hasPreflight) + Number(hasPolicyObservation)
+  const extraFields = buildFields + Number(hasPreflight) + Number(hasPolicyObservation) + Number(hasRelayObservation)
   return buildFields <= 1 &&
     Reflect.ownKeys(body).length === reportFields.length + extraFields &&
     (!hasFeatures || validFeatures(body.features)) &&
@@ -90,7 +92,8 @@ export function validReportEvidence(body) {
     (!hasDesktopBuild || (validDesktopBuild(body.desktopBuild) &&
       body.desktopBuild.os === body.os && body.desktopBuild.version === body.version)) &&
     (!hasPreflight || validPreflight(body.os, body.preflight)) &&
-    (!hasPolicyObservation || validPolicyObservation(body.policyObservation))
+    (!hasPolicyObservation || validPolicyObservation(body.policyObservation)) &&
+    (!hasRelayObservation || validRelayObservation(body.relayObservation))
 }
 
 export function validateReport(body) {

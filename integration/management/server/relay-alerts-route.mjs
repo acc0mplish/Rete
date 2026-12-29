@@ -1,0 +1,12 @@
+import { json, rejectRequest } from './http.mjs';
+
+export function hasBody(req) {
+  return req.headers['transfer-encoding'] !== undefined || Number(req.headers['content-length']) > 0;
+}
+
+export function relayAlertsRoute(registry, authorize, req, res, path, params) {
+  if (req.method !== 'GET') return rejectRequest(res, 404, 'not-found');
+  const member = authorize();
+  if (req.url !== path || hasBody(req)) return rejectRequest(res, 400, 'invalid-query');
+  return json(res, 200, registry.relayAlerts(member, params));
+}
