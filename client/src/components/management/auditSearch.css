@@ -1,0 +1,27 @@
+.audit-search-filters,
+.audit-search-filters label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--klic-component-field-spacing-internal);
+}
+
+.audit-search-filters {
+  margin-block-start: var(--klic-component-card-spacing-default);
+}
+
+.audit-search-filters select {
+  box-sizing: border-box;
+  min-inline-size: 0;
+  inline-size: 100%;
+  min-block-size: var(--klic-component-input-size-default-height);
+  padding-inline: var(--klic-component-field-spacing-internal);
+  border: 1px solid var(--klic-component-input-border-default);
+  border-radius: var(--klic-component-card-radius-default);
+  background: var(--klic-component-card-background-default);
+  color: var(--klic-component-block-color-text);
+  font: inherit;
+}
+
+.audit-search-event {
+  display: block;
+}

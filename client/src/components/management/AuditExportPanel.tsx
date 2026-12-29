@@ -4,15 +4,12 @@ import {
 } from "../../../management/auditPreview.ts";
 import type { AuditPreview, AuditQuery } from "../../../management/auditPreview.ts";
 import type { InventoryError, ScopeRevision } from "./contracts.ts";
+import { AuditRowSearch } from "./AuditRowSearch.tsx";
 import "./auditExport.css";
 
 type Snapshot = Readonly<{ preview: AuditPreview; query: AuditQuery; started: number; tick: number }>;
 type Status = { kind: "idle" | "loading" | "exporting" | "saved" } | { kind: "error"; text: string };
 
-const fields = [
-  ["source", "출처"], ["sequence", "순번"], ["receivedAt", "수신 시각 (ms)"],
-  ["timestamp", "기록 시각"], ["event", "이벤트"], ["module", "모듈"], ["reason", "사유"],
-] as const;
 const EXPIRED = { kind: "error", text: "미리보기가 만료되었습니다. 다시 조회해 주세요." } as const;
 
 function remaining({ started, tick }: Snapshot): number {
@@ -20,13 +17,20 @@ function remaining({ started, tick }: Snapshot): number {
   return wallAge < 0 ? 0 : AUDIT_PREVIEW_LIFETIME - Math.max(wallAge, performance.now() - tick);
 }
 
-export function AuditExportPanel({ id, generation, route, scopeRevision, onAccessError }: {
+type Props = {
   id: string;
   generation: number;
   route: string;
   scopeRevision: ScopeRevision;
   onAccessError: (error: InventoryError) => void;
-}) {
+};
+
+export function AuditExportPanel(props: Props) {
+  const { id, generation, route, scopeRevision } = props;
+  return <ScopedAuditExportPanel key={JSON.stringify([id, generation, route, scopeRevision])} {...props} />;
+}
+
+function ScopedAuditExportPanel({ id, generation, route, scopeRevision, onAccessError }: Props) {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [status, setStatus] = useState<Status>({ kind: "idle" });
   const active = useRef(false);
@@ -148,14 +152,8 @@ export function AuditExportPanel({ id, generation, route, scopeRevision, onAcces
       {busy && <p role="status">{status.kind === "loading" ? "감사 기록을 불러오는 중입니다." : "내보내기를 확인하는 중입니다."}</p>}
       {status.kind === "saved" && <p role="status">JSON 다운로드를 시작했습니다.</p>}
       {snapshot && <>
-        <p role="status">{snapshot.preview.rows.length === 0 ? "감사 기록이 없습니다." : `감사 기록 ${snapshot.preview.rows.length}건`}</p>
-        <ul data-testid="audit-preview-rows" className="audit-export-rows" aria-label="감사 기록 미리보기">
-          {snapshot.preview.rows.map(row => <li key={row.sequence}>
-            <dl>{fields.map(([field, label]) => <div key={field}>
-              <dt>{label}</dt><dd>{row[field] === "" ? "없음" : row[field]}</dd>
-            </div>)}</dl>
-          </li>)}
-        </ul>
+        <AuditRowSearch key={snapshot.preview.previewId} rows={snapshot.preview.rows} disabled={busy} />
+        <p>필터는 화면에만 적용됩니다. JSON에는 승인된 미리보기 전체가 포함됩니다.</p>
         <button className="org-button" type="button" data-testid="audit-export-download" disabled={busy} onClick={save}>
           미리본 기록 JSON 다운로드
         </button>
