@@ -1,8 +1,10 @@
 import { createOrganizationGuard } from './binding-integrity.mjs'
 import {
-  installationEventConstraint, installationRequest, nextInstallationState, positiveInteger,
-  restoreInstallationHistory,
+  installationEventConstraint, nextInstallationState, positiveInteger,
 } from './installation-transitions.mjs'
+import {
+  installationScopeAllows, lifecycleRequest, restoreLifecycleHistory, retirementEventConstraint,
+} from './installation-retirement.mjs'
 import { isOperationId } from './receipts.mjs'
 import { fail, isDeviceId, isSiteId } from './validation.mjs'
 
@@ -52,6 +54,17 @@ export function createInstallationLifecycle(db, organizationId) {
   `)
   transaction(db, 'BEGIN IMMEDIATE', () => {
     checkOrganization()
+    const savedSchema = db.prepare(
+      "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'installation_lifecycle_event'",
+    ).get()
+    const migrate = savedSchema?.sql?.includes(`CHECK (${installationEventConstraint}),`)
+    if (savedSchema && !migrate &&
+        !savedSchema.sql?.includes(`CHECK (${installationEventConstraint} OR ${retirementEventConstraint}),`)) {
+      unavailable()
+    }
+    if (migrate) {
+      db.exec('ALTER TABLE installation_lifecycle_event RENAME TO installation_lifecycle_legacy')
+    }
     db.exec(`
       CREATE TABLE IF NOT EXISTS installation_lifecycle_event (
         organization_id TEXT NOT NULL CHECK (length(organization_id) BETWEEN 1 AND 64),
@@ -65,11 +78,19 @@ export function createInstallationLifecycle(db, organizationId) {
         state TEXT NOT NULL,
         proof_kind TEXT NOT NULL,
         proof_reference TEXT NOT NULL CHECK (length(proof_reference) = 36),
-        CHECK (${installationEventConstraint}),
+        CHECK (${installationEventConstraint} OR ${retirementEventConstraint}),
         PRIMARY KEY (organization_id, id, generation, revision),
         UNIQUE (organization_id, id, generation, operation_id),
         UNIQUE (organization_id, id, generation, proof_reference)
       ) STRICT, WITHOUT ROWID;
+    `)
+    if (migrate) {
+      db.exec(`
+        INSERT INTO installation_lifecycle_event SELECT * FROM installation_lifecycle_legacy;
+        DROP TABLE installation_lifecycle_legacy;
+      `)
+    }
+    db.exec(`
       CREATE TRIGGER IF NOT EXISTS installation_lifecycle_append
         BEFORE INSERT ON installation_lifecycle_event
         WHEN NEW.revision <> 1 + COALESCE((
@@ -107,8 +128,7 @@ export function createInstallationLifecycle(db, organizationId) {
 
   function resolve(access, target) {
     const { assetId, deviceId, siteId, generation } = target ?? {}
-    if (access?.organizationId !== organizationId || !(access.allowedSites instanceof Set) ||
-        !access.allowedSites.has(siteId) || !isSiteId(siteId) ||
+    if (!installationScopeAllows(access, organizationId, siteId) || !isSiteId(siteId) ||
         !isDeviceId(assetId) || assetId !== deviceId || !positiveInteger(generation)) missing()
     checkOrganization()
     const binding = lookup.get(deviceId, generation, siteId)
@@ -117,7 +137,7 @@ export function createInstallationLifecycle(db, organizationId) {
   }
 
   function history(key, binding, limit) {
-    return restoreInstallationHistory(events.iterate(...key, binding.sequence), key, binding, limit)
+    return restoreLifecycleHistory(events.iterate(...key, binding.sequence), key, binding, limit)
   }
 
   return {
@@ -125,6 +145,7 @@ export function createInstallationLifecycle(db, organizationId) {
       return transaction(db, 'BEGIN', () => {
         const { key, binding } = resolve(access, target)
         const rows = history(key, binding, 20)
+        if (!installationScopeAllows(access, organizationId, target.siteId)) missing()
         return {
           state: rows[0]?.state ?? 'installed',
           revision: rows[0]?.revision ?? 0,
@@ -140,7 +161,8 @@ export function createInstallationLifecycle(db, organizationId) {
       return transaction(db, 'BEGIN IMMEDIATE', () => {
         const { key, binding } = resolve(access, target)
         const [latest] = history(key, binding, 1)
-        const request = installationRequest(input)
+        const request = lifecycleRequest(input)
+        if (!installationScopeAllows(access, organizationId, target.siteId)) missing()
         if (request.enrollmentSequence !== binding.sequence) fail(409, 'stale-enrollment')
         const saved = byRequest.get(...key, request.operationId)
         if (saved) {
@@ -163,6 +185,7 @@ export function createInstallationLifecycle(db, organizationId) {
             row?.revision !== revision || row.action !== request.action || row.state !== state ||
             row.binding !== binding.binding || row.enrollment_sequence !== binding.sequence ||
             row.proof_kind !== request.proofKind || row.proof_reference !== request.proofReference) unavailable()
+        if (!installationScopeAllows(access, organizationId, target.siteId)) missing()
         return project(row)
       })
     },

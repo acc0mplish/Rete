@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { createInstallationLifecycle } from './installation-lifecycle.mjs'
+import { installationScopeAllows } from './installation-retirement.mjs'
 import { isOperationId } from './receipts.mjs'
 import { fail } from './validation.mjs'
 
@@ -49,7 +50,13 @@ export function createInstallationAccess(db, registry, organizationId) {
     }
   }
 
-  function requireFresh(attempt) {
+  function requireScope({ access, target, scopeExpiry }) {
+    if (!installationScopeAllows(access, organizationId, target.siteId) ||
+        access.expiresAt !== scopeExpiry) denied()
+  }
+
+  function requireFresh(attempt, candidate) {
+    requireScope(candidate)
     const now = new Date().toISOString()
     if (now < (attempt.startedAt ?? attempt.claimedAt) ||
         now >= attempt.expiresAt || now >= attempt.watchExpiresAt) denied()
@@ -64,13 +71,17 @@ export function createInstallationAccess(db, registry, organizationId) {
       }
       const candidate = {
         access, target: { ...target }, member, fingerprint, claim, enrollmentSequence, revision, operationId,
+        scopeExpiry: access?.expiresAt,
       }
-      candidate.controlRevision = fenced(() => inspect(candidate), value => value)
+      candidate.controlRevision = fenced(() => inspect(candidate), value => {
+        requireScope(candidate)
+        return value
+      })
       const lease = registry.reportLease(fingerprint, claim)
       if (lease.state !== 'leased' || lease.operationId !== operationId) denied()
       candidate.lease = lease
       return fenced(() => inspect(candidate, 'leased'), attempt => {
-        requireFresh(attempt)
+        requireFresh(attempt, candidate)
         const ticket = Object.freeze({})
         tickets.set(ticket, candidate)
         return ticket
@@ -81,7 +92,7 @@ export function createInstallationAccess(db, registry, organizationId) {
       const candidate = tickets.get(ticket)
       if (!candidate) denied()
       tickets.delete(ticket)
-      fenced(() => inspect(candidate, 'leased'), requireFresh)
+      fenced(() => inspect(candidate, 'leased'), attempt => requireFresh(attempt, candidate))
       const { fingerprint, claim, lease, operationId } = candidate
       const started = registry.reportLease(fingerprint, {
         ...claim, action: 'start', operationId, attempt: lease.attempt,
@@ -89,7 +100,7 @@ export function createInstallationAccess(db, registry, organizationId) {
       if (started.state !== 'started' || started.operationId !== operationId ||
           started.attempt !== lease.attempt || started.expiresAt !== lease.expiresAt) denied()
       return fenced(() => inspect(candidate, 'started'), attempt => {
-        requireFresh(attempt)
+        requireFresh(attempt, candidate)
         return recordLocalEffect(Object.freeze({
           deviceId: claim.id, generation: claim.generation, operationId, attempt: lease.attempt,
         }))
