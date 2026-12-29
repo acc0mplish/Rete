@@ -48,7 +48,39 @@ The journal issues no disposal command. Reports, report delays, and restarts
 cannot change lifecycle state. Registry administration, remote controls, and
 operational access remain outside this synthetic implementation.
 
-The two adjacent tests use temporary databases initialized by the real registry.
+The adjacent tests use temporary databases initialized by the real registry.
 They cover scope and broken links, stale and fresh reports, exact and conflicting
 replay, rollback and retry, retirement, re-enrollment, site moves, and reopening
 both registry and journal connections.
+
+## Deletion refusal receipts
+
+`record(access, target, input)` accepts a `delete-record` attempt only for the
+current resolved enrollment and lifecycle revision. The caller supplies the
+authenticated scope and a bound `operator-attestation` with an opaque proof
+UUID. The journal validates the same envelope used for retirement. Operation
+and proof UUIDs are reserved across lifecycle events and refusal receipts in
+the installation generation.
+
+The refusal receipt commits before the caller gets
+`409 installation-history-retained`. An exact retry at the same revision
+returns the same refusal without inserting another row. After a lifecycle
+advance the request is stale and its existing receipt remains readable.
+`readRetentionReceipt(access, target, operationId)` uses the current scoped
+installation binding and returns the action, outcome, operation UUID,
+enrollment sequence, and attempted revision. The proof reference stays
+internal. Receipts contain no account identifiers, credentials, or request
+payload. An inaccessible receipt returns 404. Invalid receipt metadata or a
+failed write prevents the retained response. The receipt checksum detects
+accidental changes to stored fields.
+
+Refusal records an attempt and leaves lifecycle revision, grants, and user
+records intact. Management release, removal attestation, and retirement
+remain separate lifecycle events. None schedules or triggers automatic
+deletion. Re-enrollment retains prior receipts on disk and starts a fresh
+generation with its own scoped lookup.
+
+A refusal at revision zero does not start a lifecycle journal. After a verified
+site move the new binding can start its own journal with the current grant and
+enrollment sequence. Earlier receipts return 404 even on a move back. Their
+operation and proof UUIDs remain reserved throughout that generation.

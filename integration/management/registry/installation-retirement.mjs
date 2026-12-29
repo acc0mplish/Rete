@@ -1,3 +1,4 @@
+import { isProxy } from 'node:util/types'
 import { installationRequest, positiveInteger, restoreInstallationHistory } from './installation-transitions.mjs'
 import { isOperationId } from './receipts.mjs'
 import { fail } from './validation.mjs'
@@ -20,24 +21,33 @@ const rules = new Map([
 export const retirementEventConstraint = [...rules].map(([action, rule]) =>
   `(action = '${action}' AND state = '${rule.state}' AND proof_kind = '${rule.proof}')`).join(' OR ')
 
-export function lifecycleRequest(input) {
-  const rule = rules.get(input?.action)
-  if (input?.action === 'delete-record') fail(409, 'installation-history-retained')
-  if (!rule) return installationRequest(input)
-
+function snapshot(record, fields) {
   const invalid = () => fail(400, 'invalid-installation-event')
-  if (Reflect.ownKeys(input).length !== 5 ||
-      !['operationId', 'enrollmentSequence', 'expectedRevision', 'action', 'proof']
-        .every(key => Object.hasOwn(input, key))) invalid()
-  const { operationId, enrollmentSequence, expectedRevision, action, proof } = input
+  if (!record || typeof record !== 'object' || isProxy(record) ||
+      ![Object.prototype, null].includes(Object.getPrototypeOf(record)) ||
+      Reflect.ownKeys(record).length !== fields.length) invalid()
+  const result = Object.create(null)
+  for (const field of fields) {
+    const descriptor = Object.getOwnPropertyDescriptor(record, field)
+    if (!descriptor?.enumerable || !Object.hasOwn(descriptor, 'value')) invalid()
+    result[field] = descriptor.value
+  }
+  return result
+}
+
+export function lifecycleRequest(input) {
+  const request = snapshot(input, ['operationId', 'enrollmentSequence', 'expectedRevision', 'action', 'proof'])
+  request.proof = snapshot(request.proof, ['kind', 'reference'])
+  const { operationId, enrollmentSequence, expectedRevision, action, proof } = request
+  const rule = action === 'delete-record' ? { proof: 'operator-attestation' } : rules.get(action)
+  if (!rule) return installationRequest(request)
+
+  const { kind: proofKind, reference: proofReference } = proof
   if (!isOperationId(operationId) || !positiveInteger(enrollmentSequence) ||
       !Number.isSafeInteger(expectedRevision) || expectedRevision < 0 ||
-      expectedRevision >= Number.MAX_SAFE_INTEGER || !proof || typeof proof !== 'object' ||
-      Reflect.ownKeys(proof).length !== 2 || !Object.hasOwn(proof, 'kind') ||
-      !Object.hasOwn(proof, 'reference') || proof.kind !== rule.proof ||
-      !isOperationId(proof.reference)) invalid()
-  return { operationId, enrollmentSequence, expectedRevision, action, proofKind: proof.kind,
-    proofReference: proof.reference, rule }
+      expectedRevision >= Number.MAX_SAFE_INTEGER || proofKind !== rule.proof ||
+      !isOperationId(proofReference)) fail(400, 'invalid-installation-event')
+  return { operationId, enrollmentSequence, expectedRevision, action, proofKind, proofReference, rule }
 }
 
 // Legacy actions are validated by the original journal reader. Once retirement

@@ -1,5 +1,6 @@
 import { createOrganizationGuard } from './binding-integrity.mjs'
 import { prepareInstallationEnrollment } from './installation-ingress.mjs'
+import { createInstallationRetentionReceipts } from './installation-retention-receipt.mjs'
 import {
   installationEventConstraint, nextInstallationState, positiveInteger,
 } from './installation-transitions.mjs'
@@ -13,6 +14,7 @@ const missing = () => fail(404, 'not-found')
 const unavailable = () => fail(503, 'unavailable')
 const maxSafe = Number.MAX_SAFE_INTEGER
 const stream = 'organization_id = ? AND id = ? AND generation = ?'
+const retained = Symbol('installation-history-retained')
 
 function transaction(db, begin, run) {
   db.exec(begin)
@@ -21,7 +23,7 @@ function transaction(db, begin, run) {
     db.exec('COMMIT')
     return result
   } catch (error) {
-    db.exec('ROLLBACK')
+    if (db.isTransaction) db.exec('ROLLBACK')
     throw error
   }
 }
@@ -37,7 +39,7 @@ function project(row) {
 export function createInstallationLifecycle(db, organizationId) {
   const checkOrganization = createOrganizationGuard(db, organizationId)
   const lookup = prepareInstallationEnrollment(db)
-  transaction(db, 'BEGIN IMMEDIATE', () => {
+  const receipts = transaction(db, 'BEGIN IMMEDIATE', () => {
     checkOrganization()
     const savedSchema = db.prepare(
       "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'installation_lifecycle_event'",
@@ -96,6 +98,7 @@ export function createInstallationLifecycle(db, organizationId) {
         BEFORE DELETE ON installation_lifecycle_event
         BEGIN SELECT RAISE(ABORT, 'immutable installation lifecycle event'); END;
     `)
+    return createInstallationRetentionReceipts(db)
   })
   // The unique enrollment sequence also catches rows moved out of the stream by a damaged key.
   const events = db.prepare(`
@@ -142,13 +145,33 @@ export function createInstallationLifecycle(db, organizationId) {
         }
       })
     },
+    readRetentionReceipt(access, target, operationId) {
+      return transaction(db, 'BEGIN', () => {
+        const { key, binding } = resolve(access, target)
+        const [latest] = history(key, binding, 1)
+        if (!isOperationId(operationId)) missing()
+        const receipt = receipts.inspect(key, binding, latest?.revision ?? 0).operations.get(operationId)
+        if (!receipt || !installationScopeAllows(access, organizationId, target.siteId)) missing()
+        return {
+          action: 'delete-record', outcome: 'installation-history-retained', operationId,
+          enrollmentSequence: binding.sequence, expectedRevision: receipt.expected_revision,
+        }
+      })
+    },
     record(access, target, input) {
-      return transaction(db, 'BEGIN IMMEDIATE', () => {
+      const outcome = transaction(db, 'BEGIN IMMEDIATE', () => {
         const { key, binding } = resolve(access, target)
         const [latest] = history(key, binding, 1)
         const request = lifecycleRequest(input)
         if (!installationScopeAllows(access, organizationId, target.siteId)) missing()
         if (request.enrollmentSequence !== binding.sequence) fail(409, 'stale-enrollment')
+        const revisionNow = latest?.revision ?? 0
+        const { operations, previousOperations, proofs } = receipts.inspect(key, binding, revisionNow)
+        if (previousOperations.has(request.operationId)) fail(409, 'installation-replay-conflict')
+        const refusal = operations.get(request.operationId)
+        const deleting = request.action === 'delete-record'
+        if (refusal && (!deleting || refusal.expected_revision !== request.expectedRevision ||
+            refusal.proof_reference !== request.proofReference)) fail(409, 'installation-replay-conflict')
         const saved = byRequest.get(...key, request.operationId)
         if (saved) {
           if (saved.binding !== binding.binding || saved.enrollment_sequence !== binding.sequence) missing()
@@ -158,8 +181,15 @@ export function createInstallationLifecycle(db, organizationId) {
           }
           return project(saved)
         }
-        if (request.expectedRevision !== (latest?.revision ?? 0)) fail(409, 'stale-installation-revision')
-        if (byProof.get(...key, request.proofReference)) fail(409, 'installation-proof-reused')
+        if (request.expectedRevision !== revisionNow) fail(409, 'stale-installation-revision')
+        if (!refusal && (proofs.has(request.proofReference) || byProof.get(...key, request.proofReference))) {
+          fail(409, 'installation-proof-reused')
+        }
+        if (deleting) {
+          if (!refusal) receipts.append(key, binding, request)
+          if (!installationScopeAllows(access, organizationId, target.siteId)) missing()
+          return retained
+        }
         const state = nextInstallationState(latest?.state ?? 'installed', request.rule)
         const revision = request.expectedRevision + 1
         const { count } = total.get()
@@ -173,6 +203,8 @@ export function createInstallationLifecycle(db, organizationId) {
         if (!installationScopeAllows(access, organizationId, target.siteId)) missing()
         return project(row)
       })
+      if (outcome === retained) fail(409, 'installation-history-retained')
+      return outcome
     },
   }
 }
