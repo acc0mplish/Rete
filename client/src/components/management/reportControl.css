@@ -14,6 +14,15 @@
 .rm-report-control :is(h3, h4, p, ol) { margin: 0; }
 .rm-report-control ol { padding-inline-start: 1.5em; }
 
+.rm-report-control-impact {
+  justify-self: stretch;
+  min-width: 0;
+  padding: var(--klic-component-field-spacing-internal);
+  border: 1px solid var(--klic-component-block-color-border);
+  border-radius: var(--klic-component-card-radius-default);
+  background: var(--klic-component-block-color-panel);
+}
+
 .rm-report-control-actions {
   display: flex;
   flex-wrap: wrap;

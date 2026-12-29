@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import type { Inventory, InventoryError, ReportControl, ReportControlAction, ScopeRevision } from "./contracts.ts";
+import { matchesReportControlReceipt } from "./reportControlReceipt.ts";
 import "./reportControl.css";
 
 const labels = { suspend: "관리 보고 정지", resume: "관리 보고 재개" };
@@ -7,10 +8,11 @@ const timestamps = new Intl.DateTimeFormat("ko-KR", {
   dateStyle: "medium", timeStyle: "medium", timeZone: "Asia/Seoul",
 });
 
-export function ReportControlPanel({ control, inventory, scopeRevision, onAccessError, onReload, onSubmit }: {
+export function ReportControlPanel({ control, inventory, scopeRevision, actorId, onAccessError, onReload, onSubmit }: {
   readonly control: ReportControl;
   readonly inventory: Pick<Inventory, "controlReport">;
   readonly scopeRevision: ScopeRevision;
+  readonly actorId: string;
   readonly onAccessError: (error: InventoryError) => void;
   readonly onReload: () => void;
   readonly onSubmit?: () => void;
@@ -36,7 +38,7 @@ export function ReportControlPanel({ control, inventory, scopeRevision, onAccess
       return;
     }
     if (controller.signal.aborted) return;
-    if (result?.ok) onReload();
+    if (result?.ok && matchesReportControlReceipt(control, result.data, actorId)) onReload();
     else setState("unconfirmed");
   }
 
@@ -46,6 +48,13 @@ export function ReportControlPanel({ control, inventory, scopeRevision, onAccess
       <p>기기 <code>{control.id}</code> · 등록 세대 {control.generation}</p>
       <p>마지막 조회 상태 · {control.suspended ? "정지" : "수락 중"}</p>
       <p>현재 등록 세대의 관리 상태 보고 수락만 제어합니다. 원격 접속과 네트워크는 차단하지 않습니다.</p>
+      <div className="rm-report-control-impact" data-testid="control-impact">
+        {action === "suspend" ? (
+          <p>정지하면 대기 중인 보고 확인이 중단되고, 보고 수락과 새 점유 요청이 거부됩니다.</p>
+        ) : (
+          <p>재개해도 기존 작업은 자동으로 재시도되지 않습니다. 현장 회수 기록은 별도로 확인하세요.</p>
+        )}
+      </div>
       {state === "idle" && (
         <button type="button" data-testid={`request-${action}`} onClick={() => setState("confirming")}>
           {labels[action]}

@@ -29,8 +29,19 @@ const control: ReportControl = {
 
 function render(value: ReportControl) {
   return renderToStaticMarkup(createElement(ReportControlPanel, {
-    control: value, inventory: {}, scopeRevision: "scope-1", onAccessError() {}, onReload() {},
+    control: value,
+    actorId: "admin-001",
+    inventory: {},
+    scopeRevision: "scope-1",
+    onAccessError() {},
+    onReload() {},
   }));
+}
+
+function impactText(html: string) {
+  const impact = html.match(/data-testid="control-impact"><p>([^<]+)<\/p>/);
+  assert.ok(impact, "impact guidance is visible before confirmation");
+  return impact[1];
 }
 
 test("shows the target, its registration generation and the scope of a suspension before confirmation", () => {
@@ -42,6 +53,9 @@ test("shows the target, its registration generation and the scope of a suspensio
   assert.match(html, /device-001.*등록 세대 3/);
   assert.match(html, /원격 접속과 네트워크는 차단하지 않습니다/);
   assert.doesNotMatch(html, /data-testid="(?:request-resume|confirm-control|reload-control)"/);
+  const impact = impactText(html);
+  assert.match(impact, /대기 중인 보고 확인이 중단/);
+  assert.match(impact, /보고 수락과 새 점유 요청이 거부/);
 });
 
 test("offers resume for a suspended device and renders the server receipt timestamp", () => {
@@ -54,6 +68,10 @@ test("offers resume for a suspended device and renders the server receipt timest
   assert.match(html, /관리 보고 제어 이력 · 이 사업장 배정 이후/);
   assert.match(html, /admin-001.*<time dateTime="2026-12-27T00:00:00.000Z"/);
   assert.doesNotMatch(html, /data-testid="request-suspend"/);
+  assert.doesNotMatch(html, /data-testid="confirm-control"/);
+  const impact = impactText(html);
+  assert.match(impact, /기존 작업은 자동으로 재시도되지 않습니다/);
+  assert.match(impact, /현장 회수 기록은 별도로 확인/);
 });
 
 test("a moved device can remain suspended with no events since assignment to this site", () => {

@@ -942,8 +942,8 @@ function ClientWorkspace({
       onAccessError={onSelectionAccessError} onReload={() => setDetailVersion(version => version + 1)} />
   );
   const reportControl = control && control.id === id && inventory.controlReport && detail.kind === "ready" && (
-    <ReportControlPanel key={JSON.stringify(["ReportControlPanel", control.id, control.generation, control.revision])}
-      control={control} inventory={inventory} scopeRevision={account.scopeRevision}
+    <ReportControlPanel key={JSON.stringify(["ReportControlPanel", control.id, control.generation, control.revision, detailVersion])}
+      control={control} inventory={inventory} scopeRevision={account.scopeRevision} actorId={account.principal.id}
       onAccessError={onSelectionAccessError}
       onSubmit={() => setInvalidatedPolicyDetail(detail.data)}
       onReload={() => {
