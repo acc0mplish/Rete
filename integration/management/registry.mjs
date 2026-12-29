@@ -12,6 +12,7 @@ import {
 import { createBulkPreflight, reportState } from './registry/bulk-preflight.mjs'
 import { createConsoleLoginAudit } from './registry/console-login-audit.mjs'
 import { createDesktopBuildStore, reconcileDesktopBuild } from './registry/desktop-build.mjs'
+import { createDeviceAuditStore } from './registry/device-audit-store.mjs'
 import { createEnrollmentAudit, reconcileEnrollmentAudit } from './registry/enrollment-audit.mjs'
 import { createFirstReceipt, reconcileFirstReceipt } from './registry/first-receipt.mjs'
 import { createEnrollmentException, reconcileEnrollmentExceptions } from './registry/enrollment-exception.mjs'
@@ -297,6 +298,7 @@ export function createRegistry(config) {
       db, config, sites, outages, plannedAssets, enrollmentCandidates, members, rollout, startup,
       scope, transact, enrollmentCodesEnabled,
     )
+    const deviceAudits = config.syntheticDeviceAudits === true ? createDeviceAuditStore(db) : null
     const holdContext = { db, organizationId: organization.id, store, scope }
     // A rejected legacy write can still own the writer lock until its savepoint ends.
     const { enrollmentHold, enrollmentHoldHistory } = createEnrollmentHold({
@@ -782,6 +784,23 @@ export function createRegistry(config) {
         // Time-based transitions and their audits commit even when the command conflicts.
         if (result === null) fail(409, 'stale-watch')
         return result
+      },
+      deviceAudit(fingerprint, body) {
+        if (!deviceAudits) fail(404, 'not-found')
+        if (!body || typeof body !== 'object' || Array.isArray(body) ||
+            Object.keys(body).length !== 4 ||
+            !['id', 'generation', 'first', 'records'].every(field => Object.hasOwn(body, field)) ||
+            !isDeviceId(body.id) ||
+            !Number.isSafeInteger(body.generation) || body.generation < 1 ||
+            !Number.isSafeInteger(body.first) || body.first < 1 ||
+            !Array.isArray(body.records) || body.records.length < 1 || body.records.length > 32) {
+          fail(400, 'invalid-audit')
+        }
+        return reportTransaction(transact, () => {
+          const saved = requireReportBinding(fingerprint, body)
+          if (saved.report_suspended) fail(403, 'forbidden')
+          return deviceAudits.collect({ organization: organization.id, id: body.id, generation: body.generation }, body)
+        })
       },
       reportReadiness(fingerprint, body) {
         validateReadiness(body)

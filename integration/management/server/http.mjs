@@ -178,7 +178,7 @@ export async function readJson(req, limit, invalidCode, flatFieldCount) {
   try {
     const source = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
     const body = JSON.parse(source);
-    if (invalidCode === 'invalid-report' && hasDuplicateJsonKeys(source)) {
+    if ((invalidCode === 'invalid-report' || invalidCode === 'invalid-audit') && hasDuplicateJsonKeys(source)) {
       throw new SyntaxError('Duplicate JSON key');
     }
     // Flat commands have one colon outside quoted strings per field, including duplicates.

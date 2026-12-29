@@ -8,6 +8,7 @@ import { validServiceAuditSummaryQuery } from './registry/service-audit-summary.
 import { createEnrollmentCodeLimiter, enrollmentCodeRoutes } from './server/enrollment-code.mjs';
 import { enrollmentHoldRouteFor, requireCurrentSession } from './server/enrollment-hold-route.mjs';
 import { readConfig, resolveUi, validId, validateConfig } from './server/config.mjs';
+import { DEVICE_AUDIT_PATH, deviceAuditBody } from './server/device-audit.mjs';
 import {
   assignmentBody, assignmentOperationId, decodeSiteId, enrollmentExceptionBody, enrollmentProofBody, enrollmentReviewBody,
   fail, fieldRecoveryBody, headers, json,
@@ -25,6 +26,7 @@ import { authorizedMember, TRUST_ROLLOUT_PATH, trustRolloutRoute } from './serve
 
 const API = '/api/management';
 const REPORT_COMMANDS = new Map([
+  [DEVICE_AUDIT_PATH, ['deviceAudit', 'invalid-audit', deviceAuditBody]],
   [`${API}/report-readiness`, ['reportReadiness', 'invalid-readiness', reportReadinessBody]],
   [`${API}/report-lease`, ['reportLease', 'invalid-report-lease', reportLeaseBody]],
 ]);
@@ -625,8 +627,11 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
   };
 }
 
-function reportRoutes(registry) {
+function reportRoutes(registry, syntheticDeviceAudits) {
   return async (req, res, { path, params }) => {
+    if (path === DEVICE_AUDIT_PATH && !syntheticDeviceAudits) {
+      return rejectRequest(res, 404, 'not-found');
+    }
     const command = REPORT_COMMANDS.get(path);
     if (req.method !== 'POST' || (!command && path !== `${API}/reports`)) {
       return rejectRequest(res, 404, 'not-found');
@@ -672,6 +677,7 @@ async function stop(server) {
 }
 
 export async function startServer(config, dependencies = {}) {
+  const syntheticDeviceAudits = dependencies.syntheticDeviceAudits === true;
   const { browserPort, browserHost, reportHost, trustRollout } = validateConfig(config);
   config = {
     ...config,
@@ -735,7 +741,7 @@ export async function startServer(config, dependencies = {}) {
     // Reconciliation can retire devices permanently. Both TLS listeners must bind first.
     const { memberTeams: _memberTeams, ...registryConfig } = config;
     registry = await createRegistry({
-      ...registryConfig, serviceReaders, ...(memberTeams === undefined ? {} : { memberTeams }),
+      ...registryConfig, syntheticDeviceAudits, serviceReaders, ...(memberTeams === undefined ? {} : { memberTeams }),
     });
     if (config.developmentEnrollmentCodes === true) enrollmentLimit = createEnrollmentCodeLimiter(config.db);
     const serviceRoutes = new Map([
@@ -744,7 +750,7 @@ export async function startServer(config, dependencies = {}) {
       [SERVICE_POLICY_PATH, servicePolicyRoute(registry, serviceReaders)],
     ]);
     browser.on('request', listener(browserHost, browserRoutes(auth, registry, ui, config.origin, serviceRoutes, enrollmentLimit)));
-    report.on('request', listener(reportHost, reportRoutes(registry)));
+    report.on('request', listener(reportHost, reportRoutes(registry, syntheticDeviceAudits)));
     ready = true;
   } catch (error) {
     await close();
