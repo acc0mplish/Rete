@@ -934,13 +934,12 @@ impl HostM1 {
     }
 
     fn state(&self) -> MutexGuard<'_, M1State> {
-        self.state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
-
-    /// Records the authenticated controller device ID for a host session so
-    /// session-scoped policy evaluation uses that controller's peer identity.
+    pub(super) fn policy_sequence(&self) -> u64 {
+        self.state().next_seq
+    }
+    /// Bind the authenticated peer for session policy.
     pub fn register_session_peer(&self, session_id: u64, peer: DeviceId) {
         self.state().session_peers.insert(session_id, peer);
     }

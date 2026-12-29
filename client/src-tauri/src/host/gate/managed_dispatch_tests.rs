@@ -89,3 +89,56 @@ fn changed_host_constraints_reject_even_when_still_read_only() {
         Err(RecheckDenied::Changed),
     );
 }
+
+#[test]
+fn waiting_consumer_cannot_start_after_session_replacement() {
+    let (gate, evidence) = fixture();
+    let admission = SyntheticObserverAdmission::new(&gate);
+    admission
+        .replace_inputs(Some(evidence.clone()), Some(false), Some(true))
+        .unwrap();
+    let request = admission.enqueue(10).unwrap();
+    let waiting = Barrier::new(2);
+    let replaced = Barrier::new(2);
+    thread::scope(|scope| {
+        let consumer = scope.spawn(|| {
+            waiting.wait();
+            replaced.wait();
+            admission.consume(&request, 12)
+        });
+        waiting.wait();
+        let mut replacement = evidence;
+        replacement.session_id += 1;
+        replacement.approval.session_nonce[0] ^= 1;
+        let updated = admission.replace_inputs(Some(replacement), Some(false), Some(true));
+        replaced.wait();
+        updated.unwrap();
+        assert_eq!(
+            consumer.join().unwrap(),
+            Err(SyntheticObserverError::Recheck(RecheckDenied::Changed)),
+        );
+    });
+    let next = admission.enqueue(12).unwrap();
+    assert_eq!(admission.consume(&request, 12), Ok(None));
+    assert!(admission.consume(&next, 12).unwrap().is_some());
+}
+
+#[test]
+fn restored_inputs_do_not_revalidate_waiting_request() {
+    let (gate, evidence) = fixture();
+    let admission = SyntheticObserverAdmission::new(&gate);
+    admission
+        .replace_inputs(Some(evidence.clone()), Some(false), Some(true))
+        .unwrap();
+    let request = admission.enqueue(10).unwrap();
+    admission
+        .replace_inputs(None, Some(true), Some(false))
+        .unwrap();
+    admission
+        .replace_inputs(Some(evidence), Some(false), Some(true))
+        .unwrap();
+    assert_eq!(
+        admission.consume(&request, 12),
+        Err(SyntheticObserverError::Recheck(RecheckDenied::Changed)),
+    );
+}

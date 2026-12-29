@@ -11,6 +11,13 @@ use super::DesktopGate;
 mod managed_host_evidence;
 use managed_host_evidence::{HostEvidence, LocalEvidence, local_evidence};
 
+#[path = "managed_observer.rs"]
+mod managed_observer;
+pub use managed_observer::{
+    SyntheticObserverAdmission, SyntheticObserverError, SyntheticObserverRequest,
+    SyntheticObserverStarted,
+};
+
 #[cfg(test)]
 #[path = "managed_dispatch_tests.rs"]
 mod dispatch_tests;
@@ -48,6 +55,7 @@ pub struct ManagedObserverSelection<'gate> {
     gate: &'gate DesktopGate,
     selected: HostEvidence,
     selected_at: Timestamp,
+    policy_sequence: u64,
     used: AtomicBool,
 }
 
@@ -66,12 +74,18 @@ impl DesktopGate {
         read_local: impl FnOnce() -> LocalEvidence,
         clock: impl FnOnce() -> Option<Timestamp>,
     ) -> Result<ManagedObserverSelection<'_>, RecheckDenied> {
+        // Bracket capture so a racing policy update cannot bind stale evidence.
+        let policy_sequence = self.m1().policy_sequence();
         let (selected, selected_at) =
             HostEvidence::capture(self, read_authority, read_local, clock)?;
+        if policy_sequence == u64::MAX || self.m1().policy_sequence() != policy_sequence {
+            return Err(RecheckDenied::Changed);
+        }
         Ok(ManagedObserverSelection {
             gate: self,
             selected,
             selected_at,
+            policy_sequence,
             used: AtomicBool::new(false),
         })
     }
@@ -103,7 +117,7 @@ impl ManagedObserverSelection<'_> {
             return Err(RecheckDenied::Unknown);
         }
         self.selected.validate_at(checked_at)?;
-        if current != self.selected {
+        if current != self.selected || self.gate.m1().policy_sequence() != self.policy_sequence {
             return Err(RecheckDenied::Changed);
         }
         Ok(())
