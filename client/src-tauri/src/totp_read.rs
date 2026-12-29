@@ -80,3 +80,7 @@ pub(super) fn read_managed(
 #[cfg(test)]
 #[path = "totp_read_tests.rs"]
 mod tests;
+
+#[cfg(all(test, target_os = "macos"))]
+#[path = "totp_read_audit_tests.rs"]
+mod audit_tests;
