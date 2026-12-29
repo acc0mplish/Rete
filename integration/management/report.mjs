@@ -5,8 +5,10 @@ import { basename, isAbsolute, dirname, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { readDesktopBuild, readFeatureSnapshot, readFrontendBuild } from './build-manifest.mjs';
-import { probePlatform, validatePreflightProbe } from './probe-platform.mjs';
+import { validatePreflightProbe } from './probe-platform.mjs';
+import { relaySource } from './relay-snapshot.mjs';
 import { sendReport } from './report-ack.mjs';
+import { createReportPreparation } from './report-preparation.mjs';
 import { sendReadiness } from './report-readiness.mjs';
 import { validFeatures } from './registry/features.mjs';
 import { runWatchOnce } from './watch-once.mjs';
@@ -181,6 +183,7 @@ export async function runReporter(config, {
   if (init && !once) throw new Error('--init requires --once');
   if (once) signal.throwIfAborted();
   const url = validateConfig(config);
+  const relay = relaySource(config);
   const { id, generation, state } = config;
   if (typeof hostChecks !== 'boolean' ||
       (hostChecks && (hostStream == null || !Object.hasOwn(config, 'preflightProbe')))) {
@@ -237,14 +240,9 @@ export async function runReporter(config, {
     signal.throwIfAborted();
   }
   const binding = { id, generation, fingerprint };
-  const prepareReport = async (sequence, reportDesktopBuild, reportFeatures) => {
-    const body = { id, generation, sequence, os, version: reportDesktopBuild?.version ?? version };
-    if (reportFeatures) body.features = reportFeatures;
-    if (frontendBuild) body.frontendBuild = frontendBuild;
-    if (reportDesktopBuild) body.desktopBuild = reportDesktopBuild;
-    if (preflightProbe) body.preflight = await probePlatform(os, preflightProbe);
-    return body;
-  };
+  const prepareReport = createReportPreparation({
+    binding, os, version, frontendBuild, preflightProbe, relay, send,
+  });
   const createHostStream = hostStream === undefined ? undefined : (await import('./host-stream.mjs')).createHostStream;
   const lock = acquireLock(state + '.lock', DatabaseSync);
   let reader;
@@ -256,9 +254,9 @@ export async function runReporter(config, {
     let sequence = init ? 0 : await readSequence(state, binding);
     if (watchOnce) {
       signal.throwIfAborted();
-      const body = await prepareReport(sequence + 1, desktopBuild, features);
+      const { body, transmit } = await prepareReport(sequence + 1, desktopBuild, features);
       return await runWatchOnce({
-        url, tls, body, state, signal, send, lease, journal,
+        url, tls, body, state, signal, send: transmit, lease, journal,
         persistSequence: () => saveSequence(state, { ...binding, sequence: body.sequence }, false),
       });
     }
@@ -307,7 +305,7 @@ export async function runReporter(config, {
         if (signal.aborted) break;
         checkHostStreamEnd();
         try {
-          const body = await prepareReport(sequence, reportDesktopBuild, reportFeatures);
+          const { body, transmit } = await prepareReport(sequence, reportDesktopBuild, reportFeatures);
           if (signal.aborted) break;
           checkHostStreamEnd();
           const current = !reader || reader.current(reportFeatures);
@@ -319,7 +317,7 @@ export async function runReporter(config, {
               body.preflight.screen = checks.screen;
               body.preflight.input = checks.input;
             }
-            await send(url, tls, body, reader?.signal ?? signal);
+            await transmit(url, tls, body, reader?.signal ?? signal);
           }
         } catch (error) {
           checkHostStreamEnd();

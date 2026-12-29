@@ -1,0 +1,10 @@
+# PRD-335 관리 보고기의 중계 관측 표본 연동 (#72 #59)
+명시적으로 설정한 조직 보고기만 배정된 중계 표본을 기존 mTLS 보고에 포함한다. 사용자 개인 설정·임의 네트워크 검사·외부 연결 금지. 실제 중계 상태 생산자와 장애 생명주기는 별도 후속이다.
+설정 relaySnapshot은 정확히 {path,pool}. 절대 경로 파일명 relay-status.json, pool 1..65535 정수. 미설정은 동작 불변. 잘못된 설정은 상태 갱신 전 Invalid reporter configuration 오류. 파일 UTF-8 JSON 최대 1024바이트, 정확히 {schemaVersion:1,id,generation,pool,status,sampledAt}. 현재 id·세대·pool 일치, status failed 또는 ok, sampledAt 양의 안전 정수 Unix ms, 읽은 직후 0<=age<30000. 원문·주소·시간은 전송 금지. 파일 누락·손상·기한 초과·심볼릭 링크는 relayObservation만 생략, 기본 보고 계속. 실패를 정상으로 바꾸지 않는다.
+A1 integration/management/relay-snapshot.mjs와 build-manifest.mjs 단독. 기존 readManifest의 읽기 전후 검증 재사용, UTF-8 엄격, export function relaySource(config) → 미설정 undefined 또는 복사·고정한 {path,pool}, export async function readRelaySnapshot(source,{id,generation}) → {pool,status} 또는 undefined. 파일·입력 상세 오류 미노출.
+A2 integration/management/report.mjs 및 README.md 단독. ./relay-snapshot.mjs 계약 사용. runReporter 시작 시 설정 검증, prepareReport 마지막에 설정 시 매번 새로 읽어 유효한 경우만 relayObservation 추가. once·주기·watchOnce·호스트 흐름 유지. --check는 준비상태만. 운영 설정·샘플 계약·공급자 책임·배정 번호 불일치 시 전체 거부 문서화. 길이 제한 준수.
+A3 integration/management/relay-reporter.test.mjs, tests/relay-reporter-fixture.mjs 단독. runReporter 공개 API 동작 검사, 정상·실패·갱신·생략·입력 오류·경계·링크·기존 동작·상태와 개인정보 미유출. 제품 구현 전 fixture만 작성. 메인은 임시 보고기 CLI→mTLS→관리자 API 실증.
+## 검토 후 우선 적용
+- 표본 필수 fingerprint 추가. 현재 보고 인증서 소문자 SHA-256 지문 64자리 일치. 파일은 POSIX 전용(비지원 OS에서 설정 시 구성 오류), 실제 절대 정규 경로 사용. 디렉터리 체인에 링크 금지, 루트 또는 현재 UID 소유·그룹/기타 쓰기 금지(루트 소유 sticky 임시 상위 경로 허용). 바로 위 부모는 현재 UID 0700, 파일 현재 UID 0600 단일 링크. 읽기 전후 검증, 상위 경로 교체 거부. macOS /tmp는 /private/tmp의 실제 경로 사용. 경로/파일 런타임 부적합은 기본 보고만 전송.
+- A1 readRelaySnapshot(source,{id,generation,fingerprint}) → 유효 시 {pool,status,sampledAt} 또는 undefined. 같은 파일 export function currentRelayObservation(sample)로 전송 직전 시각 재확인, 유효 시 정확히 {pool,status}만 반환. A2 prepareReport 끝에서 읽되 전송용 본문에는 임시 필드 추가 금지. send 래퍼 또는 클로저로 실제 전송 직전 모든 흐름에서 currentRelayObservation 적용. watchOnce lease 대기 후 다시 확인. 상태 코드·지문·시각·주소 로그 금지. A3는 해당 계약으로 작성. 표본 생략도 서버의 최신 실패 목록에서 제외됨을 문서화하고 메인이 확인. 장애 복구 판정은 제공하지 않음.
+A2 보고 본문 구성과 전송 직전 검증 분리용 report-preparation.mjs 승인.

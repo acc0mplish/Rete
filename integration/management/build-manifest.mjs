@@ -84,16 +84,20 @@ function matchesReadSnapshot(before, after, length) {
     after.mtimeNs === before.mtimeNs && after.ctimeNs === before.ctimeNs;
 }
 
-async function readManifest(path, name, maxBytes, fileError, { verifyAfterRead = false } = {}) {
+export async function readManifest(path, name, maxBytes, fileError, {
+  flatFieldCount,
+  verifyAfterRead = false,
+  validFile = (info) => info.isFile(),
+} = {}) {
   if (typeof path !== 'string' || !isAbsolute(path) || basename(path) !== name) {
     throw new Error('Invalid reporter configuration');
   }
   const entry = await lstat(path, { bigint: true });
-  if (!entry.isFile()) throw new Error(fileError);
+  if (!validFile(entry)) throw new Error(fileError);
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const info = await file.stat({ bigint: true });
-    if (!info.isFile() || info.dev !== entry.dev || info.ino !== entry.ino ||
+    if (!validFile(info) || info.dev !== entry.dev || info.ino !== entry.ino ||
         info.size > BigInt(maxBytes)) throw new Error(fileError);
     const buffer = Buffer.alloc(maxBytes + 1);
     let length = 0;
@@ -106,10 +110,18 @@ async function readManifest(path, name, maxBytes, fileError, { verifyAfterRead =
     if (verifyAfterRead) {
       const afterRead = await file.stat({ bigint: true });
       const currentEntry = await lstat(path, { bigint: true });
-      if (!matchesReadSnapshot(info, afterRead, length) ||
+      if (!validFile(afterRead) || !validFile(currentEntry) ||
+          !matchesReadSnapshot(info, afterRead, length) ||
           !matchesReadSnapshot(info, currentEntry, length)) throw new Error(fileError);
     }
-    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, length)));
+    const source = new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, length));
+    const manifest = JSON.parse(source);
+    // Flat manifests have one colon outside quoted strings per field, including duplicates.
+    if (flatFieldCount !== undefined &&
+        source.match(/"(?:[^"\\]|\\.)*"|:/gs)?.filter(token => token === ':').length !== flatFieldCount) {
+      throw new Error(fileError);
+    }
+    return manifest;
   } finally {
     await file.close();
   }

@@ -447,6 +447,16 @@ python3 integration/management/tests/acceptance/admin_mfa.py --config "$TEST_DIR
 node integration/management/report.mjs "$TEST_DIR/report.json" --once
 ```
 
+#### 조직 중계 관측 표본 (PRD-335)
+
+조직 보고에 중계 관측을 포함하려면 `report.json`에 `"relaySnapshot": {"path": "/private/var/rete-reporter/relay-status.json", "pool": 20}`을 추가한다. 이 객체에는 두 키만 허용하며 `pool`은 서버가 현재 설치본에 배정한 1~65535 정수다. POSIX에서만 지원한다. 설정 오류는 보고기 순번 갱신 전에 거부된다. `--check`는 기존 보고 준비 상태만 확인한다.
+
+표본 공급자는 실제 중계 상태를 관측하고 보고기 계정으로 같은 디렉터리에 임시 파일을 만든 뒤 원자적으로 교체한다. 경로는 실제 절대 정규 경로여야 한다. macOS 임시 경로는 `/private/tmp`를 사용한다. 전체 디렉터리 체인에 심볼릭 링크가 없어야 하며 루트 또는 보고기 UID 소유이고 그룹과 기타 사용자에게 쓰기 권한이 없어야 한다. 루트 소유 sticky 임시 상위 디렉터리는 허용한다. 직속 부모는 보고기 UID 소유의 `0700`, 파일은 같은 UID 소유의 `0600` 일반 파일이며 하드 링크 수는 1이어야 한다.
+
+파일은 최대 1024바이트의 UTF-8 JSON이며 정확히 `schemaVersion: 1`, `id`, `generation`, `fingerprint`, `pool`, `status`, `sampledAt`을 포함한다. 설치본 ID와 등록 세대, 현재 보고 인증서의 소문자 SHA-256 지문 64자리, 설정의 중계 번호가 일치해야 한다. `status`는 `failed` 또는 `ok`다. `sampledAt`은 양의 안전 정수 Unix 밀리초이며 읽기 직후와 전송 직전 모두 미래 시각이 아니고 30초 미만이어야 한다.
+
+유효한 표본은 기존 mTLS 보고에 `relayObservation: {pool, status}`로만 실린다. 표본 파일이 없거나 경로·권한·내용·시각 검증에 실패하면 기본 보고를 보낸다. 전송된 중계 번호가 서버의 현재 배정과 다르면 서버는 보고 전체를 거부한다. 표본 없이 수락된 보고는 해당 설치본을 서버의 최신 중계 실패 목록에서 제외한다. 실제 장애와 복구 판정은 표본 공급자의 책임이다.
+
 ### 한글 조합 키와 현장 권한 안내 (PRD-226)
 
 - 관리자 콘솔의 기기 분류 편집(별칭·그룹·담당자·태그)과 구성원 표시 이름 검색에서 한글을 조합한다. 조합을 확정하는 Enter는 글자를 확정하며 **변경 확인**이나 **적용**을 실행하지 않는다. 조합 중 Escape는 입력기의 취소 동작을 유지하며 상위 대화상자를 닫지 않는다.
