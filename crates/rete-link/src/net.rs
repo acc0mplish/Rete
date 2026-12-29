@@ -43,6 +43,35 @@ use tracing::{info, warn};
 use crate::direct::Punch;
 use crate::problem::Problem;
 
+/// Validate a stored relay address, requiring brackets around IPv6 literals.
+pub fn valid_stored_relay_address(server: &str) -> bool {
+    let Some((host, port)) = server.rsplit_once(':') else { return false };
+    if !port.bytes().all(|b| b.is_ascii_digit()) || !matches!(port.parse::<u16>(), Ok(1..)) {
+        return false;
+    }
+    if let Some(ip) = host.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        let valid = |b: u8| b.is_ascii_alphanumeric() || b"-._~".contains(&b);
+        let ip = match ip.split_once('%') {
+            Some((ip, zone)) if !zone.is_empty() && zone.bytes().all(valid) => ip,
+            Some(_) => return false,
+            None => ip,
+        };
+        return ip.parse::<std::net::Ipv6Addr>().is_ok();
+    }
+    // Dotted numeric input must be a complete IPv4 literal.
+    if host.contains('.') && host.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+        return host.parse::<std::net::Ipv4Addr>().is_ok();
+    }
+    let name = host.strip_suffix('.').unwrap_or(host);
+    name.len() <= 253
+        && name.split('.').all(|label| {
+            (1..=63).contains(&label.len())
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label.chars().all(|c| c.is_alphanumeric() || c == '-')
+        })
+}
+
 /// 连接中转服务器所需的配置：桌面客户端编译进程序，网页控制台从环境变量读取。
 #[derive(Clone)]
 pub struct LinkConfig {
@@ -80,6 +109,10 @@ pub enum Trust {
 pub trait TrustStore: Send + Sync + 'static {
     /// 之前为 `server` 记下的指纹
     fn load(&self, server: &str) -> Option<[u8; 32]>;
+    /// Load a fingerprint, distinguishing a store failure from a missing entry.
+    fn load_checked(&self, server: &str) -> anyhow::Result<Option<[u8; 32]>> {
+        Ok(self.load(server))
+    }
     /// 第一次连上 `server`：记下它的指纹
     fn save(&self, server: &str, fp: [u8; 32]);
 }
@@ -143,10 +176,10 @@ impl LinkConfig {
     }
 
     /// 这次连接认哪个指纹：配置的，或者之前记下的；`None` 表示第一次连接，记下对方的
-    fn expected(&self) -> Option<[u8; 32]> {
+    fn expected(&self) -> Result<Option<[u8; 32]>> {
         match &self.trust {
-            Trust::Pinned(fp) => Some(*fp),
-            Trust::FirstUse(store) => store.load(&self.server),
+            Trust::Pinned(fp) => Ok(Some(*fp)),
+            Trust::FirstUse(store) => store.load_checked(&self.server),
         }
     }
 }
@@ -461,8 +494,10 @@ async fn handshake(
     first: Option<&ClientMsg>,
     mismatch: Arc<AtomicBool>,
 ) -> Result<Signal> {
+    let expected = cfg.expected().map_err(|_| {
+        anyhow!("중계 인증서를 확인할 수 없습니다 (신뢰 저장소 오류). 관리자에게 중계 인증서 설정을 확인하세요.")
+    })?;
     let (addrs, sni) = resolve(&cfg.server).await?;
-    let expected = cfg.expected();
     let (endpoint, punch, conn, fp) =
         connect_any(&cfg.server, addrs.clone(), sni.clone(), expected, mismatch).await?;
     let (mut send, mut recv) = conn.open_bi().await?;
@@ -739,6 +774,52 @@ impl Reconnect {
 mod tests {
     use super::*;
 
+    #[test]
+    fn stored_relay_accepts_names_and_ip_literals() {
+        for server in [
+            "intranet:7383",
+            "Relay-2.example.com.:443",
+            "중계.한국:7383",
+            "réte.example:443",
+            "192.0.2.1:443",
+            "[2001:db8::1]:443",
+            "[fe80::1%en0]:7383",
+        ] {
+            assert!(valid_stored_relay_address(server), "{server}");
+        }
+    }
+
+    #[test]
+    fn stored_relay_rejects_malformed_hosts() {
+        for server in [
+            ":443",
+            ".relay.example:443",
+            "relay..example:443",
+            "relay..example.com:443",
+            "relay.example..:443",
+            "relay.-example:443",
+            "relay-.example:443",
+            "relay_name:443",
+            "relay!name:443",
+            "192.0.2.256:443",
+            "192.0.2:443",
+            "192.0.2.1.5:443",
+            "192.0.02.1:443",
+        ] {
+            assert!(!valid_stored_relay_address(server), "{server}");
+        }
+    }
+
+    #[test]
+    fn stored_relay_limits_label_and_name_lengths_excluding_root_dot() {
+        let label = "a".repeat(63);
+        let name = format!("{label}.{label}.{label}.{}", "b".repeat(61));
+        assert!(valid_stored_relay_address(&format!("{name}:443")));
+        assert!(valid_stored_relay_address(&format!("{name}.:443")));
+        assert!(!valid_stored_relay_address(&format!("{name}b:443")));
+        assert!(!valid_stored_relay_address(&format!("{label}a.example:443")));
+    }
+
     fn local_relay(alpn: &[u8]) -> (Endpoint, [u8; 32]) {
         let local: SocketAddr = "127.0.0.1:0".parse().unwrap();
         let ck = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
@@ -857,6 +938,38 @@ mod tests {
             "RETE_DIAG version {}",
             serde_json::to_string(&problem).unwrap()
         );
+    }
+
+    #[tokio::test]
+    async fn relay_trust_store_failure_stops_before_resolving() {
+        let cfg = LinkConfig::new("relay\0invalid:7383", "", "", "")
+            .unwrap()
+            .with_store(Arc::new(FailingTrustStore));
+        let problem = connect_signal(&cfg, Role::Controller, None)
+            .await
+            .err()
+            .expect("expected relay trust store failure");
+        assert!(matches!(
+            problem,
+            Problem::ServerUnreachable { detail }
+                if detail == "중계 인증서를 확인할 수 없습니다 (신뢰 저장소 오류). 관리자에게 중계 인증서 설정을 확인하세요."
+        ));
+    }
+
+    struct FailingTrustStore;
+
+    impl TrustStore for FailingTrustStore {
+        fn load(&self, _: &str) -> Option<[u8; 32]> {
+            panic!("checked load must not fall back to ordinary load");
+        }
+
+        fn load_checked(&self, server: &str) -> Result<Option<[u8; 32]>> {
+            Err(anyhow!("private store failure while reading {server:?}"))
+        }
+
+        fn save(&self, _: &str, _: [u8; 32]) {
+            panic!("a failed checked load must not save a fingerprint");
+        }
     }
 
     #[tokio::test]
@@ -1038,13 +1151,13 @@ mod tests {
 
         let cfg = LinkConfig::new("a:1", "", "n", "o").unwrap();
         assert!(!cfg.pinned());
-        assert_eq!(cfg.expected(), None);
+        assert_eq!(cfg.expected().unwrap(), None);
         let cfg = cfg.with_store(Arc::new(MemoryTrust::with("a:1", Some([3; 32]))));
-        assert_eq!(cfg.expected(), Some([3; 32]));
+        assert_eq!(cfg.expected().unwrap(), Some([3; 32]));
         let pinned = LinkConfig::new("a:1", &"ab".repeat(32), "n", "o")
             .unwrap()
-            .with_store(Arc::new(MemoryTrust::with("a:1", Some([3; 32]))));
+            .with_store(Arc::new(FailingTrustStore));
         assert!(pinned.pinned());
-        assert_eq!(pinned.expected(), Some([0xab; 32]));
+        assert_eq!(pinned.expected().unwrap(), Some([0xab; 32]));
     }
 }

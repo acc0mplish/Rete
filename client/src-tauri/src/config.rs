@@ -34,7 +34,9 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::time::Duration;
 
 use rete_link::LinkConfig;
-use rete_link::net::{MemoryTrust, Trust, TrustStore, format_fingerprint, parse_fingerprint};
+use rete_link::net::{
+    MemoryTrust, Trust, TrustStore, format_fingerprint, parse_fingerprint, valid_stored_relay_address,
+};
 use rete_link::secure::Identity;
 use rete_proto::signal::Reclaim;
 use anyhow::{Result, bail};
@@ -782,6 +784,31 @@ impl TrustStore for FileTrust {
         Some(fp)
     }
 
+    fn load_checked(&self, server: &str) -> Result<Option<[u8; 32]>> {
+        if let Some(path) = path() {
+            match std::fs::read_to_string(&path) {
+                Ok(text) => {
+                    if let Some(fp) = checked_saved_trust(&text, server)? {
+                        self.0.save(server, fp);
+                        return Ok(Some(fp));
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    // A dangling symlink is an unreadable config.
+                    match std::fs::symlink_metadata(&path) {
+                        Err(probe) if probe.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(probe) => {
+                            return Err(anyhow::Error::new(probe).context("can't read config.toml"));
+                        }
+                        Ok(_) => return Err(anyhow::Error::new(e).context("can't read config.toml")),
+                    }
+                }
+                Err(e) => return Err(anyhow::Error::new(e).context("can't read config.toml")),
+            }
+        }
+        Ok(self.0.load(server))
+    }
+
     fn save(&self, server: &str, fp: [u8; 32]) {
         self.0.save(server, fp);
         if let Err(e) = edit(|doc| {
@@ -796,12 +823,34 @@ impl TrustStore for FileTrust {
 
 /// `[server_trust]` 里为 `server` 记下的指纹
 fn saved_trust(text: &str, server: &str) -> Option<[u8; 32]> {
-    let doc: DocumentMut = text.parse().ok()?;
-    let t = doc.get("server_trust")?.as_table_like()?;
-    if t.get("server")?.as_str()?.trim() != server {
-        return None;
+    checked_saved_trust(text, server).ok().flatten()
+}
+
+fn checked_saved_trust(text: &str, server: &str) -> Result<Option<[u8; 32]>> {
+    let doc: DocumentMut = text
+        .parse()
+        .map_err(|_| anyhow::anyhow!("config.toml isn't valid TOML"))?;
+    let Some(item) = doc.get("server_trust") else {
+        return Ok(None);
+    };
+    let table = item
+        .as_table_like()
+        .ok_or_else(|| anyhow::anyhow!("server_trust must be a table"))?;
+    let saved_server = table
+        .get("server")
+        .and_then(Item::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| anyhow::anyhow!("server_trust.server must be a nonempty string"))?;
+    if !valid_stored_relay_address(saved_server) {
+        bail!("invalid server_trust.server");
     }
-    parse_fingerprint(t.get("fp")?.as_str()?).ok()?
+    let fp = table
+        .get("fp")
+        .and_then(Item::as_str)
+        .and_then(|fp| parse_fingerprint(fp).ok().flatten())
+        .ok_or_else(|| anyhow::anyhow!("server_trust.fp must be a valid certificate fingerprint"))?;
+    Ok((saved_server == server).then_some(fp))
 }
 
 fn put_trust(doc: &mut DocumentMut, server: &str, fp: &[u8; 32]) {
@@ -1047,12 +1096,8 @@ fn regenerate(before: Option<&str>) -> Result<DocumentMut> {
         }
     }
     // 记下的服务器指纹：不重新记（重新记的话，那一次连接就防不了中间人）
-    if let Some((server, fp)) = old.get("server_trust").and_then(|t| {
-        let server = t.get("server")?.as_str()?.to_string();
-        let fp = parse_fingerprint(t.get("fp")?.as_str()?).ok()??;
-        Some((server, fp))
-    }) {
-        put_trust(&mut doc, &server, &fp);
+    if let Some(item) = old.get("server_trust") {
+        doc["server_trust"] = item.clone();
     }
     // 端到端加密的身份、配对码、配对过的控制端：丢了的话控制端会认为本机"身份变了"，配对过的也要重新配对
     for key in ["host", "controller"] {
@@ -2059,6 +2104,9 @@ pub(crate) mod secret {
         }
     }
 }
+
+#[cfg(test)]
+mod trust_read_tests;
 
 #[cfg(test)]
 mod tests {
