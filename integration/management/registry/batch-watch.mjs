@@ -179,6 +179,12 @@ export function createBatchWatch({
   }
 
   function create(operationId, actor, hash, now, saved) {
+    // Both start and legacy retry create here. Rollout tables may be
+    // installed by another connection after this registry was opened.
+    for (const table of ['rollout_retry', 'rollout_snapshot']) {
+      if (db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?").get(table) &&
+          db.prepare(`SELECT 1 FROM ${table} WHERE operation_id = ?`).get(operationId)) stale()
+    }
     requireReportWrite(insert.run(operationId, actor, hash, now))
     const expected = saved.map((row, ordinal) => {
       const { watchId, exclusion } = reportWatches.startForBatch(row, actor, now)
