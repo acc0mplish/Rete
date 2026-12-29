@@ -91,6 +91,14 @@
     <string name="share_intro_body">상대방은 Rete에 제어 코드를 입력해 내 화면을 볼 수 있습니다. 처음 연결할 때는 페어링 코드도 필요합니다. 두 코드는 신뢰하는 사람에게만 알려 주세요.</string>
     <string name="share_control_active">원격 제어가 켜져 있습니다. 상대방이 이 휴대전화를 조작할 수 있습니다.</string>
     <string name="share_start">화면 공유 시작</string>
+    <string name="share_status_active">화면 공유 켜짐</string>
+    <string name="share_status_inactive">화면 공유 꺼짐</string>
+    <string name="share_input_access">접근성 입력 권한</string>
+    <string name="share_input_unchecked">아직 권한을 확인하지 않았습니다.</string>
+    <string name="share_input_allowed">Android 설정에서 권한이 허용되어 있습니다.</string>
+    <string name="share_input_not_allowed">Android 설정에서 권한이 꺼져 있습니다.</string>
+    <string name="share_input_last_allowed">마지막 확인 시 권한이 허용되어 있었습니다.</string>
+    <string name="share_input_last_not_allowed">마지막 확인 시 권한이 꺼져 있었습니다.</string>
     <string name="share_cancelled">취소되었습니다. 공유가 시작되지 않았습니다.</string>
     <string name="share_your_code">내 제어 코드</string>
     <string name="share_ready">연결 대기 중</string>

@@ -10,6 +10,7 @@ import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -63,6 +64,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,13 +84,17 @@ import app.rete.android.core.Code
 import app.rete.android.core.ServerState
 import app.rete.android.host.HostService
 import app.rete.android.host.HostState
+import app.rete.android.host.InputAccessCheck
 import app.rete.android.host.InputService
+import app.rete.android.host.SharePhase
 import app.rete.android.ui.ConfirmDialog
 import app.rete.android.ui.Messages
 import app.rete.android.ui.SectionTitle
 import app.rete.android.ui.serverColor
 import app.rete.android.ui.theme.Brand
 import app.rete.android.ui.theme.CodeStyle
+import java.util.UUID
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -113,12 +119,15 @@ fun ShareTab(modifier: Modifier, snackbar: SnackbarHostState) {
     val pairing by app.pairing.flow.collectAsState()
     var showA11yGuide by remember { mutableStateOf(false) }
     val perms = rememberPermissions()
+    var requestToken by rememberSaveable { mutableStateOf<String?>(null) }
 
     val projection = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val token = requestToken ?: return@rememberLauncherForActivityResult
+        requestToken = null
         val data = r.data
         if (r.resultCode == Activity.RESULT_OK && data != null) {
-            HostService.start(ctx, r.resultCode, data)
-        } else {
+            HostService.start(ctx, r.resultCode, data, token)
+        } else if (HostState.changeShare { it.cancel(token) }) {
             scope.launch { snackbar.showSnackbar(ctx.getString(R.string.share_cancelled)) }
         }
     }
@@ -129,14 +138,18 @@ fun ShareTab(modifier: Modifier, snackbar: SnackbarHostState) {
     // 先要通知和录音（声音共享）权限，不管给不给都接着请求录屏
     val startPermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         perms.refresh()
-        if (!st.running) askProjection()
+        val token = requestToken ?: return@rememberLauncherForActivityResult
+        if (HostState.share.matches(token, SharePhase.REQUESTING)) askProjection() else requestToken = null
     }
     // 单独授权不是开始共享，不要接着弹录屏确认，也不要打断正在运行的共享。
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         perms.refresh()
     }
     fun start() {
-        HostState.update { it.copy(stoppedReason = null) }
+        if (requestToken != null) return
+        val token = UUID.randomUUID().toString()
+        if (!HostState.changeShare { it.request(token) }) return
+        requestToken = token
         val needed = buildList {
             if (Build.VERSION.SDK_INT >= 33 && !perms.notifications) add(Manifest.permission.POST_NOTIFICATIONS)
             if (Build.VERSION.SDK_INT >= 29 && !perms.audio) add(Manifest.permission.RECORD_AUDIO)
@@ -175,16 +188,12 @@ fun ShareTab(modifier: Modifier, snackbar: SnackbarHostState) {
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    if (perms.accessibility && !settings.hostViewOnly) {
-                        Spacer(Modifier.height(8.dp))
-                        Text(stringResource(R.string.share_control_active), style = MaterialTheme.typography.labelLarge)
-                    }
                     st.stoppedReason?.let {
                         Spacer(Modifier.height(12.dp))
                         Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
                     }
                     Spacer(Modifier.height(16.dp))
-                    Button(onClick = { start() }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                    Button(onClick = { start() }, enabled = requestToken == null, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
                         Text(stringResource(R.string.share_start), style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center)
                     }
                 }
@@ -291,11 +300,19 @@ fun ShareTab(modifier: Modifier, snackbar: SnackbarHostState) {
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         ) {
             Column(Modifier.padding(vertical = 4.dp)) {
-                if (!settings.hostViewOnly) PermissionRow(
+                val access = perms.inputAccess
+                val current = access?.isCurrent(perms.resumed, SystemClock.elapsedRealtime()) == true
+                PermissionRow(
                     icon = Icons.Outlined.TouchApp,
-                    title = stringResource(R.string.perm_control),
-                    desc = stringResource(R.string.perm_control_desc),
-                    granted = perms.accessibility,
+                    title = stringResource(R.string.share_input_access),
+                    desc = stringResource(when {
+                        access == null -> R.string.share_input_unchecked
+                        current && access.enabled -> R.string.share_input_allowed
+                        current -> R.string.share_input_not_allowed
+                        access.enabled -> R.string.share_input_last_allowed
+                        else -> R.string.share_input_last_not_allowed
+                    }),
+                    granted = access?.enabled?.takeIf { current && !settings.hostViewOnly },
                     action = stringResource(R.string.turn_on),
                     onAction = { showA11yGuide = true },
                 )
@@ -396,7 +413,13 @@ private fun SharePage(modifier: Modifier, running: Boolean, onStop: () -> Unit, 
             Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(stringResource(R.string.share_title), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(R.string.share_title), style = MaterialTheme.typography.titleLarge)
+                Text(
+                    stringResource(if (running) R.string.share_status_active else R.string.share_status_inactive),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
             if (running) {
                 Button(onClick = onStop, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) {
                     Text(stringResource(R.string.share_stop))
@@ -526,15 +549,15 @@ private fun PermissionRow(
     icon: ImageVector,
     title: String,
     desc: String,
-    granted: Boolean,
+    granted: Boolean?,
     action: String,
     onAction: () -> Unit,
     problem: String? = null,
 ) {
     SettingRow(icon, title, desc, problem = problem) {
-        if (granted) {
+        if (granted == true) {
             Icon(Icons.Outlined.CheckCircle, stringResource(R.string.granted), tint = Brand.good, modifier = Modifier.padding(vertical = 4.dp))
-        } else {
+        } else if (granted == false) {
             FilledTonalButton(onClick = onAction, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
                 Text(action)
             }
@@ -589,18 +612,30 @@ private fun AccessibilityGuide(onDismiss: () -> Unit) {
 
 /** 各项权限的当前状态（回到前台时刷新） */
 class PermissionState(private val ctx: Context) {
-    var accessibility by mutableStateOf(false)
+    internal var inputAccess by mutableStateOf<InputAccessCheck?>(null)
+        private set
+    internal var resumed by mutableStateOf(false)
+        private set
     var audio by mutableStateOf(false)
     var notifications by mutableStateOf(false)
     var battery by mutableStateOf(false)
     var version by mutableIntStateOf(0)
 
     fun refresh() {
-        accessibility = InputService.isEnabled(ctx)
+        refreshInput()
         audio = Build.VERSION.SDK_INT < 29 || granted(Manifest.permission.RECORD_AUDIO)
         notifications = Build.VERSION.SDK_INT < 33 || granted(Manifest.permission.POST_NOTIFICATIONS)
         battery = (ctx.getSystemService(Context.POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(ctx.packageName)
         version++
+    }
+
+    internal fun setForeground(foreground: Boolean) {
+        resumed = foreground
+        if (foreground) refresh()
+    }
+
+    internal fun refreshInput() {
+        if (resumed) inputAccess = InputAccessCheck(InputService.isEnabled(ctx), SystemClock.elapsedRealtime())
     }
 
     private fun granted(p: String) = ctx.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
@@ -613,10 +648,22 @@ private fun rememberPermissions(): PermissionState {
     val state = remember { PermissionState(ctx).apply { refresh() } }
     val a11y by InputService.connected.collectAsState()
     LaunchedEffect(a11y) { state.refresh() }
+    LaunchedEffect(state.resumed) {
+        while (state.resumed) {
+            delay(5_000L)
+            state.refreshInput()
+        }
+    }
     DisposableEffect(owner) {
-        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) state.refresh() }
+        val obs = LifecycleEventObserver { _, e ->
+            if (e == Lifecycle.Event.ON_RESUME) state.setForeground(true)
+            if (e == Lifecycle.Event.ON_PAUSE) state.setForeground(false)
+        }
         owner.lifecycle.addObserver(obs)
-        onDispose { owner.lifecycle.removeObserver(obs) }
+        onDispose {
+            owner.lifecycle.removeObserver(obs)
+            state.setForeground(false)
+        }
     }
     return state
 }

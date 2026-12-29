@@ -40,6 +40,23 @@ object HostState {
     val flow: StateFlow<HostStatus> = _flow.asStateFlow()
     val value get() = _flow.value
 
+    // Share transitions originate from activity and service callbacks on the main thread.
+    internal var share = ShareReadiness()
+        private set
+
+    @Synchronized
+    internal fun changeShare(reason: String? = null, transition: (ShareReadiness) -> ShareReadiness): Boolean {
+        val next = transition(share)
+        if (next == share) return false
+        share = next
+        _flow.value = when (next.phase) {
+            SharePhase.SHARING -> HostStatus(running = true)
+            null -> HostStatus(stoppedReason = reason)
+            else -> _flow.value.copy(stoppedReason = null)
+        }
+        return true
+    }
+
     @Synchronized
     fun update(f: (HostStatus) -> HostStatus) {
         _flow.value = f(_flow.value)

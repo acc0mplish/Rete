@@ -102,6 +102,14 @@
     <string name="share_intro_body">Others enter your control code in Rete to see your screen. They also need a pairing code the first time. Only share these codes with people you trust.</string>
     <string name="share_control_active">Remote control is on. Others can operate this phone.</string>
     <string name="share_start">Start sharing screen</string>
+    <string name="share_status_active">Screen sharing on</string>
+    <string name="share_status_inactive">Screen sharing off</string>
+    <string name="share_input_access">Accessibility input access</string>
+    <string name="share_input_unchecked">Access hasn’t been checked yet.</string>
+    <string name="share_input_allowed">Access allowed in Android settings.</string>
+    <string name="share_input_not_allowed">Access off in Android settings.</string>
+    <string name="share_input_last_allowed">Last check: access was allowed.</string>
+    <string name="share_input_last_not_allowed">Last check: access was off.</string>
     <string name="share_cancelled">Cancelled, sharing didn\'t start</string>
     <string name="share_your_code">Your control code</string>
     <string name="share_ready">Waiting for someone to connect</string>
