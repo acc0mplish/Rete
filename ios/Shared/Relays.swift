@@ -33,9 +33,26 @@ struct Relay: Codable, Equatable, Identifiable {
     }
 
     static func normalizeFp(_ value: String) -> String? {
-        let hex = value.filter { $0 != ":" && !$0.isWhitespace }
-        guard hex.isEmpty || hex.count == 64 && hex.allSatisfy({ $0.isASCII && $0.isHexDigit }) else { return nil }
-        return hex.lowercased()
+        var hex: [UInt8] = []
+        var hasColon = false
+        for byte in value.utf8 {
+            switch byte {
+            case 0x30...0x39, 0x61...0x66: // 0–9, a–f
+                hex.append(byte)
+            case 0x41...0x46: // A–F
+                hex.append(byte + 0x20)
+            case 0x3A: // Colon
+                hasColon = true
+            case 0x20, 0x09, 0x0A, 0x0D, 0x0C: // Space, TAB, LF, CR, FF
+                continue
+            default:
+                return nil
+            }
+            if hex.count > 64 { return nil }
+        }
+        if hex.isEmpty && !hasColon { return "" }
+        guard hex.count == 64 else { return nil }
+        return String(decoding: hex, as: UTF8.self)
     }
 
     static func validated(_ list: [Relay], primary: String) -> [Relay] {

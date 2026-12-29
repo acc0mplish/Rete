@@ -55,6 +55,29 @@ class RelaysTest {
         assertEquals(old, removed.withTrust("[::1]:4433", b))
     }
 
+    @Test fun separatorOnlyFingerprintCannotClearTrust() {
+        val settings = Settings(server = home, fingerprint = a)
+            .withRelay(null, work, "", "Work")
+            .withTrust(work, b)
+        assertEquals(a, settings.primaryRelay.fingerprint)
+        assertEquals(b, settings.selectedRelay.remembered)
+
+        val groups = List(32) { "AB" }
+        val asciiWhitespace = " \t\r\n\u000C"
+        assertEquals(a, Relay.normalizeFp(groups.joinToString(":")))
+        assertEquals(a, Relay.normalizeFp(groups.joinToString(asciiWhitespace)))
+        assertEquals("", Relay.normalizeFp(""))
+        assertEquals("", Relay.normalizeFp(asciiWhitespace))
+
+        for (invalid in listOf(":", "::", " : : ", "\u00A0", "\u000B")) {
+            val case = "Fingerprint input code points ${invalid.map { it.code }}"
+            assertNull(case, Relay.normalizeFp(invalid))
+            assertEquals(case, settings, settings.withRelay(home, home, invalid))
+            assertEquals(case, settings, settings.withRelay(work, work, invalid, "Office"))
+            assertEquals(case, settings, settings.withRelay(null, "other:4433", invalid))
+        }
+    }
+
     @Test fun rejectDuplicateInvalidAndDamagedServers() {
         val settings = Settings(server = home).withRelay(null, work, "")
         for (address in listOf(" HOME:4433", "Work:4433", "r:0", "r:+80", "a b:1", "2001:db8::1:123", "no-port")) {

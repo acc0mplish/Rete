@@ -37,8 +37,11 @@ data class Relay(
         }
 
         fun normalizeFp(value: String): String? {
-            val hex = value.filterNot { it == ':' || it.isWhitespace() }.lowercase()
-            return hex.takeIf { it.isEmpty() || it.length == 64 && it.all { c -> c in '0'..'9' || c in 'a'..'f' } }
+            val hexDigits = "0123456789abcdefABCDEF"
+            val separators = ": \t\n\r\u000C"
+            if (value.any { it !in hexDigits && it !in separators }) return null
+            val hex = value.filter { it in hexDigits }
+            return hex.takeIf { it.length == 64 || (it.isEmpty() && ':' !in value) }?.lowercase()
         }
 
         fun parseList(array: JSONArray?, primary: String): List<Relay> = buildList {

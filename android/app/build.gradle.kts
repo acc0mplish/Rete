@@ -32,8 +32,13 @@ val appVersionCode: Int = run {
  * property or `RETE_<ENV>` environment variable. Blank values are ignored.
  */
 fun setting(name: String, envName: String): String? =
-    (findProperty("rete.$name") as String?)?.takeIf { it.isNotBlank() }
-        ?: System.getenv("RETE_$envName")?.takeIf { it.isNotBlank() }
+    run {
+        fun isPresent(value: String): Boolean =
+            if (name == "serverFp") value.any { it !in " \t\n\r\u000C" }
+            else value.isNotBlank()
+        (findProperty("rete.$name") as String?)?.takeIf(::isPresent)
+            ?: System.getenv("RETE_$envName")?.takeIf(::isPresent)
+    }
 
 // Optional explicit update profile override (Gradle property or environment),
 // mirroring the iOS RETE_UPDATE_PROFILE build setting.
@@ -146,15 +151,17 @@ fun quotedBuildConfig(value: String): String =
 // An explicit -Prete.server / RETE_SERVER still wins over the plan default.
 val defaultServer = setting("server", "SERVER")
     ?: requiredWhiteLabelValue("defaultServer")
-val defaultFingerprint = setting("serverFp", "SERVER_FP") ?: ""
-run {
-    // 指纹写错了在构建时就报错（规则与 rete_link::net::parse_fingerprint 相同）
-    val hexDigits = "0123456789abcdef"
-    val ok = defaultFingerprint.all { it.isWhitespace() || it == ':' || it.lowercaseChar() in hexDigits }
-    val digits = defaultFingerprint.count { it.lowercaseChar() in hexDigits }
-    require(ok && (digits == 0 || digits == 64)) {
-        "RETE_SERVER_FP must be the 64 hex digit fingerprint printed in the server log (`:` and spaces are allowed)"
+val defaultFingerprint = run {
+    val value = setting("serverFp", "SERVER_FP").orEmpty()
+    val hexDigits = "0123456789abcdefABCDEF"
+    val separators = ": \t\n\r\u000C"
+    val errorMessage = "RETE_SERVER_FP must be blank or contain 64 hex digits with optional colons and ASCII whitespace"
+    require(value.all { it in hexDigits || it in separators }) { errorMessage }
+    val hex = value.filter { it in hexDigits }
+    require(hex.length == 64 || (hex.isEmpty() && ':' !in value)) {
+        errorMessage
     }
+    hex.lowercase()
 }
 
 // 自动更新从哪个 GitHub 仓库的 Releases 取新版本（owner/repo，见 core/Update.kt）。发布流程设成仓库自己；
@@ -191,7 +198,7 @@ android {
         buildConfigField("String", "DEFAULT_SERVER", quotedBuildConfig(defaultServer))
         // Release application id without the debug suffix, used by the update installer.
         buildConfigField("String", "RELEASE_APPLICATION_ID", quotedBuildConfig(whiteLabelApplicationId))
-        buildConfigField("String", "DEFAULT_SERVER_FP", "\"${defaultFingerprint.trim()}\"")
+        buildConfigField("String", "DEFAULT_SERVER_FP", quotedBuildConfig(defaultFingerprint))
         buildConfigField("String", "UPDATE_REPO", "\"$updateRepo\"")
         buildConfigField("String", "UPDATE_PUBLIC_KEY", "\"$updatePublicKey\"")
         buildConfigField("String", "BRAND_ID", quotedBuildConfig(whiteLabelBrandId))

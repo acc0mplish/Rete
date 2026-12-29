@@ -105,6 +105,37 @@ final class RelayTests: XCTestCase {
         XCTAssertEqual(settings, original)
     }
 
+    func testSeparatorOnlyFingerprintCannotClearTrust() {
+        let invalidFingerprints = [":", "::", " : : ", "\u{00A0}", "\u{000B}", ":\u{00A0}\u{000B}:"]
+        let groupedPin = Array(repeating: ["aB", "Ab"], count: 16).flatMap { $0 }.joined(separator: ":\r\n\u{000C}")
+        XCTAssertEqual(Relay.normalizeFp(groupedPin), a)
+        XCTAssertEqual(Relay.normalizeFp(""), "")
+        XCTAssertEqual(Relay.normalizeFp(" \t\r\n\u{000C}"), "")
+
+        var settings = AppSettings()
+        settings.server = home
+        settings.setRelay(original: home, address: home, fingerprint: a)
+        settings.setRelay(original: nil, address: work, fingerprint: "")
+        settings.learnTrust(work, fp: b)
+        XCTAssertEqual(settings.primaryRelay.fingerprint, a)
+        XCTAssertEqual(settings.selectedRelay.remembered, b)
+        let original = settings
+
+        for fingerprint in invalidFingerprints {
+            let input = String(reflecting: fingerprint)
+            XCTAssertNil(Relay.normalizeFp(fingerprint), input)
+
+            var edited = original
+            edited.setRelay(original: home, address: home, fingerprint: fingerprint)
+            edited.setRelay(original: work, address: work, fingerprint: fingerprint, forget: true)
+            XCTAssertEqual(edited, original, input)
+
+            var added = original
+            added.setRelay(original: nil, address: "other:4433", fingerprint: fingerprint)
+            XCTAssertEqual(added, original, input)
+        }
+    }
+
     func testRejectDuplicatesInvalidAndDamagedServers() throws {
         var settings = AppSettings()
         settings.server = home
