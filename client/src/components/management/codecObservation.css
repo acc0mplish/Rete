@@ -1,0 +1,116 @@
+.codec-observation {
+  display: grid;
+  gap: var(--klic-component-field-spacing-internal, .75rem);
+  box-sizing: border-box;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+  padding: var(--klic-component-card-spacing-default, 1rem);
+  color: var(--klic-component-block-color-text, CanvasText);
+  background: var(--klic-component-card-background-default, Canvas);
+  border: 1px solid var(--klic-component-block-color-border, GrayText);
+  border-radius: var(--klic-component-card-radius-default, .5rem);
+}
+
+.codec-observation h2,
+.codec-observation h3,
+.codec-observation p,
+.codec-observation dl,
+.codec-observation dd {
+  margin: 0;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.codec-observation h2 {
+  font: inherit;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.codec-observation form,
+.codec-observation label {
+  display: grid;
+  gap: var(--klic-component-field-spacing-internal, .5rem);
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.codec-observation input,
+.codec-observation button {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  min-block-size: var(--klic-component-button-size-default-height, 2.5rem);
+  padding-inline: var(--klic-component-field-spacing-internal, .5rem);
+  border: 1px solid var(--klic-component-block-color-control-border, GrayText);
+  border-radius: var(--klic-component-card-radius-default, .5rem);
+  color: var(--klic-component-block-color-text, CanvasText);
+  background: var(--klic-component-block-color-surface, Canvas);
+  font: inherit;
+}
+
+.codec-observation button {
+  justify-self: start;
+  cursor: pointer;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.codec-observation input:focus-visible,
+.codec-observation button:focus-visible {
+  outline: 2px solid var(--klic-component-interaction-focus-color, Highlight);
+  outline-offset: 2px;
+}
+
+.codec-observation__hint {
+  color: var(--klic-component-block-color-text, CanvasText);
+  font-size: .875em;
+}
+
+.codec-observation__error {
+  padding: var(--klic-component-field-spacing-internal, .5rem);
+  background: var(--klic-component-block-color-danger-surface, transparent);
+  border: 1px solid var(--klic-component-block-color-border, GrayText);
+  border-radius: var(--klic-component-card-radius-default, .5rem);
+}
+
+.codec-observation__evidence {
+  display: grid;
+  gap: var(--klic-component-field-spacing-internal, .75rem);
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.codec-observation dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--klic-component-field-spacing-internal, .5rem);
+}
+
+.codec-observation dl > div,
+.codec-observation dt {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.codec-observation dt {
+  font-weight: 600;
+}
+
+.codec-observation dd {
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 480px) {
+  .codec-observation dl {
+    grid-template-columns: minmax(0, 10rem) minmax(0, 1fr);
+    align-items: start;
+    column-gap: var(--klic-component-field-spacing-internal, .75rem);
+  }
+
+  .codec-observation dd {
+    margin-block-end: var(--klic-component-field-spacing-internal, .5rem);
+  }
+}
