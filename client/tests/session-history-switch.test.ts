@@ -523,7 +523,7 @@ test("a delayed peer preference event cannot let an old clear erase a new interv
   assert.deepEqual(a.getSnapshot().entries, [row]);
 });
 
-test("queued expiry cleanup and edits skip refresh before peer OFF/ON events arrive", async () => {
+test("queued expiry cleanup and appends skip refresh before peer OFF/ON events arrive", async () => {
   const expired = { ...row, timestamp: 100 - HISTORY_RETENTION_MS };
   const f = windows(JSON.stringify([expired, row]));
   const shared = {
@@ -538,7 +538,7 @@ test("queued expiry cleanup and edits skip refresh before peer OFF/ON events arr
   assert.equal(f.queue.length, 1);
   const snapshot = a.getSnapshot();
   const generation = a.captureGeneration()!;
-  const pending = [a.append(row, generation), a.clear()];
+  const pending = [a.append(row, generation)];
   assert.equal(peer.set("ui.history", false), true);
   assert.equal(peer.set("ui.history", true), true);
   assert.notEqual(f.values.get(HISTORY_GENERATION_KEY), generation);
@@ -553,6 +553,43 @@ test("queued expiry cleanup and edits skip refresh before peer OFF/ON events arr
   assert.equal(f.values.get(HISTORY_KEY), latest);
   assert.deepEqual(f.writes, []);
 });
+
+for (const reenable of [false, true]) {
+  test(`queued clear after peer ${reenable ? "OFF/ON" : "OFF"} respects consent and never prunes`, async () => {
+    const f = windows();
+    const shared = {
+      getItem: (key: string) => f.values.get(key) ?? null,
+      setItem: (key: string, value: string) => { f.values.set(key, value); },
+    };
+    const peer = createLocalToolPreferences(shared, false);
+    const local = createLocalToolPreferences(shared, false);
+    assert.ok(peer.set("ui.history", true));
+    const a = f.open(local.historyAccessAllowed);
+    a.refresh();
+    const original = a.getSnapshot();
+    assert.deepEqual(original.entries, [row]);
+    const pending = a.clear();
+    assert.equal(f.queue.length, 1);
+    assert.ok(peer.set("ui.history", false));
+    if (reenable) assert.ok(peer.set("ui.history", true));
+    const expired = { ...row, timestamp: 100 - HISTORY_RETENTION_MS };
+    const latest = { ...row, timestamp: 99 };
+    f.values.set(HISTORY_KEY, JSON.stringify([expired, latest]));
+    const before = new Map(f.values);
+    const reads = f.reads.length;
+    f.grant();
+    await pending;
+    assert.equal(f.reads.slice(reads).includes(HISTORY_KEY), reenable);
+    assert.deepEqual(a.getSnapshot(), reenable
+      ? { enabled: true, entries: [latest], error: false, deleteConflict: true }
+      : { enabled: false, entries: [], error: false });
+    assert.equal(a.recording(), reenable);
+    assert.deepEqual(original, { enabled: true, entries: [row], error: false });
+    assert.deepEqual(f.values, before);
+    assert.deepEqual(f.writes, []);
+    assert.equal(f.queue.length, 0);
+  });
+}
 
 test("queued cleanup drops invalid rows from the latest array under lock", () => {
   const f = windows("[null]");

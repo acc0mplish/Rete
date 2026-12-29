@@ -4,7 +4,8 @@ import {
   HISTORY_LIMIT, HISTORY_RETENTION_MS, historyExpiryDelay, historyMatches, observeSessionHistory,
   type HistoryEntry, type HistoryPhase,
 } from "../src/lib/session-history.ts";
-import { createHistoryStorage, HISTORY_KEY } from "../src/lib/session-history-storage.ts";
+import { createBrowserHistory, createHistoryStorage, HISTORY_KEY } from "../src/lib/session-history-storage.ts";
+import type { HistoryDeviceBinding } from "../src/lib/history-device.ts";
 
 const now = HISTORY_RETENTION_MS * 2;
 const entry: HistoryEntry = { timestamp: now, type: "desktop", durationSeconds: 12, status: "ended" };
@@ -180,4 +181,121 @@ test("live observation ignores unstarted sessions and records one completion acr
   update("ended");
   assert.equal(completed.length, 1);
   assert.equal(listeners.size, 0);
+});
+
+test("queued clear and late append cannot cross renewed consent", async () => {
+  const { storage, reopen } = fixture();
+  const peer = reopen();
+  peer.setEnabled(true);
+  const history = createBrowserHistory(() => storage, () => true, () => {},
+    () => () => {}, (_, run) => Promise.resolve().then(run), () => now);
+  history.refresh();
+  const original = history.captureGeneration();
+  assert.ok(original);
+  const pending = history.clear();
+  peer.setEnabled(false);
+  peer.setEnabled(true);
+  const fresh = { ...entry, durationSeconds: 1 };
+  peer.append(fresh);
+  await pending;
+  const conflict = { enabled: true, entries: [fresh], error: false, deleteConflict: true };
+  assert.deepEqual(history.getSnapshot(), conflict);
+  await history.append(entry, original);
+  history.refresh();
+  assert.deepEqual(history.getSnapshot(), conflict);
+});
+
+test("local row deletion preserves active duration but invalidates completed writes and clicks", async () => {
+  const { storage } = fixture();
+  const session: { phase: HistoryPhase } = { phase: "pending" };
+  let update: () => void = () => {};
+  let elapsed = 0;
+  let completion: Promise<void> | undefined;
+  const recording = observeSessionHistory(
+    { get: () => [session], subscribe: () => () => {} },
+    (current) => ({ type: "desktop", phase: current.phase }),
+    (_, notify) => { update = notify; return () => {}; },
+    (row, generation): void => { completion = history.append(row, generation); },
+    { wall: () => now, elapsed: () => elapsed },
+    (): string | null => history.captureGeneration(),
+  );
+  const history = createBrowserHistory(() => storage, () => true, recording,
+    () => () => {}, async (_, run) => run(), () => now);
+  await history.setEnabled(true);
+  const original = history.captureGeneration();
+  assert.ok(original);
+  const past = { ...entry, device: { salt: "a".repeat(32), digest: "b".repeat(64) } };
+  await history.append(past, original);
+  await history.append(past, original);
+  const stale = history.getSnapshot().entries[0];
+  session.phase = "active";
+  update();
+  elapsed = 3000;
+  await history.remove(stale);
+  let opens = 0;
+  await history.useEntry(stale, () => { opens++; });
+  assert.equal(opens, 0);
+  await history.append(entry, original);
+  elapsed = 8500;
+  session.phase = "ended";
+  update();
+  await completion;
+  assert.deepEqual(history.getSnapshot().entries, [{ ...entry, durationSeconds: 8 }, past]);
+});
+
+test("device binding starts only for a newly live desktop under recording consent", async () => {
+  type Session = { phase: HistoryPhase; type: HistoryEntry["type"] };
+  const desktop: Session = { phase: "active", type: "desktop" };
+  const terminal: Session = { phase: "pending", type: "terminal" };
+  const next: Session = { phase: "pending", type: "desktop" };
+  const sessions = [desktop, terminal, next];
+  const listeners = new Map<Session, () => void>();
+  const completed: Array<{ entry: HistoryEntry; device: Promise<HistoryDeviceBinding | undefined> | undefined }> = [];
+  const attempts: Session[] = [];
+  const binding = { salt: "a".repeat(32), digest: "b".repeat(64) };
+  let generation: string | null = "generation";
+  const recording = observeSessionHistory(
+    { get: () => sessions, subscribe: () => () => {} },
+    (session) => session,
+    (session, update) => {
+      listeners.set(session, update);
+      return () => listeners.delete(session);
+    },
+    (entry, _, device) => completed.push({ entry, device }),
+    { wall: () => now, elapsed: () => 0 },
+    () => generation,
+    (session) => {
+      assert.equal(session.phase, "active");
+      attempts.push(session);
+      return () => Promise.resolve(binding);
+    },
+  );
+  function transition(session: Session, phase: HistoryPhase) {
+    session.phase = phase;
+    listeners.get(session)?.();
+  }
+  recording(true);
+  transition(desktop, "ended");
+  transition(terminal, "active");
+  transition(terminal, "ended");
+  transition(next, "active");
+  assert.deepEqual(attempts, [next]);
+  assert.equal(completed.length, 2);
+  transition(next, "ended");
+  generation = null;
+  transition(next, "active");
+  transition(next, "ended");
+  assert.equal(attempts.length, 1);
+  assert.deepEqual(await Promise.all(completed.map(({ device }) => device)), [undefined, undefined, binding]);
+  assert.deepEqual(completed.map(({ entry }) => entry.type), ["desktop", "terminal", "desktop"]);
+});
+
+test("malformed bindings stay anonymous and non-desktop rows discard device fields", () => {
+  const { reopen, storage } = fixture();
+  const device = { salt: "a".repeat(32), digest: "b".repeat(64) };
+  storage.setItem(HISTORY_KEY, JSON.stringify([
+    { ...entry, device: { salt: "raw key", digest: device.digest } },
+    { ...entry, type: "terminal", device },
+  ]));
+  assert.deepEqual(reopen().load().entries, [entry, { ...entry, type: "terminal" }]);
 });

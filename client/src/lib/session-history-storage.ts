@@ -1,15 +1,17 @@
-import { createSessionHistorySwitch, retainedHistory, type HistoryEntry } from "./session-history.ts";
+import { createSessionHistorySwitch, retainedHistory, sameHistoryEntry, type HistoryEntry } from "./session-history.ts";
 import { HISTORY_GENERATION_KEY, renewHistoryGeneration } from "./local-tool-preferences.ts";
 
 export const HISTORY_KEY = "rete.localSessionHistory.v1";
+const DELETION_KEY = HISTORY_GENERATION_KEY + ".deletion";
 
 export function refreshHistoryOnStorage(
   event: Pick<StorageEvent, "key" | "newValue">,
   setRecording: (enabled: boolean) => void,
-  refresh: () => void,
+  refresh: (() => void) & { checksConsent?: boolean },
 ) {
   if (event.key !== null && event.key !== HISTORY_KEY && event.key !== HISTORY_GENERATION_KEY) return;
-  if (event.key !== HISTORY_KEY || event.newValue === null) setRecording(false);
+  if (event.key === null || event.newValue === null ||
+      (event.key === HISTORY_GENERATION_KEY && !refresh.checksConsent)) setRecording(false);
   refresh();
 }
 
@@ -29,12 +31,12 @@ export function createHistoryStorage(
     return state;
   }
 
-  function read(): Snapshot & { raw?: string } {
+  function read(at?: number): Snapshot & { raw?: string } {
     const raw = storage().getItem(HISTORY_KEY);
     if (raw === null) return disabled();
     const data: unknown = JSON.parse(raw);
     if (!Array.isArray(data)) throw new Error("Invalid local session history");
-    const entries = retainedHistory(data, now());
+    const entries = retainedHistory(data, at ?? now());
     return { enabled: true, entries, raw };
   }
 
@@ -51,15 +53,42 @@ export function createHistoryStorage(
     if (state.enabled && JSON.stringify(state.entries) !== state.raw) save(state.entries);
   }
 
-  function ensureGeneration() {
-    const target = storage();
-    const generation = target.getItem(HISTORY_GENERATION_KEY);
-    if (generation === null) return renewHistoryGeneration(target);
+  function ensureGeneration(generation = storage().getItem(HISTORY_GENERATION_KEY)) {
+    if (generation === null) return renewHistoryGeneration(storage());
     if (!/^[0-9a-f]{32}$/.test(generation)) throw new Error("Invalid history generation");
     return generation;
   }
 
+  // Only a matching row deletion carries consent forward. Clear and renewed
+  // consent start a new interval even if several storage events are pending.
+  function consent(generation: string) {
+    const marker = storage().getItem(DELETION_KEY);
+    if (!marker) return generation;
+    let data: unknown;
+    try { data = JSON.parse(marker); } catch { return generation; }
+    if (!Array.isArray(data) || data.length !== 4) return generation;
+    const [previous, next, root, single] = data;
+    // A reader can still see the previous generation during publication.
+    if (previous !== generation && !(single === true && next === generation)) return generation;
+    return typeof root === "string" && /^[0-9a-f]{32}$/.test(root) ? root : generation;
+  }
+
+  function rotateForDeletion(single = false) {
+    const target = storage();
+    const previous = target.getItem(HISTORY_GENERATION_KEY);
+    const root = previous && consent(previous);
+    renewHistoryGeneration({
+      getItem: key => target.getItem(key),
+      setItem(key, next) {
+        target.setItem(DELETION_KEY, JSON.stringify([previous, next, root, single]));
+        if (target.getItem(key) !== previous) throw new Error("History generation changed");
+        target.setItem(key, next);
+      },
+    });
+  }
+
   return {
+    consent,
     captureGeneration(onError?: () => void): string | null {
       try {
         return storage().getItem(HISTORY_KEY) === null ? null : ensureGeneration();
@@ -73,8 +102,19 @@ export function createHistoryStorage(
       clean(state);
       return { enabled: state.enabled, entries: state.entries };
     },
+    contains(entry: HistoryEntry) {
+      return read().entries.some((row) => sameHistoryEntry(row, entry));
+    },
+    matches(entries: HistoryEntry[]) {
+      const at = now();
+      const { enabled, entries: current } = read(at);
+      const expected = retainedHistory(entries, at);
+      return enabled && current.length === expected.length && current.every((row, i) => sameHistoryEntry(row, expected[i]));
+    },
     refresh(previous: Snapshot, change?: () => void, options?: {
       validateGeneration: boolean;
+      readOnly?: boolean;
+      onGeneration?: (entries: HistoryEntry[], generation: string) => void;
       deferCleanup?: (generation: string | null) => void;
     }) {
       let current = previous;
@@ -82,9 +122,17 @@ export function createHistoryStorage(
       onCommit = (state) => { current = state; };
       try {
         change?.();
+        const before = options?.validateGeneration ? storage().getItem(HISTORY_GENERATION_KEY) : null;
         const state = read();
         current = state;
-        const generation = state.enabled && options?.validateGeneration ? ensureGeneration() : null;
+        let generation: string | null = null;
+        if (state.enabled && options?.validateGeneration) {
+          if (storage().getItem(HISTORY_GENERATION_KEY) !== before) throw new Error("History generation changed");
+          if (options.readOnly && before === null) return { enabled: false, entries: [], error: false };
+          generation = ensureGeneration(before);
+          options.onGeneration?.(state.entries, generation);
+        }
+        if (options?.readOnly) return { enabled: state.enabled, entries: state.entries, error: false };
         if (options?.deferCleanup) {
           if (state.enabled && JSON.stringify(state.entries) !== state.raw) options.deferCleanup(generation);
         } else clean(state);
@@ -109,17 +157,21 @@ export function createHistoryStorage(
       const state = read();
       if (state.enabled) save([entry, ...state.entries], generation);
     },
-    remove(entry: HistoryEntry) {
+    remove(entry: HistoryEntry, invalidate = false) {
       const state = read();
       if (!state.enabled) return;
-      const index = state.entries.findIndex((row) => row.timestamp === entry.timestamp &&
-        row.type === entry.type && row.durationSeconds === entry.durationSeconds && row.status === entry.status);
-      if (index >= 0) state.entries.splice(index, 1);
+      const index = state.entries.findIndex((row) => sameHistoryEntry(row, entry));
+      if (index < 0) return;
+      if (invalidate) rotateForDeletion(true);
+      state.entries.splice(index, 1);
       save(state.entries);
     },
-    clear() {
+    clear(invalidate = false) {
       if (storage().getItem(HISTORY_KEY) === null) disabled();
-      else save([]);
+      else {
+        if (invalidate) rotateForDeletion();
+        save([]);
+      }
     },
   };
 }
@@ -129,12 +181,13 @@ type RequestLock = (name: string, run: () => void) => Promise<void>;
 export function createBrowserHistory(
   target: () => HistoryStorage,
   toolEnabled: () => boolean,
-  setRecording: (enabled: boolean) => void,
+  setRecording: ((enabled: boolean) => void) & { trackConsent?: (read: (generation: string) => string | null) => void },
   scheduleExpiry: Parameters<typeof createSessionHistorySwitch>[3],
   request?: RequestLock,
   now = Date.now,
 ) {
   const storage = createHistoryStorage(target, now);
+  let activeConsent: string | undefined;
 
   function lockRequest(): RequestLock | undefined {
     if (request) return request;
@@ -152,6 +205,8 @@ export function createBrowserHistory(
   let revokeFailed = false;
   let cleaning: number | undefined;
   let locked = false;
+  let deleting = 0;
+  const rendered = new WeakMap<HistoryEntry | HistoryEntry[], { generation: string; epoch: number }>();
 
   function allowed() {
     if (revokeFailed || toolEnabled()) return true;
@@ -159,6 +214,8 @@ export function createBrowserHistory(
     return false;
   }
 
+  let failedDeletion: string | undefined;
+  const deletionConflict = () => {};
   const history = createSessionHistorySwitch(
     allowed,
     (previous, change) => {
@@ -167,14 +224,39 @@ export function createBrowserHistory(
       }
       const state = storage.refresh(previous, change, {
         validateGeneration: true,
+        readOnly: change === deletionConflict,
+        onGeneration: (entries, generation) => {
+          const consent = storage.consent(generation);
+          if (activeConsent !== undefined && activeConsent !== consent) setRecording(false);
+          activeConsent = consent;
+          if (change === deletionConflict) failedDeletion = generation;
+          else if (generation !== failedDeletion) failedDeletion = undefined;
+          const binding = { generation, epoch };
+          rendered.set(entries, binding);
+          for (const entry of entries) rendered.set(entry, binding);
+        },
         // A queued no-op change runs refresh again, reading and pruning inside the lock.
         deferCleanup: locked ? undefined : scheduleCleanup,
       });
-      return lockRequest() ? state : { ...state, error: true };
+      if (!state.enabled) failedDeletion = undefined;
+      if (!lockRequest()) return { ...state, error: true };
+      return (change === deletionConflict || failedDeletion !== undefined) && !state.error
+        ? { ...state, deleteConflict: true } : state;
     },
-    (enabled): void => setRecording(enabled && !revoking && !history.getSnapshot().error),
+    (enabled): void => {
+      setRecording(enabled && !revoking && !history.getSnapshot().error);
+    },
     scheduleExpiry, now,
   );
+
+  setRecording.trackConsent?.(generation => {
+    try {
+      return storage.consent(generation);
+    } catch {
+      history.reportError();
+      return null;
+    }
+  });
 
   function scheduleCleanup(generation: string | null) {
     if (cleaning === epoch || revoking) return;
@@ -218,16 +300,21 @@ export function createBrowserHistory(
     }
   }
 
-  async function edit(generation: string | null, change: () => void) {
+  async function edit(generation: string | null, change: () => void, deletion?: HistoryEntry | HistoryEntry[]) {
     if (revoking || revokeFailed) return;
     if (!toolEnabled()) return history.refresh();
     const scheduled = epoch;
     const commit = () => {
-      if (scheduled !== epoch) return;
+      if (revoking || revokeFailed || (scheduled !== epoch && !deletion)) return;
       if (!toolEnabled()) return history.refresh();
       // Even a no-op refresh can prune the new generation's history.
       try {
-        if (target().getItem(HISTORY_GENERATION_KEY) !== generation) return;
+        if (target().getItem(HISTORY_GENERATION_KEY) !== generation ||
+            (deletion && (scheduled !== epoch || !generation ||
+              (Array.isArray(deletion) ? !storage.matches(deletion) : target().getItem(HISTORY_KEY) === null)))) {
+          if (deletion) history.refresh(deletionConflict);
+          return;
+        }
       } catch {
         setRecording(false);
         history.reportError();
@@ -235,6 +322,7 @@ export function createBrowserHistory(
       }
       locked = true;
       try {
+        if (deletion) failedDeletion = undefined;
         history.refresh(change);
       } finally {
         locked = false;
@@ -254,7 +342,7 @@ export function createBrowserHistory(
   }
 
   // An OFF/ON in a peer can precede both preference events.
-  function userEdit(change: () => void) {
+  function enable() {
     if (revoking || revokeFailed) return Promise.resolve();
     if (!toolEnabled()) {
       history.refresh();
@@ -262,24 +350,51 @@ export function createBrowserHistory(
     }
     try {
       const generation = target().getItem(HISTORY_GENERATION_KEY);
-      return edit(generation, change);
+      return edit(generation, () => storage.setEnabled(true));
     } catch {
       history.reportError();
       return Promise.resolve();
     }
   }
 
+  async function deleteEntries(source: HistoryEntry | HistoryEntry[], change: () => void) {
+    const binding = rendered.get(source);
+    deleting++;
+    try {
+      await edit(binding?.epoch === epoch ? binding.generation : null, change, source);
+    } finally {
+      deleting--;
+    }
+  }
+
+  async function useEntry(entry: HistoryEntry, act: () => void) {
+    const generation = rendered.get(entry)?.generation;
+    const scheduled = epoch;
+    if (!entry.device || !generation || deleting || revoking || revokeFailed || !toolEnabled()) return;
+    try {
+      await lockRequest()?.(HISTORY_KEY, () => {
+        const snapshot = history.getSnapshot();
+        if (scheduled !== epoch || deleting || revoking || revokeFailed || !toolEnabled() ||
+            !snapshot.enabled || snapshot.error || !storage.contains(entry) ||
+            target().getItem(HISTORY_GENERATION_KEY) !== generation || !toolEnabled()) return;
+        act();
+      });
+    } catch {
+      history.reportError();
+    }
+  }
+
   return {
-    refresh: () => history.refresh(),
+    refresh: Object.assign(() => history.refresh(), { checksConsent: true }),
     getSnapshot: history.getSnapshot,
     subscribe: history.subscribe,
     captureGeneration: (): string | null => toolEnabled() && !revoking && !revokeFailed
       ? storage.captureGeneration(history.reportError) : null,
     append: (entry: HistoryEntry, generation: string) => edit(generation, () => storage.append(entry, generation)),
-    remove: (entry: HistoryEntry) => userEdit(() => storage.remove(entry)),
-    clear: () => userEdit(storage.clear),
-    setEnabled: (enabled: boolean) => enabled
-      ? userEdit(() => storage.setEnabled(true))
-      : revoke(),
+    remove: (entry: HistoryEntry) => deleteEntries(entry, () => storage.remove(entry, true)),
+    clear: (...source: [] | [HistoryEntry[]]) =>
+      deleteEntries(source.length ? source[0] : history.getSnapshot().entries, () => storage.clear(true)),
+    useEntry,
+    setEnabled: (enabled: boolean) => enabled ? enable() : revoke(),
   };
 }

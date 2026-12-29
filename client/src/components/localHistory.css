@@ -71,3 +71,9 @@
   max-inline-size: 100%;
   white-space: normal;
 }
+
+.local-history-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--klic-component-field-spacing-internal, .5rem);
+}
