@@ -3,6 +3,8 @@ import type {
   GroupChangeField, GroupChangesPage, GroupChangesQuery, GroupHealthQuery, Inventory,
   InventoryError, InventoryResult, ScopeRevision,
 } from "./contracts.ts";
+import { groupReadFailure } from "./groupReadFailure.ts";
+import { useImeForm } from "./useImeForm.ts";
 import "./groupChanges.css";
 
 const FIELDS = {
@@ -84,6 +86,7 @@ export function GroupChangesResults({ page }: { page: GroupChangesPage }) {
 }
 
 function GroupChangesPanel({ inventory, scope, scopeRevision, onAccessError, onScopeMissing }: Props) {
+  const imeForm = useImeForm();
   const [field, setField] = useState<GroupChangeField | "">("");
   const [device, setDevice] = useState("");
   const [state, setState] = useState<State>({ kind: "idle" });
@@ -111,7 +114,7 @@ function GroupChangesPanel({ inventory, scope, scopeRevision, onAccessError, onS
     <>
       <p>조회 시점에 이 범위에 속한 활성 기기의 이력을 최신순으로 최대 20건 표시합니다.</p>
       <p>작업자 ID는 변경 당시 기록된 내부 ID입니다.</p>
-      <form className="group-health-controls group-changes-controls" onSubmit={event => {
+      <form className="group-health-controls group-changes-controls" {...imeForm} onSubmit={event => {
         event.preventDefault();
         read();
       }}>
@@ -135,7 +138,7 @@ function GroupChangesPanel({ inventory, scope, scopeRevision, onAccessError, onS
         </button>
       </form>
       {state.kind === "loading" && <p role="status">분류 변경 이력을 불러오는 중입니다.</p>}
-      {result && !result.ok && <p role="alert">분류 변경 이력을 불러올 수 없습니다.</p>}
+      {result && !result.ok && <p role="alert">분류 변경 이력을 불러올 수 없습니다. {groupReadFailure(result.error)}</p>}
       {result?.ok && <GroupChangesResults page={result.data} />}
     </>
   );

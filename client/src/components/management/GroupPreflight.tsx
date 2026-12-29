@@ -4,8 +4,10 @@ import type {
   InventoryError, InventoryResult, ScopeRevision,
 } from "./contracts.ts";
 import { OS_LABELS } from "./contracts.ts";
+import { groupReadFailure } from "./groupReadFailure.ts";
 import { PlatformChecks } from "./PlatformChecks.tsx";
 import { checkReasons } from "./preflightTriage.ts";
+import { useImeForm } from "./useImeForm.ts";
 import "./groupPreflight.css";
 
 const REASONS = {
@@ -137,6 +139,7 @@ export function GroupPreflightResults({ page, onFollow }: {
 }
 
 function GroupPreflightPanel({ inventory, scope, scopeRevision, onAccessError, onScopeMissing }: Props) {
+  const imeForm = useImeForm();
   const [reason, setReason] = useState<GroupPreflightQuery["reason"]>(null);
   const [os, setOs] = useState<DeviceOs | "">("");
   const [gap, setGap] = useState<Gap | "">("");
@@ -177,7 +180,7 @@ function GroupPreflightPanel({ inventory, scope, scopeRevision, onAccessError, o
     <>
       <p>현재 보고 근거로 설치 전 현장 확인 대상을 조회합니다. 설치 및 접속 가능 여부는 현장에서 별도로 확인하세요.</p>
       <p>운영체제 조건은 마지막 보고 기준입니다. 보고 정지, 수집 장애, 오래된 보고는 현재 상태나 설치 가능 여부를 확인할 근거가 되지 않습니다.</p>
-      <form className="group-health-controls group-preflight-controls" onSubmit={event => {
+      <form className="group-health-controls group-preflight-controls" {...imeForm} onSubmit={event => {
         event.preventDefault();
         read(reason, device, os, gap);
       }}>
@@ -219,7 +222,7 @@ function GroupPreflightPanel({ inventory, scope, scopeRevision, onAccessError, o
         </button>
       </form>
       {state.kind === "loading" && <p role="status">그룹 설치 전 점검을 불러오는 중입니다.</p>}
-      {result && !result.ok && <p role="alert">그룹 설치 전 점검을 불러올 수 없습니다.</p>}
+      {result && !result.ok && <p role="alert">그룹 설치 전 점검을 불러올 수 없습니다. {groupReadFailure(result.error)}</p>}
       {result?.ok && <GroupPreflightResults page={result.data} onFollow={follow} />}
     </>
   );

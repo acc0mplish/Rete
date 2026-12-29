@@ -3,8 +3,10 @@ import type {
   GroupHealthQuery, GroupRecoveriesPage, GroupRecoveriesQuery, Inventory,
   InventoryError, InventoryResult, OrganizationViewProps, ScopeRevision,
 } from "./contracts.ts";
+import { groupReadFailure } from "./groupReadFailure.ts";
 import { RecoveryNextSteps } from "./RecoveryNextSteps.tsx";
 import { recoveryInterval } from "./recoveryInterval.ts";
+import { useImeForm } from "./useImeForm.ts";
 import "./groupRecoveries.css";
 
 const PHASES = {
@@ -147,6 +149,7 @@ export function GroupRecoveriesResults({ page, onFollow, onBrowseClients, onPhas
 function GroupRecoveriesPanel({
   inventory, scope, scopeRevision, onAccessError, onScopeMissing, onBrowseClients,
 }: Props) {
+  const imeForm = useImeForm();
   const [phase, setPhase] = useState<GroupRecoveriesQuery["phase"]>(null);
   const [device, setDevice] = useState("");
   const [state, setState] = useState<State>({ kind: "idle" });
@@ -182,7 +185,7 @@ function GroupRecoveriesPanel({
   return (
     <>
       <p>최근 24시간 내 첫 수신을 기록한 정상 보고 기기의 현재 근거를 조회합니다. 시각은 서버 수신 기준입니다.</p>
-      <form className="group-health-controls group-recoveries-controls" onSubmit={event => {
+      <form className="group-health-controls group-recoveries-controls" {...imeForm} onSubmit={event => {
         event.preventDefault();
         read(phase, device);
       }}>
@@ -207,7 +210,7 @@ function GroupRecoveriesPanel({
         </button>
       </form>
       {state.kind === "loading" && <p role="status">지연 후 수신 근거를 불러오는 중입니다.</p>}
-      {result && !result.ok && <p role="alert">지연 후 수신 근거를 불러올 수 없습니다.</p>}
+      {result && !result.ok && <p role="alert">지연 후 수신 근거를 불러올 수 없습니다. {groupReadFailure(result.error)}</p>}
       {result?.ok && <GroupRecoveriesResults page={result.data} onFollow={follow}
         onBrowseClients={onBrowseClients} onPhase={nextPhase => {
           setPhase(nextPhase);
