@@ -2,6 +2,9 @@ use data_encoding::BASE32_NOPAD_NOCASE;
 use ring::hmac;
 use zeroize::Zeroizing;
 
+#[path = "totp_uri.rs"]
+mod uri;
+
 pub(super) enum Operation {
     Register,
     Display,
@@ -62,15 +65,37 @@ fn register_base32_with(
     register_with(profile, secret, policy, unlocked, add)
 }
 
+fn register_input_with(
+    profile: &[u8; 16],
+    input: &[u8],
+    policy: Option<&str>,
+    unlocked: impl FnMut() -> bool,
+    add: impl FnOnce(&[u8; 16], &[u8]) -> bool,
+) -> bool {
+    if input.len() > 2048 {
+        return false;
+    }
+
+    let encoded = if let Some(uri) = input.strip_prefix(b"otpauth://totp/") {
+        let Some(secret) = uri::secret(uri) else {
+            return false;
+        };
+        secret
+    } else {
+        input
+    };
+    register_base32_with(profile, encoded, policy, unlocked, add)
+}
+
 #[cfg(all(target_os = "macos", rete_managed_otp_policy))]
-pub(super) fn register(profile: &[u8; 16], encoded: &[u8], unlocked: impl FnMut() -> bool) -> bool {
+pub(super) fn register(profile: &[u8; 16], input: &[u8], unlocked: impl FnMut() -> bool) -> bool {
     unsafe extern "C" {
         fn rete_otp_add(profile: *const u8, secret: *const u8, len: usize) -> std::ffi::c_int;
     }
 
-    register_base32_with(
+    register_input_with(
         profile,
-        encoded,
+        input,
         Some(env!("RETE_NATIVE_OTP_POLICY")),
         unlocked,
         |profile, secret| {
@@ -120,3 +145,7 @@ pub(super) fn display(
 #[cfg(test)]
 #[path = "totp_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "totp_uri_tests.rs"]
+mod uri_tests;

@@ -1,0 +1,5 @@
+# PRD-309 로컬 OTP 등록 URI 검증 (#147)
+관리 빌드 내부에서 수동 Base32와 otpauth://totp/ 등록 URI를 함께 지원한다. 아직 UI·IPC를 열지 않으며 실제 키체인이나 계정을 사용하지 않는다.
+- A1 client/src-tauri/src/totp.rs와 totp_uri.rs 신규만. 기존 register가 fn register_input_with(profile:&[u8;16], input:&[u8], policy:Option<&str>, unlocked:impl FnMut()->bool, add:impl FnOnce(&[u8;16], &[u8])->bool)->bool 을 호출. 기존 register_base32_with 재사용. input 길이 최대 2048. 정확한 소문자 otpauth://totp/ 접두어, 단일 비어 있지 않은 라벨, ? 뒤 필수 secret, 선택 issuer, algorithm=SHA1, digits=6, period=30만 허용. 필드 순서 무관, 모든 중복·알 수 없는 필드·빈 값·fragment·userinfo authority·경로 추가·제어문자·백슬래시·원문 공백·잘못된 % 인코딩 거부. label 및 issuer는 퍼센트 인코딩된 UTF8 허용. label이 issuer:account 형태면 양쪽 비어 있지 않고 issuer 쿼리와 함께 있으면 일치, 불일치 거부. secret은 기존 비패딩 Base32 원문만. secret은 빌려서 사용하고 복사·출력·저장 금지, URI 원문 문자열화 금지. 이름·메타데이터 영속 저장 없음. 기존 정책·잠금·저장 직전 재확인과 중복 실패 유지. #[cfg(test)] #[path="totp_uri_tests.rs"] mod uri_tests; 를 totp.rs에 추가.
+- A2 client/src-tauri/src/totp_uri_tests.rs만. super::register_input_with와 합성 더블, 공개 시험용 Base32만 사용. 정상·순서·한글 인코딩·잘못된 URI·주입·중복·잠금·정책·시크릿 오류·길이와 저장 호출 횟수. 오류에 입력·키가 출력되지 않도록 한다.
+새 함수와 시험 병렬. Rust unit·관리 빌드·개인 비활성 검사. 실제 사용자 키체인·네트워크·자격 실행 금지.
