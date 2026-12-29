@@ -4,14 +4,14 @@ import { validServer } from "./server-config.ts";
 
 export function relayDiagnosis(
   problem: Problem | null | undefined,
-): "dns" | "udp" | "trust" | "version" | "response" | "unknown" | null {
+): "dns" | "udp" | "trust" | "version" | "response" | "lost" | "unknown" | null {
   switch (problem?.kind) {
     case "certMismatch":
       return "trust";
     case "incompatible":
       return "version";
     case "serverLost":
-      return "unknown";
+      return "lost";
     case "serverUnreachable": {
       const { detail } = problem;
       if (typeof detail !== "string") return "unknown";

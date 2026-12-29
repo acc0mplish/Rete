@@ -4,7 +4,7 @@ import { moduleText } from "../src/lib/module-i18n.ts";
 import { overlayPaths, symptoms } from "../src/lib/private-relay.ts";
 import { lastRelayFailure, relayDiagnosis, relayDraftHint, relayFollowUp } from "../src/lib/relay-diagnostics.ts";
 
-const followUpKinds = ["dns", "udp", "trust", "version", "response"] as const;
+const followUpKinds = ["dns", "udp", "trust", "version", "response", "lost"] as const;
 
 test("classifies current relay connection error prefixes only at the start", () => {
   const cases = [
@@ -17,11 +17,11 @@ test("classifies current relay connection error prefixes only at the start", () 
   for (const [detail, expected] of cases) {
     assert.equal(relayDiagnosis({ kind: "serverUnreachable", detail }), expected, detail);
     assert.equal(relayDiagnosis({ kind: "serverUnreachable", detail: `outer error: ${detail}` }), "unknown", detail);
-    assert.equal(relayDiagnosis({ kind: "serverLost", detail }), "unknown", detail);
+    assert.equal(relayDiagnosis({ kind: "serverLost", detail }), "lost", detail);
     assert.equal(relayDiagnosis({ kind: "failed", detail }), null, detail);
     assert.equal(lastRelayFailure({ kind: "serverUnreachable", detail }), expected, detail);
     assert.equal(lastRelayFailure({ kind: "serverUnreachable", detail: `outer error: ${detail}` }), null, detail);
-    assert.equal(lastRelayFailure({ kind: "serverLost", detail }), null, detail);
+    assert.equal(lastRelayFailure({ kind: "serverLost", detail }), "lost", detail);
     assert.equal(lastRelayFailure({ kind: "failed", detail }), null, detail);
   }
 });
@@ -29,6 +29,7 @@ test("classifies current relay connection error prefixes only at the start", () 
 test("handles typed relay errors and excludes session timeouts", () => {
   assert.equal(relayDiagnosis({ kind: "certMismatch" }), "trust");
   assert.equal(relayDiagnosis({ kind: "incompatible", server: 2, client: 1 }), "version");
+  assert.equal(relayDiagnosis({ kind: "serverLost", detail: "" }), "lost");
   assert.equal(relayDiagnosis({ kind: "serverUnreachable", detail: "" }), "unknown");
   assert.equal(relayDiagnosis({
     kind: "serverUnreachable",
@@ -54,7 +55,14 @@ test("last relay failure excludes unknown details and unrelated problems", () =>
 });
 
 test("keeps observed relay follow-up across manual and overlay selections without duplicating advice", () => {
-  const matchingSymptoms = { dns: "dns", udp: null, trust: "trust", version: "version", response: null } as const;
+  const matchingSymptoms = {
+    dns: "dns",
+    udp: null,
+    trust: "trust",
+    version: "version",
+    response: null,
+    lost: null,
+  } as const;
 
   for (const observed of [...followUpKinds, null]) {
     for (const symptom of symptoms) {
@@ -81,12 +89,29 @@ test("does not confuse UDP timeouts with manual blocking or QUIC response delays
 test("clears the relay follow-up after recovery with selections retained", () => {
   assert.equal(relayFollowUp(lastRelayFailure({ kind: "certMismatch" }), "trust", "derp"), "trust");
   assert.equal(relayFollowUp(lastRelayFailure(null), "trust", "derp"), null);
+  const lost = lastRelayFailure({ kind: "serverLost", detail: "connection closed" });
+  assert.equal(relayFollowUp(lost, "udpBlocked", "derp"), "lost");
+  assert.equal(relayFollowUp(lastRelayFailure(null), "udpBlocked", "derp"), null);
 });
 
-test("provides five distinct relay follow-up actions with diagnosis-specific guidance in each language", () => {
+test("provides distinct relay follow-up actions with diagnosis-specific guidance in each language", () => {
   const guidance = {
-    en: { dns: [/DNS/], udp: [/TCP/, /Tailscale/, /UDP/], trust: [/fingerprint/i], version: [/version/i], response: [/QUIC/, /UDP/, /does not prove/i] },
-    ko: { dns: [/DNS/], udp: [/TCP/, /Tailscale/, /UDP/], trust: [/지문/], version: [/버전/], response: [/QUIC/, /UDP/, /단정할 수 없/] },
+    en: {
+      dns: [/DNS/],
+      udp: [/TCP/, /Tailscale/, /UDP/],
+      trust: [/fingerprint/i],
+      version: [/version/i],
+      response: [/QUIC/, /UDP/, /does not prove/i],
+      lost: [/UDP/, /Tailscale/],
+    },
+    ko: {
+      dns: [/DNS/],
+      udp: [/TCP/, /Tailscale/, /UDP/],
+      trust: [/지문/],
+      version: [/버전/],
+      response: [/QUIC/, /UDP/, /단정할 수 없/],
+      lost: [/UDP/, /Tailscale/],
+    },
   };
 
   for (const lang of ["en", "ko"] as const) {
@@ -99,6 +124,19 @@ test("provides five distinct relay follow-up actions with diagnosis-specific gui
       return message;
     });
     assert.equal(new Set(messages).size, followUpKinds.length, lang);
+  }
+});
+
+test("provides dedicated relay disconnect copy for each surface in both languages", () => {
+  const keys = ["relayGuide.lost", "privateRelay.observed.lost", "privateRelay.followUp.lost"] as const;
+  const disconnect = { en: /lost|disconnect|dropped/i, ko: /끊|손실|종료/ };
+
+  for (const lang of ["en", "ko"] as const) {
+    for (const key of keys) {
+      const message = moduleText(key, lang)?.trim();
+      assert.ok(message, `${lang}/${key}`);
+      assert.match(message, disconnect[lang], `${lang}/${key}`);
+    }
   }
 });
 

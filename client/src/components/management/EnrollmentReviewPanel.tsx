@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { EnrollmentProofPanel } from "./EnrollmentProofPanel.tsx";
+import { enrollmentFingerprint } from "./enrollmentFingerprint.ts";
 import { enrollmentRecovery } from "./enrollmentRecovery.ts";
 import type {
   EnrollmentReview, EnrollmentReviewCommand, InventoryError, ManagementSession, OnboardingItem,
@@ -12,6 +13,13 @@ const stateLabels: Record<EnrollmentReview["state"], string> = {
   pending: "사전 승인 대기",
   approved: "사전 승인됨",
   revoked: "철회됨",
+};
+
+const fingerprintFeedback: Record<ReturnType<typeof enrollmentFingerprint>, string> = {
+  empty: "별도 경로에서 지문을 확인한 뒤 입력해 주세요.",
+  invalid: "지문은 소문자 16진수 64자리여야 합니다.",
+  different: "지문이 일치하지 않습니다. 별도 경로에서 다시 확인해 주세요.",
+  match: "지문이 일치합니다. 적용하려면 직접 사전 승인 버튼을 눌러 주세요.",
 };
 
 const errors = {
@@ -30,6 +38,8 @@ function ReviewActions({ review, submit }: {
 }) {
   const [input, setInput] = useState("");
   const [confirmed, setConfirmed] = useState(false);
+  const feedbackId = useId();
+  const fingerprint = enrollmentFingerprint(input, review.spkiSha256);
   const approval = enrollmentReviewCommand(review, "approve", input, false);
   const revocation = enrollmentReviewCommand(review, "revoke", "", confirmed);
 
@@ -38,8 +48,12 @@ function ReviewActions({ review, submit }: {
       별도 경로로 확인한 SHA-256 지문 (소문자 64자)
       <input type="text" data-testid="enrollment-input" value={input}
         autoComplete="off" autoCapitalize="none" spellCheck={false}
+        aria-describedby={feedbackId} aria-invalid={fingerprint === "invalid" || fingerprint === "different"}
         onChange={event => setInput(event.currentTarget.value)} />
     </label>
+    <p id={feedbackId} role="status" data-testid="enrollment-fingerprint-feedback">
+      {fingerprintFeedback[fingerprint]}
+    </p>
     <button className="org-button" type="button" data-testid="enrollment-approve"
       disabled={!approval} onClick={() => { if (approval) submit(approval); }}>
       사전 승인
@@ -48,7 +62,11 @@ function ReviewActions({ review, submit }: {
 
   if (review.state === "revoked") return <p>이 조직에서 철회한 지문은 다시 승인할 수 없습니다.</p>;
   return confirmed ? <>
-    <p role="status">이 지문의 사전 승인을 철회합니다. 이 조직에서 같은 지문을 다시 승인할 수 없습니다.</p>
+    <p role="status">
+      자산 ID <code>{review.id}</code>의 지문 끝 12자리 <code>{review.spkiSha256.slice(-12)}</code>에 해당하는
+      사전 승인을 철회합니다. 이 조직에서 같은 지문을 다시 승인할 수 없습니다.
+      철회로 이미 등록된 기기의 세션이 종료됐는지 확인할 수 없습니다.
+    </p>
     <div className="onboarding-actions">
       <button className="org-button" type="button" data-testid="enrollment-confirm-revoke"
         onClick={() => { if (revocation) submit(revocation); }}>철회 확인</button>

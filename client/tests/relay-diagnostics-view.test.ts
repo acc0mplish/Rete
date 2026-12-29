@@ -47,7 +47,7 @@ const diagnostics: { problem: Problem; key: ModuleMsgKey }[] = [
   { problem: { kind: "incompatible", server: 1, client: 2 }, key: "relayGuide.version" },
   { problem: { kind: "serverUnreachable", detail: `중계 QUIC 연결 후 Rete 응답 시간 초과. ${rawDetail}` }, key: "relayGuide.response" },
   { problem: { kind: "serverUnreachable", detail: rawDetail }, key: "relayGuide.unknown" },
-  { problem: { kind: "serverLost", detail: rawDetail }, key: "relayGuide.unknown" },
+  { problem: { kind: "serverLost", detail: rawDetail }, key: "relayGuide.lost" },
 ];
 
 for (const lang of ["en", "ko"] as const) {

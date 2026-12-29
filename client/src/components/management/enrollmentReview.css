@@ -36,3 +36,7 @@
   color: inherit;
   font: inherit;
 }
+
+.enrollment-review input[aria-invalid="true"] {
+  border-color: var(--klic-component-block-color-danger);
+}
