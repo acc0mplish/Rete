@@ -56,6 +56,7 @@ final class KeyField: UITextField, UITextFieldDelegate {
     var onText: (String) -> Void = { _ in }
     var onBackspace: () -> Void = {}
     var onEnter: () -> Void = {}
+    var onEndEditing: () -> Void = {}
     var onComposing: (String) -> Void = { _ in }
     var onPresses: (Set<UIPress>, Bool) -> Bool = { _, _ in false }
     private var textMutationDepth = 0
@@ -126,6 +127,8 @@ final class KeyField: UITextField, UITextFieldDelegate {
         }
     }
 
+    func textFieldDidEndEditing(_ textField: UITextField) { onEndEditing() }
+
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {
         guard textMutationDepth == 0 else { return false }
         if case .marked = composition {
@@ -157,11 +160,24 @@ final class KeyboardState {
     static let mods = ["ControlLeft", "AltLeft", "ShiftLeft", "MetaLeft"]
     var mods: [String: Sticky] = [:]
     var composing = ""
-    @ObservationIgnored var send: ([JSON]) -> Void = { _ in }
+    private let isCurrent: () -> Bool
+    private let sendPress: (String, [String]) -> Void
+    private let sendChord: ([String]) -> Void
+    private let send: ([JSON]) -> Void
+
+    init(isCurrent: @escaping () -> Bool, send: @escaping ([JSON]) -> Void,
+         sendPress: @escaping (String, [String]) -> Void,
+         sendChord: @escaping ([String]) -> Void) {
+        self.isCurrent = isCurrent
+        self.sendPress = sendPress
+        self.send = send
+        self.sendChord = sendChord
+    }
 
     func state(_ m: String) -> Sticky { mods[m] ?? .off }
 
     func toggle(_ m: String) {
+        guard isCurrent() else { return }
         switch state(m) {
         case .off: mods[m] = .once
         case .once: mods[m] = .locked
@@ -177,16 +193,21 @@ final class KeyboardState {
 
     /// 按一个键（带上按着的修饰键）
     func press(_ code: String, shift: Bool = false) {
+        guard isCurrent() else { return }
         var chord = active
         if shift && !chord.contains("ShiftLeft") { chord.append("ShiftLeft") }
-        send(Input.chord(chord + [code]))
+        sendPress(code, chord)
         consumeOnce()
     }
 
-    func chord(_ codes: [String]) { send(Input.chord(codes)) }
+    func chord(_ codes: [String]) {
+        guard isCurrent() else { return }
+        sendChord(codes)
+    }
 
     /// 软键盘打的字：没有修饰键时按文字发（输入法打的中文也行），有修饰键时按键发（Ctrl + C 这样的）
     func text(_ s: String) {
+        guard isCurrent() else { return }
         let mods = active
         if mods.isEmpty || mods == ["ShiftLeft"] && s.count > 1 {
             send([Input.text(s)])
@@ -194,6 +215,7 @@ final class KeyboardState {
             return
         }
         for ch in s {
+            guard isCurrent() else { return }
             if let (code, shift) = KeyMap.forChar(ch) { press(code, shift: shift) } else { send([Input.text(String(ch))]) }
         }
     }
@@ -209,7 +231,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     private let cursorLayer = CALayer()
     private let gestures = Gestures(slop: 8)
     private let keyField = KeyField()
-    private let keyboard = KeyboardState()
+    private lazy var keyboard = keyboardState(ticket: nil, page: 0)
     private let inputPage = InputPageState()
     private let game = GameLayerView()
     private let menuEdge = MenuEdgeLine()
@@ -221,6 +243,11 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     private var accessory: UIHostingController<KeyBar>!
     private var shortcutsInput: UIHostingController<ShortcutInputPanel>!
     private var shortcutsInputView: UIInputView!
+    private var shortcutReadiness = ShortcutReadiness()
+    private weak var menuShortcuts: MenuShortcuts?
+    private var shortcutTarget: ShortcutReadiness.Target?
+    private var shortcutRotating = false
+    private var shortcutKeyboardHidden = false
 
     private var zoom: CGFloat = 1
     private var wasExtending = false
@@ -320,21 +347,9 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         view.addSubview(game)
 
         keyField.frame = CGRect(x: -100, y: -100, width: 10, height: 10)
-        keyboard.send = { [weak self] e in
-            guard let self, !self.menuOpen else { return }
-            self.session.input(e)
-        }
-        keyField.onText = { [weak self] t in self?.keyboard.text(t) }
-        keyField.onBackspace = { [weak self] in self?.keyboard.press("Backspace") }
-        keyField.onEnter = { [weak self] in self?.keyboard.press("Enter") }
-        keyField.onComposing = { [weak self] s in self?.keyboard.composing = s }
+        keyField.onEndEditing = { [weak self] in self?.invalidateShortcuts() }
         keyField.onPresses = { [weak self] p, down in self?.hardwareKeys(p, down) ?? false }
-        shortcutsInput = UIHostingController(rootView: ShortcutInputPanel(
-            state: keyboard, os: session.os, page: inputPage,
-            switchPage: { [weak self] page in self?.setInputPage(page) },
-            hide: { [weak self] in self?.setKeyboard(false) },
-            edit: { [weak self] item in self?.editShortcut(item) }
-        ))
+        shortcutsInput = UIHostingController(rootView: shortcutPanel(keyboardState(ticket: nil, page: 1)))
         shortcutsInputView = UIInputView(frame: CGRect(x: 0, y: 0, width: view.bounds.width, height: 300),
                                          inputViewStyle: .keyboard)
         shortcutsInputView.backgroundColor = UIColor(Theme.bg)
@@ -347,11 +362,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
             shortcutsInput.view.trailingAnchor.constraint(equalTo: shortcutsInputView.trailingAnchor),
             shortcutsInput.view.bottomAnchor.constraint(equalTo: shortcutsInputView.bottomAnchor)
         ])
-        accessory = UIHostingController(rootView: KeyBar(
-            state: keyboard, os: session.os, page: inputPage,
-            switchPage: { [weak self] page in self?.setInputPage(page) },
-            hide: { [weak self] in self?.setKeyboard(false) }
-        ))
+        accessory = UIHostingController(rootView: keyBar(keyboard))
         accessory.view.backgroundColor = .clear
         accessory.sizingOptions = [.intrinsicContentSize]
         accessory.view.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: 54)
@@ -397,6 +408,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         NotificationCenter.default.addObserver(self, selector: #selector(mouseConnected(_:)), name: .GCMouseDidConnect, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(mouseDisconnected(_:)), name: .GCMouseDidDisconnect, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(resignActive), name: UIApplication.willResignActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshShortcuts), name: UIApplication.didBecomeActiveNotification, object: nil)
         GCMouse.mice().forEach(setupMouse)
 
         // 手柄：对方能接时发给它，游戏让它震动时这里跟着震；让对方释放所有按键之后重新发一遍手柄现在的样子
@@ -459,6 +471,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         becomeFirstResponder()
         onScreen = true
         followDisplayOrientation()
+        refreshShortcuts()
         gamepadsChanged()
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "ReteNoTips") { app.settings.tipsShown = true }
@@ -501,7 +514,8 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
             t += 16; self.gestures.pointerUp(p(4, c.x + 40, c.y + 80), remaining: 1, t)
             t += 16; self.gestures.up(p(3, c.x - 40, c.y + 80), t)
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) { [keyboard] in
+            guard self.keyboard === keyboard else { return }
             Log.info("selftest: keyboard")
             self.keyboard.text("hello 你好")
             self.keyboard.toggle("ControlLeft")
@@ -513,6 +527,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        invalidateShortcuts()
         cancelInput()
         game.releaseAll()
         releaseKeys()
@@ -542,6 +557,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         _ = session.videoSize
         _ = session.mouseLock
         _ = session.hello
+        refreshShortcuts()
         let extending = session.extensionState == .on
         if extending && !wasExtending { fitScreen() }
         wasExtending = extending
@@ -1039,12 +1055,151 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
 
     // ───────────────────────────── 键盘 ─────────────────────────────
 
+    private var currentShortcutTarget: ShortcutReadiness.Target? {
+        guard let revision = session.shortcutDisplay.current, app.session === session, app.showingSession, session.phase == .live,
+              !session.viewOnly, session.viewOnlyLocked != true, !session.viewOnlyPending,
+              session.extensionSize == nil || session.extensionState == .on else { return nil }
+        let index = session.currentDisplay
+        return ShortcutReadiness.inputTarget(
+            .init(display: index, name: session.displays.first { $0.index == index }?.name,
+                  revision: revision),
+            missingInput: session.notices["permissions"]?.input == true
+        )
+    }
+
+    private var menuShortcutTarget: ShortcutReadiness.Target? {
+        guard let host = menuHost else { return nil }
+        return ShortcutReadiness.menuTarget(
+            currentShortcutTarget,
+            open: onScreen && !shortcutRotating && presentedViewController === host &&
+                !host.isBeingDismissed && host.presentedViewController == nil,
+            foreground: view.window?.windowScene?.activationState == .foregroundActive
+        )
+    }
+
+    private func keyboardTarget(page: Int) -> ShortcutReadiness.Target? {
+        ShortcutReadiness.keyboardTarget(
+            currentShortcutTarget, page: page, selected: inputPage.selected,
+            open: onScreen && !menuOpen && presentedViewController == nil && !shortcutRotating &&
+                !shortcutKeyboardHidden && keyField.isFirstResponder,
+            foreground: view.window?.windowScene?.activationState == .foregroundActive
+        )
+    }
+
+    @objc private func refreshShortcuts() {
+        let target = currentShortcutTarget
+        if target != shortcutTarget {
+            if shortcutTarget != nil { releaseKeys() }
+            shortcutTarget = target
+            invalidateTickets()
+        }
+        menuShortcuts?.refresh()
+        let previous = shortcutReadiness.ticket
+        let page = inputPage.selected
+        shortcutReadiness.update(keyboardTarget(page: page))
+        guard previous != shortcutReadiness.ticket else { return }
+        clearKeyboard()
+        guard let ticket = shortcutReadiness.ticket else { return }
+        let state = keyboardState(ticket: ticket, page: page)
+        keyboard = state
+        if page == 0 {
+            keyField.onText = { state.text($0) }
+            keyField.onBackspace = { state.press("Backspace") }
+            keyField.onEnter = { state.press("Enter") }
+            keyField.onComposing = { state.composing = $0 }
+            accessory.rootView = keyBar(state)
+        } else {
+            shortcutsInput.rootView = shortcutPanel(state)
+        }
+    }
+
+    private func clearKeyboard() {
+        keyboard.mods.removeAll()
+        keyboard.composing = ""
+        if keyField.hasText || keyField.markedTextRange != nil { keyField.text = "" }
+    }
+
+    private func invalidateShortcuts() {
+        let wasCurrent = shortcutTarget == currentShortcutTarget
+        session.cancelShortcuts()
+        if wasCurrent { shortcutTarget = currentShortcutTarget }
+        invalidateTickets()
+    }
+
+    private func invalidateTickets() {
+        menuShortcuts?.invalidate()
+        shortcutReadiness.invalidate()
+        clearKeyboard()
+    }
+
+    private func keyboardState(ticket: ShortcutReadiness.Ticket?, page: Int) -> KeyboardState {
+        let isCurrent: () -> Bool = { [weak self] in
+            guard let self else { return false }
+            return self.shortcutReadiness.allows(ticket, current: self.keyboardTarget(page: page))
+        }
+        return KeyboardState(isCurrent: isCurrent, send: { [weak self] events in
+            guard isCurrent() else { return }
+            self?.sendShortcut(events)
+        }, sendPress: { [weak self] code, modifiers in
+            guard let self else { return }
+            let keys = self.shortcutReadiness.press(
+                code, modifiers: modifiers, ticket: ticket, current: self.keyboardTarget(page: page)
+            )
+            self.sendShortcut(keys.map { Input.key($0.code, $0.down) })
+        }, sendChord: { [weak self] codes in
+            guard let self else { return }
+            let keys = self.shortcutReadiness.chord(codes, ticket: ticket, current: self.keyboardTarget(page: page))
+            self.sendShortcut(keys.map { Input.key($0.code, $0.down) })
+        })
+    }
+
+    private func keyBar(_ state: KeyboardState) -> KeyBar {
+        KeyBar(
+            state: state, os: session.os, page: inputPage,
+            switchPage: { [weak self] page in self?.setInputPage(page) },
+            hide: { [weak self] in self?.setKeyboard(false) }
+        )
+    }
+
+    private func shortcutPanel(_ state: KeyboardState) -> ShortcutInputPanel {
+        return ShortcutInputPanel(
+            state: state, os: session.os, page: inputPage,
+            switchPage: { [weak self] page in self?.setInputPage(page) },
+            hide: { [weak self] in self?.setKeyboard(false) },
+            edit: { [weak self] item in self?.editShortcut(item) }
+        )
+    }
+
+    private func sendShortcut(_ events: [JSON]) {
+        guard !events.isEmpty,
+              !events.contains(where: { event in event.str("code").map(pressed.contains) ?? false }) else { return }
+        guard let target = currentShortcutTarget, target == shortcutTarget,
+              let revision = target.revision else { return }
+        session.shortcutInput(events, revision: revision)
+    }
+
+    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+        shortcutRotating = true
+        invalidateShortcuts()
+        super.viewWillTransition(to: size, with: coordinator)
+        if !coordinator.animate(alongsideTransition: nil, completion: { [weak self] _ in
+            self?.shortcutRotating = false
+            self?.refreshShortcuts()
+        }) {
+            shortcutRotating = false
+            refreshShortcuts()
+        }
+    }
+
     func setKeyboard(_ on: Bool) {
         if on {
             guard !session.viewOnly else { return }
             game.releaseAll()
+            shortcutKeyboardHidden = false
             keyField.becomeFirstResponder()
+            refreshShortcuts()
         } else {
+            invalidateShortcuts()
             keyField.resignFirstResponder()
             setInputPage(0)
             becomeFirstResponder()
@@ -1054,7 +1209,9 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     /// 键盘那里换成快捷键面板（1）或者系统键盘（0）。面板和刚才的系统键盘一样高，横屏时也不会盖住大半个画面
     private func setInputPage(_ page: Int) {
         guard inputPage.selected != page else { return }
+        invalidateShortcuts()
         inputPage.selected = page
+        refreshShortcuts()
         if page == 1 {
             let h = systemKeyboardHeight > 0 ? systemKeyboardHeight - view.safeAreaInsets.bottom : 300
             shortcutsInputView.frame.size.height = min(max(h, 220), view.bounds.height * 0.6)
@@ -1070,13 +1227,18 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     private func editShortcut(_ item: SavedShortcut) {
         let os = session.os
         setKeyboard(false)
+        let generation = shortcutReadiness.generation
+        let target = currentShortcutTarget
         let host = UIHostingController(rootView: ShortcutEditor(
             shortcut: item, os: os,
             save: { changed in ShortcutStore.shared.upsert(changed, for: os) },
             close: { [weak self] in
                 self?.dismiss(animated: true) { [weak self] in
-                    self?.setInputPage(1)
-                    self?.setKeyboard(true)
+                    guard let self, self.shortcutReadiness.generation == generation,
+                          self.currentShortcutTarget == target, target != nil, self.onScreen,
+                          self.view.window?.windowScene?.activationState == .foregroundActive else { return }
+                    self.setInputPage(1)
+                    self.setKeyboard(true)
                 }
             }
         ))
@@ -1090,6 +1252,10 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         if !menuOpen, n.name != UIResponder.keyboardWillHideNotification, let f = n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect {
             let local = view.convert(f, from: nil)
             h = max(0, view.bounds.maxY - local.minY)
+        }
+        if !menuOpen && keyField.isFirstResponder {
+            shortcutKeyboardHidden = h == 0
+            if shortcutKeyboardHidden { invalidateShortcuts() } else { refreshShortcuts() }
         }
         if inputPage.selected == 0, h > 0 { systemKeyboardHeight = h }
         if h == keyboardHeight { return }
@@ -1117,7 +1283,8 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
 
     /// 外接键盘：按物理键发（游戏要按下 / 松开）；长按 Esc 放开锁定的鼠标
     private func hardwareKeys(_ presses: Set<UIPress>, _ down: Bool) -> Bool {
-        guard session.phase == .live, !session.viewOnly, !menuOpen else { return false }
+        guard session.phase == .live, !session.viewOnly, !menuOpen,
+              !down || session.notices["permissions"]?.input != true else { return false }
         var handled = false
         for p in presses {
             guard let key = p.key, let code = KeyMap.code(hid: key.keyCode.rawValue) else { continue }
@@ -1157,6 +1324,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     }
 
     @objc private func resignActive() {
+        invalidateShortcuts()
         cancelInput()
         game.releaseAll()
         releaseKeys()
@@ -1252,7 +1420,14 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
 
     private func openMenu() {
         guard session.phase == .live, onScreen, !menuOpen, presentedViewController == nil else { return }
+        menuShortcuts?.close()
+        let shortcuts = MenuShortcuts(
+            current: { [weak self] in self?.menuShortcutTarget },
+            send: { [weak self] keys in self?.sendShortcut(keys.map { Input.key($0.code, $0.down) }) }
+        )
+        menuShortcuts = shortcuts
         let menu = SessionMenu(app: app, session: session, ui: ui, right: menuEdge.right, actions: SessionMenuActions(
+            shortcuts: shortcuts,
             closeMenu: { [weak self] then in self?.dismissThen(then) },
             keyboard: { [weak self] in self?.setKeyboard(true) },
             fit: zoom > 1 ? { [weak self] in self?.fitScreen() } : nil,
@@ -1287,6 +1462,8 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     }
 
     private func menuClosed() {
+        menuShortcuts?.close()
+        menuShortcuts = nil
         menuHost = nil
         game.isUserInteractionEnabled = true
         updateOverlay()
@@ -1297,6 +1474,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
 
     private func dismissThen(_ f: @escaping () -> Void = {}) {
         guard let host = menuHost, presentedViewController === host, !host.isBeingDismissed else { return }
+        menuShortcuts?.close()
         dismiss(animated: false) { [weak self] in
             self?.menuClosed()
             f()
@@ -1341,6 +1519,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
 
     private func close() {
         guard app.session === session else { return }
+        invalidateShortcuts()
         game.releaseAll()
         releaseKeys()
         app.closeSession()

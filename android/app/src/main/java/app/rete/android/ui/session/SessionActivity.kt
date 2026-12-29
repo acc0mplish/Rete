@@ -69,6 +69,7 @@ import app.rete.android.ui.Messages
 import app.rete.android.ui.theme.ReteTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 
@@ -110,9 +111,18 @@ class SessionActivity : ReteActivity(), RemoteView.Host {
      */
     private val focused = MutableStateFlow(false)
 
+    private val keyboardOwner = Any()
     override val keyboard = KeyboardController(
         swapCtrlCommand = { session?.let { it.os == OsKind.MAC && it.swapCtrlCommand.value } == true },
-    ) { events -> session?.input(events, true) }
+        inputTarget = {
+            if (isDestroyed) null else session?.keyboardGenerationFor(keyboardOwner)
+        },
+    ) { events -> sendKeyboard(events) }
+
+    private fun sendKeyboard(events: List<Any>) {
+        val target = session ?: return
+        if (app.session.value === target && !isDestroyed) target.keyboardInput(events, keyboard.generation)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -172,6 +182,18 @@ class SessionActivity : ReteActivity(), RemoteView.Host {
         // 对方复制了文本：已经写进本机剪贴板，提示一下
         lifecycleScope.launch {
             s.clipboardIn.collect { Toast.makeText(this@SessionActivity, R.string.clipboard_received, Toast.LENGTH_SHORT).show() }
+        }
+        lifecycleScope.launch {
+            combine(s.keyboardGeneration, s.phase, s.extensionDisplay) { _, _, _ ->
+                s.keyboardGenerationFor(keyboardOwner)
+            }.distinctUntilChanged().collect {
+                val current = s.keyboardGenerationFor(keyboardOwner)
+                if (keyboard.generation != null && keyboard.generation !== current) view.cancelActiveInput()
+                keyboard.refreshInput()
+                if (current != null && view.onCheckIsTextEditor()) {
+                    view.context.getSystemService(android.view.inputmethod.InputMethodManager::class.java)?.restartInput(view)
+                }
+            }
         }
         val pads = startGamepads(s)
         setContent {
@@ -290,9 +312,26 @@ class SessionActivity : ReteActivity(), RemoteView.Host {
         started.value = true
     }
 
+    override fun imeEnabled(): Boolean =
+        keyboardOpen.value && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+
+    override fun onResume() {
+        super.onResume()
+        session?.setKeyboardResumed(keyboardOwner, true)
+        keyboard.refreshInput()
+        if (::view.isInitialized && keyboardOpen.value) view.post { view.restoreIme() }
+    }
+
+    override fun onPause() {
+        session?.setKeyboardResumed(keyboardOwner, false)
+        if (::view.isInitialized) view.cancelActiveInput()
+        keyboard.refreshInput()
+        super.onPause()
+    }
+
     override fun onStop() {
         super.onStop()
-        session?.setBackground(true)
+        session?.setBackground(true, keyboardOwner)
         started.value = false
     }
 
@@ -350,12 +389,15 @@ class SessionActivity : ReteActivity(), RemoteView.Host {
         session?.setZoom(zoomed, shownW, shownH)
     }
 
-    override fun onInput(events: List<Any>, now: Boolean) {
-        session?.input(events, now)
+    override fun onInput(events: List<Any>, now: Boolean) { session?.input(events, now) }
+    override fun onKeyboardClosed() {
+        if (keyboardOpen.value) session?.closeKeyboard(keyboardOwner)
+        keyboardOpen.value = false
+        keyboard.closeIme()
     }
 
     override fun onToggleKeyboard() {
-        keyboardOpen.value = !keyboardOpen.value
+        if (keyboardOpen.value) view.hideKeyboard(close = true) else keyboardOpen.value = true
     }
 
     override fun onScreenPad(state: PadState?, rumble: Boolean) {

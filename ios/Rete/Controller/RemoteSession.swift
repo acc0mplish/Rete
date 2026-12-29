@@ -59,7 +59,8 @@ final class RemoteSession {
     private(set) var hostOs: String
     private(set) var hello: HostHello?
     private(set) var displays: [DisplayInfo] = []
-    private(set) var currentDisplay = 0
+    private(set) var currentDisplay = -1
+    let shortcutDisplay = ShortcutTarget(displayPresent: false)
     private(set) var extensionState: ExtensionState?
     private(set) var virtualDisplay: VirtualDisplayStatus?
     private(set) var extensionSize: ExtensionResolution?
@@ -146,6 +147,7 @@ final class RemoteSession {
     @ObservationIgnored private var mic: MicCapture?
     @ObservationIgnored private var micRequest: UUID?
     @ObservationIgnored private var sender: InputSender!
+    @ObservationIgnored private var connectionPermission: UUID?
     @ObservationIgnored private var sentSettings: Quality?
     @ObservationIgnored private var sentAudio = false
     /// 要防窥模式（开关）：重连时在连接选项里带上，对方就一直保持着。跟着对方说的状态变。只在主线程上用
@@ -181,7 +183,7 @@ final class RemoteSession {
         decoder = VideoDecoder(sync: sync, requestKeyframe: { [weak self] in
             self?.command { Commands.keyframe($0) }
         }, onTooLarge: { [weak self] c, w, h in self?.onTooLarge(c, w, h) })
-        sender = InputSender { [weak self] events in
+        sender = InputSender(append: Input.append) { [weak self] events in
             guard let self, !self.viewOnly else { return }
             self.command { Commands.input($0, events) }
         }
@@ -265,6 +267,7 @@ final class RemoteSession {
                 attempts = 0
                 onConnected(h, ok, UInt32(s))
                 guard let end = pump(h, UInt32(s)) else { break }
+                sender.clear()
                 sid = -1
                 // 对方还没重新说它的防窥模式（要不要开着留着，重连时告诉它）
                 main {
@@ -336,6 +339,7 @@ final class RemoteSession {
     }
 
     private func onConnected(_ h: Int64, _ ok: JSON, _ s: UInt32) {
+        connectionPermission = sender.beginConnection()
         handle = h
         sid = Int64(s)
         cursorSlots.removeAll()
@@ -346,6 +350,8 @@ final class RemoteSession {
         grantName = ok.str("hostName") ?? ""
         grantOs = ok.str("hostOs") ?? ""
         main {
+            self.shortcutDisplay.reset(self.sender)
+            self.notices["permissions"] = nil
             self.safety = safety?.isEmpty == false ? safety : nil
             self.viewOnlyLocked = nil
             self.viewOnlyPending = false
@@ -454,10 +460,14 @@ final class RemoteSession {
         case "hello":
             let codecs = e.strings("codecs").compactMap(Codec.fromWire)
             let h = HostHello(hostname: e.str("hostname") ?? "", os: e.str("os") ?? "", version: e.str("version") ?? "",
-                              displays: DisplayInfo.parseList(e.arr("displays")), current: e.int("current") ?? 0,
+                              displays: DisplayInfo.parseList(e.arr("displays")), current: ShortcutTarget.displayIndex(e),
                               codecs: codecs, platform: OsKind.fromWire(e.str("platform")), touch: e.bool("touch"),
                               actions: e.strings("actions").compactMap { SystemAction(rawValue: $0) })
+            let permission = connectionPermission
+            connectionPermission = nil
             main {
+                self.shortcutDisplay.reset(self.sender, index: h.current, displays: h.displays)
+                self.sender.restorePermission(permission)
                 self.hello = h
                 self.displays = h.displays
                 self.currentDisplay = h.current
@@ -473,8 +483,10 @@ final class RemoteSession {
             }
             onHello()
         case "viewOnly":
+            let notice = sender.beginTargetNotice()
             let on = e.bool("on"), locked = e.bool("locked")
             main {
+                defer { self.shortcutDisplay.didApplyNotice(notice, sender: self.sender) }
                 guard self.extensionSize == nil else { return }
                 self.viewOnlyPending = false
                 self.viewOnlyLocked = locked || self.os == .ios
@@ -485,11 +497,14 @@ final class RemoteSession {
                                    width: e.int("width") ?? 0, height: e.int("height") ?? 0)
             main { self.encoder = info }
         case "displays":
+            let notice = sender.beginTargetNotice()
             let list = DisplayInfo.parseList(e.arr("displays"))
-            let cur = e.int("current") ?? 0
+            let cur = ShortcutTarget.displayIndex(e)
             main {
+                self.shortcutDisplay.receive(cur, in: list, from: self.currentDisplay, in: self.displays, sender: self.sender)
                 self.displays = list
                 self.currentDisplay = cur
+                self.shortcutDisplay.didApplyNotice(notice, sender: self.sender)
                 self.frameLimit = nil
                 self.refreshSettings()
             }
@@ -503,6 +518,11 @@ final class RemoteSession {
             guard let o = e.obj("notice") else { return }
             let n = Notice(kind: o.str("kind") ?? "", detail: o.str("detail"), screen: o.bool("screen"), input: o.bool("input"),
                            active: o.bool("active"))
+            let token = n.kind == "missingPermissions"
+                ? sender.permissionNotice(missing: n.input, cleanup: [Input.releaseAll()]) : nil
+            let restore = n.kind == "missingPermissions" && !n.input
+            let beforeHello = connectionPermission != nil
+            if beforeHello && restore { connectionPermission = token }
             main {
                 var m = self.notices
                 switch n.kind {
@@ -515,7 +535,11 @@ final class RemoteSession {
                 case "awdl": m["awdl"] = n.active ? n : nil
                 default: m[n.kind] = n
                 }
+                if (m["permissions"]?.input == true) != (self.notices["permissions"]?.input == true) {
+                    self.shortcutDisplay.retireInput(self.sender)
+                }
                 self.notices = m
+                if restore && !beforeHello { self.sender.restorePermission(token) }
             }
         case "clipboard":
             if let text = e.str("text"), !text.isEmpty {
@@ -552,6 +576,7 @@ final class RemoteSession {
             let position = e.str("position").flatMap(ExtensionPosition.init(rawValue:))
             main {
                 guard var size = self.extensionSize else { return }
+                if self.extensionState != state { self.cancelShortcuts() }
                 self.extensionState = state
                 self.extensionShared = shared
                 self.extensionRotatable = wide != nil && !shared
@@ -648,20 +673,25 @@ final class RemoteSession {
     // ───────────────────────────── 命令 ─────────────────────────────
 
     /// 给当前会话发命令。没连上时丢掉
-    func command(_ make: @escaping (UInt32) -> JSON) {
+    func command(_ make: @escaping (UInt32) -> JSON) { _ = issue(make) }
+
+    private func issue(_ make: (UInt32) -> JSON) -> Bool {
         let h = handle
         let s = sid
-        guard h != 0, s >= 0, !closed else { return }
+        guard h != 0, s >= 0, !closed else { return false }
         let cmd = make(UInt32(s))
         let r = Native.ctlCall(h, Json.string(cmd))
-        if r.contains("\"err\"") { Log.warn("\(cmd.str("cmd") ?? "?") failed: \(r)") }
+        if r.contains("\"err\"") { Log.warn("\(cmd.str("cmd") ?? "?") failed: \(r)"); return false }
+        return true
     }
 
     /// 输入事件（触控、键盘）。`now=false` 的会和后面的鼠标移动合并
     func input(_ events: [JSON], now: Bool = true) {
         guard !viewOnly, phase == .live, extensionSize == nil || extensionState == .on else { return }
-        sender.send(events, now: now)
-        if events.contains(where: { $0.str("type") == "releaseAll" }) { onReleaseAll?() }
+        guard notices["permissions"]?.input != true else { return }
+        let accepted = shortcutDisplay.filter(events)
+        sender.send(accepted, now: now)
+        if accepted.contains(where: { $0.str("type") == "releaseAll" }) { onReleaseAll?() }
     }
 
     /// 这里的手柄的输入（Gamepads 拼好的）。`now=false` 的和后面的合并
@@ -745,9 +775,25 @@ final class RemoteSession {
         command { Commands.orientExtension($0, wide) }
     }
 
+    func cancelShortcuts() { shortcutDisplay.cancel(sender) }
+
+    private var shortcutInputAllowed: Bool {
+        !closed && sid >= 0 && !background && !hidden &&
+            !viewOnly && !viewOnlyPending && viewOnlyLocked != true && phase == .live &&
+            notices["permissions"]?.input != true && (extensionSize == nil || extensionState == .on)
+    }
+
+    func shortcutInput(_ events: [JSON], revision: UUID) {
+        guard shortcutInputAllowed, revision == shortcutDisplay.current,
+              shortcutDisplay.allowsShortcut(events) else { return }
+        sender.shortcut(events, for: revision)
+    }
+
     func selectDisplay(_ index: Int) {
         guard extensionSize == nil else { return }
-        command { Commands.display($0, index) }
+        shortcutDisplay.select(index, from: currentDisplay, in: displays, sender: sender, release: {
+            self.viewOnly || self.issue { Commands.input($0, [Input.releaseAll()]) }
+        }, select: { self.issue { Commands.display($0, index) } })
     }
 
     func setViewOnly(_ on: Bool) {
@@ -760,9 +806,9 @@ final class RemoteSession {
     }
 
     private func applyViewOnly(_ on: Bool) {
+        if on || requestedViewOnly != on { shortcutDisplay.retireInput(sender) }
         requestedViewOnly = on
         guard on else { return }
-        sender.clear()
         mouseLock = false
         stopMic()
         micState = nil
@@ -909,7 +955,8 @@ final class RemoteSession {
 
     /// 系统操作（只有对方在 Hello 里列出的才发）
     func system(_ a: SystemAction) {
-        if hello?.actions.contains(a) == true { input([Input.system(a)]) }
+        guard hello?.actions.contains(a) == true, shortcutInputAllowed else { return }
+        shortcutDisplay.system(a, sender: sender)
     }
 
     func sendClipboard(_ text: String) {
@@ -943,6 +990,7 @@ final class RemoteSession {
 
     func setHidden(_ h: Bool) {
         if hidden == h { return }
+        if h { cancelShortcuts() }
         hidden = h
         sendSettings()
     }
@@ -950,6 +998,7 @@ final class RemoteSession {
     /// 画面不在屏幕上（应用切到后台）：降到很低的帧率，回来时恢复
     func setBackground(_ bg: Bool) {
         if background == bg { return }
+        if bg { cancelShortcuts() }
         background = bg
         applyBackground()
     }
@@ -969,6 +1018,7 @@ final class RemoteSession {
     func close() {
         if closed { return }
         closed = true
+        sender.clear()
         signal()
         handlerIds.forEach { client.removeHandler($0) }
         let h = handle

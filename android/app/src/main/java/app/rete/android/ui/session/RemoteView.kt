@@ -70,6 +70,8 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
         fun onZoom(zoomed: Boolean, shownW: Float, shownH: Float)
         fun onInput(events: List<Any>, now: Boolean)
         fun onToggleKeyboard()
+        fun onKeyboardClosed()
+        fun imeEnabled(): Boolean
         fun onMouseMoved(mouse: VirtualMouse)
 
         /**
@@ -99,6 +101,7 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
             isFocusable = value
             isFocusableInTouchMode = value
             if (!value) {
+                host.keyboard.closeIme()
                 smooth.cancel()
                 gestures.cancel()
                 game.releaseAll()
@@ -113,6 +116,41 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
 
     /** 弹出软键盘时为 true（这时视图才是一个"编辑框"） */
     var keyboardWanted = false
+        private set
+
+    private var imeSeen = false
+    private val observeIme = android.view.ViewTreeObserver.OnGlobalLayoutListener { if (keyboardWanted && checkImeVisibility()) restoreIme() }
+
+    private fun checkImeVisibility(): Boolean {
+        val visible = ViewCompat.getRootWindowInsets(this)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+        if (imeSeen && !visible) {
+            keyboardWanted = false
+            host.onKeyboardClosed()
+        }
+        imeSeen = visible
+        return visible && keyboardWanted
+    }
+
+    internal fun restoreIme() {
+        if (!host.keyboard.hasIme && imeActive()) {
+            context.getSystemService(InputMethodManager::class.java)?.restartInput(this)
+        }
+    }
+
+    internal fun imeActive(): Boolean =
+        interactive && keyboardWanted && isAttachedToWindow && isFocused && hasWindowFocus() &&
+            host.imeEnabled() && checkImeVisibility()
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        viewTreeObserver.addOnGlobalLayoutListener(observeIme)
+    }
+
+    override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
+        if (!gainFocus) host.keyboard.closeIme()
+        super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
+        if (gainFocus && keyboardWanted) post { restoreIme() }
+    }
 
     private val main = Handler(Looper.getMainLooper())
     private val timers = object : Gestures.Timers {
@@ -894,6 +932,10 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
     /** 鼠标按键变了：发按下 / 松开 */
     private fun mouseButtons(e: MotionEvent) {
         val now = if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) 0 else e.buttonState
+        updateMouseButtons(now)
+    }
+
+    private fun updateMouseButtons(now: Int) {
         val changed = now xor mouseButtons
         val events = ArrayList<Any>()
         for ((bit, name) in MOUSE_BUTTONS) {
@@ -910,7 +952,7 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
     override fun onCheckIsTextEditor(): Boolean = keyboardWanted
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
-        if (!keyboardWanted) return null
+        if (!keyboardWanted || !interactive || !host.imeEnabled()) return null
         RemoteInputConnection.configure(outAttrs)
         return RemoteInputConnection(this, host.keyboard)
     }
@@ -919,12 +961,14 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
 
     /** 弹出软键盘。菜单（另一个窗口）刚关上时窗口还没拿回焦点，等拿到焦点再弹 */
     fun showKeyboard() {
+        imeSeen = false
         keyboardWanted = true
         requestFocus()
         if (hasWindowFocus()) doShowKeyboard() else showPending = true
     }
 
     private fun doShowKeyboard() {
+        if (!keyboardWanted || !hasWindowFocus() || !host.imeEnabled()) return
         val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
         imm.restartInput(this)
         imm.showSoftInput(this, 0)
@@ -934,35 +978,46 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
     }
 
     override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        if (!hasWindowFocus) host.keyboard.closeIme()
         super.onWindowFocusChanged(hasWindowFocus)
         if (hasWindowFocus && showPending && keyboardWanted) {
             showPending = false
             post { doShowKeyboard() }
+        } else if (hasWindowFocus && keyboardWanted) {
+            post { restoreIme() }
         }
         // 拿到焦点才能抓住鼠标（失去焦点时系统自己会放开）
         updateCapture()
         // 菜单、通知栏、切到后台：游戏按键按着的都松开（手指的抬起不一定会送到这里），切换着的也松开，
         // 不然角色会一直走下去；外接键盘按着的键也一样
-        if (!hasWindowFocus) {
-            smooth.cancel()
-            game.releaseAll()
-            host.keyboard.releaseKeys()
-            imeBypass.clear()
-        }
+        if (!hasWindowFocus) cancelActiveInput()
+    }
+
+    internal fun cancelActiveInput() {
+        host.keyboard.closeIme()
+        smooth.cancel()
+        gestures.cancel()
+        game.releaseAll()
+        host.keyboard.releaseKeys()
+        imeBypass.clear()
+        if (mouseButtons != 0) updateMouseButtons(0)
     }
 
     override fun onDetachedFromWindow() {
+        viewTreeObserver.removeOnGlobalLayoutListener(observeIme)
+        host.keyboard.closeIme()
         smooth.cancel()
         gestures.cancel()
         game.releaseAll()
         super.onDetachedFromWindow()
     }
 
-    fun hideKeyboard() {
+    fun hideKeyboard(close: Boolean = false) {
         showPending = false
+        keyboardWanted = false
+        if (close) host.onKeyboardClosed() else host.keyboard.closeIme()
         val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
         imm.hideSoftInputFromWindow(windowToken, 0)
-        keyboardWanted = false
     }
 
     /**

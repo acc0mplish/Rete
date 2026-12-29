@@ -3,7 +3,9 @@ package app.rete.android.controller
 import android.os.Handler
 import android.os.HandlerThread
 import android.view.KeyEvent
+import app.rete.android.core.DisplayInfo
 import app.rete.android.core.SystemAction
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -96,11 +98,158 @@ object Input {
         codes.map { key(it, true) } + codes.reversed().map { key(it, false) }
 }
 
+// RemoteSession serializes transitions with enqueue and final delivery.
+internal fun currentDisplayIndex(event: JSONObject): Int = event.optInt("current", -1)
+
+internal class KeyboardTarget(initialDisplayPresent: Boolean = true) {
+    class Epoch(val target: Any = Any())
+    val epoch = MutableStateFlow(Epoch())
+    @Volatile private var requested: Int? = null
+    @Volatile private var displayPresent = initialDisplayPresent
+    val confirmed get() = requested == null && displayPresent
+
+    fun invalidate() {
+        epoch.value = Epoch(epoch.value.target)
+    }
+
+    private val held = HeldInput()
+    fun track(event: Any): Boolean = held.track(event)
+
+    fun closeKeyboard(activity: Any) {
+        if (owner === activity) invalidate()
+    }
+
+    fun reset(index: Int = -1, displays: List<DisplayInfo> = emptyList()) {
+        displayPresent = listed(index, displays)
+        requested = null
+        retireInput()
+    }
+
+    fun retireInput() {
+        held.clear()
+        epoch.value = Epoch()
+    }
+
+    fun accepts(generation: Any?, events: List<Any>): Boolean =
+        confirmed && (generation === epoch.value ||
+            (generation is Epoch && generation.target === epoch.value.target && events.all(::isKeyRelease)))
+
+    private fun listed(index: Int, displays: List<DisplayInfo>): Boolean =
+        index >= 0 && displays.singleOrNull { it.index == index }?.let { it.width > 0 && it.height > 0 } == true
+
+    fun switch(index: Int, displays: List<DisplayInfo>, release: () -> Boolean, select: () -> Boolean) {
+        if (!listed(index, displays)) return
+        val previous = requested
+        val oldTarget = epoch.value.target
+        requested = index
+        epoch.value = Epoch()
+        if (previous == null && !release()) {
+            requested = null
+            epoch.value = Epoch(oldTarget)
+            return
+        }
+        held.clear()
+        if (!select()) {
+            requested = previous
+            invalidate()
+        }
+    }
+
+    @Volatile var background = false
+        private set
+    @Volatile private var owner: Any? = null
+
+    fun foreground(): Boolean = !background && owner != null
+
+    fun current(activity: Any): Boolean = foreground() && owner === activity
+
+    fun resumed(activity: Any, active: Boolean) {
+        if (active == (owner === activity)) return
+        owner = if (active) activity else null
+        invalidate()
+    }
+
+    fun changeBackground(next: Boolean) {
+        if (background == next) return
+        background = next
+        invalidate()
+    }
+
+    fun changeDisplay(index: Int, displays: List<DisplayInfo>, next: Int, updated: List<DisplayInfo>) {
+        val pending = requested
+        if (pending != null) {
+            if (listed(next, updated) && (pending == next || updated.none { it.index == pending })) reset(next, updated)
+            return
+        }
+        if (!listed(next, updated) || !displayPresent) {
+            reset(next, updated)
+            return
+        }
+        val before = displays.firstOrNull { it.index == index }
+        val after = updated.firstOrNull { it.index == next }
+        if (index != next || before?.name != after?.name || before?.primary != after?.primary) {
+            reset(next, updated)
+        } else if (before != after) {
+            // A resize retires shortcuts but the host still owns outstanding presses.
+            invalidate()
+        }
+    }
+}
+
+// Permission changes retire presses. Cleanup may only follow the same physical target.
+internal object KeyboardDispatch {
+    private class Bound(val event: JSONObject, val epoch: KeyboardTarget.Epoch, val cleanup: Boolean)
+
+    fun append(pending: MutableList<Any>, events: List<Any>, generation: KeyboardTarget.Epoch) {
+        var pressed: MutableSet<String>? = null
+        for (event in events) {
+            if (event !is JSONObject) {
+                Input.append(pending, event)
+                continue
+            }
+            val json = event
+            when (json.optString("type")) {
+                "mouseButton", "touch" -> pending.add(Bound(json, generation, isPointerRelease(json)))
+                "mouseMove", "mouseDelta", "wheel" ->
+                    PendingDisplay.append(pending, json, generation.target)
+                "system", "text" -> pending.add(Bound(json, generation, false))
+                "releaseAll" -> pending.add(Bound(json, generation, true))
+                "key" -> {
+                    val code = json.optString("code")
+                    val up = isKeyRelease(json)
+                    if (!up) {
+                        if (pressed == null) pressed = mutableSetOf()
+                        pressed.add(code)
+                    }
+                    pending.add(Bound(json, generation, up && pressed?.remove(code) != true))
+                }
+                else -> Input.append(pending, event)
+            }
+        }
+    }
+
+    fun flush(pending: List<Any>, generation: KeyboardTarget.Epoch, allowed: Boolean = true): JSONArray {
+        val batch = JSONArray()
+        for (entry in pending) {
+            if (entry is PendingDisplay) {
+                if (entry.target === generation.target) entry.events.forEach { batch.put(it) }
+            } else if (entry !is Bound) batch.put(entry)
+            else if (entry.cleanup) {
+                if (entry.epoch.target === generation.target) batch.put(entry.event)
+            } else if (allowed && entry.epoch === generation) batch.put(entry.event)
+        }
+        return batch
+    }
+}
+
 /**
  * 把输入事件合并后发出去：连续的绝对移动只保留最后一个、相对移动加起来，最多每 8 ms 发一批。
  * 发送在单独的线程上，触摸处理不会被 JNI 调用拖慢。
  */
-class InputSender(private val deliver: (JSONArray) -> Unit) {
+internal class InputSender(
+    private val generation: () -> KeyboardTarget.Epoch,
+    private val deliver: (List<Any>) -> Unit,
+) {
     private val thread = HandlerThread("rete-input").apply { start() }
     private val handler = Handler(thread.looper)
     private val lock = Any()
@@ -110,8 +259,9 @@ class InputSender(private val deliver: (JSONArray) -> Unit) {
 
     fun send(events: List<Any>, now: Boolean = true) {
         if (events.isEmpty()) return
+        val target = generation()
         synchronized(lock) {
-            for (e in events) Input.append(pending, e)
+            KeyboardDispatch.append(pending, events, target)
             if (now) {
                 handler.removeCallbacks(flushTask)
                 handler.post(flushTask)
@@ -139,9 +289,7 @@ class InputSender(private val deliver: (JSONArray) -> Unit) {
             b
         }
         if (batch.isEmpty()) return
-        val a = JSONArray()
-        batch.forEach { a.put(it) }
-        deliver(a)
+        deliver(batch)
     }
 
     fun release() {

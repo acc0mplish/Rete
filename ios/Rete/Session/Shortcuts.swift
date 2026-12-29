@@ -9,15 +9,13 @@ struct SavedShortcut: Codable, Identifiable, Equatable {
     var codes: [String]
 
     /// 一个快捷键最多几个键
-    static let maxKeys = 4
-    private static let modifiers: Set<String> = ["ControlLeft", "ControlRight", "ShiftLeft", "ShiftRight",
-                                                 "AltLeft", "AltRight", "MetaLeft", "MetaRight"]
+    static let maxKeys = ShortcutReadiness.maxKeys
 
     /// 自己加的（只有这些能删）
     var isCustom: Bool { id.hasPrefix("custom:") }
 
     /// 存得下来的：1–4 个键盘上的键
-    var isValid: Bool { !codes.isEmpty && codes.count <= Self.maxKeys && codes.allSatisfy(Self.isKey) }
+    var isValid: Bool { ShortcutReadiness.valid(codes) }
 
     func label() -> String { title ?? L.t(id) }
 
@@ -25,12 +23,12 @@ struct SavedShortcut: Codable, Identifiable, Equatable {
 
     /// 键盘上的键（W3C code 只有字母数字）：鼠标键、滚轮、手柄的按钮（`mouse:left`、`pad:a`）不行
     static func isKey(_ code: String) -> Bool {
-        (1...32).contains(code.count) && code.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) }
+        ShortcutReadiness.isKey(code)
     }
 
     /// 修饰键放在前面：按顺序按下、倒序松开，先选了 C 再选 Ctrl 也是 Ctrl+C
     static func ordered(_ codes: [String]) -> [String] {
-        codes.filter { modifiers.contains($0) } + codes.filter { !modifiers.contains($0) }
+        ShortcutReadiness.ordered(codes)
     }
 }
 

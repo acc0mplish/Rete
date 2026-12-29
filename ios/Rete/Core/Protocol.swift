@@ -216,45 +216,7 @@ enum Input {
 
 /// 把输入事件合并后发出去：连续的绝对移动只保留最后一个、相对移动加起来，最多每 8 ms 发一批。
 /// 发送在单独的队列上，触摸处理不会被 Rust 调用拖慢。
-final class InputSender {
-    private let queue = DispatchQueue(label: "rete.input", qos: .userInteractive)
-    private let lock = NSLock()
-    private var pending: [JSON] = []
-    private var scheduled = false
-    private let deliver: ([JSON]) -> Void
-
-    init(_ deliver: @escaping ([JSON]) -> Void) { self.deliver = deliver }
-
-    func send(_ events: [JSON], now: Bool = true) {
-        guard !events.isEmpty else { return }
-        lock.lock()
-        for e in events { Input.append(&pending, e) }
-        let schedule = !scheduled
-        scheduled = true
-        lock.unlock()
-        if now {
-            queue.async { self.flush() }
-        } else if schedule {
-            queue.asyncAfter(deadline: .now() + .milliseconds(8)) { self.flush() }
-        }
-    }
-
-    func clear() {
-        lock.lock()
-        pending.removeAll()
-        scheduled = false
-        lock.unlock()
-    }
-
-    private func flush() {
-        lock.lock()
-        scheduled = false
-        let batch = pending
-        pending = []
-        lock.unlock()
-        if !batch.isEmpty { deliver(batch) }
-    }
-}
+typealias InputSender = ShortcutOrdering<JSON>
 
 /// 按键 → W3C `KeyboardEvent.code`
 enum KeyMap {

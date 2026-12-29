@@ -3,7 +3,6 @@ package app.rete.android.ui.session
 import android.text.Editable
 import android.text.Selection
 import android.view.KeyEvent
-import android.view.View
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import androidx.compose.runtime.getValue
@@ -28,6 +27,7 @@ import app.rete.android.controller.KeyMap
 class KeyboardController(
     /** 外接键盘的 Ctrl 和 ⌘ 互换（控制 Mac、这台电脑打开了这个开关时） */
     private val swapCtrlCommand: () -> Boolean = { false },
+    private val inputTarget: () -> Any? = { Unit },
     private val send: (List<Any>) -> Unit,
 ) {
     /** `flag`：按键事件的 `metaState` 里表示这个修饰键按着的位 */
@@ -51,9 +51,59 @@ class KeyboardController(
     /** 输入法正在组字（例如拼音）的内容，还没有发出去，界面上显示出来 */
     var composing by mutableStateOf("")
 
+    internal var generation: Any? = inputTarget()
+        private set
+    private var connection: Any? = null
+
+    internal fun refreshInput() {
+        val next = inputTarget()
+        if (next === generation) return
+        closeIme()
+        mods.clear()
+        releaseKeys()
+        generation = next
+    }
+
+    private fun ready(): Boolean {
+        // Only the session observer or a fresh connection may adopt a new target.
+        val target = inputTarget()
+        if (target == null) refreshInput()
+        return target != null && target === generation
+    }
+
+    internal inner class Ime(private val current: () -> Boolean) {
+        operator fun invoke(): Boolean = current()
+
+        fun commit(value: String) {
+            if (current()) text(value)
+        }
+    }
+
+    internal val hasIme: Boolean get() = connection != null
+
+    internal fun closeIme() {
+        connection = null
+        composing = ""
+    }
+
+    internal fun openIme(active: () -> Boolean = { true }): Ime {
+        refreshInput()
+        val target = generation
+        val id = Any()
+        connection = id
+        return Ime {
+            if (connection !== id) false
+            else if (target == null || target !== inputTarget() || !active()) {
+                closeIme()
+                false
+            } else true
+        }
+    }
+
     fun state(m: Mod): Sticky = mods[m] ?: Sticky.OFF
 
     fun toggle(m: Mod) {
+        if (!ready()) return
         mods[m] = when (state(m)) {
             Sticky.OFF -> Sticky.ONCE
             Sticky.ONCE -> Sticky.LOCK
@@ -68,18 +118,28 @@ class KeyboardController(
     }
 
     /** 按一下某个键（带上当前的修饰键） */
+    internal fun pressShortcut(code: String) = press(code)
+
     fun press(code: String, extraShift: Boolean = false) {
+        if (!ready()) return
         val codes = active().map { it.code }.toMutableList()
         if (extraShift && Mod.SHIFT.code !in codes) codes += Mod.SHIFT.code
-        send(Input.chord(codes + code))
+        chord(codes + code)
         consumeOnce()
     }
 
     /** 同时按下一组键（快捷键菜单里的组合键） */
-    fun chord(codes: List<String>) = send(Input.chord(codes))
+    fun chord(codes: List<String>) {
+        if (!ready()) return
+        val keys = shortcutCodes(codes, held.values)
+        if (keys.isNotEmpty()) send(Input.chord(keys))
+    }
+
+    internal fun clearShortcutModifiers() = mods.clear()
 
     /** 输入法提交的文字 */
     fun text(s: String) {
+        if (!ready()) return
         if (s.isEmpty()) return
         val withMods = active().any { it != Mod.SHIFT }
         if (withMods || (state(Mod.SHIFT) != Sticky.OFF && s.length == 1)) {
@@ -111,6 +171,7 @@ class KeyboardController(
 
     /** 外接键盘按下一个键。`metaState`：按键事件说这时按着哪些修饰键 */
     internal fun keyDown(code: String, metaState: Int = 0) {
+        if (!ready()) return
         if (code in MODIFIER_CODES) {
             // 按住时的自动重复照样发，用第一次按下时的映射
             send(listOf(Input.key(held.getOrPut(code) { mapped(code) }, true)))
@@ -199,7 +260,14 @@ internal class ImeBypass {
  * Only an empty editor forwards deletion to the host.
  * 로컬 편집기가 비어 있을 때만 삭제 키를 원격으로 보낸다.
  */
-class RemoteInputConnection(view: View, private val kb: KeyboardController) : BaseInputConnection(view, true) {
+class RemoteInputConnection(view: RemoteView, private val kb: KeyboardController) : BaseInputConnection(view, true) {
+    private val ime = kb.openIme(view::imeActive)
+
+    override fun closeConnection() {
+        if (ime()) kb.closeIme()
+        super.closeConnection()
+    }
+
     private val keyRouter = Composition.KeyRouter()
 
     private fun markedRange(buffer: Editable): IntRange? =
@@ -219,6 +287,7 @@ class RemoteInputConnection(view: View, private val kb: KeyboardController) : Ba
     }
 
     override fun setSelection(start: Int, end: Int): Boolean {
+        if (!ime()) return false
         return Composition.withSelection(editable ?: return false, start, end) {
             super.setSelection(start, end)
         }
@@ -230,17 +299,19 @@ class RemoteInputConnection(view: View, private val kb: KeyboardController) : Ba
     }
 
     override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+        if (!ime()) return false
         if (!editSelection { super.commitText(text ?: "", newCursorPosition) }) return false
         val buffer = editable ?: return false
         kb.composing = markedText()
         val committed = Composition.commit(
             buffer, Selection.getSelectionStart(buffer), Selection.getSelectionEnd(buffer), ::clear,
         )
-        kb.text(committed)
+        ime.commit(committed)
         return true
     }
 
     override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+        if (!ime()) return false
         return editSelection {
             val handled = super.setComposingText(text ?: "", newCursorPosition)
             kb.composing = markedText()
@@ -249,6 +320,7 @@ class RemoteInputConnection(view: View, private val kb: KeyboardController) : Ba
     }
 
     override fun setComposingRegion(start: Int, end: Int): Boolean {
+        if (!ime()) return false
         return Composition.setRegion(editable ?: return false, start, end) {
             val handled = super.setComposingRegion(start, end)
             kb.composing = markedText()
@@ -257,14 +329,16 @@ class RemoteInputConnection(view: View, private val kb: KeyboardController) : Ba
     }
 
     override fun finishComposingText(): Boolean {
+        if (!ime()) return false
         val buffer = editable
         val pending = Composition.finish(buffer ?: "", ::clear)
         val handled = super.finishComposingText()
-        kb.text(pending)
+        ime.commit(pending)
         return handled
     }
 
     private fun deleteSurrounding(before: Int, after: Int, codePoints: Boolean): Boolean {
+        if (!ime()) return false
         if (before <= 0 && after <= 0) return true
         val buffer = editable
         if (!buffer.isNullOrEmpty()) {
@@ -304,6 +378,7 @@ class RemoteInputConnection(view: View, private val kb: KeyboardController) : Ba
     }
 
     override fun sendKeyEvent(event: KeyEvent): Boolean {
+        if (!ime()) return false
         val down = event.action == KeyEvent.ACTION_DOWN
         val code = KeyMap.code(event.keyCode)
         if (code == "Backspace" || code == "Delete") {
@@ -322,6 +397,7 @@ class RemoteInputConnection(view: View, private val kb: KeyboardController) : Ba
 
     // The Enter that accepts a marked syllable must not also submit remotely.
     private fun enter(): Boolean {
+        if (!ime()) return false
         val buffer = editable
         Composition.enter(buffer ?: "", buffer?.let(::markedRange), { finishComposingText() }) {
             kb.press("Enter")

@@ -117,7 +117,7 @@ class RemoteSession(
     val hostOs = MutableStateFlow(saved?.hostOs ?: "")
     val hello = MutableStateFlow<HostHello?>(null)
     val displays = MutableStateFlow<List<DisplayInfo>>(emptyList())
-    val currentDisplay = MutableStateFlow(0)
+    val currentDisplay = MutableStateFlow(-1)
     data class ExtensionDisplay(
         val size: ExtensionResolution,
         val state: ExtensionState? = null,
@@ -147,6 +147,24 @@ class RemoteSession(
 
     /** 被控端的提示，按类别（capture / audio / permissions / other）各保留一条 */
     val notices = MutableStateFlow<Map<String, Notice>>(emptyMap())
+    private val keyboardTarget = KeyboardTarget(initialDisplayPresent = false)
+    private val keyboardEpoch = keyboardTarget.epoch
+    internal val keyboardGeneration = keyboardEpoch.asStateFlow()
+
+    @Synchronized
+    internal fun setKeyboardResumed(activity: Any, active: Boolean) = keyboardTarget.resumed(activity, active)
+    @Synchronized
+    internal fun closeKeyboard(activity: Any) = keyboardTarget.closeKeyboard(activity)
+
+    @Synchronized
+    internal fun keyboardGenerationFor(activity: Any): Any? =
+        keyboardEpoch.value.takeIf { keyboardTarget.current(activity) && keyboardAvailable() }
+
+    internal fun keyboardAvailable(): Boolean =
+        keyboardTarget.confirmed && keyboardTarget.foreground() && app.session.value === this && !closed && !viewOnly && _phase.value == Phase.Live &&
+            (mode == Mode.CONTROL || extensionDisplay.value?.state == ExtensionState.ON) &&
+            notices.value["permissions"]?.input != true
+
     val videoSize = MutableStateFlow<Pair<Int, Int>?>(null)
     val cursor = MutableStateFlow(CursorState())
     val audioOn = MutableStateFlow(app.settings.value.audio)
@@ -241,8 +259,7 @@ class RemoteSession(
     @Volatile
     private var closed = false
 
-    @Volatile
-    private var background = false
+    private val background get() = keyboardTarget.background
     private var connectedOnce = false
 
     /** 被控端按槽位缓存的光标形状（动画光标反复用到的那几帧只传一次，见 [Media]）。只在一个会话里有效，只在会话线程上用 */
@@ -301,7 +318,15 @@ class RemoteSession(
         },
     )
 
-    private val sender = InputSender { events -> if (!viewOnly) command { Commands.input(it, events) } }
+    private val sender = InputSender({ keyboardEpoch.value }, ::deliverInput)
+
+    // Serialize the final generation check and command with target changes.
+    @Synchronized
+    private fun deliverInput(events: List<Any>) {
+        if (viewOnly) return
+        val batch = KeyboardDispatch.flush(events, keyboardEpoch.value, keyboardAvailable())
+        if (batch.length() > 0) command { Commands.input(it, batch) }
+    }
 
     fun start() {
         // 等的被控端上线了 / 与服务器重新连上了：叫醒等待中的连接线程
@@ -452,8 +477,11 @@ class RemoteSession(
 
     /** 连上了被控端（还没开始：对方可能要先问它的用户，见 [onHello]） */
     private fun onConnected(h: Long, ok: JSONObject) {
-        handle = h
-        sid = ok.getInt("sid")
+        synchronized(this) {
+            handle = h
+            sid = ok.getInt("sid")
+            notices.value = keyboardTarget.beginConnection(notices.value)
+        }
         _access.value = Access(viewOnly)
         // 光标的槽位是被控端为一个会话分配的：新的会话从头开始
         cursorSlots.clear()
@@ -569,7 +597,7 @@ class RemoteSession(
                     os = e.optString("os"),
                     version = e.optString("version"),
                     displays = DisplayInfo.parseList(e.optJSONArray("displays")),
-                    current = e.optInt("current"),
+                    current = currentDisplayIndex(e),
                     codecs = codecs,
                     platform = OsKind.fromWire(e.optString("platform")),
                     touch = e.optBoolean("touch"),
@@ -578,8 +606,11 @@ class RemoteSession(
                 hello.value = h
                 if (h.platform == OsKind.IOS) applyAccess(Access(true, locked = true))
                 onHello()
-                displays.value = h.displays
-                currentDisplay.value = h.current
+                synchronized(this) {
+                    displays.value = h.displays
+                    currentDisplay.value = h.current
+                    keyboardTarget.reset(h.current, h.displays)
+                }
                 if (h.hostname.isNotBlank() && saved?.alias.isNullOrBlank()) hostName.value = h.hostname
                 // 用户选的格式；自动时选双方都支持的压缩率最高的格式（对方能编码、本机能硬件解码）
                 negotiate(codecs)
@@ -597,8 +628,13 @@ class RemoteSession(
                 e.optInt("height"),
             )
             "displays" -> {
-                displays.value = DisplayInfo.parseList(e.optJSONArray("displays"))
-                currentDisplay.value = e.optInt("current")
+                val updated = DisplayInfo.parseList(e.optJSONArray("displays"))
+                val next = currentDisplayIndex(e)
+                synchronized(this) {
+                    keyboardTarget.changeDisplay(currentDisplay.value, displays.value, next, updated)
+                    displays.value = updated
+                    currentDisplay.value = next
+                }
                 // 转了屏 / 换了屏幕：按新的尺寸重新算解码器放不放得下
                 frameLimit = null
                 refreshSettings()
@@ -631,7 +667,11 @@ class RemoteSession(
                     "awdl" -> if (n.active) m["awdl"] = n else m.remove("awdl")
                     else -> m[n.kind] = n
                 }
-                notices.value = m
+                synchronized(this) {
+                    val changed = (notices.value["permissions"]?.input == true) != (m["permissions"]?.input == true)
+                    notices.value = m
+                    if (changed) keyboardTarget.invalidate()
+                }
             }
             "clipboard" -> {
                 if (viewOnly) return
@@ -672,14 +712,18 @@ class RemoteSession(
                 val state = ExtensionState.fromWire(e.optStringOrNull("state"))
                 val wide = e.opt("landscape") as? Boolean
                 val position = ExtensionPosition.fromWire(e.optStringOrNull("position"))
-                extensionDisplay.update { old ->
-                    old?.let {
-                        val size = if (wide == null) it.size else it.size.oriented(wide)
-                        ExtensionDisplay(
-                            if (state == ExtensionState.ON && position != null) size.copy(position = position) else size,
-                            state, supported = wide != null, shared = e.optBoolean("shared"), positionSupported = position != null,
-                        )
+                synchronized(this) {
+                    val previous = extensionDisplay.value?.state
+                    extensionDisplay.update { old ->
+                        old?.let {
+                            val size = if (wide == null) it.size else it.size.oriented(wide)
+                            ExtensionDisplay(
+                                if (state == ExtensionState.ON && position != null) size.copy(position = position) else size,
+                                state, supported = wide != null, shared = e.optBoolean("shared"), positionSupported = position != null,
+                            )
+                        }
                     }
+                    if (previous != extensionDisplay.value?.state) keyboardTarget.invalidate()
                 }
             }
             "hostMute" -> {
@@ -820,10 +864,21 @@ class RemoteSession(
     internal val surfaceFrames get() = decoder.surfaceFrames
 
     /** 输入事件（触控、键盘）。`now=false` 的会和后面的鼠标移动合并 */
+    @Synchronized
+    internal fun keyboardInput(events: List<Any>, generation: Any?) {
+        if (!keyboardTarget.accepts(generation, events)) return
+        input(events)
+    }
+
+    @Synchronized
     fun input(events: List<Any>, now: Boolean = true) {
         if (_phase.value != Phase.Live || (mode != Mode.CONTROL && extensionDisplay.value?.state != ExtensionState.ON)) return
-        sender.send(events, now)
-        if (events.any { (it as? JSONObject)?.optString("type") == "releaseAll" }) onReleaseAll?.invoke()
+        if (viewOnly || closed || !keyboardTarget.confirmed) return
+        val available = keyboardAvailable()
+        val batch = events.filter { (available || allowedWithoutKeyboard(it)) && keyboardTarget.track(it) }
+        if (batch.isEmpty()) return
+        sender.send(batch, now)
+        if (batch.any { (it as? JSONObject)?.optString("type") == "releaseAll" }) onReleaseAll?.invoke()
     }
 
     @Synchronized
@@ -909,9 +964,14 @@ class RemoteSession(
         command { Commands.positionExtension(it, position) }
     }
 
+    @Synchronized
     fun selectDisplay(index: Int) {
         if (extension != null) return
-        command { Commands.display(it, index) }
+        if (keyboardTarget.confirmed && index == currentDisplay.value) return
+        keyboardTarget.switch(index, displays.value, release = {
+            // Hold the delivery monitor across both commands, including detached batches.
+            viewOnly || mode != Mode.CONTROL || command { Commands.input(it, JSONArray().put(Input.releaseAll())) }
+        }, select = { command { Commands.display(it, index) } })
     }
 
     fun setAudio(on: Boolean) {
@@ -931,7 +991,9 @@ class RemoteSession(
 
     @Synchronized
     private fun applyAccess(next: Access) {
+        val changed = viewOnly != next.viewOnly
         _access.value = next
+        if (changed) keyboardTarget.retireInput()
         if (next.viewOnly) {
             mic.stop(reset = true)
             sender.clear()
@@ -1009,6 +1071,7 @@ class RemoteSession(
 
     /** 把文本同步到对方的剪贴板（对方之后可以粘贴） */
     /** 系统操作（只有对方在 Hello 里列出的才发） */
+    @Synchronized
     fun system(action: SystemAction) {
         if (hello.value?.actions?.contains(action) == true) input(listOf(Input.system(action)))
     }
@@ -1018,6 +1081,7 @@ class RemoteSession(
     }
 
     /** 以键盘输入的方式把文本打到对方当前的输入框里 */
+    @Synchronized
     fun typeText(text: String) {
         text.chunked(512).forEach { input(listOf(Input.text(it))) }
     }
@@ -1026,9 +1090,12 @@ class RemoteSession(
     fun retryNow() = signal()
 
     /** 画面不在屏幕上（应用切到后台）：降到很低的帧率，回来时恢复并要一个关键帧 */
-    fun setBackground(bg: Boolean) {
-        if (background == bg) return
-        background = bg
+    fun setBackground(bg: Boolean, activity: Any? = null) {
+        synchronized(this) {
+            if (bg && activity != null && keyboardTarget.foreground() && !keyboardTarget.current(activity)) return
+            if (background == bg) return
+            keyboardTarget.changeBackground(bg)
+        }
         if (bg) mic.stop()
         applyBackground()
     }
@@ -1081,3 +1148,18 @@ class RemoteSession(
 }
 
 private fun JSONArray?.strings(): List<String> = if (this == null) emptyList() else (0 until length()).map { optString(it) }
+
+internal fun KeyboardTarget.beginConnection(previous: Map<String, Notice>): Map<String, Notice> {
+    reset() // No confirmed display until this connection's hello.
+    return previous - "permissions"
+}
+
+internal fun isKeyRelease(event: Any): Boolean =
+    event is JSONObject && event.optString("type") == "key" && event.opt("down") == false
+
+internal fun allowedWithoutKeyboard(event: Any): Boolean = when ((event as? JSONObject)?.optString("type")) {
+    "mouseButton", "touch" -> isPointerRelease(event as JSONObject)
+    "key" -> isKeyRelease(event)
+    "text", "system" -> false
+    else -> true
+}

@@ -82,6 +82,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -92,6 +93,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -103,6 +105,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.rete.android.ReteApp
 import app.rete.android.R
 import app.rete.android.controller.RemoteSession
@@ -274,7 +281,7 @@ fun PhoneSession(
     LaunchedEffect(gm, access.viewOnly) {
         view.interactive = !access.viewOnly
         if (access.viewOnly) {
-            keyboardOpen.value = false
+            if (keyboardOpen.value) view.hideKeyboard(close = true)
             editor = null
         }
         view.gestures.cancel()
@@ -293,15 +300,78 @@ fun PhoneSession(
     }
     LaunchedEffect(imeVisible) {
         // 换成快捷键面板时系统键盘是我们收起来的，不算关键盘
-        if (imeWasVisible && !imeVisible && !shortcutPanel) keyboardOpen.value = false
+        if (imeWasVisible && !imeVisible && !shortcutPanel) {
+            if (keyboardOpen.value) view.hideKeyboard(close = true)
+        }
         imeWasVisible = imeVisible
     }
     // 特殊键那一排：控制电脑时键盘一打开就有（换成快捷键面板、接着实体键盘没弹出系统键盘时也在），控制手机时跟着系统键盘
     val inputBar = !access.viewOnly && (if (hasShortcuts) keyboardOpen.value else imeVisible)
 
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val orientation = LocalConfiguration.current.orientation
+    val hostView = LocalView.current
+    val rotation = hostView.display?.rotation
+    var resumeVersion by remember(lifecycle) { mutableIntStateOf(0) }
+    val expectedPhase = phase
+    val expectedAccess = access
+    val expectedHello = hello
+    val hasVideo = video != null
+    val display = currentDisplay
+    val keyboardShown = keyboardOpen.value
+    val menuShown = menu
+    val shortcutMode = shortcutsOpen
+    val generation = session.keyboardGeneration.collectAsState().value
+    val inputAllowed = shortcutInputAllowed(notices)
+    val shortcutsReady = remember(
+        inputAllowed, generation,
+        session, view, kb, lifecycle, resumeVersion, expectedPhase, expectedAccess, hasVideo, expectedHello,
+        extension, display, orientation, rotation, landscape, keyboardShown, menuShown, shortcutMode, imeVisible,
+    ) {
+        ShortcutReadiness(
+            current = {
+                generation === session.keyboardGeneration.value && session.keyboardAvailable() &&
+                    inputAllowed && shortcutInputAllowed(session.notices.value) &&
+                    expectedPhase == RemoteSession.Phase.Live && hasVideo &&
+                    app.session.value === session && session.phase.value == RemoteSession.Phase.Live &&
+                    !expectedAccess.viewOnly && !session.viewOnly && session.access.value === expectedAccess &&
+                    session.videoSize.value != null && session.hello.value === expectedHello &&
+                    session.currentDisplay.value == display &&
+                    (session.extension == null || session.extensionDisplay.value?.state == ExtensionState.ON) &&
+                    lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && view.isAttachedToWindow &&
+                    view.resources.configuration.orientation == orientation && hostView.display?.rotation == rotation &&
+                    menu == menuShown && keyboardOpen.value == keyboardShown && shortcutsOpen == shortcutMode &&
+                    (menuShown || !imeVisible || shortcutPanel ||
+                        ViewCompat.getRootWindowInsets(view)?.isVisible(WindowInsetsCompat.Type.ime()) == true)
+            },
+            cleanup = kb::clearShortcutModifiers,
+        )
+    }
+    DisposableEffect(lifecycle, shortcutsReady) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE) shortcutsReady.close()
+        }
+        lifecycle.addObserver(observer)
+        onDispose {
+            lifecycle.removeObserver(observer)
+            shortcutsReady.close()
+        }
+    }
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) resumeVersion++
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+
+    val hideKeyboard = {
+        shortcutsReady.close()
+        view.hideKeyboard(close = true)
+    }
     BackHandler(enabled = !menu && editor == null) { confirmExit = true }
     // 系统键盘没弹出来（快捷键面板、实体键盘）时返回键关掉键盘；弹出来时返回键是系统键盘自己收
-    BackHandler(enabled = inputBar && !imeVisible && !menu && editor == null) { keyboardOpen.value = false }
+    BackHandler(enabled = inputBar && !imeVisible && !menu && editor == null, onBack = hideKeyboard)
 
     val imeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
     val keyRow = if (landscape) 36.dp else 44.dp
@@ -415,22 +485,29 @@ fun PhoneSession(
         }
 
         if (inputBar) {
-            KeysBar(
-                kb,
-                os,
-                compact = landscape,
-                shortcuts = shortcutPanel,
-                onShortcuts = if (hasShortcuts) ({ shortcutsOpen = !shortcutsOpen }) else null,
-                onHide = { keyboardOpen.value = false },
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = barBottom)
-                    .height(keysBar),
-            )
+            key(shortcutsReady) {
+                KeysBar(
+                    kb,
+                    os,
+                    compact = landscape,
+                    shortcuts = shortcutPanel,
+                    readiness = shortcutsReady,
+                    onShortcuts = if (hasShortcuts) ({
+                        shortcutsReady.close()
+                        if (!shortcutsOpen) view.hideKeyboard()
+                        shortcutsOpen = !shortcutsOpen
+                    }) else null,
+                    onHide = hideKeyboard,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = barBottom)
+                        .height(keysBar),
+                )
+            }
         } else if (navBar > 0.dp) {
             AndroidNavBar(
                 navActions,
-                { session.system(it) },
+                { action -> shortcutsReady.run { session.system(action) } },
                 Modifier
                     .align(Alignment.BottomCenter)
                     .height(navBar),
@@ -444,12 +521,12 @@ fun PhoneSession(
                 bottomInset = barBottom + keysBar + navBar,
                 onOpen = {
                     view.gestures.cancel()
-                    keyboardOpen.value = false
+                    hideKeyboard()
                     menu = true
                 },
                 onSwapSide = { menuAtEnd = !menuAtEnd },
                 onDoubleTap = if (!access.viewOnly && settings.doubleTapKeyboard) {
-                    { keyboardOpen.value = !keyboardOpen.value }
+                    { if (keyboardOpen.value) hideKeyboard() else keyboardOpen.value = true }
                 } else null,
             )
         }
@@ -478,7 +555,10 @@ fun PhoneSession(
     }
 
     if (menu) {
-        val close = { menu = false }
+        val close = {
+            shortcutsReady.close()
+            menu = false
+        }
         SessionMenu(session, os, menuAtEnd, gameOn, onDismiss = close) { page ->
             when (page) {
                 SessionPage.QUICK -> QuickControls(
@@ -494,11 +574,13 @@ fun PhoneSession(
                 SessionPage.DISPLAYS -> Displays(session, onDone = close)
                 SessionPage.CLIPBOARD -> ClipboardActions(session, onDone = close)
                 SessionPage.MOUSE_TOUCH -> MouseTouchCategoryPage(session, os, settings, mouse, app::updateSettings)
-                SessionPage.KEYBOARD -> KeyboardCategoryPage(
-                    session, os, actions, settings, app::updateSettings,
-                    onSendCombo = { kb.chord(it); close() },
-                    onSendAction = { session.system(it); close() },
-                )
+                SessionPage.KEYBOARD -> key(shortcutsReady) {
+                    KeyboardCategoryPage(
+                        session, os, actions, settings, app::updateSettings,
+                        onSendCombo = { codes -> if (shortcutsReady.run { kb.chord(codes) }) close() },
+                        onSendAction = { action -> if (shortcutsReady.run { session.system(action) }) close() },
+                    )
+                }
                 SessionPage.GAME -> GamePage(
                     session.deviceId,
                     onEdit = { layout ->
@@ -909,6 +991,8 @@ private fun Shortcuts(os: OsKind, onSend: (List<String>) -> Unit, panel: Boolean
     fun name(item: SavedShortcut): String = item.title ?: defaultName(item) ?: item.id
     var editing by remember(os) { mutableStateOf(false) }
     var selected by remember(os) { mutableStateOf<SavedShortcut?>(null) }
+    val click = remember(os, items, onSend) { ShortcutReadiness({ !editing && selected == null }) }
+    DisposableEffect(click) { onDispose { click.close() } }
     fun move(index: Int, by: Int) = store.save(os, items.toMutableList().apply { add(index + by, removeAt(index)) })
 
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -923,7 +1007,7 @@ private fun Shortcuts(os: OsKind, onSend: (List<String>) -> Unit, panel: Boolean
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            items.forEach { item -> Key(name(item), compact = true, feedback = true) { onSend(item.codes) } }
+            items.forEach { item -> Key(name(item), compact = true, feedback = true) { click.run { onSend(item.codes) } } }
         }
     } else items.forEachIndexed { index, item ->
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -934,7 +1018,7 @@ private fun Shortcuts(os: OsKind, onSend: (List<String>) -> Unit, panel: Boolean
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .weight(1f)
-                    .clickable { if (editing) selected = item else onSend(item.codes) }
+                    .clickable { if (editing) selected = item else click.run { onSend(item.codes) } }
                     .padding(horizontal = 8.dp, vertical = 12.dp),
             )
             if (editing) {
@@ -1502,10 +1586,12 @@ private fun KeysBar(
     os: OsKind,
     compact: Boolean = false,
     shortcuts: Boolean = false,
+    readiness: ShortcutReadiness,
     onShortcuts: (() -> Unit)?,
     onHide: () -> Unit,
     modifier: Modifier,
 ) {
+    fun press(code: String) { readiness.run { kb.pressShortcut(code) } }
     val meta = if (os == OsKind.MAC) "⌘" else if (os == OsKind.ANDROID) "◯" else "Win"
     Column(modifier.fillMaxWidth().background(Color(0xFF1B1F2B))) {
         Row(Modifier.height(if (compact) 36.dp else 44.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1516,22 +1602,22 @@ private fun KeysBar(
                     .padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Key("Esc", compact) { kb.press("Escape") }
-                Key("Tab", compact) { kb.press("Tab") }
-                ModKey("Ctrl", kb, KeyboardController.Mod.CTRL, compact)
-                ModKey(if (os == OsKind.MAC) "⌥" else "Alt", kb, KeyboardController.Mod.ALT, compact)
-                ModKey("⇧", kb, KeyboardController.Mod.SHIFT, compact)
-                ModKey(meta, kb, KeyboardController.Mod.META, compact)
-                Key("←", compact) { kb.press("ArrowLeft") }
-                Key("↑", compact) { kb.press("ArrowUp") }
-                Key("↓", compact) { kb.press("ArrowDown") }
-                Key("→", compact) { kb.press("ArrowRight") }
-                Key("Del", compact) { kb.press("Delete") }
-                Key("Home", compact) { kb.press("Home") }
-                Key("End", compact) { kb.press("End") }
-                Key("PgUp", compact) { kb.press("PageUp") }
-                Key("PgDn", compact) { kb.press("PageDown") }
-                for (i in 1..12) Key("F$i", compact) { kb.press("F$i") }
+                Key("Esc", compact) { press("Escape") }
+                Key("Tab", compact) { press("Tab") }
+                ModKey("Ctrl", kb, KeyboardController.Mod.CTRL, compact, readiness)
+                ModKey(if (os == OsKind.MAC) "⌥" else "Alt", kb, KeyboardController.Mod.ALT, compact, readiness)
+                ModKey("⇧", kb, KeyboardController.Mod.SHIFT, compact, readiness)
+                ModKey(meta, kb, KeyboardController.Mod.META, compact, readiness)
+                Key("←", compact) { press("ArrowLeft") }
+                Key("↑", compact) { press("ArrowUp") }
+                Key("↓", compact) { press("ArrowDown") }
+                Key("→", compact) { press("ArrowRight") }
+                Key("Del", compact) { press("Delete") }
+                Key("Home", compact) { press("Home") }
+                Key("End", compact) { press("End") }
+                Key("PgUp", compact) { press("PageUp") }
+                Key("PgDn", compact) { press("PageDown") }
+                for (i in 1..12) Key("F$i", compact) { press("F$i") }
             }
             if (onShortcuts != null) {
                 Key(stringResource(if (shortcuts) R.string.menu_keyboard else R.string.menu_shortcuts), compact, onClick = onShortcuts)
@@ -1550,7 +1636,7 @@ private fun KeysBar(
                         .verticalScroll(rememberScrollState())
                         .padding(bottom = 8.dp),
                 ) {
-                    Shortcuts(os, kb::chord, panel = true)
+                    Shortcuts(os, { codes -> readiness.run { kb.chord(codes) } }, panel = true)
                 }
             }
         }
@@ -1590,7 +1676,9 @@ private fun Key(label: String, compact: Boolean = false, feedback: Boolean = fal
 }
 
 @Composable
-private fun ModKey(label: String, kb: KeyboardController, m: KeyboardController.Mod, compact: Boolean = false) {
+private fun ModKey(
+    label: String, kb: KeyboardController, m: KeyboardController.Mod, compact: Boolean, readiness: ShortcutReadiness,
+) {
     val st = kb.state(m)
     Box(
         Modifier
@@ -1606,7 +1694,7 @@ private fun ModKey(label: String, kb: KeyboardController, m: KeyboardController.
                 },
             )
             .then(if (st == KeyboardController.Sticky.LOCK) Modifier.border(2.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(8.dp)) else Modifier)
-            .clickable { kb.toggle(m) }
+            .clickable { readiness.run { kb.toggle(m) } }
             .padding(horizontal = if (compact) 8.dp else 10.dp),
         contentAlignment = Alignment.Center,
     ) {

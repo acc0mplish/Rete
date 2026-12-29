@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 
 struct SessionMenuActions {
+    var shortcuts: MenuShortcuts
     var closeMenu: (@escaping () -> Void) -> Void
     var keyboard: () -> Void
     var fit: (() -> Void)?
@@ -91,6 +92,7 @@ struct SessionMenu: View {
     /// 退场动画结束前保留整层命中区域。打开键盘、选文件等操作要等控制器收回后再执行。
     private func close(then perform: @escaping () -> Void = {}) {
         guard visible else { return }
+        actions.shortcuts.close()
         withAnimation(reduceMotion ? nil : .easeIn(duration: 0.16), completionCriteria: .removed) {
             visible = false
         } completion: {
@@ -205,7 +207,7 @@ struct SessionMenu: View {
                     MenuLabel(title: "local_cursor", detail: "local_cursor_desc")
                 }
             }
-        case .keyboard: ShortcutsPage(app: app, session: session) { close() }
+        case .keyboard: ShortcutsPage(app: app, session: session, gate: actions.shortcuts) { close() }
         case .clipboard: ClipboardPage(app: app, session: session) { close() }
         case .game: GamePage(app: app, session: session) { layout in close { actions.editGame(layout) } }
         case .gamepads: GamepadPage(session: session)
@@ -505,7 +507,9 @@ private struct SafetyCodeButton: View {
 struct ShortcutsPage: View {
     @Bindable var app: AppModel
     let session: RemoteSession
+    let gate: MenuShortcuts
     let close: () -> Void
+    @Environment(\.scenePhase) private var scenePhase
     @State private var editMode = EditMode.inactive
     @State private var editor: SavedShortcut?
 
@@ -514,6 +518,8 @@ struct ShortcutsPage: View {
         let store = ShortcutStore.shared
         let shortcuts = store.list(for: os)
         let editable = ShortcutProfiles.supports(os)
+        let ticket = gate.ticket
+        let available = scenePhase == .active && !editMode.isEditing && editor == nil
         List {
             Toggle(isOn: $app.settings.doubleTapKeyboard) {
                 MenuLabel(title: "double_tap_keyboard", detail: "double_tap_keyboard_desc")
@@ -522,6 +528,7 @@ struct ShortcutsPage: View {
                 Section {
                     ForEach(actions, id: \.self) { a in
                         Button(L.t("action_\(a.rawValue)")) {
+                            guard !editMode.isEditing, editor == nil, gate.allows(ticket) else { return }
                             session.system(a)
                             close()
                         }
@@ -533,8 +540,10 @@ struct ShortcutsPage: View {
                     ForEach(shortcuts) { item in
                         HStack {
                             Button(item.label()) {
+                                guard !editMode.isEditing, editor == nil, session.os == os,
+                                      store.list(for: os).contains(item),
+                                      gate.dispatch(item.codes, ticket: ticket) else { return }
                                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                session.input(Input.chord(item.codes))
                                 close()
                             }
                             Spacer()
@@ -570,7 +579,10 @@ struct ShortcutsPage: View {
             }
         }
         .environment(\.editMode, $editMode)
-        .sheet(item: $editor) { item in
+        .onAppear { gate.setVisible(available) }
+        .onDisappear { gate.setVisible(false) }
+        .onChange(of: available) { _, value in gate.setVisible(value) }
+        .sheet(item: $editor, onDismiss: { gate.refresh() }) { item in
             ShortcutEditor(shortcut: item, os: os) { changed in store.upsert(changed, for: os) }
         }
     }
