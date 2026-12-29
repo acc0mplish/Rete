@@ -1,0 +1,69 @@
+.address-book-trash {
+  box-sizing: border-box;
+  max-inline-size: 32rem;
+  min-inline-size: 0;
+  padding: var(--klic-component-card-spacing-default);
+  border: 1px solid var(--klic-component-block-color-border);
+  border-radius: var(--klic-component-card-radius-default);
+  background: var(--klic-component-card-background-default);
+  color: var(--klic-component-block-color-text);
+  overflow-wrap: anywhere;
+}
+
+.address-book-trash h2 {
+  margin-block-start: 0;
+}
+
+.address-book-trash ul,
+.address-book-trash li {
+  display: grid;
+  gap: var(--klic-component-field-spacing-internal);
+  min-inline-size: 0;
+}
+
+.address-book-trash ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.address-book-trash li {
+  justify-items: start;
+  padding: var(--klic-component-field-spacing-internal);
+  border: 1px solid var(--klic-component-block-color-border);
+  border-radius: var(--klic-component-card-radius-default);
+}
+
+.address-book-trash time {
+  color: var(--klic-component-block-color-muted);
+}
+
+.address-book-trash-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--klic-component-field-spacing-internal);
+}
+
+.address-book-trash button {
+  min-block-size: var(--klic-component-button-size-sm-height);
+  padding-inline: var(--klic-component-field-spacing-internal);
+  border: 1px solid var(--klic-component-block-color-border);
+  border-radius: var(--klic-component-card-radius-default);
+  background: var(--klic-component-block-color-surface);
+  color: var(--klic-component-block-color-text);
+  font: inherit;
+}
+
+.address-book-trash button:focus-visible {
+  outline: 2px solid var(--klic-component-block-color-accent);
+  outline-offset: 2px;
+}
+
+.address-book-trash button:disabled {
+  color: var(--klic-component-block-color-muted);
+  background: var(--klic-component-block-color-disabled-surface, var(--klic-component-block-color-soft));
+}
+
+.address-book-trash [role="status"]:empty {
+  margin: 0;
+}
