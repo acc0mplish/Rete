@@ -1,5 +1,6 @@
 import { exactFields, isSoftwareFixtureId, isSoftwareVersion } from '../registry/software-snapshot.mjs';
 import { requireCurrentSession } from './enrollment-hold-route.mjs';
+import { supportPreviewRouteFor } from './support-preview.mjs';
 import { auditQueryRouteFor } from './audit-queries.mjs';
 import { hasJsonType, json, readJson, rejectRequest, RequestError } from './http.mjs';
 
@@ -50,7 +51,7 @@ function validBody(operation, body) {
 }
 
 export function browserQueryRouteFor(path) {
-  return routes.has(path) ? softwarePreviewRoute : auditQueryRouteFor(path);
+  return routes.has(path) ? softwarePreviewRoute : supportPreviewRouteFor(path) ?? auditQueryRouteFor(path);
 }
 
 async function softwarePreviewRoute(auth, registry, origin, req, res, path, reader) {

@@ -15,6 +15,7 @@ import type { ReceiptCheck, ReceiptOperation } from "./AssignmentReceiptView.tsx
 import { DeviceDetail } from "./DeviceDetail.tsx";
 import { LoginView } from "./LoginView.tsx";
 import { MyLogins } from "./MyLogins.tsx";
+import { SupportDashboard } from "./SupportDashboard.tsx";
 import { SoftwarePreview } from "./SoftwarePreview.tsx";
 import { canOpenSoftwarePreview } from "./softwareProfile.ts";
 import { ManagementHome } from "./ManagementHome.tsx";
@@ -183,7 +184,6 @@ type ManagementShellProps = ShellActions & LiveSessionProps & (
   | { inventory: Inventory; scenario: InventoryScenario; scenarioControls?: ReactNode; blocked?: never }
   | { inventory: LiveInventory; scenario?: undefined; scenarioControls?: never; blocked?: LoginState }
 );
-
 export function ManagementShell(props: ManagementShellProps) {
   const navigation = useRoute();
   const { inventory, scenario } = props;
@@ -202,7 +202,6 @@ export function ManagementShell(props: ManagementShellProps) {
   }, [identity, navigation.browse, navigation.route, navigation.go]);
   return <ConsoleSession {...props} {...navigation} inventory={boundInventory} identity={identity} />;
 }
-
 function ConsoleSession({
   inventory, identity, scenarioControls, blocked, liveSession, backgroundCheck, sessionExpiryWarning,
   onRefreshSession, sessionRevision, onSignIn, onLogout, route, browse, go,
@@ -248,7 +247,6 @@ function ConsoleSession({
       document.removeEventListener("visibilitychange", refreshWhenVisible);
     };
   }, [identity, liveSession, refresh]);
-
   const getSession = useCallback((signal: AbortSignal) => {
     void refreshVersion;
     return inventory.getSession({ signal });
@@ -311,7 +309,6 @@ function ConsoleSession({
     if (blocked || !browse || browseValid || error?.status === 401) return;
     go(error && !protectedBrowse ? route : ORGANIZATION, true);
   }, [blocked, browse, browseValid, error, go, route, protectedBrowse]);
-
   const previousScope = useRef<string | null>(null);
   useLayoutEffect(() => {
     if (!account) return;
@@ -496,6 +493,9 @@ function ConsoleSession({
             <SoftwarePreview key={JSON.stringify([sessionKey, sessionRevision, myLoginsRefresh])}
               sessionRevision={sessionRevision} scopeRevision={account.scopeRevision}
               onAccessError={onSelectionAccessError} onRefresh={refresh} />}
+          {canAssign && liveSession && !checking && !backgroundCheck && browseValid && route === CLIENTS && account &&
+            sessionRevision && myLoginsSession && "supportPreviewSupported" in account && account.supportPreviewSupported === true &&
+            <SupportDashboard key={myLoginsSession + ":" + myLoginsRefresh} sessionRevision={sessionRevision} scopeRevision={account.scopeRevision} />}
           {!account || route === LOGIN ? !concealed && login(loginState) : organizationRoute
             ? concealed && !backgroundCheck ? null : account.permissions.organization
               ? <OrganizationView key={liveSession ? sessionKey : undefined} organization={{ kind: "ready", data: account,

@@ -72,6 +72,7 @@ import { createServiceAuditSummary, reconcileServiceAuditSummary } from './regis
 import { createServiceInventory, reconcileServiceInventory } from './registry/service-inventory.mjs'
 import { createServicePolicy, reconcileServicePolicy } from './registry/service-policy.mjs'
 import { createServiceWatches, reconcileServiceWatches } from './registry/service-watches.mjs'
+import { createSupportPreviewAccess } from './registry/support-preview.mjs'
 import { createTeamBook, reconcileTeamBook } from './registry/team-book.mjs'
 import { createTeamBookAudit, reconcileTeamBookAudit } from './registry/team-book-audit.mjs'
 import { parseTrustRollout } from './registry/trust-rollout-config.mjs'
@@ -81,7 +82,6 @@ import { fail, isDeviceId, readinessState, validateReadiness, validateReport,
   validPlannedAssets, validVersionTargets } from './registry/validation.mjs'
 import { projectVersionTarget } from './registry/versions.mjs'
 import { validId } from './server/config.mjs'
-
 const osOptions = [
   { id: 'windows', label: 'Windows' },
   { id: 'macos', label: 'macOS' },
@@ -250,7 +250,6 @@ function reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidat
     return { enrollmentBindings: bindings, exceptionBindings, token, store, ...enrollmentOperations }
   })
 }
-
 function deviceRow(device, site, saved, asOf, outage, versionTargets) {
   const row = {
     id: device.id,
@@ -265,7 +264,6 @@ function deviceRow(device, site, saved, asOf, outage, versionTargets) {
   if (saved.report_suspended) row.reportSuspended = true
   return row
 }
-
 export function createRegistry(config, dependencies = {}) {
   const rollout = parseTrustRollout(config)
   if (!validVersionTargets(config.versionTargets)) fail(400, 'invalid-version-targets')
@@ -394,7 +392,7 @@ export function createRegistry(config, dependencies = {}) {
       ])).digest('hex')
       return { configured, admin, allowed, revision }
     }
-
+    const supportPreview = createSupportPreviewAccess(dependencies.resolveSupportPreview, organization.id, scope)
     function inScope(saved, allowed) {
       const device = devices.get(saved.id)
       return device && saved.site === device.site && saved.generation === device.generation &&
@@ -475,7 +473,7 @@ export function createRegistry(config, dependencies = {}) {
     })
 
     return {
-      auditQueries,
+      auditQueries, supportPreview,
       fieldRecovery: createFieldRecovery({
         db, scope, transact, findBound, inScope, reportControl, authorize: authorizeFieldRecovery,
       }),
@@ -530,6 +528,7 @@ export function createRegistry(config, dependencies = {}) {
           principal: { id: configured.id, label: configured.label, role: configured.role },
           permissions: { clients: true, organization: admin },
           scopeRevision: revision,
+          ...(supportPreview?.(member, access) && { supportPreviewSupported: true }),
           ...(auditQueries && admin ? { deviceAuditExportSupported: true } : {}),
           ...(teamBookConfigured && (admin || memberTeams.membership.has(configured.id))
             ? { teamBookSupported: true } : {}),

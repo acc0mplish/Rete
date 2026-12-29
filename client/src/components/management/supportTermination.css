@@ -28,3 +28,9 @@
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: var(--klic-component-field-spacing-internal);
 }
+
+.mgmt-support-termination__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--klic-component-field-spacing-internal);
+}

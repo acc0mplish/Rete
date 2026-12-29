@@ -1,13 +1,14 @@
-import { useId } from "react";
+import { useId, type ReactNode } from "react";
 import {
   describeTermination, terminationCopy, type SupportTerminationRow,
 } from "../../../management/supportTermination.ts";
 import "./klic.css";
 import "./supportTermination.css";
 
-export function SupportTermination({ rows, language }: {
+export function SupportTermination({ rows, language, renderAction }: {
   rows: readonly SupportTerminationRow[] | null;
   language: keyof typeof terminationCopy;
+  renderAction?: (row: SupportTerminationRow) => ReactNode;
 }) {
   const heading = useId();
   const labels = terminationCopy[language];
@@ -28,6 +29,7 @@ export function SupportTermination({ rows, language }: {
               <dt>{item.label}</dt><dd>{item.status}</dd>
             </div>)}</dl>
           </>}
+          {renderAction?.(row)}
         </li>;
       })}
     </ul>}
