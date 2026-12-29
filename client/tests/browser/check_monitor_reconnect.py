@@ -4,14 +4,12 @@ Run npm run riv:web in client/ first to prepare the local RIV decoder.
 """
 
 import asyncio
+import json
 import os
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
-
-from playwright.async_api import async_playwright
-
 
 CLIENT_ROOT = Path(__file__).resolve().parents[2]
 STEP_TIMEOUT_MS = 10_000
@@ -172,10 +170,12 @@ async def measure_reconnect(context, origin):
     result = await page.evaluate("async () => await window.fixture.verify()")
     if result is False:
         raise RuntimeError("Fixture rejected the remote canvas click")
-    return saved, restored
+    return saved, restored, result
 
 
 async def run():
+    from playwright.async_api import async_playwright
+
     with TemporaryDirectory(prefix="rete-monitor-reconnect-") as cache:
         process = await asyncio.create_subprocess_exec(
             "node",
@@ -189,6 +189,7 @@ async def run():
                 "CARGO_NET_OFFLINE": "true",
             },
             stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
         )
         try:
             origin = await asyncio.wait_for(vite_origin(process), timeout=20)
@@ -215,14 +216,34 @@ async def run():
             await stop_vite(process)
 
 
+def coordinates_json(saved, restored, result):
+    if not isinstance(result, dict):
+        raise ValueError("Invalid fixture coordinates")
+    stream, x, y = (result.get(key) for key in ("stream", "x", "y"))
+    if (
+        type(stream) is not int or stream != 1
+        or type(x) not in (int, float) or not 0.24 <= x <= 0.26
+        or type(y) not in (int, float) or not 0.74 <= y <= 0.76
+    ):
+        raise ValueError("Invalid fixture coordinates")
+    return json.dumps(
+        {"stream": stream, "x": x, "y": y, "saved": saved, "restored": restored},
+        allow_nan=False,
+    )
+
+
 def main():
+    export_coordinates = "--coordinates-json" in sys.argv[1:]
     try:
-        saved, restored = asyncio.run(run())
+        saved, restored, result = asyncio.run(run())
+        if export_coordinates:
+            print(coordinates_json(saved, restored, result))
+            return 0
     except TimeoutError:
         print("FAIL: monitor reconnect check exceeded its deadline", file=sys.stderr)
         return 1
-    except Exception as error:
-        print(f"FAIL: {error}", file=sys.stderr)
+    except (Exception, KeyboardInterrupt):
+        print("FAIL: monitor reconnect check failed", file=sys.stderr)
         return 1
     print(
         "PASS: monitor reconnect and canvas input (simulated remote peer). "

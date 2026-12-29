@@ -28,6 +28,8 @@ use rete_link::ServerState;
 
 use crate::host::{HostCode, HostService};
 use crate::status;
+#[cfg(target_os = "linux")]
+mod monitor_resume;
 
 /// 控制通道（或者大块通道）的发送端：加密之后写进去
 struct Ctl {
@@ -143,11 +145,9 @@ async fn open_session(
     let grant = connect_outcome(grant, error).expect("服务器批准了连接");
     println!("会话已授权: {} ({})", grant.host_name, grant.host_os);
     // 在被控端开过来的控制通道上做完握手
-    let link = establish(router, &sig.conn, grant.session_id, initiator)
+    establish(router, &sig.conn, grant.session_id, initiator)
         .await
-        .expect("端到端握手");
-    println!("端到端握手完成，安全码 {}", link.safety);
-    link
+        .expect("end-to-end handshake")
 }
 
 #[tokio::test(flavor = "multi_thread")]
