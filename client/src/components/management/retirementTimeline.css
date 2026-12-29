@@ -1,0 +1,20 @@
+.retirement-timeline {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--klic-component-field-spacing-internal, 0.5rem);
+  border-block-start: 1px solid currentColor;
+  padding-block-start: var(--klic-component-field-spacing-internal, 0.5rem);
+  overflow-wrap: anywhere;
+}
+
+.retirement-timeline :is(p, ol) {
+  margin: 0;
+}
+
+.retirement-timeline ol {
+  padding-inline-start: 1.5em;
+}
+
+.retirement-timeline time {
+  display: block;
+}
