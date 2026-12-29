@@ -80,12 +80,56 @@ if (entry && location.origin === "http://stylus-channel.test") {
     equal(read().cursor, null);
     equal(fallback, 25);
 
+    await tick();
+    equal(update({ host: "linux" }), null);
+    await tick();
+    const pressures = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1];
+    const rect = surface.getBoundingClientRect();
+    const tiltX = (index) => -60 + index * 5;
+    const tiltY = (index) => 30 - index * 4;
+    equal(dispatch("pointerdown", {
+      pressure: pressures[0], tiltX: tiltX(0), tiltY: tiltY(0),
+      clientX: rect.left + rect.width * 0.15,
+    }), false);
+    let previous = read().last.sample.pressure;
+    equal(previous, Math.fround(pressures[0]) ** 2);
+    for (let index = 1; index < pressures.length; index++) {
+      const event = pointer("pointermove", {
+        pressure: pressures[index], tiltX: tiltX(index), tiltY: tiltY(index),
+        clientX: rect.left + rect.width * (0.15 + index * 0.07),
+      });
+      surface.dispatchEvent(event);
+      surface.dispatchEvent(event);
+      const current = read();
+      const sample = current.last.sample;
+      equal(sample.pressure, Math.fround(pressures[index]) ** 2);
+      if (!(sample.pressure > previous)) throw new Error("Pressure did not increase");
+      previous = sample.pressure;
+      equal(sample.tiltX, tiltX(index));
+      equal(sample.tiltY, tiltY(index));
+      equal(sample.buttons, 1);
+      equal(sample.contact, true);
+      equal(current.cursor, { x: sample.x, y: sample.y, tool: "pen", barrel: false });
+    }
+    dispatch("pointerup", { buttons: 0, pressure: 0, clientX: rect.left + rect.width * 0.9 });
+    equal(phase(), "up");
+    equal(read().cursor, null);
+    equal(read().last.sample.pressure, 0);
+    equal(update(base), null);
+    await tick();
+
     const transitions = [
+      [{ compiled: false }, "compile-disabled"],
+      [{ runtimeEnabled: false }, "runtime-disabled"],
+      [{ surfaceApproved: false }, "surface-unapproved"],
+      [{ pointerEventsSupported: false }, "device-unsupported"],
+      [{ deviceSupported: false }, "device-unsupported"],
+      [{ device: null }, "device-unsupported"],
+      [{ host: "unsupported" }, "host-unsupported"],
+      [{ connection: null }, "session-inactive"],
       [{ policyAllowed: false }, "policy-withdrawn"],
       [{ entitled: false }, "entitlement-withdrawn"],
       [{ moduleNegotiated: false }, "module-withdrawn"],
-      [{ deviceSupported: false }, "device-unsupported"],
-      [{ runtimeEnabled: false }, "runtime-disabled"],
       [{ device: {} }, "connection-changed"],
       [{ connection: {} }, "connection-changed"],
       [{ host: "linux" }, "connection-changed"],

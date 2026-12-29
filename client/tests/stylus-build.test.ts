@@ -34,14 +34,21 @@ test("Vite includes the typed stylus entry and implementation only with explicit
       assert.ok(modules.some((id) => id.endsWith("/src/modules/stylus-entry.ts")));
       for (const path of [
         "modules/entries/stylus.ts", "lib/stylus.ts", "lib/stylus-session.ts",
-        "lib/stylus-channel.ts", "lib/stylus-receiver.ts", "lib/stylus-cursor.ts",
+        "lib/stylus-channel.ts", "lib/stylus-receiver.ts", "lib/stylus-ink.ts",
+        "lib/stylus-cursor.ts",
       ]) {
         assert.equal(modules.some((id) => id.endsWith("/src/" + path)), enabled, path);
       }
       const entry = chunks.find((chunk) => chunk.isEntry);
       assert.ok(entry);
       assert.equal(entry.dynamicImports.length, enabled ? 1 : 0);
-      if (!enabled) assert.equal(chunks.length, 1);
+      if (!enabled) {
+        assert.equal(chunks.length, 1);
+        for (const chunk of chunks) {
+          assert.doesNotMatch(chunk.code, /Stylus ink requires|destination-out/);
+          assert.doesNotMatch(chunk.code, /\/src\/lib\/stylus-(?:ink|cursor)\.ts/);
+        }
+      }
     }
   } finally {
     await rm(cacheDir, { recursive: true, force: true });

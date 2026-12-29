@@ -141,6 +141,58 @@ if (entry && location.origin === "http://stylus-ink.test") {
     if (digest() === replaced) {
       throw new Error("Fresh stroke after connection replacement was not drawn");
     }
+
+    await tick();
+    const pressures = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1];
+    const tiltX = (index) => -60 + index * 5;
+    const tiltY = (index) => 30 - index * 4;
+    send("pointerdown", 20, 15, { pressure: pressures[0], tiltX: tiltX(0), tiltY: tiltY(0) });
+    let previous = session.host.read().last.sample.pressure;
+    equal(previous, Math.fround(pressures[0]) ** 2);
+    for (let index = 1; index < pressures.length; index++) {
+      send("pointermove", 20 + index * 12, 15, {
+        pressure: pressures[index], tiltX: tiltX(index), tiltY: tiltY(index),
+      });
+      const current = session.host.read();
+      const sample = current.last.sample;
+      equal(sample.pressure, Math.fround(pressures[index]) ** 2);
+      if (!(sample.pressure > previous)) throw new Error("Pressure did not increase");
+      previous = sample.pressure;
+      equal(sample.tiltX, tiltX(index));
+      equal(sample.tiltY, tiltY(index));
+      equal(current.cursor, { x: sample.x, y: sample.y, tool: "pen", barrel: false });
+    }
+    const rampThin = column(22, 0, 25);
+    const rampThick = column(126, 0, 25);
+    if (!(rampThick > rampThin + 3)) throw new Error(JSON.stringify({ rampThin, rampThick }));
+    send("pointerup", 128, 15, {});
+    equal(session.host.read().last.phase, "up");
+    equal(session.host.read().cursor, null);
+
+    const losses = [
+      [{ compiled: false }, "compile-disabled"], [{ runtimeEnabled: false }, "runtime-disabled"],
+      [{ surfaceApproved: false }, "surface-unapproved"],
+      [{ pointerEventsSupported: false }, "device-unsupported"],
+      [{ deviceSupported: false }, "device-unsupported"], [{ device: null }, "device-unsupported"],
+      [{ host: "unsupported" }, "host-unsupported"], [{ connection: null }, "session-inactive"],
+      [{ policyAllowed: false }, "policy-withdrawn"], [{ entitled: false }, "entitlement-withdrawn"],
+      [{ moduleNegotiated: false }, "module-withdrawn"],
+    ];
+    for (const [change, reason] of losses) {
+      await tick();
+      send("pointerdown", 40, 15, { pressure: 0.8 });
+      send("pointermove", 52, 15, { pressure: 0.9 });
+      const frozen = digest();
+      update(change);
+      equal(ink.read().activeGesture, null);
+      equal(ink.read().lastReason, reason);
+      send("pointermove", 64, 15, { pressure: 0.95 });
+      send("pointerup", 64, 15, {});
+      equal(digest(), frozen);
+      await tick();
+      equal(update(base), null);
+      await tick();
+    }
     return "stylus ink checked";
   };
 }
