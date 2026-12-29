@@ -34,11 +34,27 @@ fail() { printf 'WLR reconnect: %s\n' "$1" >&3; exit 1; }
 
 unset WAYLAND_SOCKET SWAYSOCK DISPLAY WAYLAND_DISPLAY XDG_RUNTIME_DIR I3SOCK
 unset DBUS_SESSION_BUS_ADDRESS DBUS_STARTER_ADDRESS DBUS_STARTER_BUS_TYPE
-unset SESSION_MANAGER XAUTHORITY RETE_TEST_SWAY_IPC
+unset SESSION_MANAGER XAUTHORITY RETE_TEST_SWAY_IPC RETE_TEST_WEV_PID RETE_TEST_WEV_ID
 export XDG_RUNTIME_DIR=$run/runtime XDG_DATA_HOME=$run/data XDG_CONFIG_HOME=$run/config
 export XDG_CACHE_HOME=$run/cache XDG_STATE_HOME=$run/state TMPDIR=$run/tmp
 export XDG_SESSION_TYPE=wayland WLR_HEADLESS_OUTPUTS=2 WLR_BACKENDS=headless WLR_RENDERER=pixman
 export CARGO_NET_OFFLINE=true RETE_SERVER=127.0.0.1:7383
+
+verifier=verify-wlr-reconnect.py
+if [[ -v RETE_TEST_IME_COMMITS ]]; then
+  python3 -B - <<'PY' || fail 'invalid IME commit samples'
+import json
+import os
+
+try:
+    commits = json.loads(os.environ["RETE_TEST_IME_COMMITS"])
+except (KeyError, ValueError, RecursionError):
+    raise SystemExit(1) from None
+if commits != ["각", "닭", "한", "\u97d3", "A", "글", "한", "한"]:
+    raise SystemExit(1)
+PY
+  verifier=verify-wlr-korean.py
+fi
 
 python3 -B - <<'PY' || fail 'invalid browser fixture coordinates'
 import os
@@ -142,6 +158,9 @@ ipc -t get_tree | jq -e --argjson pid "$wev_pid" '
   and .[0].pid == $pid and .[0].focused
   and .[0].fullscreen_mode == 1 and .[0].rect == {x:1280,y:0,width:540,height:960}
 ' >/dev/null || fail 'wev does not fill the portrait output'
+if [[ -v RETE_TEST_IME_COMMITS ]]; then
+  export RETE_TEST_WEV_PID="$wev_pid" RETE_TEST_WEV_ID="$wev_id"
+fi
 
 printf 'wayland_mode = "wlr"\n' >config.toml
 env -i PATH=/usr/bin:/bin HOME="$run/home" TMPDIR="$run/tmp" \
@@ -172,6 +191,6 @@ awk '
 ' rust.log || fail 'expected one passing isolated_wlr_resume test'
 
 kill -0 "$wev_pid" 2>/dev/null || fail 'wev exited before the final check'
-timeout 5s python3 -B "$root/client/scripts/verify-wlr-reconnect.py" <wev.log >&3 ||
+timeout 5s python3 -B "$root/client/scripts/$verifier" <wev.log >&3 ||
   fail 'final Wayland event comparison failed'
 printf 'WLR reconnect: fixture passed\n' >&3

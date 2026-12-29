@@ -4,6 +4,7 @@ use std::{fs, process::Stdio};
 use tokio::{process::Command, time::{sleep, timeout}};
 
 mod isolation;
+mod korean;
 mod link;
 
 const STAGE: Duration = Duration::from_secs(15);
@@ -98,6 +99,8 @@ async fn roundtrip(coordinates: (f32, f32)) {
         }
     })
     .await.expect("wev verification timed out");
+    let resumed_id = session.session_id;
+    korean::verify_if_enabled(&mut session, coordinates, || active(resumed_id)).await;
     host.send(crate::host::HostCmd::KickAll);
     timeout(STAGE, async {
         loop {

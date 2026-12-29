@@ -79,8 +79,19 @@ pub(super) fn check() -> (f32, f32) {
     check_outputs(&query(&ipc, "get_outputs"));
     let tree = query(&ipc, "get_tree");
     assert!(tree["type"] == "root", "invalid Sway tree");
+    let expected_view = env::var_os("RETE_TEST_IME_COMMITS").map(|commits| {
+        let commits = commits.to_str().expect("invalid IME commit encoding");
+        let commits: [String; 8] = serde_json::from_str(commits)
+            .unwrap_or_else(|_| panic!("invalid IME commit array"));
+        assert!(
+            commits.iter().map(String::as_str)
+                .eq(["각", "닭", "한", "\u{97d3}", "A", "글", "한", "한"]),
+            "invalid IME commit samples"
+        );
+        (view_identity("RETE_TEST_WEV_PID"), view_identity("RETE_TEST_WEV_ID"))
+    });
     let mut views = 0;
-    check_views(&tree, false, &mut views);
+    check_views(&tree, false, expected_view, &mut views);
     assert!(views == 1, "exactly one wev view required");
     coordinates
 }
@@ -177,7 +188,12 @@ fn check_outputs(reply: &Value) {
     }
 }
 
-fn check_views(node: &Value, portrait: bool, views: &mut usize) {
+fn view_identity(name: &str) -> u64 {
+    env::var(name).ok().and_then(|value| value.parse().ok())
+        .filter(|&value| value > 0).unwrap_or_else(|| panic!("invalid {name}"))
+}
+
+fn check_views(node: &Value, portrait: bool, expected_view: Option<(u64, u64)>, views: &mut usize) {
     let portrait = if node["type"] == "output" {
         node["name"] == "HEADLESS-2" && rect(&node["rect"], 1280, 540, 960)
     } else {
@@ -189,11 +205,18 @@ fn check_views(node: &Value, portrait: bool, views: &mut usize) {
                 && rect(&node["rect"], 1280, 540, 960),
             "unexpected view in fixture tree"
         );
+        if let Some((pid, id)) = expected_view {
+            assert!(
+                node["pid"].as_u64() == Some(pid) && node["id"].as_u64() == Some(id)
+                    && node["focused"] == true && node["fullscreen_mode"] == 1,
+                "unexpected wev identity, focus, or fullscreen mode"
+            );
+        }
         *views += 1;
     }
     for children in ["nodes", "floating_nodes"] {
         for child in node[children].as_array().expect("invalid Sway tree children") {
-            check_views(child, portrait, views);
+            check_views(child, portrait, expected_view, views);
         }
     }
 }
