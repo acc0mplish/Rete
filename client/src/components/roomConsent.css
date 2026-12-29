@@ -1,0 +1,46 @@
+.room-consent {
+  --room-consent-gap: var(--klic-component-field-spacing-internal, .5rem);
+  box-sizing: border-box;
+  min-inline-size: 0;
+  padding: var(--room-consent-gap);
+  overflow-wrap: anywhere;
+  color: var(--klic-component-block-color-text, #132c46);
+  background: var(--klic-component-card-background-default, #fff);
+  border: 1px solid var(--klic-component-block-color-border, #dfe5ee);
+  border-radius: var(--klic-component-card-radius-default, .25rem);
+}
+
+.room-consent ul,
+.room-consent ol {
+  padding-inline-start: 1.5em;
+}
+
+.room-consent li + li {
+  margin-block-start: var(--room-consent-gap);
+}
+
+.room-consent button,
+.room-consent time {
+  display: block;
+}
+
+.room-consent button {
+  max-inline-size: 100%;
+  min-block-size: var(--klic-component-button-size-default-height, 2rem);
+  padding: var(--room-consent-gap);
+  white-space: normal;
+  font: inherit;
+  border: 1px solid transparent;
+  border-radius: var(--klic-component-card-radius-default, .25rem);
+  background: var(--klic-component-button-background-default, #2641b9);
+  color: var(--klic-component-block-color-on-accent, #fff);
+}
+
+.room-consent button:disabled {
+  opacity: .65;
+}
+
+.room-consent button:focus-visible {
+  outline: 2px solid var(--klic-component-interaction-focus-color, #1e4c8a);
+  outline-offset: 2px;
+}
