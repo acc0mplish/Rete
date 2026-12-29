@@ -9,6 +9,10 @@ const root = new URL("../../", import.meta.url);
 const gate = "M2-11";
 const localIssues = ["GH-131", "GH-134", "GH-137", "GH-139", "GH-145", "GH-146"];
 const { issues, list, byNumber } = parse(fileURLToPath(root));
+const expandedNumbers = ["55", "64", "102", "104", "108", "109", "110", "112",
+  "113", "114", "118", "130", "132", "138", "142"];
+const expandedIssues = expandedNumbers.map((number) => byNumber.get(number));
+const releaseIssues = [...localIssues, ...expandedIssues];
 
 function withCatalog(catalog) {
   const paths = readdirSync(new URL("docs/prd/", root))
@@ -54,17 +58,29 @@ test("PRD-365 local write scopes can be assigned in parallel", () => {
   ]), [], "GH-131 must keep the cursor experiment isolated");
 });
 
+test("PRD-404 moves the direct M2-11 edges to partial in their original evidence groups", () => {
+  for (const [index, number] of expandedNumbers.entries()) {
+    const id = expandedIssues[index];
+    const origin = number === "55" || number === "64" ? "문서" : "추정";
+    assert.ok(list.issues[id]?.partial?.[origin]?.includes(gate),
+      `#${number}: missing partial.${origin} edge to ${gate}`);
+    const issue = issues.get(id);
+    assert.ok(issue.partial.includes(gate), `${id}: missing parsed partial edge to ${gate}`);
+    assert.ok(!issue.hard.includes(gate), `${id}: still has a hard edge to ${gate}`);
+  }
+});
+
 test("an incomplete M2-11 holds simulated GitHub closures and their downstream child", () => {
   const catalog = structuredClone(list);
   const gateNumber = issues.get(gate).github;
   assert.equal(gateNumber, "52");
   catalog.githubStates[gateNumber] = "OPEN";
-  for (const id of localIssues) catalog.githubStates[issues.get(id).github] = "OPEN";
+  for (const id of releaseIssues) catalog.githubStates[issues.get(id).github] = "OPEN";
   const open = withCatalog(catalog);
-  for (const id of localIssues) {
+  for (const id of releaseIssues) {
     assert.ok(!lacks(open, open.get(id)).includes(gate), `${id}: local work must not wait for ${gate}`);
   }
-  for (const id of localIssues) catalog.githubStates[issues.get(id).github] = "CLOSED";
+  for (const id of releaseIssues) catalog.githubStates[issues.get(id).github] = "CLOSED";
 
   let childNumber = 1_000_000;
   while (byNumber.has(String(childNumber)) || Object.hasOwn(catalog.githubStates, childNumber)) {
@@ -74,13 +90,13 @@ test("an incomplete M2-11 holds simulated GitHub closures and their downstream c
   catalog.issues[childId] = {
     github: childNumber,
     title: "Downstream release",
-    hard: { "추정": localIssues },
+    hard: { "추정": releaseIssues },
   };
   catalog.githubStates[childNumber] = "CLOSED";
 
   const pending = withCatalog(catalog);
   assert.equal(pending.get(gate).done, false);
-  for (const id of localIssues) {
+  for (const id of releaseIssues) {
     const issue = pending.get(id);
     assert.equal(issue.done, false, id);
     assert.equal(issue.closedPending, true, id);
@@ -90,22 +106,17 @@ test("an incomplete M2-11 holds simulated GitHub closures and their downstream c
   assert.equal(child.done, false);
   assert.equal(child.closedPending, true);
   const missing = lacks(pending, child);
-  for (const id of localIssues) {
+  for (const id of releaseIssues) {
     assert.ok(missing.includes(id), `${childId}: release must wait for ${id}`);
   }
 });
 
-test("PRD-365 preserves the other release, security, and organization prerequisites", () => {
-  const otherReleaseIssues = [
-    "CMP-24", "CMP-25", "GH-102", "GH-104", "GH-108", "GH-109", "GH-110", "GH-112",
-    "GH-113", "GH-114", "GH-118", "GH-130", "GH-132", "GH-138", "GH-142",
-  ];
-  for (const id of otherReleaseIssues) {
-    assert.ok(issues.get(id)?.hard.includes(gate), `${id}: missing hard release gate ${gate}`);
-  }
+test("local development preserves the other release, security, and organization prerequisites", () => {
+  assert.ok(issues.get("CMP-24")?.blocked?.includes("M3 정책·감사 게이트"));
   const prerequisites = [
     ["GH-108", "hard", ["CMP-05", "CMP-25"]],
     ["GH-110", "hard", ["CMP-05", "CMP-25"]],
+    ["GH-112", "soft", ["GH-124"]],
     ["GH-115", "hard", ["CMP-24"]],
     ["GH-116", "hard", ["CMP-41", "CMP-43"]],
     ["GH-116", "partial", ["CMP-05", "CMP-07", "CMP-24", "CMP-25"]],

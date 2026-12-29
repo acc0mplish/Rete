@@ -680,6 +680,31 @@ test("CMP-01 scope checks committed, staged and untracked changes", { skip }, as
 const issueListPath = "scripts/harness/issues.json";
 const githubStateScope = `${issueListPath}#githubStates`;
 
+test("issue list widen grants only existing issue and part sections without overlap", { skip }, async () => {
+  const r = fresh();
+  const owner = "M9-E04";
+  const peer = "M9-E08";
+  await r.good("start", owner);
+  await r.good("start", peer);
+  for (const section of ["M9-26", "M9-26a"]) {
+    await r.good("widen", owner, `${issueListPath}#${section}`);
+  }
+  await r.bad(/CMP-25.*절이 없음/, "widen", owner, `${issueListPath}#CMP-25`);
+  await r.bad(/머리말.*절이 없음/, "widen", owner, `${issueListPath}#머리말`);
+  await r.bad(/M9-E08가 쓰는 중/, "widen", owner, `${issueListPath}#${peer}`);
+  await r.bad(/M9-E04가 쓰는 중/, "widen", peer, `${issueListPath}#M9-26a`);
+
+  const list = JSON.parse(r.show(issueListPath));
+  const file = join(r.lane(owner), issueListPath);
+  list.issues["M9-26"].note = "Issue edit";
+  list.issues["M9-26"].parts.a.title = "Part edit";
+  writeFileSync(file, JSON.stringify(list));
+  assert.match(await r.good("scope", owner), /통과 \(1개 변경 경로\)/);
+  list.issues["M9-26"].parts.b.title = "Outside part edit";
+  writeFileSync(file, JSON.stringify(list));
+  await r.bad(/issues\.json#M9-26b/, "scope", owner);
+});
+
 test("githubStates widen coexists with implicit issue sections and grants only the snapshot", { skip }, async () => {
   const r = fresh();
   const owner = "M9-E04";

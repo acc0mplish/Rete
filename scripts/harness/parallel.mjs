@@ -472,8 +472,9 @@ function widen(repo, id, path, approved) {
   const { shared } = plans(repo);
   if (Object.hasOwn(shared, path)) stop(`${path}은(는) 함께 쓰는 파일이라 범위에 넣지 않아도 됨`);
   const [doc, section] = path.split("#");
-  const tracked = git(repo.main, "ls-tree", "-r", "--name-only", "-z", INTEGRATION, "--", path === GITHUB_STATES_SCOPE ? LIST : "docs/prd").split("\0");
-  const parts = tracked.filter((f) => path === GITHUB_STATES_SCOPE ? f === LIST : f.endsWith(".md") && covers(doc, f)).map((f) => [f, sections(f, git(repo.main, "show", `${INTEGRATION}:${f}`))]);
+  const listSection = path === GITHUB_STATES_SCOPE || (doc === LIST && LANE_ID.test(section ?? ""));
+  const tracked = git(repo.main, "ls-tree", "-r", "--name-only", "-z", INTEGRATION, "--", listSection ? LIST : "docs/prd").split("\0");
+  const parts = tracked.filter((f) => listSection ? f === LIST : f.endsWith(".md") && covers(doc, f)).map((f) => [f, sections(f, git(repo.main, "show", `${INTEGRATION}:${f}`))]);
   if (section && !parts[0]?.[1].has(section)) stop(`${doc}에 '${section}' 절이 없음`);
   // 이슈 문서와 매핑 표의 "동결"은 할 일의 이름이라 뺀다.
   const frozen = parts.filter(([f]) => !ISSUE_DOC.test(f) && !MAP_DOC.test(f)).flatMap(([f, s]) => [...s].filter(([k, text]) => (!section || k === section) && text.split("\n")[0].includes("동결")).map(([k]) => `${f}#${k}`));
