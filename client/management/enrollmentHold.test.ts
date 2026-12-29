@@ -3,10 +3,11 @@ import { test } from "node:test";
 import { inventory as liveInventory } from "./inventory.ts";
 
 type Request = { scopeRevision: string; signal: AbortSignal };
+type ChangeRequest = Request & { sessionRevision: string };
 type Command = { action: "pause" | "resume"; revision: string; sequence: number };
 const inventory = liveInventory as typeof liveInventory & {
   getEnrollmentHold(request: Request): Promise<unknown>;
-  changeEnrollmentHold(command: Command, request: Request): Promise<unknown>;
+  changeEnrollmentHold(command: Command, request: ChangeRequest): Promise<unknown>;
 };
 
 test("inventory exposes the enrollment hold API", () => {
@@ -17,6 +18,8 @@ test("inventory exposes the enrollment hold API", () => {
 const endpoint = "/api/management/enrollment-hold";
 const scopeRevision = "a".repeat(64);
 const request = { scopeRevision, signal: new AbortController().signal };
+const sessionRevision = "e".repeat(32);
+const changeRequest = { ...request, sessionRevision };
 const initial = {
   scopeRevision, revision: "b".repeat(64), paused: false, sequence: 0,
   approved: 2, proofs: 3, codes: 4, changedAt: null as string | null,
@@ -41,8 +44,8 @@ test("enrollment hold sends scoped GET and POST with only action and revision on
     Response.json(replies.shift()));
 
   assert.deepEqual(await inventory.getEnrollmentHold(request), success(initial));
-  assert.deepEqual(await inventory.changeEnrollmentHold(pause, request), success(paused));
-  assert.deepEqual(await inventory.changeEnrollmentHold(resume, request), success(resumed));
+  assert.deepEqual(await inventory.changeEnrollmentHold(pause, changeRequest), success(paused));
+  assert.deepEqual(await inventory.changeEnrollmentHold(resume, changeRequest), success(resumed));
   assert.equal(fetch.mock.callCount(), 3);
   for (const [index, command] of [null, pause, resume].entries()) {
     const [url, options] = fetch.mock.calls[index].arguments;
@@ -56,6 +59,7 @@ test("enrollment hold sends scoped GET and POST with only action and revision on
     const headers = new Headers(options.headers);
     assert.equal(headers.get("accept"), "application/json");
     assert.equal(headers.get("x-rete-scope-revision"), scopeRevision);
+    assert.equal(headers.get("X-Rete-Session-Revision"), command ? sessionRevision : null);
     assert.equal(headers.get("content-type"), command ? "application/json" : null);
     if (command) {
       assert.deepEqual(JSON.parse(options.body as string), { action: command.action, revision: command.revision });
@@ -95,7 +99,7 @@ test("enrollment hold checks the write response against the local command tuple"
   let reply = paused;
   t.mock.method(globalThis, "fetch", async () => Response.json(reply));
   for (reply of [resumed, { ...paused, sequence: 3 }, { ...paused, revision: pause.revision }]) {
-    assert.deepEqual(await inventory.changeEnrollmentHold(pause, request), unavailable);
+    assert.deepEqual(await inventory.changeEnrollmentHold(pause, changeRequest), unavailable);
   }
 });
 
@@ -106,7 +110,7 @@ test("enrollment hold preserves authorization status despite malformed bodies", 
   for (const [expectedStatus, code] of [[401, "unauthenticated"], [403, "forbidden"]] as const) {
     status = expectedStatus;
     assert.deepEqual(await inventory.getEnrollmentHold(request), failure(status, code));
-    assert.deepEqual(await inventory.changeEnrollmentHold(pause, request), failure(status, code));
+    assert.deepEqual(await inventory.changeEnrollmentHold(pause, changeRequest), failure(status, code));
   }
 });
 
@@ -117,9 +121,9 @@ test("enrollment hold leaves retry explicit and returns stale-review for a repea
     if (calls === 1) throw new TypeError("response lost");
     return Response.json({ code: "stale-review" }, { status: 409 });
   });
-  assert.deepEqual(await inventory.changeEnrollmentHold(pause, request), unavailable);
+  assert.deepEqual(await inventory.changeEnrollmentHold(pause, changeRequest), unavailable);
   assert.equal(fetch.mock.callCount(), 1);
-  assert.deepEqual(await inventory.changeEnrollmentHold(pause, request), failure(409, "stale-review"));
+  assert.deepEqual(await inventory.changeEnrollmentHold(pause, changeRequest), failure(409, "stale-review"));
   assert.equal(fetch.mock.callCount(), 2);
 });
 
@@ -132,7 +136,7 @@ test("enrollment hold propagates abort before fetch and discards late success", 
   });
   const operations = [
     (options: Request) => inventory.getEnrollmentHold(options),
-    (options: Request) => inventory.changeEnrollmentHold(pause, options),
+    (options: Request) => inventory.changeEnrollmentHold(pause, { ...options, sessionRevision }),
   ];
   controller.abort();
   for (const run of operations) {
@@ -151,14 +155,24 @@ test("enrollment hold rejects invalid input without sending a request", async t 
   for (const invalidScope of ["", scopeRevision.toUpperCase(), scopeRevision + "\n"]) {
     const options = { ...request, scopeRevision: invalidScope };
     assert.equal((await inventory.getEnrollmentHold(options) as { ok: boolean }).ok, false);
-    assert.equal((await inventory.changeEnrollmentHold(pause, options) as { ok: boolean }).ok, false);
+    assert.equal((await inventory.changeEnrollmentHold(pause, { ...options, sessionRevision }) as { ok: boolean }).ok, false);
   }
   for (const command of [
     { ...pause, action: "start" }, { ...pause, revision: "old" },
     { ...pause, revision: pause.revision + "\n" }, { ...pause, sequence: -1 },
     { ...pause, sequence: 0.5 }, { ...pause, sequence: Number.MAX_SAFE_INTEGER + 1 },
   ]) {
-    assert.equal((await inventory.changeEnrollmentHold(command as Command, request) as { ok: boolean }).ok, false);
+    assert.equal((await inventory.changeEnrollmentHold(command as Command, changeRequest) as { ok: boolean }).ok, false);
+  }
+  for (const options of [
+    request,
+    ...["", sessionRevision.slice(1), sessionRevision + "0", sessionRevision.toUpperCase(),
+      "g".repeat(32), sessionRevision + "\n", null, 123].map(value => ({
+      ...request, sessionRevision: value,
+    })),
+  ]) {
+    assert.deepEqual(await inventory.changeEnrollmentHold(pause, options as ChangeRequest),
+      failure(400, "invalid-query"));
   }
   assert.equal(fetch.mock.callCount(), 0);
 });

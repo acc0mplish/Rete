@@ -43,6 +43,12 @@ export async function enrollmentHoldFixture(t) {
   let host;
   let port;
   let origin;
+  const revisions = new Map(['admin', 'viewer'].map(role => [role, randomBytes(16).toString('hex')]));
+  let onSessionCheck;
+
+  function rotateSession(role = 'admin') {
+    revisions.set(role, randomBytes(16).toString('hex'));
+  }
 
   async function start(adminSubject = 'admin') {
     await server?.close();
@@ -65,17 +71,35 @@ export async function enrollmentHoldFixture(t) {
         tokenSha256: createHash('sha256').update(token).digest('hex'),
       }],
     }, {
-      createAuth: () => ({ member: req => members.find(member => req.headers.cookie === 'session=' + member.id) }),
+      createAuth: () => {
+        const member = req => members.find(member => req.headers.cookie === 'session=' + member.id);
+        return {
+          member,
+          sessionRevision(req) {
+            const revision = revisions.get(member(req)?.id);
+            onSessionCheck?.(req);
+            return revision;
+          },
+        };
+      },
     });
   }
 
-  function browser(path, { role = 'admin', scope, method = 'GET', body, headers = [] } = {}) {
+  function browser(path, {
+    role = 'admin', scope, method = 'GET', body, headers = [],
+    session = revisions.get(role), sendBody,
+  } = {}) {
     const fields = ['Host', host];
     if (role !== null) fields.push('Cookie', 'session=' + role);
     for (const revision of [scope].flat()) {
       if (revision !== undefined) fields.push('X-Rete-Scope-Revision', revision);
     }
     if (method === 'POST') fields.push('Content-Type', 'application/json');
+    if (method === 'POST' && path.split('?')[0] === '/api/management/enrollment-hold') {
+      for (const revision of [session].flat()) {
+        if (revision !== null && revision !== undefined) fields.push('X-Rete-Session-Revision', revision);
+      }
+    }
     if (body !== undefined) fields.push('Content-Length', String(Buffer.byteLength(body)));
     fields.push(...headers);
     return new Promise((resolve, reject) => {
@@ -84,16 +108,26 @@ export async function enrollmentHoldFixture(t) {
           try {
             assert.equal(res.headers['content-type'], 'application/json');
             const bytes = Buffer.concat(await Array.fromAsync(res));
-            resolve({ status: res.statusCode, body: JSON.parse(bytes.toString()) });
+            const response = { status: res.statusCode, body: JSON.parse(bytes.toString()) };
+            if (path === '/api/management/me' && response.status === 200) {
+              response.sessionRevision = res.headersDistinct['x-rete-session-revision'];
+            }
+            resolve(response);
           } catch (error) {
             reject(error);
           }
         });
       req.on('error', reject);
-      req.end(body);
+      if (sendBody) req.setTimeout(5000, () => req.destroy(new Error('fixture request timed out')));
+      if (sendBody) sendBody(req);
+      else req.end(body);
     });
   }
 
   await start();
-  return { start, browser, authorization, get origin() { return origin; } };
+  return {
+    start, browser, authorization, rotateSession,
+    set onSessionCheck(callback) { onSessionCheck = callback; },
+    get origin() { return origin; },
+  };
 }

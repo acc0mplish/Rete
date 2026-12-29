@@ -36,13 +36,13 @@ interface EnrollmentHoldRequest {
 }
 
 type EnrollmentHoldChangeResult = InventoryResult<EnrollmentHold>
-  | { readonly ok: false; readonly error: { readonly status: 409; readonly code: "stale-review" } };
+  | { readonly ok: false; readonly error: { readonly status: 409; readonly code: "stale-review" | "stale-session" } };
 
 export interface EnrollmentHoldInventory {
   getEnrollmentHold?(request: EnrollmentHoldRequest): Promise<InventoryResult<EnrollmentHold>>;
   getEnrollmentHoldHistory?(request: EnrollmentHoldRequest): Promise<InventoryResult<EnrollmentHoldHistory>>;
   changeEnrollmentHold?(
     command: EnrollmentHoldCommand,
-    request: EnrollmentHoldRequest,
+    request: EnrollmentHoldRequest & { readonly sessionRevision: string },
   ): Promise<EnrollmentHoldChangeResult>;
 }

@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { inventory as currentInventory } from "./inventory.ts";
 
 const request = { scopeRevision: "a".repeat(64), signal: new AbortController().signal };
+const changeRequest = { ...request, sessionRevision: "e".repeat(32) };
 const active = {
   scopeRevision: request.scopeRevision, revision: "b".repeat(64), paused: false,
   sequence: 2, approved: 3, proofs: 2, codes: 1, changedAt: "2026-12-29T01:02:03.004Z",
@@ -20,7 +21,7 @@ const resumed = {
 type Change = { action: "pause" | "resume"; revision: string; sequence: number };
 const inventory = currentInventory as typeof currentInventory & {
   getEnrollmentHold(options: typeof request): Promise<{ ok: boolean }>;
-  changeEnrollmentHold(change: Change, options: typeof request): Promise<{ ok: boolean }>;
+  changeEnrollmentHold(change: Change, options: typeof changeRequest): Promise<{ ok: boolean }>;
 };
 
 const pause: Change = { action: "pause", revision: active.revision, sequence: active.sequence };
@@ -38,7 +39,7 @@ test("enrollment hold inventory accepts only published scoped responses and real
     raw = payload;
     const before = fetch.mock.callCount();
     const result = change
-      ? await inventory.changeEnrollmentHold(change, request)
+      ? await inventory.changeEnrollmentHold(change, changeRequest)
       : await inventory.getEnrollmentHold(request);
     assert.equal(fetch.mock.callCount(), before + 1);
     const [url, init] = fetch.mock.calls[before].arguments;
@@ -128,4 +129,27 @@ test("enrollment hold inventory accepts only published scoped responses and real
   assert.equal((await read(JSON.stringify(overflow), {
     ...resume, sequence: Number.MAX_SAFE_INTEGER,
   })).ok, false, "POST sequence increment exceeds safe integer range");
+});
+
+test("enrollment hold distinguishes exact stale-session conflicts from stale-review", async t => {
+  let body = "";
+  const fetch = t.mock.method(globalThis, "fetch", async () =>
+    new Response(body, { status: 409, headers: { "Content-Type": "application/json" } }));
+
+  for (const [payload, code] of [
+    ['{"code":"stale-session"}', "stale-session"],
+    ['{"code":"stale-review"}', "stale-review"],
+    ['{"code":"stale-session","extra":true}', "stale-review"],
+    ['[{"code":"stale-session"}]', "stale-review"],
+    ['{"code":"stale-session"', "stale-review"],
+    ['{"code":"stale-review","code":"stale-session"}', "stale-review"],
+    ['{"code":"stale-session","co\\u0064e":"stale-session"}', "stale-review"],
+    ["", "stale-review"],
+  ]) {
+    body = payload;
+    const before = fetch.mock.callCount();
+    assert.deepEqual(await inventory.changeEnrollmentHold(pause, changeRequest),
+      { ok: false, error: { status: 409, code } }, payload);
+    assert.equal(fetch.mock.callCount(), before + 1);
+  }
 });

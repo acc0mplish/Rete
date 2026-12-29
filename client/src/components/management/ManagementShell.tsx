@@ -331,7 +331,7 @@ function ConsoleSession({
   const holdEnabled = !checking && !!sessionRevision;
   const enrollmentHold = useEnrollmentHold({
     inventory: inventory as LiveInventory & EnrollmentHoldInventory,
-    sessionKey: holdSessionKey,
+    sessionKey: holdSessionKey, sessionRevision: holdRevision,
     scopeRevision: account?.scopeRevision,
     enabled: holdEnabled,
     active: holdEnabled && organizationRoute,

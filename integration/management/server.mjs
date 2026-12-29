@@ -238,7 +238,7 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
     }
     const holdRoute = enrollmentHoldRouteFor(path);
     if (holdRoute) return holdRoute(registry, () => authorizedMember(auth, registry, req, true),
-      req, res, origin);
+      req, res, origin, auth);
     if ((path === API || path.startsWith(`${API}/`)) && hasServiceBearer(req)) {
       return rejectRequest(res, 401, 'unauthenticated');
     }

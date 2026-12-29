@@ -1,5 +1,6 @@
 import type { InventoryError } from "../src/components/management/contracts.ts";
 import type { EnrollmentHold, EnrollmentHoldInventory } from "../src/components/management/enrollmentHoldTypes.ts";
+import { SESSION_REVISION_HEADER, validSessionRevision } from "./sessionIdentity.ts";
 import { parseTrustRolloutJson } from "./trustRollout.ts";
 
 const UNAVAILABLE = { ok: false, error: { status: 503, code: "unavailable" } } as const;
@@ -34,6 +35,17 @@ function validEnrollmentHold(value: unknown): value is EnrollmentHold {
     && (sequence === 0 ? changedAt === null : validTimestamp(changedAt));
 }
 
+async function isStaleSession(response: Response): Promise<boolean> {
+  try {
+    const data = parseTrustRolloutJson(await response.text());
+    return !!data && typeof data === "object" && !Array.isArray(data)
+      && Object.keys(data).length === 1 && Object.hasOwn(data, "code")
+      && (data as Record<string, unknown>).code === "stale-session";
+  } catch {
+    return false;
+  }
+}
+
 export function enrollmentHoldMethods(
   api: string,
   requestOptions: RequestInit,
@@ -43,10 +55,14 @@ export function enrollmentHoldMethods(
   type Change = NonNullable<EnrollmentHoldInventory["changeEnrollmentHold"]>;
   type Request = Parameters<Read>[0];
   type Command = Parameters<Change>[0];
+  type ChangeRequest = Parameters<Change>[1];
 
   function send(request: Request): ReturnType<Read>;
-  function send(request: Request, command: Command): ReturnType<Change>;
-  async function send({ scopeRevision, signal }: Request, command?: Command): ReturnType<Change> {
+  function send(request: ChangeRequest, command: Command): ReturnType<Change>;
+  async function send(
+    { scopeRevision, signal, sessionRevision }: Request & Partial<Pick<ChangeRequest, "sessionRevision">>,
+    command?: Command,
+  ): ReturnType<Change> {
     signal.throwIfAborted();
     if (!validRevision(scopeRevision)) return INVALID;
 
@@ -55,10 +71,12 @@ export function enrollmentHoldMethods(
     const change = command && { action: command.action, revision: command.revision, sequence: command.sequence };
     if (change) {
       const { action, revision, sequence } = change;
-      if ((action !== "pause" && action !== "resume") || !validRevision(revision) || !validCount(sequence)) {
+      if (!validSessionRevision(sessionRevision)
+        || (action !== "pause" && action !== "resume") || !validRevision(revision) || !validCount(sequence)) {
         return INVALID;
       }
       headers.set("Content-Type", "application/json");
+      headers.set(SESSION_REVISION_HEADER, sessionRevision);
       options.method = "POST";
       options.referrerPolicy = "strict-origin";
       options.body = JSON.stringify({ action, revision });
@@ -67,12 +85,15 @@ export function enrollmentHoldMethods(
     try {
       const response = await fetch(api + "/enrollment-hold", options);
       if (!response.ok) {
+        if (change && response.status === 409) {
+          signal.throwIfAborted();
+          const staleSession = await isStaleSession(response);
+          signal.throwIfAborted();
+          return { ok: false, error: { status: 409, code: staleSession ? "stale-session" : "stale-review" } };
+        }
         void response.body?.cancel().catch(() => {});
         // The caller decides whether an authorization error still applies to its session.
         if (response.status !== 401 && response.status !== 403) signal.throwIfAborted();
-        if (change && response.status === 409) {
-          return { ok: false, error: { status: 409, code: "stale-review" } };
-        }
         return { ok: false, error: responseError(response.status, undefined) };
       }
       const data = parseTrustRolloutJson(await response.text());

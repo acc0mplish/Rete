@@ -5,7 +5,9 @@ import type { EnrollmentHold } from "./enrollmentHoldTypes.ts";
 import type { useEnrollmentHold } from "./useEnrollmentHold.ts";
 import "./enrollmentHold.css";
 
-export function EnrollmentHoldPanel({ state, writing, request, toggle, history }: ReturnType<typeof useEnrollmentHold>) {
+export function EnrollmentHoldPanel({
+  canChange, sessionRecovery, state, writing, request, toggle, history,
+}: ReturnType<typeof useEnrollmentHold>) {
   const headingId = useId();
   const contentId = useId();
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -14,7 +16,7 @@ export function EnrollmentHoldPanel({ state, writing, request, toggle, history }
   const actionButton = useRef<HTMLButtonElement>(null);
   const [review, setReview] = useState<EnrollmentHold | null>(null);
   const ready = state.kind === "ready" ? state.hold : null;
-  const reviewing = ready !== null && review === ready;
+  const reviewing = canChange && ready !== null && review === ready;
   const open = state.kind !== "closed";
   const busy = state.kind === "loading" || writing;
   useLayoutEffect(() => {
@@ -45,6 +47,7 @@ export function EnrollmentHoldPanel({ state, writing, request, toggle, history }
         }}>등록 상태 닫기</button>}
     </div>
     <div id={contentId} hidden={!open}>
+      {open && sessionRecovery && <p role="alert">{sessionRecovery}</p>}
       {state.kind === "loading" && <p role="status">등록 상태를 조회하는 중입니다.</p>}
       {writing && <p role="status">등록 상태를 변경하는 중입니다.</p>}
       {state.kind === "error" && <p role="alert">{state.message}</p>}
@@ -58,7 +61,7 @@ export function EnrollmentHoldPanel({ state, writing, request, toggle, history }
         <EnrollmentHoldCounts hold={ready} />
         <p>미사용 시험 코드는 만료될 수 있습니다.</p>
       </>}
-      {ready && <div className="mgmt-hold__actions">
+      {ready && canChange && <div className="mgmt-hold__actions">
         <button type="button" className="org-button" ref={actionButton}
           data-testid={ready.paused ? "hold-resume" : "hold-pause"}
           onClick={() => setReview(ready)}>{ready.paused ? "등록 재개" : "일시 정지"}</button>

@@ -54,7 +54,21 @@ function sendSnapshot(res, { scopeRevision, revision, paused, sequence, approved
   return json(res, 200, { scopeRevision, revision, paused, sequence, approved, proofs, codes, changedAt });
 }
 
-export async function enrollmentHoldRoute(registry, authorize, req, res, origin) {
+function validSessionRevision(value) {
+  return typeof value === 'string' && value.length === 32 && /^[0-9a-f]+$/.test(value);
+}
+
+function requireCurrentSession(auth, req) {
+  const current = typeof auth?.sessionRevision === 'function' ? auth.sessionRevision(req) : null;
+  if (!validSessionRevision(current)) throw new RequestError(401, 'unauthenticated');
+  const revisions = req.headersDistinct['x-rete-session-revision'];
+  if (revisions?.length !== 1 || !validSessionRevision(revisions[0])) {
+    throw new RequestError(400, 'invalid-query');
+  }
+  if (revisions[0] !== current) throw new RequestError(409, 'stale-session');
+}
+
+export async function enrollmentHoldRoute(registry, authorize, req, res, origin, auth) {
   const write = req.method === 'POST';
   if (!write && req.method !== 'GET') return rejectRequest(res, 404, 'not-found');
   if (hasServiceBearer(req)) return rejectRequest(res, 401, 'unauthenticated');
@@ -66,11 +80,13 @@ export async function enrollmentHoldRoute(registry, authorize, req, res, origin)
 
   const origins = req.headersDistinct.origin;
   if (origins?.length !== 1 || origins[0] !== origin) return rejectRequest(res, 403, 'forbidden');
+  requireCurrentSession(auth, req);
   let body;
   try {
     body = await readCommand(req);
   } finally {
     member = authorize();
+    requireCurrentSession(auth, req);
   }
   return sendSnapshot(res, registry.changeEnrollmentHold(member, body));
 }
