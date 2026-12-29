@@ -17,3 +17,67 @@
   border-radius: var(--klic-component-card-radius-default);
   background: var(--klic-component-card-background-default);
 }
+
+.rm-rollout-exclusions,
+.rm-rollout-exclusions :is(label, ul, ul > li, dl) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--klic-component-field-spacing-internal);
+  min-inline-size: 0;
+}
+
+.rm-rollout-exclusions {
+  border-block-start: 1px solid var(--klic-component-input-border-default);
+  padding-block-start: var(--klic-component-field-spacing-internal);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.rm-rollout-exclusions :is(h3, h4, p, ul, dl, dd) {
+  margin: 0;
+}
+
+.rm-rollout-exclusions ul {
+  list-style: none;
+  padding: 0;
+}
+
+.rm-rollout-exclusions ul > li {
+  padding: var(--klic-component-field-spacing-internal);
+  border: 1px solid var(--klic-component-input-border-default);
+  border-radius: var(--klic-component-card-radius-default);
+  background: var(--klic-component-card-background-default);
+}
+
+.rm-rollout-exclusions :is(code, time) {
+  white-space: normal;
+}
+
+.rm-rollout-exclusions :is(select, button) {
+  box-sizing: border-box;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  padding-inline: var(--klic-component-field-spacing-internal);
+  border: 1px solid var(--klic-component-input-border-default);
+  border-radius: var(--klic-component-card-radius-default);
+  background: var(--klic-component-card-background-default);
+  color: inherit;
+  font: inherit;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.rm-rollout-exclusions select {
+  inline-size: 100%;
+  min-block-size: var(--klic-component-input-size-default-height);
+}
+
+.rm-rollout-exclusions button {
+  justify-self: start;
+  min-block-size: var(--klic-component-button-size-default-height);
+}
+
+.rm-rollout-exclusions :is(select, button):focus-visible {
+  outline: calc(var(--klic-component-field-spacing-internal) / 4) solid var(--klic-component-interaction-focus-color);
+  outline-offset: calc(var(--klic-component-field-spacing-internal) / 4);
+}

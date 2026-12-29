@@ -82,6 +82,65 @@ test("sends the whole original selection with edit versions, including excluded 
   assert.deepEqual(outcome.result.rows.map(row => [row.id, row.stage, row.outcome]), [["pilot", 0, "waiting"]]);
 });
 
+test("rechecks original exclusions in order and preserves the original candidate stages and denominator", async () => {
+  const { signal } = new AbortController();
+  const [pilot, excluded] = original.items;
+  const pilots = Array.from({ length: 6 }, (_, index) => ({ ...pilot, id: `pilot-${index + 1}` }));
+  const baseline: BulkPreflightPage = {
+    ...original,
+    items: [
+      { ...excluded, id: "improved" },
+      ...pilots,
+      { ...excluded, id: "replaced" },
+      { ...excluded, id: "changed" },
+      { ...excluded, id: "unchanged" },
+    ],
+  };
+  const recheckTargets = baseline.items.map(({ id }, index) => ({
+    id, editVersion: index.toString(16).padStart(64, "0"),
+  }));
+  const reportAt = "2026-12-27T00:31:00.123Z";
+  const current: BulkPreflightPage = {
+    ...baseline,
+    asOf: "2026-12-27T00:32:00.123Z",
+    items: baseline.items.map(item => {
+      const report = {
+        ...pilot,
+        id: item.id,
+        preflight: { ...pilot.preflight!, receivedAt: reportAt },
+        versionEvidence: { ...pilot.versionEvidence!, receivedAt: reportAt },
+      };
+      if (item.id === "unchanged") return item;
+      if (item.id === "replaced") return { ...report, generation: 2, status: "outage", preflight: null };
+      if (item.id === "changed") {
+        return { ...report, status: "insufficient", preflight: { ...report.preflight, space: "insufficient" } };
+      }
+      return report;
+    }),
+  };
+
+  const outcome = await readRolloutRecheck(baseline, {
+    ...access(async body => {
+      assert.deepEqual(body, { targets: recheckTargets });
+      return { ok: true, data: current };
+    }),
+    targets: recheckTargets,
+  }, signal);
+
+  assert.equal(outcome.kind, "ready");
+  assert.deepEqual(outcome.result.rows.map(({ id, stage }) => [id, stage]), [
+    ["pilot-1", 0], ["pilot-2", 0], ["pilot-3", 0], ["pilot-4", 0], ["pilot-5", 0], ["pilot-6", 1],
+  ]);
+  assert.equal(outcome.result.excluded, 4);
+  assert.equal(outcome.result.rows.length + outcome.result.excluded, baseline.items.length);
+  assert.deepEqual("exclusions" in outcome ? outcome.exclusions : undefined, [
+    { id: "improved", generation: 1, before: "never", after: null, kind: "candidate" },
+    { id: "replaced", generation: 1, before: "never", after: null, kind: "generation" },
+    { id: "changed", generation: 1, before: "never", after: "insufficient", kind: "different" },
+    { id: "unchanged", generation: 1, before: "never", after: "never", kind: "same" },
+  ]);
+});
+
 test("live recheck discards only confirmed identity mismatches on HTTP 200", async t => {
   const { signal } = new AbortController();
   const request = { scopeRevision: original.scopeRevision, signal, includeVersionEvidence: true };

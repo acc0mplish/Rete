@@ -11,7 +11,7 @@ const FILTERS = {
   later: "후속",
   excluded: "제외",
 };
-const REASONS = {
+export const REASONS = {
   suspended: "보고 정지",
   outage: "수집 장애",
   never: "첫 보고 대기",

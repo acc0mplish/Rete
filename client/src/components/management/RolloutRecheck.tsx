@@ -2,6 +2,8 @@ import { useLayoutEffect, useRef, useState } from "react";
 import type { BulkPreflightPage, BulkPreflightRequest, BulkPreflightResult, Inventory, InventoryError } from "./contracts.ts";
 import { rolloutFollowup, type RolloutFollowup } from "./rolloutFollowup.ts";
 import { RolloutFollowupView } from "./RolloutFollowupView.tsx";
+import { RolloutExclusions } from "./RolloutExclusions.tsx";
+import { rolloutExclusions, type ExclusionRow } from "./rolloutExclusions.ts";
 
 export interface RolloutRecheckAccess {
   inventory: Pick<Inventory, "previewPreflight">;
@@ -11,7 +13,7 @@ export interface RolloutRecheckAccess {
 }
 
 type RecheckOutcome =
-  | { kind: "ready"; result: RolloutFollowup }
+  | { kind: "ready"; result: RolloutFollowup; exclusions: ExclusionRow[] }
   | { kind: "stale" | "error" | "discarded" };
 
 export async function readRolloutRecheck(
@@ -42,7 +44,9 @@ export async function readRolloutRecheck(
   if (current.scopeRevision !== original.scopeRevision || current.items.length !== targets.length ||
     targets.some(({ id }, index) => current.items[index]?.id !== id)) return { kind: "stale" };
   const result = rolloutFollowup(original, current);
-  return result ? { kind: "ready", result } : { kind: "error" };
+  if (!result) return { kind: "error" };
+  const exclusions = rolloutExclusions(original, current);
+  return exclusions === null ? { kind: "error" } : { kind: "ready", result, exclusions };
 }
 
 type State = Extract<RecheckOutcome, { kind: "ready" }> | { kind: "idle" | "loading" | "error" };
@@ -86,5 +90,7 @@ export function RolloutRecheck({ original, access }: { original: BulkPreflightPa
     {state.kind === "loading" && <p role="status">후속 보고를 조회하는 중입니다.</p>}
     {state.kind === "error" && <p role="alert">후속 보고를 조회하지 못했습니다. 다시 시도해 주세요.</p>}
     {state.kind === "ready" && <RolloutFollowupView key={requestNumber} result={state.result} />}
+    {state.kind === "ready" && state.exclusions.length > 0 &&
+      <RolloutExclusions key={`exclusions-${requestNumber}`} rows={state.exclusions} />}
   </>;
 }
