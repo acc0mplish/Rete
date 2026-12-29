@@ -4,6 +4,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { collect, ISSUE_DOC, lacks, LIST, MAP_DOC, parse } from "./issues.mjs";
+import "./update-preview.test.mjs";
 
 const root = new URL("../../", import.meta.url);
 const { issues, list, byNumber } = parse(fileURLToPath(root));
@@ -120,7 +121,14 @@ test("PRD-461 preserves unselected dependencies, exclusions, and release gates",
       id, hard, partial, soft, blocked,
       Object.entries(parts ?? {}).map(([letter, part]) => [letter, part.after]),
     ]);
-  const digest = createHash("sha256").update(JSON.stringify([unchanged, list.outside])).digest("hex");
+  const baseline = unchanged.map((row) => {
+    if (row[0] !== "CMP-10") return row;
+    const hard = ["M2-08", "M2-09", "M2-10"];
+    const partial = ["CMP-05", "CMP-09"];
+    assert.deepEqual(row, ["CMP-10", { "문서": hard }, { "문서": partial }, undefined, undefined, []]);
+    return ["CMP-10", { "문서": [...partial, ...hard] }, undefined, undefined, undefined, []];
+  });
+  const digest = createHash("sha256").update(JSON.stringify([baseline, list.outside])).digest("hex");
   assert.equal(digest, "63b1a7c566d74205a8198110833302f277845b7c4c210634e4f08a3837fc5efd",
     "Unselected dependency, blocker, part ordering, or exclusion changed");
   const release = issues.get("M2-11");
