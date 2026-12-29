@@ -728,7 +728,7 @@
       "github": 75,
       "title": "저장 장치에서 선택한 작업으로 바로 연결",
       "size": "M",
-      "hard": {
+      "partial": {
         "문서": [
           "CMP-01"
         ]
@@ -736,9 +736,8 @@
       "scope": {
         "추정": [
           "client/src/components/DeviceList.tsx",
-          "client/src/lib/actions.ts",
-          "client/src/lib/session.ts",
-          "docs/prd/remote-features/CMP-04.md"
+          "client/src/lib/saved-device-actions.ts",
+          "client/tests/saved-device-actions.test.ts"
         ]
       }
     },
@@ -836,7 +835,7 @@
       "github": 66,
       "title": "설치·업데이트 사전 점검과 복구 안내",
       "size": "M",
-      "hard": {
+      "partial": {
         "문서": [
           "CMP-01"
         ]
@@ -849,12 +848,10 @@
       },
       "scope": {
         "추정": [
-          "client/src-tauri/src/host/virtual_display/mod.rs",
-          "client/src-tauri/src/update/mod.rs",
-          "client/src-tauri/src/update/preflight.rs",
-          "client/src-tauri/src/status.rs",
-          "crates/rete-dock/src/lib.rs",
-          "docs/prd/remote-features/CMP-09.md"
+          "integration/management/registry/preflight.mjs",
+          "integration/management/registry/preflight-store.mjs",
+          "client/management/preflightRecovery.ts",
+          "client/tests/management/preflight-recovery.test.ts"
         ]
       }
     },
@@ -887,18 +884,16 @@
       "github": 67,
       "title": "Windows 서비스·트레이 통합 상태와 설치 범위 진단",
       "size": "M",
-      "hard": {
+      "partial": {
         "문서": [
           "CMP-07"
         ]
       },
       "scope": {
         "추정": [
-          "client/src-tauri/src/status.rs",
           "client/src-tauri/src/winsvc/",
-          "client/src-tauri/src/tray.rs",
-          "client/src-tauri/src/management/",
-          "docs/prd/remote-features/CMP-11.md"
+          "integration/management/windows-reporter.mjs",
+          "integration/management/windows-reporter.test.mjs"
         ]
       }
     },
@@ -906,7 +901,7 @@
       "github": 68,
       "title": "macOS 필수 권한 진단과 현장 조치 후 재확인",
       "size": "M",
-      "hard": {
+      "partial": {
         "문서": [
           "CMP-07"
         ]
@@ -918,10 +913,10 @@
       },
       "scope": {
         "추정": [
+          "client/src/components/MacPermissionCheck.tsx",
+          "client/src/components/macPermissionCheck.css",
           "client/src-tauri/src/host/macos.rs",
-          "client/src-tauri/src/status.rs",
-          "client/src-tauri/src/management/",
-          "docs/prd/remote-features/CMP-12.md"
+          "client/tests/mac-permission-check.test.ts"
         ]
       }
     },
@@ -1067,7 +1062,7 @@
       "github": 79,
       "title": "데스크톱 Tailscale 기기 선택과 사내 중계 등록",
       "size": "M",
-      "hard": {
+      "partial": {
         "문서": [
           "CMP-23"
         ]
@@ -1080,11 +1075,10 @@
       "scope": {
         "추정": [
           "client/src/components/SettingsView.tsx",
-          "client/src/lib/server-config.ts",
-          "client/src-tauri/src/config/relays.rs",
-          "crates/rete-link/src/net.rs",
-          "docs/deploy.md",
-          "docs/prd/remote-features/CMP-19.md"
+          "client/src/components/TailscalePicker.tsx",
+          "client/src/lib/tailscale.ts",
+          "client/src-tauri/src/tailscale.rs",
+          "client/tests/tailscale.test.ts"
         ]
       }
     },
@@ -1109,7 +1103,7 @@
       "github": 81,
       "title": "잠금·로그인 전 무인 지원 가능 여부 사전 확인",
       "size": "M",
-      "hard": {
+      "partial": {
         "문서": [
           "CMP-11",
           "CMP-12",
@@ -1118,13 +1112,9 @@
       },
       "scope": {
         "추정": [
-          "client/src-tauri/src/status.rs",
-          "client/src-tauri/src/winsvc/",
-          "client/src-tauri/src/host/macos.rs",
-          "client/src-tauri/src/host/input/wayland.rs",
-          "client/src-tauri/src/management/",
-          "client/src/components/ConnectCard.tsx",
-          "docs/prd/remote-features/CMP-21.md"
+          "client/src/lib/unattended-readiness.ts",
+          "client/src/components/UnattendedReadiness.tsx",
+          "client/tests/unattended-readiness.test.ts"
         ]
       }
     },
@@ -1233,18 +1223,16 @@
       "github": 84,
       "title": "코덱 호환성 진단과 선택 실패 원인 표시",
       "size": "M",
-      "hard": {
+      "partial": {
         "문서": [
           "CMP-01"
         ]
       },
       "scope": {
         "추정": [
-          "client/src-tauri/src/host/encoder/",
-          "client/src/lib/codec.ts",
-          "client/src/components/QualityPanel.tsx",
-          "client/src-tauri/src/status.rs",
-          "docs/prd/remote-features/CMP-26.md"
+          "client/src/components/QualityDiagnostics.tsx",
+          "client/src/lib/codec-diagnostics.ts",
+          "client/tests/quality-diagnostics.test.ts"
         ]
       }
     },
@@ -1252,18 +1240,16 @@
       "github": 95,
       "title": "목표 FPS와 실제 표시 성능 비교",
       "size": "M",
-      "hard": {
+      "partial": {
         "문서": [
           "CMP-26"
         ]
       },
       "scope": {
         "추정": [
-          "client/src/components/QualityPanel.tsx",
-          "client/src/components/SessionView.tsx",
-          "client/src/lib/codec.ts",
-          "client/src-tauri/src/host/session/latency_bench.rs",
-          "docs/prd/remote-features/CMP-27.md"
+          "client/src/lib/frame-rates.ts",
+          "client/src/components/FrameRateSummary.tsx",
+          "client/tests/frame-rates.test.ts"
         ]
       }
     },
@@ -1271,17 +1257,16 @@
       "github": 85,
       "title": "한글 문서 선명도와 저대역폭 품질 프리셋",
       "size": "M",
-      "hard": {
+      "partial": {
         "문서": [
           "CMP-26"
         ]
       },
       "scope": {
         "추정": [
-          "client/src-tauri/src/host/encoder/",
-          "client/src/lib/codec.ts",
-          "client/src/components/QualityPanel.tsx",
-          "docs/prd/remote-features/CMP-28.md"
+          "client/src/components/QualityComparison.tsx",
+          "client/src/lib/presets.ts",
+          "client/tests/quality-presets.test.ts"
         ]
       }
     },
