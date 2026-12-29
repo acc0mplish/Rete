@@ -1,0 +1,188 @@
+.window-share-review {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--klic-component-field-spacing-internal, 0.5rem);
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  padding: var(--klic-component-card-spacing-default, 0.875rem);
+  border: 1px solid var(--klic-component-block-color-border, #dfe5ee);
+  border-radius: var(--klic-component-card-radius-default, 0.25rem);
+  background: var(--klic-component-card-background-default, #ffffff);
+  color: var(--klic-component-block-color-text, #132c46);
+  overflow-wrap: anywhere;
+}
+
+.window-share-review *,
+.window-share-review *::before,
+.window-share-review *::after {
+  box-sizing: border-box;
+}
+
+.window-share-review :is(h2, h3, p, ul, fieldset, legend) {
+  margin: 0;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.window-share-review h2 {
+  font: inherit;
+  font-size: var(--klic-component-heading-section-font-size, 1.0625rem);
+  font-weight: var(--klic-component-heading-font-weight, 600);
+}
+
+.window-share-review h3 {
+  font: inherit;
+  font-weight: var(--klic-component-heading-font-weight, 600);
+}
+
+.window-share-review__list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--klic-component-field-spacing-internal, 0.5rem);
+  padding: 0;
+  border: 0;
+}
+
+.window-share-review__list legend {
+  padding: 0;
+  margin-block-end: var(--klic-component-field-spacing-internal, 0.5rem);
+  font-weight: var(--klic-component-heading-font-weight, 600);
+}
+
+.window-share-review__options {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--klic-component-field-spacing-internal, 0.5rem);
+  padding: 0;
+  list-style: none;
+}
+
+.window-share-review__option {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: var(--klic-component-field-spacing-internal, 0.5rem);
+  min-inline-size: 0;
+  padding: var(--klic-component-field-spacing-internal, 0.5rem);
+  border: 1px solid var(--klic-component-block-color-border, #dfe5ee);
+  border-radius: var(--klic-component-card-radius-default, 0.25rem);
+  background: var(--klic-component-card-background-default, #ffffff);
+  cursor: pointer;
+}
+.window-share-review__option:has(input:checked) {
+  border-color: var(--klic-component-block-color-secondary, #2641b9);
+  background: var(--klic-component-block-color-selected, #eaf0fb);
+}
+.window-share-review__list:disabled .window-share-review__option {
+  cursor: not-allowed;
+}
+.window-share-review__option input {
+  inline-size: 1rem;
+  block-size: 1rem;
+  margin: 0.125rem 0 0;
+  accent-color: var(--klic-component-block-color-secondary, #2641b9);
+}
+.window-share-review__option input:focus-visible {
+  outline: 2px solid var(--klic-component-interaction-focus-color, #1e4c8a);
+  outline-offset: 2px;
+}
+.window-share-review__text {
+  display: grid;
+  gap: 0.25rem;
+  min-inline-size: 0;
+}
+.window-share-review__title {
+  font-weight: var(--klic-component-heading-font-weight, 600);
+}
+.window-share-review__meta,
+.window-share-review__hint {
+  color: var(--klic-component-block-color-muted, #52657b);
+}
+.window-share-review__meta {
+  font-size: var(--klic-component-block-typography-label-font-size, 0.75rem);
+}
+.window-share-review__unsupported,
+.window-share-review__failure,
+.window-share-review__reselect {
+  padding: var(--klic-component-field-spacing-internal, 0.5rem);
+  border: 1px solid var(--klic-component-block-color-border, #dfe5ee);
+  border-radius: var(--klic-component-card-radius-default, 0.25rem);
+  background: var(--klic-component-block-color-soft, #f5f7fb);
+}
+
+.window-share-review__unsupported {
+  border-color: var(--klic-component-block-color-warning, #835600);
+  background: var(--klic-component-block-color-warning-surface, #fff4dd);
+  color: var(--klic-component-block-color-warning, #835600);
+}
+
+.window-share-review__failure,
+.window-share-review__reselect {
+  border-color: var(--klic-component-block-color-danger, #b13c43);
+  background: var(--klic-component-block-color-danger-surface, #fff0f0);
+  color: var(--klic-component-block-color-danger, #b13c43);
+}
+.window-share-review__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  min-inline-size: 0;
+}
+
+.window-share-review button {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  min-block-size: var(--klic-component-button-size-default-height, 1.75rem);
+  padding: var(--klic-component-field-spacing-internal, 0.5rem);
+  border: 1px solid transparent;
+  border-radius: var(--klic-component-card-radius-default, 0.25rem);
+  background: var(--klic-component-button-background-default, #2641b9);
+  color: var(--klic-component-block-color-on-accent, #ffffff);
+  font: inherit;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.window-share-review button:hover {
+  background: var(--klic-component-button-background-hover, #1e4c8a);
+}
+
+.window-share-review button:active {
+  background: var(--klic-component-button-background-active, #13325b);
+}
+
+.window-share-review button:disabled {
+  border-color: var(--klic-component-block-color-border, #dfe5ee);
+  background: var(--klic-component-block-color-soft, #f5f7fb);
+  color: var(--klic-component-block-color-muted, #52657b);
+  cursor: not-allowed;
+}
+
+.window-share-review button:focus-visible {
+  outline: 2px solid var(--klic-component-interaction-focus-color, #1e4c8a);
+  outline-offset: 2px;
+}
+
+.window-share-review__audit {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.25rem;
+  padding: var(--klic-component-field-spacing-internal, 0.5rem);
+  border: 1px solid var(--klic-component-block-color-border, #dfe5ee);
+  border-radius: var(--klic-component-card-radius-default, 0.25rem);
+  background: var(--klic-component-block-color-soft, #f5f7fb);
+}
+
+.window-share-review__audit h3 {
+  margin-block-end: 0.25rem;
+}
+@media (max-width: 320px) {
+  .window-share-review {
+    padding: calc(var(--klic-component-field-spacing-internal, 0.5rem) * 0.75);
+  }
+
+  .window-share-review__actions button {
+    inline-size: 100%;
+  }
+}
