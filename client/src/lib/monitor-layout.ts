@@ -253,5 +253,14 @@ export async function applyWindowPlacement(
   await win.setPosition(new PhysicalPosition(rect.x, rect.y));
   if (!active()) return false;
   await win.setSize(new PhysicalSize(rect.w, rect.h));
-  return true;
+  if (!active()) return false;
+  try {
+    const [actualPosition, actualSize] = await Promise.all([win.outerPosition(), win.innerSize()]);
+    if (!active()) return false;
+    const actual = { x: actualPosition.x, y: actualPosition.y, w: actualSize.width, h: actualSize.height };
+    return validRect(actual) && Math.abs(actual.x - rect.x) <= 16 && Math.abs(actual.y - rect.y) <= 16
+      && Math.abs(actual.w - rect.w) <= 16 && Math.abs(actual.h - rect.h) <= 16;
+  } catch {
+    return false;
+  }
 }

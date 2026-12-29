@@ -158,25 +158,48 @@ const nativePrimary = nativeMonitor("primary", 0, 0, 1);
 const nativeSecondary = nativeMonitor("secondary", -1600, -400, 2);
 const nativePlacement = { ...placement, screen: "native:secondary:-1600,-400" };
 
+type NativePosition = { x: number; y: number };
+type NativeSize = { width: number; height: number };
+
+interface NativeFixtureOptions {
+  afterPosition?: () => void;
+  afterSize?: () => void;
+  ignorePosition?: boolean;
+  ignoreSize?: boolean;
+  readPositionAfterSize?: (position: NativePosition) => NativePosition;
+  readInnerSizeAfterSize?: (size: NativeSize) => NativeSize;
+}
+
 function nativeFixture(
   monitors: ReturnType<typeof nativeMonitor>[],
   current = nativeSecondary,
-  afterPosition = () => {},
+  options: NativeFixtureOptions = {},
 ) {
   const calls: [method: "position" | "size", first: number, second: number][] = [];
+  let position = { x: current.position.x + 100, y: current.position.y + 80 };
+  let innerSize = { width: 600, height: 400 };
+  let sizeRequested = false;
   const win = {
     isMinimized: async () => false,
     isMaximized: async () => false,
     isFullscreen: async () => false,
-    outerPosition: async () => ({ x: current.position.x + 100, y: current.position.y + 80 }),
-    outerSize: async () => ({ width: 620, height: 440 }),
-    innerSize: async () => ({ width: 600, height: 400 }),
-    async setPosition({ x, y }: { x: number; y: number }) {
+    outerPosition: async () => sizeRequested && options.readPositionAfterSize
+      ? options.readPositionAfterSize(position)
+      : position,
+    outerSize: async () => ({ width: innerSize.width + 20, height: innerSize.height + 40 }),
+    innerSize: async () => sizeRequested && options.readInnerSizeAfterSize
+      ? options.readInnerSizeAfterSize(innerSize)
+      : innerSize,
+    async setPosition({ x, y }: NativePosition) {
       calls.push(["position", x, y]);
-      afterPosition();
+      if (!options.ignorePosition) position = { x, y };
+      options.afterPosition?.();
     },
-    async setSize({ width, height }: { width: number; height: number }) {
+    async setSize({ width, height }: NativeSize) {
       calls.push(["size", width, height]);
+      if (!options.ignoreSize) innerSize = { width, height };
+      sizeRequested = true;
+      options.afterSize?.();
     },
   };
   const nativeApi = {
@@ -262,8 +285,105 @@ test("native restore uses the latest work area and scales window chrome across D
 
 test("native restore stops before resize when canceled during positioning", async () => {
   let active = true;
-  const { apply, calls } = nativeFixture([nativePrimary], nativePrimary, () => { active = false; });
+  const { apply, calls } = nativeFixture([nativePrimary], nativePrimary, {
+    afterPosition: () => { active = false; },
+  });
 
   assert.equal(await apply({ ...nativePlacement, screen: "native:primary:0,0" }, () => active), false);
   assert.deepEqual(calls, [["position", 100, 80]]);
+});
+
+const nativeRestoreCalls = [["position", -1420, -240], ["size", 1200, 800]];
+
+test("native restore rejects ignored positioning or sizing commands", async () => {
+  for (const options of [{ ignorePosition: true }, { ignoreSize: true }]) {
+    const { apply, calls } = nativeFixture([nativeSecondary], nativeSecondary, options);
+
+    assert.equal(await apply(), false, Object.keys(options)[0]);
+    assert.deepEqual(calls, nativeRestoreCalls);
+  }
+});
+
+test("native restore accepts deviations of 16 physical pixels at 2x scale", async () => {
+  const { apply, calls } = nativeFixture([nativeSecondary], nativeSecondary, {
+    readPositionAfterSize: ({ x, y }) => ({ x: x + 16, y: y - 16 }),
+    readInnerSizeAfterSize: ({ width, height }) => ({ width: width - 16, height: height + 16 }),
+  });
+
+  assert.equal(await apply(), true);
+  assert.deepEqual(calls, nativeRestoreCalls);
+});
+
+test("native restore rejects a deviation of 17 physical pixels in any field", async () => {
+  const cases: [field: string, options: NativeFixtureOptions][] = [
+    ["x", { readPositionAfterSize: ({ x, y }) => ({ x: x + 17, y }) }],
+    ["y", { readPositionAfterSize: ({ x, y }) => ({ x, y: y - 17 }) }],
+    ["width", { readInnerSizeAfterSize: ({ width, height }) => ({ width: width - 17, height }) }],
+    ["height", { readInnerSizeAfterSize: ({ width, height }) => ({ width, height: height + 17 }) }],
+  ];
+  for (const [field, options] of cases) {
+    const { apply, calls } = nativeFixture([nativeSecondary], nativeSecondary, options);
+
+    assert.equal(await apply(), false, field);
+    assert.deepEqual(calls, nativeRestoreCalls);
+  }
+});
+
+test("native restore rejects invalid position and inner size readbacks", async () => {
+  const invalidPosition = nativeFixture([nativeSecondary], nativeSecondary, {
+    readPositionAfterSize: ({ y }) => ({ x: NaN, y }),
+  });
+  const invalidSize = nativeFixture([nativeSecondary], nativeSecondary, {
+    readInnerSizeAfterSize: ({ height }) => ({ width: 0, height }),
+  });
+
+  assert.equal(await invalidPosition.apply(), false);
+  assert.deepEqual(invalidPosition.calls, nativeRestoreCalls);
+  assert.equal(await invalidSize.apply({ ...nativePlacement, width: 1 }), false);
+  assert.deepEqual(invalidSize.calls, [["position", -1400, -240], ["size", 2, 800]]);
+});
+
+test("native restore stops before readback when canceled during sizing", async () => {
+  let active = true;
+  const reads: string[] = [];
+  const { apply, calls } = nativeFixture([nativeSecondary], nativeSecondary, {
+    afterSize: () => { active = false; },
+    readPositionAfterSize: (position) => {
+      reads.push("outerPosition");
+      return position;
+    },
+    readInnerSizeAfterSize: (size) => {
+      reads.push("innerSize");
+      return size;
+    },
+  });
+
+  assert.equal(await apply(nativePlacement, () => active), false);
+  assert.deepEqual(calls, nativeRestoreCalls);
+  assert.deepEqual(reads, []);
+});
+
+test("native restore reports failure when canceled during either geometry readback", async () => {
+  for (const read of ["readPositionAfterSize", "readInnerSizeAfterSize"] as const) {
+    let active = true;
+    const cancel = <Geometry>(geometry: Geometry): Geometry => {
+      active = false;
+      return geometry;
+    };
+    const { apply, calls } = nativeFixture([nativeSecondary], nativeSecondary, { [read]: cancel });
+
+    assert.equal(await apply(nativePlacement, () => active), false, read);
+    assert.deepEqual(calls, nativeRestoreCalls);
+  }
+});
+
+test("native restore reports failure when either geometry readback rejects", async () => {
+  for (const read of ["readPositionAfterSize", "readInnerSizeAfterSize"] as const) {
+    const { apply, calls } = nativeFixture([nativeSecondary], nativeSecondary, {
+      [read]: () => { throw new Error(`Synthetic ${read} failure`); },
+    });
+
+    assert.equal(await apply(), false, read);
+    assert.deepEqual(calls, nativeRestoreCalls);
+  }
 });
