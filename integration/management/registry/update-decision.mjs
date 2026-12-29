@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 import { recheckUpdateBinding, matchesUpdateConfirmation } from './update-binding.mjs'
+import { openUpdateExecution } from './update-execution.mjs'
 import {
   summarizeUpdate, syntheticUpdateRoster, updateCampaignId, updateTarget, updateTime,
 } from './update-preview.mjs'
@@ -38,9 +39,6 @@ export function openSyntheticUpdateCampaign(db) {
     CREATE TABLE IF NOT EXISTS main.synthetic_update_expiry (
       id TEXT PRIMARY KEY REFERENCES synthetic_update_attempt(id), expires_at INTEGER
     ) STRICT;
-    CREATE TABLE IF NOT EXISTS main.synthetic_update_rejection (
-      id TEXT PRIMARY KEY REFERENCES synthetic_update_attempt(id)
-    ) STRICT;
     CREATE TABLE IF NOT EXISTS main.synthetic_update_check_started (
       id TEXT NOT NULL REFERENCES synthetic_update_attempt(id), prior INTEGER NOT NULL,
       PRIMARY KEY (id, prior)
@@ -49,6 +47,7 @@ export function openSyntheticUpdateCampaign(db) {
       id TEXT PRIMARY KEY REFERENCES synthetic_update_attempt(id), checked_at INTEGER NOT NULL
     ) STRICT;
   `)
+  const execution = openUpdateExecution(db)
   transaction(() => {
     if (!db.prepare('SELECT 1 FROM main.synthetic_update_campaign WHERE id = ?').get(updateCampaignId)) {
       const saved = db.prepare('INSERT INTO main.synthetic_update_campaign VALUES (?, ?)')
@@ -121,10 +120,10 @@ export function openSyntheticUpdateCampaign(db) {
       const expiry = limit ?? null
       const pin = db.prepare('INSERT INTO main.synthetic_update_expiry VALUES (?, ?)').run(plan.id, expiry)
       requireUpdate(pin.changes === 1 && approvedExpiry(plan.id) === expiry, 'update-approval-unavailable')
+      execution.pin(confirmation)
       return plan.id
     })
   }
-
   // An explicit null records a new unlimited approval. Legacy attempts lack a pin.
   function approvedExpiry(id) {
     return db.prepare('SELECT expires_at FROM main.synthetic_update_expiry WHERE id = ?').get(id)?.expires_at
@@ -136,9 +135,7 @@ export function openSyntheticUpdateCampaign(db) {
       isDeepStrictEqual(confirmation, attempt.confirmation) &&
       recheckUpdateBinding(attempt.confirmation, roster(), live, now))
   }
-  function rejected(id) {
-    return Boolean(db.prepare('SELECT 1 FROM main.synthetic_update_rejection WHERE id = ?').get(id))
-  }
+  const { rejected } = execution
   function checkedAt(id) {
     return db.prepare('SELECT checked_at FROM main.synthetic_update_recheck WHERE id = ?')
       .get(id)?.checked_at
@@ -148,18 +145,16 @@ export function openSyntheticUpdateCampaign(db) {
       .get(id)?.prior
   }
   function recheck(id, confirmation, live, now) {
-    // Even an ignored fence write must invalidate this instance's prior grant.
     liveChecks.delete(id)
     // Commit the fence first. A crash or failed rejection must never roll back
     // to a previous positive recheck. Only this invocation may finish it.
     const pending = transaction(() => {
       const attempt = readAttempt(id)
-      if (!attempt || attempt.cutoff || rejected(id)) return null
+      if (!attempt || attempt.cutoff || rejected(id) || execution.started(id)) return null
       const previous = checkedAt(id)
       const approved = attempt.confirmation.approvedAt
       if (previous !== undefined && (!updateTime(previous) || previous <= approved)) return null
       // Strictly increasing check times make each prior value a single-use token.
-      // Commit it independently so a lost marker cannot revive the prior grant.
       const from = previous ?? approved
       if ((priorCheck(id) ?? -1) >= from) return null
       const started = db.prepare('INSERT INTO main.synthetic_update_check_started VALUES (?, ?)').run(id, from)
@@ -169,14 +164,14 @@ export function openSyntheticUpdateCampaign(db) {
     })
     if (!pending) return false
     const accepted = transaction(() => {
-      if (priorCheck(id) !== pending.from || checkedAt(id) !== pending.previous ||
+      if (execution.started(id) || priorCheck(id) !== pending.from || checkedAt(id) !== pending.previous ||
           rejected(id) || !isDeepStrictEqual(readAttempt(id), pending.attempt)) return false
       const marker = db.prepare(`INSERT INTO main.synthetic_update_recheck VALUES (?, -1)
         ON CONFLICT(id) DO UPDATE SET checked_at = -1`).run(id)
       requireUpdate(marker.changes === 1 && checkedAt(id) === -1, 'update-rejection-unavailable')
       return true
     }) && transaction(() => {
-      if (priorCheck(id) !== pending.from || checkedAt(id) !== -1 || rejected(id) ||
+      if (execution.started(id) || priorCheck(id) !== pending.from || checkedAt(id) !== -1 || rejected(id) ||
           !isDeepStrictEqual(readAttempt(id), pending.attempt)) return false
       const limit = live?.expiresAt
       if (updateTime(now) && now > pending.from &&
@@ -195,30 +190,36 @@ export function openSyntheticUpdateCampaign(db) {
           'update-recheck-unavailable')
         return true
       }
-      const denial = db.prepare('INSERT INTO main.synthetic_update_rejection VALUES (?)').run(id)
-      requireUpdate(denial.changes === 1 && rejected(id) && checkedAt(id) === -1,
-        'update-rejection-unavailable')
+      execution.reject(id)
+      requireUpdate(checkedAt(id) === -1, 'update-rejection-unavailable')
       return false
     })
     if (accepted) liveChecks.set(id, now)
     return accepted
   }
-  function cutoff(id, confirmation, live, reports, now) {
+  function cutoff(id, confirmation, live, reports, now, preflight) {
+    const localCheck = liveChecks.get(id)
+    liveChecks.delete(id)
+    const fresh = transaction(() => {
+      const attempt = readAttempt(id)
+      requireUpdate(attempt && !attempt.cutoff && updateTime(now) &&
+        now >= Math.max(attempt.confirmation.approvedAt, checkedAt(id) ?? -1), 'update-cutoff-unavailable')
+      return execution.start(id)
+    })
     return transaction(() => {
       const attempt = readAttempt(id)
-      requireUpdate(attempt && !attempt.cutoff && updateTime(now), 'update-cutoff-unavailable')
+      requireUpdate(attempt && !attempt.cutoff, 'update-cutoff-unavailable')
       const checked = checkedAt(id)
       const from = updateTime(checked) ? checked : attempt.confirmation.approvedAt
-      requireUpdate(now >= from, 'update-cutoff-unavailable')
       const targets = roster().filter(device =>
         attempt.confirmation.targets.some(target => target.id === device.id))
-      const summary = summarizeUpdate(targets, reports, {
-        from, cutoffAt: now, attemptId: id,
-      })
+      const summary = summarizeUpdate(targets, reports, { from, cutoffAt: now, attemptId: id })
       const prior = priorCheck(id)
-      const bindingValid = liveChecks.get(id) === checked && updateTime(checked) && updateTime(prior) &&
+      const bindingValid = fresh && localCheck === checked && updateTime(checked) && updateTime(prior) &&
         checked > prior && prior >= attempt.confirmation.approvedAt &&
-        !rejected(id) && bindingMatches(id, attempt, confirmation, live, now, live?.expiresAt)
+        !rejected(id) && bindingMatches(id, attempt, confirmation, live, now, live?.expiresAt) &&
+        execution.matches(attempt.confirmation, preflight, now)
+      if (!bindingValid) execution.reject(id)
       const retry = attempt.confirmation.parentId !== null
       const blocked = !bindingValid || !summary.evidenceValid ||
         summary.counts.unknown || summary.counts.held || summary.counts.canceled
@@ -235,6 +236,5 @@ export function openSyntheticUpdateCampaign(db) {
       return result
     })
   }
-
   return { roster, preview, readAttempt, approve, recheck, cutoff }
 }

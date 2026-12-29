@@ -26,6 +26,10 @@ export function recheckUpdateBinding(confirmation, roster, live, now) {
 
   const candidates = roster.filter(device => device.stage !== null)
   const targets = updateRowsById(live.targets, candidates, true)
-  return Boolean(targets && candidates.every(device =>
-    isDeepStrictEqual(targets.get(device.id), updateTarget(device))))
+  const stage = candidates.filter(device => device.stage === confirmation.stage)
+  const approved = updateRowsById(confirmation.targets, stage, confirmation.parentId === null)
+  return Boolean(targets && approved?.size && candidates.every(device =>
+    isDeepStrictEqual(targets.get(device.id), updateTarget(device))) &&
+    stage.every(device => !approved.has(device.id) ||
+      isDeepStrictEqual(approved.get(device.id), updateTarget(device))))
 }

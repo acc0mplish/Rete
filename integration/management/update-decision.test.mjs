@@ -7,7 +7,7 @@ import test from 'node:test'
 import { decideUpdateStage, openSyntheticUpdateCampaign } from './registry/update-decision.mjs'
 import { syntheticUpdateAuthority, updateConfirmation } from './registry/update-binding.mjs'
 import { summarizeUpdate, syntheticUpdateRoster, updateTarget } from './registry/update-preview.mjs'
-
+import { trustedUpdatePreflight } from './tests/update-execution-evidence.mjs'
 function evidence(plan, now, failures = 0) {
   return plan.targets.map((binding, index) => ({
     id: binding.id, attemptId: plan.id, binding: { ...binding }, startedAt: now, observedAt: now,
@@ -56,7 +56,7 @@ test('all original stages can reach a final review in order', () => {
     const { plan, confirmation } = approve(campaign, stage, now)
     assert.equal(campaign.recheck(plan.id, confirmation, liveAt(campaign, now + 1), now + 1), true)
     const result = campaign.cutoff(plan.id, confirmation, liveAt(campaign, now + 2),
-      evidence(plan, now + 1, failures), now + 2)
+      evidence(plan, now + 1, failures), now + 2, trustedUpdatePreflight(confirmation, now + 2))
     assert.equal(result.decision, expected)
     assert.equal(result.outcomes.length, plan.targets.length)
   }
@@ -140,7 +140,7 @@ test('rejection is scoped to its attempt and cannot authorize a retry', () => {
   const next = approve(fresh, 1, 13)
   assert.equal(fresh.recheck(next.plan.id, next.confirmation, liveAt(fresh, 14), 14), true)
   assert.equal(fresh.cutoff(next.plan.id, next.confirmation, liveAt(fresh, 15),
-    evidence(next.plan, 14), 15).decision, 'expand')
+    evidence(next.plan, 14), 15, trustedUpdatePreflight(next.confirmation, 15)).decision, 'expand')
 })
 
 test('unknown, held, canceled and mismatched evidence stop expansion', () => {
@@ -177,7 +177,7 @@ test('approval and cutoff survive reopening and retries preserve exact failed li
     const campaign = openSyntheticUpdateCampaign(db)
     assert.deepEqual(campaign.readAttempt(plan.id), { confirmation, cutoff: null })
     assert.equal(campaign.recheck(plan.id, confirmation, liveAt(campaign, 11), 11), true)
-    const result = campaign.cutoff(plan.id, confirmation, liveAt(campaign, 12), reports, 12)
+    const result = campaign.cutoff(plan.id, confirmation, liveAt(campaign, 12), reports, 12, trustedUpdatePreflight(confirmation, 12))
     assert.equal(result.decision, 'stop')
     assert.equal(result.retryable, true)
   }
@@ -192,14 +192,14 @@ test('approval and cutoff survive reopening and retries preserve exact failed li
     assert.throws(() => campaign.preview(1, plan.id), /update-attempt-exists/)
     assert.equal(campaign.recheck(retry.plan.id, retry.confirmation, liveAt(campaign, 14), 14), true)
     const result = campaign.cutoff(retry.plan.id, retry.confirmation, liveAt(campaign, 15),
-      evidence(retry.plan, 14, 1), 15)
+      evidence(retry.plan, 14, 1), 15, trustedUpdatePreflight(retry.confirmation, 15))
     assert.equal(result.decision, 'retry-reviewed')
     assert.deepEqual(campaign.preview(1, retry.plan.id).targets, plan.targets.slice(0, 1))
     assert.throws(() => campaign.preview(2), /update-stage-locked/)
   }
 })
 
-test('ignored or replaced cutoff cannot expand and a retained retry can start stage two', () => {
+test('ignored or replaced cutoff consumes the grant and blocks stage two', () => {
   for (const trigger of [
     'BEFORE UPDATE OF cutoff ON synthetic_update_attempt BEGIN SELECT RAISE(IGNORE); END',
     'AFTER UPDATE OF cutoff ON synthetic_update_attempt WHEN NEW.cutoff IS NOT NULL BEGIN UPDATE synthetic_update_attempt SET cutoff = NULL WHERE id = NEW.id; END',
@@ -209,16 +209,16 @@ test('ignored or replaced cutoff cannot expand and a retained retry can start st
     const { plan, confirmation } = approve(campaign, 1, 10)
     assert.ok(campaign.recheck(plan.id, confirmation, liveAt(campaign, 11), 11))
     db.exec('CREATE TRIGGER lost_cutoff ' + trigger)
-    const finish = () => campaign.cutoff(plan.id, confirmation, liveAt(campaign, 12), evidence(plan, 11), 12)
+    const finish = () => campaign.cutoff(plan.id, confirmation, liveAt(campaign, 12), evidence(plan, 11), 12, trustedUpdatePreflight(confirmation, 12))
     assert.throws(finish, /update-cutoff-unavailable/)
     assert.equal(campaign.readAttempt(plan.id).cutoff, null)
     assert.throws(() => campaign.preview(2), /update-stage-locked/)
     db.exec('DROP TRIGGER lost_cutoff')
-    assert.equal(finish().decision, 'expand')
-    approve(campaign, 2, 13)
+    assert.equal(campaign.recheck(plan.id, confirmation, liveAt(campaign, 13), 13), false)
+    assert.partialDeepStrictEqual(finish(), { decision: 'stop', retryable: false })
+    assert.throws(() => campaign.preview(2), /update-stage-locked/)
   }
 })
-
 test('ignored approval cannot return an attempt ID', () => {
   using db = new DatabaseSync(':memory:')
   const campaign = openSyntheticUpdateCampaign(db)

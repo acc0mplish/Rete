@@ -7,6 +7,7 @@ import test from 'node:test'
 import { openSyntheticUpdateCampaign } from './registry/update-decision.mjs'
 import { syntheticUpdateAuthority, updateConfirmation } from './registry/update-binding.mjs'
 import { updateTarget } from './registry/update-preview.mjs'
+import { trustedUpdatePreflight } from './tests/update-execution-evidence.mjs'
 
 test('only a new live recheck can expand after reopening', t => {
   const directory = mkdtempSync(join(tmpdir(), 'rete-update-binding-'))
@@ -49,7 +50,8 @@ test('only a new live recheck can expand after reopening', t => {
     }
     const reports = plan.targets.map(binding => ({ id: binding.id, attemptId: id, binding,
       status: 'success', startedAt: 12, observedAt: 13 }))
-    const result = reopened.cutoff(id, confirmation, live(13), reports, 13)
+    const result = reopened.cutoff(id, confirmation, live(13), reports, 13,
+      mode === 'fresh' ? trustedUpdatePreflight(confirmation, 13) : undefined)
     assert.equal(result.decision, mode === 'fresh' ? 'expand' : 'stop')
     assert.equal(result.retryable, false)
     if (mode !== 'fresh') assert.throws(() => reopened.preview(2), /update-stage-locked/)
