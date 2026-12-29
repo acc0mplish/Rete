@@ -97,6 +97,12 @@ mod session_grants;
 mod session_grants_tests;
 #[cfg(test)]
 mod session_registry;
+#[cfg(all(test, unix))]
+mod socket_fixture;
+#[cfg(all(test, unix))]
+mod socket_guard;
+#[cfg(all(test, unix))]
+mod socket_guard_tests;
 
 #[cfg(test)]
 pub(crate) mod serve_bridge;

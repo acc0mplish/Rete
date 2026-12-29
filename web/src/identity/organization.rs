@@ -126,10 +126,39 @@ impl OrganizationAuthority {
         target: &str,
         now: Instant,
     ) -> Option<mpsc::Sender<()>> {
+        self.consume_handoff(grant, tab, target, now)?;
+        Some(self.sessions.open(grant, tab))
+    }
+
+    #[cfg(unix)]
+    pub(super) fn redeem_socket(
+        &mut self,
+        grant: &Grant,
+        tab: &Tab,
+        target: &str,
+        now: Instant,
+        stream: tokio::net::UnixStream,
+    ) -> Option<()> {
+        self.consume_handoff(grant, tab, target, now)?;
+        self.sessions.open_socket(grant, tab, stream);
+        Some(())
+    }
+
+    #[cfg(unix)]
+    pub(super) fn queue_socket_data(&self, grant: &Grant, data: &'static [u8]) -> Option<()> {
+        self.sessions.queue_socket_data(grant, data)
+    }
+
+    fn consume_handoff(
+        &mut self,
+        grant: &Grant,
+        tab: &Tab,
+        target: &str,
+        now: Instant,
+    ) -> Option<()> {
         self.cleanup(now);
         self.identity(tab)?;
-        self.pending.consume(grant, tab, target)?;
-        Some(self.sessions.open(grant, tab))
+        self.pending.consume(grant, tab, target)
     }
 
     pub(super) fn receive(&mut self, grant: &Grant) -> Option<()> {
