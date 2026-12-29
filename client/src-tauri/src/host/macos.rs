@@ -58,12 +58,9 @@ pub struct Permissions {
     pub input: bool,
 }
 
-pub fn permissions() -> Permissions {
-    Permissions {
-        screen: screen_allowed(),
-        input: input_allowed(),
-    }
-}
+#[path = "macos_access.rs"]
+mod access;
+pub use access::permissions;
 
 /// 能否采集屏幕和系统声音
 pub fn screen_allowed() -> bool {
@@ -72,7 +69,10 @@ pub fn screen_allowed() -> bool {
 
 /// 能否注入键盘和鼠标事件
 pub fn input_allowed() -> bool {
-    unsafe { AXIsProcessTrusted() != 0 || CGPreflightPostEventAccess() }
+    access::input_preflight(
+        || unsafe { AXIsProcessTrusted() != 0 },
+        || unsafe { CGPreflightPostEventAccess() },
+    )
 }
 
 /// 等 AppKit 处理完启动事件再请求。部分系统上只调 CGRequestScreenCaptureAccess
