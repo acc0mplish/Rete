@@ -64,6 +64,10 @@ pub(crate) mod device;
 #[cfg(windows)]
 pub(crate) mod gpu;
 mod layout;
+#[cfg(test)]
+mod restore_review;
+#[cfg(test)]
+mod restore_session_tests;
 #[cfg(target_os = "macos")]
 mod mac;
 pub(super) use layout::ExtensionLayout;
@@ -158,6 +162,12 @@ struct Wanted {
     controls: controls::Controls,
     /// 有哪些会话
     sessions: HashSet<u64>,
+    #[cfg(test)]
+    restore_generation: u64,
+    #[cfg(test)]
+    session_generations: HashMap<u64, u64>,
+    #[cfg(test)]
+    restore_layout_generation: u64,
     #[cfg(windows)]
     report: Option<CaptureReport>,
     /// 要用扩展屏的会话。失败的只记着状态，不再占着屏
@@ -284,8 +294,23 @@ impl Wanted {
         tracing::info!(session_id = id, on, "privacy mode requested");
     }
 
+    fn join_session(&mut self, id: u64) {
+        let _joined = self.sessions.insert(id);
+        self.idle_since = None;
+        #[cfg(test)]
+        if _joined {
+            self.advance_restore_generation();
+            self.session_generations.insert(id, self.restore_generation);
+        }
+    }
+
     fn leave(&mut self, id: u64, now: Instant) {
         let was_active = self.sessions.remove(&id);
+        #[cfg(test)]
+        if was_active {
+            self.session_generations.remove(&id);
+            self.advance_restore_generation();
+        }
         #[cfg(windows)]
         if self.controls.desktops.remove(&id) {
             displays_changed();
@@ -318,6 +343,10 @@ impl Wanted {
     }
 
     fn set_usable(&mut self, usable: bool) {
+        #[cfg(test)]
+        if self.usable != usable {
+            self.advance_restore_layout_generation();
+        }
         self.usable = usable;
         #[cfg(windows)]
         if !usable && !self.active_saver {
@@ -362,6 +391,8 @@ impl Wanted {
         if self.extension_layout == Some(layout) {
             return None;
         }
+        #[cfg(test)]
+        self.advance_restore_layout_generation();
         self.extension_layout = Some(layout);
         self.placement_pending = true;
         self.extensions.insert(id, Extension::Starting(now));
@@ -393,10 +424,18 @@ impl Wanted {
 
     #[cfg(any(windows, target_os = "macos", test))]
     fn placed(&mut self, layout: ExtensionLayout) {
-        if self.extension_layout == Some(layout) && self.placement_pending {
-            self.placement_pending = false;
+        if self.finish_placement(layout) {
             displays_changed();
         }
+    }
+
+    #[cfg(any(windows, target_os = "macos", test))]
+    fn finish_placement(&mut self, layout: ExtensionLayout) -> bool {
+        if self.extension_layout != Some(layout) || !self.placement_pending {
+            return false;
+        }
+        self.placement_pending = false;
+        true
     }
 
     fn set_extension(&mut self, id: u64, on: bool, layout: Option<ExtensionLayout>, now: Instant) {
@@ -421,6 +460,8 @@ impl Wanted {
         if matches!(self.extensions.get(&id), None | Some(Extension::Failed)) {
             // 已经在用的屏不能改大小，否则会打断别的会话。旧控制端仍可加入任意尺寸。
             if !self.extending() {
+                #[cfg(test)]
+                self.advance_restore_layout_generation();
                 self.extension_layout = layout;
                 self.placement_pending = layout.is_some();
                 #[cfg(windows)]
@@ -433,6 +474,8 @@ impl Wanted {
                 self.extensions.insert(id, Extension::Failed);
                 return;
             }
+            #[cfg(test)]
+            self.advance_restore_generation();
             self.extensions.insert(id, Extension::Starting(now));
         }
     }
@@ -668,8 +711,7 @@ pub fn join(session_id: u64) -> Lease {
     #[cfg(target_os = "macos")]
     let privacy = curtain::usable();
     let mut w = HUB.wants.lock().unwrap();
-    w.sessions.insert(session_id);
-    w.idle_since = None;
+    w.join_session(session_id);
     w.set_usable(usable);
     #[cfg(windows)]
     {
@@ -1338,54 +1380,6 @@ mod tests {
         ExtensionLayout {
             size: ExtensionResolution { width, height },
             position,
-        }
-    }
-
-    #[test]
-    fn departure_preserves_the_remaining_sessions_extension() {
-        let now = Instant::now();
-        let shared_layout = layout(1080, 1920, ExtensionPosition::Left);
-        let other_layout = layout(1920, 1080, ExtensionPosition::Right);
-
-        for (departed, remaining) in [(1, 2), (2, 1)] {
-            for placement_pending in [true, false] {
-                let mut w = Wanted {
-                    running: true,
-                    usable: true,
-                    sessions: HashSet::from([1, 2]),
-                    ..Wanted::default()
-                };
-                w.set_extension(1, true, Some(shared_layout), now);
-                w.set_extension(2, true, Some(shared_layout), now);
-                assert!(w.placement_pending);
-                let expected_state = if placement_pending {
-                    ExtensionState::Starting
-                } else {
-                    // Simulate completed placement without notifying the global display watcher.
-                    w.placement_pending = false;
-                    ExtensionState::On
-                };
-                assert_eq!(w.extension(1, true, now), expected_state);
-                assert_eq!(w.extension(2, true, now), expected_state);
-
-                w.leave(departed, now);
-                assert_eq!(w.sessions, HashSet::from([remaining]));
-                assert_eq!(w.idle_since, None);
-                assert_eq!(w.extension(departed, true, now), ExtensionState::Off);
-                assert_eq!(w.extension(remaining, true, now), expected_state);
-                assert_eq!(w.extension_layout, Some(shared_layout));
-                assert_eq!(w.placement_pending, placement_pending);
-
-                w.leave(departed, now);
-                w.set_extension(departed, true, Some(other_layout), now);
-                assert_eq!(w.orient_extension(departed, true, now), None);
-                assert!(!w.position_extension(departed, ExtensionPosition::Right, now));
-                w.set_extension(departed, false, None, now);
-                assert_eq!(w.extension(departed, true, now), ExtensionState::Off);
-                assert_eq!(w.extension(remaining, true, now), expected_state);
-                assert_eq!(w.extension_layout, Some(shared_layout));
-                assert_eq!(w.placement_pending, placement_pending);
-            }
         }
     }
 

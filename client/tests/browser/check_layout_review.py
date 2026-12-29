@@ -1,5 +1,4 @@
 """Check virtual layout conflict review in isolated 320px Chrome contexts."""
-
 import asyncio
 import os
 from contextlib import suppress
@@ -81,8 +80,7 @@ async def exercise(context, origin, lang):
     context.set_default_timeout(TIMEOUT_MS)
     page = await context.new_page()
     page.on("pageerror", lambda error: failures.append(str(error)))
-    await page.add_init_script("""window.policyViolations = [];
-        addEventListener("securitypolicyviolation", e => window.policyViolations.push(e.violatedDirective));""")
+    await page.add_init_script("window.policyViolations = []; addEventListener('securitypolicyviolation', e => window.policyViolations.push(e.violatedDirective));")
     await page.goto(origin + "/")
     actions = {
         "ko": ("가상 디스플레이", "모두 제거하고 자동 설정 사용", "배치 적용", "보고된 화면 배치가 변경"),
@@ -125,8 +123,7 @@ async def exercise(context, origin, lang):
     await confirm.press("Escape")
     await dismissed()
     await calls([])
-    confirm_names = {"ko": ("레이아웃 적용", "레이아웃 지우기"),
-                     "en": ("Apply layout", "Clear layout")}
+    confirm_names = {"ko": ("레이아웃 적용", "레이아웃 지우기"), "en": ("Apply layout", "Clear layout")}
     for first, second in ((apply, apply), (clear, clear), (apply, clear), (clear, apply)):
         await review(first)
         await expect(cancel).to_be_focused()
@@ -152,8 +149,18 @@ async def exercise(context, origin, lang):
         await calls([{"sid": 7, "monitors": monitors}])
         await page.evaluate("window.layoutFixture.reset(true)")
         await width.fill("1600")
+    reasons = await page.evaluate("window.layoutFixture.reasonLabels")
+    status = panel.get_by_test_id("virtual-restore-reason")
+    for reason, labels in reasons.items():
+        await page.evaluate("reason => window.layoutFixture.reset(true, reason)", reason)
+        await expect(status).to_contain_text(labels[lang == "en"])
+        await expect(status).to_have_attribute("lang", lang)
+        await fits(panel, status)
+        await calls([])
+    await dismissed()
     await page.evaluate("window.layoutFixture.reset(false)")
     await expect(conflict).to_have_count(0)
+    await expect(status).to_have_count(0)
     await width.fill("1600")
     await apply.click()
     await dismissed()
@@ -164,28 +171,25 @@ async def exercise(context, origin, lang):
     await fits(panel)
     assert await page.evaluate("window.policyViolations") == []
     assert not failures, failures
-
 async def run():
     with TemporaryDirectory(prefix="rete-layout-review-") as directory:
         environment = {name: directory for name in ("HOME", "USERPROFILE", "TMPDIR")}
         environment["PATH"] = os.environ.get("PATH", os.defpath)
-        process = await asyncio.create_subprocess_exec("node", "--input-type=module",
-            "--eval", VITE_SERVER, directory, cwd=CLIENT, env=environment,
-            stdout=asyncio.subprocess.PIPE)
+        process = await asyncio.create_subprocess_exec(
+            "node", "--input-type=module", "--eval", VITE_SERVER, directory,
+            cwd=CLIENT, env=environment, stdout=asyncio.subprocess.PIPE)
         try:
             port = int(await asyncio.wait_for(process.stdout.readline(), timeout=30))
             async with async_playwright() as playwright:
                 browser = await playwright.chromium.launch(
                     channel="chrome", headless=True, env=environment, timeout=TIMEOUT_MS,
-                    args=["--disable-background-networking", "--disable-component-update",
-                          "--disable-sync", "--no-proxy-server",
+                    args=["--disable-background-networking", "--disable-component-update", "--disable-sync", "--no-proxy-server",
                           "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
                           "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"])
                 try:
                     for lang, locale in (("ko", "ko-KR"), ("en", "en-US")):
-                        context = await browser.new_context(
-                            locale=locale, service_workers="block", reduced_motion="reduce",
-                            viewport={"width": 320, "height": 800})
+                        context = await browser.new_context(locale=locale, service_workers="block",
+                            reduced_motion="reduce", viewport={"width": 320, "height": 800})
                         await asyncio.wait_for(exercise(context, f"http://127.0.0.1:{port}", lang), 30)
                 finally:
                     await browser.close()
@@ -194,7 +198,6 @@ async def run():
                 with suppress(ProcessLookupError):
                     process.kill()
             await process.wait()
-
 if __name__ == "__main__":
     asyncio.run(run())
     print("PASS: 320px Korean/English virtual layout conflict review")

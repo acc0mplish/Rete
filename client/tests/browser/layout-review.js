@@ -18,7 +18,7 @@ function report(width = 1920) {
   };
 }
 
-function reset(conflict) {
+function reset(conflict, restoreReason) {
   calls.length = 0;
   session = {
     sid: 7,
@@ -39,13 +39,19 @@ function reset(conflict) {
     },
   };
   flushSync(() => root.render(createElement(VirtualDisplayPanel, {
-    s: session, key: ++instance,
+    s: session, restoreReason, key: ++instance,
   })));
 }
 
 window.layoutFixture = {
   calls,
   reset,
+  reasonLabels: {
+    activeSession: ["다른 세션", "Another session"],
+    staleOwnership: ["화면 소유권", "Display ownership"],
+    layoutChanged: ["현재 화면 배치를 확인", "current display layout could not be verified"],
+    driverMissing: ["드라이버", "driver is unavailable"],
+  },
   replaceReport() {
     // A report can replace the session field before React refreshes the panel.
     const width = session.virtualLayout.actual[0].width;

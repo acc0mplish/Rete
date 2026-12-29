@@ -56,9 +56,9 @@ before(async () => {
 
 after(async () => { await vite?.close(); });
 
-function render(virtualLayoutConflict: boolean) {
+function render(virtualLayoutConflict: boolean, restoreReason?: "driverMissing") {
   const s = { virtualLayoutConflict, virtualDisplay: null, virtualLayout: null } as unknown as Session;
-  return renderToStaticMarkup(createElement(view.VirtualDisplayPanel, { s }));
+  return renderToStaticMarkup(createElement(view.VirtualDisplayPanel, { s, restoreReason }));
 }
 
 const messages = {
@@ -73,5 +73,16 @@ for (const lang of ["en", "ko"] as const) {
     assert.ok(warning);
     assert.match(warning[1], messages[lang]);
     assert.doesNotMatch(render(false), /data-testid="virtual-layout-conflict"/);
+  });
+}
+
+for (const lang of ["en", "ko"] as const) {
+  test(`restore reason is informational and independent of manual layout conflict in ${lang}`, () => {
+    i18n.setLang(lang);
+    const markup = render(false, "driverMissing");
+    assert.match(markup, /role="status" data-testid="virtual-restore-reason"/);
+    assert.match(markup, lang === "en" ? /driver is unavailable/ : /드라이버를 사용할 수 없어/);
+    assert.doesNotMatch(markup, /data-testid="virtual-layout-(conflict|confirm)"/);
+    assert.doesNotMatch(render(false), /data-testid="virtual-restore-reason"/);
   });
 }

@@ -7,13 +7,9 @@ import type { RemoteSession } from "../lib/session";
 import { GlassSelect } from "./LiquidGlass";
 import { ExtensionPositionPicker } from "../modules/lazy";
 import { ViewerFitControls, ViewerFitSupportNote } from "./ViewerFitControls";
-import { VirtualLayoutReview } from "./VirtualLayoutReview";
+import type { VirtualRestoreReason } from "../lib/virtual-restore";
+import { VirtualLayoutReview, VirtualLayoutReviewStatus } from "./VirtualLayoutReview";
 import { toolbarModuleEnabled } from "./toolbarModules";
-
-const layoutConflictMessage = {
-  en: "The reported display layout changed, so the saved layout was not applied automatically. Review the current screens before applying a layout manually.",
-  ko: "보고된 화면 배치가 변경되어 저장된 배치를 자동으로 적용하지 않았습니다. 수동으로 적용하기 전에 현재 화면 구성을 확인하세요.",
-};
 
 export function VirtualDisplaySupportNote({ s }: { s: RemoteSession }) {
   const lang = useLang();
@@ -57,7 +53,7 @@ function reviewIsCurrent(review: LayoutReview, s: RemoteSession) {
     && review.layout === s.virtualLayout && canReviewLayout(s);
 }
 
-export function VirtualDisplayPanel({ s }: { s: RemoteSession }) {
+export function VirtualDisplayPanel({ s, restoreReason }: { s: RemoteSession; restoreReason?: VirtualRestoreReason }) {
   const id = useId();
   const lang = useLang();
   const status = s.virtualDisplay;
@@ -162,11 +158,7 @@ export function VirtualDisplayPanel({ s }: { s: RemoteSession }) {
         requestLayoutChange("apply", () => s.configureVirtualDisplay(settings));
       }}>
       <strong>{t("virtual.title")}</strong>
-      {s.virtualLayoutConflict && (
-        <div className="field-hint" role="status" data-testid="virtual-layout-conflict">
-          {layoutConflictMessage[lang]}
-        </div>
-      )}
+      <VirtualLayoutReviewStatus lang={lang} conflict={s.virtualLayoutConflict} restoreReason={restoreReason} />
       {layout && <div className="virtual-list">
         {list.map((d, i) => (
           <button type="button" key={i} className={`dd-item${index === i ? " active" : ""}`} aria-pressed={index === i}

@@ -1,4 +1,10 @@
 import { useId } from "react";
+import { virtualRestoreMessage, type VirtualRestoreReason } from "../lib/virtual-restore";
+
+const layoutConflictMessage = {
+  en: "The reported display layout changed, so the saved layout was not applied automatically. Review the current screens before applying a layout manually.",
+  ko: "보고된 화면 배치가 변경되어 저장된 배치를 자동으로 적용하지 않았습니다. 수동으로 적용하기 전에 현재 화면 구성을 확인하세요.",
+};
 
 const copy = {
   ko: {
@@ -76,4 +82,23 @@ export function VirtualLayoutReview({ lang, action, onConfirm, onCancel }: {
       </div>
     </div>
   );
+}
+
+export function VirtualLayoutReviewStatus({ lang, conflict, restoreReason }: {
+  lang: "ko" | "en";
+  conflict: boolean;
+  restoreReason?: VirtualRestoreReason;
+}) {
+  return <>
+    {conflict && (
+      <div className="field-hint" role="status" data-testid="virtual-layout-conflict">
+        {layoutConflictMessage[lang]}
+      </div>
+    )}
+    {restoreReason && (
+      <div className="field-hint" role="status" data-testid="virtual-restore-reason" lang={lang}>
+        {virtualRestoreMessage(restoreReason, lang)}
+      </div>
+    )}
+  </>;
 }
