@@ -116,6 +116,47 @@ test('one issuance per actor verification, one consumption across reopen, exact 
     ['failed', 'failed', 'issued', 'failed', 'failed', 'failed', 'consumed', 'failed', 'failed'])
 })
 
+test('consumption through one open registry prevents reuse through another and after restart', t => {
+  const { db, open, close, review, proof, checkBody, issue } = fixture(t)
+  const first = open()
+  const second = open()
+  const { revision } = review(first, 'approve')
+  const check = checkBody(issue(first, proof(first, revision)))
+
+  assert.deepEqual(first.checkEnrollmentCode(check), { consumed: true })
+  assert.throws(() => second.checkEnrollmentCode(check), forbidden)
+  close(first)
+  close(second)
+
+  const reopened = open()
+  assert.equal(status(reopened).state, 'consumed')
+  assert.throws(() => reopened.checkEnrollmentCode(check), forbidden)
+  assert.equal(db.prepare("SELECT count(*) AS count FROM enrollment_code_audit WHERE result = 'consumed'").get().count, 1)
+  assert.equal(db.prepare('SELECT count(*) AS count FROM installation').get().count, 0)
+})
+
+test('revocation through one open registry blocks consumption through another after approval is restored', t => {
+  const { db, open, close, rotateKey, review, proof, checkBody, issue } = fixture(t)
+  const first = open()
+  const second = open()
+  const { revision } = review(first, 'approve')
+  const check = checkBody(issue(first, proof(first, revision)))
+  assert.equal(status(second).state, 'pending')
+
+  assert.equal(review(first, 'revoke').state, 'revoked')
+  assert.throws(() => second.checkEnrollmentCode(check), forbidden)
+  close(first)
+  close(second)
+
+  // Revoked keys stay revoked. Restore approval with a new key for the same asset.
+  rotateKey()
+  const restored = open()
+  assert.equal(review(restored, 'approve').state, 'approved')
+  assert.throws(() => restored.checkEnrollmentCode(check), forbidden)
+  assert.equal(db.prepare("SELECT count(*) AS count FROM enrollment_code_audit WHERE result = 'consumed'").get().count, 0)
+  assert.equal(db.prepare('SELECT count(*) AS count FROM installation').get().count, 0)
+})
+
 test('new question, replacement and expiry invalidate without deleting issuance history', t => {
   const { open, review, challenge, proof, checkBody, issue } = fixture(t)
   const registry = open()
