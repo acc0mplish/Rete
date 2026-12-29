@@ -138,7 +138,7 @@ export function createTerminalLifecycle(initialBinding: TerminalBinding) {
         return { accepted: false, reason: "stale" };
       }
       pending = null;
-      if (!granted) {
+      if (granted !== true) {
         phase = "disconnected";
         publish();
         return { accepted: true, resumed: false };
@@ -183,6 +183,9 @@ export function createTerminalLifecycle(initialBinding: TerminalBinding) {
         return false;
       }
       return finish("terminated");
+    },
+    permitsFixture(token: TerminalWindow, binding: TerminalBinding): boolean {
+      return activeMatches(token) && checkResume(ownership, binding).allowed;
     },
     input(token: TerminalWindow, _data?: string): boolean {
       return activeMatches(token);
