@@ -1,0 +1,57 @@
+.room-view {
+  --room-spacing: var(--klic-component-field-spacing-internal, .5rem);
+  padding: var(--room-spacing);
+  color: var(--klic-component-block-color-text, #132c46);
+  background: var(--klic-component-card-background-default, #fff);
+}
+
+.room-view,
+.room-view__viewer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--room-spacing);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.room-view__viewer {
+  padding: var(--room-spacing);
+  border: 1px solid var(--klic-component-block-color-border, #dfe5ee);
+  border-radius: var(--klic-component-card-radius-default, .25rem);
+}
+
+.room-view :is(h2, h3, p) {
+  margin: 0;
+}
+
+.room-view__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--room-spacing);
+}
+
+.room-view button {
+  justify-self: start;
+  max-inline-size: 100%;
+  min-block-size: var(--klic-component-button-size-default-height, 2rem);
+  padding: var(--room-spacing);
+  border: 0;
+  border-radius: var(--klic-component-card-radius-default, .25rem);
+  background: var(--klic-component-button-background-default, #2641b9);
+  color: var(--klic-component-block-color-on-accent, #fff);
+  font: inherit;
+  white-space: normal;
+  cursor: pointer;
+}
+
+.room-view button:focus-visible {
+  outline: 2px solid var(--klic-component-interaction-focus-color, #1e4c8a);
+  outline-offset: 2px;
+}
+
+.room-view svg {
+  inline-size: min(100%, 6rem);
+  block-size: auto;
+  background: var(--klic-primitive-color-blue-050, #eaf0fb);
+  fill: var(--klic-component-button-background-default, #2641b9);
+}
