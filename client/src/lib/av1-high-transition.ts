@@ -23,7 +23,6 @@ function knownCodecs(input: readonly Codec[]): Codec[] {
 export function createAv1HighTransition(connection: number, access: ColorModeAccess) {
   access = { ...access };
   const included = access.feature === "1" && (access.profile === "full" || access.profile === "controller");
-  const allowed = colorModeAllowed(access);
   const sequences = { support: 0, bandwidth: 0, approval: 0, report: 0 };
   let nextAttempt = 0;
   let selectionFloor = 0;
@@ -53,8 +52,13 @@ export function createAv1HighTransition(connection: number, access: ColorModeAcc
     lossFloor.support = sequences.support;
     lossFloor.bandwidth = sequences.bandwidth;
     selectionFloor = Math.max(lossFloor.support, lossFloor.bandwidth);
-    if (allowed && selected && supported(decoders, host) && bandwidth === "clear") attempt = ++nextAttempt;
+    if (colorModeAllowed(access) && selected && supported(decoders, host) && bandwidth === "clear") attempt = ++nextAttempt;
     return attempt;
+  }
+
+  function setPolicy(policy: ColorModeAccess["policy"]) {
+    access.policy = policy;
+    if (!colorModeAllowed(access)) clearAttempt();
   }
 
   function sample(event: TransitionSample) {
@@ -125,5 +129,5 @@ export function createAv1HighTransition(connection: number, access: ColorModeAcc
     };
   }
 
-  return { select, sample, status };
+  return { select, setPolicy, sample, status };
 }
