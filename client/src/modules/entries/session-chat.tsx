@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 import SessionChat from "../../components/SessionChat";
 import type { SessionChatProps } from "../../components/SessionChat";
 
-export { createLocalSessionChatRuntime } from "../../lib/session-chat-runtime";
+export { createLocalSessionChatRuntime, createLocalSessionChatPortRuntime } from "../../lib/session-chat-runtime";
 
 export default function SessionChatEntry(props: SessionChatProps) {
   const { chat } = props;
