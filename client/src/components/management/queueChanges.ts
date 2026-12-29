@@ -1,4 +1,4 @@
-import type { SiteReviewQueueItem, SiteReviewQueuePage } from "./contracts.ts";
+import type { Option, SiteReviewQueueItem, SiteReviewQueuePage } from "./contracts.ts";
 
 export type QueueAlert = { readonly item: SiteReviewQueueItem } & (
   | { readonly kind: "added" }
@@ -22,4 +22,29 @@ export function queueChanges(baseline: SiteReviewQueuePage, current: SiteReviewQ
     }
   }
   return alerts;
+}
+
+export function alertImpact(alerts: readonly QueueAlert[], sites: ReadonlyMap<string, Option>) {
+  const rows: { alert: QueueAlert; site: Option }[] = [];
+  const totals = {
+    all: { count: 0, affected: 0 },
+    "report-delay": { count: 0, affected: 0 },
+    "collection-outage": { count: 0, affected: 0 },
+  };
+  const seenSiteIds = new Set<string>();
+
+  for (const alert of alerts) {
+    const { siteId, cause, affected } = alert.item;
+    const site = sites.get(siteId);
+    if (!site || seenSiteIds.has(siteId)) continue;
+
+    seenSiteIds.add(siteId);
+    rows.push({ alert, site });
+    totals.all.count++;
+    totals.all.affected += affected;
+    totals[cause].count++;
+    totals[cause].affected += affected;
+  }
+
+  return { rows, totals };
 }

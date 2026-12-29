@@ -5,7 +5,7 @@ import type {
 } from "./contracts.ts";
 import { SiteReviewContent } from "./SiteReviewPanel.tsx";
 import { QueueAgePanel } from "./QueueAgePanel.tsx";
-import { QueueAlerts } from "./QueueAlerts.tsx";
+import { INITIAL_ALERT_SELECTION, QueueAlerts } from "./QueueAlerts.tsx";
 import { observeQueue, type QueueObservation } from "./queueAge.ts";
 import { queueChanges } from "./queueChanges.ts";
 import { filterQueue, type QueueFilters } from "./reviewQueueFilter.ts";
@@ -167,6 +167,7 @@ function QueueList({
   const [limit, setLimit] = useState(PAGE_SIZE);
   const [watching, setWatching] = useState(false);
   const [baseline, setBaseline] = useState<SiteReviewQueuePage | null>(null);
+  const [alertSelection, setAlertSelection] = useState(INITIAL_ALERT_SELECTION);
   const visible = useSyncExternalStore(subscribeVisibility, isVisible, serverVisible);
   const watchHelp = useId();
   const refresh = useRef<HTMLButtonElement>(null);
@@ -248,6 +249,7 @@ function QueueList({
         onChange={event => {
           setWatching(event.currentTarget.checked);
           setBaseline(null);
+          setAlertSelection(INITIAL_ALERT_SELECTION);
         }} />
       미확인 사업장 변경 알림
     </label>
@@ -259,6 +261,7 @@ function QueueList({
     {!page && state.kind !== "error" && <p role="status">장애 확인 대기열을 불러오는 중입니다.</p>}
     {watching && baseline && page && <QueueAlerts alerts={queueChanges(baseline, page)} sites={sites}
       onOpen={onOpen} onReset={() => setBaseline(page)} baselineAt={baseline.asOf}
+      selection={{ value: alertSelection, onChange: setAlertSelection }}
       currentCount={page.items.filter(item => item.status === "new").length} />}
     {watching && observed && observed.ready === ready && <QueueAgePanel rows={observed.observation.rows}
       sites={sites} onOpen={onOpen} shared={shared} />}
