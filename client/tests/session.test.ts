@@ -2379,6 +2379,75 @@ const layoutReport = (state: string, monitors: typeof twoDisplays = []) => ({
   type: "virtualLayout", status: { monitors, state, actual: [] },
 });
 
+for (const state of ["failed", "scaleFailed", "deferred", "applying", "shared"]) {
+  for (const choice of ["layout", "single"]) {
+    test(`An empty ${state} layout delays saved ${choice} restore until the host is prepared or ready`, async () => {
+      const h = sessionHarness(async () => granted);
+      const saved = choice === "layout"
+        ? { virtualLayout: twoDisplays, virtualDisplay: custom }
+        : { virtualDisplay: custom };
+      const s = h.create("desktop", undefined, saved);
+      const patches: object[] = [];
+      s.onDisplaySettingsChange = (patch: object) => patches.push(plain(patch));
+      const sent = () => h.calls.filter(c => c[0] === "virtualLayout" || c[0] === "virtualDisplay");
+      const expected = choice === "layout"
+        ? ["virtualLayout", 7, twoDisplays]
+        : ["virtualDisplay", 7, custom];
+
+      await s.start();
+      h.event(windowsHello);
+      h.event(layoutReport(state));
+      h.event(displayReport("prepared"));
+      h.event(layoutReport(state));
+      h.event(displayReport("ready"));
+      assert.deepEqual(sent(), []);
+      assert.deepEqual(patches, []);
+
+      h.event(layoutReport(choice === "layout" ? "prepared" : "ready"));
+      assert.deepEqual(sent(), [expected]);
+      h.event(layoutReport("applying"));
+      h.event(displayReport("prepared"));
+      h.event(choice === "layout" ? layoutReport("ready", twoDisplays) : layoutReport("prepared"));
+      h.event(displayReport("ready", choice === "layout" ? primary : custom));
+      assert.deepEqual(sent(), [expected]);
+      assert.deepEqual(patches, []);
+    });
+  }
+}
+
+test("An empty deferred layout pauses single-display follow and discards the previous screen callback", async () => {
+  const h = sessionHarness(async () => granted);
+  const follow = { ...custom, follow: true };
+  const s = h.create("desktop", undefined, { virtualDisplay: follow });
+  const patches: object[] = [];
+  s.onDisplaySettingsChange = (patch: object) => patches.push(plain(patch));
+  const sent = () => h.calls.filter(c => c[0] === "virtualLayout" || c[0] === "virtualDisplay");
+  const portrait = { width: 1080, height: 1920 };
+
+  s.setForeground(true);
+  await s.start();
+  h.event(windowsHello);
+  h.event(displayReport("prepared"));
+  const stale = h.screenChanged!;
+  assert.equal(typeof stale, "function");
+
+  h.event(layoutReport("deferred"));
+  assert.equal(h.screenChanged, undefined);
+  stale(portrait);
+  assert.deepEqual(sent(), []);
+  assert.deepEqual(patches, []);
+
+  h.event(layoutReport("prepared"));
+  const resumed = h.screenChanged!;
+  assert.equal(typeof resumed, "function");
+  stale(portrait);
+  assert.deepEqual(sent(), []);
+  resumed(portrait);
+  resumed(portrait);
+  assert.deepEqual(plain(sent()), [["virtualDisplay", 7, { ...follow, ...portrait }]]);
+  assert.deepEqual(patches, []);
+});
+
 test("Saved virtual display layout preserves a different host layout and rechecks conflicts after reconnect", async () => {
   const h = sessionHarness(async () => granted);
   const s = h.create("desktop", undefined, { virtualDisplay: custom, virtualLayout: twoDisplays });

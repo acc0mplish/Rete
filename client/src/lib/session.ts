@@ -319,6 +319,7 @@ export class RemoteSession implements GamepadTarget {
   private layoutRequested = false;
   private restoreDisplayPending = false;
   private stopDisplayFollow?: () => void;
+  private displayFollowRevision = 0;
   /** 重连沿用被控端确认的宽高。是否跟随本机方向只在控制端保存。 */
   extensionState: ExtensionState | null = null;
   extension?: ExtensionChoice;
@@ -2143,12 +2144,19 @@ export class RemoteSession implements GamepadTarget {
     this.onDisplaySettingsChange?.({ virtualDisplay: this.virtualDisplayChoice });
   }
 
+  private get canSyncVirtualLayout() {
+    const layout = this.virtualLayout;
+    return !this.virtualLayoutConflict && (layout == null || layout.state === "prepared" || layout.state === "ready");
+  }
+
   /** Hello、sid 和虚拟屏能力可能按不同顺序到达。只在独占且可编辑时恢复，之后不追着 Windows 的读数重发。 */
   private syncVirtualDisplay(status = this.virtualDisplay) {
+    const followRevision = (this.displayFollowRevision ?? 0) + 1;
+    this.displayFollowRevision = followRevision;
     this.stopDisplayFollow?.();
     this.stopDisplayFollow = undefined;
     this.virtualDisplay = status;
-    if (this.virtualLayoutConflict) return;
+    if (!this.canSyncVirtualLayout) return;
     const choice = this.virtualDisplayChoice;
     const sid = this.sid;
     // 新被控端先报告布局能力。恢复时只比较请求，不因读回值、共享状态变化或 DPI 失败反复重建。
@@ -2175,7 +2183,8 @@ export class RemoteSession implements GamepadTarget {
     // 跟随只在当前标签生效。首次恢复后，等被控端确认了用户的选择才随屏幕变化。
     if (!this.foreground || (!this.restoreDisplayPending && (!last.follow || last.scale !== choice.scale))) return;
     this.stopDisplayFollow = watchLocalScreen((screen) => {
-      if (this.virtualLayoutConflict || !this.foreground || !this.virtualDisplayEditable || this.virtualDisplay !== status
+      if (followRevision !== this.displayFollowRevision || !this.canSyncVirtualLayout
+        || !this.foreground || !this.virtualDisplayEditable || this.virtualDisplay !== status
         || this.sid !== sid || this.virtualDisplayChoice !== choice) return;
       const size = extensionResolution({ local: true, width: "", height: "" }, screen);
       if (size) apply({ ...choice, ...size });
