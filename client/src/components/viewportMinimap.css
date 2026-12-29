@@ -1,0 +1,47 @@
+.rete-viewport-minimap {
+  position: absolute;
+  inset-inline-end: 24px;
+  inset-block-end: 24px;
+  box-sizing: content-box;
+  max-inline-size: calc(100% - 56px);
+  padding: 6px;
+  border: 1px solid var(--border-2);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-sm);
+}
+
+.rete-viewport-minimap-label {
+  display: block;
+  margin-block-end: 4px;
+  font-size: var(--type-caption);
+  overflow-wrap: anywhere;
+}
+
+.rete-viewport-minimap-map {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--r-sm);
+  background: var(--sunken);
+  touch-action: none;
+  user-select: none;
+}
+
+/* Keep the local control visible when the session uses a software cursor. */
+.rete-viewport-minimap .rete-viewport-minimap-map {
+  cursor: crosshair !important;
+}
+
+.rete-viewport-minimap-map:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.rete-viewport-minimap-window {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid var(--primary);
+  background: var(--accent-soft);
+  pointer-events: none;
+}

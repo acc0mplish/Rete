@@ -1,12 +1,10 @@
 import {
-  type ReactNode,
+  lazy, Suspense, type ReactNode,
   useCallback,
   useEffect,
   useId,
   useLayoutEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
+  useRef, useState, useSyncExternalStore,
 } from "react";
 import { closeTab, fmtCode, openSession, toggleFullscreen } from "../lib/actions";
 import { watchLocalScreen } from "../lib/local-screen";
@@ -62,6 +60,7 @@ import { AnnotationPanel, AnnotationToggle } from "./Annotation";
 import { ModifierPicker } from "./ModifierPicker";
 import { toolbarModuleEnabled } from "./toolbarModules";
 
+const ViewportMinimap = import.meta.env.VITE_RETE_MINIMAP === "1" ? lazy(() => import("./ViewportMinimap")) : null;
 /** 把会话的 canvas 挂到当前位置（同一时刻只会挂在一个地方） */
 export function CanvasHost({ s, interactive }: { s: RemoteSession; interactive: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -79,11 +78,12 @@ export function CanvasHost({ s, interactive }: { s: RemoteSession; interactive: 
   }, [s, interactive]);
   const native = interactive && s.scaleMode === "native";
   // 自动滚动、边缘滚动时不显示滚动条（见 scroll-style.ts）
-  return <div ref={ref} className={`canvas-host ${native ? "native" : ""} ${native && !s.annotating && s.zoom === 1 && scrollStyle !== "bar" ? "auto-scroll" : ""}`} />;
+  return <><div ref={ref} className={`canvas-host ${native ? "native" : ""} ${native && !s.annotating && s.zoom === 1 && scrollStyle !== "bar" ? "auto-scroll" : ""}`} />
+    {ViewportMinimap && native && s.zoom > 1 && !s.annotating && !s.pointerLocked && <Suspense fallback={null}>
+      <ViewportMinimap key={s.id} hostRef={ref} screen={s.screen} />
+    </Suspense>}</>;
 }
-
 type Combo = { label: MsgKey; keys: string[] };
-
 const WINDOWS_COMBOS: Combo[] = [
   { label: "combo.ctrlAltDel", keys: ["ControlLeft", "AltLeft", "Delete"] },
   { label: "combo.winStart", keys: ["MetaLeft"] },
