@@ -118,14 +118,24 @@ interface CheckChange {
   after: string;
 }
 
-export function compareChecks(base: CheckSnapshot, current: CheckSnapshot | null): {
+type CheckInvalidation = "missing" | "binding" | "platform" | "sequence" | "clock" | "conflict";
+
+interface CheckComparison {
   kind: "invalid" | "waiting" | "same" | "changed";
   changes: readonly CheckChange[];
-} {
-  if (!current || base.id !== current.id || base.siteId !== current.siteId ||
-      base.generation !== current.generation || base.revision !== current.revision ||
-      base.os !== current.os || base.os === "unknown" || current.sequence < base.sequence ||
-      current.preflight.receivedAt < base.preflight.receivedAt) return { kind: "invalid", changes: [] };
+}
+
+function evaluateChecks(base: CheckSnapshot, current: CheckSnapshot | null):
+  | { kind: "invalid"; reason: CheckInvalidation }
+  | { kind: "waiting" | "same" | "changed"; changes: readonly CheckChange[] } {
+  if (!current) return { kind: "invalid", reason: "missing" };
+  if (base.id !== current.id || base.siteId !== current.siteId ||
+      base.generation !== current.generation || base.revision !== current.revision) {
+    return { kind: "invalid", reason: "binding" };
+  }
+  if (base.os !== current.os || base.os === "unknown") return { kind: "invalid", reason: "platform" };
+  if (current.sequence < base.sequence) return { kind: "invalid", reason: "sequence" };
+  if (current.preflight.receivedAt < base.preflight.receivedAt) return { kind: "invalid", reason: "clock" };
 
   const before: Record<string, unknown> = { ...base.preflight };
   const after: Record<string, unknown> = { ...current.preflight };
@@ -147,7 +157,17 @@ export function compareChecks(base: CheckSnapshot, current: CheckSnapshot | null
   if (current.sequence === base.sequence) {
     const identical = changes.length === 0 && base.version === current.version &&
       base.preflight.receivedAt === current.preflight.receivedAt;
-    return { kind: identical ? "waiting" : "invalid", changes: [] };
+    return identical ? { kind: "waiting", changes: [] } : { kind: "invalid", reason: "conflict" };
   }
   return { kind: changes.length ? "changed" : "same", changes };
+}
+
+export function checkInvalidation(base: CheckSnapshot, current: CheckSnapshot | null): CheckInvalidation | null {
+  const result = evaluateChecks(base, current);
+  return result.kind === "invalid" ? result.reason : null;
+}
+
+export function compareChecks(base: CheckSnapshot, current: CheckSnapshot | null): CheckComparison {
+  const result = evaluateChecks(base, current);
+  return result.kind === "invalid" ? { kind: "invalid", changes: [] } : result;
 }

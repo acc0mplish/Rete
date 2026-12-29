@@ -76,6 +76,7 @@ function renderDetail(detail: DeviceDetailProps["detail"], access: Pick<DeviceDe
 const baselineButton = /<button\b[^>]*\sdata-testid="preflight-baseline"[^>]*>/;
 const unavailable = /\s(?:disabled|hidden)(?=[\s=>])/;
 const comparison = /data-testid="preflight-(?:comparison|change|recheck|clear)"/;
+const recoveryNotices = /data-testid="preflight-(?:recovery|reconfirm)"/;
 
 function assertBaselineEnabled(html: string) {
   const button = html.match(baselineButton)?.[0];
@@ -95,11 +96,15 @@ function assertBaselineUnavailable(html: string) {
 }
 
 test("preflight comparison enables baseline selection on a settled eligible device", () => {
-  assertBaselineEnabled(renderCompare(device));
+  const html = renderCompare(device);
+  assertBaselineEnabled(html);
+  assert.doesNotMatch(html, recoveryNotices);
 });
 
 test("preflight comparison blocks initial baseline selection during refresh", () => {
-  assertBaselineUnavailable(renderCompare(device, true));
+  const html = renderCompare(device, true);
+  assertBaselineUnavailable(html);
+  assert.doesNotMatch(html, recoveryNotices);
 });
 
 const ineligible = [
@@ -119,10 +124,13 @@ const ready = { kind: "ready", data: device, refreshing: false } as const;
 const allowed = { canComparePreflight: true } as const;
 
 test("device detail gates baseline selection on explicit permission", () => {
-  const html = renderDetail(ready);
-  assert.match(html, /data-testid="platform-checks"/);
-  assert.doesNotMatch(html, /data-testid="preflight-baseline"/);
-  assert.doesNotMatch(html, comparison);
+  for (const access of [{}, { canComparePreflight: false }]) {
+    const html = renderDetail(ready, access);
+    assert.match(html, /data-testid="platform-checks"/);
+    assert.doesNotMatch(html, /data-testid="preflight-baseline"/);
+    assert.doesNotMatch(html, comparison);
+    assert.doesNotMatch(html, recoveryNotices);
+  }
   assertBaselineEnabled(renderDetail(ready, allowed));
 });
 

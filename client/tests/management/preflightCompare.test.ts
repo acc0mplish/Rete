@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { DeviceRecord, Os, PlatformPreflight } from "../../src/components/management/contracts.ts";
+import type { CheckSnapshot } from "../../src/components/management/preflightCompare.ts";
+import * as preflightCompare from "../../src/components/management/preflightCompare.ts";
 import { checkSnapshot, compareChecks } from "../../src/components/management/preflightCompare.ts";
 
 const receivedAt = "2026-12-27T00:29:00.123Z";
@@ -59,23 +61,54 @@ test("distinguishes duplicate reports from newer reports with identical checks",
   }
 });
 
-test("invalidates missing evidence, regressions and conflicting duplicate reports", () => {
+test("classifies invalidation reasons without changing the compareChecks result", () => {
+  assert.ok("checkInvalidation" in preflightCompare, "checkInvalidation export is missing");
+  const { checkInvalidation } = preflightCompare;
+  assert.ok(typeof checkInvalidation === "function", "checkInvalidation must be a function");
   const baseline = snapshot();
-  const current = [
-    null,
-    snapshot(device("windows", { ...windows, receivedAt: laterAt }, 41)),
-    snapshot(device("windows", { ...windows, receivedAt: earlierAt }, 43)),
-    snapshot(device("windows", { ...windows, receivedAt: laterAt })),
-    snapshot(device("windows", { ...windows, service: "stopped" })),
-    snapshot(device("windows", windows, 42, "2.2.0")),
-    snapshot({ ...device(), id: "installation-125", reportControl: { ...reportControl, id: "installation-125" } }),
-    snapshot({ ...device(), site: { ...site, id: "site-2" } }),
-    snapshot({ ...device(), reportControl: { ...reportControl, generation: 3 } }),
-    snapshot({ ...device(), reportControl: { ...reportControl, revision: "b".repeat(64) } }),
-    snapshot(device("macos", macos, 43)),
+  const unknownPlatform = { ...baseline, os: "unknown" } as const;
+  const earlierPreflight = { ...windows, receivedAt: earlierAt };
+  const cases: readonly [string, CheckSnapshot, CheckSnapshot | null, string][] = [
+    ["missing evidence", baseline, null, "missing"],
+    ["installation", baseline, { ...baseline, id: "installation-125" }, "binding"],
+    ["site", baseline, { ...baseline, siteId: "site-2" }, "binding"],
+    ["generation", baseline, { ...baseline, generation: 3 }, "binding"],
+    ["revision", baseline, { ...baseline, revision: "b".repeat(64) }, "binding"],
+    ["changed OS", baseline, snapshot(device("macos", macos, 43)), "platform"],
+    ["unknown current OS", baseline, unknownPlatform, "platform"],
+    ["unknown baseline OS", unknownPlatform, baseline, "platform"],
+    ["both OS values unknown", unknownPlatform, unknownPlatform, "platform"],
+    ["lower sequence", baseline, snapshot(device("windows", { ...windows, receivedAt: laterAt }, 41)), "sequence"],
+    ["earlier receipt with newer sequence", baseline, snapshot(device("windows", earlierPreflight, 43)), "clock"],
+    ["duplicate sequence with later receipt", baseline, snapshot(device("windows", { ...windows, receivedAt: laterAt })), "conflict"],
+    ["duplicate sequence with changed check", baseline, snapshot(device("windows", { ...windows, service: "stopped" })), "conflict"],
+    ["duplicate sequence with changed version", baseline, snapshot(device("windows", windows, 42, "2.2.0")), "conflict"],
+    ["missing before platform", unknownPlatform, null, "missing"],
+    ["binding before platform", baseline, { ...unknownPlatform, siteId: "site-2" }, "binding"],
+    ["platform before sequence", baseline, snapshot(device("macos", macos, 41)), "platform"],
+    ["sequence before clock", baseline, snapshot(device("windows", earlierPreflight, 41)), "sequence"],
+    ["clock before duplicate conflict", baseline, snapshot(device("windows", earlierPreflight)), "clock"],
   ];
-  for (const [index, evidence] of current.entries()) {
-    assert.deepEqual(compareChecks(baseline, evidence), { kind: "invalid", changes: [] }, String(index));
+  for (const [label, base, current, reason] of cases) {
+    assert.equal(checkInvalidation(base, current), reason, label);
+    assert.deepEqual(compareChecks(base, current), { kind: "invalid", changes: [] }, label);
+  }
+});
+
+test("returns no invalidation for waiting, same or changed comparisons", () => {
+  assert.ok("checkInvalidation" in preflightCompare, "checkInvalidation export is missing");
+  const { checkInvalidation } = preflightCompare;
+  assert.ok(typeof checkInvalidation === "function", "checkInvalidation must be a function");
+  const baseline = snapshot();
+  const changed = snapshot(device("windows", { ...windows, requiredMiB: 512 }, 43));
+  const cases = [
+    [snapshot(), { kind: "waiting", changes: [] }],
+    [snapshot(device("windows", { ...windows, receivedAt: laterAt }, 43, "2.2.0")), { kind: "same", changes: [] }],
+    [changed, { kind: "changed", changes: [{ field: "requiredMiB", before: "256 MiB", after: "512 MiB" }] }],
+  ] as const;
+  for (const [current, expected] of cases) {
+    assert.equal(checkInvalidation(baseline, current), null, expected.kind);
+    assert.deepEqual(compareChecks(baseline, current), expected);
   }
 });
 
