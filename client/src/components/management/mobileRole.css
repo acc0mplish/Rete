@@ -1,0 +1,71 @@
+.rete-mobile-role {
+  display: grid;
+  gap: var(--klic-component-field-spacing-internal);
+  box-sizing: border-box;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  padding: var(--klic-component-card-spacing-default);
+  border: 1px solid var(--klic-component-block-color-border);
+  border-radius: var(--klic-component-card-radius-default);
+  background: var(--klic-component-card-background-default);
+  color: var(--klic-component-block-color-text);
+  font-family: var(--klic-component-text-body-font-family);
+  font-size: var(--klic-component-text-body-font-size);
+  overflow-wrap: anywhere;
+}
+
+.rete-mobile-role__title,
+.rete-mobile-role__empty,
+.rete-mobile-role__delay,
+.rete-mobile-role__seen,
+.rete-mobile-role__facts,
+.rete-mobile-role__facts > div {
+  min-inline-size: 0;
+  margin: 0;
+}
+
+.rete-mobile-role__title {
+  font-family: var(--klic-component-heading-font-family);
+  font-size: var(--klic-component-heading-section-font-size);
+  font-weight: var(--klic-component-heading-font-weight);
+}
+
+.rete-mobile-role__facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  gap: var(--klic-component-field-spacing-internal);
+}
+
+.rete-mobile-role__facts > div {
+  display: grid;
+  gap: calc(var(--klic-component-field-spacing-internal) / 2);
+}
+
+.rete-mobile-role__facts dt {
+  color: var(--klic-component-block-color-muted);
+  font-size: var(--klic-component-block-typography-label-font-size);
+}
+
+.rete-mobile-role__facts dd {
+  min-inline-size: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-weight: var(--klic-component-heading-font-weight);
+}
+
+.rete-mobile-role__delay,
+.rete-mobile-role__seen {
+  padding: var(--klic-component-field-spacing-internal);
+  border-radius: var(--klic-component-card-radius-default);
+  background: var(--klic-component-block-color-warning-surface);
+  color: var(--klic-component-block-color-warning);
+  overflow-wrap: anywhere;
+}
+
+.rete-mobile-role__delay {
+  font-weight: var(--klic-component-heading-font-weight);
+}
+
+.rete-mobile-role__empty {
+  color: var(--klic-component-block-color-muted);
+}
