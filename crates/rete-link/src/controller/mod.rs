@@ -115,7 +115,7 @@ use rete_proto::{MAX_SIGNAL_MSG, Role};
 use serde::{Deserialize, Serialize};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot, watch};
-use tokio::task::{AbortHandle, JoinHandle};
+use tokio::task::JoinHandle;
 use tracing::{debug, info, warn};
 
 use crate::net::{self, LinkConfig, Reconnect, Report};
@@ -513,7 +513,7 @@ struct SessionHandle {
     terminal: bool,
     /// 大块通道（剪贴板）：编码好的消息
     bulk: mpsc::Sender<Bytes>,
-    task: AbortHandle,
+    task: JoinHandle<()>,
     /// 桌面版：是否同步剪贴板
     clipboard: Option<Arc<AtomicBool>>,
     /// 每一路画面的帧什么时候到的：确认时带上（见 [`session::Arrivals`]）
@@ -544,6 +544,7 @@ struct Inner {
     live: Mutex<Option<Live>>,
     sessions: Mutex<HashMap<u32, SessionHandle>>,
     next_req: AtomicU32,
+    closing: Mutex<HashMap<u32, watch::Receiver<bool>>>,
     next_sid: AtomicU32,
     host_online: HostOnline,
     /// 与具体的信令连接无关。替换订阅不等待网络；掉线期间只保留最后一份。
@@ -588,6 +589,7 @@ impl ControllerService {
             live: Mutex::default(),
             sessions: Mutex::default(),
             next_req: AtomicU32::new(0),
+            closing: Mutex::default(),
             next_sid: AtomicU32::new(0),
             host_online,
             devices: watch::Sender::new(None),
@@ -869,8 +871,8 @@ impl ControllerService {
         let mut sessions = self.inner.sessions.lock().unwrap();
         let handle = self.inner.rt.spawn(async move {
             // 会话结束或者被中止时随之注销
-            let _registration = registration;
             session::run(sid, io, tx2, rx).await;
+            drop(registration);
             inner.sessions.lock().unwrap().remove(&sid);
         });
         sessions.insert(
@@ -880,7 +882,7 @@ impl ControllerService {
                 mode: session_mode,
                 terminal,
                 bulk: bulk_tx,
-                task: handle.abort_handle(),
+                task: handle,
                 clipboard,
                 arrivals,
                 feedback,
@@ -1226,21 +1228,51 @@ impl ControllerService {
 
     /// 断开会话（[`Command::Disconnect`]）
     pub fn disconnect(&self, sid: u32) {
-        if let Some(s) = self.inner.sessions.lock().unwrap().remove(&sid) {
-            // 关掉终端标签后马上再开，不必等旧连接超时才能看到它。意外断线由被控端的 Drop 兜底。
-            let _ = s.tx.send(if s.terminal {
-                terminal(TermRequest::DetachAll)
-            } else {
-                queue::input(vec![InputEvent::ReleaseAll])
-            });
-            // 给写任务一点时间把最后的请求发出去
-            let task = s.task;
-            self.inner.rt.spawn(async move {
-                tokio::time::sleep(Duration::from_millis(150)).await;
-                task.abort();
-            });
-        }
+        let _ = self.begin_disconnect(sid);
     }
+
+    // Remove the sender synchronously. Concurrent retries share the same teardown.
+    pub(crate) fn begin_disconnect(&self, sid: u32) -> Option<watch::Receiver<bool>> {
+        let mut sessions = self.inner.sessions.lock().unwrap();
+        let mut closing = self.inner.closing.lock().unwrap();
+        let Some(s) = sessions.remove(&sid) else {
+            return closing.get(&sid).cloned();
+        };
+        let _ = s.tx.send(if s.terminal {
+            terminal(TermRequest::DetachAll)
+        } else {
+            queue::input(vec![InputEvent::ReleaseAll])
+        });
+        let (done, rx) = watch::channel(false);
+        closing.insert(sid, rx.clone());
+        let inner = self.inner.clone();
+        self.inner.rt.spawn(async move {
+            stop_transport(s.task).await;
+            inner.closing.lock().unwrap().remove(&sid);
+            done.send_replace(true);
+        });
+        Some(rx)
+    }
+
+    // Only local task completion is observable. No host receipt is implied.
+    #[cfg(any(feature = "console", test))]
+    pub(crate) async fn wait_disconnect(
+        pending: Option<watch::Receiver<bool>>,
+    ) -> Result<(), Problem> {
+        if let Some(mut rx) = pending {
+            let _ = tokio::time::timeout(Duration::from_secs(5), rx.wait_for(|done| *done))
+                .await
+                .map_err(Problem::failed)?
+                .map_err(Problem::failed)?;
+        }
+        Ok(())
+    }
+}
+
+async fn stop_transport(task: JoinHandle<()>) {
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    task.abort();
+    let _ = task.await;
 }
 
 /// 把剪贴板文本排进大块通道（见 [`Command::Clipboard`]）。太大的、空的不发；前面还排着好几次没发完时丢掉这一次
@@ -1380,171 +1412,5 @@ async fn connect_once(inner: &Arc<Inner>, report: &Report) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use rete_proto::session::{Annotation, VirtualDisplaySettings};
-
-    fn size() -> TermSize {
-        TermSize { cols: 80, rows: 24 }
-    }
-
-    #[test]
-    fn every_module_backed_command_maps_to_its_manifest_module() {
-        let cases = [
-            (
-                Command::Application {
-                    sid: 1,
-                    window: None,
-                    size: None,
-                },
-                Some("app.remote"),
-            ),
-            (
-                Command::Audio {
-                    sid: 1,
-                    enabled: true,
-                },
-                Some("media.audio"),
-            ),
-            (
-                Command::HostMute { sid: 1, on: true },
-                Some("session.host-mute"),
-            ),
-            (
-                Command::Mic {
-                    sid: 1,
-                    enabled: true,
-                },
-                Some("media.mic"),
-            ),
-            (
-                Command::Camera {
-                    sid: 1,
-                    generation: 1,
-                },
-                Some("media.camera"),
-            ),
-            (
-                Command::Annotate {
-                    sid: 1,
-                    generation: 1,
-                    action: Annotation::Clear,
-                },
-                Some("session.annotation"),
-            ),
-            (
-                Command::Privacy { sid: 1, on: true },
-                Some("display.privacy"),
-            ),
-            (
-                Command::Extend { sid: 1, on: true },
-                Some("display.extension"),
-            ),
-            (
-                Command::OrientExtension {
-                    sid: 1,
-                    landscape: true,
-                },
-                Some("display.extension"),
-            ),
-            (
-                Command::PositionExtension {
-                    sid: 1,
-                    position: ExtensionPosition::Left,
-                },
-                Some("display.extension"),
-            ),
-            (
-                Command::VirtualDisplay {
-                    sid: 1,
-                    settings: VirtualDisplaySettings::default(),
-                },
-                Some("display.virtual"),
-            ),
-            (
-                Command::VirtualLayout {
-                    sid: 1,
-                    monitors: Vec::new(),
-                },
-                Some("display.virtual"),
-            ),
-            (
-                Command::Clipboard {
-                    sid: 1,
-                    text: "x".into(),
-                },
-                Some("clipboard.text-image"),
-            ),
-            (
-                Command::TerminalOpen {
-                    sid: 1,
-                    term: 1,
-                    size: size(),
-                    resume: None,
-                },
-                Some("terminal"),
-            ),
-            (
-                Command::TerminalInput {
-                    sid: 1,
-                    term: 1,
-                    data: "x".into(),
-                },
-                Some("terminal"),
-            ),
-            (
-                Command::TerminalResize {
-                    sid: 1,
-                    term: 1,
-                    size: size(),
-                },
-                Some("terminal"),
-            ),
-            (
-                Command::TerminalAck {
-                    sid: 1,
-                    term: 1,
-                    offset: 0,
-                },
-                Some("terminal"),
-            ),
-            (Command::TerminalClose { sid: 1, term: 1 }, Some("terminal")),
-            (Command::ViewOnly { sid: 1, on: true }, None),
-            (
-                Command::Settings {
-                    sid: 1,
-                    settings: QualitySettings::default(),
-                },
-                None,
-            ),
-            (Command::Keyframe { sid: 1, stream: 0 }, None),
-            (
-                Command::View {
-                    sid: 1,
-                    streams: vec![],
-                },
-                None,
-            ),
-            (Command::Display { sid: 1, index: 0 }, None),
-            (
-                Command::Ack {
-                    sid: 1,
-                    seq: 1,
-                    stream: 0,
-                },
-                None,
-            ),
-            (Command::Disconnect { sid: 1 }, None),
-            (
-                Command::Input {
-                    sid: 1,
-                    events: vec![InputEvent::ReleaseAll],
-                },
-                None,
-            ),
-        ];
-        for (command, expected) in cases {
-            assert_eq!(command_module(&command), expected, "{command:?}");
-        }
-    }
-}
+#[path = "confirmation_tests.rs"]
+mod tests;

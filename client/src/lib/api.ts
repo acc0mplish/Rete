@@ -846,8 +846,8 @@ export type SessionLink = Pick<Backend,
   "view" | "connect" | "command" | "offerFiles" | "remoteList" | "remoteRead" | "remoteClose"
   | "serverStatus" | "onServerStatus" | "onHostOnline" | "watchDevices"> & {
     measurementFence?(): Promise<number>;
+    readonly transportEpoch?: number;
   };
-
 export interface SessionTarget {
   server: string;
   link: SessionLink;
@@ -879,7 +879,7 @@ export interface Backend {
   /** 订阅当前服务器的设备列表，返回取消函数；与等待重连的会话无关。 */
   watchDevices(server: string, saved: readonly SavedDevice[], update: (presence: DevicePresence) => void): () => void;
   /** 对会话的操作（画面的确认由 Worker 在收到画面时自己发） */
-  command(c: Command): Promise<void>;
+  command(c: Command, localClosed?: () => void): Promise<void>;
   /** 读取本机剪贴板文本（用于"作为按键输入"） */
   localClipboardText(): Promise<string>;
   /** 切换界面语言（桌面版同时作用于托盘菜单） */

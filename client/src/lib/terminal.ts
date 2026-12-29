@@ -23,6 +23,7 @@ import {
   type SessionTarget,
   type TermError,
 } from "./api";
+import { disconnectParked, type PendingOpen } from "./hidden-close";
 import { ConnectionAttempt } from "./connection-attempt";
 import { chunks, cut } from "./term-text";
 import { t } from "./i18n";
@@ -167,9 +168,13 @@ export class TerminalSession {
   private readonly codeNum: number;
   private readonly attempt = new ConnectionAttempt();
   private disposed = false;
+  private hiddenClosed?: () => void;
+  private acknowledgedClose = false;
+  pendingConnect?: PendingOpen;
   private retryTimer: number | undefined;
   private resume: ResumeToken | null = null;
   private pairing: string | null = null;
+  get transportEpoch() { return this.link?.transportEpoch; }
   private connectedOnce = false;
   private attemptAt = 0;
   private onlineAt = -1;
@@ -239,12 +244,13 @@ export class TerminalSession {
   // ───────────────────────── 连接 ─────────────────────────
 
   private async start(): Promise<void> {
-    const gen = this.attempt.begin();
+    if (this.hiddenClosed || this.disposed) return;
+    const gen = this.attempt.begin(), pending: PendingOpen = this.pendingConnect = {};
     // 事件和 connect 回复不保证先后。每次尝试只消费自己的列表一次。
     let available: AvailableTerminal[] | null = null;
     let waiting = false;
     const onEvent = (ev: SessionEvent) => {
-      if (!this.attempt.accepts(gen)) return;
+      if (!this.attempt.accepts(gen) || (this.hiddenClosed && ev.type !== "closed")) return;
       if (ev.type === "terminalAvailable") {
         available = ev.terminals;
         if (waiting) {
@@ -268,26 +274,29 @@ export class TerminalSession {
           terminal: true,
           route: store.get().route,
         },
-        null,
-        onEvent,
-        false,
+        null, onEvent, false,
       );
     } catch (e) {
       if (!this.attempt.accepts(gen) || this.disposed) return;
       throw e;
     } finally {
       this.attempt.finish(gen);
+      if (this.pendingConnect === pending) this.pendingConnect = undefined;
+      pending.finish?.(info?.sid);
+      if (pending.retry && !pending.finish) void Promise.resolve().then(() => this.retryNow());
     }
     if (!this.attempt.accepts(gen) || this.disposed) {
-      this.command({ cmd: "disconnect", sid: info.sid });
+      if (!pending.finish) this.command({ cmd: "disconnect", sid: info.sid });
       return;
     }
+    this.acknowledgedClose = false;
+    this.sid = info.sid;
+    this.connectedOnce = true;
+    if (this.hiddenClosed) return;
     this.resume = info.resume;
     this.hostKey = info.hostKey;
     this.safety = info.safety;
     this.pairing = null;
-    this.connectedOnce = true;
-    this.sid = info.sid;
     this.hostName = info.hostName;
     this.hostOs = info.hostOs;
     this.retries = 0;
@@ -319,7 +328,7 @@ export class TerminalSession {
     } catch (e) {
       if (toProblem(e).kind !== "kicked" || this.resume === null || this.disposed) throw e;
       this.resume = null;
-      if (this.connectedOnce) throw e;
+      if (this.connectedOnce || this.hiddenClosed) throw e;
       await this.start();
     }
   }
@@ -340,7 +349,7 @@ export class TerminalSession {
   }
 
   private scheduleRetry(reason: Problem | null) {
-    if (this.disposed) return;
+    if (this.disposed || this.hiddenClosed) return;
     this.sid = null;
     this.closedReason = reason;
     clearTimeout(this.retryTimer);
@@ -355,29 +364,32 @@ export class TerminalSession {
       delay = this.onlineAt >= this.attemptAt ? 0 : WAIT_CHECK_MS;
     } else if (kind && GIVE_UP.has(kind)) {
       this.state = "closed";
-      this.emit();
-      return;
+      return this.emit();
     } else if (kind && NO_SERVER.has(kind)) {
       this.state = "reconnecting";
       delay = NO_SERVER_RETRY_MS;
     } else {
       if (this.retries >= MAX_RETRIES) {
         this.state = "closed";
-        this.emit();
-        return;
+        return this.emit();
       }
       this.state = "reconnecting";
       delay = Math.min(1000 * 2 ** Math.min(this.retries, 3), 8000);
       this.retries++;
     }
     this.emit();
-    this.retryTimer = window.setTimeout(() => this.retryNow(), delay);
+    if (!this.hiddenClosed && !this.disposed) this.retryTimer = window.setTimeout(() => this.retryNow(), delay);
   }
 
   private retryNow() {
     clearTimeout(this.retryTimer);
     this.retryTimer = undefined;
-    if (this.disposed || this.attempt.attempting) return;
+    if (this.disposed || this.hiddenClosed || this.attempt.attempting) return;
+    // Closed can invalidate an attempt before its reply delivers a late SID.
+    if (this.pendingConnect) {
+      this.pendingConnect.retry = true;
+      return;
+    }
     this.connect().catch((e) => this.scheduleRetry(toProblem(e)));
   }
 
@@ -402,13 +414,19 @@ export class TerminalSession {
 
   /** 手动重连（关闭状态下） */
   reconnect() {
-    if (this.disposed) return;
+    if (this.disposed || this.hiddenClosed) return;
     this.retries = 0;
     this.state = "reconnecting";
     this.emit();
     this.retryNow();
   }
-
+  requestHiddenDisconnect(confirm: () => void) {
+    this.hiddenClosed = confirm;
+    clearTimeout(this.retryTimer);
+    const unopened = () => this.connectedOnce === false && this.sid === null && this.state !== "live"
+      && !this.pendingConnect && !this.attempt.attempting;
+    return disconnectParked(this, this.link, confirm, () => this.acknowledgedClose, () => this.disposed, unopened);
+  }
   dispose() {
     this.disposed = true;
     this.attempt.invalidate();
@@ -545,7 +563,8 @@ export class TerminalSession {
         if (this.disposed) return;
         this.attempt.invalidate();
         clearTimeout(this.retryTimer);
-        if (ev.retry) {
+        this.acknowledgedClose = ev.retry === true || ev.retry === false;
+        if (ev.retry && !this.hiddenClosed) {
           this.scheduleRetry(ev.reason);
         } else {
           this.sid = null;
@@ -557,6 +576,7 @@ export class TerminalSession {
           }
           this.state = "closed";
           this.emit();
+          if (ev.retry === false) this.hiddenClosed?.();
         }
         return;
       default:
@@ -583,7 +603,18 @@ export class TerminalSession {
   }
 
   /** 键盘输入、粘贴 */
+  private tabHidden = false;
+  private inputRevision = 0;
+
+  setTabHidden(hidden: boolean) {
+    if (this.tabHidden === hidden) return;
+    this.tabHidden = hidden;
+    ++this.inputRevision;
+    if (hidden) this.term.blur();
+  }
+
   private input(data: string) {
+    if (this.tabHidden) return;
     if (this.sid === null || this.termState !== "open" || !data) return;
     if (this.processed < this.replay && this.processed < this.received) return;
     // 太长的粘贴截掉（控制台和对方之间的队列放不下）
@@ -628,8 +659,11 @@ export class TerminalSession {
   }
 
   private async pasteClipboard() {
+    if (this.tabHidden) return;
+    const revision = this.inputRevision;
     try {
       const text = await api.localClipboardText();
+      if (revision !== this.inputRevision) return;
       if (text) this.paste(text);
     } catch {
       // 读不了剪贴板（浏览器不让）：用 Ctrl+V
@@ -639,6 +673,7 @@ export class TerminalSession {
 
   /** 粘贴一段文字（太长的截掉） */
   paste(text: string) {
+    if (this.tabHidden) return;
     this.term.paste(text.slice(0, cut(text, MAX_PASTE)));
   }
 
@@ -676,7 +711,7 @@ export class TerminalSession {
   }
 
   focus() {
-    this.term.focus();
+    if (!this.tabHidden) this.term.focus();
   }
 
   /** 字号：所有终端共用，记在这台电脑上 */

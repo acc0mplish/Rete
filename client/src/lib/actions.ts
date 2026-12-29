@@ -115,7 +115,11 @@ export async function openSession(code: string, settings: QualitySettings, opts:
     settings = quality;
   }
   // 从主页发起新连接，不沿用旧标签里临时切换的播放、被控端静音或防窥。标签内重连仍保留本次选择。
-  if (dup) store.remove(dup.id);
+  if (dup) {
+    if (st.parkedTabs.includes(dup) && dup.sid !== null) return;
+    store.remove(dup.id);
+    if (store.get().sessions.some((s) => s.id === dup.id)) return;
+  }
   if (st.view !== "home") store.setView("home");
   store.patchDraft({ code, pairing: opts.pairing ?? "", busy: true, error: null, mode });
   // 我的设备里有：带着上次的重连凭证连（对方不在线时等它上线，而不是报错），连上之前就显示它的名字；

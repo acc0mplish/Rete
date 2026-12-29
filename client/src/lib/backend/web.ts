@@ -86,10 +86,10 @@ class WebConsole extends ConsoleLink implements Backend {
   }
 
   /** 剪贴板同步的开关在浏览器里 */
-  override command(c: Command): Promise<void> {
+  override command(c: Command, localClosed?: () => void): Promise<void> {
     if (c.cmd === "clipboardSync") return this.clipboardSync(c.sid, c.enabled);
     if (c.cmd === "disconnect") for (const clip of this.clips) if (clip.sid === c.sid) this.clips.delete(clip);
-    return super.command(c);
+    return super.command(c, localClosed);
   }
 
   // ───────────────────────── 剪贴板 ─────────────────────────

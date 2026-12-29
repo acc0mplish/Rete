@@ -67,7 +67,7 @@ async function capacityFixture(buildEnabled: boolean) {
 
 function session(index: number): Session {
   return {
-    id: `fixture-${index}`, kind: "desktop", server: "relay.invalid",
+    id: `fixture-${index}`, kind: "desktop", server: "relay.invalid", sid: index + 1,
     code: String(100000 + index), hostName: "Fixture device", mode: "desktop", state: "live",
     setVisible() {}, setForeground() {}, dispose() {},
   } as Session;
@@ -107,8 +107,7 @@ for (const buildEnabled of [true, false]) {
     const capacity = () => capacityMarkup(render());
 
     assert.doesNotMatch(render(), /data-testid="tab-capacity"/);
-    const tabs = Array.from({ length: 8 }, (_, index) => session(index));
-    store.add(tabs[0]);
+    store.add(session(0));
     store.goHome();
     if (!buildEnabled) {
       assert.doesNotMatch(render(), /data-testid="tab-capacity"/);
@@ -118,6 +117,37 @@ for (const buildEnabled of [true, false]) {
     gate.setTabsEnabled(false);
     assert.doesNotMatch(render(), /data-testid="tab-capacity"/);
     gate.setTabsEnabled(true);
+
+    function fill() {
+      const tabs = Array.from({ length: 7 }, (_, i) => session(i + 1));
+      for (const tab of tabs) store.add(tab);
+      const hidden = tabs[6];
+      const sent = Promise.withResolvers<void>(), released = Promise.withResolvers<void>();
+      let confirm!: () => void, disposing = false;
+      Object.assign(hidden, {
+        requestHiddenDisconnect(done: () => void) { confirm = done; return sent.promise; },
+        dispose() { disposing = true; return released.promise; },
+      });
+      store.parkTab(hidden);
+      store.goHome();
+      return async (remaining: 1 | 7) => {
+        if (remaining === 1) for (const tab of tabs.slice(0, 6)) store.remove(tab.id);
+        store.remove(hidden.id);
+        const pending = remaining === 1 ? /2\/8/ : /8\/8/;
+        assert.match(capacity(), pending);
+        sent.resolve();
+        await sent.promise;
+        assert.match(capacity(), pending);
+        assert.equal(disposing, false);
+        Object.assign(hidden, { state: "closed", sid: null });
+        confirm();
+        assert.equal(disposing, true);
+        assert.match(capacity(), pending);
+        released.resolve();
+        await released.promise;
+        assert.match(capacity(), remaining === 1 ? /1\/8/ : /7\/8/);
+      };
+    }
 
     for (const [lang, hiddenZero, hiddenOne, close, hiding] of [
       ["en", /0 hidden/i, /1 hidden/i, /close a tab/i, /hiding a tab does not free up space/i],
@@ -129,24 +159,20 @@ for (const buildEnabled of [true, false]) {
       assert.match(capacity(), hiddenZero);
       assert.doesNotMatch(capacity(), close);
 
-      for (const tab of tabs.slice(1)) store.add(tab);
-      store.parkTab(tabs[7]);
-      store.goHome();
+      const closeHidden = fill();
       assert.match(capacity(), /8\/8/);
       assert.match(capacity(), hiddenOne);
       assert.match(capacity(), close);
       assert.match(capacity(), hiding);
-      for (const tab of tabs.slice(1)) store.remove(tab.id);
+      await closeHidden(1);
     }
 
     setLang("en");
-    for (const tab of tabs.slice(1)) store.add(tab);
-    store.parkTab(tabs[7]);
-    store.goHome();
+    const closeHidden = fill();
     const limitError = tabLimitProblem();
     store.patchDraft({ error: limitError });
     assert.match(render(), /id="connect-error"/);
-    store.remove(tabs[7].id);
+    await closeHidden(7);
     const belowLimit = render();
     assert.match(capacityMarkup(belowLimit), /7\/8/);
     assert.match(capacityMarkup(belowLimit), /0 hidden/i);

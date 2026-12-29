@@ -11,7 +11,13 @@ const fixtureId = "\0parked-tabs-api";
 function fixture(id: string, kind: Session["kind"] = "desktop") {
   const presentation = { visible: false, foreground: false, disposed: 0 };
   const session = {
-    id, kind, server: "", code: id, hostName: id, mode: "desktop", state: "live",
+    id, kind, server: "relay.invalid", code: id, hostName: id, state: "live",
+    hostKey: "ab".repeat(32), sid: 7, closedReason: null,
+    ...(kind === "desktop" ? {
+      mode: "desktop", initialMode: "desktop", viewOnly: false, viewOnlyLocked: null, viewOnlyPending: false,
+      displays: [{ index: 0, name: "Main", x: 0, y: 0, width: 1920, height: 1080, primary: true }],
+      shown: [0], currentDisplay: 0, allDisplays: false, scaleMode: "fit", zoom: 1,
+    } : { termState: "open", termError: null }),
     setVisible(visible: boolean) { presentation.visible = visible; },
     setForeground(foreground: boolean) { presentation.foreground = foreground; },
     dispose() { presentation.disposed += 1; },
@@ -45,7 +51,10 @@ test("parked tabs in the session store", async (t) => {
   const { store, showGrid, tabOrder } = await vite.ssrLoadModule(source) as typeof import("../src/lib/store");
 
   t.beforeEach(() => {
-    for (const session of store.get().sessions) store.remove(session.id);
+    for (const session of store.get().sessions) {
+      Object.assign(session, { state: "closed", sid: null });
+      store.remove(session.id);
+    }
     store.setView("home");
   });
 
@@ -115,6 +124,7 @@ test("parked tabs in the session store", async (t) => {
     store.parkTab(original.session);
     store.parkTab(original.session);
     assert.deepEqual(store.get().parkedTabs, [original.session]);
+    Object.assign(original.session, { state: "closed", sid: null });
     store.remove(original.session.id);
     assert.deepEqual(store.get().parkedTabs, []);
     assert.equal(original.presentation.disposed, 1);

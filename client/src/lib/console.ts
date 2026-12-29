@@ -108,11 +108,7 @@ const KEEP_LOCAL = 2;
 /** 等一块被控端的文件最多这么久 */
 const READ_TIMEOUT_MS = 120_000;
 
-interface Pending {
-  resolve: (v: unknown) => void;
-  reject: (e: Problem) => void;
-  timer: ReturnType<typeof setTimeout>;
-}
+type Pending = { resolve: (v: unknown) => void; reject: (e: Problem) => void; timer: ReturnType<typeof setTimeout> };
 
 interface DeviceWatch {
   server: string;
@@ -143,6 +139,7 @@ export class ConsoleLink {
   private retryTimer?: ReturnType<typeof setTimeout>;
   private disposed = false;
   private connected = false;
+  transportEpoch = 0;
   private retries = 0;
   private nextId = 1;
   private nextCh = 1;
@@ -210,19 +207,13 @@ export class ConsoleLink {
     this.retries++;
     this.retryTimer = setTimeout(() => void this.open(), delay);
   }
-
   private onClose() {
+    this.transportEpoch++;
     this.connected = false;
     this.rtt = null;
-    for (const r of this.reads.values()) {
-      clearTimeout(r.timer);
-      r.reject("closed");
-    }
+    for (const r of this.reads.values()) { clearTimeout(r.timer); r.reject("closed"); }
     this.reads.clear();
-    for (const p of this.pending.values()) {
-      clearTimeout(p.timer);
-      p.reject(LOST);
-    }
+    for (const p of this.pending.values()) { clearTimeout(p.timer); p.reject(LOST); }
     this.pending.clear();
     // 服务那边的会话随这条连接一起结束了（Worker 已经扔掉了它们的通道）：告诉会话，它们会自己重试
     const chans = [...this.chans.values()];
@@ -243,8 +234,8 @@ export class ConsoleLink {
 
   private call<T>(cmd: string, args: object = {}): Promise<T> {
     if (!this.connected) return Promise.reject(LOST);
-    // Missing optional telemetry must not disconnect the controller.
-    const optional = cmd === "measurementFence";
+    // A lost per-session close reply must not tear down unrelated sessions.
+    const optional = cmd === "measurementFence" || cmd === "disconnect";
     if (this.pending.size >= MAX_PENDING) {
       if (optional) return Promise.reject(LOST);
       this.post({ t: "close", reason: "too many pending calls" });
@@ -636,7 +627,7 @@ export class ConsoleLink {
   }
 
   /** 对会话的操作。输入这类高频消息不等回复 */
-  command(c: Command): Promise<void> {
+  command(c: Command, localClosed?: () => void): Promise<void> {
     switch (c.cmd) {
       case "input":
       case "ack":
@@ -645,9 +636,18 @@ export class ConsoleLink {
       case "terminalAck":
       case "terminalResize":
         return this.notify(c);
-      case "disconnect":
-        for (const [ch, chan] of this.chans) if (chan.sid === c.sid) this.unbind(ch);
+      case "disconnect": {
+        const unbind = () => {
+          for (const [ch, chan] of this.chans) if (chan.sid === c.sid) this.unbind(ch);
+        };
+        if (localClosed) return this.call<unknown>(c.cmd, c).then(receipt => {
+          if (receipt !== "localTransportClosed") throw LOST;
+          unbind();
+          localClosed();
+        });
+        unbind();
         return this.notify(c);
+      }
       default:
         return this.call<void>(c.cmd, c);
     }

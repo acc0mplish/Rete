@@ -841,7 +841,6 @@ impl Console {
                 clipboard,
                 opts,
             } => {
-                // 顺便回收已经结束的
                 while self.tasks.try_join_next().is_some() {}
                 if self.tasks.len() >= MAX_CONNECTING {
                     self.out
@@ -985,6 +984,19 @@ impl Console {
             Call::RemoteClose { sid, file } => {
                 self.remote.lock().unwrap().remove(&(sid, file));
                 Ok(Value::Null)
+            }
+            Call::Session(Command::Disconnect { sid }) if req.id.is_some() => {
+                while self.tasks.try_join_next().is_some() {}
+                if self.tasks.len() >= MAX_CONNECTING {
+                    return self.out.reply(req.id, Err(Problem::failed("disconnect busy")));
+                }
+                let pending = self.svc.begin_disconnect(sid);
+                let out = self.out.clone();
+                self.tasks.spawn(async move {
+                    let result = ControllerService::wait_disconnect(pending).await;
+                    out.reply(req.id, result.map(|()| Value::from("localTransportClosed")));
+                });
+                return;
             }
             Call::Session(c) => self.svc.command(c).map(|()| Value::Null),
         };
@@ -1372,20 +1384,11 @@ mod tests {
     #[test]
     fn output_shape() {
         let v = |o: &Out| serde_json::to_value(o).unwrap();
+        let reply = |id, ok, err| v(&Out::Reply { id, ok, err });
+        let empty = json!({ "type": "reply", "id": 1, "ok": null });
+        assert_eq!(reply(1, Some(Value::Null), None), empty);
         assert_eq!(
-            v(&Out::Reply {
-                id: 1,
-                ok: Some(Value::Null),
-                err: None
-            }),
-            json!({ "type": "reply", "id": 1, "ok": null })
-        );
-        assert_eq!(
-            v(&Out::Reply {
-                id: 2,
-                ok: None,
-                err: Some(Problem::CodeNotFound)
-            }),
+            reply(2, None, Some(Problem::CodeNotFound)),
             json!({ "type": "reply", "id": 2, "err": { "kind": "codeNotFound" } })
         );
         assert_eq!(
@@ -1471,10 +1474,8 @@ mod tests {
             WsMessage::Text(t) => serde_json::from_str::<Value>(&t).unwrap(),
             m => panic!("{m:?}"),
         };
-        assert_eq!(
-            next().await,
-            json!({ "type": "server", "state": { "state": "connecting" } })
-        );
+        let connecting = json!({ "type": "server", "state": { "state": "connecting" } });
+        assert_eq!(next().await, connecting);
         for m in [
             r#"{"id":1,"cmd":"appInfo"}"#,
             r#"{"id":2,"cmd":"ping"}"#,
@@ -1482,6 +1483,8 @@ mod tests {
             r#"{"id":4,"cmd":"nope"}"#,
             r#"{"cmd":"input","sid":9,"events":[]}"#,
             r#"{"id":5,"cmd":"ping"}"#,
+            r#"{"cmd":"disconnect","sid":9}"#,
+            r#"{"id":6,"cmd":"disconnect","sid":9}"#,
         ] {
             to_service.send(WsMessage::Text(m.into())).unwrap();
         }
@@ -1491,27 +1494,24 @@ mod tests {
             ])))
             .unwrap();
         let mut replies = Vec::new();
-        while replies.len() < 5 {
+        while replies.len() < 6 {
             let m = next().await;
             if m["type"] == "reply" {
                 replies.push(m);
             }
         }
-        assert_eq!(
-            replies[0],
-            json!({ "type": "reply", "id": 1, "ok": { "version": "1" } })
-        );
-        assert_eq!(replies[1], json!({ "type": "reply", "id": 2, "ok": null }));
-        assert_eq!(
-            replies[2],
-            json!({ "type": "reply", "id": 3, "err": { "kind": "noSession" } })
-        );
+        let ok = |id, ok: Value| json!({ "type": "reply", "id": id, "ok": ok });
+        assert_eq!(replies[0], ok(1, json!({ "version": "1" })));
+        assert_eq!(replies[1], ok(2, Value::Null));
+        let missing = json!({ "type": "reply", "id": 3, "err": { "kind": "noSession" } });
+        assert_eq!(replies[2], missing);
         assert_eq!(
             (&replies[3]["id"], &replies[3]["err"]["kind"]),
             (&json!(4), &json!("failed"))
         );
         // 不带 id 的输入没有回复
-        assert_eq!(replies[4], json!({ "type": "reply", "id": 5, "ok": null }));
+        assert_eq!(replies[4], ok(5, Value::Null));
+        assert_eq!(replies[5], ok(6, json!("localTransportClosed")));
         to_service.send(WsMessage::Close).unwrap();
         served.await.unwrap().unwrap();
     }

@@ -9,9 +9,7 @@ import { createTestServer } from "./vite-test-cache.ts";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const primary = "primary.example:443";
 const secondary = "secondary.example:443";
-const quality: QualitySettings = {
-  fps: 30, bitrateKbps: 4000, maxShort: 1080, adaptive: true, codec: "h264",
-};
+const quality: QualitySettings = { fps: 30, bitrateKbps: 4000, maxShort: 1080, adaptive: true, codec: "h264" };
 
 async function setup(t: TestContext, flag: "0" | "1", excluded: string[] = []) {
   const calls: string[] = [];
@@ -24,9 +22,10 @@ async function setup(t: TestContext, flag: "0" | "1", excluded: string[] = []) {
     return {
       id: `fixture-${++nextId}`, server, code, mode, initialMode: mode, state,
       kind: mode === "terminal" ? "terminal" : "desktop",
-      settings: quality, sid: null, hostName: code,
-      setVisible() {},
-      setForeground() {},
+      settings: quality, hostName: code, sid: state === "live" ? nextId : null,
+      hostKey: state === "live" ? code.padStart(64, "a") : null, viewOnly: mode === "viewOnly",
+      displays: [{ index: 0, name: "Screen" }], shown: [0], currentDisplay: 0, allDisplays: false,
+      scaleMode: "fit", zoom: 1, setVisible() {}, setForeground() {},
       dispose() { calls.push(`dispose:${this.id}`); },
       async open() {
         calls.push(`open:${mode}:${code}`);
@@ -82,9 +81,7 @@ async function setup(t: TestContext, flag: "0" | "1", excluded: string[] = []) {
   t.after(() => { delete globals.__reteTabLimitFixture; });
 
   const vite = await createTestServer({
-    root,
-    configFile: false,
-    envDir: false,
+    root, configFile: false, envDir: false,
     define: { "import.meta.env.VITE_RETE_TABS": JSON.stringify(flag) },
     appType: "custom",
     server: { middlewareMode: true, ws: false, watch: null },
@@ -134,9 +131,7 @@ async function setup(t: TestContext, flag: "0" | "1", excluded: string[] = []) {
   }
 
   function fill(slots: number) {
-    while (store.get().sessions.length < slots) {
-      seed(String(100000 + store.get().sessions.length));
-    }
+    while (store.get().sessions.length < slots) seed(String(100000 + store.get().sessions.length));
     store.setView("home");
   }
 
@@ -203,6 +198,7 @@ test("the eighth mixed tab fits, including parked, waiting and retained closed t
   assert.equal(store.get().parkedTabs, parkedTabs);
   assert.deepEqual(calls, []);
 
+  Object.assign(parked, { state: "closed", sid: null });
   closeTab(parked.id);
   await openTerminal("200003");
   assert.equal(store.get().sessions.length, 8);
@@ -215,9 +211,15 @@ test("full capacity permits same-mode reuse and closed replacement", async (t) =
   const active = seed("200001");
   store.parkTab(active);
   const closed = seed("200002", "viewOnly", "closed");
+  store.parkTab(closed);
+  const stale = seed("200003");
+  stale.sid = null;
+  store.parkTab(stale);
   fill(8);
   const original = store.get().sessions;
-
+  await openSession(stale.code, quality);
+  assert.equal(store.get().view, "home");
+  assert.ok(store.get().parkedTabs.includes(stale));
   setLang("en");
   await openSession(active.code, quality, { mode: "viewOnly" });
   assertLimit(store.get().draft, "en");
@@ -235,6 +237,8 @@ test("full capacity permits same-mode reuse and closed replacement", async (t) =
   const current = store.get().sessions;
   assert.deepEqual(current.slice(0, -1), original.filter((tab) => tab !== closed));
   assert.equal(current.length, 8);
+  assert.ok(!store.get().parkedTabs.includes(closed));
+  assert.notEqual(current.at(-1), closed);
   assert.equal(current.at(-1)?.code, closed.code);
   assert.deepEqual(calls, [`dispose:${closed.id}`, "construct:viewOnly:200002", "open:viewOnly:200002"]);
 });

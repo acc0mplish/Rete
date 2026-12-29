@@ -63,6 +63,7 @@ import * as media from "./media";
 import { AudioOutput } from "./audio";
 import type { MicCapture, MicError } from "./mic";
 import type { CameraCapture, CameraError } from "./camera";
+import { disconnectParked, type PendingOpen } from "./hidden-close";
 import { ConnectionAttempt } from "./connection-attempt";
 import { extensionResolution, oriented, validVirtualLayout, type ExtensionChoice, type Orientation } from "./connection-form";
 import { watchLocalScreen } from "./local-screen";
@@ -392,6 +393,7 @@ export class RemoteSession implements GamepadTarget {
   syncStats: AvSyncStats = { skewMs: null, videoDelayMs: 0, extraMs: 0 };
   retries = 0;
   /** 这个标签里连上过：之后重连凭证作废了（对方断开过所有控制端）就不再自动重连，见 connect */
+  get transportEpoch() { return this.link?.transportEpoch; }
   private connectedOnce = false;
 
   /** 连上了（第一次和每次重连）：记进我的设备 */
@@ -449,6 +451,9 @@ export class RemoteSession implements GamepadTarget {
   private qualityHello = false;
   private presetBaseline: QualitySettings | null = null;
   private disposed = false;
+  private hiddenClosed?: () => void;
+  private acknowledgedClose = false;
+  pendingConnect?: PendingOpen;
   private retryTimer: number | undefined;
   /** 控制码（数字），用来认出 hostOnline 通知 */
   private readonly codeNum: number;
@@ -502,6 +507,7 @@ export class RemoteSession implements GamepadTarget {
 
   // 输入
   private interactive = false;
+  private tabHidden = false;
   /** 新会话握手时还没加入标签列表，默认它会被选中。 */
   private mainVideo: VideoMode = store.get().consoleHidden ? "paused" : "active";
   private videoMode = this.mainVideo;
@@ -688,7 +694,7 @@ export class RemoteSession implements GamepadTarget {
     const input = new RemoteInput(
       screen,
       // 入队和发送时都检查，包括失焦时的 releaseAll、菜单快捷键以及所有弹出窗口。
-      () => !this.viewOnly && (!this.extension || this.extensionState === "on") && this.sid !== null && !this.disposed,
+      () => !this.tabHidden && !this.viewOnly && (!this.extension || this.extensionState === "on") && this.sid !== null && !this.disposed,
       (events) => {
         const typed = this.pendingTypedText;
         if (screen === this.screen && typed && this.typedTextConnection(typed.toolbar) !== typed.connection) {
@@ -751,8 +757,7 @@ export class RemoteSession implements GamepadTarget {
   private emit() {
     this.reconcileViewerFit();
     // 弹出窗口里的画面：连着的时候就能操作（主窗口的由 CanvasHost 管，见 setInteractive）
-    const live = !this.annotating && !this.viewOnly && this.state === "live" && !this.disposed && (!this.application || this.appInteractive);
-    for (const d of this.popouts.values()) if (d.input.interactive !== live) d.input.interactive = live;
+    this.syncPopoutInput();
     this.version++;
     for (const l of this.listeners) l();
   }
@@ -761,13 +766,14 @@ export class RemoteSession implements GamepadTarget {
 
   /** 建立连接。首次连接失败会抛出错误。 */
   async start(): Promise<void> {
-    const gen = this.attempt.begin();
+    if (this.hiddenClosed || this.disposed) return;
+    const gen = this.attempt.begin(), pending: PendingOpen = this.pendingConnect = {};
     this.viewerFrame = false;
     this.clearQualityConnection();
     this.qualityReports = null;
     // 重连后旧连接的事件可能还会到达，按 gen 丢掉（画面、声音由 Worker 按连接分开：新的连接从头开始）
     const onEvent = (ev: SessionEvent) => {
-      if (this.attempt.accepts(gen)) this.onEvent(ev);
+      if (this.attempt.accepts(gen) && (!this.hiddenClosed || ev.type === "closed")) this.onEvent(ev);
     };
     this.hostPlatform = null;
     this.viewOnlyLocked = null;
@@ -842,9 +848,7 @@ export class RemoteSession implements GamepadTarget {
           ...(this.viewOnly && { viewOnly: true }),
           ...(this.application && { application: true }),
         },
-        this.view,
-        onEvent,
-        clipboard,
+        this.view, onEvent, clipboard,
       );
     } catch (e) {
       // A Closed event already decided whether to retry. An old failure must
@@ -855,11 +859,18 @@ export class RemoteSession implements GamepadTarget {
       throw e;
     } finally {
       this.attempt.finish(gen);
+      if (this.pendingConnect === pending) this.pendingConnect = undefined;
+      pending.finish?.(info?.sid);
+      if (pending.retry && !pending.finish) void Promise.resolve().then(() => this.retryNow());
     }
     if (!this.attempt.accepts(gen) || this.disposed) {
-      this.command({ cmd: "disconnect", sid: info.sid });
+      if (!pending.finish) this.command({ cmd: "disconnect", sid: info.sid });
       return;
     }
+    this.acknowledgedClose = false;
+    this.sid = info.sid;
+    this.connectedOnce = true;
+    if (this.hiddenClosed) return;
     this.resume = info.resume;
     // 第一次连上（或者用户信任了新的身份）：记下对方的公钥，之后只认它；配对码用过了
     if (this.hostKey !== null && this.hostKey !== info.hostKey) {
@@ -868,8 +879,6 @@ export class RemoteSession implements GamepadTarget {
     this.hostKey = info.hostKey;
     this.safety = info.safety;
     this.pairing = null;
-    this.connectedOnce = true;
-    this.sid = info.sid;
     this.qualityConnectionId = nextQualityConnection++;
     this.nativeFailures = 0;
     if (clipboard && this.viewOnly) this.command({ cmd: "clipboardSync", sid: info.sid, enabled: false });
@@ -911,7 +920,7 @@ export class RemoteSession implements GamepadTarget {
     } catch (e) {
       if (toProblem(e).kind !== "kicked" || this.resume === null || this.disposed) throw e;
       this.resume = null;
-      if (this.connectedOnce) throw e;
+      if (this.connectedOnce || this.hiddenClosed) throw e;
       await this.start();
     }
   }
@@ -946,7 +955,7 @@ export class RemoteSession implements GamepadTarget {
    * 所以等对方的时候不用反复尝试，也不限次数。
    */
   private scheduleRetry(reason: Problem | null) {
-    if (this.disposed) return;
+    if (this.disposed || this.hiddenClosed) return;
     this.invalidateMonitorConnection();
     this.clearQualityConnection();
     this.qualityReports = null;
@@ -966,29 +975,32 @@ export class RemoteSession implements GamepadTarget {
       delay = this.onlineAt >= this.attemptAt ? 0 : WAIT_CHECK_MS;
     } else if (kind && GIVE_UP.has(kind)) {
       this.state = "closed";
-      this.emit();
-      return;
+      return this.emit();
     } else if (kind && NO_SERVER.has(kind)) {
       this.state = "reconnecting";
       delay = NO_SERVER_RETRY_MS;
     } else {
       if (this.retries >= MAX_RETRIES) {
         this.state = "closed";
-        this.emit();
-        return;
+        return this.emit();
       }
       this.state = "reconnecting";
       delay = Math.min(1000 * 2 ** Math.min(this.retries, 3), 8000);
       this.retries++;
     }
     this.emit();
-    this.retryTimer = window.setTimeout(() => this.retryNow(), delay);
+    if (!this.hiddenClosed && !this.disposed) this.retryTimer = window.setTimeout(() => this.retryNow(), delay);
   }
 
   private retryNow() {
     clearTimeout(this.retryTimer);
     this.retryTimer = undefined;
-    if (this.disposed || this.attempt.attempting) return;
+    if (this.disposed || this.hiddenClosed || this.attempt.attempting) return;
+    // Closed can invalidate an attempt before its reply delivers a late SID.
+    if (this.pendingConnect) {
+      this.pendingConnect.retry = true;
+      return;
+    }
     this.connect().catch((e) => this.scheduleRetry(toProblem(e)));
   }
 
@@ -1017,7 +1029,7 @@ export class RemoteSession implements GamepadTarget {
 
   /** 手动重连（关闭状态下） */
   reconnect() {
-    if (this.disposed) return;
+    if (this.disposed || this.hiddenClosed) return;
     this.invalidateMonitorConnection();
     this.clearQualityConnection();
     if (!this.attempt.attempting) this.qualityReports = null;
@@ -1026,7 +1038,13 @@ export class RemoteSession implements GamepadTarget {
     this.emit();
     this.retryNow();
   }
-
+  requestHiddenDisconnect(confirm: () => void) {
+    this.hiddenClosed = confirm;
+    clearTimeout(this.retryTimer);
+    const unopened = () => this.connectedOnce === false && this.sid === null && this.state !== "live"
+      && !this.pendingConnect && !this.attempt.attempting;
+    return disconnectParked(this, this.link, confirm, () => this.acknowledgedClose, () => this.disposed, unopened);
+  }
   dispose() {
     this.disposed = true;
     this.invalidateMonitorConnection();
@@ -1278,7 +1296,8 @@ export class RemoteSession implements GamepadTarget {
         this.cursorVisible = true;
         this.cursorInFrame = false;
         if (this.application) this.clearApplication();
-        if (ev.retry) {
+        this.acknowledgedClose = ev.retry === true || ev.retry === false;
+        if (ev.retry && !this.hiddenClosed) {
           this.scheduleRetry(ev.reason);
         } else {
           // 对方主动断开：不自动重连
@@ -1296,6 +1315,7 @@ export class RemoteSession implements GamepadTarget {
           this.emit();
         }
         this.applyCursor();
+        if (ev.retry === false) this.hiddenClosed?.();
         return;
     }
     this.reconcileViewerFit();
@@ -2397,7 +2417,36 @@ export class RemoteSession implements GamepadTarget {
     this.emit();
   }
 
+  private syncPopoutInput() {
+    const live = !this.tabHidden && !this.annotating && !this.viewOnly && this.state === "live"
+      && this.sid !== null && !this.disposed && (!this.application || this.appInteractive);
+    for (const { input, popout, name } of this.popouts.values()) {
+      const enabled = live && !popout.closed && !popout.hidden && !popout.win?.closed &&
+        this.shown.some((index, stream) => this.canvasHome[stream] === popout && this.displays[index]?.name === name);
+      if (input.interactive !== enabled) input.interactive = enabled;
+    }
+  }
+
+  setTabHidden(hidden: boolean) {
+    if (this.tabHidden === hidden) return;
+    this.tabHidden = hidden;
+    if (hidden) {
+      // Discard queued input on every surface before sending a single session-wide release.
+      for (const input of this.inputs) {
+        input.interactive = false;
+        input.reset();
+      }
+      for (const d of this.popouts.values()) d.app?.cancel();
+      if (this.sid !== null && !this.disposed && !this.viewOnly && (!this.extension || this.extensionState === "on")) {
+        this.command({ cmd: "input", sid: this.sid, events: [{ type: "releaseAll" }] });
+      }
+      this.setInteractive(false);
+    }
+    this.emit();
+  }
+
   setInteractive(v: boolean) {
+    v = v && !this.tabHidden;
     // 主画面仍可放大、滚动、增强；仅关闭发往对方的输入。
     const changed = this.interactive !== v;
     this.interactive = v;
@@ -2946,7 +2995,7 @@ export class RemoteSession implements GamepadTarget {
         d.app = new WindowClass(this.appWindow, popout.viewport, (action) => {
           void frames.app(popout.label, action).catch(() => {});
         }, (size) => {
-          if (this.disposed || this.sid === null || !this.appInteractive || !this.appWindow
+          if (this.tabHidden || this.disposed || this.sid === null || !this.appInteractive || !this.appWindow
             || this.popouts.get(name) !== d || popout.hidden) return false;
           this.command({ cmd: "application", sid: this.sid, window: this.appWindow.id, size });
           return true;
@@ -2957,7 +3006,7 @@ export class RemoteSession implements GamepadTarget {
       else void this.appRemote().then((entry) => bind(entry.ApplicationWindow)).catch(() => {});
       // 切到另一个应用后，用户用 Alt+Tab 切回来也应能直接打字；不要在后台反复抢焦点。
       popout.onFocus = () => {
-        if (this.appState === "inactive") this.requestActivation();
+        if (!this.tabHidden && this.appState === "inactive") this.requestActivation();
       };
     }
     // 用户关掉了窗口：放回主窗口
@@ -2972,11 +3021,12 @@ export class RemoteSession implements GamepadTarget {
     };
     popout.onVisibilityChange = () => {
       this.syncVideo();
+      this.syncPopoutInput();
       if (!d.app) return;
       if (popout.hidden) d.app.cancel();
       else {
         d.app.restored(popout.viewport);
-        if (this.appState === "minimized") this.requestActivation();
+        if (!this.tabHidden && this.appState === "minimized") this.requestActivation();
       }
     };
     popout.onChange = () => {
@@ -3193,7 +3243,7 @@ export class RemoteSession implements GamepadTarget {
     return textSendConnection({
       allowed: this.typedTextBuildAllowed(),
       connection: this.hostKey ? this.qualityConnection : null,
-      active: this.foreground && !st.consoleHidden && !st.confirm && st.view === this.id
+      active: !this.tabHidden && this.foreground && !st.consoleHidden && !st.confirm && st.view === this.id
         && st.sessions.find((session) => session.id === st.view) === this && !st.parkedTabs.includes(this)
         && toolbar.isConnected && root !== null && toolbar.parentElement === root,
       interactive: this.interactive && this.mainVideo === "active" && this.mode === "desktop" && !this.extension
@@ -3313,7 +3363,7 @@ export class RemoteSession implements GamepadTarget {
 
   /** 等 hello 和连接结果都到了再占用系统快捷键。主画面和独立窗口还要各自判断焦点。 */
   get canCaptureKeyboard() {
-    return this.state === "live" && this.sid !== null && !this.disposed && !this.viewOnly && !this.annotating && this.hostPlatform !== "ios"
+    return !this.tabHidden && this.state === "live" && this.sid !== null && !this.disposed && !this.viewOnly && !this.annotating && this.hostPlatform !== "ios"
       && (!this.extension || this.extensionState === "on") && (!this.application || this.appInteractive);
   }
 
@@ -3331,7 +3381,7 @@ export class RemoteSession implements GamepadTarget {
     this.focus();
   }
 
-  focus() { this.input.focus(); }
+  focus() { if (!this.tabHidden) this.input.focus(); }
   private releaseAll() { this.input.releaseAll(); }
   private enqueue(events: InputEvent[], urgent: boolean) { this.input.enqueue(events, urgent); }
 }
