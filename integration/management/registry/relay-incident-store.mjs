@@ -26,7 +26,7 @@ export function createRelayIncidentStore({ db, devices, outages, transact }) {
     const legacy = initialize(db)
     const hasBindings = db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'relay_incident_binding'").get()
     const writeOne = checkedIncidentWriter(db)
-    const active = reconcileIncidentBindings(db, devices, legacy, writeOne)
+    const { active, episodes } = reconcileIncidentBindings(db, devices, legacy, writeOne)
     const readPool = createIncidentPoolReader(db, devices)
     const findOutage = db.prepare('SELECT active, generation FROM site_review_outage WHERE site = ?')
     const find = db.prepare('SELECT * FROM relay_incident WHERE binding = ?')
@@ -57,12 +57,14 @@ export function createRelayIncidentStore({ db, devices, outages, transact }) {
       const current = sample.get(binding)
       if (row) verifyIncidentSample(row, current)
       else if (current?.status === 'failed') unavailable()
-      return { pool, row }
+      return { pool, row, episode: episodes.read(binding, Boolean(row)) }
     }
 
     function persist(saved, pool, previous, next) {
       const { binding } = saved
+      const verifyEpisode = episodes.change(binding, episodes.read(binding, Boolean(previous)), Boolean(next))
       const verify = () => {
+        verifyEpisode()
         const actual = find.get(binding)
         if (readPool(saved, actual) !== pool || incidentSnapshot(actual) !== incidentSnapshot(next)) unavailable()
       }
@@ -102,6 +104,7 @@ export function createRelayIncidentStore({ db, devices, outages, transact }) {
     }
 
     return {
+      episode: saved => waiting(saved).episode,
       write(saved, sequence, receivedAt, observation) {
         const { pool, row: previous } = waiting(saved)
         if (observation && (!validPool(pool) || observation.pool !== pool ||

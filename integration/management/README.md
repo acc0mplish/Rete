@@ -1215,3 +1215,18 @@ export RETE_MANAGED_QUALITY='{"server":"relay.example.org:7383","quality":{"fps"
 중계 주소와 포트가 정확히 일치하면 해당 중계의 모든 새 데스크톱 연결에 지정 품질이 우선한다. 지정 코덱을 지원하지 않으면 연결을 시작하지 않는다. 같은 제어 코드라도 다른 중계에서는 개인 설정을 사용한다. 공유 중계나 개인·조직 혼용 계정에는 적용하지 않는다. 관리 연결의 품질은 개인 저장값을 덮어쓰지 않는다. `store.ts`는 최근 연결의 품질 설정을 메모리에 유지한다. 최근 연결에서 데스크톱을 다시 열면 초기 품질 정책을 다시 적용한다.
 
 설정은 배포본에서 볼 수 있으므로 기기 코드·키·인증 정보·사용자 입력을 넣지 않는다. 변경하거나 해제하려면 설정을 수정하거나 환경 변수를 제거한 뒤 재빌드하고 재배포한다. 적용 범위는 연결 시작 품질까지다. 세션 중 품질 변경과 네트워크 접근은 제한하지 않는다. 서명된 원격 정책 발행·회수(#65)는 별도이며 이 기능에 별도 과금은 없다.
+
+## 관리자별 중계 장애 알림 확인 (PRD-339)
+
+조직 관리자는 관리자 전용 `/api/management/relay-notices`로 중계 장애 묶음과 기기별 상세를 조회하고, 자신이 아직 확인하지 않은 묶음을 확인 처리한다. 모든 요청은 기존 세션·허용 사업장·`X-Rete-Scope-Revision` 확인을 거치며 서비스 토큰은 사용할 수 없다. 시간은 UTC ISO 밀리초이고 `pool`은 1~65535 정수다. 개인 모드와 기존 `/relay-alerts`·`/relay-incidents` 응답은 바뀌지 않는다.
+
+- **사건과 묶음**: `revision`은 중계 번호와 현재 허용 대상의 안정적인 사건 ID 집합으로 만든 소문자 64자리 16진수다. 같은 기기의 반복 실패·상태 전환·재시작은 같은 사건이며, 복구 대기 해제 뒤의 재실패, 기기 교체·사업장 이동 후의 실패는 새 사건이다. 같은 중계에 대기 중인 대상이 하나라도 있으면 한 묶음으로 본다. `unread`는 그 관리자가 아직 확인하지 않은 현재 사건 수이며 다른 관리자의 확인은 영향을 주지 않는다.
+- **목록 조회**: 쿼리 없이 `GET /api/management/relay-notices`를 보내면 정확히 `{scopeRevision,asOf,items:[{pool,revision,affected,unread,lastFailureAt}]}`를 반환한다. `items`는 `pool` 오름차순이며 중복이 없고, `affected`는 양의 안전 정수, `unread`는 0~`affected`, `lastFailureAt`은 `asOf` 이하다.
+- **상세 조회**: `GET /api/management/relay-notices?pool=9&revision=...&offset=0`은 정확히 `{scopeRevision,asOf,pool,revision,affected,offset,unread,items:[{id,generation,siteId,state,lastFailureAt,acknowledged}]}`를 반환한다. 그룹과 세부 항목에 다른 키를 더하지 않는다. `offset`은 0 이상 20의 배수이며 `affected` 미만이고, 기기 ID의 바이너리 오름차순으로 정확히 `min(20,affected-offset)`개를 반환한다. `state`는 `failed|confirming|unknown|outage|suspended`, `acknowledged`는 불리언이며 시각·세대·상태는 조회 시점 값이다. 형식이 유효한 상세 요청에서는 묶음·`revision` 불일치(`409 stale-review`)가 `offset` 범위 초과(`400 invalid-query`)보다 우선한다.
+- **확인**: 쿼리 없는 `POST /api/management/relay-notices`에 정확히 `{"pool":9,"revision":"..."}` JSON을 보내면 정확히 `{scopeRevision,pool,revision,affected,acknowledged:true}`를 반환한다. 서버는 현재 미확인 사건만 저장하므로 상세 조회 없이 보내도 미확인분에만 적용된다. 같은 요청을 반복하면 같은 결과를 반환하고 확인·변경 감사를 중복 기록하지 않는다. 예전 대상이거나 대상이 없으면 상세·확인이 `409 stale-review`, 그 밖의 잘못된 입력은 `400 invalid-query`, 잘못된 `Content-Type`은 `415`다. 권한 밖 기기의 정보는 응답에 드러나지 않는다.
+- **감사와 무결성**: 성공한 조회마다 `relay_notice_read_audit`에 한 행을 저장하고, 확인은 `actorHash`와 사건당 하나의 `relay_notice_ack` 및 새 확인이 생긴 요청당 하나의 `relay_notice_ack_audit` 행을 같은 트랜잭션에서 기록한다. 확인 감사에는 요청별 신규 사건의 정렬된 ID 집합이 남아 독립 대조가 가능하다. 쓰기·대조·무결성 검사에 실패하면 전체를 롤백하고 `503 unavailable`을 반환한다. 감사에는 원문 계정·기기 ID나 주소를 저장하지 않는다. 사건 UUID 이관은 최초 도입 때만 허용하며, 도입 후 유실된 UUID는 새로 발급하지 않고 원래 식별자를 복원할 수 없으면 `503 unavailable`이다. 같은 건수의 사건 바꿔치기·누락도 조회와 재시작 시 거부한다.
+- **복구 절차**:
+  - `409 stale-review`이면 이전 결과를 다시 쓰지 말고 목록을 새로 조회해 현재 `revision`·`affected`·`unread`를 확인한다. 상세의 `unread`·`affected`가 목록과 다르면 확인·이동을 멈추고 전체를 다시 조회한다. 같은 관리자의 다른 탭에서 확인했을 수 있으며, 다시 확인한 사건에만 최신 `revision`으로 확인을 다시 보낸다.
+  - `400 invalid-query`·`415`이면 쿼리·본문·`Content-Type`을 고쳐 다시 보낸다. `401`·`403`이면 세션과 사업장 범위를 확인하고 `/me`를 다시 받아 `X-Rete-Scope-Revision`을 갱신한다.
+  - `503 unavailable`이면 결과를 표시하거나 확인을 성공으로 간주하지 않는다. 로컬 DB·감사 쓰기·등록부 무결성을 점검하고, 검증된 백업에서 원래 사건 식별자를 복원한다. 임의로 새 UUID를 만들거나 감사 행을 직접 고치지 않는다. 원인이 해소되면 목록과 상세를 다시 조회하고 여전히 미확인인 사건만 다시 확인한다.
+- **범위와 제한**: 이 기능은 관리자 개인별 읽음 여부와 묶음 단위 확인만 다룬다. 장애 원인 해결·담당 지정·이메일·웹훅 발송·실제 중계 진단·장애 종료 이력은 범위 밖이다. 확인은 해당 관리자에게만 적용되며 조회 시점 스냅샷이므로 이후 상태나 복구 여부를 보증하지 않는다. 콘솔은 상세 기기 ID를 ASCII 오름차순으로 비교하며 오류 뒤 재조회하기 전에는 이전 결과를 재사용하지 않는다. 감사 대조는 로컬 DB 범위이며 DB 전체를 동일하게 조작한 경우와 외부 원장 보관은 이번 범위 밖이다.

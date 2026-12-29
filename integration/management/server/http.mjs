@@ -170,7 +170,7 @@ async function readBody(req, limit, invalidCode) {
   });
 }
 
-async function readJson(req, limit, invalidCode, flatFieldCount) {
+export async function readJson(req, limit, invalidCode, flatFieldCount) {
   if (Number(req.headers['content-length']) > limit) {
     throw new RequestError(413, 'body-too-large');
   }
@@ -189,7 +189,7 @@ async function readJson(req, limit, invalidCode, flatFieldCount) {
   }
 }
 
-function hasJsonType(req) {
+export function hasJsonType(req) {
   return /^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(req.headers['content-type'] ?? '');
 }
 

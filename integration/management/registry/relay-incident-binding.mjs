@@ -1,4 +1,5 @@
 import { currentRelayDevice } from './relay-alert-store.mjs'
+import { createRelayEpisodes } from './relay-episodes.mjs'
 import { isOperationId } from './receipts.mjs'
 import { unavailable, validPool } from './relay-incident-state.mjs'
 
@@ -26,6 +27,7 @@ export function reconcileIncidentBindings(db, devices, legacy, write) {
       expected_incident TEXT
     ) STRICT;
   `)
+  const episodes = createRelayEpisodes(db, write)
   const active = db.prepare(`
     SELECT a.binding, a.site, i.id, i.generation, i.fingerprint, i.sequence, i.received_at,
       c.suspended AS report_suspended, c.revision AS report_control_revision
@@ -53,7 +55,9 @@ export function reconcileIncidentBindings(db, devices, legacy, write) {
     if (!isOperationId(binding)) unavailable()
     const row = findIncident.get(binding)
     if ((row && row.pool !== pool) || (!legacy && incidentSnapshot(row) !== expected_incident)) unavailable()
+    const episode = episodes.read(binding, expected_incident !== null)
     if (expected.get(binding) !== pool) {
+      episodes.change(binding, episode, false)
       if (row) write(removeIncident, binding)
       write(removePool, binding)
       if (findIncident.get(binding)) unavailable()
@@ -67,7 +71,7 @@ export function reconcileIncidentBindings(db, devices, legacy, write) {
     expected.delete(binding)
   }
   if (expected.size || orphan.get()) unavailable()
-  return active
+  return { active, episodes }
 }
 
 function configuredPool(devices, saved) {

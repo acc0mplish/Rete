@@ -2,6 +2,7 @@ import { actorHash, isOperationId } from './receipts.mjs'
 import { createRelayAlertStore, createRelayReadAudit, currentRelayDevice } from './relay-alert-store.mjs'
 import { createRelayIncidentStore } from './relay-incident-store.mjs'
 import { createRelayIncidentReader } from './relay-incidents.mjs'
+import { createRelayNotices } from './relay-notices.mjs'
 import { fail } from './validation.mjs'
 
 const windowMs = 300_000
@@ -36,14 +37,17 @@ function observationTime(sample, saved, pool) {
 export function createRelayAlerts({
   db, organizationId, scope, transact, devices, outages, readScopedDevices, checkActiveBinding,
 }) {
-  const { samples, incidents, readIncidents } = transact(() => {
+  const { samples, incidents, readIncidents, notices } = transact(() => {
     const withinTransaction = operation => operation()
     const samples = createRelayAlertStore(db, devices, withinTransaction)
     const incidents = createRelayIncidentStore({ db, devices, outages, transact: withinTransaction })
     const readIncidents = createRelayIncidentReader({
       db, organizationId, scope, transact, readScopedDevices, checkActiveBinding, project: incidents.project,
     })
-    return { samples, incidents, readIncidents }
+    const notices = createRelayNotices({
+      db, organizationId, scope, transact, readScopedDevices, checkActiveBinding, incidents,
+    })
+    return { samples, incidents, readIncidents, notices }
   })
   const { find, remove, save } = samples
   const audit = createRelayReadAudit(db, organizationId)
@@ -113,5 +117,13 @@ export function createRelayAlerts({
     }
   }
 
-  return { write, read, readIncidents }
+  return {
+    write,
+    readers: {
+      relayAlerts: read,
+      relayIncidents: readIncidents,
+      relayNotices: notices.read,
+      ackRelayNotice: notices.ack,
+    },
+  }
 }

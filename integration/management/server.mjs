@@ -15,7 +15,7 @@ import {
   reportControlBody, reportLeaseBody, reportReadinessBody, reportWatchBody, RequestError, serveStatic, siteReviewBody, target, teamBookBody,
   validClientQuery, validOperationId, watchBatchBody, watchRetryBody,
 } from './server/http.mjs';
-import { hasBody, relayAlertsRoute } from './server/relay-alerts-route.mjs';
+import { hasBody, relayRouteFor } from './server/relay-alerts-route.mjs';
 import {
   hasServiceBearer, SERVICE_INVENTORY_PATH, SERVICE_POLICY_PATH, SERVICE_WATCHES_PATH,
   serviceInventoryRoute, servicePolicyRoute, serviceWatchesRoute,
@@ -246,9 +246,9 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
     if ((path === API || path.startsWith(`${API}/`)) && hasServiceBearer(req)) {
       return rejectRequest(res, 401, 'unauthenticated');
     }
-    if (path === `${API}/relay-alerts` || path === `${API}/relay-incidents`) {
-      return relayAlertsRoute(registry, () => authorizedMember(auth, registry, req, true), req, res, path, params);
-    }
+    const relayRoute = relayRouteFor(path);
+    if (relayRoute) return relayRoute(registry, () => authorizedMember(auth, registry, req, true),
+      req, res, path, params, origin);
     if (path === `${API}/my-logins`) {
       if (req.method !== 'GET' && req.method !== 'POST') return rejectRequest(res, 404, 'not-found');
       const member = authorizedMember(auth, registry, req);

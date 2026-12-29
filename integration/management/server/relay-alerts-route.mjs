@@ -1,7 +1,15 @@
 import { json, rejectRequest } from './http.mjs';
+import { hasBody, relayNoticesRoute } from './relay-notices-route.mjs';
+export { hasBody };
 
-export function hasBody(req) {
-  return req.headers['transfer-encoding'] !== undefined || Number(req.headers['content-length']) > 0;
+const relayRoutes = new Map([
+  ['/api/management/relay-alerts', relayAlertsRoute],
+  ['/api/management/relay-incidents', relayAlertsRoute],
+  ['/api/management/relay-notices', relayNoticesRoute],
+]);
+
+export function relayRouteFor(path) {
+  return relayRoutes.get(path);
 }
 
 export function relayAlertsRoute(registry, authorize, req, res, path, params) {
