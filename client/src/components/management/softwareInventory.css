@@ -1,0 +1,58 @@
+.software-inventory {
+  display: grid;
+  gap: var(--klic-component-field-spacing-internal, .5rem);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  padding: var(--klic-component-field-spacing-internal, .5rem);
+}
+
+.software-inventory form,
+.software-inventory label {
+  display: grid;
+  gap: var(--klic-component-field-spacing-internal, .5rem);
+}
+
+.software-inventory input,
+.software-inventory button {
+  box-sizing: border-box;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  min-block-size: var(--klic-component-button-size-default-height, 2rem);
+  font: inherit;
+}
+
+.software-inventory button {
+  justify-self: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.software-inventory input {
+  inline-size: 100%;
+  color: var(--klic-component-block-color-text, CanvasText);
+  background: var(--klic-component-block-color-surface, Canvas);
+  border: 1px solid var(--klic-component-block-color-control-border, GrayText);
+  padding-inline: var(--klic-component-field-spacing-internal, .5rem);
+}
+
+.software-inventory input:focus-visible,
+.software-inventory button:focus-visible {
+  outline: 2px solid var(--accent, Highlight);
+  outline-offset: 2px;
+}
+
+.software-inventory ul {
+  padding-inline-start: 1.25em;
+}
+
+.software-inventory li + li {
+  margin-block-start: var(--klic-component-field-spacing-internal, .5rem);
+}
+
+.software-inventory li > span {
+  display: block;
+}
+
+.software-inventory dd {
+  margin-inline-start: 1em;
+}
