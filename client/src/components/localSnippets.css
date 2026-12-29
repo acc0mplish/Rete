@@ -1,0 +1,88 @@
+.local-snippets {
+  --snippet-gap: var(--klic-component-field-spacing-internal, .5rem);
+  --snippet-border: var(--klic-component-block-color-border, var(--border));
+  min-inline-size: 0;
+  padding: var(--snippet-gap);
+  border: 1px solid var(--snippet-border);
+  border-radius: var(--klic-component-card-radius-default, var(--r-md));
+  background: var(--klic-component-block-color-surface, var(--well));
+  color: var(--klic-component-block-color-text, var(--text));
+  overflow-wrap: anywhere;
+}
+
+.local-snippets summary {
+  cursor: pointer;
+  padding: var(--snippet-gap);
+}
+
+.local-snippets__body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--snippet-gap);
+  padding: var(--snippet-gap);
+}
+
+.local-snippets p,
+.local-snippets ul {
+  margin: 0;
+}
+
+.local-snippets ul {
+  display: grid;
+  gap: var(--snippet-gap);
+  padding: 0;
+  list-style: none;
+}
+
+.local-snippets li {
+  display: grid;
+  gap: var(--snippet-gap);
+  border-block-start: 1px solid var(--snippet-border);
+  padding-block-start: var(--snippet-gap);
+}
+
+.local-snippets li p {
+  white-space: pre-wrap;
+}
+
+.local-snippets :is(input, textarea) {
+  box-sizing: border-box;
+  min-inline-size: 0;
+  inline-size: 100%;
+  padding: var(--snippet-gap);
+  border: 1px solid var(--klic-component-block-color-control-border, var(--border-2));
+  border-radius: var(--klic-component-card-radius-default, var(--r-md));
+  background: var(--klic-component-block-color-surface, var(--well));
+  color: inherit;
+  font: inherit;
+}
+
+.local-snippets textarea {
+  resize: vertical;
+}
+
+.local-snippets__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--snippet-gap);
+}
+
+.local-snippets__actions button {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.local-snippets [role="alert"] {
+  color: var(--klic-component-block-color-danger, var(--bad));
+}
+
+.local-snippets [role="status"]:empty {
+  margin-block-start: calc(-1 * var(--snippet-gap));
+}
+
+.local-snippets :focus-visible {
+  outline: 2px solid var(--klic-component-interaction-focus-color, var(--primary, Highlight));
+  outline-offset: 2px;
+}

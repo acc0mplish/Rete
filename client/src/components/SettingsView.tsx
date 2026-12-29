@@ -60,6 +60,7 @@ import { entitlementView } from "../lib/entitlement";
 import { moduleUiRegistration, paidProductDisplay } from "../modules/ui-registry";
 
 const otpPolicy = typeof __RETE_OTP_POLICY__ === "undefined" ? null : __RETE_OTP_POLICY__;
+const LocalSnippets = import.meta.env.VITE_RETE_LOCAL_SNIPPETS === "1" ? lazy(() => import("./LocalSnippets")) : null;
 const OtpPolicyStatus = import.meta.env.RETE_DESKTOP && otpPolicy
   ? lazy(() => import("./OtpPolicyStatus"))
   : null;
@@ -247,8 +248,6 @@ function CopyButton({ text }: { text: string }) {
   );
 }
 
-// ───────────────────────── 通用 ─────────────────────────
-
 function GeneralPage() {
   const t = useT();
   const lang = useLang();
@@ -332,6 +331,7 @@ function GeneralPage() {
           </span>
         </Row>
       </Group>
+      {LocalSnippets && <Suspense fallback={null}><LocalSnippets /></Suspense>}
     </>
   );
 }
