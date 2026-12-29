@@ -15,6 +15,7 @@ import { build } from "vite";
 
 const result = await build({
   configFile: false, envFile: false, publicDir: false,
+  define: { "import.meta.env.RETE_CURSOR_ECHO_LAB_FIXTURE": "true" },
   cacheDir: process.argv[1], logLevel: "silent",
   build: {
     write: false,
@@ -123,6 +124,18 @@ async def exercise(context, bundle):
     async def enable(enabled):
         await page.evaluate("(enabled) => cursorFixture.setEnabled(enabled)", enabled)
 
+    async def configure(**overrides):
+        await page.evaluate("(options) => cursorFixture.configureLab(options)", {
+            "profileId": "web-console-web-server", "platform": "Web",
+            "role": "Local", "experimentEnabled": True, **overrides,
+        })
+
+    await enable(True)
+    await sample(80, 0)
+    await sample(120, 5)
+    await assert_markers(page, 120)
+    await enable(False)
+    await configure()
     await sample(80, 10)
     await sample(120, 20)
     await assert_markers(page, 120)
@@ -138,6 +151,16 @@ async def exercise(context, bundle):
     assert await page.evaluate("cursorFixture.hits") == []
     await page.mouse.click(80, 100)
     assert await page.evaluate("cursorFixture.hits") == [["actual-target", True, 80, 100]]
+    assert await page.evaluate("""() => {
+      const hitX = cursorFixture.hits[0][2];
+      const target = document.querySelector("#actual-target").getBoundingClientRect();
+      const centerX = (id) => {
+        const rect = document.getElementById(id).getBoundingClientRect();
+        return rect.left + rect.width / 2;
+      };
+      return [hitX - (target.left + target.width / 2),
+              Math.abs(centerX("actual") - hitX), Math.abs(centerX("predicted") - hitX)];
+    }""") == [0, 0, 40]
 
     await enable(False)
     await assert_markers(page, 80)
@@ -161,6 +184,28 @@ async def exercise(context, bundle):
         await sample(120, time + 30)
         await assert_markers(page, 120, 160)
 
+    for overrides, time in (
+        ({"profileId": "controller-linux"}, 170),
+        ({"role": "Controller"}, 210),
+        ({"experimentEnabled": False}, 250),
+    ):
+        await configure(**overrides)
+        await assert_markers(page, 120)
+        await sample(80, time)
+        await sample(120, time + 10)
+        await assert_markers(page, 120)
+        await configure()
+        await sample(80, time + 20)
+        await assert_markers(page, 80)
+        await sample(120, time + 30)
+        await assert_markers(page, 120, 160)
+
+    decision = await page.evaluate("cursorFixture.decision")
+    assert decision["module"] == "ui.cursor" and decision["status"] == "rejected"
+    assert decision["evidence"] == "synthetic-only"
+    assert decision["humanPerception"] == "not-tested"
+    assert decision["adoptionChecks"]["status"] == "skipped"
+    assert decision["adoptionChecks"]["reason"]
     assert await page.evaluate("window.policyViolations") == []
     assert not failures, failures
 
@@ -196,4 +241,4 @@ async def run():
 
 if __name__ == "__main__":
     asyncio.run(run())
-    print("PASS: 320px CursorEcho geometry, actual hit, reset, and transport isolation")
+    print("PASS: isolated 320px CursorEcho lab gate, target error, reset, and rejection")

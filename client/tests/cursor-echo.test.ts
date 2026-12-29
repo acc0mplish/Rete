@@ -1,8 +1,55 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { CursorEcho } from "../src/lib/cursor-echo.ts";
+import { canDisplayCursorEcho, CURSOR_ECHO_DECISION } from "../src/lib/cursor-echo-module.ts";
+import { APP_REGISTRY, REGISTRY } from "../src/generated/moduleRegistry.ts";
+import { MODULE_UI_REGISTRY } from "../src/modules/ui-registry.ts";
 
 const absolute = { surface: "a", mode: "absolute", clicking: false, dragging: false } as const;
+const webLab = {
+  scope: "isolated-lab", profileId: "web-console-web-server", platform: "Web",
+  role: "Local", experimentEnabled: true, localSelection: true,
+} as const;
+
+function readSeed(name: string) {
+  return JSON.parse(readFileSync(new URL(`../../crates/rete-module/seeds/${name}`, import.meta.url), "utf8"));
+}
+
+test("cursor echo uses the real free candidate and platform-specific Local profile owner", () => {
+  const catalog = readSeed("ux-candidates.json");
+  const matrix = readSeed("profile_matrix.json");
+  assert.equal(canDisplayCursorEcho(catalog, matrix), false);
+  assert.equal(canDisplayCursorEcho(catalog, matrix, webLab), true);
+  for (const [platform, profileId] of [
+    ["Windows", "controller-windows"], ["Macos", "controller-macos"], ["Linux", "controller-linux"],
+  ]) {
+    assert.equal(canDisplayCursorEcho(catalog, matrix, { ...webLab, platform, profileId }), true);
+  }
+  for (const overrides of [
+    { scope: "product" }, { scope: undefined }, { role: "Controller" }, { role: undefined },
+    { experimentEnabled: false }, { experimentEnabled: undefined },
+    { localSelection: false }, { localSelection: undefined },
+    { profileId: "controller-linux" }, { profileId: undefined }, { platform: "Server" },
+  ] as const) {
+    assert.equal(canDisplayCursorEcho(catalog, matrix, { ...webLab, ...overrides }), false);
+  }
+  assert.equal(canDisplayCursorEcho(catalog, {
+    cells: [{
+      id: webLab.profileId, platforms: ["Web"],
+      expected_units: [["core.ui-shell", "Local"], ["console.web", "Controller"]],
+    }],
+  }, webLab), false);
+  assert.equal(canDisplayCursorEcho({ candidates: [] }, matrix, webLab), false);
+
+  const id = CURSOR_ECHO_DECISION.module;
+  assert.ok(!REGISTRY.some((entry) => String(entry.id) === id));
+  assert.ok(!APP_REGISTRY.some((entry) => String(entry.id) === id));
+  assert.ok(!MODULE_UI_REGISTRY.some((entry) => String(entry.module) === id));
+  for (const cell of matrix.cells) {
+    assert.ok(!cell.expected_units.some(([module]: [string, string]) => module === id), cell.id);
+  }
+});
 
 function movingCursor() {
   const echo = new CursorEcho();
@@ -123,7 +170,7 @@ function metrics(errors: number[]) {
 
 test("synthetic delayed trace reports baseline and prediction error by phase", (t) => {
   const echo = new CursorEcho();
-  echo.setEnabled(true);
+  echo.setEnabled(canDisplayCursorEcho(readSeed("ux-candidates.json"), readSeed("profile_matrix.json"), webLab));
   echo.setContext(absolute);
   const delays = [30, 40, 50];
   const packets = Array.from({ length: 37 }, (_, index) => {
@@ -162,4 +209,10 @@ test("synthetic delayed trace reports baseline and prediction error by phase", (
   assert.ok(metrics(errors.reversal.prediction).maxPx > metrics(errors.reversal.baseline).maxPx);
   assert.ok(metrics(errors.stop.prediction).maxPx > metrics(errors.stop.baseline).maxPx);
   assert.equal(errors.stop.prediction.at(-1), 0);
+  assert.equal(CURSOR_ECHO_DECISION.status, "rejected");
+  assert.equal(CURSOR_ECHO_DECISION.evidence, "synthetic-only");
+  assert.equal(CURSOR_ECHO_DECISION.humanPerception, "not-tested");
+  assert.equal(CURSOR_ECHO_DECISION.adoptionChecks.status, "skipped");
+  assert.ok(CURSOR_ECHO_DECISION.adoptionChecks.reason);
+  t.diagnostic(JSON.stringify(CURSOR_ECHO_DECISION));
 });
