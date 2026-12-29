@@ -21,7 +21,9 @@ const labels = {
 };
 
 type Props = {
-  conversation: RoomConversationAccess;
+  conversation: Omit<RoomConversationAccess, "write"> & {
+    write(...args: Parameters<RoomConversationAccess["write"]>): boolean | Promise<boolean>;
+  };
   membership: RoomMembership;
   language: keyof typeof labels;
 };
@@ -31,10 +33,15 @@ export function RoomConversation({ conversation, membership, language }: Props) 
   const title = useId();
   const chatForm = useRef<HTMLFormElement>(null);
   const memoForm = useRef<HTMLFormElement>(null);
+  const owner = useRef(0);
+  const pending = useRef(new WeakMap<HTMLFormElement, Set<string>>());
+  const edits = useRef({ chat: 0, memo: 0 });
   const [feedback, setFeedback] = useState<{ rejected: boolean }>();
   const snapshot = useSyncExternalStore(conversation.subscribe, () => conversation.read(membership));
 
   useLayoutEffect(() => {
+    owner.current++;
+    pending.current = new WeakMap();
     chatForm.current?.reset();
     memoForm.current?.reset();
     setFeedback(undefined);
@@ -44,10 +51,32 @@ export function RoomConversation({ conversation, membership, language }: Props) 
     event.preventDefault();
     const form = event.currentTarget;
     const input = form.elements.namedItem("text");
-    const accepted = input instanceof HTMLTextAreaElement
-      && conversation.write(membership, kind, input.value);
-    if (accepted) form.reset();
-    setFeedback({ rejected: !accepted });
+    if (!(input instanceof HTMLTextAreaElement)) return;
+    const generation = owner.current;
+    const draft = input.value;
+    const revision = edits.current[kind];
+    const drafts = pending.current.get(form) ?? new Set<string>();
+    if (drafts.has(draft)) return;
+    pending.current.set(form, drafts);
+    drafts.add(draft);
+    function finish(accepted: boolean) {
+      drafts.delete(draft);
+      if (generation !== owner.current || edits.current[kind] !== revision ||
+          !form.isConnected || input !== form.elements.namedItem("text") ||
+          !(input instanceof HTMLTextAreaElement) || input.value !== draft) return;
+      if (accepted) form.reset();
+      setFeedback({ rejected: !accepted });
+    }
+    try {
+      const result = conversation.write(membership, kind, draft);
+      if (typeof result === "boolean") finish(result);
+      else void result.then(accepted => {
+        if (generation === owner.current && conversation.read(membership)) finish(accepted);
+        else drafts.delete(draft);
+      }, () => finish(false));
+    } catch {
+      finish(false);
+    }
   }
 
   function record(entry: RoomText) {
@@ -65,7 +94,7 @@ export function RoomConversation({ conversation, membership, language }: Props) 
         <div role="log" aria-label={copy.chat}>
           <ol>{snapshot.chat.map(entry => <li key={entry.sequence}>{record(entry)}</li>)}</ol>
         </div>
-        <form ref={chatForm} onSubmit={event => submit(event, "chat")}>
+        <form ref={chatForm} onInput={() => { edits.current.chat++; }} onSubmit={event => submit(event, "chat")}>
           <label>{copy.chatInput}<textarea name="text" required maxLength={TEXT_SEND_LIMIT} /></label>
           <button type="submit">{copy.sendChat}</button>
         </form>
@@ -73,7 +102,7 @@ export function RoomConversation({ conversation, membership, language }: Props) 
         <div role="region" aria-label={copy.memo} aria-live="polite">
           {snapshot.memo && record(snapshot.memo)}
         </div>
-        <form ref={memoForm} onSubmit={event => submit(event, "memo")}>
+        <form ref={memoForm} onInput={() => { edits.current.memo++; }} onSubmit={event => submit(event, "memo")}>
           <label>{copy.memoInput}<textarea name="text" required maxLength={TEXT_SEND_LIMIT} /></label>
           <button type="submit">{copy.sendMemo}</button>
         </form>
