@@ -1,12 +1,14 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { createAssetLookup, reconcileAssetLookup } from './registry/asset-lookup.mjs'
-import { createAssignments, reconcileAssignments } from './registry/assignments.mjs'
+import { checkAssignments, createAssignments, planAssignments, reconcileAssignments } from './registry/assignments.mjs'
 import { createGroupImpact } from './registry/group-impact.mjs'
 import { reconcileBatchDevice } from './registry/batch-device.mjs'
 import { createBatchHistory, reconcileBatchHistory } from './registry/batch-history.mjs'
 import { createBatchWatch, reconcileBatchWatch } from './registry/batch-watch.mjs'
-import { beginBindingCheck, createActiveBindingGuard } from './registry/binding-integrity.mjs'
+import {
+  beginBindingCheck, createActiveBindingGuard, createOrganizationGuard,
+} from './registry/binding-integrity.mjs'
 import { createBulkPreflight, reportState } from './registry/bulk-preflight.mjs'
 import { createConsoleLoginAudit } from './registry/console-login-audit.mjs'
 import { createDesktopBuildStore, reconcileDesktopBuild } from './registry/desktop-build.mjs'
@@ -57,7 +59,10 @@ import { createReportWatch, reconcileReportWatch } from './registry/report-watch
 import { createReportWatchAudit, reconcileReportWatchAudit } from './registry/report-watch-audit.mjs'
 import { requireReportWrite } from './registry/report-write.mjs'
 import { createReports, reconcileReports } from './registry/reports.mjs'
-import { createRetiredReader } from './registry/retired.mjs'
+import {
+  createRetiredReader, createRetiredRecoveryAudit, reconcileRetiredRecoveryAudit,
+} from './registry/retired.mjs'
+import { captureRetirements, createRetiredRecovery } from './registry/retired-recovery.mjs'
 import { createReviews, reconcileReviews } from './registry/reviews.mjs'
 import { createServiceAuditSummary, reconcileServiceAuditSummary } from './registry/service-audit-summary.mjs'
 import { createServiceInventory, reconcileServiceInventory } from './registry/service-inventory.mjs'
@@ -110,7 +115,11 @@ function readinessState(saved, localSequence) {
 
 function reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidates, members) {
   return transaction(db, () => {
-    const checkBindings = beginBindingCheck(db, config.organization.id)
+    const checkInstallations = beginBindingCheck(db, config.organization.id)
+    const devices = config.devices.map(device => ({ ...device }))
+    const enrollmentBefore = readEnrollmentBindings(db)
+    const expected = planAssignments(devices, enrollmentBefore)
+    const retirements = captureRetirements(db, enrollmentBefore, expected)
     db.exec(`
       CREATE TABLE IF NOT EXISTS organization (
         singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -143,7 +152,6 @@ function reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidat
       fail(400, 'organization-mismatch')
     }
 
-    const enrollmentBefore = readEnrollmentBindings(db)
     const approved = new Set()
     const find = db.prepare('SELECT * FROM installation WHERE id = ?')
     const resetObservation = db.prepare(
@@ -160,7 +168,7 @@ function reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidat
         fingerprint = excluded.fingerprint, active = 1, sequence = 0,
         os = NULL, version = NULL, received_at = NULL
     `)
-    for (const device of config.devices) {
+    for (const device of devices) {
       const { id, generation, fingerprint } = device
       if (!isDeviceId(id) || !Number.isSafeInteger(generation) || generation < 1 ||
           typeof fingerprint !== 'string' || !/^[0-9a-f]{64}$/.test(fingerprint) ||
@@ -185,11 +193,11 @@ function reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidat
     for (const { id } of db.prepare('SELECT id FROM installation WHERE active = 1').all()) {
       if (!approved.has(id) && retire.run(id).changes !== 1) fail(503, 'unavailable')
     }
-    reconcileAssignments(db, config.devices)
+    reconcileAssignments(db, expected)
     reconcileFirstReceipt(db)
     reconcileReportCertificates(db)
     reconcileGroupChanges(db)
-    reconcileEnrollment(db, enrollmentBefore)
+    const checkEvidence = reconcileEnrollment(db, enrollmentBefore, expected, retirements)
     reconcileFeatures(db)
     reconcileDesktopBuild(db)
     reconcilePreflight(db)
@@ -200,6 +208,7 @@ function reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidat
     reconcilePolicyPreviewAudit(db)
     reconcileReportControl(db)
     reconcileFieldRecovery(db)
+    reconcileRetiredRecoveryAudit(db)
     reconcileFieldReturn(db)
     reconcileFieldQueue(db)
     reconcileReportWatch(db)
@@ -224,7 +233,12 @@ function reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidat
     const exceptionBindings = reconcileEnrollmentExceptions(
       db, config.organization.id, plannedAssets, enrollmentCandidates, members,
     )
-    checkBindings(config.devices)
+    const checkBindings = () => {
+      checkInstallations(devices)
+      checkAssignments(db, expected)
+      checkEvidence()
+    }
+    checkBindings()
     return { enrollmentBindings: bindings, exceptionBindings, checkBindings }
   })
 }
@@ -284,7 +298,7 @@ export function createRegistry(config) {
     const enrollmentCodes = createEnrollmentCode({
       db, enabled: enrollmentCodesEnabled, members, reviewEnrollment, scope, transact,
       organizationId: organization.id, plannedAssets, readEnrollmentReviews,
-    }, checkBindings.bind(null, config.devices))
+    }, checkBindings)
     const reviews = createReviews(db, reportState)
     const findActive = db.prepare('SELECT * FROM installation WHERE id = ? AND active = 1')
     const assignments = createAssignments(db, startup, devices, findActive)
@@ -303,7 +317,9 @@ export function createRegistry(config) {
     const desktopBuilds = createDesktopBuildStore(db)
     const preflight = createPreflightStore(db)
     const readEnrollment = createEnrollmentReader(db)
-    const readRetired = createRetiredReader(db)
+    const readRetired = createRetiredReader(db, createRetiredRecovery(db))
+    const saveRetiredRecoveryAudit = createRetiredRecoveryAudit(db)
+    const checkRetiredRecoveryOrganization = createOrganizationGuard(db, organization.id)
     const bound = `
       SELECT i.id, i.generation, i.fingerprint, i.sequence, i.os, i.version, i.received_at,
         a.site, a.binding, a."group" AS group_label,
@@ -522,7 +538,22 @@ export function createRegistry(config) {
         return transaction(db, () => readPage(access, params), 'BEGIN')
       },
       retired(member, params) {
-        return transaction(db, () => readRetired(scope(member), params), 'BEGIN')
+        if (!params.has('recovery')) {
+          return transaction(db, () => readRetired(scope(member), params), 'BEGIN')
+        }
+        try {
+          return transact(() => {
+            const access = scope(member)
+            const actor = authorizeFieldRecovery(access)
+            checkRetiredRecoveryOrganization()
+            const page = readRetired(access, params)
+            saveRetiredRecoveryAudit(actor, page.items.length)
+            return page
+          })
+        } catch (error) {
+          if (error.status) throw error
+          fail(503, 'unavailable')
+        }
       },
       onboarding(member, params) {
         return transaction(db, () => readOnboarding(scope(member), params),

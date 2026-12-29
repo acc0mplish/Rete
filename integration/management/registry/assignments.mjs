@@ -50,7 +50,15 @@ function parse(body) {
   return { targets: body.targets, changes }
 }
 
-export function reconcileAssignments(db, devices) {
+export function planAssignments(devices, before) {
+  return devices.map(({ id, site, generation }) => {
+    const previous = before.get(id)
+    const unchanged = previous?.active && previous.site === site && previous.generation === generation
+    return { id, site, generation, binding: unchanged ? previous.binding : randomUUID(), changes: unchanged ? 0 : 1 }
+  })
+}
+
+export function reconcileAssignments(db, expected) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS assignment (
       id TEXT PRIMARY KEY,
@@ -80,8 +88,21 @@ export function reconcileAssignments(db, devices) {
       binding = excluded.binding, version = 0, alias = NULL, "group" = NULL, owner = NULL
     WHERE site <> excluded.site OR generation <> excluded.generation
   `)
-  for (const device of devices) bind.run(device.id, device.site, device.generation, randomUUID())
+  for (const { id, site, generation, binding, changes } of expected) {
+    if (bind.run(id, site, generation, binding).changes !== changes) fail(503, 'unavailable')
+  }
   db.exec('DELETE FROM assignment WHERE id IN (SELECT id FROM installation WHERE active = 0)')
+  checkAssignments(db, expected)
+}
+
+export function checkAssignments(db, expected) {
+  const read = db.prepare('SELECT site, generation, binding FROM assignment WHERE id = ?')
+  for (const { id, site, generation, binding } of expected) {
+    const saved = read.get(id)
+    if (saved?.site !== site || saved.generation !== generation || saved.binding !== binding) {
+      fail(503, 'unavailable')
+    }
+  }
 }
 
 export function createAssignments(db, startup, devices, findActive) {

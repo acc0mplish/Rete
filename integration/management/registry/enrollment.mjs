@@ -1,12 +1,18 @@
+import { createAssignmentEvidence } from './retired-assignment.mjs'
+import { createRetiredRecoveryRecorder } from './retired-recovery.mjs'
+
 export function readEnrollmentBindings(db) {
+  if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'installation'").get()) {
+    return new Map()
+  }
   const hasAssignments = db.prepare(
     "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'assignment'",
   ).get()
   const rows = db.prepare(hasAssignments ? `
-    SELECT i.id, i.generation, i.active, a.site
+    SELECT i.id, i.generation, i.active, a.site, a.binding
     FROM installation AS i
     LEFT JOIN assignment AS a ON a.id = i.id AND a.generation = i.generation
-  ` : 'SELECT id, generation, active, NULL AS site FROM installation').all()
+  ` : 'SELECT id, generation, active, NULL AS site, NULL AS binding FROM installation').all()
   return new Map(rows.map(binding => [binding.id, binding]))
 }
 
@@ -19,7 +25,8 @@ function transition(previous, current) {
   return null
 }
 
-export function reconcileEnrollment(db, before) {
+export function reconcileEnrollment(db, before, expected, retirements) {
+  retirements.check()
   db.exec(`
     CREATE TABLE IF NOT EXISTS enrollment_event (
       sequence INTEGER PRIMARY KEY,
@@ -42,6 +49,8 @@ export function reconcileEnrollment(db, before) {
     SELECT id, kind, generation, site, recorded_at FROM enrollment_event WHERE rowid = ?
   `)
   findInserted.setReadBigInts(true)
+  const recovery = createRetiredRecoveryRecorder(db, retirements)
+  const evidence = createAssignmentEvidence(db)
   const recordedAt = new Date().toISOString()
   const record = (id, kind, generation, site) => {
     const { count } = totalChanges.get()
@@ -52,6 +61,7 @@ export function reconcileEnrollment(db, before) {
         row.site !== site || row.recorded_at !== recordedAt) {
       throw new Error('enrollment event insertion failed')
     }
+    return lastInsertRowid
   }
   for (const current of readEnrollmentBindings(db).values()) {
     const previous = before.get(current.id)
@@ -61,10 +71,18 @@ export function reconcileEnrollment(db, before) {
     const kind = transition(previous, current)
     if (kind) {
       const { generation, site } = kind === 'retired' ? previous : current
-      record(current.id, kind, generation, site)
+      const sequence = record(current.id, kind, generation, site)
+      if (kind === 'retired') {
+        recovery.record(sequence, previous, recordedAt)
+      }
     } else if (current.active && previous.site === null && !hasHistory.get(current.id)) {
       record(current.id, 'baseline', current.generation, current.site)
     }
+  }
+  const checkEvidence = evidence.saveNewBindings(expected, retirements.bases)
+  return () => {
+    checkEvidence()
+    recovery.check(before)
   }
 }
 

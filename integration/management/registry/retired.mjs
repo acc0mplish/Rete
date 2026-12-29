@@ -3,7 +3,7 @@ import { fail } from './validation.mjs'
 
 const pageSize = 20
 const cursorLifetime = 5 * 60_000
-const queryKeys = new Set(['q', 'site', 'cursor', 'retiredFrom', 'retiredTo', 'generation'])
+const queryKeys = new Set(['q', 'site', 'cursor', 'retiredFrom', 'retiredTo', 'generation', 'recovery'])
 const dayMilliseconds = 24 * 60 * 60_000
 
 function koreanMidnight(date) {
@@ -35,14 +35,50 @@ export function parseRetiredQuery(params) {
     && (!/^[1-9]/.test(rawGeneration) || /[^0-9]/.test(rawGeneration) || !Number.isSafeInteger(generation))) {
     fail(400, 'invalid-query')
   }
-  return { q: q.toLowerCase(), site: params.get('site'), cursor: params.get('cursor'), from, to, generation }
+  const recovery = params.get('recovery')
+  if (recovery !== null && recovery !== '1') fail(400, 'invalid-query')
+  return {
+    q: q.toLowerCase(), site: params.get('site'), cursor: params.get('cursor'), from, to, generation,
+    recovery: recovery === '1',
+  }
 }
 
 function digest(value) {
   return createHash('sha256').update(JSON.stringify(value)).digest('base64url')
 }
 
-export function createRetiredReader(db) {
+export function reconcileRetiredRecoveryAudit(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS retired_recovery_audit (
+      actor_hash TEXT NOT NULL,
+      recorded_at TEXT NOT NULL,
+      returned_count INTEGER NOT NULL CHECK (returned_count >= 0)
+    ) STRICT;
+  `)
+}
+
+export function createRetiredRecoveryAudit(db) {
+  const insert = db.prepare(`
+    INSERT INTO retired_recovery_audit (actor_hash, recorded_at, returned_count) VALUES (?, ?, ?)
+  `)
+  const read = db.prepare(`
+    SELECT actor_hash, recorded_at, returned_count FROM retired_recovery_audit WHERE rowid = ?
+  `)
+  const totalChanges = db.prepare('SELECT total_changes() AS count')
+
+  return (actor, returnedCount) => {
+    const recordedAt = new Date().toISOString()
+    const before = totalChanges.get().count
+    const inserted = insert.run(actor, recordedAt, returnedCount)
+    if (inserted.changes !== 1 || totalChanges.get().count - before !== 1) fail(503, 'unavailable')
+
+    const saved = read.get(inserted.lastInsertRowid)
+    if (!saved || saved.actor_hash !== actor || saved.recorded_at !== recordedAt ||
+        saved.returned_count !== returnedCount) fail(503, 'unavailable')
+  }
+}
+
+export function createRetiredReader(db, readRecovery) {
   const key = randomBytes(32)
   const sign = payload => createHmac('sha256', key).update(payload).digest()
   const list = db.prepare(`
@@ -90,7 +126,7 @@ export function createRetiredReader(db) {
 
   return ({ revision, allowed, admin }, params) => {
     if (!admin) fail(403, 'forbidden')
-    const { q, site, cursor, from, to, generation } = parseRetiredQuery(params)
+    const { q, site, cursor, from, to, generation, recovery } = parseRetiredQuery(params)
     const allowedSites = JSON.stringify([...allowed])
     const rows = list.all(allowedSites, site, site, q, generation, generation)
     const dateFiltered = from !== null || to !== null
@@ -101,15 +137,20 @@ export function createRetiredReader(db) {
     }) : rows
     const conditions = dateFiltered ? [revision, q, site, matching, from, to] : [revision, q, site, matching]
     if (generation !== null) conditions.push(generation)
+    if (recovery) conditions.push('recovery')
     const binding = digest(conditions)
     const now = Date.now()
     const { issuedAt, offset } = cursor === null
       ? { issuedAt: now, offset: 0 }
       : readCursor(cursor, binding, now)
     const end = offset + pageSize
-    const items = matching.slice(offset, end).map(({ id, generation, siteId, retiredAt }) => ({
-      id, generation, siteId, retiredAt, events: [],
-    }))
+    const items = matching.slice(offset, end).map(row => {
+      const { id, generation, siteId, retiredAt } = row
+      return {
+        id, generation, siteId, retiredAt, events: [],
+        ...(recovery ? { recoveryAtRetirement: readRecovery(row) } : {}),
+      }
+    })
     const byId = new Map(items.map(item => [item.id, item]))
     if (items.length) {
       for (const { id, ...event } of history.all(JSON.stringify([...byId.keys()]), allowedSites, pageSize)) {
@@ -124,6 +165,7 @@ export function createRetiredReader(db) {
     return {
       scopeRevision: revision, total: matching.length, items, nextCursor,
       ...(generation === null ? {} : { generation }),
+      ...(recovery ? { recovery: true } : {}),
     }
   }
 }
