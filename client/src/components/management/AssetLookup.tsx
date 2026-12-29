@@ -5,6 +5,7 @@ import type {
 } from "./contracts.ts";
 import { AssetBatchPanel } from "./AssetBatchPanel.tsx";
 import { AssetException } from "./AssetException.tsx";
+import { useImeForm } from "./useImeForm.ts";
 import "./onboarding.css";
 import "./assetLookup.css";
 
@@ -111,6 +112,7 @@ type LookupState =
   | { kind: "ready"; data: Lookup; expected: number | null };
 
 function AssetLookupForm(props: AssetLookupProps) {
+  const imeForm = useImeForm();
   const [id, setId] = useState("");
   const [generation, setGeneration] = useState("");
   const [validation, setValidation] = useState("");
@@ -151,7 +153,7 @@ function AssetLookupForm(props: AssetLookupProps) {
 
   return (
     <div className="onboarding-list">
-      <form className="onboarding-filters" onSubmit={submit}>
+      <form className="onboarding-filters" {...imeForm} onSubmit={submit}>
         <label>설치본 ID
           <input data-testid="asset-lookup-id" value={id} autoComplete="off" autoCapitalize="none" spellCheck={false}
             onChange={event => { clear(); setId(event.target.value); }} />

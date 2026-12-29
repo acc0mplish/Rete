@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { RelayOwnerAction } from "./RelayOwnerAction.tsx";
+import { useImeForm } from "./useImeForm.ts";
 import { allAssignedTo, validOwnerId, type RelayOwnerApproval, type RelayOwnerView } from "./useRelayOwner.ts";
 import "./relayOwners.css";
 
@@ -14,6 +15,7 @@ export function RelayOwners({ view, actorId, approval, busy, onRead, onClose, on
   onConfirm: () => void;
   onCancel: () => void;
 }) {
+  const imeForm = useImeForm();
   const id = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const [ownerId, setOwnerId] = useState("");
@@ -41,7 +43,7 @@ export function RelayOwners({ view, actorId, approval, busy, onRead, onClose, on
         </div>)}
       </dl>
       {approval ? <RelayOwnerAction approval={approval} busy={busy} onConfirm={onConfirm} onCancel={onCancel} /> :
-        <form className="relay-owner-form" onSubmit={event => { event.preventDefault(); review(ownerId); }}>
+        <form className="relay-owner-form" {...imeForm} onSubmit={event => { event.preventDefault(); review(ownerId); }}>
           <label htmlFor={`${id}-owner`}>관리자 ID</label>
           <input id={`${id}-owner`} value={ownerId} autoComplete="off" spellCheck={false}
             aria-describedby={`${id}-hint`} aria-invalid={ownerId !== "" && !validOwnerId(ownerId)}

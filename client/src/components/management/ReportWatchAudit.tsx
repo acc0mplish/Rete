@@ -1,5 +1,6 @@
 import { useId, useState } from "react";
 import type { ReportWatch } from "./contracts.ts";
+import { useImeForm } from "./useImeForm.ts";
 import { useReportWatchAudit, type ReportWatchAuditReader } from "./useReportWatchAudit.ts";
 import "./reportWatchAudit.css";
 
@@ -17,12 +18,13 @@ interface Props extends ReportWatchAuditReader {
 }
 
 function AuditList({ onReload, ...reader }: Props) {
+  const imeForm = useImeForm();
   const audit = useReportWatchAudit(reader);
   const { filters, failure, page, pageNumber } = audit;
   const expired = failure?.code === "cursor-expired";
 
   return <div className="report-watch-audit-list">
-    <form className="report-watch-audit-filters" onSubmit={event => {
+    <form className="report-watch-audit-filters" {...imeForm} onSubmit={event => {
       event.preventDefault();
       audit.first();
     }}>

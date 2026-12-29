@@ -24,6 +24,7 @@ import { matchesRetryResult, prepareWatchRetry, retryNoticeKind, type RetryPlan 
 import { watchTime } from "./WatchAttempts.tsx";
 import { canRecheck, compareRecheck, type RecheckRow } from "./batchRecheck.ts";
 import { batchImpact, filterWatchItems, manualAttemptIds, watchAdvice } from "./batchTriage.ts";
+import { useImeForm } from "./useImeForm.ts";
 import "./batchWatch.css";
 import "./batchRecheck.css";
 
@@ -208,6 +209,7 @@ export function BatchWatch({ rows, inventory, scopeRevision, checking, checkingT
   readonly checkingTargets: boolean;
   readonly onAccessError: (error: InventoryError) => void;
 }) {
+  const imeForm = useImeForm();
   const contentId = useId();
   const [open, setOpen] = useState(false);
   const [state, dispatch] = useReducer(batchWatchReducer, emptyWatch);
@@ -314,7 +316,7 @@ export function BatchWatch({ rows, inventory, scopeRevision, checking, checkingT
         onClick={() => {
           if (canStart && targets && !active.current) void query({ operationId: crypto.randomUUID(), targets });
         }}>{rows.length}대 확인 시작</button>
-      <form className="rm-batch-watch-content" onSubmit={event => {
+      <form className="rm-batch-watch-content" {...imeForm} onSubmit={event => {
         event.preventDefault();
         if (canRead && !pending) void query(null);
       }}>
