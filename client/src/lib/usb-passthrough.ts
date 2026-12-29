@@ -48,7 +48,9 @@ export type UsbDeviceStatus =
 const units = { volt: "V", ampere: "A", celsius: "°C" } as const;
 const maxAbsMilliunits = 1_000_000_000;
 
-function formatMeasurement(measurement: unknown, locale: Locale): string | undefined {
+export type UsbMeasurement = Readonly<{ milliunits: number; unit: keyof typeof units }>;
+
+export function readUsbMeasurement(measurement: unknown): UsbMeasurement | undefined {
   if (typeof measurement !== "object" || measurement === null ||
       !("milliunits" in measurement) || !("unit" in measurement)) {
     return undefined;
@@ -59,8 +61,14 @@ function formatMeasurement(measurement: unknown, locale: Locale): string | undef
       typeof unit !== "string" || !Object.hasOwn(units, unit)) {
     return undefined;
   }
-  const value = new Intl.NumberFormat(locale, { maximumFractionDigits: 3 }).format(milliunits / 1000);
-  return `${value} ${units[unit as keyof typeof units]}`;
+  return { milliunits, unit: unit as keyof typeof units };
+}
+
+function formatMeasurement(measurement: unknown, locale: Locale): string | undefined {
+  const sample = readUsbMeasurement(measurement);
+  if (!sample) return undefined;
+  const value = new Intl.NumberFormat(locale, { maximumFractionDigits: 3 }).format(sample.milliunits / 1000);
+  return `${value} ${units[sample.unit]}`;
 }
 
 export function usbStatusDisplay(status: unknown, locale: Locale): {
