@@ -87,6 +87,38 @@ PRD-256의 개발용 확인 경로는 `127.0.0.1` 전용이며, 같은 DB를 쓰
 
 기능 상태 스냅샷([PRD-138 인수 기준](../../docs/prd/PRD-138-feature-acceptance.md))은 `config.featureSnapshot`에 지정한 절대 경로의 `feature-status.json`을 읽는 선택 기능이다. 파일은 UTF-8 기준 최대 4096바이트이며 `tests/feature-status.example.json`의 형식과 일치해야 한다. 스냅샷의 `id`·`generation`·`os`는 기기 값과 같고 `version`은 `client/package.json`의 현재 버전과 같아야 한다. `0.5.7`은 합성 예시 값이다. `featureSnapshot`은 `features`, `desktopManifest`, `frontendManifest` 중 어느 것과도 함께 설정할 수 없다. 스냅샷은 신뢰하는 디렉터리에서 원자적 교체로 기록한다. 초기 스냅샷 로드에 실패하면 시작을 멈추고, 이후 주기의 유효하지 않은 스냅샷은 시퀀스(sequence)를 소비하지 않고 해당 주기만 건너뛴다. 이 기능은 라이브 OS 권한 측정을 하지 않으며 현재 OS 권한 상태를 뜻하지 않는다.
 
+#### macOS 호스트 권한 스냅샷 수동 갱신 (PRD-292)
+
+개인 설치에서는 기본 비활성이다. 조직 관리자는 현장 사용자의 사전 동의를 받은 뒤 직접 점검한다. 기능 상태를 조직에 보고하려면 전송에도 별도로 동의하고 기존 관리 보고의 `config.featureSnapshot`에 파일의 절대 경로를 명시한다. CLI는 표준 출력에 한 줄만 쓰며, 파일 저장과 보고 설정은 관리자가 수행한다. 일반 실행과 주기 보고는 이 명령을 자동 실행하지 않는다. CLI는 권한 요청이나 설정 변경, 네트워크 전송을 수행하지 않는다.
+
+배포 기록에서 `--print-feature-status` 지원을 확인한 macOS `full` 또는 `controller` 설치본의 앱 번들 내부 실행 파일을 직접 지정한다. 구형·미확인 바이너리는 이 플래그를 일반 실행으로 처리해 GUI를 열 수 있으므로 실행으로 지원 여부를 확인하지 않는다. ID는 ASCII 영숫자, 밑줄, 하이픈으로 구성된 1~64자다. 등록 세대는 선행 0 없는 십진수 1~9007199254740991이다. 보고 설정과 ID·등록 세대·OS를 일치시키고 실행 파일 버전이 보고기가 기대하는 버전과 같은지 확인한다.
+
+아래 경로와 `demo-device_01`, 세대 `1`은 합성 값이다. `snapshot_dir`에는 미리 준비한 전용 절대 경로를 사용한다. 상위 경로도 신뢰할 수 있어야 하며, 디렉터리는 보고기를 실행하는 계정이 소유하고 해당 계정만 접근할 수 있게 제한한다(모드 `0700`). 기존 대상이 있다면 일반 파일이어야 한다.
+
+```sh
+(
+  binary='/example/Rete.app/Contents/MacOS/rete'
+  snapshot_dir='/example/private/rete-report'
+  snapshot="$snapshot_dir/feature-status.json"
+
+  umask 077
+  if [ -L "$snapshot" ] || { [ -e "$snapshot" ] && [ ! -f "$snapshot" ]; }; then
+    exit 1
+  fi
+  tmp=$(mktemp "$snapshot_dir/.feature-status.XXXXXXXX") || exit 1
+  trap 'rm -f "$tmp"' EXIT
+  trap 'exit 1' HUP INT TERM
+  "$binary" --print-feature-status demo-device_01 1 > "$tmp" || exit 1
+  mv -f "$tmp" "$snapshot" || exit 1
+)
+```
+
+성공 종료 후에만 같은 디렉터리 안에서 이름을 바꿔 원자적으로 교체한다. 실패하면 기존 스냅샷을 보존하고 임시 파일을 정리한다. 최종 파일로 직접 리디렉션하면 실패하거나 쓰는 도중에 기존 보고 입력이 잘릴 수 있다.
+
+`full`은 실행 시점에 해당 프로세스의 화면 기록과 입력 제어 권한을 조회한다. 둘 다 있으면 `core.host`가 `available`, 하나라도 없으면 `permission-required`다. `controller`는 권한 조회 없이 `not-applicable`을 출력한다. 앱 번들과 터미널에서 실행한 프로세스에 macOS가 적용하는 권한 주체가 다를 수 있다. 결과는 실행 시점의 권한 사전 점검이며 실제 캡처·입력 동작이나 원격 접속 권한을 보장하지 않는다.
+
+보고기는 주기마다 지정 파일을 다시 읽지만 파일 자체는 자동 갱신되지 않는다. 권한, 실행 주체, 설치 버전 또는 등록 세대가 바뀌면 같은 절차로 수동 갱신하고 이후 수락된 보고를 확인한다.
+
 관리자 변경 알림(PRD-141)을 켠 동안 `/me`의 `queueEscalationSupported`가 `true`이면 `GET /api/management/site-review-queue`에 `X-Rete-Queue-Escalation: 1`과 `X-Rete-Queue-Changes: 1`을 각각 한 번 보낸다. 공유 관측을 요청하지 않은 조회는 관측이나 단계 감사를 기록하지 않는다. 외부 발송과 시스템 알림은 없다.
 
 관리자 사업장 검토 이력(PRD-142)을 조회하려면 `/api/management/site-reviews/:id`의 `GET`·`POST` 요청에 `X-Rete-Review-History: 1` 헤더를 붙인다. 응답에는 현재 근거에 해당하는 최근 공유 관측 회차의 단계별 이력과 진단 확인·담당 인수 시각이 함께 표시된다. 이력을 요청했지만 해당 기록이 없으면 `history`는 `null`이고, 헤더를 보내지 않으면 응답에서 `history` 필드가 생략된다. 새 관측을 시작하지 않으며 외부 발송이나 SLA 보장은 없다. 활성 관측이 제거되면 최종 감사 누락이나 전체 회차 삭제 여부는 탐지할 수 없다.

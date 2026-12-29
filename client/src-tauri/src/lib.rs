@@ -81,6 +81,24 @@ mod agent_entry;
     path = "module_gate/controller_host.rs"
 )]
 pub mod host;
+
+/// Read the current macOS host permissions without requesting access.
+pub fn feature_host_permissions() -> Option<(bool, bool)> {
+    #[cfg(all(
+        target_os = "macos",
+        not(any(feature = "profile-controller", feature = "profile-agent"))
+    ))]
+    {
+        let permissions = host::macos::permissions();
+        Some((permissions.screen, permissions.input))
+    }
+    #[cfg(not(all(
+        target_os = "macos",
+        not(any(feature = "profile-controller", feature = "profile-agent"))
+    )))]
+    None
+}
+
 #[cfg(all(target_os = "macos", not(feature = "profile-agent")))]
 mod login_item;
 #[cfg(all(target_os = "macos", feature = "profile-agent"))]

@@ -26,11 +26,11 @@ function invalid(error) {
   return true;
 }
 
-async function fixture(t) {
+async function fixture(t, contents = document) {
   const dir = await fs.mkdtemp(join(tmpdir(), 'rete-feature-snapshot-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const path = join(dir, filename);
-  await fs.writeFile(path, document);
+  await fs.writeFile(path, contents);
   return path;
 }
 
@@ -47,6 +47,52 @@ test('reads frozen features from an exact 4096-byte snapshot and accepts a stabl
   await fs.writeFile(replacement, JSON.stringify({ ...snapshot, features: nextFeatures }));
   await fs.rename(replacement, path);
   assert.deepEqual(await readFeatureSnapshot(path, binding), nextFeatures);
+});
+
+const macBinding = { ...binding, os: 'macos' };
+const macHostSnapshot = (profile, status) => ({
+  schemaVersion: 1,
+  ...macBinding,
+  features: { profile, modules: { 'core.host': status } },
+});
+const probeLine = value => `${JSON.stringify(value)}\n`;
+
+test('reads macOS host-only snapshots and refreshes after an atomic replacement', async t => {
+  const available = macHostSnapshot('full', 'available');
+  const required = macHostSnapshot('full', 'permission-required');
+  const path = await fixture(t, probeLine(available));
+  assert.deepEqual(await readFeatureSnapshot(path, macBinding), available.features);
+
+  const replacement = path + '.next';
+  await fs.writeFile(replacement, probeLine(required));
+  await fs.rename(replacement, path);
+  assert.deepEqual(await readFeatureSnapshot(path, macBinding), required.features);
+});
+
+test('reads a macOS controller host-only snapshot as not applicable', async t => {
+  const controller = macHostSnapshot('controller', 'not-applicable');
+  const path = await fixture(t, probeLine(controller));
+  assert.deepEqual(await readFeatureSnapshot(path, macBinding), controller.features);
+});
+
+test('rejects macOS host snapshots with invalid bindings or host statuses', async t => {
+  const available = macHostSnapshot('full', 'available');
+  const path = await fixture(t, probeLine(available));
+  for (const [label, value] of [
+    ['ID mismatch', { ...available, id: 'other-synthetic-device' }],
+    ['generation mismatch', { ...available, generation: 4 }],
+    ['OS mismatch', { ...available, os: 'linux' }],
+    ['version mismatch', { ...available, version: '1.2.4' }],
+    ['unknown host status', macHostSnapshot('full', 'unknown')],
+    ['full host not applicable', macHostSnapshot('full', 'not-applicable')],
+    ['controller host available', macHostSnapshot('controller', 'available')],
+    ['controller host permission required', macHostSnapshot('controller', 'permission-required')],
+  ]) {
+    await t.test(label, async () => {
+      await fs.writeFile(path, probeLine(value));
+      await assert.rejects(readFeatureSnapshot(path, macBinding), invalid);
+    });
+  }
 });
 
 test('rejects invalid paths and file types with a sanitized error', async t => {
