@@ -1,0 +1,58 @@
+.session-print {
+  box-sizing: border-box;
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--klic-component-field-spacing-internal, .5rem);
+  padding: var(--klic-component-card-spacing-default, .75rem);
+  color: var(--klic-component-block-color-text, var(--text, CanvasText));
+  background: var(--klic-component-block-color-surface, var(--surface, Canvas));
+  border: 1px solid var(--klic-component-block-color-border, var(--border, GrayText));
+  border-radius: var(--klic-component-card-radius-default, var(--r-md, .5rem));
+  overflow-wrap: anywhere;
+}
+
+.session-print :is(h2, p) {
+  margin: 0;
+}
+
+.session-print h2 {
+  font-size: var(--klic-component-block-typography-label-font-size, 1rem);
+}
+
+.session-print label {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--klic-component-field-spacing-internal, .5rem);
+}
+
+.session-print-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--klic-component-field-spacing-internal, .5rem);
+}
+
+.session-print-actions:empty {
+  display: none;
+}
+
+.session-print button {
+  max-inline-size: 100%;
+  min-block-size: var(--klic-component-button-size-default-height, 2rem);
+  padding-inline: var(--klic-component-field-spacing-internal, .5rem);
+  font: inherit;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: inherit;
+  background: var(--klic-component-block-color-surface, var(--well, Canvas));
+  border: 1px solid var(--klic-component-block-color-control-border, var(--border-2, GrayText));
+  border-radius: var(--klic-component-card-radius-default, var(--r-md, .5rem));
+}
+
+.session-print button:disabled {
+  color: var(--klic-component-block-color-muted, var(--text-3, GrayText));
+}
+
+.session-print :is(button, input):focus-visible {
+  outline: 2px solid var(--klic-component-interaction-focus-color, var(--primary, Highlight));
+  outline-offset: 2px;
+}
