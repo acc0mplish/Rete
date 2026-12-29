@@ -11,6 +11,7 @@ import {
   buildRetiredFilters, canReadRetiredRecovery, useRetiredInventory, validRetiredGeneration,
 } from "./useRetiredInventory.ts";
 import type { RetiredReader } from "./useRetiredInventory.ts";
+import { useImeForm } from "./useImeForm.ts";
 import "./retired.css";
 
 const EVENT_LABELS: Record<EnrollmentEvent["kind"], string> = {
@@ -108,6 +109,7 @@ interface RetiredInventoryProps {
 }
 
 export function RetiredList({ inventory, session, onAccessError, enableShareAudit = false }: RetiredInventoryProps) {
+  const imeForm = useImeForm();
   const [q, setQuery] = useState("");
   const [site, setSite] = useState("");
   const [retiredFrom, setRetiredFrom] = useState("");
@@ -166,7 +168,7 @@ export function RetiredList({ inventory, session, onAccessError, enableShareAudi
 
   return (
     <div className="retired-list">
-      <form className="retired-filters" onSubmit={event => {
+      <form className="retired-filters" {...imeForm} onSubmit={event => {
         event.preventDefault();
         if (syncDates() && draft) apply(draft);
       }}>

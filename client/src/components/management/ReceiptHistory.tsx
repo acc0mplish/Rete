@@ -3,6 +3,7 @@ import { AssignmentReceiptView } from "./AssignmentReceiptView.tsx";
 import type { InventoryError, ScopeRevision } from "./contracts.ts";
 import { useReceiptHistory } from "./useReceiptHistory.ts";
 import type { ReceiptReader } from "./useReceiptHistory.ts";
+import { useImeForm } from "./useImeForm.ts";
 import "./receiptHistory.css";
 
 interface ReceiptHistoryProps {
@@ -12,6 +13,7 @@ interface ReceiptHistoryProps {
 }
 
 function ReceiptHistoryList({ inventory, scopeRevision, onAccessError }: ReceiptHistoryProps) {
+  const imeForm = useImeForm();
   const [device, setDevice] = useState("");
   const [operationId, setOperationId] = useState("");
   const detailId = useId();
@@ -22,7 +24,7 @@ function ReceiptHistoryList({ inventory, scopeRevision, onAccessError }: Receipt
   const page = inconsistent ? null : history.page;
 
   return <div className="receipt-history-list">
-    <form className="receipt-history-filters" onSubmit={event => {
+    <form className="receipt-history-filters" {...imeForm} onSubmit={event => {
       event.preventDefault();
       history.apply({ device, operationId });
     }}>

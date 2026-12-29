@@ -5,6 +5,7 @@ import {
   type EnrollmentAuditFilters, type EnrollmentAuditReader,
 } from "./useEnrollmentAudit.ts";
 import { readRecovery } from "./readRecovery.ts";
+import { useImeForm } from "./useImeForm.ts";
 import "./onboarding.css";
 import "./enrollmentAudit.css";
 
@@ -35,6 +36,7 @@ export function EnrollmentAuditRow({ row, site }: { row: EnrollmentAuditItem; si
 }
 
 function EnrollmentAuditList({ inventory, session, onAccessError }: EnrollmentAuditProps) {
+  const imeForm = useImeForm();
   const [draft, setDraft] = useState(EMPTY_AUDIT_FILTERS);
   const [editing, setEditing] = useState(false);
   const { page, failure, apply, previous, next, pageNumber, first } =
@@ -57,7 +59,7 @@ function EnrollmentAuditList({ inventory, session, onAccessError }: EnrollmentAu
   return (
     <div className="onboarding-list enrollment-audit-list">
       <p>지문은 끝 12자리만 표시합니다. 이 화면에서 원문 지문을 대조할 수 없습니다.</p>
-      <form className="onboarding-filters" onSubmit={event => { event.preventDefault(); submit(draft); }}>
+      <form className="onboarding-filters" {...imeForm} onSubmit={event => { event.preventDefault(); submit(draft); }}>
         <label>
           기기 ID (완전 일치)
           <input type="search" value={draft.device} onChange={event => edit({ device: event.target.value })}

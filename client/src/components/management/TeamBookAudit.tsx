@@ -7,6 +7,7 @@ import { useLoad } from "./useLoad.ts";
 import { AuditTime, GrantAuditPair } from "./GrantAuditPair.tsx";
 import { auditGenerationLabel } from "./auditGenerationLabel.ts";
 import { readRecovery } from "./readRecovery.ts";
+import { useImeForm } from "./useImeForm.ts";
 import "./onboarding.css";
 import "./teamBookAudit.css";
 
@@ -105,6 +106,7 @@ export function TeamBookAuditRow({ item, currentGeneration, children }: {
 }
 
 function AuditList({ inventory, session, onAccessError, fixedDevice }: Props) {
+  const imeForm = useImeForm();
   const [draft, setDraft] = useState<Draft>({ ...EMPTY_FILTERS, generationText: "", site: "" });
   const generationErrorId = useId();
   const [editing, setEditing] = useState(false);
@@ -156,7 +158,7 @@ function AuditList({ inventory, session, onAccessError, fixedDevice }: Props) {
       {!editing && (filters.generation === undefined ? " 다른 세대의 기록도 표시합니다."
         : ` 세대 ${filters.generation}의 기록만 표시합니다.`)}
       {" "}공유·회수 직후에는 이력이 자동 갱신되지 않습니다.</p>}
-    <form className="onboarding-filters" onSubmit={event => {
+    <form className="onboarding-filters" {...imeForm} onSubmit={event => {
       event.preventDefault();
       if (generationError) return;
       const { device, team, action, site } = draft;
