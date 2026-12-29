@@ -20,18 +20,21 @@ const readJson = async (path) => JSON.parse(await readFile(path, 'utf8'));
 const usage = 'node report.mjs CONFIG [--once [--init] | --foreground | --check | --watch-once]';
 const desktopRefreshError = new Error('Desktop build manifest refresh failed');
 const featureRefreshError = new Error('Feature snapshot refresh failed');
+const hostStreamEndedError = new Error('Host feature stream ended');
 
 export function parseArgs([config, ...flags]) {
   const once = flags.includes('--once');
   const init = flags.includes('--init');
   const check = flags.length === 1 && flags[0] === '--check';
   const watchOnce = flags.length === 1 && flags[0] === '--watch-once';
+  const hostStream = flags.length === 2 && flags.includes('--foreground') && flags.includes('--host-stream');
   if (!config || config.startsWith('-') || new Set(flags).size !== flags.length ||
-      (!check && !watchOnce && flags.some((flag) => !['--once', '--init', '--foreground'].includes(flag))) ||
+      (!check && !watchOnce && !hostStream && flags.some((flag) => !['--once', '--init', '--foreground'].includes(flag))) ||
       (init && !once) || (once && flags.includes('--foreground'))) {
     throw new Error('Usage: ' + usage);
   }
   if (watchOnce) return { config, once: true, init: false, watchOnce };
+  if (hostStream) return { config, once, init, hostStream };
   return check ? { config, once, init, check } : { config, once, init };
 }
 
@@ -165,7 +168,7 @@ export async function runReadiness(config, {
 
 export async function runReporter(config, {
   once, init, signal = new AbortController().signal,
-  send = sendReport, wait = sleep, onError = () => {}, watchOnce = false, lease, journal,
+  send = sendReport, wait = sleep, onError = () => {}, watchOnce = false, lease, journal, hostStream,
 } = {}) {
   if (watchOnce && (once !== true || init)) throw new Error('--watch-once must run alone');
   if (watchOnce && (process.platform === 'win32' || !process.getuid)) {
@@ -185,6 +188,10 @@ export async function runReporter(config, {
   const hasFrontendManifest = Object.hasOwn(config, 'frontendManifest');
   const hasFeatures = Object.hasOwn(config, 'features');
   const hasFeatureSnapshot = Object.hasOwn(config, 'featureSnapshot');
+  if (hostStream !== undefined && (process.platform !== 'darwin' || once || init || watchOnce ||
+      hasFeatures || hasFeatureSnapshot || hasFrontendManifest || hasDesktopManifest)) {
+    throw new Error('Host feature stream requires macOS periodic reporting without configured feature sources');
+  }
   const featureSnapshot = hasFeatureSnapshot ? config.featureSnapshot : undefined;
   if (hasFeatureSnapshot && (hasDesktopManifest || hasFrontendManifest || hasFeatures ||
       typeof featureSnapshot !== 'string' || !isAbsolute(featureSnapshot) ||
@@ -230,8 +237,14 @@ export async function runReporter(config, {
     if (preflightProbe) body.preflight = await probePlatform(os, preflightProbe);
     return body;
   };
+  const createHostStream = hostStream === undefined ? undefined : (await import('./host-stream.mjs')).createHostStream;
   const lock = acquireLock(state + '.lock', DatabaseSync);
+  let reader;
+  const checkHostStreamEnd = () => {
+    if (!signal.aborted && reader?.ended) throw hostStreamEndedError;
+  };
   try {
+    reader = createHostStream?.(hostStream, featureBinding, signal);
     let sequence = init ? 0 : await readSequence(state, binding);
     if (watchOnce) {
       signal.throwIfAborted();
@@ -243,6 +256,7 @@ export async function runReporter(config, {
     }
     let firstCycle = true;
     while (!signal.aborted) {
+      checkHostStreamEnd();
       let reportDesktopBuild = desktopBuild;
       let reportFeatures = features;
       if (!firstCycle && refreshDesktopManifest) {
@@ -266,29 +280,51 @@ export async function runReporter(config, {
         if (signal.aborted) break;
       }
       firstCycle = false;
-      if ((!refreshDesktopManifest || reportDesktopBuild) && (!hasFeatureSnapshot || reportFeatures)) {
+      if (reader) {
+        try {
+          reportFeatures = await reader.take();
+        } catch {
+          if (signal.aborted) break;
+          checkHostStreamEnd();
+        }
+        if (signal.aborted) break;
+        checkHostStreamEnd();
+      }
+      if (reader && (!reportFeatures || !reader.current(reportFeatures))) {
+        onError(featureRefreshError);
+      } else if ((!refreshDesktopManifest || reportDesktopBuild) && (!hasFeatureSnapshot || reportFeatures)) {
         sequence += 1;
         if (!positive(sequence)) throw new Error('Reporter sequence exhausted');
         await saveSequence(state, { ...binding, sequence }, init);
         if (signal.aborted) break;
+        checkHostStreamEnd();
         try {
           const body = await prepareReport(sequence, reportDesktopBuild, reportFeatures);
           if (signal.aborted) break;
-          await send(url, tls, body, signal);
+          checkHostStreamEnd();
+          if (reader && !reader.current(reportFeatures)) onError(featureRefreshError);
+          else await send(url, tls, body, reader?.signal ?? signal);
         } catch (error) {
+          checkHostStreamEnd();
           if (once) throw error;
           onError(error);
         }
       }
       if (once || signal.aborted) break;
+      checkHostStreamEnd();
       try {
-        await wait(randomInt(55_000, 65_001), undefined, { signal });
+        await wait(randomInt(55_000, 65_001), undefined, { signal: reader?.signal ?? signal });
       } catch (error) {
+        checkHostStreamEnd();
         if (!signal.aborted || error.name !== 'AbortError') throw error;
       }
     }
   } finally {
-    lock.close();
+    try {
+      reader?.close();
+    } finally {
+      lock.close();
+    }
   }
   if (once) signal.throwIfAborted();
 }
@@ -300,7 +336,7 @@ async function main() {
   process.on('SIGTERM', stop);
   const args = process.argv.slice(2);
   try {
-    const { config, once, init, check, watchOnce } = parseArgs(args);
+    const { config, once, init, check, watchOnce, hostStream } = parseArgs(args);
     if (check) {
       try {
         const result = await runReadiness(await readJson(config), { signal: controller.signal });
@@ -313,6 +349,7 @@ async function main() {
     }
     const result = await runReporter(await readJson(config), {
       once, init, watchOnce, signal: controller.signal,
+      ...(hostStream ? { hostStream: process.stdin } : {}),
       onError: (error) => console.error(error === desktopRefreshError
         ? '데스크톱 빌드 근거 갱신 실패. 다음 주기에 다시 확인합니다.'
         : error === featureRefreshError

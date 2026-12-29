@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import fs, { mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
-import { runReporter } from './report.mjs';
+import { parseArgs, runReporter } from './report.mjs';
 
 const certificate = `-----BEGIN CERTIFICATE-----
 MIIBOzCB7qADAgECAhRgYfONVWK/DifJOoL3hKHoeOX5DTAFBgMrZXAwJDEiMCAG
@@ -265,4 +267,227 @@ test('abort after a refreshed sequence save starts preserves the save and skips 
   assert.equal(waits, 1);
   assert.deepEqual(reports, [expectedReport(2, initial)]);
   assert.equal(JSON.parse(state()).sequence, 3);
+});
+
+test('host stream requires explicit foreground flags and preserves existing argument results', () => {
+  const config = 'reporter.json';
+  const periodic = { config, once: false, init: false };
+  assert.deepEqual(parseArgs([config]), periodic);
+  assert.deepEqual(parseArgs([config, '--foreground']), periodic);
+  assert.deepEqual(parseArgs([config, '--once', '--init']), { config, once: true, init: true });
+  assert.deepEqual(parseArgs([config, '--check']), { ...periodic, check: true });
+  assert.deepEqual(parseArgs([config, '--watch-once']), {
+    config, once: true, init: false, watchOnce: true,
+  });
+
+  const usage = {
+    message: 'Usage: node report.mjs CONFIG [--once [--init] | --foreground | --check | --watch-once]',
+  };
+  for (const flags of [
+    ['--host-stream'],
+    ['--foreground', '--host-stream=true'],
+    ...['--once', '--init', '--check', '--watch-once', '--host-stream', '--foreground'].map(
+      (flag) => ['--foreground', '--host-stream', flag],
+    ),
+  ]) {
+    assert.throws(() => parseArgs([config, ...flags]), usage);
+  }
+  for (const flags of [['--foreground', '--host-stream'], ['--host-stream', '--foreground']]) {
+    let parsed;
+    assert.doesNotThrow(() => { parsed = parseArgs([config, ...flags]); });
+    assert.deepEqual(parsed, { ...periodic, hostStream: true });
+  }
+});
+
+const macOnly = { skip: process.platform !== 'darwin' };
+
+function hostSample(t) {
+  const input = new PassThrough();
+  t.after(() => input.destroy());
+  let sampledAt = Date.now() - 1000;
+  function write(status) {
+    const snapshot = {
+      ...initial,
+      features: { profile: 'full', modules: { 'core.host': status } },
+    };
+    input.write(JSON.stringify({ sampledAt: sampledAt++, snapshot }) + '\n');
+    return snapshot;
+  }
+  async function end() {
+    const ended = once(input, 'end');
+    input.end();
+    input.resume();
+    await ended;
+  }
+  return { input, write, end };
+}
+
+function isPlainReporterError(error) {
+  assert.equal(error.constructor, Error);
+  assert.ok(error.message.length > 0);
+  assert.equal(error.cause, undefined);
+  return true;
+}
+
+test('host stream rejects reporter mode and feature source combinations', macOnly, async (t) => {
+  const { config: { featureSnapshot, ...config }, state } = await fixture(t);
+  const checkpoint = state();
+  const frontendManifest = join(config.state, '..', 'module-chunks.json');
+  const desktopManifest = join(config.state, '..', 'desktop-build.json');
+  const sourceReads = [];
+  mockFs(t, 'lstat', (original, path, ...options) => {
+    if ([featureSnapshot, frontendManifest, desktopManifest].includes(path)) sourceReads.push(path);
+    return original(path, ...options);
+  });
+  for (const { settings, options } of [
+    { options: { once: true } },
+    { options: { once: true, init: true } },
+    { options: { once: true, watchOnce: true } },
+    { settings: { features: initial.features } },
+    { settings: { featureSnapshot } },
+    { settings: { frontendManifest } },
+    { settings: { desktopManifest } },
+  ]) {
+    const { input } = hostSample(t);
+    await assert.rejects(runReporter({ ...config, ...settings }, {
+      ...options, hostStream: input, send: assert.fail, wait: assert.fail, onError: assert.fail,
+    }), isPlainReporterError);
+    assert.deepEqual(sourceReads, []);
+    assert.equal(state(), checkpoint);
+  }
+});
+
+test('host stream refreshes permissions, skips a broken cycle, and stops at EOF', macOnly, async (t) => {
+  const { config: { featureSnapshot: _, ...config }, state } = await fixture(t);
+  const { input, write, end } = hostSample(t);
+  const first = write('permission-required');
+  let second;
+  let checkpoint;
+  const events = [];
+  const reports = [];
+  const errors = [];
+  let waits = 0;
+  await assert.rejects(runReporter(config, {
+    hostStream: input,
+    send: (_, _tls, body) => {
+      reports.push(body);
+      events.push('send');
+      if (reports.length === 1) checkpoint = state();
+    },
+    onError: (error) => {
+      errors.push(error);
+      events.push('error');
+      assert.equal(state(), checkpoint);
+    },
+    wait: async () => {
+      events.push('wait');
+      switch (++waits) {
+        case 1:
+          assert.deepEqual(reports, [expectedReport(2, first)]);
+          input.write('{synthetic-private-content\n');
+          break;
+        case 2:
+          assert.equal(state(), checkpoint);
+          second = write('available');
+          break;
+        case 3:
+          await end();
+          break;
+        default:
+          assert.fail('Unexpected report cycle');
+      }
+    },
+  }), isPlainReporterError);
+  assert.deepEqual(events, ['send', 'wait', 'error', 'wait', 'send', 'wait']);
+  assert.deepEqual(reports, [expectedReport(2, first), expectedReport(3, second)]);
+  assert.deepEqual(errors.map((error) => error.message), ['Feature snapshot refresh failed']);
+  assert.equal(errors[0].cause, undefined);
+  assert.ok(!errors[0].stack.includes('synthetic-private-content'));
+  assert.equal(JSON.parse(state()).sequence, 3);
+});
+
+test('host stream EOF immediately aborts the periodic wait', macOnly, async (t) => {
+  const { config: { featureSnapshot: _, ...config }, state } = await fixture(t);
+  const { input, write, end } = hostSample(t);
+  const first = write('available');
+  const reports = [];
+  const errors = [];
+  let abortedBeforeReturn;
+  await assert.rejects(runReporter(config, {
+    hostStream: input,
+    send: (_, _tls, body) => reports.push(body),
+    onError: (error) => errors.push(error),
+    wait: async (_delay, _value, options) => {
+      await end();
+      abortedBeforeReturn = options.signal.aborted;
+    },
+  }), (error) => {
+    assert.equal(error.message, 'Host feature stream ended');
+    return isPlainReporterError(error);
+  });
+  assert.equal(abortedBeforeReturn, true);
+  assert.deepEqual(reports, [expectedReport(2, first)]);
+  assert.deepEqual(errors, []);
+  assert.equal(JSON.parse(state()).sequence, 2);
+  for (const event of ['data', 'end', 'close', 'error']) {
+    assert.equal(input.listenerCount(event), 0, event);
+  }
+});
+
+for (const termination of ['EOF', 'input error']) {
+  test(`host stream ${termination} immediately aborts an in-flight send`, macOnly, async (t) => {
+    const { config: { featureSnapshot: _, ...config }, state } = await fixture(t);
+    const { input, write, end } = hostSample(t);
+    const first = write('available');
+    const reports = [];
+    const errors = [];
+    let waits = 0;
+    let abortedBefore;
+    let abortedAfter;
+    await assert.rejects(runReporter(config, {
+      hostStream: input,
+      send: async (_, _tls, body, signal) => {
+        reports.push(body);
+        abortedBefore = signal?.aborted;
+        if (termination === 'EOF') await end();
+        else input.emit('error', new Error('synthetic-private-input'));
+        abortedAfter = signal?.aborted;
+        throw new Error('synthetic-private-send');
+      },
+      onError: (error) => errors.push(error),
+      wait: async () => { waits += 1; },
+    }), (error) => {
+      assert.equal(error.message, 'Host feature stream ended');
+      assert.ok(!error.stack.includes('synthetic-private'));
+      return isPlainReporterError(error);
+    });
+    assert.equal(abortedBefore, false);
+    assert.equal(abortedAfter, true);
+    assert.deepEqual(reports, [expectedReport(2, first)]);
+    assert.deepEqual(errors, []);
+    assert.equal(waits, 0);
+    assert.equal(JSON.parse(state()).sequence, 2);
+  });
+}
+
+test('host stream EOF during a sequence save preserves the save and prevents sending', macOnly, async (t) => {
+  const { config: { featureSnapshot: _, ...config }, state } = await fixture(t);
+  const { input, write, end } = hostSample(t);
+  write('available');
+  let saves = 0;
+  mockFs(t, 'rename', async (original, from, to) => {
+    if (to === config.state) {
+      saves += 1;
+      await end();
+    }
+    return original(from, to);
+  });
+  const reports = [];
+  await assert.rejects(runReporter(config, {
+    hostStream: input, onError: assert.fail, wait: assert.fail,
+    send: (_, _tls, body) => reports.push(body),
+  }), isPlainReporterError);
+  assert.equal(saves, 1);
+  assert.deepEqual(reports, []);
+  assert.equal(JSON.parse(state()).sequence, 2);
 });

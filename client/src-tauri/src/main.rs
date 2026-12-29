@@ -14,6 +14,16 @@ fn main() -> ExitCode {
         Err(_) => return ExitCode::FAILURE,
     }
 
+    match feature_status::watch_if_requested(
+        std::env::args_os().skip(1),
+        rete_lib::feature_host_permissions,
+        io::stdout().lock(),
+    ) {
+        Ok(false) => {}
+        Ok(true) => return ExitCode::SUCCESS,
+        Err(_) => return ExitCode::FAILURE,
+    }
+
     let feature_status = feature_status::print_if_requested(
         std::env::args_os().skip(1),
         rete_lib::feature_host_permissions,
