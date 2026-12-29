@@ -1,0 +1,52 @@
+.guest-view {
+  display: grid;
+  gap: var(--klic-component-field-spacing-internal);
+  box-sizing: border-box;
+  inline-size: 100%;
+  max-inline-size: 30rem;
+  margin-inline: auto;
+  padding: 1rem;
+  border: 1px solid var(--klic-component-block-color-border);
+  border-radius: var(--klic-component-card-radius-default);
+  background: var(--klic-component-card-background-default);
+  color: var(--klic-component-block-color-text);
+  font-family: system-ui, sans-serif;
+}
+
+.guest-view :is(h1, p) {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.guest-view-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--klic-component-field-spacing-internal);
+}
+
+.guest-view button {
+  justify-self: start;
+  min-block-size: var(--klic-component-button-size-default-height);
+  padding: .25rem .75rem;
+  border: 1px solid transparent;
+  border-radius: var(--klic-component-card-radius-default);
+  background: var(--klic-component-button-background-default);
+  color: var(--klic-component-block-color-on-accent);
+  font: inherit;
+}
+
+.guest-view button:focus-visible {
+  outline: 2px solid var(--klic-component-interaction-focus-color);
+  outline-offset: 2px;
+}
+
+.guest-view button:disabled {
+  opacity: .6;
+}
+
+.guest-view svg {
+  display: block;
+  inline-size: 100%;
+  background: var(--klic-component-block-color-selected);
+  fill: var(--klic-component-button-background-default);
+}
