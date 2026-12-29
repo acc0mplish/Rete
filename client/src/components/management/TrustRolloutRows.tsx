@@ -41,13 +41,38 @@ export function TrustRolloutResults({ page }: { page: TrustRolloutPage }) {
       <p role="status">응답 기준 시각 <time dateTime={page.asOf}>{page.asOf}</time> · 각 조회는 해당 시점의 집계입니다.</p>
       {page.revision === null ? <p role="status">조직 신뢰 교체가 설정되지 않았습니다.</p> : <>
         <p>기준 번호 {page.revision}</p>
+        {page.total > 0 && <TrustRolloutSummary page={page} />}
         {page.status !== undefined && page.matched === 0
           ? <p role="status">선택한 상태에 해당하는 기기가 없습니다.</p>
           : page.total === 0 && <p role="status">등록된 기기가 없습니다.</p>}
         <TrustRolloutRows page={page} />
-        {page.counts.unexpected > 0 && <p>다른 키를 보고한 기기는 승인된 조직 등록 경로부터 다시 확인해 주세요.</p>}
       </>}
     </div>
+  );
+}
+
+function TrustRolloutSummary({ page }: { page: TrustRolloutPage }) {
+  const { counts, total } = page;
+  const needsReport = counts.unreported + counts.stale + counts.suspended + counts.outage;
+
+  return (
+    <section className="mgmt-trust-rollout__summary" data-testid="trust-rollout-summary" aria-label="전체 기기 신뢰 교체 준비 현황">
+      <p><strong>새 키 보고 {counts.target}대</strong>{" · "}<strong>추가 확인 {total - counts.target}대</strong></p>
+      {total > counts.target && (
+        <ul>
+          {counts.previous > 0 && (
+            <li><strong>이전 키 {counts.previous}대</strong> · 새 키 배포 상태와 이후 보고를 확인해 주세요.</li>
+          )}
+          {counts.unexpected > 0 && (
+            <li><strong>다른 키 {counts.unexpected}대</strong> · 다른 키를 보고한 기기는 승인된 조직 등록 경로부터 다시 확인해 주세요.</li>
+          )}
+          {needsReport > 0 && (
+            <li><strong>보고 확인 필요 {needsReport}대</strong> · 기기별 보고 누락·지연, 보고 정지 또는 수집 장애의 원인을 확인해 주세요.</li>
+          )}
+        </ul>
+      )}
+      <p>이전 키를 폐기하기 전에 새 키가 실제로 사용되는지 독립적으로 검증해 주세요.</p>
+    </section>
   );
 }
 
