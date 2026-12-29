@@ -79,3 +79,16 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 }
+
+#[cfg(test)]
+mod organization;
+#[cfg(test)]
+mod organization_tests;
+#[cfg(test)]
+mod revocation_tests;
+#[cfg(test)]
+mod session_grants;
+#[cfg(test)]
+mod session_grants_tests;
+#[cfg(test)]
+mod session_registry;

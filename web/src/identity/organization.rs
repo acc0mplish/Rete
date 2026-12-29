@@ -1,0 +1,145 @@
+use std::{collections::HashMap, sync::Arc, time::Instant};
+
+use rete_link::secure::Identity;
+use tokio::sync::mpsc;
+
+use super::{
+    session_grants::{Grant, PendingGrants},
+    session_registry::SessionRegistry,
+};
+
+#[derive(Clone, Eq, Hash, PartialEq)]
+pub(super) struct Actor {
+    pub(super) organization: String,
+    pub(super) issuer: String,
+    pub(super) subject: String,
+}
+
+#[derive(Clone, Eq, Hash, PartialEq)]
+pub(super) struct Controller {
+    pub(super) actor: Actor,
+    pub(super) name: String,
+}
+
+struct Binding {
+    tab: String,
+    controller: Controller,
+}
+
+#[derive(Clone)]
+pub(super) struct Tab(Arc<Binding>);
+
+impl Tab {
+    pub(super) fn same_revision(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+pub(super) struct OrganizationAuthority {
+    controllers: HashMap<Controller, Identity>,
+    tabs: HashMap<String, Tab>,
+    pending: PendingGrants,
+    sessions: SessionRegistry,
+}
+
+impl OrganizationAuthority {
+    pub(super) fn activate_synthetic() -> Self {
+        Self {
+            controllers: HashMap::new(),
+            tabs: HashMap::new(),
+            pending: PendingGrants::default(),
+            sessions: SessionRegistry::default(),
+        }
+    }
+
+    pub(super) fn register_controller(&mut self, controller: Controller) {
+        self.controllers
+            .entry(controller)
+            .or_insert_with(Identity::generate);
+    }
+
+    pub(super) fn open_tab(&mut self, tab: &str, controller: &Controller) -> Option<Tab> {
+        if !self.controllers.contains_key(controller) {
+            return None;
+        }
+
+        let binding = Tab(Arc::new(Binding {
+            tab: tab.to_owned(),
+            controller: controller.clone(),
+        }));
+        if let Some(previous) = self.tabs.insert(tab.to_owned(), binding.clone()) {
+            self.invalidate(&previous);
+        }
+        Some(binding)
+    }
+
+    pub(super) fn identity(&self, tab: &Tab) -> Option<&Identity> {
+        if !self.is_current(tab) {
+            return None;
+        }
+        self.controllers.get(&tab.0.controller)
+    }
+
+    pub(super) fn issue(&mut self, tab: &Tab, target: &str, now: Instant) -> Option<Grant> {
+        self.cleanup(now);
+        self.identity(tab)?;
+        if target.is_empty() {
+            return None;
+        }
+        self.pending.issue(tab, target, now)
+    }
+
+    pub(super) fn redeem(
+        &mut self,
+        grant: &Grant,
+        tab: &Tab,
+        target: &str,
+        now: Instant,
+    ) -> Option<mpsc::Sender<()>> {
+        self.cleanup(now);
+        self.identity(tab)?;
+        self.pending.consume(grant, tab, target)?;
+        Some(self.sessions.open(grant, tab))
+    }
+
+    pub(super) fn receive(&mut self, grant: &Grant) -> Option<()> {
+        self.sessions.receive(grant)
+    }
+
+    pub(super) fn logout(&mut self, tab: &Tab) {
+        if self.is_current(tab) {
+            self.tabs.remove(&tab.0.tab);
+            self.invalidate(tab);
+        }
+    }
+
+    pub(super) fn revoke_role(&mut self, actor: &Actor) {
+        self.controllers
+            .retain(|controller, _| &controller.actor != actor);
+        self.tabs.retain(|_, tab| &tab.0.controller.actor != actor);
+        let keep = |tab: &Tab| &tab.0.controller.actor != actor;
+        self.pending.retain_tabs(keep);
+        self.sessions.retain_tabs(keep);
+    }
+
+    pub(super) fn cleanup(&mut self, now: Instant) {
+        self.pending.expire(now);
+        self.sessions.remove_disconnected();
+    }
+
+    pub(super) fn counts(&self) -> (usize, usize) {
+        (self.pending.len(), self.sessions.len())
+    }
+
+    fn is_current(&self, tab: &Tab) -> bool {
+        self.tabs
+            .get(&tab.0.tab)
+            .is_some_and(|current| current.same_revision(tab))
+    }
+
+    fn invalidate(&mut self, previous: &Tab) {
+        self.pending.retain_tabs(|tab| !tab.same_revision(previous));
+        self.sessions
+            .retain_tabs(|tab| !tab.same_revision(previous));
+    }
+}
