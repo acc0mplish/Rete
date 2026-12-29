@@ -1,6 +1,6 @@
 // 远程终端的标签页（见 lib/terminal.ts）：上面一条工具栏（连的是哪台、延迟、字号、全屏、断开），下面是终端。
 // 工具栏、连接中 / 断开时盖在上面的卡片和桌面会话（SessionView）一样。
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef } from "react";
 import "@xterm/xterm/css/xterm.css";
 import { closeTab, fmtCode, toggleFullscreen } from "../lib/actions";
 import { t, useT } from "../lib/i18n";
@@ -12,6 +12,10 @@ import { FONT_SIZES, termErrorText, type TerminalSession } from "../lib/terminal
 import { IconInfo, IconPlus, IconPower, IconRefresh, IconTerminal, IconTrash, IconWarn } from "./Icons";
 import { FullscreenControls, SessionToolbar } from "./SessionToolbar";
 import { SessionOverlay } from "./SessionOverlay";
+
+const TerminalDraft = import.meta.env.VITE_RETE_LOCAL_SNIPPETS === "1"
+  ? lazy(() => import("./ChatComposer").then(({ TerminalDraft }) => ({ default: TerminalDraft })))
+  : null;
 
 /** 把终端挂到当前位置（同一时刻只会挂在一个地方） */
 function TermHost({ s }: { s: TerminalSession }) {
@@ -112,6 +116,12 @@ export function TerminalView({ s }: { s: TerminalSession }) {
           </button>
         </div>
       </SessionToolbar>
+
+      {TerminalDraft && live && s.termState === "open" && (
+        <Suspense fallback={null}>
+          <TerminalDraft key={`${s.id}:${s.sid}:${number}`} session={s} />
+        </Suspense>
+      )}
 
       <div className="stage term-stage">
         <TermHost s={s} />

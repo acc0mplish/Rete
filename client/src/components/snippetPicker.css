@@ -1,0 +1,65 @@
+.snippet-draft {
+  --draft-gap: var(--klic-component-field-spacing-internal, .5rem);
+  display: grid;
+  gap: var(--draft-gap);
+  flex: none;
+  padding: var(--draft-gap);
+  background: var(--klic-component-block-color-surface, var(--well));
+  color: var(--klic-component-block-color-text, var(--text));
+}
+
+.snippet-draft textarea,
+.snippet-picker input,
+.snippet-picker li button {
+  min-width: 0;
+  max-width: 100%;
+  padding: var(--draft-gap);
+  border: 1px solid var(--klic-component-block-color-control-border, var(--border-2));
+  border-radius: var(--r-md);
+  background: var(--klic-component-block-color-surface, var(--well));
+  color: inherit;
+  font: inherit;
+}
+
+.snippet-draft textarea {
+  resize: vertical;
+  max-height: 25vh;
+}
+
+.snippet-picker__results {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--draft-gap);
+  margin-block-start: var(--draft-gap);
+}
+
+.snippet-picker ul {
+  display: grid;
+  gap: var(--draft-gap);
+  flex: 0 0 100%;
+  max-height: 24vh;
+  overflow: auto;
+  margin: 0;
+  padding: 2px;
+  list-style: none;
+}
+
+.snippet-picker li button {
+  width: 100%;
+  max-height: 7em;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-align: start;
+  cursor: pointer;
+}
+
+.snippet-picker p {
+  margin: 0;
+}
+
+.snippet-draft :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}

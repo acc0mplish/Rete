@@ -40,9 +40,13 @@ for (const [tool, key] of switches) {
     const changes: boolean[] = [];
     preferences.subscribe(() => changes.push(preferences.get(tool)));
     assert.equal(preferences.set(tool, true), true);
-    const generation = values.get(HISTORY_GENERATION_KEY);
-    if (tool === "ui.history") assert.match(generation!, /^[0-9a-f]{32}$/);
-    const metadata = tool === "ui.history" ? [[HISTORY_GENERATION_KEY, generation]] : [];
+    const metadata: [string, string][] = [];
+    if (tool === "ui.history" || tool === "ui.snippets") {
+      const generationKey = tool === "ui.history" ? HISTORY_GENERATION_KEY : "rete.ui.snippets.generation.v1";
+      const generation = values.get(generationKey);
+      assert.match(generation!, /^[0-9a-f]{32}$/);
+      metadata.push([generationKey, generation!]);
+    }
     assert.equal(preferences.set(tool, true), true);
     assert.deepEqual(changes, [true]);
     assert.deepEqual([...values], [...metadata, [key, "1"]]);

@@ -33,6 +33,118 @@ test("missing preferences and unavailable storage default all tools to enabled",
   assert.equal(values.size, 0);
 });
 
+test("snippet access rechecks persisted consent before storage events and rejects stale panels", () => {
+  const key = "rete.ui.snippets.v1";
+  const { storage, values, failures } = fakeStorage({ [key]: "1" });
+  const preferences = createLocalToolPreferences(storage);
+  const generation = preferences.snippetPanelKey();
+  assert.ok(generation !== null);
+  let notifications = 0;
+  preferences.subscribe(() => { notifications++; });
+  assert.equal(preferences.snippetAccessAllowed(generation), true);
+  failures.read = true;
+  assert.equal(preferences.snippetAccessAllowed(generation), false);
+  failures.read = false;
+  values.delete(key);
+  assert.equal(preferences.snippetAccessAllowed(generation), false);
+  values.set(key, "0");
+  assert.equal(preferences.snippetAccessAllowed(generation), false);
+  assert.equal(preferences.snippetPanelKey(), generation);
+  assert.equal(notifications, 0);
+
+  values.set(key, "1");
+  preferences.refresh({ key, newValue: "0" });
+  const reopened = preferences.snippetPanelKey();
+  assert.ok(reopened !== null);
+  assert.equal(preferences.snippetAccessAllowed(generation), false);
+  assert.equal(preferences.snippetAccessAllowed(reopened), true);
+});
+
+test("fresh snippet consent after clear invalidates the old panel before notification", () => {
+  const key = "rete.ui.snippets.v1";
+  const tokenKey = "rete.ui.snippets.generation.v1";
+  const { storage, values } = fakeStorage();
+  const first = createLocalToolPreferences(storage);
+  assert.equal(first.set("ui.snippets", true), true);
+  const original = values.get(tokenKey);
+  assert.match(original!, /^[0-9a-f]{32}$/);
+  assert.deepEqual([...values], [[tokenKey, original], [key, "1"]]);
+  const panel = first.snippetPanelKey();
+  assert.ok(panel !== null);
+  assert.equal(first.snippetAccessAllowed(panel), true);
+  let notifications = 0;
+  first.subscribe(() => { notifications++; });
+
+  values.clear();
+  const second = createLocalToolPreferences(storage);
+  assert.equal(second.set("ui.snippets", true), true);
+  const renewed = values.get(tokenKey);
+  assert.match(renewed!, /^[0-9a-f]{32}$/);
+  assert.notEqual(renewed, original);
+  assert.equal(first.snippetAccessAllowed(panel), false);
+  assert.equal(first.snippetPanelKey(), panel);
+  assert.equal(notifications, 0);
+  first.refresh();
+  assert.equal(notifications, 1);
+  const fresh = first.snippetPanelKey();
+  assert.ok(fresh !== null && fresh !== panel);
+  assert.equal(first.snippetAccessAllowed(fresh), true);
+});
+
+test("rapid snippet re-enable in another window invalidates the panel without a storage event", () => {
+  const { storage } = fakeStorage({ "rete.ui.snippets.v1": "1" });
+  const a = createLocalToolPreferences(storage);
+  const b = createLocalToolPreferences(storage);
+  assert.equal(a.set("ui.snippets", true), true);
+  const snapshots: (number | null)[] = [];
+  a.subscribe(() => snapshots.push(a.snippetPanelKey()));
+
+  // Exercise both a legacy tokenless panel and a previously renewed panel.
+  for (let cycle = 0; cycle < 2; cycle++) {
+    const previous = a.snippetPanelKey();
+    assert.ok(previous !== null);
+    assert.equal(a.snippetAccessAllowed(previous), true);
+    assert.equal(b.set("ui.snippets", false), true);
+    assert.equal(b.set("ui.snippets", true), true);
+    assert.equal(a.snippetAccessAllowed(previous), false);
+    assert.equal(a.snippetPanelKey(), previous);
+    assert.equal(snapshots.length, cycle);
+
+    a.refresh();
+    const fresh = a.snippetPanelKey();
+    assert.ok(fresh !== null && fresh !== previous);
+    assert.equal(a.snippetAccessAllowed(previous), false);
+    assert.equal(a.snippetAccessAllowed(fresh), true);
+    assert.equal(b.set("ui.snippets", true), true);
+    a.refresh();
+    assert.equal(snapshots.length, cycle + 1);
+    assert.equal(snapshots[cycle], fresh);
+  }
+});
+
+test("denied snippet generation reads cannot grant legacy access or retain the panel on refresh", () => {
+  const key = "rete.ui.snippets.v1";
+  const { storage } = fakeStorage({ [key]: "1" });
+  let denied = false;
+  const preferences = createLocalToolPreferences({
+    ...storage,
+    getItem(name) {
+      if (denied && name !== key) throw new Error("generation blocked");
+      return storage.getItem(name);
+    },
+  });
+  const previous = preferences.snippetPanelKey();
+  assert.ok(previous !== null);
+  denied = true;
+  assert.equal(preferences.snippetAccessAllowed(previous), false);
+  preferences.refresh();
+  assert.equal(preferences.snippetPanelKey(), null);
+  denied = false;
+  preferences.refresh();
+  assert.notEqual(preferences.snippetPanelKey(), previous);
+  assert.equal(preferences.snippetAccessAllowed(previous), false);
+});
+
 test("each tool persists its own exact key and boolean encoding", () => {
   const { storage, values } = fakeStorage();
   const preferences = createLocalToolPreferences(storage);

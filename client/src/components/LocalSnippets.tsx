@@ -50,11 +50,17 @@ const copy: Record<Lang, Record<CopyKey, string>> = {
   },
 };
 
-const storage: Parameters<typeof readSnippets>[0] = {
-  getItem: (key) => window.localStorage.getItem(key),
-  setItem: (key, value) => window.localStorage.setItem(key, value),
-  removeItem: (key) => window.localStorage.removeItem(key),
-};
+function panelStorage(generation: number): Parameters<typeof readSnippets>[0] {
+  function checked() {
+    if (!localToolPreferences().snippetAccessAllowed(generation)) throw new Error("Snippet access denied");
+    return window.localStorage;
+  }
+  return {
+    getItem: (key) => checked().getItem(key),
+    setItem: (key, value) => checked().setItem(key, value),
+    removeItem: (key) => checked().removeItem(key),
+  };
+}
 
 export default function LocalSnippets() {
   return localToolAvailable("ui.snippets") ? <SnippetSwitch /> : null;
@@ -63,22 +69,23 @@ export default function LocalSnippets() {
 function SnippetSwitch() {
   const preferences = localToolPreferences();
   const key = useSyncExternalStore(preferences.subscribe, preferences.snippetPanelKey, () => null);
-  return key === null ? null : <SnippetPanel key={key} />;
+  return key === null ? null : <SnippetPanel key={key} generation={key} />;
 }
 
-function SnippetPanel() {
+function SnippetPanel({ generation }: { generation: number }) {
   const lang = useLang();
   const [open, setOpen] = useState(false);
 
   return (
     <details className="local-snippets" lang={lang} onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary>{copy[lang].title}</summary>
-      {open && <SnippetEditor strings={copy[lang]} />}
+      {open && <SnippetEditor strings={copy[lang]} generation={generation} />}
     </details>
   );
 }
 
-function SnippetEditor({ strings }: { strings: Record<CopyKey, string> }) {
+function SnippetEditor({ strings, generation }: { strings: Record<CopyKey, string>; generation: number }) {
+  const storage = panelStorage(generation);
   const id = useId();
   const editor = useRef<HTMLTextAreaElement>(null);
   const [list, setList] = useState(() => readSnippets(storage));
@@ -102,7 +109,12 @@ function SnippetEditor({ strings }: { strings: Record<CopyKey, string> }) {
     setError(undefined);
     setStatus(undefined);
     if ("error" in result) {
-      if (result.error === "changed") {
+      if (result.error === "storage" && !localToolPreferences().snippetAccessAllowed(generation)) {
+        setDraft();
+        setQuery("");
+        setList({ error: "storage" });
+        localToolPreferences().refresh();
+      } else if (result.error === "changed") {
         setList(readSnippets(storage));
         setDraft();
       } else if (result.error === "secret" || result.error === "empty" || result.error === "invalidText") {
@@ -156,7 +168,8 @@ function SnippetEditor({ strings }: { strings: Record<CopyKey, string> }) {
                   <button type="button" className="ghost-btn" aria-describedby={previewId} onClick={() => {
                     setError(undefined);
                     setStatus(undefined);
-                    setDraft(entry);
+                    if (localToolPreferences().snippetAccessAllowed(generation)) setDraft(entry);
+                    else localToolPreferences().refresh();
                   }}>{strings.edit}</button>
                   <button type="button" className="danger-ghost" aria-describedby={previewId}
                     onClick={() => change({ remove: entry })}>{strings.remove}</button>

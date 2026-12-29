@@ -19,10 +19,15 @@ function enabledByDefault(tool: LocalTool): boolean {
 type PreferencesStorage = Pick<Storage, "getItem" | "setItem">;
 
 export const HISTORY_GENERATION_KEY = "rete.ui.history.generation.v1";
+const SNIPPET_GENERATION_KEY = "rete.ui.snippets.generation.v1";
+
+function newGeneration(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+}
 
 export function renewHistoryGeneration(storage: PreferencesStorage): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  const generation = Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+  const generation = newGeneration();
   storage.setItem(HISTORY_GENERATION_KEY, generation);
   if (storage.getItem(HISTORY_GENERATION_KEY) !== generation) throw new Error("History generation unavailable");
   return generation;
@@ -42,10 +47,31 @@ export function createLocalToolPreferences(storage: PreferencesStorage | null, o
   const current = new Map<LocalTool, boolean>();
   const listeners = new Set<() => void>();
   let snippetGeneration = 0;
+  let snippetToken: string | null = null;
 
-  function update(tool: LocalTool, value: boolean): boolean {
-    if (current.get(tool) === value) return false;
-    if (tool === "ui.snippets" && !value) snippetGeneration++;
+  // Only legacy opt-ins lack a token. Null means access is closed.
+  function readSnippetToken(): string | null {
+    try {
+      if (!storage || storage.getItem(STORAGE_KEYS["ui.snippets"]) !== "1") return null;
+      const token = storage.getItem(SNIPPET_GENERATION_KEY);
+      if (token === null) return "";
+      return /^[0-9a-f]{32}$/.test(token) ? token : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function update(tool: LocalTool, value?: boolean): boolean {
+    if (tool === "ui.snippets") {
+      const token = value === false ? null : readSnippetToken();
+      value = token !== null;
+      if (current.has(tool) && token === snippetToken) return false;
+      if (snippetToken !== null) snippetGeneration++;
+      snippetToken = token;
+    } else {
+      value ??= read(tool);
+      if (current.get(tool) === value) return false;
+    }
     current.set(tool, value);
     return true;
   }
@@ -54,9 +80,8 @@ export function createLocalToolPreferences(storage: PreferencesStorage | null, o
     if (!Object.hasOwn(STORAGE_KEYS, tool)) return false;
     const cached = current.get(tool);
     if (cached !== undefined) return cached;
-    const value = read(tool);
-    current.set(tool, value);
-    return value;
+    update(tool);
+    return current.get(tool)!;
   }
 
   function notify(): void {
@@ -67,6 +92,9 @@ export function createLocalToolPreferences(storage: PreferencesStorage | null, o
     get,
     snippetPanelKey: () => get("ui.snippets") ? snippetGeneration : null,
     // Check consent without changing React snapshots or notifying subscribers.
+    snippetAccessAllowed(generation: number): boolean {
+      return generation === snippetGeneration && get("ui.snippets") && readSnippetToken() === snippetToken;
+    },
     historyAccessAllowed(): boolean {
       return get("ui.history") && read("ui.history");
     },
@@ -74,7 +102,14 @@ export function createLocalToolPreferences(storage: PreferencesStorage | null, o
       if (!storage || !Object.hasOwn(STORAGE_KEYS, tool)) return false;
       get(tool);
       try {
-        if (tool === "ui.history" && value) {
+        if (tool === "ui.snippets" && value) {
+          if (storage.getItem(STORAGE_KEYS[tool]) !== "1") {
+            const token = newGeneration();
+            storage.setItem(SNIPPET_GENERATION_KEY, token);
+            if (storage.getItem(SNIPPET_GENERATION_KEY) !== token) return false;
+            storage.setItem(STORAGE_KEYS[tool], "1");
+          }
+        } else if (tool === "ui.history" && value) {
           // The cached switch can still be ON after another tab disabled it.
           if (storage.getItem(STORAGE_KEYS[tool]) !== "1") {
             renewHistoryGeneration(storage);
@@ -87,7 +122,7 @@ export function createLocalToolPreferences(storage: PreferencesStorage | null, o
         return false;
       }
       if (update(tool, value)) notify();
-      return true;
+      return tool !== "ui.snippets" || current.get(tool) === value;
     },
     subscribe(listener: () => void): () => void {
       if (observeAllOnSubscribe) {
@@ -110,7 +145,7 @@ export function createLocalToolPreferences(storage: PreferencesStorage | null, o
       }
       let changed = false;
       for (const tool of current.keys()) {
-        if (update(tool, read(tool))) changed = true;
+        if (update(tool)) changed = true;
       }
       if (changed) notify();
     },
@@ -136,7 +171,7 @@ export function localToolPreferences() {
   browserPreferences = preferences;
   window.addEventListener("storage", (event) => {
     if (event.storageArea && event.storageArea !== storage) return;
-    if (event.key === null || Object.values(STORAGE_KEYS).includes(event.key)) {
+    if (event.key === null || event.key === SNIPPET_GENERATION_KEY || Object.values(STORAGE_KEYS).includes(event.key)) {
       preferences.refresh(event);
     }
   });
