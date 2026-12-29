@@ -205,6 +205,14 @@ fn managed_otp_policy_build(locked: bool) -> Option<&'static str> {
         .unwrap_or_else(|error| panic!("{error}"));
 
     if let Some(policy) = policy {
+        let source = "src/totp_store.m";
+        println!("cargo:rerun-if-changed={source}");
+        cc::Build::new()
+            .std("gnu11")
+            .flag("-fobjc-arc")
+            .file(source)
+            .compile("rete_otp_store");
+        println!("cargo:rustc-link-lib=framework=Security");
         println!("cargo:rustc-cfg=rete_managed_otp_policy");
         println!("cargo:rustc-env=RETE_NATIVE_OTP_POLICY={policy}");
     }

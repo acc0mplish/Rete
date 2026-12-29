@@ -1,8 +1,74 @@
 use std::cell::Cell;
 
-use super::{Operation, authorized, display};
+use super::{Operation, authorized, display, register_with};
 
 const RFC_SHA1_KEY: &[u8; 20] = b"12345678901234567890";
+
+#[test]
+fn registration_rejects_denied_or_invalid_policy_and_locked_app() {
+    for (policy, unlocked) in [
+        (None, true),
+        (Some("deny"), true),
+        (Some("unknown"), true),
+        (Some("allow"), false),
+    ] {
+        assert!(!register_with(
+            &[1; 16],
+            RFC_SHA1_KEY,
+            policy,
+            || unlocked,
+            |_, _| panic!("blocked registration must not add"),
+        ));
+    }
+}
+
+#[test]
+fn registration_rejects_zero_profile_and_out_of_range_lengths() {
+    let secret = [0xa5; 65];
+    for (profile, length) in [([0; 16], 20), ([1; 16], 0), ([1; 16], 19), ([1; 16], 65)] {
+        assert!(!register_with(
+            &profile,
+            &secret[..length],
+            Some("allow"),
+            || panic!("invalid input must not check lock state"),
+            |_, _| panic!("invalid input must not add"),
+        ));
+    }
+}
+
+#[test]
+fn registration_adds_once_after_unlock_and_propagates_duplicate_failure() {
+    let profile = [1; 16];
+    let secret = [0xa5; 64];
+    for length in [20, 64] {
+        let secret = &secret[..length];
+        let occupied = Cell::new(false);
+        let lock_checks = Cell::new(0);
+        let add_calls = Cell::new(0);
+        for (attempt, expected) in [(1, true), (2, false)] {
+            assert_eq!(
+                register_with(
+                    &profile,
+                    secret,
+                    Some("allow"),
+                    || {
+                        lock_checks.set(lock_checks.get() + 1);
+                        true
+                    },
+                    |actual_profile, actual_secret| {
+                        assert_eq!(lock_checks.get(), attempt);
+                        assert!(std::ptr::eq(actual_profile, &profile));
+                        assert!(std::ptr::eq(actual_secret, secret));
+                        add_calls.set(add_calls.get() + 1);
+                        !occupied.replace(true)
+                    },
+                ),
+                expected
+            );
+            assert_eq!(add_calls.get(), attempt);
+        }
+    }
+}
 
 #[test]
 fn display_matches_rfc_6238_sha1_vectors_as_six_ascii_digits() {
