@@ -40,6 +40,7 @@ mod identity;
 mod private_origin;
 mod tls;
 mod trust;
+mod trust_paths;
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -84,8 +85,10 @@ async fn main() -> Result<()> {
         "RETE_WEB_PRIVATE_ORIGIN requires a non-empty RETE_WEB_PASSWORD"
     );
 
-    let organization_trust = std::env::var_os("RETE_WEB_ORG_TRUST")
-        .map(|path| enrollment::OrganizationTrust::load(Path::new(&path)))
+    let organization_trust_path = std::env::var_os("RETE_WEB_ORG_TRUST");
+    let organization_trust = organization_trust_path
+        .as_deref()
+        .map(|path| enrollment::OrganizationTrust::load(Path::new(path)))
         .transpose()?;
     let branding = match env("RETE_WHITE_LABEL_PLAN") {
         Some(path) => Arc::new(
@@ -102,13 +105,11 @@ async fn main() -> Result<()> {
     let os = format!("{} (web console)", std::env::consts::OS);
     let mut link =
         LinkConfig::new(server.trim(), &fingerprint, name, os).context("invalid RETE_SERVER_FP")?;
+    let paths = trust_paths::WritePaths::from_env(link.pinned());
+    paths.check(organization_trust_path.as_deref().map(Path::new))?;
     let mut relay_trust_file = None;
     if !link.pinned() {
-        let trust_file = env("RETE_SERVER_TRUST").map(PathBuf::from).or_else(|| {
-            env("RETE_WEB_CERT")
-                .and_then(|c| Some(Path::new(&c).parent()?.join("server-trust.txt")))
-        });
-        match trust_file {
+        match paths.relay_trust {
             Some(path) => {
                 info!(
                     "RETE_SERVER_FP is not set: the relay server's certificate is remembered on the first connection ({}) and a different one is refused later",
@@ -139,10 +140,8 @@ async fn main() -> Result<()> {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .collect();
-    let tls = match (env("RETE_WEB_CERT"), env("RETE_WEB_KEY")) {
-        (Some(cert), Some(key)) => {
-            tls::load_or_generate(Path::new(&cert), Path::new(&key), &names)?
-        }
+    let tls = match (paths.cert.as_deref(), paths.key.as_deref()) {
+        (Some(cert), Some(key)) => tls::load_or_generate(cert, key, &names)?,
         (None, None) => tls::generate(&names)?,
         _ => bail!("set both RETE_WEB_CERT and RETE_WEB_KEY, or neither"),
     };
@@ -153,15 +152,12 @@ async fn main() -> Result<()> {
             "RETE_WEB_PASSWORD is not set: anyone who can reach this port can use the console (a control code is still needed for each computer)"
         );
     }
-    let identity_file = env("RETE_WEB_IDENTITY").map(PathBuf::from).or_else(|| {
-        env("RETE_WEB_CERT").and_then(|c| Some(Path::new(&c).parent()?.join("controller-key.txt")))
-    });
     let app = Arc::new(http::App {
         link: Arc::new(link),
         relay_trust_file,
         organization_trust,
         auth: password.map(auth::Auth::new),
-        identity: identity::load(identity_file.as_deref()),
+        identity: identity::load(paths.identity.as_deref()),
         branding,
     });
     let router = http::router(app.clone(), &root);
