@@ -20,6 +20,7 @@ import { createEnrollmentHold } from './registry/enrollment-hold.mjs'
 import { initializeEnrollmentOperations } from './registry/enrollment-hold-init.mjs'
 import { reconcileEnrollmentHold } from './registry/enrollment-hold-store.mjs'
 import { createEnrollmentReader, readEnrollmentBindings, reconcileEnrollment } from './registry/enrollment.mjs'
+import { createInstallationIngressGuard } from './registry/installation-ingress.mjs'
 import { reconcileEnrollmentReviews, validEnrollmentCandidates } from './registry/enrollment-review.mjs'
 import { createFeatureStore, reconcileFeatures } from './registry/feature-store.mjs'
 import { createFieldQueue, reconcileFieldQueue } from './registry/field-queue.mjs'
@@ -87,7 +88,6 @@ const osOptions = [
   { id: 'linux', label: 'Linux' },
   { id: 'unknown', label: '미보고' },
 ]
-
 function transaction(db, operation, begin = 'BEGIN IMMEDIATE') {
   db.exec(begin)
   try {
@@ -99,7 +99,6 @@ function transaction(db, operation, begin = 'BEGIN IMMEDIATE') {
     throw error
   }
 }
-
 function reportTransaction(transact, operation) {
   try { return transact(operation) } catch (error) {
     // Extended SQLite codes retain SQLITE_BUSY (5) or SQLITE_LOCKED (6) in the low byte.
@@ -310,6 +309,7 @@ export function createRegistry(config, dependencies = {}) {
     })
     const { changeEnrollmentHold } = createEnrollmentHold({ ...holdContext, transact })
     const checkActiveBinding = createActiveBindingGuard(db, organization.id)
+    const requireInstalled = createInstallationIngressGuard(db, organization.id)
     const enrollmentExceptions = createEnrollmentException(db, organization.id, exceptionBindings)
     const writeConsoleLoginAudit = createConsoleLoginAudit(db, organization.id)
     const readEnrollmentAudit = createEnrollmentAudit(db, organization.id)
@@ -375,9 +375,9 @@ export function createRegistry(config, dependencies = {}) {
         fail(403, 'forbidden')
       }
       checkActiveBinding(saved)
+      requireInstalled(saved)
       return saved
     }
-
     const verifyStoredReportBinding = createStoredReportBindingVerifier(checkActiveBinding)
 
     function scope(member) {

@@ -38,34 +38,48 @@ function request(review, action, kind = 'operator-attestation') {
   }
 }
 
-test('explicit state and proof control recovery, independent of real registry reports', t => {
-  const { registry, journal } = fixture(t)
+test('explicit state and proof control report admission and recovery', t => {
+  const { registry, db, journal } = fixture(t)
   const read = () => journal.read(scope, target)
   const record = (action, kind) => journal.record(scope, target, request(read(), action, kind))
   const report = sequence => registry.report(device.fingerprint, {
     id: device.id, generation: device.generation, sequence, os: 'linux', version: '1.0.0',
   })
+  const snapshot = () => ({
+    lifecycle: read(),
+    assignment: db.prepare('SELECT * FROM assignment WHERE id = ?').get(device.id),
+    receipts: db.prepare('SELECT * FROM first_receipt ORDER BY binding').all(),
+    reports: db.prepare('SELECT * FROM report_history ORDER BY binding, sequence').all(),
+  })
+  const assertDenied = sequence => {
+    const before = snapshot()
+    assert.throws(() => report(sequence), { status: 403, code: 'forbidden' })
+    assert.deepEqual(snapshot(), before)
+  }
   assert.equal(read().state, 'installed')
   assert.equal(read().enrollment.status, 'registered')
+  assert.deepEqual(report(1), { accepted: true })
   assert.equal(record('pause').state, 'paused')
+  assertDenied(2)
   assert.equal(record('mark-lost').state, 'lost')
   assert.throws(() => record('confirm-present', 'physical-presence'), { code: 'invalid-installation-transition' })
-  assert.deepEqual(report(2), { accepted: true })
-  assert.throws(() => report(1), { status: 409 })
-  assert.equal(read().state, 'lost')
+  assertDenied(2)
+  assertDenied(1)
 
   assert.equal(record('request-physical-check').state, 'awaiting-physical-check')
-  assert.deepEqual(report(3), { accepted: true })
-  assert.equal(read().state, 'awaiting-physical-check')
+  assertDenied(2)
   assert.throws(() => record('confirm-present'), { code: 'invalid-installation-event' })
   const confirmation = record('confirm-present', 'physical-presence')
   assert.equal(confirmation.state, 'installed')
   assert.deepEqual(read().events[0], confirmation)
+  const recovered = read()
+  assert.deepEqual(report(2), { accepted: true })
+  assert.throws(() => report(1), { status: 409 })
+  assert.deepEqual(read(), recovered)
   record('mark-lost')
   record('request-physical-check')
   assert.equal(record('record-disposal', 'disposal-attestation').state, 'disposed')
-  assert.deepEqual(report(4), { accepted: true })
-  assert.equal(read().state, 'disposed')
+  assertDenied(3)
   assert.throws(() => record('request-physical-check'), { code: 'invalid-installation-transition' })
   assert.equal(registry.detail(admin, device.id).device.id, device.id)
 })

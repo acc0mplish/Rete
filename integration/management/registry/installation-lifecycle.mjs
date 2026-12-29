@@ -1,4 +1,5 @@
 import { createOrganizationGuard } from './binding-integrity.mjs'
+import { prepareInstallationEnrollment } from './installation-ingress.mjs'
 import {
   installationEventConstraint, nextInstallationState, positiveInteger,
 } from './installation-transitions.mjs'
@@ -35,23 +36,7 @@ function project(row) {
 // Internal synthetic caller supplies an already resolved organization and site scope.
 export function createInstallationLifecycle(db, organizationId) {
   const checkOrganization = createOrganizationGuard(db, organizationId)
-  const lookup = db.prepare(`
-    SELECT a.binding, e.sequence, e.kind,
-      EXISTS (SELECT 1 FROM enrollment_event AS prior
-        WHERE prior.id = i.id AND prior.generation < i.generation AND prior.sequence < e.sequence
-      ) AS reenrolled
-    FROM installation AS i
-    JOIN used_certificate AS u ON u.fingerprint = i.fingerprint
-    JOIN assignment AS a ON a.id = i.id AND a.generation = i.generation
-    JOIN retired_assignment AS witness ON witness.id = a.id AND witness.generation = a.generation
-      AND witness.binding = a.binding AND witness.site = a.site
-    JOIN enrollment_event AS e ON e.sequence = (
-      SELECT sequence FROM enrollment_event WHERE id = i.id ORDER BY sequence DESC LIMIT 1
-    )
-    WHERE i.active = 1 AND i.id = ? AND i.generation = ? AND a.site = ?
-      AND e.generation = i.generation AND e.site = a.site
-      AND e.kind IN ('registered', 'baseline', 'moved', 'replaced', 'reactivated')
-  `)
+  const lookup = prepareInstallationEnrollment(db)
   transaction(db, 'BEGIN IMMEDIATE', () => {
     checkOrganization()
     const savedSchema = db.prepare(
