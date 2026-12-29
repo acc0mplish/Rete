@@ -19,7 +19,7 @@ pub(super) struct HandoffEntry<'a> {
 }
 
 pub(super) struct Handoff<'a> {
-    grant: ServeGrant,
+    pub(super) grant: ServeGrant,
     origin: &'a str,
 }
 
@@ -57,9 +57,37 @@ impl ServePolicy<'_> {
         request: &Request<()>,
         now: Instant,
     ) -> Option<Sender<()>> {
-        if handoff.origin != share_link(self.origin) || !self.permits_handoff(entry, request) {
+        if !self.permits_redemption(handoff, entry, request) {
             return None;
         }
         authority.redeem(&handoff.grant, entry.tab, self.local_selection.target, now)
+    }
+
+    fn permits_redemption(
+        &self,
+        handoff: &Handoff<'_>,
+        entry: HandoffEntry<'_>,
+        request: &Request<()>,
+    ) -> bool {
+        handoff.origin == share_link(self.origin) && self.permits_handoff(entry, request)
+    }
+
+    #[cfg(unix)]
+    pub(super) fn redeem_socket(
+        &self,
+        authority: &mut ServeAuthority,
+        handoff: &Handoff<'_>,
+        entry: HandoffEntry<'_>,
+        request: &Request<()>,
+        now: Instant,
+        stream: tokio::net::UnixStream,
+    ) -> Option<()> {
+        if request.method() != axum::http::Method::GET
+            || request.uri().path() != "/ws"
+            || !self.permits_redemption(handoff, entry, request)
+        {
+            return None;
+        }
+        authority.redeem_socket(&handoff.grant, entry.tab, self.local_selection.target, now, stream)
     }
 }

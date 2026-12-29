@@ -1,15 +1,21 @@
-//! Synthetic Serve policy. There is no live producer of ingress evidence.
+//! Test-only Serve policy. Ingress evidence is supplied by fixtures.
 
 use std::net::SocketAddr;
 
 use super::PrivateOrigin;
 
+#[cfg(unix)]
+#[path = "serve_bridge_tests.rs"]
+mod bridge_tests;
 #[path = "serve_entry_tests.rs"]
 mod entry_tests;
 #[path = "serve_gate.rs"]
 mod gate;
 #[path = "serve_identity.rs"]
 mod identity;
+#[cfg(unix)]
+#[path = "serve_loopback.rs"]
+mod loopback;
 #[path = "serve_tests.rs"]
 mod tests;
 

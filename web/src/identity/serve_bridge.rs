@@ -86,7 +86,32 @@ impl ServeAuthority {
         self.0.receive(&grant.0)
     }
 
+    #[cfg(unix)]
+    pub(crate) fn redeem_socket(
+        &mut self,
+        grant: &ServeGrant,
+        tab: &ServeTab,
+        target: &str,
+        now: Instant,
+        stream: tokio::net::UnixStream,
+    ) -> Option<()> {
+        self.0.redeem_socket(&grant.0, &tab.binding, target, now, stream)
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn queue_socket_data(&self, grant: &ServeGrant, data: &'static [u8]) -> Option<()> {
+        self.0.queue_socket_data(&grant.0, data)
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn counts(&self) -> (usize, usize) {
+        self.0.counts()
+    }
+
     pub(crate) fn revoke_role(&mut self, controller: &ServeController) {
         self.0.revoke_role(&controller.0.actor);
     }
 }
+
+#[cfg(unix)]
+pub(crate) use super::socket_fixture::{assert_eof, assert_frame};

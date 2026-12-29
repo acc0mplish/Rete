@@ -39,12 +39,7 @@ impl View {
 
     pub(super) async fn assert_open(&mut self, authority: &OrganizationAuthority) {
         authority.queue_socket_data(&self.live, b"view").unwrap();
-        let mut frame = [0; 4];
-        timeout(DEADLINE, self.peer.read_exact(&mut frame))
-            .await
-            .expect("live view stalled")
-            .expect("live view closed");
-        assert_eq!(&frame, b"view");
+        assert_frame(&mut self.peer, b"view").await;
     }
 
     pub(super) fn queue_pending(&self, authority: &OrganizationAuthority) {
@@ -71,7 +66,16 @@ impl View {
     }
 }
 
-pub(super) async fn assert_eof(peer: &mut UnixStream) {
+pub(crate) async fn assert_frame<const N: usize>(peer: &mut UnixStream, expected: &[u8; N]) {
+    let mut frame = [0; N];
+    timeout(DEADLINE, peer.read_exact(&mut frame))
+        .await
+        .expect("live view stalled")
+        .expect("live view closed");
+    assert_eq!(&frame, expected);
+}
+
+pub(crate) async fn assert_eof(peer: &mut UnixStream) {
     let mut byte = [0];
     assert_eq!(
         timeout(DEADLINE, peer.read(&mut byte))
