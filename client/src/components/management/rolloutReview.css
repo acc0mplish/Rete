@@ -1,0 +1,57 @@
+.rm-rollout-review {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--klic-component-field-spacing-internal);
+  padding: var(--klic-component-field-spacing-internal);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  border-block-start: 1px solid var(--klic-component-input-border-default);
+}
+
+.rm-rollout-review :is(h2, h3, p, ul) {
+  margin: 0;
+}
+
+.rm-rollout-review ul {
+  padding-inline-start: calc(2 * var(--klic-component-field-spacing-internal));
+}
+
+.rm-rollout-review :is(.rm-review-counts, .rm-review-targets) {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: var(--klic-component-field-spacing-internal);
+}
+
+.rm-review-counts {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+}
+
+.rm-review-targets > li,
+.rm-rollout-review fieldset {
+  min-inline-size: 0;
+  margin: 0;
+  padding: var(--klic-component-field-spacing-internal);
+  border: 1px solid var(--klic-component-input-border-default);
+}
+
+.rm-rollout-review :is(button, select) {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid var(--klic-component-input-border-default);
+  padding: var(--klic-component-field-spacing-internal);
+  min-block-size: max(44px, var(--klic-component-block-control-height));
+  max-inline-size: 100%;
+}
+
+.rm-rollout-review fieldset button,
+.rm-rollout-review select {
+  display: block;
+  margin-block-start: var(--klic-component-field-spacing-internal);
+}
+
+.rm-rollout-review :focus-visible {
+  outline: 2px solid var(--klic-component-interaction-focus-color);
+  outline-offset: 2px;
+}
