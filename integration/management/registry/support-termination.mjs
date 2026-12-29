@@ -23,14 +23,14 @@ function cleanupStatus(state) {
   return { state: terminated ? 'terminated' : stop.state === 'unreached' ? 'unreached' : 'pending', reason, cleanup }
 }
 
-export function createSupportTermination({ db, scope, evidence, generation }) {
-  const binding = db.prepare('SELECT binding FROM support_session WHERE generation = ? AND id = ?')
-
-  function read(session) {
-    if (binding.get(generation, session.id)?.binding !== JSON.stringify(session)) {
-      fail(409, 'session-binding-changed')
-    }
-    return evidence.readSession(session.id)
+export function createSupportTermination({ scope, evidence, read, cleanup }) {
+  function projectStop(actor, requireSession, sessionId) {
+    return evidence.transact(() => {
+      const session = requireSession(actor, sessionId)
+      const { id, siteId, transport } = session
+      const state = read(session)
+      return state.stop ? { id, siteId, transport, stopId: state.stop.id, ...cleanupStatus(state) } : null
+    })
   }
 
   function withStop(actor, requireSession, sessionId, stopId, update) {
@@ -52,6 +52,12 @@ export function createSupportTermination({ db, scope, evidence, generation }) {
         const state = read(session)
         return { id, siteId, transport, ...(state.stop ? cleanupStatus(state) : { state: 'active' }) }
       }))
+    },
+    operatorTermination(operator, sessionId) {
+      return projectStop(operator, scope.requireOperator, sessionId)
+    },
+    hostTermination(host, sessionId) {
+      return projectStop(host, scope.requireHost, sessionId)
     },
     canReconnect(operator, sessionId) {
       return evidence.transact(() => read(scope.requireOperator(operator, sessionId)).stop === null)
@@ -91,6 +97,7 @@ export function createSupportTermination({ db, scope, evidence, generation }) {
         for (const effect of component === undefined ? components : [component]) {
           if (confirmed(state, effect)) continue
           if (Object.hasOwn(stop.effects, effect)) fail(503, 'evidence-unavailable')
+          cleanup(sessionId, effect)
           if (effect === 'grant') state.grantRevoked = true
           else state[effect] = false
           stop.effects[effect] = randomUUID()

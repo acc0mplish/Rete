@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { createSupportChannel } from './support-channel.mjs'
 import { createSupportConsent } from './support-consent.mjs'
 import { createSupportEvidence } from './support-evidence.mjs'
 import { createSupportScope } from './support-scope.mjs'
@@ -58,8 +59,18 @@ export function createSyntheticSupport({
     return { wall, effective, epoch, rollback, unavailable }
   }
 
+  const binding = db.prepare('SELECT binding FROM support_session WHERE generation = ? AND id = ?')
+  const read = session => {
+    if (binding.get(generation, session.id)?.binding !== JSON.stringify(session)) {
+      fail(409, 'session-binding-changed')
+    }
+    return evidence.readSession(session.id)
+  }
+  const consent = createSupportConsent({ scope, evidence, clock, organizationId, generation })
+  const channel = createSupportChannel({ db, scope, evidence, clock, read, consent, organizationId, generation })
   return {
-    ...createSupportConsent({ scope, evidence, clock, organizationId, generation }),
-    ...createSupportTermination({ db, scope, evidence, generation }),
+    ...consent,
+    ...channel.api,
+    ...createSupportTermination({ scope, evidence, read, cleanup: channel.cleanup }),
   }
 }

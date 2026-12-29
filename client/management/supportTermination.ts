@@ -48,3 +48,24 @@ export function describeTermination(row: SupportTerminationRow, language: keyof 
     })),
   };
 }
+
+export type SupportTerminationProjection = Exclude<SupportTerminationRow, { state: "active" }> & {
+  stopId: string;
+};
+
+export function describeTerminationPair(
+  host: SupportTerminationProjection,
+  operator: SupportTerminationProjection,
+  language: keyof typeof terminationCopy,
+) {
+  if (host.id !== operator.id || host.stopId !== operator.stopId || host.siteId !== operator.siteId ||
+      host.transport !== operator.transport || host.state !== operator.state || host.reason !== operator.reason ||
+      cleanupComponents.some(component => host.cleanup[component] !== operator.cleanup[component])) {
+    return null;
+  }
+  return {
+    stopId: host.stopId,
+    host: describeTermination(host, language),
+    operator: describeTermination(operator, language),
+  };
+}
