@@ -1,8 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useLayoutEffect, useState, type ReactNode } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createAppLockController } from "../lib/appLockController";
 import { getLang, useLang } from "../lib/i18n";
 import { createOtpLockBridge } from "../lib/otpLockBridge";
+import { createOtpLockSubscription } from "../lib/otpLockSubscription";
 import { AppLockBoundary } from "./AppLockBoundary";
 import { OtpLockContext } from "./otpLockContext";
 
@@ -13,7 +15,7 @@ const otpLock = otpEnabled ? createOtpLockBridge(invoke) : null;
 
 export default function ManagedAppLock({ children, idleMs }: { children: ReactNode; idleMs: number }) {
   const lang = useLang();
-  const [controller] = useState(() => {
+  const [{ controller, subscription }] = useState(() => {
     const lock = createAppLockController(
       {
         moduleEnabled: true,
@@ -23,7 +25,7 @@ export default function ManagedAppLock({ children, idleMs }: { children: ReactNo
         recoveryReady: true,
       },
       async (): Promise<boolean> => otpLock
-        ? otpLock.verify(lock)
+        ? subscription.verify(() => otpLock.verify(lock))
         : (await invoke<boolean>("verify_app_owner")) === true,
       async () => {
         window.alert(getLang() === "ko"
@@ -32,10 +34,37 @@ export default function ManagedAppLock({ children, idleMs }: { children: ReactNo
       },
       () => Math.floor(performance.now()),
     );
-    return lock;
+    const subscription = createOtpLockSubscription(listen, lock.hide);
+    return { controller: lock, subscription };
   });
 
-  useLayoutEffect(() => otpLock?.mount(controller), [controller]);
+  const status = useSyncExternalStore(
+    subscription.subscribe, subscription.getSnapshot, subscription.getSnapshot,
+  );
+  useLayoutEffect(() => {
+    if (!otpLock) return;
+    const unmount = otpLock.mount(controller);
+    const unsubscribe = subscription.mount();
+    return () => {
+      unsubscribe();
+      unmount();
+    };
+  }, [controller, subscription]);
+
+  if (otpEnabled && status !== "ready") {
+    const ko = lang === "ko";
+    return (
+      <section className="app-lock-screen" data-testid="app-lock-screen" lang={lang}>
+        <h1>{ko ? "앱 잠김" : "App locked"}</h1>
+        <p role="status">{status === "failed"
+          ? (ko ? "잠금 알림을 연결할 수 없습니다." : "Could not connect to lock notifications.")
+          : (ko ? "잠금 알림 연결 중…" : "Connecting to lock notifications…")}</p>
+        {status === "failed" && (
+          <button type="button" onClick={subscription.retry}>{ko ? "다시 시도" : "Retry"}</button>
+        )}
+      </section>
+    );
+  }
 
   return (
     <AppLockBoundary controller={controller} lang={lang}>

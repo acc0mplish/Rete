@@ -655,6 +655,9 @@ enum Action {
     #[cfg(rete_managed_otp_policy)]
     #[serde(rename = "dropOtpAccess")]
     DropOtpAccess,
+    #[cfg(rete_managed_otp_policy)]
+    #[serde(rename = "openOtpPanel")]
+    OpenOtpPanel { register: bool, korean: bool },
     /// 断开所有正在控制本机的控制端
     KickAll,
     /// 更换控制码（旧码立即失效，配对也全部作废）
@@ -727,7 +730,9 @@ enum Action {
 #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
 fn do_action(app: &AppHandle, action: Action) {
     #[cfg(rete_managed_otp_policy)]
-    if let Action::PrepareOtpAccess { .. } | Action::DropOtpAccess = action {
+    if let Action::PrepareOtpAccess { .. } | Action::DropOtpAccess | Action::OpenOtpPanel { .. } =
+        action
+    {
         return;
     }
     info!(?action, "app action");
@@ -882,7 +887,7 @@ fn do_action(app: &AppHandle, action: Action) {
         }
         Action::Quit => quit(app),
         #[cfg(rete_managed_otp_policy)]
-        Action::PrepareOtpAccess { .. } | Action::DropOtpAccess => {}
+        Action::PrepareOtpAccess { .. } | Action::DropOtpAccess | Action::OpenOtpPanel { .. } => {}
     }
 }
 
@@ -1542,6 +1547,13 @@ async fn read_terminal(
 /// 主窗口里对本机和 Rete 本身的操作（见 [`Action`]）
 #[tauri::command]
 fn app_action(app: AppHandle, window: tauri::WebviewWindow, action: Action) -> Result<(), Problem> {
+    #[cfg(rete_managed_otp_policy)]
+    if let Action::OpenOtpPanel { register, korean } = action {
+        let accepted = window.label() == CONSOLE
+            && window.as_ref().window().label() == CONSOLE
+            && crate::totp::panel::open(window, register, korean);
+        return accepted.then_some(()).ok_or(Problem::NoSession);
+    }
     #[cfg(rete_managed_otp_policy)]
     if let Some(result) = otp_owner_action::dispatch(window.label(), &action) {
         return result;

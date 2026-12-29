@@ -867,7 +867,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
       "set_relays",
     ],
     configKeys: ["language", "theme"],
-    actions: ["PrepareOtpAccess", "DropOtpAccess", "OpenPermission", "Quit"],
+    actions: ["PrepareOtpAccess", "DropOtpAccess", "OpenOtpPanel", "OpenPermission", "Quit"],
     advertisedActions: { host: [], controller: [] },
     noticeKinds: [],
     sharedFields: [],

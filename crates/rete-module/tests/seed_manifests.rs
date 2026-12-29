@@ -123,6 +123,7 @@ fn seed_actions_have_exact_owners() {
         ("KickAll", "core.host"),
         ("NewCode", "core.identity"),
         ("NewPairing", "core.identity"),
+        ("OpenOtpPanel", "core.ui-shell"),
         ("OpenPermission", "core.ui-shell"),
         ("PrepareOtpAccess", "core.ui-shell"),
         ("Quit", "core.ui-shell"),
@@ -167,7 +168,7 @@ fn seed_declarations_are_complete_and_new_modules_stay_empty() {
     assert_eq!(count("protocol_variants"), 93);
     assert_eq!(count("commands"), 37);
     assert_eq!(count("config_keys"), 32);
-    assert_eq!(count("actions"), 23);
+    assert_eq!(count("actions"), 24);
     assert_eq!(count("notice_kinds"), 9);
     assert_eq!(count("shared_fields"), 16);
     assert_eq!(count("provisional_declarations"), 4);

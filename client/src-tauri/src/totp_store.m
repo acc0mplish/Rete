@@ -27,7 +27,7 @@ static NSString *otpAccount(const unsigned char *profile) {
                                  encoding:NSASCIIStringEncoding];
 }
 
-int rete_otp_add(const unsigned char *profile, const unsigned char *secret, size_t len) {
+static int addItem(const unsigned char *profile, const unsigned char *secret, size_t len) {
     if (profile == NULL || secret == NULL || len < 20 || len > 64) {
         return 0;
     }
@@ -62,12 +62,7 @@ int rete_otp_add(const unsigned char *profile, const unsigned char *secret, size
     }
 }
 
-int rete_otp_read(const unsigned char *profile, unsigned char *out, size_t capacity) {
-    if (out == NULL || capacity != 64) {
-        return 0;
-    }
-    memset(out, 0, capacity);
-
+static int readItem(const unsigned char *profile, unsigned char *out, size_t capacity) {
     @autoreleasepool {
         NSString *account = otpAccount(profile);
         if (account == nil) {
@@ -118,5 +113,29 @@ int rete_otp_read(const unsigned char *profile, unsigned char *out, size_t capac
         }
         memcpy(out, data.bytes, length);
         return (int)length;
+    }
+}
+
+int rete_otp_add(const unsigned char *profile, const unsigned char *secret, size_t len) {
+    @try {
+        return addItem(profile, secret, len);
+    } @catch (...) {
+        return 0;
+    }
+}
+
+int rete_otp_read(const unsigned char *profile, unsigned char *out, size_t capacity) {
+    if (!out) return 0;
+    // The ABI borrows at most the fixed 64-byte result slot.
+    size_t size = capacity < 64 ? capacity : 64;
+    if (size) memset_s(out, size, 0, size);
+    if (capacity != 64) return 0;
+
+    @try {
+        return readItem(profile, out, capacity);
+    } @catch (...) {
+        // Pool teardown can throw after the copy.
+        memset_s(out, capacity, 0, capacity);
+        return 0;
     }
 }

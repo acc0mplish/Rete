@@ -205,18 +205,52 @@ fn managed_otp_policy_build(locked: bool) -> Option<&'static str> {
         .unwrap_or_else(|error| panic!("{error}"));
 
     if let Some(policy) = policy {
+        let full = std::env::var_os("CARGO_FEATURE_PROFILE_FULL").is_some();
+        let controller = std::env::var_os("CARGO_FEATURE_PROFILE_CONTROLLER").is_some();
+        let agent = std::env::var_os("CARGO_FEATURE_PROFILE_AGENT").is_some();
+        assert!(
+            (full || controller) && !agent,
+            "{MODE} requires profile-full or profile-controller without profile-agent"
+        );
+
         let source = "src/totp_store.m";
         println!("cargo:rerun-if-changed={source}");
         cc::Build::new()
             .std("gnu11")
             .flag("-fobjc-arc")
+            .flag("-fobjc-arc-exceptions")
             .file(source)
             .compile("rete_otp_store");
+        compile_otp_panel();
         println!("cargo:rustc-link-lib=framework=Security");
         println!("cargo:rustc-cfg=rete_managed_otp_policy");
         println!("cargo:rustc-env=RETE_NATIVE_OTP_POLICY={policy}");
     }
     policy
+}
+
+fn compile_otp_panel() {
+    for path in ["src/otp_panel.h", "src/otp_panel_form.h"] {
+        println!("cargo:rerun-if-changed={path}");
+    }
+    let mut build = cc::Build::new();
+    build.std("gnu11").flag("-fblocks").flag("-fobjc-arc");
+    for source in [
+        "src/otp_panel.m",
+        "src/otp_panel_form.m",
+        "src/otp_panel_timeout.m",
+    ] {
+        println!("cargo:rerun-if-changed={source}");
+        build.file(source);
+    }
+    let work = "src/otp_panel_work.m";
+    if std::path::Path::new(work).exists() {
+        println!("cargo:rerun-if-changed={work}");
+        build.file(work);
+    } else {
+        println!("cargo:rerun-if-changed=src");
+    }
+    build.compile("rete_otp_panel");
 }
 
 fn verify_app_lock_dist(ms: u32, policy: Option<&str>) {

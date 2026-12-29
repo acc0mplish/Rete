@@ -831,6 +831,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             actions: vec![
                 "PrepareOtpAccess".to_owned(),
                 "DropOtpAccess".to_owned(),
+                "OpenOtpPanel".to_owned(),
                 "OpenPermission".to_owned(),
                 "Quit".to_owned(),
             ],

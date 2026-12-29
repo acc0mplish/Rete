@@ -1033,7 +1033,7 @@ enum ModuleRegistryBindings {
                 "set_relays"
             ],
             configKeys: ["language", "theme"],
-            actions: ["PrepareOtpAccess", "DropOtpAccess", "OpenPermission", "Quit"],
+            actions: ["PrepareOtpAccess", "DropOtpAccess", "OpenOtpPanel", "OpenPermission", "Quit"],
             advertisedActions: AdvertisedActions(host: [], controller: []),
             noticeKinds: [],
             sharedFields: [],

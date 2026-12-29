@@ -15,11 +15,25 @@ pub(crate) struct Owner(Mutex<State>);
 
 #[derive(Default)]
 struct State {
-    sessions: Sessions,
+    sessions: Arc<Sessions>,
     // A replayed prepare must never re-arm an ID held by an unpolled verify.
     used: HashSet<RequestId>,
     reserved: Option<(RequestId, Arc<Attempt>)>,
     grant: Option<Grant>,
+}
+
+#[cfg(rete_managed_otp_policy)]
+#[derive(Clone)]
+pub(super) struct Access {
+    pub(super) sessions: Arc<Sessions>,
+    pub(super) grant: Grant,
+}
+
+#[cfg(rete_managed_otp_policy)]
+impl Access {
+    pub(super) fn current(&self) -> bool {
+        self.sessions.with_current(&self.grant, || ()).is_some()
+    }
 }
 
 struct Waiting<'a> {
@@ -36,6 +50,33 @@ impl Drop for Waiting<'_> {
 }
 
 impl Owner {
+    #[cfg(rete_managed_otp_policy)]
+    pub(super) fn capture(&self) -> Option<Access> {
+        let state = self.0.lock().ok()?;
+        let access = Access {
+            sessions: Arc::clone(&state.sessions),
+            grant: state.grant.as_ref()?.scoped(),
+        };
+        access.current().then_some(access)
+    }
+
+    #[cfg(rete_managed_otp_policy)]
+    pub(super) fn lock_access(&self, access: &Access, notify: impl FnOnce()) {
+        let Ok(mut state) = self.0.lock() else {
+            return;
+        };
+        if Arc::ptr_eq(&state.sessions, &access.sessions)
+            && state
+                .grant
+                .as_ref()
+                .is_some_and(|grant| grant.same_generation(&access.grant))
+        {
+            state.grant = None;
+            state.sessions.invalidate(Instant::now());
+            notify();
+        }
+    }
+
     fn prepare(&self, id: RequestId, lifetime: Duration, clock: impl FnOnce() -> Instant) -> bool {
         let Ok(mut state) = self.0.lock() else {
             return false;

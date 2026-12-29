@@ -1042,7 +1042,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
             "set_relays",
         ],
         config_keys: &["language", "theme"],
-        actions: &["PrepareOtpAccess", "DropOtpAccess", "OpenPermission", "Quit"],
+        actions: &["PrepareOtpAccess", "DropOtpAccess", "OpenOtpPanel", "OpenPermission", "Quit"],
         advertised_actions: RegistryAdvertisedActions { host: &[], controller: &[] },
         notice_kinds: &[],
         shared_fields: &[],

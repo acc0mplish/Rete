@@ -45,7 +45,7 @@ DENOMINATORS = {
     "commands": 37,
     "config_scalar_keys": 25,
     "config_sections": 7,
-    "actions": 23,
+    "actions": 24,
     "notice_kinds": 9,
     "device_fields": 16,
     "provisional_declarations": 4,
@@ -255,7 +255,7 @@ system.power: SetPreventSleep
 system.autostart: SetAutostart RefreshAutostart
 host.winsvc: StartService
 system.awdl: SetPauseAwdl RepairAwdl
-core.ui-shell: OpenPermission Quit PrepareOtpAccess DropOtpAccess
+core.ui-shell: OpenPermission Quit PrepareOtpAccess DropOtpAccess OpenOtpPanel
 system.maintenance: Uninstall
 """
 NOTICES = """

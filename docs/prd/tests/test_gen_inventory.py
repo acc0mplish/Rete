@@ -47,7 +47,7 @@ class ManifestCompletenessTests(unittest.TestCase):
         self.assertEqual(counts["commands"], 37)
         self.assertEqual(counts["config_scalar_keys"], 25)
         self.assertEqual(counts["config_sections"], 7)
-        self.assertEqual(counts["actions"], 23)
+        self.assertEqual(counts["actions"], 24)
         self.assertEqual(counts["notice_kinds"], 9)
         self.assertEqual(counts["device_fields"], 16)
         self.assertEqual(gen.errors, [])
@@ -80,6 +80,7 @@ class ManifestCompletenessTests(unittest.TestCase):
             "KickAll": ["core.host"],
             "NewCode": ["core.identity"],
             "NewPairing": ["core.identity"],
+            "OpenOtpPanel": ["core.ui-shell"],
             "OpenPermission": ["core.ui-shell"],
             "PrepareOtpAccess": ["core.ui-shell"],
             "Quit": ["core.ui-shell"],
@@ -143,7 +144,7 @@ class ManifestCompletenessTests(unittest.TestCase):
         self.assertEqual(stats["protocol_variants"]["entries"], 93)
         self.assertEqual(stats["commands"]["unique"], 37)
         self.assertEqual(stats["config_keys"]["unique"], 32)
-        self.assertEqual(stats["actions"]["unique"], 23)
+        self.assertEqual(stats["actions"]["unique"], 24)
         self.assertEqual(stats["notice_kinds"]["unique"], 9)
         self.assertEqual(stats["shared_fields"]["unique"], 16)
         self.assertEqual(stats["provisional_declarations"]["unique"], 4)

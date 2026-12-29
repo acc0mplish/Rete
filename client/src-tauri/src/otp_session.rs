@@ -1,3 +1,5 @@
+#[cfg(rete_managed_otp_policy)]
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -8,8 +10,31 @@ pub(super) struct Sessions {
     state: Mutex<State>,
 }
 
+#[derive(Clone)]
 pub(super) struct Grant {
     generation: Arc<()>,
+    #[cfg(rete_managed_otp_policy)]
+    cancelled: Option<Arc<AtomicBool>>,
+}
+
+#[cfg(rete_managed_otp_policy)]
+impl Grant {
+    pub(super) fn scoped(&self) -> Self {
+        Self {
+            generation: Arc::clone(&self.generation),
+            cancelled: Some(Arc::new(AtomicBool::new(false))),
+        }
+    }
+
+    pub(super) fn cancel(&self) {
+        if let Some(cancelled) = &self.cancelled {
+            cancelled.store(true, Ordering::Release);
+        }
+    }
+
+    pub(super) fn same_generation(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.generation, &other.generation)
+    }
 }
 
 pub(super) struct Attempt {
@@ -50,6 +75,10 @@ impl State {
 
 impl Sessions {
     pub(super) fn current(&self, grant: &Grant, now: Instant) -> bool {
+        #[cfg(rete_managed_otp_policy)]
+        if grant.cancelled.is_some() {
+            return self.with_current(grant, || ()).is_some();
+        }
         let Ok(mut state) = self.state.lock() else {
             return false;
         };
@@ -59,6 +88,25 @@ impl Sessions {
                 Phase::Granted { generation, expires }
                     if Arc::ptr_eq(generation, &grant.generation) && now < *expires
             )
+    }
+
+    #[cfg(rete_managed_otp_policy)]
+    pub(super) fn with_current<T>(&self, grant: &Grant, action: impl FnOnce() -> T) -> Option<T> {
+        let state = self.state.lock().ok()?;
+        if grant
+            .cancelled
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Acquire))
+            || !matches!(&state.phase, Phase::Granted { generation, .. }
+                if Arc::ptr_eq(generation, &grant.generation))
+        {
+            return None;
+        }
+        // A caller can wait for this mutex, so sample the live clock inside it.
+        let now = Instant::now();
+        (state.latest.is_none_or(|latest| now >= latest)
+            && matches!(&state.phase, Phase::Granted { expires, .. } if now < *expires))
+        .then(action)
     }
 }
 
@@ -141,7 +189,11 @@ impl Sessions {
             generation: Arc::clone(&generation),
             expires,
         };
-        Some(Grant { generation })
+        Some(Grant {
+            generation,
+            #[cfg(rete_managed_otp_policy)]
+            cancelled: None,
+        })
     }
 
     pub(super) fn invalidate(&self, now: Instant) {

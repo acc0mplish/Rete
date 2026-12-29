@@ -1111,7 +1111,7 @@ object ModuleRegistryBindings {
                 "set_relays",
             ),
             configKeys = listOf("language", "theme"),
-            actions = listOf("PrepareOtpAccess", "DropOtpAccess", "OpenPermission", "Quit"),
+            actions = listOf("PrepareOtpAccess", "DropOtpAccess", "OpenOtpPanel", "OpenPermission", "Quit"),
             advertisedActions = AdvertisedActions(host = emptyList(), controller = emptyList()),
             noticeKinds = emptyList(),
             sharedFields = emptyList(),

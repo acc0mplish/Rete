@@ -8,6 +8,13 @@ mod audit;
 #[cfg(all(not(feature = "profile-agent"), any(test, rete_managed_otp_policy)))]
 #[path = "otp_owner.rs"]
 pub(crate) mod owner;
+#[cfg(all(
+    target_os = "macos",
+    not(feature = "profile-agent"),
+    any(test, rete_managed_otp_policy)
+))]
+#[path = "otp_panel.rs"]
+pub(crate) mod panel;
 #[cfg(any(test, all(target_os = "macos", rete_managed_otp_policy)))]
 #[path = "totp_read.rs"]
 mod read;

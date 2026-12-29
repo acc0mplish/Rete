@@ -955,6 +955,7 @@
       "actions": [
         "PrepareOtpAccess",
         "DropOtpAccess",
+        "OpenOtpPanel",
         "OpenPermission",
         "Quit"
       ],

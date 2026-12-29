@@ -19,6 +19,13 @@ static NSDictionary *reply;
 static OSStatus readStatus;
 static unsigned readCalls;
 static unsigned addCalls;
+static BOOL injectException;
+
+static void maybeThrow(void) {
+    if (injectException) {
+        @throw [NSException exceptionWithName:@"FixtureException" reason:nil userInfo:nil];
+    }
+}
 
 static void checkScope(NSDictionary *query) {
     CHECK([query[SEC(kSecClass)] isEqual:SEC(kSecClassGenericPassword)]);
@@ -35,6 +42,7 @@ static OSStatus fixtureCopyMatching(CFDictionaryRef attributes, CFTypeRef *resul
     readCalls++;
     NSDictionary *query = (__bridge NSDictionary *)attributes;
     checkScope(query);
+    maybeThrow();
     CHECK([query[SEC(kSecMatchLimit)] isEqual:SEC(kSecMatchLimitOne)]);
     CHECK(query[SEC(kSecReturnAttributes)] == (__bridge id)kCFBooleanTrue);
     CHECK(query[SEC(kSecReturnData)] == (__bridge id)kCFBooleanTrue);
@@ -48,6 +56,7 @@ static OSStatus fixtureAdd(CFDictionaryRef attributes, CFTypeRef *result) {
     addCalls++;
     NSDictionary *query = (__bridge NSDictionary *)attributes;
     checkScope(query);
+    maybeThrow();
     CHECK([query[SEC(kSecAttrAccessible)]
         isEqual:SEC(kSecAttrAccessibleWhenUnlockedThisDeviceOnly)]);
     CHECK([query[SEC(kSecValueData)]
@@ -145,6 +154,15 @@ int main(void) {
         CHECK(rete_otp_add(profile, payload, 20) == 1);
         CHECK(addCalls == 1);
         CHECK(readCalls == previousReads);
+
+        readStatus = errSecSuccess;
+        reply = validReply(20);
+        injectException = YES;
+        checkRead(profile, 1, 0);
+        CHECK(rete_otp_add(profile, payload, 20) == 0);
+        CHECK(addCalls == 2);
+        injectException = NO;
+        checkRead(profile, 1, 20);
     }
     return EXIT_SUCCESS;
 }
