@@ -23,7 +23,7 @@ export function registrationEvidence(device: DeviceRecord):
   }
   if (firstReceipt === null || reportCertificate === null) return "missing";
 
-  if (!latest || firstReceipt.generation !== generation ||
+  if (!recentReports || !latest || firstReceipt.generation !== generation ||
     !positiveSafeInteger(firstReceipt.sequence) || !positiveSafeInteger(latest.sequence) ||
     firstReceipt.sequence > latest.sequence ||
     !validTimestamp(firstReceipt.receivedAt) || !validTimestamp(lastReportAt) ||
@@ -32,6 +32,18 @@ export function registrationEvidence(device: DeviceRecord):
     (firstReceipt.sequence === latest.sequence && firstReceipt.receivedAt !== lastReportAt) ||
     change.recordedAt > firstReceipt.receivedAt || firstReceipt.receivedAt > lastReportAt ||
     lastReportAt > reportCertificate.asOf) return "mismatch";
+
+  let previousSequence = Infinity;
+  for (const report of recentReports) {
+    if (!report || !positiveSafeInteger(report.sequence) ||
+      report.sequence >= previousSequence || report.sequence < firstReceipt.sequence ||
+      !validTimestamp(report.receivedAt) ||
+      report.receivedAt < firstReceipt.receivedAt || report.receivedAt > lastReportAt ||
+      (report.sequence === firstReceipt.sequence && report.receivedAt !== firstReceipt.receivedAt)) {
+      return "mismatch";
+    }
+    previousSequence = report.sequence;
+  }
 
   return "aligned";
 }

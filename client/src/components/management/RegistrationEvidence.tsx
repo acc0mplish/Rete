@@ -24,13 +24,14 @@ export function RegistrationEvidence({ device }: { device: DeviceRecord }) {
 
   const event = device.enrollment?.events[0];
   const first = device.firstReceipt;
-  const latest = device.recentReports?.[0];
+  const reports = device.recentReports;
+  const latest = reports?.[0];
 
   return (
     <section className="mgmt-detail__section" data-testid="registration-evidence" aria-labelledby={headingId}>
       <h3 id={headingId}>변경 후 보고 대조</h3>
       <p>{labels[status]}</p>
-      {status === "aligned" && event && first && latest && (
+      {status === "aligned" && event && first && reports && latest && (
         <dl className="mgmt-detail__fields">
           <dt>최근 등록 변경</dt>
           <dd>{enrollmentEventLabels[event.kind]}</dd>
@@ -40,6 +41,12 @@ export function RegistrationEvidence({ device }: { device: DeviceRecord }) {
           <dd>{event.generation}세대</dd>
           <dt>첫 수신 순번 → 최신 보고 순번</dt>
           <dd>{first.sequence} → {latest.sequence}</dd>
+          <dt>최근 보고 {reports.length}건</dt>
+          <dd data-testid="registration-history-range">
+            {reports.some((report) => report.sequence === first.sequence)
+              ? "첫 수신 기록 포함"
+              : "첫 수신 순번 없음"}
+          </dd>
         </dl>
       )}
       <p className="mgmt-detail__muted">

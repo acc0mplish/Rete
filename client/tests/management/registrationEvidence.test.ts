@@ -31,6 +31,8 @@ const event: EnrollmentEvent = { kind: "replaced", generation: 2, siteId: "site-
 const enrollment = { generation: 2, events: [event] };
 const firstReceipt = { generation: 2, sequence: 3, receivedAt: firstAt };
 const latest: RecentReport = { sequence: 7, receivedAt: lastAt, os: "windows", version: "1.2.3" };
+const middleReport: RecentReport = { ...latest, sequence: 5 };
+const firstReport: RecentReport = { ...latest, sequence: firstReceipt.sequence, receivedAt: firstAt };
 const certificate = { receivedAt: lastAt, expiresAt: firstAt, asOf };
 const uncollected = { kind: "missing", reason: "not-collected", observedAt: null } as const;
 const device: DeviceRecord = {
@@ -111,6 +113,37 @@ test("rejects inconsistent registration and report evidence", async () => {
   assert.equal(registrationEvidence({ ...waiting, recentReports: [latest] }), "mismatch");
 });
 
+test("rejects contradictions below an otherwise aligned latest report", async () => {
+  const { registrationEvidence } = await import("../../src/components/management/registrationEvidence.ts");
+  const cases: [string, RecentReport[]][] = [
+    ["first sequence has a different receipt time", [{ ...firstReport, receivedAt: lastAt }]],
+    ["sequence predates the first receipt", [{ ...firstReport, sequence: 2 }]],
+    ["duplicates the latest sequence", [latest]],
+    ["duplicates a non-head sequence", [middleReport, middleReport]],
+    ["non-head sequences ascend", [firstReport, middleReport]],
+    ["received before the first receipt", [{ ...middleReport, receivedAt: recordedAt }]],
+    ["received after the latest report", [{ ...middleReport, receivedAt: asOf }]],
+    ["malformed timestamp", [{ ...middleReport, receivedAt: "invalid" }]],
+    ["invalid clock time", [{ ...middleReport, receivedAt: "2026-12-28T04:60:00.000Z" }]],
+    ["non-UTC timestamp", [{ ...middleReport, receivedAt: "2026-12-28T04:30:00.000+00:00" }]],
+  ];
+  for (const sequence of [0, -1, 4.5, Number.MAX_SAFE_INTEGER + 1]) {
+    cases.push([`invalid non-head sequence ${sequence}`, [{ ...middleReport, sequence }]]);
+  }
+  for (const [label, tail] of cases) {
+    assert.equal(registrationEvidence({ ...device, recentReports: [latest, ...tail] }), "mismatch", label);
+  }
+});
+
+test("accepts gaps, equal receipt timestamps, and a partial recent history", async () => {
+  const { registrationEvidence } = await import("../../src/components/management/registrationEvidence.ts");
+  assert.equal(registrationEvidence({ ...device, recentReports: [latest, middleReport, firstReport] }), "aligned");
+  assert.equal(registrationEvidence({
+    ...device,
+    recentReports: [latest, { ...middleReport, receivedAt: firstAt }],
+  }), "aligned", "matching a timestamp does not require the first sequence to be present");
+});
+
 function render(data: DeviceRecord, refreshing = false) {
   return renderToStaticMarkup(createElement(DeviceDetail, {
     id: data.id,
@@ -123,6 +156,7 @@ function render(data: DeviceRecord, refreshing = false) {
 }
 
 const marker = /data-testid="registration-evidence"/;
+const historyRangeMarker = /data-testid="registration-history-range"/;
 
 function evidenceMarkup(data: DeviceRecord) {
   const html = render(data);
@@ -145,4 +179,34 @@ test("DeviceDetail describes aligned evidence and distinguishes an unreported de
   assert.match(details, /(?:세대\s*[:#]?\s*2\b|\b2\s*세대)/);
   assert.match(details, /\b3\b.*\b7\b/);
   assert.match(evidenceMarkup(waiting), /첫 보고 대기/);
+});
+
+test("DeviceDetail counts recent reports and indicates whether the first sequence is included", () => {
+  const full = evidenceMarkup({ ...device, recentReports: [latest, middleReport, firstReport] });
+  assert.match(full, historyRangeMarker);
+  assert.match(full, /최근 보고 3건/);
+  assert.match(full, /첫 수신 기록 포함/);
+  assert.doesNotMatch(full, /첫 수신 순번 없음/);
+
+  const partial = evidenceMarkup({
+    ...device,
+    recentReports: [latest, { ...middleReport, receivedAt: firstAt }],
+  });
+  assert.match(partial, historyRangeMarker);
+  assert.match(partial, /최근 보고 2건/);
+  assert.match(partial, /첫 수신 순번 없음/);
+  assert.doesNotMatch(partial, /첫 수신 기록 포함|유실|복구/);
+});
+
+test("DeviceDetail hides the recent report range without aligned evidence or while refreshing", () => {
+  const inconsistent = { ...device, recentReports: [latest, { ...firstReport, receivedAt: lastAt }] };
+  const mismatch = evidenceMarkup(inconsistent);
+  assert.match(mismatch, /대조 불가/);
+  assert.doesNotMatch(mismatch, historyRangeMarker);
+  assert.doesNotMatch(evidenceMarkup({ ...device, firstReceipt: null }), historyRangeMarker);
+  assert.doesNotMatch(evidenceMarkup(waiting), historyRangeMarker);
+  for (const fields of unrequested) {
+    assert.doesNotMatch(render({ ...device, ...fields }), historyRangeMarker);
+  }
+  assert.doesNotMatch(render({ ...device, recentReports: [latest, firstReport] }, true), historyRangeMarker);
 });

@@ -23,6 +23,15 @@ export function createFirstReceipt(db) {
   const totalChanges = db.prepare('SELECT total_changes() AS count')
 
   return {
+    preserve({ binding }) {
+      const before = find.get(binding)
+      return () => {
+        const after = find.get(binding)
+        if (before?.generation !== after?.generation ||
+            before?.sequence !== after?.sequence ||
+            before?.received_at !== after?.received_at) fail(503, 'unavailable')
+      }
+    },
     read(saved) {
       const receipt = find.get(saved.binding)
       if (!receipt) return null

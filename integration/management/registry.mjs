@@ -750,6 +750,7 @@ export function createRegistry(config) {
           const saved = requireReportBinding(fingerprint, body)
           if (saved.report_suspended) fail(403, 'forbidden')
           if (body.sequence <= saved.sequence) fail(409, 'invalid-sequence')
+          const verifyFirstReceipt = saved.received_at !== null ? firstReceipt.preserve(saved) : undefined
           fieldReturn.beforeReport(saved)
           const { binding } = saved
           const receivedAt = new Date().toISOString()
@@ -783,6 +784,7 @@ export function createRegistry(config) {
             fail(503, 'unavailable')
           }
           preflight.verify(binding, body.sequence, receivedAt, body.os, body.version, reportedPreflight)
+          verifyFirstReceipt?.()
           return { accepted: true }
         })
       },

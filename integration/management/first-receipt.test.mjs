@@ -239,3 +239,55 @@ test('extra first receipt inserted by a trigger rolls back the report and permit
   assert.deepEqual(f.read().firstReceipt, receipt(1, 7, 10))
   assert.deepEqual(f.rows('first_receipt').map(row => row.binding), [binding])
 })
+
+const subsequentReceiptMutations = [
+  ['deletes the receipt', 'DELETE FROM first_receipt WHERE binding = NEW.binding'],
+  ['changes its sequence', 'UPDATE first_receipt SET sequence = 8 WHERE binding = NEW.binding'],
+  ['changes its timestamp', `UPDATE first_receipt SET received_at = '${time(11)}' WHERE binding = NEW.binding`],
+  ['changes its generation', 'UPDATE first_receipt SET generation = 2 WHERE binding = NEW.binding'],
+  ['recreates a missing receipt', `
+    INSERT INTO first_receipt (binding, generation, sequence, received_at)
+    VALUES (NEW.binding, 1, NEW.sequence, NEW.received_at)
+  `, true],
+]
+
+for (const [mutation, statement, missing] of subsequentReceiptMutations) {
+  test(`subsequent report rolls back when a history trigger ${mutation}`, t => {
+    const f = fixture(t)
+    f.setTime(10)
+    accept(f, 7)
+    if (missing) f.sql(db => db.exec('DELETE FROM first_receipt'))
+
+    const original = missing ? null : receipt(1, 7, 10)
+    const tables = ['installation', 'first_receipt', 'report_history', 'report_recovery']
+    const snapshot = () => tables.map(f.rows)
+    const before = snapshot()
+    f.setTime(20)
+    const beforeDetail = f.read()
+    assert.deepEqual(beforeDetail.firstReceipt, original)
+    assert.equal(beforeDetail.lastReportAt, time(10))
+    assert.deepEqual(beforeDetail.recentReports.map(row => row.sequence), [7])
+
+    f.sql(db => db.exec(`
+      CREATE TRIGGER mutate_first_receipt AFTER INSERT ON report_history
+      BEGIN
+        ${statement};
+      END;
+    `))
+    assert.throws(() => f.report(9), { status: 503, code: 'unavailable' })
+    assert.deepEqual(snapshot(), before)
+    assert.deepEqual(f.read(), beforeDetail)
+
+    f.sql(db => db.exec('DROP TRIGGER mutate_first_receipt'))
+    f.setTime(30)
+    accept(f, 9)
+    const detail = f.read()
+    assert.deepEqual(detail.firstReceipt, original)
+    assert.deepEqual(f.rows('first_receipt'), before[1])
+    assert.equal(detail.lastReportAt, time(30))
+    assert.deepEqual(detail.recentReports.map(({ sequence, receivedAt }) => ({ sequence, receivedAt })), [
+      { sequence: 9, receivedAt: time(30) },
+      { sequence: 7, receivedAt: time(10) },
+    ])
+  })
+}
