@@ -1,14 +1,11 @@
-import { updateArtifactPolicy } from '../registry/update-artifact.mjs'
+import { updatePreflightFixture } from './update-package-fixture.mjs'
 
-export function trustedUpdatePreflight(confirmation, checkedAt) {
-  return {
-    attemptId: confirmation.id,
-    checkedAt,
-    targets: confirmation.targets.map(target => ({
-      id: target.id,
-      generation: target.generation,
-      busy: false,
-      verification: { verified: true, ...updateArtifactPolicy(target) },
-    })),
+export function trustedUpdatePreflight(confirmation, checkedAt, busy = false) {
+  return () => {
+    const evidence = updatePreflightFixture(confirmation, checkedAt)
+    if (busy) {
+      for (const target of evidence.targets) target.busy = true
+    }
+    return evidence
   }
 }

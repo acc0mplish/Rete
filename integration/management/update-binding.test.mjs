@@ -51,7 +51,7 @@ test('only a new live recheck can expand after reopening', t => {
     const reports = plan.targets.map(binding => ({ id: binding.id, attemptId: id, binding,
       status: 'success', startedAt: 12, observedAt: 13 }))
     const result = reopened.cutoff(id, confirmation, live(13), reports, 13,
-      mode === 'fresh' ? trustedUpdatePreflight(confirmation, 13) : undefined)
+      trustedUpdatePreflight(confirmation, 13))
     assert.equal(result.decision, mode === 'fresh' ? 'expand' : 'stop')
     assert.equal(result.retryable, false)
     if (mode !== 'fresh') assert.throws(() => reopened.preview(2), /update-stage-locked/)
@@ -90,7 +90,8 @@ test('exact confirmation and fresh synthetic authority bind every original candi
   const reports = plan.targets.map(binding => ({ id: binding.id, attemptId: id, binding,
     status: 'success', startedAt: 11, observedAt: now }))
   const revoked = { ...live, checkedAt: now, session: { ...live.session, active: false } }
-  assert.equal(campaign.cutoff(id, confirmation, revoked, reports, now).decision, 'stop')
+  assert.equal(campaign.cutoff(id, confirmation, revoked, reports, now,
+    trustedUpdatePreflight(confirmation, now)).decision, 'stop')
   assert.throws(() => campaign.preview(2), /update-stage-locked/)
 })
 
@@ -122,7 +123,8 @@ test('shorter live expiry cannot be lost, extended or renewed after reopen', t =
     }
     const reports = plan.targets.map(binding => ({ id: binding.id, attemptId: id, binding,
       status: 'success', startedAt: 21, observedAt: 21 }))
-    assert.equal(campaign.cutoff(id, confirmation, live(21), reports, 21).decision, 'stop')
+    assert.equal(campaign.cutoff(id, confirmation, live(21), reports, 21,
+      trustedUpdatePreflight(confirmation, 21)).decision, 'stop')
     db.close()
   }
 })

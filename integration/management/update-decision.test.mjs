@@ -82,7 +82,7 @@ test('latest recheck survives reopen and bounds cutoff and execution', t => {
     /update-cutoff-unavailable/)
   const reports = evidence(plan, 21, 1)
   reports[0].startedAt = 11
-  const result = campaign.cutoff(plan.id, confirmation, liveAt(campaign, 21), reports, 21)
+  const result = campaign.cutoff(plan.id, confirmation, liveAt(campaign, 21), reports, 21, trustedUpdatePreflight(confirmation, 21))
   assert.deepEqual([result.evidenceValid, result.retryable, result.decision], [false, false, 'stop'])
 })
 
@@ -96,7 +96,7 @@ test('recheck rejects rollback and expiry without revival', () => {
     const live = { ...liveAt(campaign, invalid.checkedAt), ...invalid }
     assert.equal(campaign.recheck(plan.id, confirmation, live, invalid.checkedAt), false)
     assert.equal(check(21), false)
-    assert.equal(campaign.cutoff(plan.id, confirmation, liveAt(campaign, 21), evidence(plan, 20), 21).decision, 'stop')
+    assert.equal(campaign.cutoff(plan.id, confirmation, liveAt(campaign, 21), evidence(plan, 20), 21, trustedUpdatePreflight(confirmation, 21)).decision, 'stop')
   }
 })
 
@@ -117,7 +117,7 @@ test('restoring live authority cannot revive a rejected attempt after reopen', t
   const campaign = openSyntheticUpdateCampaign(db)
   const { plan, confirmation } = accepted
   assert.equal(campaign.recheck(plan.id, confirmation, liveAt(campaign, 12), 12), false)
-  const result = campaign.cutoff(plan.id, confirmation, liveAt(campaign, 13), evidence(plan, 12), 13)
+  const result = campaign.cutoff(plan.id, confirmation, liveAt(campaign, 13), evidence(plan, 12), 13, trustedUpdatePreflight(confirmation, 13))
   assert.equal(result.decision, 'stop')
   assert.equal(result.retryable, false)
   assert.throws(() => campaign.preview(2), /update-stage-locked/)
@@ -131,7 +131,7 @@ test('rejection is scoped to its attempt and cannot authorize a retry', () => {
   const live = liveAt(campaign, 11)
   live.targets.pop()
   assert.equal(campaign.recheck(plan.id, confirmation, live, 11), false)
-  const stopped = campaign.cutoff(plan.id, confirmation, liveAt(campaign, 12), evidence(plan, 11, 1), 12)
+  const stopped = campaign.cutoff(plan.id, confirmation, liveAt(campaign, 12), evidence(plan, 11, 1), 12, trustedUpdatePreflight(confirmation, 12))
   assert.equal(stopped.retryable, false)
   assert.throws(() => campaign.preview(1, plan.id), /update-parent-unavailable/)
 
@@ -153,7 +153,7 @@ test('unknown, held, canceled and mismatched evidence stop expansion', () => {
     if (status === 'missing') reports.pop()
     else if (status === 'mismatch') reports[0].binding.version = 'wrong'
     else reports[0].status = status
-    const result = campaign.cutoff(plan.id, confirmation, liveAt(campaign, 12), reports, 12)
+    const result = campaign.cutoff(plan.id, confirmation, liveAt(campaign, 12), reports, 12, trustedUpdatePreflight(confirmation, 12))
     assert.equal(result.decision, 'stop')
     assert.throws(() => campaign.preview(2), /update-stage-locked/)
   }
@@ -246,7 +246,7 @@ test('ignored recheck marker cannot revive an earlier grant across reopen', t =>
   using restored = new DatabaseSync(file)
   const fresh = openSyntheticUpdateCampaign(restored)
   assert.equal(fresh.recheck(plan.id, confirmation, liveAt(fresh, 13), 13), false)
-  const result = fresh.cutoff(plan.id, confirmation, liveAt(fresh, 14), evidence(plan, 13), 14)
+  const result = fresh.cutoff(plan.id, confirmation, liveAt(fresh, 14), evidence(plan, 13), 14, trustedUpdatePreflight(confirmation, 14))
   assert.equal(result.decision, 'stop')
   assert.equal(result.retryable, false)
   assert.throws(() => fresh.preview(2), /update-stage-locked/)
@@ -271,7 +271,7 @@ test('lost start cannot reuse a successful check locally or after reopen', t => 
       db = new DatabaseSync(file)
       campaign = openSyntheticUpdateCampaign(db)
     }
-    const result = campaign.cutoff(plan.id, confirmation, liveAt(campaign, 13), evidence(plan, 11), 13)
+    const result = campaign.cutoff(plan.id, confirmation, liveAt(campaign, 13), evidence(plan, 11), 13, trustedUpdatePreflight(confirmation, 13))
     assert.equal(result.decision, 'stop')
     assert.equal(result.retryable, false)
     db.close()
@@ -296,6 +296,6 @@ test('approval expiry survives reopen, extension and missing legacy pins', t => 
     const live = liveAt(fresh, now)
     if (mode === 'extended') live.expiresAt = 30
     assert.equal(fresh.recheck(plan.id, confirmation, live, now), mode === 'cutoff')
-    assert.equal(fresh.cutoff(plan.id, confirmation, liveAt(fresh, 21), evidence(plan, now), 21).decision, 'stop')
+    assert.equal(fresh.cutoff(plan.id, confirmation, liveAt(fresh, 21), evidence(plan, now), 21, trustedUpdatePreflight(confirmation, 21)).decision, 'stop')
   }
 })

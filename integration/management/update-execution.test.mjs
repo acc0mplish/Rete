@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
-import { updateArtifactPolicy } from './registry/update-artifact.mjs'
+import { updatePreflightFixture } from './tests/update-package-fixture.mjs'
 import { syntheticUpdateAuthority, updateConfirmation } from './registry/update-binding.mjs'
 import { openSyntheticUpdateCampaign } from './registry/update-decision.mjs'
 import { updateTarget } from './registry/update-preview.mjs'
@@ -17,7 +17,7 @@ const mutations = {
   wrongGeneration: ({ preflight }) => { preflight.targets[0].generation++ },
   busy: ({ preflight }) => { preflight.targets[0].busy = true },
   unavailableBusyState: ({ preflight }) => { delete preflight.targets[0].busy },
-  unavailableVerification: ({ preflight }) => { delete preflight.targets[0].verification },
+  unavailableVerification: ({ preflight }) => { delete preflight.targets[0].artifact },
   revokedApproval: ({ live }) => { live.approval.active = false },
   inactiveSession: ({ live }) => { live.session.active = false },
   replacedSession: ({ live }) => { live.session.id = 'other' },
@@ -28,11 +28,11 @@ const mutations = {
 }
 
 for (const key of [
-  'verified', 'signature', 'checksum', 'product', 'brand', 'channel', 'platform',
+  'signature', 'checksum', 'product', 'brand', 'channel', 'platform',
   'architecture', 'profile', 'version', 'build',
 ]) {
   mutations[key] = ({ preflight }) => {
-    preflight.targets[0].verification[key] = key === 'verified' ? false : 'wrong'
+    preflight.targets[0].artifact.context[key] = 'wrong'
   }
 }
 
@@ -50,16 +50,13 @@ for (const [name, mutate] of [['exact', () => {}], ...Object.entries(mutations)]
     assert.equal(campaign.recheck(id, confirmation, liveAt(11), 11), true)
     const fixture = {
       confirmation: structuredClone(confirmation), live: liveAt(12),
-      preflight: { attemptId: id, checkedAt: 12, targets: plan.targets.map(target => ({
-        id: target.id, generation: target.generation, busy: false,
-        verification: { verified: true, ...updateArtifactPolicy(target) },
-      })) },
+      preflight: updatePreflightFixture(confirmation, 12),
     }
     const reports = plan.targets.map(binding => ({
       id: binding.id, attemptId: id, binding, status: 'success', startedAt: 11, observedAt: 12,
     }))
     mutate(fixture)
-    const result = campaign.cutoff(id, fixture.confirmation, fixture.live, reports, 12, fixture.preflight)
+    const result = campaign.cutoff(id, fixture.confirmation, fixture.live, reports, 12, () => fixture.preflight)
     assert.equal(result.decision, name === 'exact' ? 'expand' : 'stop')
     assert.equal(result.retryable, false)
     if (name === 'exact') {
@@ -84,16 +81,13 @@ test('retry requires new evidence bound to the retry and only its approved targe
       const confirmation = updateConfirmation(plan, now)
       const id = campaign.approve(1, parentId, confirmation, live(now), now)
       assert.equal(campaign.recheck(id, confirmation, live(now + 1), now + 1), true)
-      const preflight = { attemptId: id, checkedAt: now + 2, targets: plan.targets.map(target => ({
-        id: target.id, generation: target.generation, busy: false,
-        verification: { verified: true, ...updateArtifactPolicy(target) },
-      })) }
+      const preflight = updatePreflightFixture(confirmation, now + 2)
       const reports = plan.targets.map((binding, index) => ({
         id: binding.id, attemptId: id, binding, status: !parentId && index === 0 ? 'failure' : 'success',
         startedAt: now + 1, observedAt: now + 2,
       }))
       return { id, preflight, cut: () =>
-        campaign.cutoff(id, confirmation, live(now + 2), reports, now + 2, preflight) }
+        campaign.cutoff(id, confirmation, live(now + 2), reports, now + 2, () => preflight) }
     }
     const parent = prepare(null, 10)
     assert.equal(parent.cut().retryable, true)

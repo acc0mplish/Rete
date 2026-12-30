@@ -4,10 +4,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
-import { updateArtifactPolicy } from './registry/update-artifact.mjs'
 import { syntheticUpdateAuthority, updateConfirmation } from './registry/update-binding.mjs'
 import { openSyntheticUpdateCampaign } from './registry/update-decision.mjs'
 import { updateTarget } from './registry/update-preview.mjs'
+import { trustedUpdatePreflight } from './tests/update-execution-evidence.mjs'
 
 for (const mode of ['busy', 'lost-rejection', 'lost-cutoff', 'lost-policy', 'stale-grant', 'fresh-grant']) {
   test(`cutoff after reopening with ${mode}`, t => {
@@ -16,12 +16,7 @@ for (const mode of ['busy', 'lost-rejection', 'lost-cutoff', 'lost-policy', 'sta
     const file = join(directory, 'campaign.sqlite')
     let confirmation, targets, id
     const live = checkedAt => ({ ...syntheticUpdateAuthority(), checkedAt, targets })
-    const preflight = (checkedAt, busy = false) => ({
-      attemptId: id, checkedAt, targets: confirmation.targets.map(target => ({
-        id: target.id, generation: target.generation, busy,
-        verification: { verified: true, ...updateArtifactPolicy(target) },
-      })),
-    })
+    const preflight = (checkedAt, busy) => trustedUpdatePreflight(confirmation, checkedAt, busy)
     const reports = now => confirmation.targets.map(binding => ({
       id: binding.id, attemptId: id, binding, status: 'success', startedAt: now, observedAt: now,
     }))
@@ -57,10 +52,13 @@ for (const mode of ['busy', 'lost-rejection', 'lost-cutoff', 'lost-policy', 'sta
     } else if (['fresh-grant', 'lost-policy'].includes(mode)) {
       assert.equal(campaign.recheck(id, confirmation, live(13), 13), true)
     }
-    const cut = () => campaign.cutoff(id, confirmation, live(14), reports(14), 14, preflight(14))
+    const recoveredReports = reports(14)
+    if (mode === 'lost-cutoff') recoveredReports[0].status = 'failure'
+    const cut = () => campaign.cutoff(id, confirmation, live(14), recoveredReports, 14, preflight(14))
     if (mode === 'busy') assert.throws(cut, /update-cutoff-unavailable/)
     else assert.equal(cut().decision, mode === 'fresh-grant' ? 'expand' : 'stop')
     assert.equal(campaign.readAttempt(id).cutoff.retryable, false)
+    if (mode === 'lost-cutoff') assert.throws(() => campaign.preview(1, id), /update-parent-unavailable/)
     if (mode !== 'fresh-grant') assert.throws(() => campaign.preview(2), /update-stage-locked/)
   })
 }
