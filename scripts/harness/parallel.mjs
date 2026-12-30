@@ -468,31 +468,32 @@ function status(repo) {
   }
 }
 
-function widen(repo, id, path, approved) {
+async function widen(repo, id, path, approved) {
   if (!path || /(^|\/)\.\.(\/|$)|^\/|[*\\]|^#|#$|#[^#]*#/.test(path)) stop("저장소 기준 상대 경로를 줄 것. 폴더는 '/'로 끝낸다");
-  const { shared } = plans(repo);
-  if (Object.hasOwn(shared, path)) stop(`${path}은(는) 함께 쓰는 파일이라 범위에 넣지 않아도 됨`);
+  const tip = repo.tip() ?? INTEGRATION, plan = plans(repo, tip);
+  if (Object.hasOwn(plan.shared, path)) stop(`${path}은(는) 함께 쓰는 파일이라 범위에 넣지 않아도 됨`);
   const [doc, section] = path.split("#");
   const listSection = path === GITHUB_STATES_SCOPE || (doc === LIST && LANE_ID.test(section ?? ""));
-  const tracked = git(repo.main, "ls-tree", "-r", "--name-only", "-z", INTEGRATION, "--", listSection ? LIST : "docs/prd").split("\0");
-  const parts = tracked.filter((f) => listSection ? f === LIST : f.endsWith(".md") && covers(doc, f)).map((f) => [f, sections(f, git(repo.main, "show", `${INTEGRATION}:${f}`))]);
-  if (section && !parts[0]?.[1].has(section)) stop(`${doc}에 '${section}' 절이 없음`);
+  const tracked = git(repo.main, "ls-tree", "-r", "--name-only", "-z", tip, "--", listSection ? LIST : "docs/prd").split("\0");
+  const parts = tracked.filter((f) => listSection ? f === LIST : f.endsWith(".md") && covers(doc, f)).map((f) => [f, sections(f, git(repo.main, "show", `${tip}:${f}`))]);
+  const absent = section && !parts[0]?.[1].has(section);
+  const newPart = absent && doc === LIST && listSection && /[a-z]$/.test(section) && await import("./new-part-scope.mjs");
   // 이슈 문서와 매핑 표의 "동결"은 할 일의 이름이라 뺀다.
   const frozen = parts.filter(([f]) => !ISSUE_DOC.test(f) && !MAP_DOC.test(f)).flatMap(([f, s]) => [...s].filter(([k, text]) => (!section || k === section) && text.split("\n")[0].includes("동결")).map(([k]) => `${f}#${k}`));
   if (frozen.length && !approved) stop(`동결된 절이라 사용자 승인이 필요함: ${frozen.join(", ")}\n필요한 절만 지정하거나, hold로 묻고 승인받은 뒤 --approved를 붙일 것`);
   claim(repo, () => {
     const lane = need(repo, id);
+    if (absent && (!newPart || !newPart.canReservePart(plan, lane, section))) stop(`${doc}에 '${section}' 절이 없음`);
     for (const o of active(repo)) {
       const on = o.id === id ? [] : overlap([path], whole(o));
       if (on.length) stop(`${path}은(는) ${o.id}가 쓰는 중: ${on.join(", ")}. ${o.id}가 합쳐진 뒤 sync하거나 hold로 멈출 것`);
     }
+    if (newPart && repo.tip() !== tip) stop("Integration changed during widen. Retry against the current catalog.");
     put(repo, lane, { scope: [...new Set([...lane.scope, path])], widened: [...new Set([...(lane.widened ?? []), path])] });
   });
   console.log(`${id}의 범위에 ${path} 추가`);
   if (frozen.length) console.log(`승인받은 절을 고친 커밋의 메시지 끝에 적을 것:\n${frozen.map((f) => `${APPROVED}: ${f}`).join("\n")}`);
 }
-
-// ── 합치기 ────────────────────────────────────────────────────────
 
 const generators = (dir) => JSON.parse(now(dir, LIST)).generated ?? [];
 
@@ -1051,7 +1052,6 @@ function land(repo, test, accepted) {
     remind(plans(repo).issues);
   });
 }
-
 function main() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
@@ -1060,6 +1060,7 @@ function main() {
   const [cmd, rawId, path] = positionals;
   if (values["explicit-scope"] && cmd !== "start") stop("--explicit-scope는 start에서만 사용할 수 있음");
   if (values["explicit-scope"] && positionals.length !== 2) stop("사용법: start <ID> --explicit-scope");
+  if (cmd === "widen" && positionals.length > 3) stop("Usage: widen <ID> <path>");
   if (cmd === "merge-batch") {
     const ids = positionals.slice(1);
     if (values["no-test"]) stop("merge-batch requires tests. Remove --no-test");
@@ -1089,12 +1090,11 @@ function main() {
   }
   if (!Object.hasOwn(withId, cmd ?? "")) stop("사용법: plan | start | resume | status | widen | sync | scope | ready | review | hold | merge | merge-batch | drop | full | land (파일 머리말 참고)");
   if (!LANE_ID.test(id ?? "")) stop(`이슈 ID가 필요함: ${cmd} M2-05a`);
-  withId[cmd]();
+  return withId[cmd]();
 }
-
 if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   try {
-    main();
+    await main();
   } catch (e) {
     console.error(e instanceof Stop ? e.message : `실행 실패: ${e.message}`);
     process.exitCode = e instanceof Stop ? 1 : 2;

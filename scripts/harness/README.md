@@ -56,6 +56,14 @@ Sol과 Astra에는 `start`가 출력한 절대 경로를 작업 디렉터리로 
 
 Claude 편집 훅은 보조 수단이다. 모든 작업자에 대해 메인이 `scope`로 커밋, 인덱스, 미추적 파일을 포함한 작업 폴더를 확인한다. 범위를 바꿔야 할 때는 다른 작업자와 충돌 여부를 확인한 뒤 `widen`을 쓴다. 이 검사는 Git에 나타난 변경을 판단하며 OS 수준에서 파일 접근을 막지는 않는다.
 
+`node scripts/harness/parallel.mjs widen GH-99 'scripts/harness/issues.json#M2-11b'`
+can reserve one absent part section. The lane must already explicitly own
+`scripts/harness/issues.json#M2-11`, and the current integration catalog must list
+the exact parent as OPEN, incomplete, and unblocked. Aggregate parents in
+`outside` qualify. The existing overlap check applies to the new section, and
+`scope` checks catalog edits against the resulting lane scope. The reservation
+grants section ownership only. Starting and merging still use their existing checks.
+
 ### PRD-365 로컬 병렬 작업
 
 [PRD-365](../../docs/prd/PRD-365-operations.md)는 아래 6건에 한해 M2-11 선행을 `hard`에서 `partial`로 조정하는 운영 기준이다. 선행 미충족 시 기본 비활성 또는 기존 정책 경계 안에서 독립 로컬 개발과 격리 검증만 허용한다.
