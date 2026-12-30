@@ -24,6 +24,7 @@ export function initialInstallation(raw, baseline) {
       raw.install(snapshot, () => {})
     },
     inspect: () => raw.inspect(),
+    desktopBuild: () => raw.desktopBuild(),
     damage: () => raw.damage(),
     installCount: () => raw.installCount(),
   })

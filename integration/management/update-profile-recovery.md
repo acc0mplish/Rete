@@ -1,7 +1,7 @@
 # Linux profile recovery fixture
 
-Use an offline Linux arm64 Docker image with Node.js 26, arm64 dpkg tools and
-runtime libraries for the desktop binaries. Run as a nonroot user with no
+Use an offline Linux arm64 Docker image with Node.js 26, OpenSSL, arm64 dpkg tools and
+runtime libraries for the desktop binaries. Prepare the locked Node dependencies under `integration/management/node_modules` before starting the offline container. Run as a nonroot user with no
 capabilities, no new privileges and only loopback networking. Provide an
 executable, writable, root-owned sticky `/tmp` for disposable private dpkg
 roots. Keep host devices and the host package database outside the container.
@@ -37,7 +37,9 @@ source /Users/yong/DEV/Rete/.local/rete-forge/activate &&
   --mount "type=bind,src=$PWD/integration,dst=/repo/integration,readonly" \
   --workdir /repo -e RETE_RUN_LOCAL_PACKAGE_FIXTURE=1 -e RETE_RUN_PROFILE_RECOVERY=1 \
   -e "RETE_LINUX_BUILD_SET_SHA256=${RETE_LINUX_BUILD_SET_SHA256:?}" "${IMAGE:?}" \
-  node --test --test-reporter=tap integration/management/update-profile-recovery.test.mjs
+  node --test --test-reporter=tap --test-concurrency=1 \
+    integration/management/update-profile-recovery.test.mjs \
+    integration/management/update-profile-report.test.mjs
 ```
 
 Require a passing run with all three profile subtests executed. Each passing
@@ -47,3 +49,22 @@ profile and version readbacks, health, and install counts. Expect `node-a` at
 `node-c` at `0.5.7-local.2` with 1 install. The test also checks independent
 damage and rejects modified proof bytes before recovery. Skips provide no
 fixture evidence. Results cover synthetic Linux installations only.
+
+## Recovery reports
+
+PRD-741 to PRD-743 use the same package fixtures and two separately enrolled synthetic
+clients per profile. The reporting test runs a private loopback management server with
+ephemeral test certificates. It reads `--print-desktop-build` from the installed binary
+only after verifying the package database and matching its pinned executable digest.
+A damaged installation supplies no build evidence.
+
+For each profile, both clients first report the initial version. After damage and
+authorized recovery, the first client rolls back and the second moves to the fixed
+build. The mTLS report endpoint receives the build records, then the test checks the
+active assignment, registration generation, current report and corresponding history.
+After a management server restart the stored records must still match. Separate cases
+cover replay, certificate mismatch, obsolete generation and inconsistent records.
+
+This verifies a registered build report in an offline fixture. The desktop startup,
+user login, interactive remote session, deployment signature, and production fleet
+health remain unverified.

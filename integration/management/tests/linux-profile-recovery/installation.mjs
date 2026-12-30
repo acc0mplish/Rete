@@ -4,6 +4,7 @@ import {
   readSync, realpathSync, rmSync, writeFileSync, writeSync,
 } from 'node:fs'
 import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { run } from './command.mjs'
 import { binaryDigest, dpkgVersion, versions } from './inputs.mjs'
 
@@ -24,7 +25,7 @@ export function createInstallation(directory, profile, packageName, archives, ma
     return path
   }
 
-  function inspectRoot(root) {
+  function installedVersion(root) {
     const row = run(root, '/usr/bin/dpkg-query', [
       `--admindir=${join(root, admindir)}`, '--show',
       '--showformat=${Status}\\t${Architecture}\\t${Version}\\n', packageName,
@@ -32,16 +33,33 @@ export function createInstallation(directory, profile, packageName, archives, ma
     const version = versions.find(candidate =>
       row === `install ok installed\tarm64\t${dpkgVersion(candidate)}\n`)
     assert.ok(version, 'unexpected installed package status, architecture or version')
+    return version
+  }
+
+  function verifiedBinary(root, version) {
     const path = binaryPath(root)
-    const healthy = binaryDigest(path) === archives.get(version).digest
-    if (healthy) {
-      const build = JSON.parse(run(root, path, ['--print-desktop-build']))
-      assert.deepEqual(build, {
-        profile, version, os: 'linux', schemaVersion: 1,
-        microphoneExcluded: false, terminalExcluded: false,
-      })
+    return binaryDigest(path) === archives.get(version).digest ? path : null
+  }
+
+  function readDesktopBuild(root, version) {
+    const path = verifiedBinary(root, version)
+    if (path === null) return null
+    let build
+    try {
+      build = JSON.parse(run(root, path, ['--print-desktop-build']))
+    } catch {
+      throw new Error('could not read installed desktop build')
     }
-    return { profile, version, healthy }
+    assert.ok(isDeepStrictEqual(build, {
+      profile, version, os: 'linux', schemaVersion: 1,
+      microphoneExcluded: false, terminalExcluded: false,
+    }), 'unexpected installed desktop build')
+    return build
+  }
+
+  function inspectRoot(root) {
+    const version = installedVersion(root)
+    return { profile, version, healthy: readDesktopBuild(root, version) !== null }
   }
 
   function installVersion({ version, snapshot }, authorizeBeforeInstall) {
@@ -100,6 +118,15 @@ export function createInstallation(directory, profile, packageName, archives, ma
     inspect() {
       assert.ok(activeRoot, 'empty installation')
       return inspectRoot(activeRoot)
+    },
+    desktopBuild() {
+      const root = activeRoot
+      if (!root || installing) return null
+      const version = installedVersion(root)
+      const build = readDesktopBuild(root, version)
+      if (build === null || installedVersion(root) !== version ||
+          verifiedBinary(root, version) === null) return null
+      return Object.freeze(build)
     },
     damage,
     installCount: () => count,
