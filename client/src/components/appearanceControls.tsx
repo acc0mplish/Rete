@@ -1,7 +1,15 @@
-// Redesigned appearance preferences: UI density and motion.
-// Edits preview live; Apply persists both values as one versioned localStorage record, Cancel reverts.
+// Redesigned appearance preferences: visual style, UI density, and motion.
+// Edits preview live; Apply persists all values as one versioned localStorage record, Cancel reverts.
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import { useLang, type Lang } from "../lib/i18n";
+import { AppearancePicker } from "./AppearancePicker";
+import {
+  applyOptions,
+  defaultOptions,
+  normalizeOptions,
+  optionValues,
+  type AppearanceOptions,
+} from "./appearanceOptions";
 import "./appearanceControls.css";
 
 export type UiDensity = "compact" | "normal" | "relaxed";
@@ -19,22 +27,32 @@ export const DEFAULT_DENSITY: UiDensity = "normal";
 export const DEFAULT_MOTION: MotionPreference = "system";
 export const REDESIGN_APPEARANCE_ENABLED = import.meta.env.VITE_RETE_REDESIGN === "1";
 
-interface AppearanceState {
+type AppearanceState = {
   density: UiDensity;
   motion: MotionPreference;
-}
+} & AppearanceOptions;
 
-interface StoredAppearanceRecord {
+type StoredAppearanceRecord = {
   version: typeof APPEARANCE_VERSION;
   density: UiDensity;
   motion: MotionPreference;
-}
+} & AppearanceOptions;
 
 const isDensity = (value: unknown): value is UiDensity =>
   value === "compact" || value === "normal" || value === "relaxed";
 const isMotion = (value: unknown): value is MotionPreference => value === "system" || value === "reduced";
 
-let snapshot: AppearanceState = { density: DEFAULT_DENSITY, motion: DEFAULT_MOTION };
+const OPTION_FIELDS = Object.keys(optionValues) as Array<keyof AppearanceOptions>;
+
+function defaultAppearance(): AppearanceState {
+  return { density: DEFAULT_DENSITY, motion: DEFAULT_MOTION, ...defaultOptions };
+}
+
+function sameOptions(a: AppearanceOptions, b: AppearanceOptions): boolean {
+  return OPTION_FIELDS.every((field) => a[field] === b[field]);
+}
+
+let snapshot: AppearanceState = defaultAppearance();
 const listeners = new Set<() => void>();
 
 function readStored(key: string): string | null {
@@ -53,7 +71,7 @@ function parseRecord(raw: string | null): AppearanceState | null {
     const record = parsed as Record<string, unknown>;
     if (record.version !== APPEARANCE_VERSION) return null;
     if (!isDensity(record.density) || !isMotion(record.motion)) return null;
-    return { density: record.density, motion: record.motion };
+    return { density: record.density, motion: record.motion, ...normalizeOptions(record) };
   } catch {
     return null;
   }
@@ -63,14 +81,21 @@ function persist(state: AppearanceState): boolean {
   try {
     const storage = globalThis.localStorage;
     if (!storage) return false;
+    const { density, motion, ...options } = state;
     const record: StoredAppearanceRecord = {
       version: APPEARANCE_VERSION,
-      density: state.density,
-      motion: state.motion,
+      density,
+      motion,
+      ...options,
     };
     storage.setItem(APPEARANCE_KEY, JSON.stringify(record));
     const stored = parseRecord(storage.getItem(APPEARANCE_KEY));
-    return stored !== null && stored.density === state.density && stored.motion === state.motion;
+    return (
+      stored !== null &&
+      stored.density === state.density &&
+      stored.motion === state.motion &&
+      sameOptions(stored, state)
+    );
   } catch {
     return false;
   }
@@ -80,12 +105,13 @@ function load(): AppearanceState {
   const raw = readStored(APPEARANCE_KEY);
   if (raw !== null) {
     // A present unified record is authoritative; invalid content falls back to defaults.
-    return parseRecord(raw) ?? { density: DEFAULT_DENSITY, motion: DEFAULT_MOTION };
+    return parseRecord(raw) ?? defaultAppearance();
   }
   // Unified record absent: migrate the legacy per-value keys field by field.
   const density = readStored(DENSITY_KEY);
   const motion = readStored(MOTION_KEY);
   return {
+    ...defaultAppearance(),
     density: isDensity(density) ? density : DEFAULT_DENSITY,
     motion: isMotion(motion) ? motion : DEFAULT_MOTION,
   };
@@ -96,6 +122,7 @@ function applyAppearance(state: AppearanceState) {
   const root = document.documentElement;
   root.dataset.density = state.density;
   root.dataset.motion = state.motion;
+  applyOptions(state);
 }
 
 function initializeAppearance() {
@@ -160,7 +187,7 @@ const COPY: Record<Lang, Record<CopyKey, string>> = {
     system: "System",
     reduced: "Reduced",
     resetTitle: "Reset appearance",
-    resetHint: "Preview default density and motion; choose Apply to keep them.",
+    resetHint: "Preview default appearance settings; choose Apply to keep them.",
     reset: "Reset",
     previewHint: "Changes preview immediately. Apply to save them, or cancel to restore the saved settings.",
     apply: "Apply",
@@ -178,7 +205,7 @@ const COPY: Record<Lang, Record<CopyKey, string>> = {
     system: "시스템 설정",
     reduced: "줄이기",
     resetTitle: "화면 설정 초기화",
-    resetHint: "기본 화면 밀도와 애니메이션을 미리 확인합니다. 유지하려면 적용을 선택하세요.",
+    resetHint: "기본 화면 설정을 미리 확인합니다. 유지하려면 적용을 선택하세요.",
     reset: "초기화",
     previewHint: "변경 사항을 바로 미리 확인합니다. 적용하면 저장되고, 취소하면 저장된 설정으로 되돌립니다.",
     apply: "적용",
@@ -298,6 +325,11 @@ export function AppearanceControls() {
 
   return (
     <>
+      <AppearancePicker
+        value={shown}
+        onChange={(patch) => preview(patch)}
+        lang={lang}
+      />
       <div className="row">
         <div className="row-text">
           <div className="row-title" id={densityLabelId}>{copy.density}</div>
@@ -339,7 +371,7 @@ export function AppearanceControls() {
           <button
             type="button"
             className="ghost-btn small"
-            onClick={() => preview({ density: DEFAULT_DENSITY, motion: DEFAULT_MOTION })}
+            onClick={() => preview({ ...defaultOptions, density: DEFAULT_DENSITY, motion: DEFAULT_MOTION })}
           >
             {copy.reset}
           </button>

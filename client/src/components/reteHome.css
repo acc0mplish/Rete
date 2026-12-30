@@ -986,3 +986,55 @@
 }
 :root[data-theme="light"] .home.rete-next .connect-button:not(:disabled):hover { border-color: transparent; background: var(--rh-blue-hover); }
 :root[data-theme="light"] .home.rete-next .connect-button:not(:disabled) svg { color: #fff; background: rgb(255 255 255 / .18); }
+
+/* Narrow quality presets wrap as an even grid; the lens is replaced by a direct checked fill. */
+@media (max-width: 440px) {
+  .home.rete-next :is(.rete-pro, .rete-simple) :is(.choices.presets, .quality-field .choices) {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.5rem), 1fr));
+    grid-template-rows: none;
+    grid-auto-flow: row;
+    grid-auto-rows: 1fr;
+    align-items: stretch;
+    justify-items: stretch;
+    gap: 4px;
+    height: auto;
+    overflow: visible;
+  }
+
+  .home.rete-next :is(.rete-pro, .rete-simple) :is(.choices.presets, .quality-field .choices) > .choice-lens {
+    display: none;
+  }
+
+  .home.rete-next :is(.rete-pro, .rete-simple) :is(.choices.presets, .quality-field .choices) label {
+    display: flex;
+    align-items: stretch;
+    min-width: 0;
+    min-height: 44px;
+  }
+
+  .home.rete-next :is(.rete-pro, .rete-simple) :is(.choices.presets, .quality-field .choices) label > span {
+    flex: 1 1 auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    min-width: 0;
+    height: auto;
+    min-height: 44px;
+    padding: 6px 4px;
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+    text-align: center;
+    line-height: 1.25;
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
+
+  .home.rete-next :is(.rete-pro, .rete-simple) :is(.choices.presets, .quality-field .choices) input:checked + span {
+    color: #fff;
+    background: var(--lens);
+    box-shadow: var(--edge), 0 1px 2px rgb(0 0 0 / .28);
+  }
+}

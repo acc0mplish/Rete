@@ -383,7 +383,7 @@ body:has(.rete-public) {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 8px 12px;
   min-width: 0;
 }
 
@@ -535,6 +535,10 @@ body:has(.rete-public) {
   box-shadow: 0 26px 54px -44px #000000;
 }
 
+.rp-panel > .rp-notice {
+  margin-bottom: 16px;
+}
+
 .rp-request-grid {
   display: grid;
   grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
@@ -590,7 +594,7 @@ body:has(.rete-public) {
 .rp-form {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
   min-width: 0;
   padding-left: 28px;
   border-left: 1px solid var(--rp-line);
@@ -599,7 +603,7 @@ body:has(.rete-public) {
 .rp-form-head {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
 }
 
 .rp-form-head h3 {
@@ -811,7 +815,7 @@ textarea.rp-input {
 }
 
 .rp-download-heading h2 {
-  margin-top: 2px;
+  margin-top: 6px;
   color: #f5f8fe;
   font-size: 19px;
   font-weight: 800;
@@ -820,7 +824,7 @@ textarea.rp-input {
 
 .rp-download-desc {
   max-width: 70ch;
-  margin-top: 12px;
+  margin-top: 14px;
   color: var(--rp-text-2);
   font-size: 13px;
   line-height: 1.6;
@@ -853,7 +857,8 @@ textarea.rp-input {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px 10px;
 }
 
 .rp-platform-name {
@@ -887,19 +892,22 @@ textarea.rp-input {
 .rp-platform-body {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 8px;
+  min-width: 0;
 }
 
 .rp-platform-detail {
   color: var(--rp-text-2);
   font-size: 12.5px;
   line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
 .rp-platform-req {
   color: var(--rp-muted);
   font-size: 11.5px;
   line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 
 .rp-platform .rp-btn {
@@ -1023,6 +1031,31 @@ textarea.rp-input {
 
   .rp-fruit {
     padding: 12px 8px 10px;
+  }
+
+  /* A lone fifth card spans the row as a compact horizontal tile. */
+  .rp-fruit-grid > .rp-fruit:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 12px;
+  }
+
+  .rp-fruit-grid > .rp-fruit:last-child:nth-child(odd) .rp-fruit-art {
+    width: 48px;
+    height: 48px;
+    border-radius: 10px;
+  }
+
+  .rp-fruit-grid > .rp-fruit:last-child:nth-child(odd) .rp-fruit-art > svg {
+    width: 40px;
+    height: 40px;
+  }
+
+  .rp-fruit-grid > .rp-fruit:last-child:nth-child(odd) .rp-fruit-copy {
+    flex: 1;
+    gap: 3px;
   }
 
   .rp-fields {
