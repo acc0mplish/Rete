@@ -8,7 +8,7 @@ function append(state, event) {
   return true;
 }
 
-export function createRoomControlTimeline() {
+export function createRoomControlTimeline(onAdmission) {
   const memberships = new WeakMap();
 
   return {
@@ -31,10 +31,10 @@ export function createRoomControlTimeline() {
     admit(membership, sequence, at, allowed) {
       const state = memberships.get(membership);
       if (!state || !Number.isSafeInteger(sequence) || sequence <= state.actionSequence) return false;
-      if (!append(state, {
-        kind: "admission", at, actor: state.actor, result: allowed ? "authorized" : "denied",
-      })) return false;
+      const result = allowed ? "authorized" : "denied";
+      if (!append(state, { kind: "admission", at, actor: state.actor, result })) return false;
       state.actionSequence = sequence;
+      onAdmission(membership, at, result);
       return allowed;
     },
     read(membership) {

@@ -14,7 +14,8 @@ function Fixture() {
       type: "button", disabled: step === snapshots.length - 1,
       onClick: () => setStep(step + 1),
     }, buttonLabel),
-    createElement(RoomControlTimeline, { language, events: snapshots[step] }),
+    createElement(RoomControlTimeline, { language, events: snapshots[step].member }),
+    createElement(RoomControlTimeline, { language, audience: "host", events: snapshots[step].host }),
   );
 }
 

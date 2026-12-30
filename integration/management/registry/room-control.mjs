@@ -1,6 +1,7 @@
 import { KeyObject, randomUUID } from "node:crypto";
 import { verifyRoomApproval } from "./room-approval.mjs";
 import { createRoomControlTimeline } from "./room-control-timeline.mjs";
+import { createRoomHostHistory, readerLossReason, snapshotRoomReaders } from "./room-host-history.mjs";
 import { createRoomReceipts } from "./room-receipts.mjs";
 
 // Keep the synthetic registry aligned with the five room gates in #119.
@@ -25,7 +26,8 @@ export function openSyntheticRoomControl({ hostOptIn, gates, hostApprovalKey, cl
   const members = new Map();
   const retired = new WeakSet();
   const receipts = createRoomReceipts();
-  const timeline = createRoomControlTimeline();
+  const audit = createRoomHostHistory();
+  const timeline = createRoomControlTimeline(audit.admission);
   let generation = 0, lastTime = 0, owner;
   let closed = false, refreshing = false, sampling = false;
   function advance(event) {
@@ -34,12 +36,16 @@ export function openSyntheticRoomControl({ hostOptIn, gates, hostApprovalKey, cl
     if (generation === Number.MAX_SAFE_INTEGER) close("generation-exhausted");
   }
   function transition(next, result) {
+    audit.transition(owner?.membership, next?.membership, lastTime, result);
     timeline.transition(owner?.membership, next?.membership, lastTime, result);
     owner = next;
   }
   function close(event) {
     if (closed) return;
-    closed = true; transition(undefined, event); members.clear();
+    closed = true;
+    transition(undefined, event);
+    audit.end(lastTime, event);
+    members.clear();
     receipts.record(event, generation);
   }
   function currentReader(viewer) {
@@ -48,15 +54,20 @@ export function openSyntheticRoomControl({ hostOptIn, gates, hostApprovalKey, cl
       const membership = reader?.membership;
       if (membership?.viewer === viewer && membership.scope === "view-only" &&
           Number.isSafeInteger(membership.generation) && membership.generation > 0 &&
-          !retired.has(reader) && reader.snapshot().cause === null) return reader;
+          !retired.has(reader)) {
+        const { cause } = reader.snapshot();
+        return cause === null ? { reader } : { inactive: reader, cause };
+      }
     } catch {
       close("reader-unavailable");
     }
+    return {};
   }
-  function detach(viewer, reader, reason) {
+  function detach(viewer, reader, reason, auditReason = reason) {
     retired.add(reader);
     members.delete(viewer);
     if (owner?.membership === reader.membership) transition(undefined, reason);
+    audit.leave(reader.membership, lastTime, auditReason);
     advance(reason);
   }
   function refresh(candidate, slot, admission = false) {
@@ -100,21 +111,24 @@ export function openSyntheticRoomControl({ hostOptIn, gates, hostApprovalKey, cl
     if (owner) {
       const viewer = owner.grant.viewer;
       const reader = members.get(viewer);
-      if (currentReader(viewer) !== reader) {
-        if (!closed) detach(viewer, reader, "reader-invalidated");
+      const current = currentReader(viewer);
+      if (current.reader !== reader) {
+        if (!closed) detach(viewer, reader, "reader-invalidated",
+          readerLossReason(current.reader !== undefined, current.inactive === reader ? current.cause : null));
         return;
       }
       if (closed) return;
       if (sampleTime() === undefined || closed) return;
       if (owner.expiresAt <= lastTime) return expireOwner();
     }
-    const snapshot = authoritySnapshot(candidate, slot);
+    const snapshot = snapshotRoomReaders(members, owner?.grant.viewer, candidate, slot,
+      currentReader, () => closed, () => close("reader-unavailable"));
     if (!snapshot || closed) return;
     // Commit boundary. The final clock is pure. No resolver runs after it.
     const at = sampleTime();
     if (closed || at === undefined) return;
-    for (const { viewer, reader, valid } of snapshot.members) {
-      if (!valid) detach(viewer, reader, "reader-invalidated");
+    for (const { viewer, reader, valid, auditReason } of snapshot.members) {
+      if (!valid) detach(viewer, reader, "reader-invalidated", auditReason);
       if (closed) return;
     }
     if (owner && owner.expiresAt <= at) return expireOwner();
@@ -123,28 +137,10 @@ export function openSyntheticRoomControl({ hostOptIn, gates, hostApprovalKey, cl
   function expireOwner() { transition(undefined, "expired"); advance("expired"); }
   function demoteAll() {
     if (refresh() === undefined) return false;
-    transition(undefined, "revoked"); advance("revoked");
+    transition(undefined, "revoked");
+    audit.demote(lastTime);
+    advance("revoked");
     return !closed;
-  }
-  function authoritySnapshot(candidate, slot) {
-    try {
-      // Resolve the incumbent last so a peer lookup cannot silently unbind it.
-      const ordered = [...members].sort(([a], [b]) =>
-        Number(a === owner?.grant.viewer) - Number(b === owner?.grant.viewer));
-      const accepted = !candidate || (!members.has(slot) && currentReader(slot) === candidate);
-      const resolved = ordered.map(([viewer, reader]) => ({
-        viewer, reader, valid: !closed && currentReader(viewer) === reader,
-      }));
-      if (closed) return;
-      return Object.freeze({
-        accepted: accepted && (!candidate || candidate.snapshot().cause === null),
-        members: Object.freeze(resolved.map(({ viewer, reader, valid }) => Object.freeze({
-          viewer, reader, valid: valid && reader.snapshot().cause === null,
-        }))),
-      });
-    } catch {
-      close("reader-unavailable");
-    }
   }
   const isMember = membership => [...members.values()].some(reader => reader.membership === membership);
   const scope = membership => Object.freeze({ roomId, generation, viewer: membership.viewer });
@@ -157,6 +153,7 @@ export function openSyntheticRoomControl({ hostOptIn, gates, hostApprovalKey, cl
       if (closed) return;
       members.set(viewer, reader);
       timeline.join(reader.membership);
+      audit.enter(reader.membership, lastTime);
       return reader.membership;
     },
     propose(membership) {
@@ -203,5 +200,6 @@ export function openSyntheticRoomControl({ hostOptIn, gates, hostApprovalKey, cl
     },
     timeline(membership) { refresh(); return timeline.read(membership); },
     history() { refresh(); return receipts.read(); },
+    hostHistory() { refresh(); return audit.read(); },
   });
 }

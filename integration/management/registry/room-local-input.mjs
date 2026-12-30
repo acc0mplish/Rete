@@ -69,6 +69,7 @@ function createRoomLocalInput(control) {
     close: control.close,
     timeline: control.timeline,
     history: control.history,
+    hostHistory: control.hostHistory,
   });
 }
 

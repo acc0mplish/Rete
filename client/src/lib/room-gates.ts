@@ -1,4 +1,4 @@
-export const ROOM_GATE_KEYS = Object.freeze([
+export const ROOM_GATE_KEYS = /* @__PURE__ */ Object.freeze([
   "includedInBuild", "enabled", "organizationAllows", "entitled", "supportsViewOnly",
 ] as const);
 
