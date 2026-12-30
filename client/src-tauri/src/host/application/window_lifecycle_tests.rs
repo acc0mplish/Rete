@@ -3,7 +3,7 @@ use std::future::{Future, poll_fn};
 use std::task::{Context, Poll, Waker};
 
 use super::{RequestOwner, VideoAction, retire, video_action};
-use super::super::selection::Selection;
+use super::super::selection::{Lookup, Selection};
 
 #[test]
 fn invalidation_rejects_requests_bound_to_the_old_owner() {
@@ -27,6 +27,23 @@ fn invalidation_rejects_requests_bound_to_the_old_owner() {
     assert!(!pending.owns(selection.owner()));
     assert!(!catalog.can_choose(selection.owner()));
     assert!(RequestOwner::new(true, selection.owner()).owns(selection.owner()));
+}
+
+#[test]
+fn same_selection_keeps_its_owner_until_explicit_invalidation() {
+    let mut selection = Selection::new();
+    let current = *selection.offer(|id| id).unwrap();
+    selection.select(current, "Editor");
+    let owner = selection.owner();
+    let pending = RequestOwner::new(true, owner);
+    assert!(matches!(selection.lookup(current, true),
+        Lookup::Current(window) if *window == "Editor"));
+    assert!(pending.can_choose(selection.owner()));
+    assert!(pending.owns(selection.owner()));
+    assert!(!RequestOwner::new(true, None).owns(selection.owner()));
+    assert_eq!(selection.owner(), owner);
+    assert_eq!(selection.invalidate(), Some("Editor"));
+    assert!(!pending.owns(selection.owner()));
 }
 
 #[test]
