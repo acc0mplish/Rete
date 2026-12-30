@@ -144,3 +144,53 @@ for (const [name, change] of [
     assert.deepEqual(state.sequences(binding, state.operation), [1]);
   });
 }
+
+test('stale service start is fenced across tray scope switch and reopen', t => {
+  const state = fixture(t, 'system');
+  const serviceHandle = state.open();
+  const trayHandle = state.open();
+  const serviceOwner = assign(serviceHandle, state.binding, null);
+  const stale = serviceHandle.begin(state.binding, serviceOwner.revision, serviceOwner.candidate);
+  assert.ok(stale);
+
+  const trayBinding = { ...state.binding, scope: 'user' };
+  const trayOwner = assign(trayHandle, trayBinding, serviceOwner.revision);
+  const trayRun = trayHandle.begin(trayBinding, trayOwner.revision, trayOwner.candidate);
+  assert.ok(trayRun);
+  assert.equal(stale.current(), false);
+  assert.equal(stale.complete(state.operation, 11), false);
+  stale.release();
+  assert.equal(trayRun.current(), true);
+  assert.equal(trayRun.complete(state.operation, 12), true);
+  assert.deepEqual(state.sequences(state.binding, state.operation), [12]);
+
+  state.close(serviceHandle);
+  state.close(trayHandle);
+
+  const reopened = state.open();
+  const systemOwner = assign(reopened, state.binding, trayOwner.revision);
+  const duplicate = reopened.begin(state.binding, systemOwner.revision, systemOwner.candidate);
+  assert.ok(duplicate);
+  assert.equal(duplicate.complete(state.operation, 13), false);
+  assert.deepEqual(state.sequences(state.binding, state.operation), [12]);
+
+  const nextGeneration = { ...state.binding, generation: state.binding.generation + 1 };
+  const generationOwner = assign(reopened, nextGeneration, systemOwner.revision);
+  const generationRun = reopened.begin(
+    nextGeneration, generationOwner.revision, generationOwner.candidate,
+  );
+  assert.ok(generationRun);
+  assert.equal(generationRun.hasResult(state.operation), false);
+  assert.equal(generationRun.complete(state.operation, 1), true);
+
+  const otherInstallation = { ...state.binding, installation: randomUUID() };
+  const installationOwner = assign(reopened, otherInstallation, null);
+  const installationRun = reopened.begin(
+    otherInstallation, installationOwner.revision, installationOwner.candidate,
+  );
+  assert.ok(installationRun);
+  assert.equal(installationRun.hasResult(state.operation), false);
+  assert.equal(installationRun.complete(state.operation, 1), true);
+  assert.deepEqual(state.sequences(nextGeneration, state.operation), [1]);
+  assert.deepEqual(state.sequences(otherInstallation, state.operation), [1]);
+});
