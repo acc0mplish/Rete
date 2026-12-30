@@ -1,18 +1,20 @@
 // 一个表单、一个提交入口。切换标签时保留草稿，切换目标时绝不复用上一台设备的配对码。
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { BUILD_PROFILE, EXCLUDED_MODULE_IDS } from "virtual:rete-module-routes";
 import { cancelConnect, openSession, openTerminal, resetDraft } from "../lib/actions";
 import { watchLocalScreen } from "../lib/local-screen";
 import { api } from "../lib/api";
 import { bestCodec } from "../lib/codec";
+import { loadConnectionChoice, saveConnectionChoice } from "../lib/connectionChoice";
 import {
   codeDigits, extensionResolution, followsScreen, ORIENTATIONS, oriented, pasteCodes, requestsPairing,
   resolutionPresets, screenResolution, validControlCode, validPairing, type Orientation, type ResolutionDraft,
 } from "../lib/connection-form";
 import { deviceTitle, sameDevice } from "../lib/devices";
 import { getLang, useT, type MsgKey } from "../lib/i18n";
+import { isImeKey } from "../lib/ime-key";
 import { problemText } from "../lib/messages";
-import { CODEC_LABEL, PRESETS, presetDesc, presetName, presetSettings } from "../lib/presets";
+import { CODEC_LABEL, DEFAULT_PRESET, PRESETS, presetDesc, presetName, presetSettings } from "../lib/presets";
 import { viewOnlyPending } from "../lib/saved-device-actions";
 import { selectedRelay, store, useStore } from "../lib/store";
 import { tabsEnabled } from "../lib/tab-close";
@@ -22,12 +24,28 @@ import { ConnectionProfile, desktopConnectionProfile, profilesRegistered } from 
 import { GlassSelect, LiquidChoices } from "./LiquidGlass";
 import { savedDeviceReason } from "./SavedDeviceActions";
 import { TabCapacity } from "./TabCapacity";
+import { connectionModeAvailable } from "../modules/connectionModes";
 import { ExtensionPositionPicker } from "../modules/lazy";
 import crystal from "./crystal.svg";
 
 const MODES = [
   ["desktop", IconMonitor], ["viewOnly", IconEye], ["extension", IconExtension], ["application", IconAppWindow], ["terminal", IconTerminal],
 ] as const;
+
+const REDESIGN = import.meta.env.VITE_RETE_REDESIGN === "1";
+const initialDraft = store.get().draft;
+
+function imeComposition(composing: { current: boolean }) {
+  if (!REDESIGN) return {};
+  return {
+    onCompositionStart: () => { composing.current = true; },
+    onCompositionEnd: () => { composing.current = false; },
+    onBlur: () => { composing.current = false; },
+    onKeyDown: (e: ReactKeyboardEvent<HTMLInputElement>) => {
+      if (e.key === "Enter" && isImeKey(e.nativeEvent, composing.current)) e.preventDefault();
+    },
+  };
+}
 
 function ResolutionFields() {
   const t = useT();
@@ -153,6 +171,8 @@ const useBelowTabLimit = import.meta.env.VITE_RETE_TABS === "1"
 export function ConnectCard() {
   const t = useT();
   const { code, preset, mode, pairing, busy, error, resolution } = useStore((s) => s.draft);
+  const modes = REDESIGN ? MODES.filter(([value]) => connectionModeAvailable(value)) : MODES;
+  const modeAvailable = !REDESIGN || connectionModeAvailable(mode);
   const terminal = mode === "terminal";
   const application = mode === "application";
   const homeFocus = useStore((s) => s.homeFocus);
@@ -184,6 +204,8 @@ export function ConnectCard() {
     : savedProfile;
   const codeInput = useRef<HTMLInputElement>(null);
   const pairingInput = useRef<HTMLInputElement>(null);
+  const codeComposing = useRef(false);
+  const pairingComposing = useRef(false);
   const [feedback, setFeedback] = useState<MsgKey | null>(null);
   const [pairingError, setPairingError] = useState(false);
   const [editingPairing, setEditingPairing] = useState(false);
@@ -193,6 +215,21 @@ export function ConnectCard() {
   const belowTabLimit = useBelowTabLimit();
   const showError = error && error.kind !== "pairingRequired" && !(error.kind === "pairingFailed" && pairing)
     && !(import.meta.env.VITE_RETE_TABS === "1" && belowTabLimit && isTabLimitProblem(error));
+
+  useEffect(() => {
+    if (!REDESIGN) return;
+    const current = store.get().draft;
+    if (current !== initialDraft || current.code || current.pairing || current.busy || current.error || current.resolutionError
+      || current.mode !== "desktop" || current.preset !== DEFAULT_PRESET) return;
+    const saved = loadConnectionChoice();
+    if (!saved) return;
+    const nextMode = saved.mode && saved.mode !== current.mode
+      && (!REDESIGN || connectionModeAvailable(saved.mode)) ? saved.mode : null;
+    const nextPreset = saved.preset && saved.preset !== current.preset ? saved.preset : null;
+    if (nextMode || nextPreset) {
+      store.patchDraft({ ...(nextMode ? { mode: nextMode } : {}), ...(nextPreset ? { preset: nextPreset } : {}) });
+    }
+  }, []);
 
   // 只在进入主页、取消或连接失败时聚焦。编辑控制码导致配对栏收起时，不能再选中刚输入的数字。
   useEffect(() => {
@@ -236,6 +273,7 @@ export function ConnectCard() {
 
   const connect = () => {
     if (busy || saving || !online || modePending) return;
+    if (!modeAvailable) return;
     if (feedback === "connect.pasteInvalid") {
       codeInput.current?.select();
       return;
@@ -275,6 +313,7 @@ export function ConnectCard() {
       </div>
       <form className="connect-form" method="post" noValidate onSubmit={(e) => {
         e.preventDefault();
+        if (REDESIGN && (codeComposing.current || pairingComposing.current)) return;
         connect();
       }}>
         {import.meta.env.VITE_RETE_TABS === "1" && tabsEnabled() && <TabCapacity />}
@@ -299,12 +338,15 @@ export function ConnectCard() {
             </GlassSelect>
           </div>
         )}
-        <LiquidChoices className="modes" count={MODES.length} index={MODES.findIndex(([id]) => id === mode)} disabled={busy}>
+        <LiquidChoices className="modes" count={modes.length} index={modes.findIndex(([id]) => id === mode)} disabled={busy}>
           <legend className="visually-hidden">{t("connect.mode")}</legend>
-          {MODES.map(([value, Icon]) => (
+          {modes.map(([value, Icon]) => (
             <label key={value} title={t(`connect.${value}`)}>
               <input type="radio" name="mode" value={value} checked={mode === value} aria-label={t(`connect.${value}`)}
-                onChange={() => store.patchDraft({ mode: value, resolutionError: false, ...(!pairingProblem && { error: null }) })} />
+                onChange={() => {
+                  store.patchDraft({ mode: value, resolutionError: false, ...(!pairingProblem && { error: null }) });
+                  if (REDESIGN) saveConnectionChoice({ mode: value, preset: store.get().draft.preset });
+                }} />
               <span><Icon size={24} /><span className="mode-long">{t(`connect.${value}`)}</span>
                 <span className="mode-short">{t(`connect.short.${value}`)}</span></span>
             </label>
@@ -319,6 +361,7 @@ export function ConnectCard() {
           <div className={`code-entry ${invalidCode ? "invalid" : ""}`}>
             <input id="connect-code" ref={codeInput} name="code" type="text" inputMode="numeric" autoComplete="off"
               required maxLength={6} spellCheck={false} enterKeyHint="go" value={code} disabled={busy}
+              {...imeComposition(codeComposing)}
               placeholder={t("connect.placeholder")} aria-invalid={invalidCode}
               aria-describedby={feedback ? "code-feedback" : showError && !pairingProblem ? "connect-error" : undefined}
               onPaste={(e) => {
@@ -353,6 +396,7 @@ export function ConnectCard() {
             <label className="field-label" htmlFor="connect-pairing">{t("connect.pairing")}</label>
             <input id="connect-pairing" name="pairing" className="pairing-input" ref={pairingInput} value={pairing}
               required={pairingProblem} inputMode="numeric" autoComplete="off" placeholder="000 000" disabled={busy} enterKeyHint="go"
+              {...imeComposition(pairingComposing)}
               aria-invalid={pairingError || (error?.kind === "pairingFailed" && !pairing)}
               aria-describedby={!pairingError && showError && pairingProblem ? "connect-error" : "connect-pairing-hint"}
               onChange={(e) => {
@@ -397,7 +441,10 @@ export function ConnectCard() {
                 {PRESETS.map(({ id }) => (
                   <label key={id} title={presetDesc(id)}>
                     <input type="radio" name="quality" value={id} checked={preset === id}
-                      onChange={() => store.patchDraft({ preset: id })} />
+                      onChange={() => {
+                        store.patchDraft({ preset: id });
+                        if (REDESIGN) saveConnectionChoice({ mode: store.get().draft.mode, preset: id });
+                      }} />
                     <span>{presetName(id)}</span>
                   </label>
                 ))}
@@ -410,7 +457,7 @@ export function ConnectCard() {
         )}
 
         <div className="card-actions">
-          <button type="submit" className="connect-button" aria-busy={busy} disabled={busy || saving || !online || modePending || (profiles ? !profile : !terminal && !codec)}>
+          <button type="submit" className="connect-button" aria-busy={busy} disabled={busy || saving || !online || modePending || !modeAvailable || (profiles ? !profile : !terminal && !codec)}>
             {busy && <span className="spinner" />}
             <span>{t(busy ? "connect.busy" : terminal ? "connect.openTerminal" : application ? "apps.choose" : "connect.go")}</span>
             {!busy && <IconArrowRight size={20} strokeWidth={2} />}

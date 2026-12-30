@@ -1,6 +1,7 @@
 import { StrictMode, useEffect, useId, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { createRoot } from "react-dom/client";
+import { consumePortalHandoff, portalLink } from "../lib/portalHandoff";
 import "../components/reteDesign.css";
 import "./portal.css";
 
@@ -118,7 +119,7 @@ const COPY: Record<Lang, PortalCopy> = {
       stepsLabel: "이용 순서",
       steps: [
         { title: "과일 선택", description: "지금 겪는 문제와 가장 가까운 항목을 고릅니다." },
-        { title: "내용 작성", description: "성함, 상담원 6자리 코드, 겪고 있는 증상을 간단히 적습니다. 모든 항목은 선택 사항입니다." },
+        { title: "내용 작성", description: "성함, 상담원 6자리 코드, 겪고 있는 증상을 선택적으로 간단히 적습니다. 모든 항목은 선택 사항입니다." },
         { title: "미리보기 확인", description: "현재는 접수 서버 연결 전이라 제출해도 실제 전송이나 접수는 이뤄지지 않습니다." },
       ],
     },
@@ -242,7 +243,7 @@ const COPY: Record<Lang, PortalCopy> = {
       stepsLabel: "How it works",
       steps: [
         { title: "Pick a fruit", description: "Choose the topic closest to the problem you're facing." },
-        { title: "Add details", description: "Optionally share your name, a six-digit agent code, and a short description." },
+        { title: "Add details", description: "Optionally add your name, a six-digit agent code, and a short description. All fields are optional." },
         { title: "Preview status", description: "The intake server isn't connected yet, so nothing is sent or filed when you submit." },
       ],
     },
@@ -735,9 +736,11 @@ function FruitArt({ fruit, className }: IconProps & { fruit: FruitId }) {
   );
 }
 
+const handoff = consumePortalHandoff();
+
 function SupportPortal() {
-  const [lang, setLang] = useState<Lang>(detectInitialLanguage);
-  const [fruit, setFruit] = useState<FruitId>("apple");
+  const [lang, setLang] = useState<Lang>(() => handoff?.lang ?? detectInitialLanguage());
+  const [fruit, setFruit] = useState<FruitId>(handoff?.topic ?? "apple");
   const [values, setValues] = useState<FormValues>({ name: "", agentCode: "", note: "" });
   const [errors, setErrors] = useState<FieldErrors>({});
   const [status, setStatus] = useState<SubmitStatus>("idle");
@@ -772,6 +775,12 @@ function SupportPortal() {
     if (status !== "idle") setStatus("idle");
   };
 
+  const selectFruit = (next: FruitId) => {
+    if (next === fruit) return;
+    setFruit(next);
+    if (status !== "idle") setStatus("idle");
+  };
+
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const nextErrors = validateRequest(values);
@@ -802,7 +811,11 @@ function SupportPortal() {
 
           <div className="rp-header-actions">
             <nav aria-label={copy.headerNavLabel}>
-              <a className="rp-btn rp-btn-ghost" href="../customer/" data-testid="open-customer-client">
+              <a
+                className="rp-btn rp-btn-ghost"
+                href={portalLink("customer", fruit, lang)}
+                data-testid="open-customer-client"
+              >
                 <IconClient />
                 <span>{copy.customerClient}</span>
                 <IconArrowRight />
@@ -884,7 +897,7 @@ function SupportPortal() {
                   data-testid={`fruit-card-${fruitId}`}
                   className="rp-fruit"
                   aria-pressed={isSelected}
-                  onClick={() => setFruit(fruitId)}
+                  onClick={() => selectFruit(fruitId)}
                 >
                   <span className="rp-fruit-art">
                     <FruitArt fruit={fruitId} />
@@ -1064,7 +1077,7 @@ function SupportPortal() {
             </div>
             <a
               className="rp-btn rp-btn-ghost"
-              href="../customer/"
+              href={portalLink("customer", fruit, lang)}
               data-testid="open-customer-client-download"
             >
               <IconClient />
@@ -1127,7 +1140,11 @@ function SupportPortal() {
           <span>
             <strong>{copy.footer.rights}</strong> · {copy.footer.privacy}
           </span>
-          <a className="rp-footer-link" href="../customer/" data-testid="footer-customer-client">
+          <a
+            className="rp-footer-link"
+            href={portalLink("customer", fruit, lang)}
+            data-testid="footer-customer-client"
+          >
             <span>{copy.footer.clientLink}</span>
             <IconArrowRight />
           </a>

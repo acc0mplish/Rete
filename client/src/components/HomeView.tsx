@@ -1,14 +1,18 @@
 // 桌面端把本机和连接表单并列；控制端没有被控服务，用相同位置展示最近连接。
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { connectionModeAvailable } from "../modules/connectionModes";
+import { saveConnectionChoice } from "../lib/connectionChoice";
 import { api, type HostState } from "../lib/api";
 import { fmtCode, hostAction } from "../lib/actions";
+import { requestsPairing } from "../lib/connection-form";
 import { selectLanguage, useLang, useT, type MsgKey } from "../lib/i18n";
 import { problemText } from "../lib/messages";
-import { store, useStore } from "../lib/store";
+import { showGrid, store, tabOrder, useSessionTitle, useStore, type Session } from "../lib/store";
 import { ConnectCard } from "./ConnectCard";
 import { DeviceList } from "./DeviceList";
-import { IconCheck, IconChevron, IconCopy, IconGlobe, IconLock, IconMonitor, IconRefresh, IconSettings, IconShieldCheck, IconTerminal, IconWarn } from "./Icons";
+import { HomeWidgets } from "./HomeWidgets";
+import { IconAppWindow, IconCheck, IconChevron, IconCopy, IconExtension, IconEye, IconGlobe, IconGrid, IconLock, IconMonitor, IconRefresh, IconSettings, IconShieldCheck, IconTerminal, IconWarn } from "./Icons";
 import { ServiceNotice } from "./ServiceNotice";
 import { PairingCode } from "./PairingCode";
 import { SimpleHome } from "./SimpleHome";
@@ -18,6 +22,7 @@ import { localToolPreferences } from "../lib/local-tool-preferences";
 import { localToolAvailable, localToolEnabled, useLocalToolEnabled } from "../modules/local-tools";
 import "./reteDesign.css";
 import "./reteHome.css";
+import "./proNavigation.css";
 const LocalTerminals = lazy(() => loadModuleEntry<TerminalEntry>("terminal").then((m) => ({ default: m.LocalView })));
 const HomeQuickTools = import.meta.env.VITE_RETE_HOME === "1"
   ? lazy(() => import("./HomeQuickTools").then((m) => ({ default: m.HomeQuickTools }))) : null;
@@ -168,6 +173,7 @@ export function HomeView() {
         <div className="rete-pro">
           <aside className="rete-side" aria-label={ko ? "기기 라이브러리" : "Device library"}>
             <div className="rete-side-scroll">
+              <ProNavigation />
               <DeviceList />
               {HomeQuickTools && homeEnabled && <Suspense fallback={null}><HomeQuickTools /></Suspense>}
             </div>
@@ -177,19 +183,104 @@ export function HomeView() {
             </button>
           </aside>
           <div className="rete-main">
-            <div className={`rete-main-grid ${showHost ? "" : "single"}`}>
-              {showHost && <div className="rete-col"><ThisDevice host={host} /></div>}
-              <div className="rete-col"><ConnectCard /></div>
-            </div>
-            {LocalHistory && historyEnabled && (
-              <div className="rete-history">
-                <Suspense fallback={null}><LocalHistory /></Suspense>
-              </div>
-            )}
+            <HomeWidgets lang={lang} host={showHost ? <ThisDevice host={host} /> : null} connect={<ConnectCard />} history={LocalHistory && historyEnabled ? <Suspense fallback={null}><LocalHistory /></Suspense> : null} />
           </div>
         </div>
       )}
     </div>
+  );
+}
+
+type ProMode = "desktop" | "viewOnly" | "extension" | "application" | "terminal";
+const PRO_MODES: readonly { id: ProMode; icon: typeof IconMonitor }[] = [
+  { id: "desktop", icon: IconMonitor },
+  { id: "viewOnly", icon: IconEye },
+  { id: "extension", icon: IconExtension },
+  { id: "application", icon: IconAppWindow },
+  { id: "terminal", icon: IconTerminal },
+];
+
+// Left rail for the Pro layout: switches the connection mode and active session.
+function ProNavigation() {
+  const t = useT();
+  const ko = useLang() === "ko";
+  const draftMode = useStore((s) => s.draft.mode);
+  const busy = useStore((s) => s.draft.busy);
+  const error = useStore((s) => s.draft.error);
+  const view = useStore((s) => s.view);
+  const sessions = useStore((s) => s.sessions);
+  const parkedTabs = useStore((s) => s.parkedTabs);
+  const gridAvailable = useStore(showGrid);
+  const modes = PRO_MODES.filter((m) => connectionModeAvailable(m.id));
+  const activeIds = tabOrder().filter((id) => id !== "home" && id !== "grid");
+  const activeSessions = activeIds.flatMap((id) => {
+    const session = sessions.find((s) => s.id === id && !parkedTabs.includes(s));
+    return session ? [session] : [];
+  });
+  const chooseMode = (mode: ProMode) => {
+    saveConnectionChoice({ mode, preset: store.get().draft.preset });
+    store.patchDraft({ mode, resolutionError: false, ...(!requestsPairing(error?.kind) && { error: null }) });
+    store.goHome();
+  };
+
+  return (
+    <nav className="pro-nav" data-testid="pro-navigation" aria-label={ko ? "프로 탐색" : "Pro navigation"}>
+      {modes.length > 0 && (
+        <div className="pro-nav-section">
+          <span className="pro-nav-label">{ko ? "원격" : "Remote"}</span>
+          <div className="pro-nav-modes" role="group" aria-label={ko ? "연결 방식" : "Connection mode"}>
+            {modes.map((m) => {
+              const Icon = m.icon;
+              const label = t(`connect.${m.id}`);
+              const active = draftMode === m.id;
+              return (
+                <button key={m.id} type="button" className={`pro-nav-mode${active ? " active" : ""}`}
+                  aria-pressed={active} title={label} disabled={busy} onClick={() => chooseMode(m.id)}>
+                  <Icon size={17} aria-hidden="true" />
+                  <span className="pro-nav-mode-label">{label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+      {gridAvailable && (
+        <div className="pro-nav-section">
+          <button type="button" className={`pro-nav-item${view === "grid" ? " active" : ""}`}
+            aria-pressed={view === "grid"} onClick={() => store.setView("grid")}>
+            <IconGrid size={17} aria-hidden="true" />
+            <span className="pro-nav-mode-label">{ko ? "그리드 보기" : "Grid view"}</span>
+          </button>
+        </div>
+      )}
+      {activeSessions.length > 0 && (
+        <div className="pro-nav-section">
+          <div className="pro-nav-heading">
+            <span className="pro-nav-label">{ko ? "활성 세션" : "Active sessions"}</span>
+            <span className="pro-nav-count">{activeSessions.length}</span>
+          </div>
+          <ul className="pro-nav-sessions">
+            {activeSessions.map((session) => (
+              <li key={session.id}>
+                <ProSessionButton session={session} active={view === session.id} onSelect={() => store.setView(session.id)} />
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </nav>
+  );
+}
+
+function ProSessionButton({ session, active, onSelect }: { session: Session; active: boolean; onSelect: () => void }) {
+  const title = useSessionTitle(session);
+  const Icon = session.kind === "terminal" ? IconTerminal : IconMonitor;
+  return (
+    <button type="button" className={`pro-nav-session${active ? " active" : ""}`} aria-current={active ? "page" : undefined}
+      title={title} onClick={onSelect}>
+      <Icon size={16} aria-hidden="true" />
+      <span className="pro-nav-session-title">{title}</span>
+    </button>
   );
 }
 

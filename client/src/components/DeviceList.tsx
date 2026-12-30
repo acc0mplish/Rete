@@ -5,8 +5,8 @@ import {
 } from "../lib/actions";
 import { api, type DevicePresence, type SavedDevice } from "../lib/api";
 import { bestCodec } from "../lib/codec";
-import { devicePlatform, deviceTitle, fmtCode, matchDevice, relativeTime, sameDevice, type DeviceId } from "../lib/devices";
-import { getLang, useT } from "../lib/i18n";
+import { devicePlatform, deviceTitle, fmtCode, matchDevice, relativeTime, sameDevice, sortDevices, type DeviceId } from "../lib/devices";
+import { getLang, useLang, useT } from "../lib/i18n";
 import { localScreen } from "../lib/local-screen";
 import { dispatchSavedDevice, savedDeviceBlock, type SavedDeviceBlock, type SavedDeviceDispatch, type SavedDeviceMode, type SavedDeviceTarget } from "../lib/saved-device-actions";
 import { tabsEnabled } from "../lib/tab-close";
@@ -21,6 +21,7 @@ import { ConnectionProfile, desktopConnectionProfile, profilesRegistered, type P
 import { SavedDeviceActions, savedDeviceReason } from "./SavedDeviceActions";
 import { ToggleRow } from "./SettingsView";
 import devicesIllustration from "./devices.svg";
+import "./deviceLibrary.css";
 import {
   IconAndroid, IconApple, IconHistory, IconLayers, IconLinux, IconMonitor,
   IconMore, IconPencil, IconPlus, IconSearch, IconShield, IconTerminal, IconTrash, IconVolumeOff, IconWindows,
@@ -134,6 +135,22 @@ function savedDeviceDispatch(profiles: boolean): SavedDeviceDispatch {
   };
 }
 
+type DeviceOrder = "recent" | "name";
+type DeviceFilter = "all" | "online";
+
+const REDESIGN_COPY = {
+  en: {
+    order: "Order devices", recent: "Recent", name: "Name",
+    filter: "Filter devices", all: "All", online: "Online",
+    noOnline: "No online devices", noOnlineHint: "Show all devices to see the full list.", showAll: "Show all",
+  },
+  ko: {
+    order: "기기 정렬", recent: "최근순", name: "이름순",
+    filter: "기기 필터", all: "전체", online: "온라인",
+    noOnline: "온라인 기기 없음", noOnlineHint: "전체 기기를 표시해 목록을 확인하세요.", showAll: "전체 보기",
+  },
+} as const;
+
 const DEVICE_ICONS = {
   mac: IconApple, ios: IconApple, windows: IconWindows, linux: IconLinux, android: IconAndroid, unknown: IconMonitor,
 };
@@ -141,6 +158,11 @@ const DEVICE_ICONS = {
 /** 网页版的列表只在本次访问中有效；不为显示历史额外存储设备数据。 */
 export function DeviceList() {
   const t = useT();
+  const lang = useLang();
+  const redesign = import.meta.env.VITE_RETE_REDESIGN === "1";
+  const copy = REDESIGN_COPY[lang];
+  const [order, setOrder] = useState<DeviceOrder>("recent");
+  const [filter, setFilter] = useState<DeviceFilter>("all");
   const relay = useStore(selectedRelay);
   const allDevices = useStore((s) => s.devices);
   const devices = allDevices.filter((d) => d.server === relay.server);
@@ -166,6 +188,11 @@ export function DeviceList() {
   const search = useRef<HTMLInputElement>(null);
   const searchComposing = useRef(false);
   const { query, updateQuery, shown, grid, palette } = useDeviceSearch(devices, relay.server, search);
+  const onlineCount = devices.reduce((total, d) => total + (presence.get(d.code) === true ? 1 : 0), 0);
+  const matched = redesign ? shown.filter((d) => filter === "all" || presence.get(d.code) === true) : shown;
+  const visible = redesign && order === "name"
+    ? matched.slice().sort((a, b) => deviceTitle(a).localeCompare(deviceTitle(b), lang) || a.code.localeCompare(b.code))
+    : redesign ? sortDevices(matched) : matched;
   const [removed, setRemoved] = useState<SavedDevice | null>(null);
   const web = api.kind === "web";
   // 设备行始终对应远程桌面，不跟随控制码表单的连接方式。
@@ -178,7 +205,7 @@ export function DeviceList() {
   }, [removed]);
 
   return (
-    <section className="card devices" aria-labelledby="devices-title">
+    <section className={`card devices${redesign ? " devices-redesign" : ""}`} aria-labelledby="devices-title">
       <header className="card-head">
         <h2 id="devices-title" className="card-title">
           <IconLayers size={22} />{t(web ? "devices.recent" : "devices.title")}
@@ -210,6 +237,24 @@ export function DeviceList() {
             }} />
         </search>
       )}
+      {redesign && devices.length > 0 && (
+        <div className="dl-toolbar">
+          <div className="dl-seg" role="group" aria-label={copy.order}>
+            <button type="button" className="dl-chip" aria-pressed={order === "recent"}
+              onClick={() => setOrder("recent")}>{copy.recent}</button>
+            <button type="button" className="dl-chip" aria-pressed={order === "name"}
+              onClick={() => setOrder("name")}>{copy.name}</button>
+          </div>
+          <div className="dl-seg" role="group" aria-label={copy.filter}>
+            <button type="button" className="dl-chip" aria-pressed={filter === "all"}
+              aria-label={`${copy.all} ${devices.length}`}
+              onClick={() => setFilter("all")}>{copy.all}<span className="dl-count" aria-hidden="true">{devices.length}</span></button>
+            <button type="button" className="dl-chip" aria-pressed={filter === "online"}
+              aria-label={`${copy.online} ${onlineCount}`}
+              onClick={() => setFilter("online")}>{copy.online}<span className="dl-count" aria-hidden="true">{onlineCount}</span></button>
+          </div>
+        </div>
+      )}
       {removed?.server === relay.server && (
         <div className="undo-bar" role="status">
           <span className="ellipsis">{t("devices.removed", { name: deviceTitle(removed) })}</span>
@@ -219,9 +264,9 @@ export function DeviceList() {
           }}>{t("devices.undo")}</button>
         </div>
       )}
-      {shown.length > 0 ? (
+      {visible.length > 0 ? (
         <ul className="device-grid" role="list" ref={grid}>
-          {shown.map((d) => (
+          {visible.map((d) => (
             <DeviceItem key={`${d.server}/${d.code}`} device={d} online={presence.get(d.code)}
               session={desktops.get(d.code)} relay={relay} dispatch={dispatch}
               onOpen={(target, mode) => {
@@ -239,6 +284,14 @@ export function DeviceList() {
               }} />
           ))}
         </ul>
+      ) : redesign && shown.length > 0 && filter === "online" ? (
+        <div className="devices-empty dl-empty">
+          <div>
+            <h3>{copy.noOnline}</h3>
+            <p>{copy.noOnlineHint}</p>
+            <button className="text-btn" onClick={() => setFilter("all")}>{copy.showAll}</button>
+          </div>
+        </div>
       ) : query ? (
         <div className="devices-empty">
           <p>{t("devices.noMatch")}</p>

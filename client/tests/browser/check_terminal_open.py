@@ -27,6 +27,7 @@ const result = await build({
       if (id === "virtual:rete-module-routes") return "\0fixture:routes";
       if (id === "./backend/web" || id === "./backend/tauri") return "\0fixture:backend";
       if (id === "./session" && importer?.endsWith("/lib/actions.ts")) return "\0fixture:desktop";
+      if (id.endsWith("/riv-module") || id.endsWith("/riv-module.ts")) return "\0fixture:riv";
     },
     load(id) {
       if (id === "\0fixture:routes") return `
@@ -44,6 +45,7 @@ const result = await build({
         export const tauriBackend = webBackend;
       `;
       if (id === "\0fixture:desktop") return 'export class RemoteSession { constructor() { throw Error("Unexpected desktop session"); } }';
+      if (id === "\0fixture:riv") return "export const rivBackend = Promise.resolve(null);";
     },
   }],
   build: { write: false, modulePreload: false, rolldownOptions: {

@@ -1,0 +1,83 @@
+/* Scoped to the redesigned device list. */
+.devices-redesign .dl-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  margin-block: 0 10px;
+}
+
+.devices-redesign .dl-seg {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 2px;
+  border: 1px solid var(--border, rgba(128, 128, 128, 0.28));
+  border-radius: 999px;
+  background: var(--surface-2, rgba(128, 128, 128, 0.08));
+}
+
+.devices-redesign .dl-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.875rem;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.devices-redesign .dl-chip:hover {
+  background: var(--surface-hover, rgba(128, 128, 128, 0.14));
+}
+
+.devices-redesign .dl-chip[aria-pressed="true"] {
+  background: var(--accent, #2563eb);
+  color: var(--on-accent, #fff);
+}
+
+.devices-redesign .dl-chip:focus-visible {
+  outline: 2px solid var(--focus, #2563eb);
+  outline-offset: 2px;
+}
+
+.devices-redesign .dl-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.25rem;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(128, 128, 128, 0.18);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+}
+
+.devices-redesign .dl-chip[aria-pressed="true"] .dl-count {
+  background: rgba(255, 255, 255, 0.24);
+}
+
+.devices-redesign .dl-empty {
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  text-align: center;
+}
+
+.devices-redesign .dl-empty .text-btn {
+  margin-top: 4px;
+}

@@ -15,9 +15,68 @@ import { IconInfo, IconPlus, IconPower, IconRefresh, IconTerminal, IconTrash, Ic
 import { FullscreenControls, SessionToolbar } from "./SessionToolbar";
 import { SessionOverlay } from "./SessionOverlay";
 
+const redesign = import.meta.env.VITE_RETE_REDESIGN === "1";
 const TerminalDraft = import.meta.env.VITE_RETE_LOCAL_SNIPPETS === "1"
   ? lazy(() => import("./ChatComposer").then(({ TerminalDraft }) => ({ default: TerminalDraft })))
   : null;
+
+const TAB_COPY = {
+  ko: { label: "터미널 세션 전환", short: "세션", tab: "터미널" },
+  en: { label: "Switch terminal session", short: "Sessions", tab: "Terminal" },
+} as const;
+type TabCopy = (typeof TAB_COPY)[keyof typeof TAB_COPY];
+function tabCopy(): TabCopy {
+  let lang = "";
+  try {
+    lang = globalThis.document?.documentElement?.lang || globalThis.navigator?.language || "";
+  } catch {
+    lang = "";
+  }
+  return lang.toLowerCase().startsWith("ko") ? TAB_COPY.ko : TAB_COPY.en;
+}
+
+function TerminalTabButton({ s, active, copy }: { s: TerminalSession; active: boolean; copy: TabCopy }) {
+  const title = useSessionTitle(s);
+  return (
+    <button
+      type="button"
+      className={`term-tab${active ? " active" : ""}`}
+      aria-label={`${copy.tab} ${title}`}
+      aria-pressed={active}
+      title={title}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={() => {
+        if (!active) store.setView(s.id);
+        s.focus();
+      }}
+    >
+      {s.number !== null ? `#${s.number}` : title}
+    </button>
+  );
+}
+
+function TerminalTabs({ current }: { current: TerminalSession }) {
+  const sessions = useStore((st) => st.sessions);
+  const parkedTabs = useStore((st) => st.parkedTabs);
+  const tabs = sessions.filter((x): x is TerminalSession => x.kind === "terminal" && !parkedTabs.includes(x));
+  if (tabs.length < 2) return null;
+  const copy = tabCopy();
+  return (
+    <div
+      className="term-tabs"
+      role="group"
+      aria-label={copy.label}
+      onKeyDown={(e) => e.stopPropagation()}
+      onKeyUp={(e) => e.stopPropagation()}
+      onKeyPress={(e) => e.stopPropagation()}
+    >
+      <span className="term-tabs-label" aria-hidden="true">{copy.short}</span>
+      {tabs.map((tab) => (
+        <TerminalTabButton key={tab.id} s={tab} active={tab.id === current.id} copy={copy} />
+      ))}
+    </div>
+  );
+}
 
 /** 把终端挂到当前位置（同一时刻只会挂在一个地方） */
 function TermHost({ s }: { s: TerminalSession }) {
@@ -96,6 +155,7 @@ export function TerminalView({ s, powerBinding, powerOwner }: {
           </div>
         </div>
         <div className="tb-right">
+          {redesign && !immersive && <TerminalTabs current={s} />}
           <span className="tb-btn icon help" title={t(OS === "mac" ? "terminal.helpMac" : "terminal.help")}>
             <IconInfo size={17} />
           </span>

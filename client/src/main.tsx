@@ -11,6 +11,8 @@ import { store } from "./lib/store";
 import "./styles.css";
 import "./glass.css";
 import "./home.css";
+import "./components/sessionRedesign.css";
+import "./components/terminalTabs.css";
 
 declare const __RETE_APP_LOCK_MS__: number | null | undefined;
 declare const __RETE_OTP_POLICY__: "allow" | "deny" | null | undefined;

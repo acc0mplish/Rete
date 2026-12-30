@@ -22,6 +22,7 @@ BUNDLE = BUNDLE.replace(
     resolveId(id) {
       if (id === "virtual:rete-module-routes") return "\\0fixture-routes";
       if (id === "./backend/web" || id === "./backend/tauri") return "\\0fixture-backend";
+      if (id.endsWith("/riv-module") || id.endsWith("/riv-module.ts")) return "\\0fixture-riv";
     },
     load(id) {
       if (id === "\\0fixture-routes") return `
@@ -33,6 +34,7 @@ BUNDLE = BUNDLE.replace(
         export const webBackend = () => ({ kind: "web" });
         export const tauriBackend = () => { throw Error("No native runtime"); };
       `;
+      if (id === "\\0fixture-riv") return "export const rivBackend = Promise.resolve(null);";
     },
   }],
   build: { assetsInlineLimit: file => file.endsWith("/components/smoke.webp") ? true : undefined,""",

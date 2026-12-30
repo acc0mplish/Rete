@@ -1,0 +1,41 @@
+.grid-columns {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+  max-width: 100%;
+  margin-bottom: 0.5rem;
+  font-size: 0.75rem;
+}
+
+.grid-columns label {
+  white-space: nowrap;
+}
+
+.grid-columns select {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.grid-view[data-grid-columns] {
+  min-width: 0;
+}
+
+.grid-view[data-grid-columns] .grid {
+  grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+  min-width: 0;
+}
+
+.grid-view[data-grid-columns] .grid > * {
+  min-width: 0;
+}
+
+.grid-view[data-grid-columns] .tile-bar {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.grid-view[data-grid-columns] .tile-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

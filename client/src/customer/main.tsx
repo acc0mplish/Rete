@@ -2,6 +2,7 @@ import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "../components/reteDesign.css";
 import "./customer.css";
+import { portalLink, consumePortalHandoff } from "../lib/portalHandoff.ts";
 
 type Lang = "ko" | "en";
 type FruitId = "apple" | "banana" | "peach" | "grape" | "pineapple";
@@ -34,6 +35,8 @@ const NO_PERMISSIONS: Permissions = {
   allowFileClipboard: false,
   enablePrivacyScreen: false,
 };
+
+const portalHandoff = consumePortalHandoff();
 
 interface FruitCopy {
   name: string;
@@ -670,10 +673,12 @@ function FruitGlyph({ fruit }: { fruit: FruitId }) {
 }
 
 function CustomerClient() {
-  const [lang, setLang] = useState<Lang>(detectLanguage);
-  const [selectedFruit, setSelectedFruit] = useState<FruitId>("apple");
+  const [lang, setLang] = useState<Lang>(() => portalHandoff?.lang ?? detectLanguage());
+  const [selectedFruit, setSelectedFruit] = useState<FruitId>(
+    () => portalHandoff?.topic ?? "apple",
+  );
   const [permissions, setPermissions] = useState<Permissions>(NO_PERMISSIONS);
-  const [requestAttempted, setRequestAttempted] = useState(false);
+  const [requestDetailsOpen, setRequestDetailsOpen] = useState(false);
 
   const copy = COPY[lang];
   const topic = copy.fruits[selectedFruit];
@@ -685,6 +690,13 @@ function CustomerClient() {
     document.documentElement.lang = lang;
     document.title = COPY[lang].docTitle;
   }, [lang]);
+
+  const selectFruit = (fruitId: FruitId) => {
+    if (fruitId === selectedFruit) return;
+    setSelectedFruit(fruitId);
+    setPermissions({ ...NO_PERMISSIONS });
+    setRequestDetailsOpen(false);
+  };
 
   const togglePermission = (key: PermissionKey) => {
     setPermissions((current) => {
@@ -741,7 +753,7 @@ function CustomerClient() {
 
           <a
             className="cc-return"
-            href="../support/"
+            href={portalLink("support", selectedFruit, lang)}
             data-testid="customer-return-support"
             aria-label={copy.backToSupport}
             title={copy.backToSupport}
@@ -805,7 +817,7 @@ function CustomerClient() {
                     data-testid={`client-fruit-${fruitId}`}
                     aria-pressed={isSelected}
                     aria-label={copy.fruitAria(fruit.name, fruit.headline)}
-                    onClick={() => setSelectedFruit(fruitId)}
+                    onClick={() => selectFruit(fruitId)}
                   >
                     {isSelected && (
                       <span className="cc-fruit-check" aria-hidden="true">
@@ -903,16 +915,18 @@ function CustomerClient() {
                   className="cc-request-btn"
                   data-testid="customer-client-submit-ticket"
                   data-available="false"
-                  aria-disabled="true"
+                  aria-expanded={requestDetailsOpen}
+                  aria-controls="cc-request-details"
                   aria-describedby="cc-request-desc"
-                  onClick={() => setRequestAttempted(true)}
+                  onClick={() => setRequestDetailsOpen((open) => !open)}
                 >
                   <span>{copy.requestButton(topic.name)}</span>
                   <ArrowRightIcon />
                 </button>
-                {requestAttempted && (
+                {requestDetailsOpen && (
                   <p
                     className="cc-request-alert"
+                    id="cc-request-details"
                     role="status"
                     data-testid="customer-client-request-status"
                   >
@@ -993,7 +1007,7 @@ function CustomerClient() {
               <span className="cc-footer-dot" aria-hidden="true" />
               <span>{copy.footerState}</span>
             </div>
-            <a className="cc-footer-link" href="../support/">
+            <a className="cc-footer-link" href={portalLink("support", selectedFruit, lang)}>
               <span>{copy.footerSupport}</span>
               <ArrowRightIcon />
             </a>

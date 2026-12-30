@@ -1,20 +1,30 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useId, useState } from "react";
 import { closeTab, fmtCode } from "../lib/actions";
-import { useT } from "../lib/i18n";
+import { useLang, useT, type Lang } from "../lib/i18n";
 import { sessionStateText } from "../lib/messages";
 import type { RemoteSession } from "../lib/session";
 import { isDesktop, store, useSession, useSessionTitle, useStore } from "../lib/store";
 import { useLocalToolEnabled } from "../modules/local-tools";
 import { IconClose, IconPlus } from "./Icons";
 import { CanvasHost } from "./SessionView";
+import "./gridLayout.css";
 
 const WorkspaceLayout = import.meta.env.VITE_RETE_WORKSPACE_LAYOUT === "1"
   ? lazy(() => import("./WorkspaceLayout"))
   : null;
+const redesign = import.meta.env.VITE_RETE_REDESIGN === "1";
+const gridCopy: Record<Lang, { columns: string; auto: string }> = {
+  en: { columns: "Columns", auto: "Auto" },
+  ko: { columns: "열 수", auto: "자동" },
+};
+type ColumnChoice = "auto" | "1" | "2" | "4";
 
 /** Live previews of unparked desktop sessions. Click a preview to take control. */
 export function GridView() {
   const t = useT();
+  const lang = useLang();
+  const columnsId = useId();
+  const [columnChoice, setColumnChoice] = useState<ColumnChoice>("auto");
   const workspaceEnabled = useLocalToolEnabled("ui.workspace");
   const all = useStore((s) => s.sessions);
   const parked = new Set(useStore((s) => s.parkedTabs));
@@ -22,6 +32,9 @@ export function GridView() {
   const n = sessions.length;
   const total = n + 1;
   const cols = total <= 1 ? 1 : total <= 4 ? 2 : total <= 9 ? 3 : 4;
+  const workspaceActive = Boolean(WorkspaceLayout && workspaceEnabled);
+  const showColumns = redesign && !workspaceActive;
+  const gridColumns = columnChoice === "auto" ? cols : Number(columnChoice);
   function renderGrid(columns: number, order?: readonly number[]) {
     const orderedSessions = order?.map((slot) => sessions[slot - 1]!) ?? sessions;
     return (
@@ -38,13 +51,28 @@ export function GridView() {
   }
 
   return (
-    <div className="grid-view">
+    <div className="grid-view" data-grid-columns={showColumns ? "" : undefined}>
       <h1 className="grid-head muted small">{t("grid.summary", { n })}</h1>
+      {showColumns && (
+        <div className="grid-columns">
+          <label htmlFor={columnsId}>{gridCopy[lang].columns}</label>
+          <select
+            id={columnsId}
+            value={columnChoice}
+            onChange={(event) => setColumnChoice(event.target.value as ColumnChoice)}
+          >
+            <option value="auto">{gridCopy[lang].auto}</option>
+            <option value="1">1</option>
+            <option value="2">2</option>
+            <option value="4">4</option>
+          </select>
+        </div>
+      )}
       {WorkspaceLayout && workspaceEnabled ? (
         <Suspense fallback={renderGrid(cols)}>
           <WorkspaceLayout tabCount={n} defaultColumns={cols} renderGrid={renderGrid} />
         </Suspense>
-      ) : renderGrid(cols)}
+      ) : renderGrid(gridColumns)}
     </div>
   );
 }

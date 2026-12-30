@@ -57,6 +57,7 @@ import { TailscalePicker } from "./TailscalePicker";
 import { ToolbarPreferencesRows, toolbarPositionHint, toolbarPreferencesAvailable } from "./ToolbarPreferences";
 import { RoutePreference } from "./Route";
 import { WallpaperPicker } from "./Wallpaper";
+import { AppearanceControls, REDESIGN_APPEARANCE_ENABLED } from "./appearanceControls";
 import { WindowsLocalReadinessPanel } from "./WindowsLocalReadiness";
 import { GlassSelect, LiquidChoices, useGlassNav } from "./LiquidGlass";
 import { moduleText } from "../lib/module-i18n";
@@ -280,6 +281,7 @@ function GeneralPage() {
           <ThemePicker />
         </div>
         <WallpaperPicker />
+        {REDESIGN_APPEARANCE_ENABLED && <AppearanceControls />}
       </Group>
       <Group title={moduleText("module.surface.title", lang)}>
         <BrandingProductRow />

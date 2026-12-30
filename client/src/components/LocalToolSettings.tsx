@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { localToolPreferences, type LocalTool } from "../lib/local-tool-preferences";
 import { localToolAvailable, useLocalToolEnabled } from "../modules/local-tools";
+import { BuildModules } from "./BuildModules";
 
 type Language = "ko" | "en";
 type ToolMessages = readonly [title: string, description: string];
@@ -100,6 +101,7 @@ export function LocalToolSettings({ lang }: { lang: Language }) {
             : ["Use encrypted settings backup", "Backs up only toolbar and saved-device view settings. Device addresses, control codes, public keys, accounts, sessions, and security data are excluded."]}
         />
       )}
+      {import.meta.env.VITE_RETE_REDESIGN === "1" && <BuildModules lang={lang} />}
     </>
   );
 }

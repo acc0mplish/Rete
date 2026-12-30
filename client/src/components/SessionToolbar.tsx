@@ -18,6 +18,7 @@ const SessionPowerControl = import.meta.env.VITE_RETE_LOCAL_POWER === "1"
 const SessionPower = import.meta.env.VITE_RETE_LOCAL_POWER === "1" ? lazy(() => import("./SessionPower")) : null;
 const noBinding = () => null;
 const noSubscription = () => () => {};
+const sessionRedesign = import.meta.env.VITE_RETE_REDESIGN === "1";
 
 function OwnedPowerControl({ controller }: { controller: SessionPowerController }) {
   const lang = useLang();
@@ -53,7 +54,7 @@ const KeystrokeDisplay = import.meta.env.VITE_RETE_KEYSTROKE === "1"
 const TextSend = import.meta.env.VITE_RETE_TEXT_SEND === "1" && import.meta.env.VITE_RETE_TEXT_SEND_POLICY === "allow"
   ? lazy(() => import("./TextSend"))
   : null;
-/** 桌面、终端和单独窗口共用。只有网页版的应用弹窗从顶部唤出工具栏。 */
+/** Shared by desktop, terminal and pop-out windows. Only the web app dialog reveals the toolbar from the top. */
 export function SessionToolbar({ fullscreen, popout = false, application = false, powerOwner, sessionPower, children }: {
   fullscreen: boolean;
   popout?: boolean;
@@ -77,7 +78,7 @@ export function SessionToolbar({ fullscreen, popout = false, application = false
   const ownedController = powerVisible && sessionPower ? ownedBinding?.controllerFor(sessionPower.session) : undefined;
   const pinned = fullscreen && preferences?.autoHide === false;
   const bar = useRef<HTMLElement>(null);
-  // 在全屏中切换连接时鼠标还在工具栏上，先显示新工具栏。
+  // When switching sessions in fullscreen the pointer is still over the toolbar, so show the new toolbar first.
   const [revealed, setRevealed] = useState(!!edge);
   useEffect(() => {
     if (!edge) {
@@ -94,6 +95,7 @@ export function SessionToolbar({ fullscreen, popout = false, application = false
   if (edge) classes.push("floating-bar");
   if (edge === "left" || edge === "right") classes.push("side-bar");
   if (pinned || revealed) classes.push("revealed");
+  if (sessionRedesign && !popout && !application) classes.push("rete-redesign-bar");
   return (
     <>
       {edge && !pinned && <div className="hot-edge" data-edge={edge} />}
@@ -119,7 +121,7 @@ export function SessionToolbar({ fullscreen, popout = false, application = false
   );
 }
 
-/** 设置页和全屏中的快捷菜单都改本机的同一份偏好。 */
+/** The settings page and the fullscreen quick menu both update the same local preference. */
 export function ToolbarPositionPicker({ onPick }: { onPick?: () => void }) {
   const t = useT();
   const current = useStore((st) => st.toolbarEdge);
@@ -143,7 +145,7 @@ export function ToolbarPositionPicker({ onPick }: { onPick?: () => void }) {
   );
 }
 
-/** 全屏时，位置选择和退出全屏始终排在一起。选完位置后把焦点还给原来的画面或终端。 */
+/** In fullscreen, position selection and exit fullscreen stay side by side. After picking a position, focus returns to the canvas or terminal. */
 export function FullscreenControls({ fullscreen, target, onToggle }: {
   fullscreen: boolean;
   target: { focus(): void };

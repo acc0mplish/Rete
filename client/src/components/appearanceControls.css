@@ -1,0 +1,138 @@
+/* Density and motion preferences. Every rule is scoped to the redesigned home and the shared title bar. */
+
+/* Compact density */
+:root[data-density="compact"] .home.rete-next {
+  --space: 9px;
+  --inset: 9px;
+}
+
+:root[data-density="compact"] .home.rete-next .rete-main {
+  padding: 10px;
+}
+
+:root[data-density="compact"] .home.rete-next .rete-main-grid {
+  gap: 9px;
+}
+
+:root[data-density="compact"] .home.rete-next .rete-side-scroll {
+  gap: 6px;
+  padding: 0 7px 7px;
+}
+
+:root[data-density="compact"] .home.rete-next .rete-side-settings {
+  width: calc(100% - 14px);
+  margin: 0 7px 7px;
+}
+
+:root[data-density="compact"] .home.rete-next .rete-main .card {
+  gap: 8px;
+  padding: 10px;
+}
+
+:root[data-density="compact"] .home.rete-next .connect-heading {
+  min-height: 32px;
+  margin-bottom: 8px;
+}
+
+:root[data-density="compact"] .home.rete-next .connect-form {
+  gap: 8px;
+}
+
+:root[data-density="compact"] .home.rete-next .connect-form .modes label > span {
+  min-height: 42px;
+}
+
+:root[data-density="compact"] .rete-titlebar .rete-home-actions {
+  gap: 5px;
+}
+
+:root[data-density="compact"] .rete-titlebar .rete-segmented button {
+  min-height: 26px;
+  padding: 0 9px;
+}
+
+/* Relaxed density */
+:root[data-density="relaxed"] .home.rete-next {
+  --space: 20px;
+  --inset: 20px;
+}
+
+:root[data-density="relaxed"] .home.rete-next .rete-main {
+  padding: 22px;
+}
+
+:root[data-density="relaxed"] .home.rete-next .rete-main-grid {
+  gap: 20px;
+}
+
+:root[data-density="relaxed"] .home.rete-next .rete-side-scroll {
+  gap: 14px;
+  padding: 0 14px 14px;
+}
+
+:root[data-density="relaxed"] .home.rete-next .rete-side-settings {
+  width: calc(100% - 28px);
+  margin: 0 14px 14px;
+}
+
+:root[data-density="relaxed"] .home.rete-next .rete-main .card {
+  gap: 16px;
+  padding: 22px;
+}
+
+:root[data-density="relaxed"] .home.rete-next .connect-heading {
+  margin-bottom: 16px;
+}
+
+:root[data-density="relaxed"] .home.rete-next .connect-form {
+  gap: 16px;
+}
+
+:root[data-density="relaxed"] .home.rete-next .connect-form .modes label > span {
+  min-height: 58px;
+}
+
+:root[data-density="relaxed"] .rete-titlebar .rete-home-actions {
+  gap: 12px;
+}
+
+:root[data-density="relaxed"] .rete-titlebar .rete-segmented button {
+  min-height: 32px;
+  padding: 0 14px;
+}
+
+/* Explicit reduced motion */
+:root[data-motion="reduced"] .home.rete-next,
+:root[data-motion="reduced"] .home.rete-next *,
+:root[data-motion="reduced"] .home.rete-next *::before,
+:root[data-motion="reduced"] .home.rete-next *::after,
+:root[data-motion="reduced"] .rete-titlebar,
+:root[data-motion="reduced"] .rete-titlebar *,
+:root[data-motion="reduced"] .rete-titlebar *::before,
+:root[data-motion="reduced"] .rete-titlebar *::after {
+  animation-duration: .01ms !important;
+  animation-delay: 0s !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: .01ms !important;
+  transition-delay: 0s !important;
+  scroll-behavior: auto !important;
+}
+
+/* System motion: follow the OS reduced-motion setting */
+@media (prefers-reduced-motion: reduce) {
+  :root[data-motion="system"] .home.rete-next,
+  :root[data-motion="system"] .home.rete-next *,
+  :root[data-motion="system"] .home.rete-next *::before,
+  :root[data-motion="system"] .home.rete-next *::after,
+  :root[data-motion="system"] .rete-titlebar,
+  :root[data-motion="system"] .rete-titlebar *,
+  :root[data-motion="system"] .rete-titlebar *::before,
+  :root[data-motion="system"] .rete-titlebar *::after {
+    animation-duration: .01ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+    transition-delay: 0s !important;
+    scroll-behavior: auto !important;
+  }
+}

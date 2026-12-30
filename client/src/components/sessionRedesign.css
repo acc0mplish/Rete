@@ -1,0 +1,286 @@
+/*
+ * Opt-in session toolbar refresh (VITE_RETE_REDESIGN=1).
+ * Scoped to the `.rete-redesign-bar` marker class that SessionToolbar adds to
+ * the mounted session toolbar, so pop-out bars, embedded application dialogs
+ * and the rest of the app stay untouched. Positioning, auto-hide transforms,
+ * visibility and pointer handling remain owned by the base toolbar styles;
+ * this sheet only changes surface, state colors, focus rings and narrow-layout
+ * wrapping.
+ */
+
+header.rete-redesign-bar {
+  --rr-bg-top: #14264a;
+  --rr-bg-bottom: #0a162d;
+  --rr-solid: #0b1832;
+  --rr-fg: #ecf2ff;
+  --rr-muted: #a9bad9;
+  --rr-border: rgba(150, 180, 235, 0.26);
+  --rr-hover: rgba(128, 168, 255, 0.16);
+  --rr-press: rgba(128, 168, 255, 0.26);
+  --rr-active-bg: rgba(92, 152, 255, 0.3);
+  --rr-active-fg: #ffffff;
+  --rr-active-ring: rgba(150, 192, 255, 0.6);
+  --rr-focus: #9cc6ff;
+  --rr-danger: #ffa3a3;
+  --rr-danger-hover-bg: rgba(255, 110, 110, 0.18);
+  --rr-badge-bg: rgba(110, 168, 255, 0.18);
+  --rr-badge-fg: #d9e7ff;
+  --rr-badge-ring: rgba(150, 192, 255, 0.38);
+  --rr-warn-bg: rgba(255, 190, 92, 0.16);
+  --rr-warn-fg: #ffd991;
+  --rr-warn-ring: rgba(255, 205, 120, 0.42);
+  --rr-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 8px 24px rgba(2, 8, 23, 0.42);
+  --rr-float-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 16px 38px rgba(2, 8, 23, 0.55);
+  --rr-scroll-thumb: rgba(165, 196, 255, 0.4);
+  background-color: var(--rr-solid);
+  background-image: linear-gradient(180deg, var(--rr-bg-top), var(--rr-bg-bottom));
+  border: 0;
+  border-bottom: 1px solid var(--rr-border);
+  box-shadow: var(--rr-shadow);
+}
+
+@media (prefers-color-scheme: light) {
+  header.rete-redesign-bar {
+    --rr-bg-top: #ffffff;
+    --rr-bg-bottom: #eaf1fb;
+    --rr-solid: #f4f8ff;
+    --rr-fg: #14213b;
+    --rr-muted: #4d5f80;
+    --rr-border: rgba(23, 42, 79, 0.16);
+    --rr-hover: rgba(23, 42, 79, 0.07);
+    --rr-press: rgba(23, 42, 79, 0.13);
+    --rr-active-bg: rgba(37, 99, 235, 0.14);
+    --rr-active-fg: #1d4ed8;
+    --rr-active-ring: rgba(37, 99, 235, 0.4);
+    --rr-focus: #1d4ed8;
+    --rr-danger: #b3261e;
+    --rr-danger-hover-bg: rgba(179, 38, 30, 0.1);
+    --rr-badge-bg: rgba(37, 99, 235, 0.1);
+    --rr-badge-fg: #1e40af;
+    --rr-badge-ring: rgba(37, 99, 235, 0.28);
+    --rr-warn-bg: rgba(180, 83, 9, 0.12);
+    --rr-warn-fg: #8a4a08;
+    --rr-warn-ring: rgba(180, 83, 9, 0.32);
+    --rr-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 6px 18px rgba(23, 42, 79, 0.16);
+    --rr-float-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 14px 32px rgba(23, 42, 79, 0.22);
+    --rr-scroll-thumb: rgba(23, 42, 79, 0.32);
+  }
+}
+
+:root[data-theme="light"] header.rete-redesign-bar {
+  --rr-bg-top: #ffffff;
+  --rr-bg-bottom: #eaf1fb;
+  --rr-solid: #f4f8ff;
+  --rr-fg: #14213b;
+  --rr-muted: #4d5f80;
+  --rr-border: rgba(23, 42, 79, 0.16);
+  --rr-hover: rgba(23, 42, 79, 0.07);
+  --rr-press: rgba(23, 42, 79, 0.13);
+  --rr-active-bg: rgba(37, 99, 235, 0.14);
+  --rr-active-fg: #1d4ed8;
+  --rr-active-ring: rgba(37, 99, 235, 0.4);
+  --rr-focus: #1d4ed8;
+  --rr-danger: #b3261e;
+  --rr-danger-hover-bg: rgba(179, 38, 30, 0.1);
+  --rr-badge-bg: rgba(37, 99, 235, 0.1);
+  --rr-badge-fg: #1e40af;
+  --rr-badge-ring: rgba(37, 99, 235, 0.28);
+  --rr-warn-bg: rgba(180, 83, 9, 0.12);
+  --rr-warn-fg: #8a4a08;
+  --rr-warn-ring: rgba(180, 83, 9, 0.32);
+  --rr-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 6px 18px rgba(23, 42, 79, 0.16);
+  --rr-float-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 14px 32px rgba(23, 42, 79, 0.22);
+  --rr-scroll-thumb: rgba(23, 42, 79, 0.32);
+}
+
+@media (prefers-color-scheme: light) {
+  :root[data-theme="dark"] header.rete-redesign-bar {
+    --rr-bg-top: #14264a;
+    --rr-bg-bottom: #0a162d;
+    --rr-solid: #0b1832;
+    --rr-fg: #ecf2ff;
+    --rr-muted: #a9bad9;
+    --rr-border: rgba(150, 180, 235, 0.26);
+    --rr-hover: rgba(128, 168, 255, 0.16);
+    --rr-press: rgba(128, 168, 255, 0.26);
+    --rr-active-bg: rgba(92, 152, 255, 0.3);
+    --rr-active-fg: #ffffff;
+    --rr-active-ring: rgba(150, 192, 255, 0.6);
+    --rr-focus: #9cc6ff;
+    --rr-danger: #ffa3a3;
+    --rr-danger-hover-bg: rgba(255, 110, 110, 0.18);
+    --rr-badge-bg: rgba(110, 168, 255, 0.18);
+    --rr-badge-fg: #d9e7ff;
+    --rr-badge-ring: rgba(150, 192, 255, 0.38);
+    --rr-warn-bg: rgba(255, 190, 92, 0.16);
+    --rr-warn-fg: #ffd991;
+    --rr-warn-ring: rgba(255, 205, 120, 0.42);
+    --rr-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 8px 24px rgba(2, 8, 23, 0.42);
+    --rr-float-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 16px 38px rgba(2, 8, 23, 0.55);
+    --rr-scroll-thumb: rgba(165, 196, 255, 0.4);
+  }
+}
+
+/* Floating toolbars (fullscreen, edge-docked, side) get a framed surface. */
+header.rete-redesign-bar.floating-bar {
+  border: 1px solid var(--rr-border);
+  border-radius: 14px;
+  box-shadow: var(--rr-float-shadow);
+}
+
+/* Toolbar buttons keep their base geometry; only colors and states change. */
+header.rete-redesign-bar .tb-btn {
+  color: var(--rr-muted);
+  background-color: transparent;
+  border-color: transparent;
+  border-radius: 8px;
+}
+
+header.rete-redesign-bar .tb-btn:hover {
+  color: var(--rr-fg);
+  background-color: var(--rr-hover);
+}
+
+header.rete-redesign-bar .tb-btn:active {
+  background-color: var(--rr-press);
+}
+
+header.rete-redesign-bar .tb-btn.on,
+header.rete-redesign-bar .tb-btn[aria-expanded="true"],
+header.rete-redesign-bar .tb-btn[aria-pressed="true"] {
+  color: var(--rr-active-fg);
+  background-color: var(--rr-active-bg);
+  box-shadow: inset 0 0 0 1px var(--rr-active-ring);
+}
+
+header.rete-redesign-bar .tb-btn.danger {
+  color: var(--rr-danger);
+}
+
+header.rete-redesign-bar .tb-btn.danger:hover {
+  color: var(--rr-danger);
+  background-color: var(--rr-danger-hover-bg);
+}
+
+header.rete-redesign-bar .tb-btn:disabled,
+header.rete-redesign-bar .tb-btn:disabled:hover {
+  color: var(--rr-muted);
+  background-color: transparent;
+  box-shadow: none;
+  opacity: 0.55;
+}
+
+/* Session identity and live stats. */
+header.rete-redesign-bar .addr-title.switcher {
+  color: var(--rr-fg);
+  border-radius: 8px;
+}
+
+header.rete-redesign-bar .addr-title.switcher:hover {
+  background-color: var(--rr-hover);
+}
+
+header.rete-redesign-bar .addr-title.switcher.on {
+  background-color: var(--rr-active-bg);
+  box-shadow: inset 0 0 0 1px var(--rr-active-ring);
+}
+
+header.rete-redesign-bar .addr-title .host {
+  color: var(--rr-fg);
+}
+
+header.rete-redesign-bar .addr-stats,
+header.rete-redesign-bar .muted {
+  color: var(--rr-muted);
+}
+
+/* Status badges stay visible; only their tint follows the toolbar surface. */
+header.rete-redesign-bar .badge {
+  color: var(--rr-badge-fg);
+  background-color: var(--rr-badge-bg);
+  border-color: transparent;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1px var(--rr-badge-ring);
+}
+
+header.rete-redesign-bar .badge.warn {
+  color: var(--rr-warn-fg);
+  background-color: var(--rr-warn-bg);
+  box-shadow: inset 0 0 0 1px var(--rr-warn-ring);
+}
+
+header.rete-redesign-bar .tb-sep {
+  background-color: var(--rr-border);
+}
+
+/* Keyboard focus stays clearly visible on every control. */
+header.rete-redesign-bar :focus-visible,
+header.rete-redesign-bar .tb-btn:focus-visible {
+  outline: 2px solid var(--rr-focus);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  header.rete-redesign-bar .tb-btn,
+  header.rete-redesign-bar .addr-title.switcher {
+    transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
+  }
+}
+
+/* Narrow layouts: let controls wrap instead of clipping or hiding them. */
+@media (max-width: 760px) {
+  header.rete-redesign-bar:not(.side-bar) {
+    box-sizing: border-box;
+    height: auto;
+    padding: 6px 8px;
+    flex-wrap: wrap;
+    row-gap: 6px;
+    overflow: visible;
+  }
+
+  header.rete-redesign-bar.floating-bar:not(.side-bar) {
+    max-width: calc(100vw - 12px);
+  }
+
+  header.rete-redesign-bar:not(.side-bar) .addr {
+    flex-wrap: wrap;
+    min-width: 0;
+    max-width: 100%;
+    row-gap: 4px;
+  }
+
+  header.rete-redesign-bar:not(.side-bar) .addr-title {
+    min-width: 0;
+  }
+
+  header.rete-redesign-bar:not(.side-bar) .addr-title .host {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  header.rete-redesign-bar:not(.side-bar) .tb-right {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    min-width: 0;
+    max-width: 100%;
+    row-gap: 4px;
+  }
+}
+
+/* Side toolbars scroll when the viewport is too short to show every control. */
+header.rete-redesign-bar.side-bar {
+  box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: var(--rr-scroll-thumb) transparent;
+}
+
+@media (max-height: 620px) {
+  header.rete-redesign-bar.side-bar {
+    max-height: calc(100vh - 12px);
+    max-height: calc(100dvh - 12px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+}
