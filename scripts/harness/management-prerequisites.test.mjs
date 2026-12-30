@@ -105,13 +105,11 @@ test("PRD-676 and PRD-696 register exactly five synthetic GH-54 parts with preci
     const id = epic + letter;
     const definition = catalog.issues[epic].parts[letter];
     const part = graph.get(id);
-    const keys = ["note", "scope", "title"];
+    const keys = ["done", "note", "scope", "title"];
+    assert.equal(definition.done, true, id);
     if (letter === "e") {
       keys.unshift("after");
       assert.deepEqual(definition.after, ["d"], id);
-    } else {
-      assert.equal(definition.done, true, id);
-      keys.unshift("done");
     }
     assert.deepEqual(Object.keys(definition).sort(), keys, id);
     assert.equal(part.of, epic, id);

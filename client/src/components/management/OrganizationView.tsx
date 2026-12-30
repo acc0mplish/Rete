@@ -1,12 +1,8 @@
 import type { ReactNode } from "react";
-import type {
-  InventoryError,
-  ManagementSession,
-  Option,
-  OrganizationViewProps,
-} from "./contracts.ts";
+import type { InventoryError, ManagementSession, Option, OrganizationViewProps } from "./contracts.ts";
 import { useOrganizationNavigation } from "./OrganizationNavigation.tsx";
 import { OrganizationAccess, useOrganizationAccessEnabled } from "./OrganizationAccess.tsx";
+import { TeamPanel, useTeamPanelEnabled } from "./teams/TeamPanel.tsx";
 import "./organization.css";
 const KST_TIME_ZONE = "Asia/Seoul";
 
@@ -301,8 +297,12 @@ function OrganizationContent({
   readonly assetLookup: ReactNode;
   readonly trustRollout: ReactNode;
 }) {
-  const membersPanel = useOrganizationAccessEnabled(session) && !refreshing
-    ? <>{memberScopes}<OrganizationAccess session={session} /></> : memberScopes;
+  const showAccess = useOrganizationAccessEnabled(session) && !refreshing;
+  const showTeams = useTeamPanelEnabled() && session.permissions.organization && !refreshing;
+  const membersPanel = showAccess || showTeams
+    ? <>{memberScopes}{showAccess && <OrganizationAccess session={session} />}
+        {showTeams && <TeamPanel session={session} />}</>
+    : memberScopes;
   const { navigation, destination, showNavigation } = useOrganizationNavigation({
     asset: assetLookup,
     health: groupHealth,

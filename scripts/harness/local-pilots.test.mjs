@@ -138,7 +138,8 @@ test("PRD-461 preserves unselected dependencies, exclusions, and release gates",
   const management = catalog.issues["GH-54"];
   const letters = ["a", "b", "c", "d"];
   assert.deepEqual(Object.keys(management.parts), [...letters, "e"]);
-  assert.deepEqual(Object.keys(management.parts.e).sort(), ["after", "note", "scope", "title"]);
+  assert.deepEqual(Object.keys(management.parts.e).sort(), ["after", "done", "note", "scope", "title"]);
+  assert.equal(management.parts.e.done, true);
   assert.deepEqual(management.parts.e.after, ["d"]);
   assert.deepEqual(issues.get("GH-54e").hard, ["GH-54d"]);
   delete management.parts.e;
