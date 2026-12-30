@@ -29,3 +29,38 @@ Run from the repository root with Node.js 24:
 ```sh
 node --test client/tests/session-support-state.test.ts client/tests/session-support-bridge.test.ts client/tests/hidden-session-reentry.test.ts
 ```
+
+## PRD-641 store integration
+
+Call `store.bindSessionSupport(session, { enabled: true, callbacks })` after
+adding a desktop session with a valid transport generation. The returned
+handle registers temporary grants and power holds. Read an immutable lifecycle
+snapshot with `store.getSessionSupport(session)`.
+
+Switching, parking, and hiding the console release controller input while
+keeping host support present. `store.remove(session)` requests explicit support
+end. A unique tab ID can also identify the target. With duplicate IDs and a
+managed binding, pass the exact object. Pending end blocks reentry. Repeating
+the request retries only missing evidence that can still be accepted.
+
+Client and host callbacks own endpoint teardown. Grant and power callbacks own
+their respective releases. The store accepts nonempty receipts from these
+callbacks and removes the matching tab only after all required receipts arrive
+for a current stop. It never calls the legacy disconnect or dispose path for
+managed removal. A stale stop may still accept its resource releases. Missing
+or stale endpoint evidence leaves the stop pending, and old evidence cannot
+remove a replacement. Receipt strings in the fixture represent synthetic
+evidence only.
+
+From the repository root with Node.js 24:
+
+```sh
+node --test client/tests/session-support-binding.test.ts client/tests/session-support-state.test.ts client/tests/session-support-bridge.test.ts client/tests/hidden-session-reentry.test.ts client/tests/hidden-close.test.ts client/tests/parked-tabs.test.ts client/tests/session-visibility.test.ts
+npm --prefix client run typecheck
+python3 client/tests/browser/check_session_support.py
+```
+
+The browser command requires Playwright and local Chrome. It bundles the actual
+store with stubbed tab and API dependencies, fulfills fixture requests locally
+and rejects unexpected HTTP and WebSocket requests. The Node and browser paths
+share the controlled receipt scenario.

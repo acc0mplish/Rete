@@ -105,6 +105,10 @@ export function refreshParkedAccess(target: object, access: VisibilityAccessCont
   if (!original.access) snapshots.set(target, { ...original, access: captureAccess(access) });
 }
 export const parkedVisibilitySnapshot = (target: object) => snapshots.get(target);
+export function forgetHiddenSession(target: object) {
+  snapshots.delete(target);
+  accessContexts.delete(target);
+}
 /** Release held input and record the exact state a later restore must match. */
 export function prepareHiddenSession(target: VisibilitySession, access?: VisibilityAccessContext | null, consoleHidden = false): SessionVisibilitySnapshot | null {
   snapshots.delete(target);

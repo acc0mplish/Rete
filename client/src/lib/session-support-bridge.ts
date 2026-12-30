@@ -6,7 +6,7 @@ import {
 } from "./session-visibility.ts";
 import {
   createSupportSessionState, supportIdentity, type SupportStateSnapshot,
-  type SupportStop, type SupportStopToken,
+  supportStopIsCurrent, type SupportStop, type SupportStopToken,
 } from "./session-support-state.ts";
 
 export interface SupportStopCall { readonly stop: SupportStop; readonly target: VisibilitySession }
@@ -24,6 +24,7 @@ export interface SyntheticSupportBridgeOptions {
   readonly access?: VisibilityAccessContext | null;
   readonly consoleHidden?: boolean;
   readonly createStopId?: () => string;
+  readonly requireCurrentEndpoints?: boolean;
 }
 export interface SyntheticSupportSnapshot extends SupportStateSnapshot {
   readonly enabled: boolean;
@@ -48,6 +49,8 @@ export function createSyntheticSupportBridge(
   const inflight = new Set<string>();
   const listeners = new Set<() => void>();
   let hidden = false;
+  let cached: SyntheticSupportSnapshot | undefined;
+  let cachedState: SupportStateSnapshot | undefined;
   const notify = () => {
     for (const listener of [...listeners]) {
       try { listener(); } catch { /* observers cannot interrupt the bridge */ }
@@ -56,7 +59,12 @@ export function createSyntheticSupportBridge(
   state.subscribe(notify);
 
   function snapshot(): SyntheticSupportSnapshot {
-    return Object.freeze({ ...state.getSnapshot(), enabled, hidden });
+    const current = state.getSnapshot();
+    if (!cached || cachedState !== current || cached.hidden !== hidden) {
+      cachedState = current;
+      cached = Object.freeze({ ...current, enabled, hidden });
+    }
+    return cached;
   }
   function sync() {
     if (enabled) state.bind(target, supportIdentity(target));
@@ -81,7 +89,7 @@ export function createSyntheticSupportBridge(
     if (!enabled) return;
     sync();
     const current = state.getSnapshot();
-    if (!current.stop || !sameToken(current.stop, token)) return;
+    if (!current.stop || !sameToken(current.stop, token) || !dispatchable(evidence, current)) return;
     const text = receipt ?? "";
     if (evidence === "client") state.receiveClientStop(token, text);
     else if (evidence === "host") state.receiveHostStop(token, text);
@@ -89,15 +97,16 @@ export function createSyntheticSupportBridge(
       state.receiveGrantRelease(token, evidence.slice("grant:".length), text);
     } else state.receivePowerHoldRelease(token, evidence.slice("powerHold:".length), text);
   }
-  function dispatchable(evidence: string) {
-    return state.canStopEndpoints() || evidence.startsWith("grant:") || evidence.startsWith("powerHold:");
+  function dispatchable(evidence: string, current: SupportStateSnapshot) {
+    return evidence.startsWith("grant:") || evidence.startsWith("powerHold:") ||
+      (options.requireCurrentEndpoints ? supportStopIsCurrent(current) : state.canStopEndpoints());
   }
   function dispatch(token: SupportStopToken, evidence: string) {
     const key = token.id + "\u0000" + evidence;
     if (inflight.has(key)) return;
     const current = sync();
     const stop = current.stop;
-    if (!stop || stop.state !== "pending" || !sameToken(stop, token) || !dispatchable(evidence)) return;
+    if (!stop || stop.state !== "pending" || !sameToken(stop, token) || !dispatchable(evidence, current)) return;
     if (!stop.pending.includes(evidence)) return;
     inflight.add(key);
     const { transportEpoch, ...identity } = stop.identity;
@@ -108,7 +117,9 @@ export function createSyntheticSupportBridge(
     void result.then(
       value => {
         inflight.delete(key);
-        deliver(token, evidence, receiptOf(value));
+        let receipt: string | null;
+        try { receipt = receiptOf(value); } catch { return; }
+        deliver(token, evidence, receipt);
       },
       () => { inflight.delete(key); /* receipt missing: stay ending, retry reissues only pending */ },
     );
@@ -116,6 +127,7 @@ export function createSyntheticSupportBridge(
 
   return {
     getSnapshot: () => sync(),
+    setHidden(value: boolean) { if (enabled) hidden = value; },
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
@@ -146,12 +158,13 @@ export function createSyntheticSupportBridge(
     },
     /** Atomically bind the stop to the current desktop identity epoch and disable
      * reentry before any callback runs. Duplicate calls keep the same pending stop. */
-    requestStop(): SupportStop | null {
+    requestStop(beforeDispatch?: () => void): SupportStop | null {
       if (!enabled) return null;
       sync();
       const previous = state.getSnapshot().stop;
       const stop = state.requestStop();
       if (!stop || (previous && previous.id === stop.id)) return stop;
+      beforeDispatch?.();
       for (const evidence of stop.pending) dispatch(stop, evidence);
       return stop;
     },
@@ -159,7 +172,7 @@ export function createSyntheticSupportBridge(
       if (!enabled) return false;
       const current = sync();
       const stop = current.stop;
-      if (!stop || stop.state !== "pending" || !stop.pending.some(dispatchable)) return false;
+      if (!stop || stop.state !== "pending" || !stop.pending.some(evidence => dispatchable(evidence, current))) return false;
       for (const evidence of stop.pending) dispatch(stop, evidence);
       return true;
     },

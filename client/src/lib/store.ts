@@ -14,23 +14,19 @@ import { DEFAULT_PRESET, type PresetId } from "./presets";
 import type { DesktopMode, RemoteSession } from "./session";
 import { awaitingForeground, canEnter, forgetRestore, restoredToStrip, syncRestoring } from "./parked-tabs";
 import { closeHidden } from "./hidden-close";
-import { prepareHiddenSession, refreshParkedAccess, type VisibilityAccessContext } from "./session-visibility";
+import { bindSessionSupport, type SessionSupportOptions } from "./session-support-binding";
+import { forgetHiddenSession, prepareHiddenSession, refreshParkedAccess, type VisibilityAccessContext } from "./session-visibility";
 import { tabsEnabled } from "./tab-close";
 import type { TerminalSession } from "./terminal";
 import { TOOLBAR_EDGES, type ToolbarEdge } from "./toolbar";
-
 /** 一个标签里的连接：桌面（画面）或者终端（见 terminal.ts） */
 export type Session = RemoteSession | TerminalSession;
-
 /** 桌面会话（多屏总览、弹出窗口、画面的设置只管它们） */
 export const isDesktop = (s: Session): s is RemoteSession => s.kind === "desktop";
-
 /** "home" = 主页（本机 + 连接 + 我的设备），"grid" = 多屏总览，"settings" = 设置，其余为会话 id */
 export type View = "home" | "grid" | "settings" | string;
-
 /** 设置页的各部分 */
 export type SettingsSection = "general" | "host" | "server" | "updates" | "about";
-
 /** 主页上"连接"里正在输入的内容（切到别的标签再回来时还在） */
 export interface Draft {
   code: string;
@@ -45,7 +41,6 @@ export interface Draft {
   /** 保存类型而不是文字：切换语言后错误提示也跟着变 */
   error: Problem | null;
 }
-
 /** 本次关闭的会话（Ctrl+Shift+T 重新打开最近关闭的一个）。终端没有画质（settings 为 null） */
 export interface Recent {
   server: string;
@@ -55,10 +50,8 @@ export interface Recent {
   mode: Draft["mode"];
   extension?: ExtensionChoice;
 }
-
 const sessionMode = (s: Session): Draft["mode"] =>
   s.kind === "terminal" ? "terminal" : s.mode;
-
 /**
  * 等用户确认的操作：关闭窗口会断开所有会话；更换控制码、忘掉配对过的设备、退出 Rete 都收不回来
  */
@@ -69,7 +62,6 @@ export type Confirm =
   | { kind: "forgetPaired"; n: number }
   | { kind: "endTerminal"; n: number; session?: TerminalSession }
   | { kind: "quit" };
-
 export interface RelayState extends Relay {
   link: SessionLink | null;
   status: ServerState;
@@ -77,11 +69,9 @@ export interface RelayState extends Relay {
   problem: Problem | null;
   dispose?: () => void;
 }
-
 function idleRelay(r: Relay): RelayState {
   return { ...r, link: null, status: { state: "connecting" }, problem: null };
 }
-
 interface State {
   /** 顺序就是标签的顺序（桌面和终端都在里面） */
   sessions: Session[];
@@ -134,7 +124,6 @@ interface State {
   /** 原始大小显示、画面比窗口大时画面怎么跟着指针移动（所有会话通用，见 scroll-style.ts） */
   scrollStyle: ScrollStyle;
 }
-
 const MAX_RECENT = 8;
 const ENHANCE_KEY = "rete.enhance";
 const LOCAL_CURSOR_KEY = "rete.localCursor";
@@ -143,7 +132,6 @@ const PLAY_REMOTE_SOUND_KEY = "rete.playRemoteSound";
 const SCROLL_STYLE_KEY = "rete.scrollStyle";
 const TOOLBAR_EDGE_KEY = "rete.toolbarEdge";
 const ROUTE_KEY = "rete.route";
-
 function loadRoute(): RoutePolicy {
   try {
     const v = globalThis.localStorage?.getItem(ROUTE_KEY);
@@ -152,7 +140,6 @@ function loadRoute(): RoutePolicy {
     return "auto";
   }
 }
-
 /** 没设置过或无法读取时，仍然从顶部唤出。 */
 function loadToolbarEdge(): ToolbarEdge {
   try {
@@ -162,7 +149,6 @@ function loadToolbarEdge(): ToolbarEdge {
     return "top";
   }
 }
-
 /** 上次选的画面增强（读不到就是关） */
 export function loadEnhance(): EnhanceLevel {
   try {
@@ -172,7 +158,6 @@ export function loadEnhance(): EnhanceLevel {
     return "off";
   }
 }
-
 /** 本地光标的设置（读不到就是打开） */
 export function loadLocalCursor(): boolean {
   try {
@@ -181,7 +166,6 @@ export function loadLocalCursor(): boolean {
     return true;
   }
 }
-
 /** 桌面版的 WebView 是临时的，和外观一样从配置文件注入；网页版才读浏览器存储。 */
 const injected = globalThis as {
   __RETE_SOFTWARE_CURSOR__?: boolean | null;
@@ -197,7 +181,6 @@ function loadToggle(key: string, saved: boolean | undefined, fallback: boolean):
     return fallback;
   }
 }
-
 /** 滚屏方式的设置（读不到就是自动滚动） */
 export function loadScrollStyle(): ScrollStyle {
   try {
@@ -207,7 +190,6 @@ export function loadScrollStyle(): ScrollStyle {
     return "auto";
   }
 }
-
 /** 记下这台电脑的偏好 */
 function saveLocal(key: string, value: string) {
   try {
@@ -218,7 +200,6 @@ function saveLocal(key: string, value: string) {
     return false;
   }
 }
-
 export const emptyDraft = (): Draft => ({
   code: "",
   preset: DEFAULT_PRESET,
@@ -229,7 +210,6 @@ export const emptyDraft = (): Draft => ({
   busy: false,
   error: null,
 });
-
 let state: State = {
   sessions: [],
   parkedTabs: [],
@@ -263,48 +243,60 @@ let state: State = {
     : loadToggle(SOFTWARE_CURSOR_KEY, undefined, false),
   scrollStyle: loadScrollStyle(),
 };
-
 const listeners = new Set<() => void>();
-
+const supportBindings = new WeakMap<Session, NonNullable<ReturnType<typeof bindSessionSupport>>>();
+// Retain previous owners for their receipts only, even if the replacement closes first.
+const superseded = new WeakSet<Session>();
+function viewSession(id: View, st = state) {
+  return st.sessions.find(s => s.id === id && !superseded.has(s));
+}
+function ambiguous(id: string) {
+  return state.sessions.filter(s => s.id === id).length > 1;
+}
+function restoreState() {
+  return { ...state, sessions: state.sessions.filter(s => !superseded.has(s)) };
+}
 function set(patch: Partial<State>, hiding?: { target: Session; access?: VisibilityAccessContext }) {
   state = { ...state, ...patch };
   if (hiding) prepareHiddenSession(hiding.target, hiding.access, state.consoleHidden);
   syncVisibility();
   for (const l of listeners) l();
 }
-
 /** 视频还要看窗口是否隐藏；声音、麦克风和手柄归属只跟随标签。 */
 function syncVisibility() {
   for (const s of state.sessions) {
-    if (typeof awaitingForeground === "function" && awaitingForeground(s) && !state.parkedTabs.includes(s)) {
-      syncRestoring(s, () => state, () => store.parkTab(s));
+    const support = supportBindings.get(s);
+    const available = !superseded.has(s) && (!support || (support.canEnter() && !state.consoleHidden));
+    const visible = available && !state.parkedTabs.includes(s);
+    const foreground = visible && state.view === s.id && viewSession(state.view) === s;
+    support?.present(foreground);
+    if (visible && typeof awaitingForeground === "function" && awaitingForeground(s)) {
+      syncRestoring(s, () => support && (!support.canEnter() || state.consoleHidden)
+        ? { ...restoreState(), view: "home" } : restoreState(), () => store.parkTab(s));
       continue;
     }
-    const visible = !state.parkedTabs.includes(s);
-    const foreground = visible && state.view === s.id;
     if (isDesktop(s)) s.setVisible(visible && (foreground || state.view === "grid"), state.consoleHidden);
-    s.setForeground(foreground);
-    if (foreground) s.setTabHidden?.(false);
+    const canFocus = () => foreground && (!support || (support.canEnter() && !state.consoleHidden &&
+      !state.parkedTabs.includes(s) && state.view === s.id && viewSession(state.view) === s));
+    s.setForeground(canFocus());
+    if (canFocus()) s.setTabHidden?.(false);
   }
 }
 
 function visibleSessions(sessions: Session[], parkedTabs: readonly Session[]): Session[] {
-  if (!parkedTabs.length) return sessions;
   const parked = new Set(parkedTabs);
-  return sessions.filter((s) => !parked.has(s));
+  return sessions.filter((s) => !parked.has(s) && !superseded.has(s));
 }
 
 function parkingEnabled(): boolean {
   // The standalone store test harness evaluates this module without imports.
   return typeof tabsEnabled === "function" && tabsEnabled();
 }
-
 /** 多屏总览标签：两台以上（桌面会话，终端不在总览里）才有意义；正在看的时候不消失 */
 export const showGrid = (st: State) => {
   const n = visibleSessions(st.sessions, st.parkedTabs).filter(isDesktop).length;
   return n >= 2 || (st.view === "grid" && n > 0);
 };
-
 /**
  * 给用户看的服务器状态：连不上之后在重试的，连上之前都算离线（不在「离线」和「连接中」之间来回跳）；
  * 只有第一次连接（还没出过问题）时是连接中
@@ -314,13 +306,11 @@ export const serverStatus = (r: RelayState): ServerStatus =>
   r.status.state === "connected" ? "connected" : r.problem ? "offline" : "connecting";
 
 export const selectedRelay = (st: State) => st.servers.find((r) => r.server === st.selectedServer)!;
-
 /** 标签栏显示当前会话的服务器；主页显示下一次连接选择的服务器。 */
 export function visibleRelay(st: State) {
-  const server = st.sessions.find((s) => s.id === st.view)?.server;
+  const server = viewSession(st.view, st)?.server;
   return st.servers.find((r) => r.server === server) ?? selectedRelay(st);
 }
-
 /** 每条连接独立订阅，不能让另一台服务器的同码上线通知触发重试。 */
 export function observeServer(link: SessionLink) {
   const update = (status: ServerState) => {
@@ -341,7 +331,6 @@ export function observeServer(link: SessionLink) {
   });
   return () => { initial = false; unStatus(); unOnline(); };
 }
-
 /** 只为主页选中的服务器和还有标签的服务器保留连接。主连接还负责 appInfo，始终保留。 */
 function activeLinks(servers: RelayState[], selected: string, sessions: Session[]) {
   return servers.map((r) => {
@@ -370,7 +359,6 @@ function selectServer(server: string) {
   if (state.draft.busy || state.savingServers || server === state.selectedServer) return;
   if (state.servers.some((r) => r.server === server)) set(selection(state.servers, server));
 }
-
 /** 仅地址或固定指纹变了才需要换连接；保存列表、修改名字不影响现有的 Worker。 */
 function configureServers(app: AppInfo, cfg?: ServerConfig, select?: string) {
   const [primary, ...previous] = state.servers;
@@ -393,7 +381,6 @@ function configureServers(app: AppInfo, cfg?: ServerConfig, select?: string) {
     recent: state.recent.filter((entry) => servers.some((r) => r.server === entry.server)),
   });
 }
-
 /** Updates only the entitlement/palette fields of the cached app info (desktop periodic refresh). */
 function setEntitlement(info: Pick<AppInfo, "entitlement" | "brandTheme">) {
   if (!state.app) return;
@@ -405,29 +392,30 @@ function setEntitlement(info: Pick<AppInfo, "entitlement" | "brandTheme">) {
     },
   });
 }
-
 /** 标签栏从左到右的顺序（设置不是标签） */
 export function tabOrder(st: State = state): View[] {
   return ["home", ...(showGrid(st) ? ["grid"] : []), ...visibleSessions(st.sessions, st.parkedTabs).map((s) => s.id)];
 }
-
 /** 有几个控制端正在控制本机（标题栏、主页上提示） */
 export const controlledBy = (st: State) =>
   st.host?.available && st.host.runtime === "running" ? st.host.controllers.length : 0;
 
 function canRestore(target: Session) {
-  return parkingEnabled() && state.parkedTabs.includes(target) && canEnter(target, state);
+  return supportBindings.get(target)?.canEnter() !== false &&
+    parkingEnabled() && state.parkedTabs.includes(target) && canEnter(target, restoreState());
 }
 
 function removeReleased(s: Session, idx: number) {
   const { id } = s;
+  const wasForeground = state.view === id && viewSession(state.view) === s;
+  supportBindings.delete(s);
   const sessions = state.sessions.filter((x) => x !== s);
   const parkedTabs = state.parkedTabs.includes(s)
     ? state.parkedTabs.filter((x) => x !== s)
     : state.parkedTabs;
   const settings = isDesktop(s) ? s.settings : null;
   const mode = sessionMode(s);
-  const recent = [
+  const recent = superseded.has(s) || sessions.some(x => x.id === id && !superseded.has(x)) ? state.recent : [
     { server: s.server, code: s.code, name: s.hostName, settings, mode, extension: isDesktop(s) ? s.extension : undefined },
     ...state.recent.filter((r) => !sameDevice(r, s) || r.mode !== mode),
   ].slice(0, MAX_RECENT);
@@ -435,7 +423,7 @@ function removeReleased(s: Session, idx: number) {
   const visible = visibleSessions(sessions, parkedTabs);
   if (view === "grid" && !visible.some(isDesktop)) {
     view = parkingEnabled() ? "home" : sessions[idx]?.id ?? sessions[idx - 1]?.id ?? "home";
-  } else if (view === id) {
+  } else if (wasForeground) {
     const from = visibleSessions(state.sessions, state.parkedTabs).indexOf(s);
     view = visible[from]?.id ?? visible[from - 1]?.id ?? "home";
   }
@@ -446,6 +434,23 @@ function removeReleased(s: Session, idx: number) {
 
 export const store = {
   get: () => state,
+  getSessionSupport: (target: Session) => supportBindings.get(target)?.getSnapshot(),
+  bindSessionSupport(target: Session, options: SessionSupportOptions) {
+    if (!isDesktop(target) || !state.sessions.includes(target) || supportBindings.has(target)) return;
+    const binding: ReturnType<typeof bindSessionSupport> = bindSessionSupport(target, options, {
+      current: () => state.sessions.includes(target) && supportBindings.get(target) === binding,
+      hide: () => set(viewSession(state.view) === target ? { view: "home", immersive: false } : {}),
+      publish: () => set({}),
+      remove: () => {
+        forgetHiddenSession(target);
+        removeReleased(target, state.sessions.indexOf(target));
+      },
+    });
+    if (!binding) return;
+    supportBindings.set(target, binding);
+    set({});
+    return { acquireGrant: binding.acquireGrant, acquirePowerHold: binding.acquirePowerHold };
+  },
   subscribe: (fn: () => void) => {
     listeners.add(fn);
     return () => listeners.delete(fn);
@@ -462,8 +467,10 @@ export const store = {
   },
   setView: (view: View) => {
     if (view === "settings") return store.openSettings();
-    const session = state.sessions.find((s) => s.id === view);
-    if (state.parkedTabs.some((s) => s.id === view) && (!session || !canRestore(session))) return;
+    if (ambiguous(view)) return;
+    const session = viewSession(view);
+    if (session && supportBindings.get(session)?.canEnter() === false) return;
+    if (session && state.parkedTabs.includes(session) && !canRestore(session)) return;
     if (session && parkingEnabled() && awaitingForeground(session) && !canEnter(session, state)) return store.parkTab(session);
     if (session && state.parkedTabs.includes(session)) restoredToStrip(session);
     const grid = view === "grid" &&
@@ -476,7 +483,7 @@ export const store = {
   setImmersive: (immersive: boolean) => {
     set({ immersive });
     // 在请求窗口全屏前切换指针，不能等 resize 或下一包远端光标。
-    const active = state.sessions.find((s) => s.id === state.view);
+    const active = viewSession(state.view);
     if (active && isDesktop(active)) active.refreshCursor();
   },
   setRoute: (route: RoutePolicy) => {
@@ -516,9 +523,7 @@ export const store = {
     saveLocal(SCROLL_STYLE_KEY, scrollStyle);
     set({ scrollStyle });
   },
-
   // ── 标签 ──
-
   /** 回到主页，键盘放到控制码的输入框里（Ctrl+T、标签栏的 +） */
   goHome: () => set({ view: "home", immersive: false, homeFocus: state.homeFocus + 1 }),
   patchDraft: (patch: Partial<Draft>) => set({ draft: { ...state.draft, ...patch } }),
@@ -538,24 +543,29 @@ export const store = {
     if (state.view !== "settings") return;
     const back = state.settingsFrom;
     const ok = back === "grid" ? showGrid(state) :
-      visibleSessions(state.sessions, state.parkedTabs).some((s) => s.id === back);
+      !ambiguous(back) && visibleSessions(state.sessions, state.parkedTabs).some((s) => s.id === back);
     set({ view: ok ? back : "home" });
   },
   /** 连上了：清空控制码，保留画质。连续打开仅观看会话时不能自动切回控制。 */
-  add: (s: Session) =>
+  add: (s: Session) => {
+    if (state.sessions.includes(s) || superseded.has(s)) return;
+    for (const previous of state.sessions) {
+      if (previous.id === s.id && supportBindings.get(previous)?.getSnapshot().stop) superseded.add(previous);
+    }
     set({
       sessions: [...state.sessions, s],
       view: s.id,
       draft: { ...emptyDraft(), preset: state.draft.preset, resolution: state.draft.resolution,
         mode: isDesktop(s) && (s.initialMode === "viewOnly" || s.extension) ? s.initialMode : "desktop" },
       recent: state.recent.filter((r) => !sameDevice(r, s) || r.mode !== sessionMode(s)),
-    }),
+    });
+  },
   parkTab: (target: Session, access?: VisibilityAccessContext) => {
-    if (!parkingEnabled() || state.sessions.find((s) => s.id === target.id) !== target ||
+    if (!parkingEnabled() || !state.sessions.includes(target) || superseded.has(target) ||
       state.parkedTabs.includes(target)) return;
     if (access && awaitingForeground(target)) refreshParkedAccess(target, access);
     const parkedTabs = [...state.parkedTabs, target];
-    const goHome = state.view === target.id ||
+    const goHome = viewSession(state.view) === target ||
       (state.view === "grid" && isDesktop(target) && !visibleSessions(state.sessions, parkedTabs).some(isDesktop));
     set(goHome ? { parkedTabs, view: "home", immersive: false } : { parkedTabs },
       awaitingForeground(target) ? undefined : { target, access });
@@ -566,13 +576,16 @@ export const store = {
     set({ parkedTabs: state.parkedTabs.filter((s) => s !== target) });
   },
   /** 关闭会话标签（断开连接）。和浏览器一样，关掉当前标签后显示右边的，没有就显示左边的 */
-  remove: (id: string) => {
-    const idx = state.sessions.findIndex((s) => s.id === id);
+  remove: (target: string | Session) => {
+    if (typeof target === "string" && ambiguous(target)) return;
+    const idx = state.sessions.findIndex((s) => typeof target === "string" ? s.id === target : s === target);
     if (idx < 0) return;
     const s = state.sessions[idx];
+    const support = supportBindings.get(s);
+    if (support) { support.stop(); return; }
     if (state.parkedTabs.includes(s) || (typeof awaitingForeground === "function" && awaitingForeground(s))) {
       if (!state.parkedTabs.includes(s)) store.parkTab(s);
-      const current = () => state.parkedTabs.includes(s) && state.sessions.find((x) => x.id === id) === s;
+      const current = () => state.parkedTabs.includes(s) && state.sessions.includes(s);
       return closeHidden(s, current, () => set({}), () => removeReleased(s, state.sessions.indexOf(s)));
     }
     s.dispose();
@@ -580,6 +593,7 @@ export const store = {
   },
   /** 拖动标签：把会话移到第 `to` 个（只在会话之间排序） */
   move: (id: string, to: number) => {
+    if (ambiguous(id)) return;
     const visible = [...visibleSessions(state.sessions, state.parkedTabs)];
     const from = visible.findIndex((s) => s.id === id);
     if (from < 0 || from === to || !Number.isInteger(to) || to < 0 || to >= visible.length) return;
@@ -587,7 +601,7 @@ export const store = {
     visible.splice(to, 0, s);
     const parked = new Set(state.parkedTabs);
     let next = 0;
-    const sessions = state.sessions.map((session) => parked.has(session) ? session : visible[next++]);
+    const sessions = state.sessions.map((session) => parked.has(session) || superseded.has(session) ? session : visible[next++]);
     set({ sessions });
   },
   /** 切到相邻的标签（循环） */
@@ -613,14 +627,12 @@ export const store = {
 export function useStore<T>(select: (s: State) => T): T {
   return useSyncExternalStore(store.subscribe, () => select(state));
 }
-
 /** 会话显示的名字：在我的设备里起过名字就用它，否则用对方的设备名，都没有就是控制码 */
 export function useSessionTitle(s: Session): string {
   const alias = useStore((st) => st.devices.find((d) => sameDevice(d, s))?.alias ?? null);
   const name = alias || s.hostName || fmtCode(s.code);
   return s.kind === "terminal" && s.number !== null ? `#${s.number} · ${name}` : name;
 }
-
 /** 订阅单个会话的变化 */
 export function useSession(s: Session | undefined): number {
   const sub = useCallback(
