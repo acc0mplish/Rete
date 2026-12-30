@@ -62,13 +62,20 @@ enum BroadcastReadiness: Equatable {
     case paused
     case running(Relay)
 
+    static func matchingHeartbeat(
+        _ snapshot: Heartbeat?, current: Heartbeat?, now: TimeInterval
+    ) -> Heartbeat? {
+        guard let snapshot, snapshot == current, now.isFinite,
+              snapshot.updated.isFinite, snapshot.updated > 0 else { return nil }
+        let age = now - snapshot.updated
+        return age >= 0 && age < heartbeatInterval * 3 ? snapshot : nil
+    }
+
     static func evaluate(
         _ snapshot: Heartbeat?, current: Heartbeat?, server: String, now: TimeInterval
     ) -> Self {
-        guard let snapshot, snapshot == current, let relay = Relay(rawValue: server),
-              now.isFinite, snapshot.updated.isFinite, snapshot.updated > 0 else { return .unavailable }
-        let age = now - snapshot.updated
-        guard age >= 0, age < heartbeatInterval * 3 else { return .unavailable }
+        guard let snapshot = matchingHeartbeat(snapshot, current: current, now: now),
+              let relay = Relay(rawValue: server) else { return .unavailable }
         switch snapshot.lifecycle {
         case .starting, .stopped: return .unavailable
         case .paused: return .paused
