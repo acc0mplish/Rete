@@ -5,7 +5,9 @@ OpenSSL. The environment variable enables the loopback TLS test. Without it,
 the same command runs the existing in-memory tests and skips the TLS case.
 
 ```sh
-RETE_RELAY_CARRIER_LAB=1 node --test integration/management/relay-carrier-lab.test.mjs
+RETE_RELAY_CARRIER_LAB=1 node --test \
+  integration/management/relay-carrier-lab.test.mjs \
+  integration/management/relay-carrier-desktop.test.mjs
 ```
 
 Run the standalone report with explicit opt-in.
@@ -21,14 +23,28 @@ exact leaf certificate. The server binds IPv4 loopback on an OS-selected port.
 Both TLS refusal cases stop before application admission. The application rejects
 unsupported versions and denied policy, then handles only fixed synthetic frames.
 
-The initial connection measures 16 KiB and 256 KiB samples in each direction.
-Three fresh TLS connections to the same endpoint each reject the two previous
-generation samples and measure the current generation. The report includes TLS
-connect time, application admission time, round-trip time, delivered bytes per
-direction, refusal counts, and total time per reconnect cycle. Round-trip time
-includes the fixture's intentional response delay. Samples measure the local
-fixture. Restricted-network acceptance and production carrier behavior require
-separate validation.
+Four admitted TLS connections use generations 1 through 4 in order. Each
+measures 16 KiB and 256 KiB samples in each direction. At each size, a
+reconnect first sends the exact screen body from its immediate predecessor
+and requires a stale status and unchanged desktop state before sending its
+current body. The report records the rejected generation per size
+(`staleGeneration`, null on the initial connection).
+
+Each size has a four-pixel in-memory desktop scoped to the connection.
+After reading the screen body over TLS, the server validates all bytes and
+uses one received byte to place a marker. After reading the input body over
+TLS, the client validates all bytes and uses one received byte to select
+the marked pixel in the same in-process fixture. A separate literal
+expectation checks the pixel layout, selection, and exactly one paint and
+one selection. The expectation does not supply the pixel or selection to
+the desktop. This exercises fixed byte receipt and synthetic state changes
+within one process. It does not measure an OS desktop, input injection,
+remote display, or production relay.
+
+The report includes TLS connect time, application admission time,
+round-trip time, delivered bytes per direction, refusal counts, and total
+time per reconnect cycle. Accepted round trips include full-body checks,
+in-memory desktop updates, and the intentional response delay.
 
 ## Native QUIC baseline and offline comparison
 
@@ -56,12 +72,15 @@ counterparts. The test is ignored in default runs.
 
 The comparator reads two JSON reports without starting either fixture. It
 checks schema, sample size and order, generation, refusal evidence, counts,
-and finite timings. QUIC's `signalConnectMs` includes the transport handshake
+and finite timings. TLS must report distinct generations and a predecessor
+refusal at each reconnect size. QUIC keeps its baseline generation sequence
+and report schema. QUIC's `signalConnectMs` includes the transport handshake
 and the Rete signal hello. TLS exposes separate transport and admission
 timings. The comparison reports their sum as `connectionMs` alongside the
 QUIC signal interval. TLS round-trip timings include a configured 10 ms
 synthetic response delay. QUIC has zero configured delay. All timings are
-raw fixture observations. Byte totals count accepted payloads per direction.
+raw fixture observations with different fixture work and delay, so the
+elapsed sums do not isolate transport performance. Byte totals count accepted payloads per direction.
 Protocol headers, handshake traffic, retransmissions, and rejected payloads
 are outside those byte totals.
 
@@ -91,13 +110,13 @@ RETE_RELAY_RESTRICTED_LAB=1 node --test integration/management/relay-restricted-
 node integration/management/tests/relay-carrier-lab.mjs --restricted-test > /tmp/rete-carrier-restricted.json
 ```
 
-The TLS server and client use the same fixed loopback TCP port and existing
-certificate, admission, and generation checks. The two sizes for each of the
-two screen generations and the fixed wrong-direction refusal probe define
-the five client frame bodies. Accepted responses contain the matching
-synthetic input bodies. Neither standalone mode takes destination, port,
-route, or payload arguments. The restricted mode reports only after all
-three reconnects and their observations pass validation.
+The TLS server and client use the fixed loopback TCP port and the same
+certificate, admission, generation, and desktop checks as the local TLS lab.
+The fixture sends eight current screen bodies, six immediate-predecessor
+screen bodies, and one fixed wrong-direction body. Only the eight accepted
+requests receive full matching input bodies. Neither standalone mode takes
+destination, port, route, or payload arguments. The restricted mode reports
+only after all reconnects and their observations pass validation.
 
 Compare using the existing two baseline reports. The third report adds
 separately labeled elapsed sums across four connections and eight accepted

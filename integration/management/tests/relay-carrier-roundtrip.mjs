@@ -7,7 +7,14 @@ import {
   fixtureReader, frameSizes, ioTimeoutMs, loopback, syntheticFrame, wireStatus,
 } from './relay-carrier-fixture.mjs';
 
-export async function measureFixtureRoundTrips(port, cert, generation) {
+const expectedDesktops = [
+  { pixels: [0, 0, 0, 154], selection: 3 },
+  { pixels: [167, 0, 0, 0], selection: 0 },
+  { pixels: [0, 180, 0, 0], selection: 1 },
+  { pixels: [0, 0, 193, 0], selection: 2 },
+];
+
+export async function measureFixtureRoundTrips(port, cert, { generation, desktops }) {
   const pin = new X509Certificate(cert).raw;
   const results = { generation, samples: [], refusals: [] };
 
@@ -73,15 +80,22 @@ export async function measureFixtureRoundTrips(port, cert, generation) {
     }
 
     for (const [index, size] of frameSizes.entries()) {
-      if (generation === 2) {
-        const { status } = await request(index, syntheticFrame('screen', 1, size));
+      const desktop = desktops[index];
+      let staleGeneration = null;
+      if (generation > 1) {
+        const before = desktop.snapshot();
+        const previous = generation - 1;
+        const { status } = await request(index, syntheticFrame('screen', previous, size));
         assert.equal(status, wireStatus.stale);
+        assert.deepEqual(desktop.snapshot(), before);
+        staleGeneration = previous;
         results.refusals.push('stale');
       }
       const { status, started } = await request(index, syntheticFrame('screen', generation, size));
       assert.equal(status, wireStatus.accepted);
-      assert.deepEqual(await read(size), syntheticFrame('input', generation, size));
-      results.samples.push({ screenBytes: size, inputBytes: size, roundTripMs: performance.now() - started });
+      assert.equal(desktop.receiveInput(await read(size)), true);
+      const roundTripMs = performance.now() - started;
+      results.samples.push({ screenBytes: size, inputBytes: size, roundTripMs, staleGeneration });
     }
     if (generation === 1) {
       const { status } = await request(0, syntheticFrame('input', 1, frameSizes[0]));
@@ -90,6 +104,11 @@ export async function measureFixtureRoundTrips(port, cert, generation) {
     }
     socket.write(Buffer.from([255]));
     assert.equal(await read(1, true), null);
+    for (const desktop of desktops) {
+      assert.deepEqual(desktop.snapshot(), {
+        ...expectedDesktops[generation - 1], paints: 1, selections: 1,
+      });
+    }
   });
   return results;
 }

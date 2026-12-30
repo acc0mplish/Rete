@@ -38,13 +38,14 @@ test('carrier lab measures loopback TLS and refuses unauthorized or stale sample
     assert.deepEqual(reconnect.counts, { accepted: 2, stale: 2, invalid: 0 });
     assert.ok(reconnect.cycleMs >= reconnect.tlsConnectMs);
   }
-  assert.deepEqual([initial, ...reconnects].map(({ generation }) => generation), [1, 2, 2, 2]);
+  assert.deepEqual([initial, ...reconnects].map(({ generation }) => generation), [1, 2, 3, 4]);
   for (const result of [initial, ...reconnects]) {
     assert.ok(Number.isFinite(result.tlsConnectMs) && result.tlsConnectMs >= 0);
     assert.ok(Number.isFinite(result.admissionMs) && result.admissionMs >= 0);
     assert.deepEqual(result.samples.map(({ screenBytes }) => screenBytes), frameSizes);
     assert.deepEqual(result.samples.map(({ inputBytes }) => inputBytes), frameSizes);
-    for (const { roundTripMs } of result.samples) {
+    for (const { roundTripMs, staleGeneration } of result.samples) {
+      assert.equal(staleGeneration, result.generation === 1 ? null : result.generation - 1);
       assert.ok(Number.isFinite(roundTripMs) && roundTripMs >= 0);
     }
   }

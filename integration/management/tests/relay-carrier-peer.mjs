@@ -1,4 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises';
+import { createFixtureDesktop } from './relay-carrier-desktop.mjs';
 import { fixtureReader, frameSizes, ioTimeoutMs, responseLagMs, syntheticFrame, wireStatus } from './relay-carrier-fixture.mjs';
 
 export function admitFixtureConnection(version, policy) {
@@ -7,18 +8,19 @@ export function admitFixtureConnection(version, policy) {
   return 'accepted';
 }
 
-export async function respondToFixtureFrame(frame, generation, size, signal) {
-  const expected = syntheticFrame('screen', generation, size);
-  if (generation === 2 && frame.equals(syntheticFrame('screen', 1, size))) {
+export async function respondToFixtureFrame(
+  frame, generation, size, signal, desktop = createFixtureDesktop(generation, size),
+) {
+  if (generation > 1 && frame.equals(syntheticFrame('screen', generation - 1, size))) {
     return { status: 'stale' };
   }
-  if (!frame.equals(expected)) return { status: 'invalid' };
+  if (!desktop.receiveScreen(frame)) return { status: 'invalid' };
 
   await delay(responseLagMs, undefined, { signal });
   return { status: 'accepted', frame: syntheticFrame('input', generation, size) };
 }
 
-export async function serveFixturePeer(socket, generation, counts) {
+export async function serveFixturePeer(socket, { generation, counts, desktops }) {
   const read = fixtureReader(socket);
   const abort = new AbortController();
   socket.once('close', () => abort.abort());
@@ -44,7 +46,9 @@ export async function serveFixturePeer(socket, generation, counts) {
       socket.end(Buffer.from([wireStatus.invalid]));
       return;
     }
-    const response = await respondToFixtureFrame(await read(size), generation, size, abort.signal);
+    const response = await respondToFixtureFrame(
+      await read(size), generation, size, abort.signal, desktops[command[0]],
+    );
     counts[response.status] += 1;
     socket.write(Buffer.from([wireStatus[response.status]]));
     if (response.frame) socket.write(response.frame);

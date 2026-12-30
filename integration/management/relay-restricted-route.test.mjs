@@ -11,6 +11,7 @@ function fixtureReports() {
       ...(quic ? { signalConnectMs: 2 } : { tlsConnectMs: 2, admissionMs: 1 }),
       samples: [16384, 262144].map((size) => ({
         screenBytes: size, inputBytes: size, roundTripMs: quic ? 1 : 12,
+        ...(quic ? {} : { staleGeneration: initial ? null : generation - 1 }),
       })),
       refusals: initial
         ? (quic ? ['invalid'] : ['trust', 'hostname', 'version', 'policy', 'invalid'])
@@ -22,7 +23,7 @@ function fixtureReports() {
   function report(quic) {
     return {
       initial: cycle(quic, 1),
-      reconnects: Array.from({ length: 3 }, () => cycle(quic, 2)),
+      reconnects: [2, 3, 4].map((generation) => cycle(quic, quic ? 2 : generation)),
     };
   }
   return [
@@ -52,6 +53,9 @@ test('rejects reports without a policy denial and all observed reconnect refusal
   assert.throws(() => compareCarrierReports(quic, tls, {
     ...restricted, udp: { ...restricted.udp, code: 'ETIMEDOUT' },
   }));
+  const wrongPredecessor = structuredClone(restricted);
+  wrongPredecessor.reconnects[2].samples[1].staleGeneration = 1;
+  assert.throws(() => compareCarrierReports(quic, tls, wrongPredecessor));
   restricted.reconnects[2].refusals.pop();
   assert.throws(() => compareCarrierReports(quic, tls, restricted));
 });
@@ -62,6 +66,9 @@ test('observes UDP policy denial before measuring fixed TLS 443 traffic', {
   const report = await runRestrictedCarrierLab();
   assert.equal(report.measurement, 'linux-offline-loopback-tls-443');
   assert.equal(report.udp.observation, 'udp-loopback-policy-denied');
-  assert.equal(report.reconnects.length, 3);
+  const cycles = [report.initial, ...report.reconnects];
+  assert.deepEqual(cycles.map(({ generation }) => generation), [1, 2, 3, 4]);
+  assert.deepEqual(cycles.map(({ samples }) => samples.map(({ staleGeneration }) => staleGeneration)),
+    [[null, null], [1, 1], [2, 2], [3, 3]]);
   assert.deepEqual(report.reconnects.map(({ refusals }) => refusals), Array(3).fill(['stale', 'stale']));
 });

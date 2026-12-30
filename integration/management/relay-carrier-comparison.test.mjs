@@ -11,6 +11,7 @@ function report(carrier) {
       ...(quic ? { signalConnectMs: 2 } : { tlsConnectMs: 2, admissionMs: 1 }),
       samples: [16384, 262144].map((size) => ({
         screenBytes: size, inputBytes: size, roundTripMs: quic ? 1 : 12,
+        ...(quic ? {} : { staleGeneration: initial ? null : generation - 1 }),
       })),
       refusals: initial
         ? (quic ? ['invalid'] : ['trust', 'hostname', 'version', 'policy', 'invalid'])
@@ -26,7 +27,7 @@ function report(carrier) {
       versionRefusal: { client: 2, server: 3 },
     } : {}),
     initial: cycle(1),
-    reconnects: Array.from({ length: 3 }, () => cycle(2)),
+    reconnects: [2, 3, 4].map((generation) => cycle(quic ? 2 : generation)),
   };
 }
 
@@ -46,6 +47,11 @@ test('compares fixed transfer totals and preserves raw timing and synthetic dela
 const invalidReports = {
   'missing reconnect': (quic) => quic.reconnects.pop(),
   'wrong generation': (quic) => { quic.reconnects[1].generation = 1; },
+  'reused TLS generation': (_quic, tls) => { tls.reconnects[1].generation = 2; },
+  'missing TLS predecessor': (_quic, tls) => { delete tls.reconnects[0].samples[1].staleGeneration; },
+  'wrong TLS predecessor at the larger size': (_quic, tls) => { tls.reconnects[2].samples[1].staleGeneration = 1; },
+  'TLS predecessor on initial connection': (_quic, tls) => { tls.initial.samples[0].staleGeneration = 1; },
+  'unexpected QUIC predecessor field': (quic) => { quic.reconnects[0].samples[0].staleGeneration = 1; },
   'wrong byte count': (quic) => { quic.initial.samples[0].inputBytes -= 1; },
   'reordered sizes': (_quic, tls) => tls.reconnects[2].samples.reverse(),
   'missing stale refusal': (quic) => quic.reconnects[0].refusals.pop(),

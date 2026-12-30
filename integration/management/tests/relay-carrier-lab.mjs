@@ -4,7 +4,8 @@ import { performance } from 'node:perf_hooks';
 import { createServer } from 'node:tls';
 import { fileURLToPath } from 'node:url';
 import { createFixtureCertificate } from './relay-carrier-certificate.mjs';
-import { ioTimeoutMs, loopback } from './relay-carrier-fixture.mjs';
+import { createFixtureDesktop } from './relay-carrier-desktop.mjs';
+import { frameSizes, ioTimeoutMs, loopback } from './relay-carrier-fixture.mjs';
 import { serveFixturePeer } from './relay-carrier-peer.mjs';
 import { measureFixtureRoundTrips } from './relay-carrier-roundtrip.mjs';
 import { restrictedPort, observeRestrictedUdp } from './relay-restricted-route.mjs';
@@ -12,8 +13,7 @@ import { summarizeRestrictedCarrier } from './relay-carrier-comparison.mjs';
 
 async function measureCarrierLab(listenPort) {
   const credentials = await createFixtureCertificate();
-  let generation = 1;
-  let counts;
+  let cycle;
   const sockets = new Set();
   const peers = [];
   const errors = [];
@@ -21,7 +21,7 @@ async function measureCarrierLab(listenPort) {
     ...credentials, minVersion: 'TLSv1.2', handshakeTimeout: ioTimeoutMs,
   }, (socket) => {
     socket.on('error', () => {});
-    peers.push(serveFixturePeer(socket, generation, counts).catch((error) => {
+    peers.push(serveFixturePeer(socket, cycle).catch((error) => {
       errors.push(error);
       socket.destroy();
     }));
@@ -31,9 +31,11 @@ async function measureCarrierLab(listenPort) {
     socket.once('close', () => sockets.delete(socket));
   });
 
-  async function measure(port) {
-    counts = { accepted: 0, stale: 0, invalid: 0 };
-    const result = await measureFixtureRoundTrips(port, credentials.cert, generation);
+  async function measure(port, generation) {
+    const counts = { accepted: 0, stale: 0, invalid: 0 };
+    const desktops = frameSizes.map((size) => createFixtureDesktop(generation, size));
+    cycle = { generation, counts, desktops };
+    const result = await measureFixtureRoundTrips(port, credentials.cert, cycle);
     await Promise.all(peers.splice(0));
     if (errors.length > 0) throw errors[0];
     return { ...result, counts };
@@ -44,12 +46,11 @@ async function measureCarrierLab(listenPort) {
     server.listen({ host: loopback, port: listenPort });
     await listening;
     const { port } = server.address();
-    const initial = await measure(port);
-    generation = 2;
+    const initial = await measure(port, 1);
     const reconnects = [];
-    for (let index = 0; index < 3; index += 1) {
+    for (const generation of [2, 3, 4]) {
       const started = performance.now();
-      const result = await measure(port);
+      const result = await measure(port, generation);
       reconnects.push({ ...result, cycleMs: performance.now() - started });
     }
     return { initial, reconnects };

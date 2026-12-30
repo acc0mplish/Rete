@@ -3,7 +3,7 @@ export const responseLagMs = 10;
 export const frameSizes = Object.freeze([16 * 1024, 256 * 1024]);
 
 const headerBytes = 4;
-const generations = [1, 2];
+const generations = [1, 2, 3, 4];
 const directions = ['screen', 'input'];
 
 export function syntheticFrame(direction, generation, size) {

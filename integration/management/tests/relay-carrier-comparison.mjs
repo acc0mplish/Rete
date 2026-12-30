@@ -36,7 +36,7 @@ function summarize(report, carrier) {
     keys.push(...(quic ? ['signalConnectMs'] : ['tlsConnectMs', 'admissionMs']));
     if (!initial) keys.push('cycleMs');
     exactKeys(cycle, keys, `${carrier} cycle ${index}`);
-    assert.equal(cycle.generation, initial ? 1 : 2);
+    assert.equal(cycle.generation, quic ? (initial ? 1 : 2) : index + 1);
     const refusals = initial
       ? (quic ? ['invalid'] : ['trust', 'hostname', 'version', 'policy', 'invalid'])
       : ['stale', 'stale'];
@@ -50,7 +50,10 @@ function summarize(report, carrier) {
     assert.equal(cycle.samples.length, frameSizes.length);
     let measuredMs = connectionMs;
     for (const [sampleIndex, sample] of cycle.samples.entries()) {
-      exactKeys(sample, ['screenBytes', 'inputBytes', 'roundTripMs'], 'sample');
+      const sampleKeys = ['screenBytes', 'inputBytes', 'roundTripMs'];
+      if (!quic) sampleKeys.push('staleGeneration');
+      exactKeys(sample, sampleKeys, 'sample');
+      if (!quic) assert.equal(sample.staleGeneration, initial ? null : index);
       assert.equal(sample.screenBytes, frameSizes[sampleIndex]);
       assert.equal(sample.inputBytes, frameSizes[sampleIndex]);
       measuredMs += timing(sample.roundTripMs, 'sample round trip');
