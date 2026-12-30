@@ -1,4 +1,5 @@
 import { isDeviceId } from '../registry/validation.mjs';
+import { serveRecoveryOperator } from './recovery-page.mjs';
 
 const RECOVERY_FIELDS = ['directory', 'inventory', 'recoveryAudit', 'accessToken'];
 const RECOVERY_PATH = '/organization/recovery';
@@ -64,13 +65,27 @@ export async function createOrganizationRecovery({
   });
 }
 
+function requestedPath(req, address) {
+  if (address !== undefined) {
+    return address !== null && typeof address === 'object' && typeof address.path === 'string' ?
+      address.path : null;
+  }
+  const raw = req?.url;
+  if (typeof raw !== 'string' || !raw.startsWith('/') || raw.startsWith('//') || raw.includes('#')) {
+    return null;
+  }
+  const query = raw.indexOf('?');
+  return query === -1 ? raw : raw.slice(0, query);
+}
+
 export function mountOrganizationRecovery(handleRecovery, route) {
   if (typeof route !== 'function') throw invalid();
   if (handleRecovery === null || handleRecovery === undefined) return route;
   if (typeof handleRecovery !== 'function') throw invalid();
   return async (req, res, address) => {
-    const path = address?.path;
+    const path = requestedPath(req, address);
     if (path === RECOVERY_PATH || (typeof path === 'string' && path.startsWith(RECOVERY_PREFIX))) {
+      if (await serveRecoveryOperator(req, res, address)) return;
       if (await handleRecovery(req, res)) return;
     }
     return route(req, res, address);

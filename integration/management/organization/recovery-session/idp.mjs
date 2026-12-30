@@ -102,9 +102,12 @@ export function createKeycloakRecovery(options = {}) {
       const startedAt = now()
       if (!Number.isSafeInteger(startedAt) || startedAt <= 0 || expiresAt <= startedAt) return false
 
-      // The access token comes only from the trusted server-side closure.
-      const token = await accessToken()
+      // The access token comes only from the trusted server-side closure. It is
+      // bounded by the same deadline and may use the AbortSignal when provided.
+      const token = await withDeadline(signal => accessToken(signal), timeoutMs)
       if (typeof token !== 'string' || !tokenPattern.test(token)) return false
+      const afterToken = now()
+      if (!Number.isSafeInteger(afterToken) || afterToken <= 0 || expiresAt <= afterToken) return false
 
       const userUrl = `${realm.userBase}/${subject}`
       const authorized = await withDeadline(async signal => {

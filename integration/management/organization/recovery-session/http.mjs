@@ -10,7 +10,8 @@ const allowedHeaders = new Set([
   'host', 'connection', 'content-length', 'content-type', 'cookie', 'origin', 'referer',
   'accept', 'accept-encoding', 'accept-language', 'cache-control', 'pragma', 'priority',
   'sec-ch-ua', 'sec-ch-ua-mobile', 'sec-ch-ua-platform', 'sec-fetch-dest',
-  'sec-fetch-mode', 'sec-fetch-site', 'user-agent',
+  'sec-fetch-mode', 'sec-fetch-site', 'sec-fetch-user', 'upgrade-insecure-requests',
+  'user-agent',
 ])
 const errors = Object.freeze({
   400: 'invalid-recovery-request',
@@ -95,7 +96,20 @@ function requestHeaders(req) {
   }
   if (Object.keys(headers).length !== raw.size || Object.keys(headersDistinct).length !== raw.size) return
   if (raw.has('connection') && !/^(?:keep-alive|close)$/i.test(raw.get('connection'))) return
+  if (raw.has('sec-fetch-user') && raw.get('sec-fetch-user') !== '?1') return
+  if (raw.has('upgrade-insecure-requests') && raw.get('upgrade-insecure-requests') !== '1') return
   return raw
+}
+
+function topLevelNavigation(req, headers, authority) {
+  if (req?.socket?.encrypted !== true) return false
+  if (headers.get('host') !== authority.host) return false
+  if (headers.get('sec-fetch-site') !== 'same-origin' || headers.get('sec-fetch-mode') !== 'navigate' ||
+      headers.get('sec-fetch-dest') !== 'document') return false
+  const origin = headers.get('origin')
+  if (origin !== undefined && origin !== authority.origin) return false
+  const referer = headers.get('referer')
+  return referer === undefined || referer.startsWith(authority.origin + '/')
 }
 
 function sameOrigin(req, headers, authority) {
@@ -120,12 +134,7 @@ function requestBody(action, body) {
 }
 
 function canonicalResponse(action, result) {
-  if (typeof result === 'boolean') return action === 'confirm' ? { confirmed: result } : undefined
-  if (result === undefined) {
-    if (action === 'cancel' || action === 'deliver') return {}
-    if (action === 'confirm') return { confirmed: true }
-    return undefined
-  }
+  if (result === undefined) return action === 'cancel' ? {} : undefined
   if (!plainObject(result)) return undefined
 
   const output = {}
@@ -141,7 +150,10 @@ function canonicalResponse(action, result) {
   if (action === 'approve' && !['handle', 'approvedAt', 'expiresAt'].every(key => Object.hasOwn(output, key))) {
     return undefined
   }
-  if (action === 'confirm' && !Object.hasOwn(output, 'confirmed')) output.confirmed = true
+  if (action === 'deliver' && !['handle', 'expiresAt'].every(key => Object.hasOwn(output, key))) {
+    return undefined
+  }
+  if (action === 'confirm' && output.confirmed !== true) return undefined
   return output
 }
 
@@ -154,9 +166,9 @@ function failureStatus(error) {
   }
 }
 
-function reject(res, status) {
+function reject(res, status, allow = 'POST') {
   if (res.destroyed || res.headersSent) return
-  if (status === 405) res.setHeader('Allow', 'POST')
+  if (status === 405) res.setHeader('Allow', allow)
   res.setHeader('Connection', 'close')
   reply(res, status, { error: errors[status] ?? errors[503] })
 }
@@ -221,8 +233,35 @@ export function createRecoveryHandler({ recovery, origin, loginFresh } = {}) {
         reject(res, 400)
         return true
       }
+      if (req.method === 'GET' && action === 'login') {
+        if (url !== root + '/login') {
+          reject(res, 400)
+          return true
+        }
+        const headers = requestHeaders(req)
+        if (!headers) {
+          reject(res, 400)
+          return true
+        }
+        if (!topLevelNavigation(req, headers, authority)) {
+          reject(res, 403)
+          return true
+        }
+        const length = bodyLength('GET', headers)
+        if (length === undefined) {
+          reject(res, 400)
+          return true
+        }
+        const source = await readBody(req, length)
+        if (source === undefined || req.complete !== true) {
+          reject(res, 400)
+          return true
+        }
+        await login(req, res)
+        return true
+      }
       if (req.method !== 'POST') {
-        reject(res, 405)
+        reject(res, 405, action === 'login' ? 'GET, POST' : 'POST')
         return true
       }
       const headers = requestHeaders(req)

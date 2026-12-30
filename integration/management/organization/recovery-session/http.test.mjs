@@ -39,6 +39,35 @@ function makeRequest(action, body = {}, options = {}) {
   return req
 }
 
+function makeNavigation(options = {}) {
+  const headers = {
+    host: HOST,
+    'sec-fetch-site': 'same-origin', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document',
+    'sec-fetch-user': '?1', 'upgrade-insecure-requests': '1',
+    referer: ORIGIN + '/', cookie: COOKIE,
+    accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+    'accept-language': 'en-US,en;q=0.9', 'accept-encoding': 'gzip, deflate, br',
+    'user-agent': 'synthetic-browser', 'sec-ch-ua': '"Chromium";v="120"',
+    'sec-ch-ua-mobile': '?0', 'sec-ch-ua-platform': '"macOS"', priority: 'u=0, i',
+    ...options.headers,
+  }
+  for (const key of Object.keys(headers)) if (headers[key] === undefined) delete headers[key]
+  const req = new IncomingMessage(Object.assign(new PassThrough(), {
+    encrypted: options.encrypted ?? true,
+  }))
+  req.method = options.method ?? 'GET'
+  req.url = options.url ?? '/organization/recovery/login'
+  req.headers = headers
+  req.rawHeaders = options.rawHeaders ? [...options.rawHeaders] : Object.entries(headers).flat()
+  req.headersDistinct = options.headersDistinct ??
+    Object.fromEntries(Object.entries(headers).map(([key, value]) => [key, [value]]))
+  for (const [name, value] of options.duplicates ?? []) req.rawHeaders.push(name, value)
+  if (options.body !== undefined) req.push(Buffer.isBuffer(options.body) ? options.body : Buffer.from(options.body))
+  req.push(null)
+  req.complete = Object.hasOwn(options, 'complete') ? options.complete : true
+  return req
+}
+
 function response() {
   return {
     headers: Object.create(null), headersSent: false, writableEnded: false,
@@ -332,6 +361,167 @@ test('login accepts only an empty object and adds no credentials or redirects', 
   assert.equal(calls.length, 0)
 })
 
+test('GET login accepts only a top-level same-origin browser navigation', async () => {
+  const { recovery, calls } = recoveryWith()
+  const seen = []
+  const handler = createRecoveryHandler({
+    recovery, origin: ORIGIN,
+    async loginFresh(req, res) {
+      seen.push([req, res])
+      res.setHeader('Set-Cookie', '__Host-rete-flow=' + 'f'.repeat(43))
+      res.writeHead(302, { Location: 'https://issuer.invalid/authorize?state=s' })
+      res.end()
+    },
+  })
+  const accepted = [
+    {},
+    { headers: { origin: undefined, referer: undefined, cookie: undefined, accept: undefined,
+      'accept-encoding': undefined, 'accept-language': undefined, 'sec-ch-ua': undefined,
+      'sec-ch-ua-mobile': undefined, 'sec-ch-ua-platform': undefined, priority: undefined,
+      'user-agent': undefined, 'sec-fetch-user': undefined, 'upgrade-insecure-requests': undefined } },
+    { headers: { 'sec-fetch-user': undefined, 'upgrade-insecure-requests': undefined } },
+    { headers: { origin: ORIGIN, referer: ORIGIN + '/organization/recovery?tab=1#top' } },
+    { headers: { 'content-length': '0', connection: 'keep-alive' } },
+    { headers: { connection: 'close' } },
+  ]
+  for (const options of accepted) {
+    const req = makeNavigation(options)
+    const res = await send(handler, req)
+    assert.equal(res.handled, true, JSON.stringify(options))
+    assert.equal(res.status, 302, JSON.stringify(options))
+    assert.equal(res.headers.location, 'https://issuer.invalid/authorize?state=s')
+    assert.equal(res.headers['set-cookie'], '__Host-rete-flow=' + 'f'.repeat(43))
+    assert.equal(res.headers['cache-control'], 'no-store')
+    assert.equal(res.headers['x-content-type-options'], 'nosniff')
+    assert.equal(res.body, '')
+    assert.strictEqual(seen.at(-1)[0], req)
+    assert.strictEqual(seen.at(-1)[1], res)
+  }
+  const fallback = createRecoveryHandler({
+    recovery, origin: ORIGIN, async loginFresh() {},
+  })
+  const idle = await send(fallback, makeNavigation())
+  assert.equal(idle.status, 204)
+  assert.equal(idle.headers['cache-control'], 'no-store')
+  assert.equal(calls.length, 0)
+})
+
+test('GET login rejects cross-site, framed, insecure and malformed navigations', async () => {
+  const { recovery, calls } = recoveryWith()
+  const handler = createRecoveryHandler({ recovery, origin: ORIGIN, loginFresh: unusedLogin })
+  const forbidden = [
+    { encrypted: false },
+    { headers: { host: 'console.localhost:9444' } }, { headers: { host: undefined } },
+    { headers: { 'sec-fetch-site': undefined } }, { headers: { 'sec-fetch-site': 'same-site' } },
+    { headers: { 'sec-fetch-site': 'cross-site' } }, { headers: { 'sec-fetch-site': 'none' } },
+    { headers: { 'sec-fetch-mode': undefined } }, { headers: { 'sec-fetch-mode': 'cors' } },
+    { headers: { 'sec-fetch-mode': 'no-cors' } }, { headers: { 'sec-fetch-dest': undefined } },
+    { headers: { 'sec-fetch-dest': 'iframe' } }, { headers: { 'sec-fetch-dest': 'frame' } },
+    { headers: { 'sec-fetch-dest': 'embed' } }, { headers: { 'sec-fetch-dest': 'empty' } },
+    { headers: { 'sec-fetch-site': 'cross-site', 'sec-fetch-dest': 'iframe' } },
+    { headers: { origin: 'https://console.localhost:9444' } }, { headers: { origin: ORIGIN + '/' } },
+    { headers: { origin: 'http://console.localhost:9443' } },
+    { headers: { referer: 'https://other.invalid/' } }, { headers: { referer: ORIGIN + '.invalid/' } },
+    { headers: { referer: 'http://console.localhost:9443/' } },
+  ]
+  for (const options of forbidden) {
+    const res = await send(handler, makeNavigation(options))
+    assert.equal(res.handled, true, JSON.stringify(options))
+    assert.equal(res.status, 403, JSON.stringify(options))
+    assert.equal(res.headers.connection, 'close')
+    assert.deepEqual(JSON.parse(res.body), { error: 'recovery-denied' })
+    assert.equal(res.headers['cache-control'], 'no-store')
+  }
+  const invalid = [
+    { duplicates: [['Origin', ORIGIN]] }, { duplicates: [['Host', HOST]] },
+    { duplicates: [['Cookie', COOKIE]] }, { duplicates: [['Referer', ORIGIN + '/']] },
+    { duplicates: [['Sec-Fetch-Mode', 'navigate']] }, { duplicates: [['Sec-Fetch-User', '?1']] },
+    { duplicates: [['Upgrade-Insecure-Requests', '1']] },
+    { headers: { 'x-forwarded-proto': 'https' } }, { headers: { forwarded: 'for=127.0.0.1' } },
+    { headers: { 'transfer-encoding': 'chunked' } },
+    { headers: { 'connection': 'close, keep-alive' } },
+    { headers: { 'sec-fetch-user': '1' } }, { headers: { 'sec-fetch-user': '' } },
+    { headers: { 'upgrade-insecure-requests': '0' } }, { headers: { 'upgrade-insecure-requests': '' } },
+    { headers: { 'content-type': 'text/html' } }, { headers: { 'content-type': 'application/json' } },
+    { headers: { 'content-length': '2', 'content-type': 'application/json' }, body: '{}' },
+    { headers: { 'content-length': '2' }, body: '{}' },
+    { headers: { 'content-length': '2' } }, { headers: { 'content-length': '0' }, body: '{}' },
+    { headers: { 'content-length': '00' } }, { headers: { 'content-length': '02' } },
+    { complete: false }, { complete: null },
+  ]
+  for (const options of invalid) {
+    const res = await send(handler, makeNavigation(options))
+    assert.equal(res.handled, true, JSON.stringify(options))
+    assert.equal(res.status, 400, JSON.stringify(options))
+    assert.deepEqual(JSON.parse(res.body), { error: 'invalid-recovery-request' })
+    assert.equal(res.headers['cache-control'], 'no-store')
+  }
+  for (const field of ['headers', 'headersDistinct']) {
+    const req = makeNavigation()
+    if (field === 'headers') req.headers.referer = 'https://other.invalid/'
+    else req.headersDistinct.host = ['console.localhost:9444']
+    assert.equal((await send(handler, req)).status, 400)
+  }
+  for (const url of [
+    '/organization/recovery/login?x=1', '/organization/recovery/login?',
+    '/organization/recovery/login/', '/organization/recovery/login#fragment',
+    '/organization/recovery/login%2f', ORIGIN + '/organization/recovery/login',
+    '/organization/recovery/LoGIN',
+  ]) {
+    const res = await send(handler, makeNavigation({ url }))
+    assert.equal(res.handled, true, url)
+    assert.equal(res.status, 400, url)
+    assert.deepEqual(JSON.parse(res.body), { error: 'invalid-recovery-request' })
+  }
+  assert.equal(calls.length, 0)
+})
+
+test('GET login keeps loginFresh failure handling and POST login strict', async () => {
+  const { recovery } = recoveryWith()
+  const failing = createRecoveryHandler({
+    recovery, origin: ORIGIN,
+    async loginFresh() { throw Object.assign(new Error(SECRET), { status: 400, code: SECRET }) },
+  })
+  const failed = await send(failing, makeNavigation())
+  assert.equal(failed.status, 503)
+  assert.deepEqual(JSON.parse(failed.body), { error: 'recovery-unavailable' })
+  assert.equal(failed.body.includes(SECRET), false)
+  const partial = createRecoveryHandler({
+    recovery, origin: ORIGIN,
+    async loginFresh(_request, out) {
+      out.writeHead(302, { Location: 'https://issuer.invalid/' })
+      out.end()
+      throw new Error(SECRET)
+    },
+  })
+  const partialRes = await send(partial, makeNavigation())
+  assert.equal(partialRes.status, 302)
+  assert.equal(partialRes.body.includes(SECRET), false)
+
+  const handler = createRecoveryHandler({ recovery, origin: ORIGIN, loginFresh: unusedLogin })
+  for (const method of ['HEAD', 'OPTIONS', 'PUT', 'DELETE']) {
+    const res = await send(handler, makeNavigation({ method }))
+    assert.equal(res.status, 405, method)
+    assert.equal(res.headers.allow, 'GET, POST')
+    assert.equal(res.headers.connection, 'close')
+    assert.deepEqual(JSON.parse(res.body), { error: 'method-not-allowed' })
+  }
+  for (const action of ['request', 'approve', 'deliver', 'confirm', 'cancel']) {
+    const res = await send(handler, makeNavigation({
+      url: '/organization/recovery/' + action, method: 'GET',
+    }))
+    assert.equal(res.status, 405, action)
+    assert.equal(res.headers.allow, 'POST')
+    assert.deepEqual(JSON.parse(res.body), { error: 'method-not-allowed' })
+  }
+  const post = makeRequest('login', {}, {
+    headers: { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' },
+  })
+  const postRes = await send(handler, post)
+  assert.equal(postRes.status, 403)
+  assert.deepEqual(JSON.parse(postRes.body), { error: 'recovery-denied' })
+})
+
 test('whitelists response keys and rejects malformed recovery results', async () => {
   const cases = [
     ['request', validRequest, { handle: H1, requestedAt: NOW, expiresAt: NOW + 600_000, advisory: true, secret: SECRET },
@@ -340,10 +530,7 @@ test('whitelists response keys and rejects malformed recovery results', async ()
       { handle: H2, approvedAt: NOW, expiresAt: NOW + 1 }],
     ['deliver', { handle: H2 }, { handle: H2, expiresAt: NOW + 1, credential: SECRET },
       { handle: H2, expiresAt: NOW + 1 }],
-    ['deliver', { handle: H2 }, undefined, {}],
     ['confirm', { handle: H2 }, { confirmed: true, credential: SECRET }, { confirmed: true }],
-    ['confirm', { handle: H2 }, true, { confirmed: true }],
-    ['confirm', { handle: H2 }, undefined, { confirmed: true }],
     ['cancel', { handle: H2 }, { handle: H2, secret: SECRET }, { handle: H2 }],
     ['cancel', { handle: H2 }, undefined, {}],
   ]
@@ -361,8 +548,13 @@ test('whitelists response keys and rejects malformed recovery results', async ()
     ['request', { handle: 'bad handle', requestedAt: NOW, expiresAt: NOW + 1 }],
     ['request', null], ['approve', undefined],
     ['approve', { handle: H2, approvedAt: 0, expiresAt: NOW + 1 }],
-    ['deliver', { handle: H2, expiresAt: NOW + 1.5 }], ['deliver', null],
-    ['confirm', { confirmed: 'yes' }], ['cancel', 'done'], ['cancel', null],
+    ['deliver', undefined], ['deliver', {}], ['deliver', { handle: H2 }],
+    ['deliver', { expiresAt: NOW + 1 }], ['deliver', { handle: H2, expiresAt: NOW + 1.5 }],
+    ['deliver', { handle: 'bad handle', expiresAt: NOW + 1 }], ['deliver', null],
+    ['deliver', { handle: H2, expiresAt: 0 }], ['deliver', { handle: H2, expiresAt: NOW + 1, confirmed: 'yes' }],
+    ['confirm', { confirmed: 'yes' }], ['confirm', {}], ['confirm', { confirmed: false }],
+    ['confirm', { handle: H2 }], ['confirm', true], ['confirm', false],
+    ['confirm', null], ['cancel', true], ['cancel', 'done'], ['cancel', null],
   ]
   for (const [action, output] of malformed) {
     const { recovery } = recoveryWith({ [action]: () => output })

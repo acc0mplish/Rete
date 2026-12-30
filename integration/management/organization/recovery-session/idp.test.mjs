@@ -32,9 +32,9 @@ function harness({ get = null, put = null, timeoutMs = 50, clock = () => now, ac
     now: clock,
     fetchImpl,
     timeoutMs,
-    accessToken: async () => {
+    accessToken: async signal => {
       state.tokenCalls++
-      return accessToken ? accessToken() : serverToken
+      return accessToken ? accessToken(signal) : serverToken
     },
   })
   return { provider, state }
@@ -270,5 +270,44 @@ test('requests time out, abort, refuse redirects and never retry', async () => {
     assert.equal(await provider.send(request), false)
     assert.equal(aborts, 1)
     assert.equal(state.calls.length, 2)
+  }
+})
+
+test('token callback is bounded by the deadline, abortable and checked for expiry before lookup', async () => {
+  {
+    const { provider, state } = harness({ timeoutMs: 20, accessToken: () => new Promise(() => {}) })
+    const started = Date.now()
+    assert.equal(await provider.send(request), false)
+    assert.ok(Date.now() - started < 1_000)
+    assert.equal(state.tokenCalls, 1)
+    assert.equal(state.calls.length, 0)
+  }
+  {
+    let aborted = false
+    let sawSignal = false
+    const { provider, state } = harness({
+      timeoutMs: 20,
+      accessToken: signal => {
+        sawSignal = signal instanceof AbortSignal
+        return new Promise((resolve, reject) => signal.addEventListener('abort', () => {
+          aborted = true
+          reject(new Error('aborted'))
+        }, { once: true }))
+      },
+    })
+    assert.equal(await provider.send(request), false)
+    assert.equal(sawSignal, true)
+    assert.equal(aborted, true)
+    assert.equal(state.calls.length, 0)
+  }
+  {
+    let current = now
+    const { provider, state } = harness({
+      clock: () => current,
+      accessToken: () => { current = expiresAt; return serverToken },
+    })
+    assert.equal(await provider.send(request), false)
+    assert.equal(state.tokenCalls, 1)
+    assert.equal(state.calls.length, 0)
   }
 })
