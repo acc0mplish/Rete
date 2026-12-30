@@ -1,4 +1,4 @@
-"""Build and run the local synthetic pen or USB guest."""
+"""Build and run the local synthetic pen, pen-draw, or USB guest."""
 
 import hashlib
 import io
@@ -12,7 +12,7 @@ import tarfile
 import tempfile
 
 sys.dont_write_bytecode = True
-from boot_guest import boot_guest, validate_payload
+from boot_guest import PASS_MARKERS, boot_guest, validate_payload
 
 HERE = Path(os.path.abspath(__file__)).parent
 CLIENT = HERE.parents[2]
@@ -22,9 +22,7 @@ PEN_LIBS = (
     "stylus", "stylus-channel", "stylus-session", "stylus-receiver",
     "stylus-application", "stylus-cursor",
 )
-USB_LIBS = (
-    "serial-instrument-session", "usb-passthrough", "usb-preview-policy",
-)
+USB_LIBS = ("serial-instrument-session", "usb-passthrough", "usb-preview-policy")
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
@@ -56,11 +54,14 @@ def put(root, path, data):
         raise ValueError(f"snapshot hash mismatch: {path.name}")
 
 def fixture_inputs(root, mode, env):
+    if mode not in PASS_MARKERS:
+        raise ValueError("invalid fixture mode")
     fixture, generator, sources, libs = (
         ("pen-vm", "pressure-stream.mjs", ("pen-guest.c", "pen-reader.h"), PEN_LIBS)
-        if mode == "pen" else
-        ("serial-vm", "sample.mjs", ("serial-guest.c",), USB_LIBS)
+        if mode != "usb" else ("serial-vm", "sample.mjs", ("serial-guest.c",), USB_LIBS)
     )
+    if mode == "pen-draw":
+        sources += ("pen-draw-child.h", "draw-input.c", "draw-surface.h")
     relative = Path("tests/fixtures") / fixture
     inputs = {name: input_bytes(CLIENT / relative / name, 128 << 10) for name in sources}
     paths = [relative / generator, *(Path(f"src/lib/{lib}.ts") for lib in libs)]
@@ -71,7 +72,7 @@ def fixture_inputs(root, mode, env):
         cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
         check=True, timeout=15,
     ).stdout
-    if mode == "pen":
+    if mode != "usb":
         rows = [b"rete-pen-v1"]
         for index in range(65):
             tilt = min(index, 63) - 32
@@ -83,6 +84,8 @@ def fixture_inputs(root, mode, env):
     payload = samples if mode == "usb" else None
     validate_payload(mode, payload)
     inputs["build-initramfs.sh"] = input_bytes(HERE / "build-initramfs.sh", 32 << 10)
+    if mode == "pen-draw":
+        inputs["build-drawing.sh"] = input_bytes(HERE / "build-drawing.sh", 32 << 10)
     return inputs, payload
 
 def checksum_list(inputs):
@@ -107,12 +110,13 @@ def docker_environment(env):
     return {**env, "DOCKER_HOST": endpoint}
 
 def build_guest(root, mode, inputs, env):
+    image_tag = "rete-pen-drawing:local-864" if mode == "pen-draw" else IMAGE
     docker_config = root / "docker-config"
     docker_config.mkdir(mode=0o700)
     docker = ["docker", "--config", str(docker_config)]
     env = docker_environment(env)
     image = subprocess.check_output(
-        [*docker, "image", "inspect", "--format", "{{.Id}}", IMAGE],
+        [*docker, "image", "inspect", "--format", "{{.Id}}", image_tag],
         cwd=root, env=env, stdin=subprocess.DEVNULL, timeout=15,
     ).strip().decode("ascii")
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", image):
@@ -121,10 +125,8 @@ def build_guest(root, mode, inputs, env):
     with tarfile.open(fileobj=payload, mode="w") as archive:
         for name, data in {**inputs, "inputs.sha256": checksum_list(inputs)}.items():
             entry = tarfile.TarInfo(name)
-            entry.mode = 0o600
-            entry.size = len(data)
+            entry.mode, entry.size = 0o600, len(data)
             archive.addfile(entry, io.BytesIO(data))
-
     command = [
         *docker, "run", "--rm", "-i", "--pull", "never", "--platform", "linux/arm64",
         "--user", "1000:1000", "--network", "none", "--read-only", "--cap-drop", "ALL",
@@ -165,8 +167,8 @@ def unpack_guest(output, root):
 
 
 def main():
-    if len(sys.argv) != 2 or sys.argv[1] not in ("pen", "usb"):
-        print("usage: python3 verify_guest.py {pen|usb}", file=sys.stderr)
+    if len(sys.argv) != 2 or sys.argv[1] not in PASS_MARKERS:
+        print("usage: python3 verify_guest.py {pen|pen-draw|usb}", file=sys.stderr)
         return 2
     mode = sys.argv[1]
     os.umask(0o077)

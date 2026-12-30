@@ -15,10 +15,14 @@
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
 #include <unistd.h>
-
 #define PEN_NAME "Rete PRD-664 fixture pen v1"
 #define FRAME_COUNT 65
-
+#ifdef RETE_PEN_DRAW
+#define FIXTURE_TOKEN "rete_fixture=pen-draw-v1"
+#else
+#define FIXTURE_TOKEN "rete_fixture=pen-v1"
+#define PASS_MARKER "RETE_PRD664_PEN_V1_PASS_65_FRAMES"
+#endif
 struct pen_sample {
     int x, y, pressure, tilt_x, tilt_y, contact;
 };
@@ -57,7 +61,6 @@ static bool fixture_boot(void)
                   compatible, sizeof compatible) != sizeof machine ||
         memcmp(compatible, machine, sizeof machine) != 0)
         return false;
-
     char cmdline[4097];
     size_t length = read_file("/proc/cmdline", cmdline, sizeof cmdline - 1);
     if (!length || memchr(cmdline, '\0', length) || memchr(cmdline, '"', length))
@@ -65,7 +68,7 @@ static bool fixture_boot(void)
     cmdline[length] = '\0';
     unsigned matches = 0;
     for (char *token = strtok(cmdline, " \t\n\r"); token; token = strtok(NULL, " \t\n\r")) {
-        if (strcmp(token, "rete_fixture=pen-v1") == 0)
+        if (strcmp(token, FIXTURE_TOKEN) == 0)
             matches++;
         else if (strncmp(token, "rete_fixture=", sizeof "rete_fixture=" - 1) == 0 ||
                  strcmp(token, "rete_fixture") == 0)
@@ -73,7 +76,6 @@ static bool fixture_boot(void)
     }
     return matches == 1;
 }
-
 static bool loopback_only(void)
 {
     DIR *net = opendir("/sys/class/net");
@@ -139,9 +141,14 @@ static bool setup_pen(int fd)
 }
 
 #include "pen-reader.h"
-
-static bool replay(int writer, int reader, const struct pen_sample samples[FRAME_COUNT])
+#ifdef RETE_PEN_DRAW
+#include "pen-draw-child.h"
+#else
+#define replay_pen(writer, reader, samples) replay(writer, reader, samples, -1)
+#endif
+static bool replay(int writer, int reader, const struct pen_sample samples[FRAME_COUNT], int progress)
 {
+    (void)progress;
     struct pen_state observed = {0};
     for (int index = 0; index < FRAME_COUNT; index++) {
         const struct pen_sample *sample = &samples[index];
@@ -158,6 +165,10 @@ static bool replay(int writer, int reader, const struct pen_sample samples[FRAME
         if (write(writer, frame, sizeof frame) != (ssize_t)sizeof frame ||
             !observe_frame(reader, &observed, index))
             return false;
+#ifdef RETE_PEN_DRAW
+        if (!draw_expect(progress, 'F'))
+            return false;
+#endif
     }
     struct pollfd pending = { .fd = reader, .events = POLLIN };
     return poll(&pending, 1, 100) == 0;
@@ -171,11 +182,10 @@ int main(int argc, char **argv)
         fputs("RETE_PEN_V1_FAIL preflight\n", stderr);
         return 1;
     }
-
     int writer = open_character("/dev/uinput", makedev(10, 223), O_WRONLY);
     bool created = writer >= 0 && setup_pen(writer);
     int reader = created ? open_pen_reader(writer) : -1;
-    bool passed = reader >= 0 && replay(writer, reader, samples);
+    bool passed = reader >= 0 && replay_pen(writer, reader, samples);
     if (reader >= 0 && close(reader) != 0)
         passed = false;
     if (created && ioctl(writer, UI_DEV_DESTROY) != 0)
@@ -186,5 +196,5 @@ int main(int argc, char **argv)
         fputs("RETE_PEN_V1_FAIL evdev\n", stderr);
         return 1;
     }
-    return puts("RETE_PRD664_PEN_V1_PASS_65_FRAMES") == EOF || fflush(stdout) == EOF;
+    return puts(PASS_MARKER) == EOF || fflush(stdout) == EOF;
 }
