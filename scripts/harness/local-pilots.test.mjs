@@ -138,7 +138,7 @@ test("PRD-461 preserves unselected dependencies, exclusions, and release gates",
   const management = catalog.issues["GH-54"];
   const letters = ["a", "b", "c", "d"];
   const addedDependencies = { f: "e", g: "d", h: "d", i: "h", j: "g", k: "f" };
-  const localFollowups = { l: ["i"], m: ["j", "k"] };
+  const localFollowups = { l: ["i"], m: ["j", "k"], n: ["l", "m"], o: ["k"] };
   assert.deepEqual(Object.keys(management.parts), [
     ...letters, "e", ...Object.keys(addedDependencies), ...Object.keys(localFollowups),
   ]);
@@ -147,7 +147,7 @@ test("PRD-461 preserves unselected dependencies, exclusions, and release gates",
     const part = management.parts[letter];
     assert.deepEqual(part.after, after, id);
     assert.deepEqual(issues.get(id).hard, after.map((edge) => `GH-54${edge}`), id);
-    if (Object.hasOwn(part, "done")) assert.equal(part.done, true, id);
+    if ("lm".includes(letter) || Object.hasOwn(part, "done")) assert.equal(part.done, true, id);
     delete management.parts[letter];
   }
   for (const [letter, prerequisite] of Object.entries(addedDependencies)) {
