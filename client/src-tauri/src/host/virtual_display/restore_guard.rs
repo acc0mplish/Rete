@@ -1,0 +1,126 @@
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Owner {
+    pub(super) session: u64,
+    generation: u64,
+}
+
+impl Owner {
+    pub(super) fn new(session: u64, generation: u64) -> Self {
+        Self { session, generation }
+    }
+
+    pub(super) fn matches(self, current: Option<u64>) -> bool {
+        current == Some(self.generation)
+    }
+}
+
+/// Departure can release a managed virtual device only with a known local
+/// display still active. It never authorizes a physical layout write.
+#[cfg(any(windows, test))]
+pub(super) fn can_disable_after_departure(
+    managed: bool,
+    driver_enabled: Option<bool>,
+    local_display_active: Option<bool>,
+) -> bool {
+    managed && driver_enabled == Some(true) && local_display_active == Some(true)
+}
+
+// Unknown driver state suspends permission without surrendering ownership.
+#[cfg(any(windows, test))]
+pub(super) fn observe_owned(managed: &mut bool, enabled: Option<bool>) -> bool {
+    if enabled == Some(false) {
+        *managed = false;
+    }
+    *managed && enabled == Some(true)
+}
+
+#[cfg(any(windows, test))]
+use super::plan::{Facts, Plan, Step, Wants};
+
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Purpose {
+    Planned,
+    RestorePrivacy,
+    Departure,
+    Extension,
+    ManualLayout,
+    Resolution,
+}
+
+#[cfg(any(windows, test))]
+impl Purpose {
+    pub(super) fn planned(plan: &Plan, wants: Wants, departed: bool) -> Self {
+        match (departed, plan.isolated, wants.extend) {
+            (true, true, _) => Self::RestorePrivacy,
+            (_, false, true) => Self::Extension,
+            (true, false, false) => Self::Departure,
+            (false, _, _) => Self::Planned,
+        }
+    }
+
+    pub(super) fn for_rebuild(wants: Wants) -> Option<Self> {
+        wants.layout.then_some(Self::ManualLayout)
+    }
+
+    pub(super) fn decide(
+        self,
+        plan: &Plan,
+        wants: Wants,
+        managed: &mut bool,
+        enabled: impl FnOnce() -> Option<bool>,
+        facts: impl FnOnce() -> Option<Facts>,
+    ) -> Step {
+        if wants.privacy {
+            return Step::Idle;
+        }
+        if self == Self::Planned {
+            return Step::Disable;
+        }
+        if !observe_owned(managed, enabled()) {
+            return if self == Self::RestorePrivacy {
+                Step::Restore
+            } else {
+                Step::Idle
+            };
+        }
+        let allowed = match self {
+            Self::RestorePrivacy | Self::Extension => true,
+            Self::Departure => facts().is_some_and(|f| {
+                can_disable_after_departure(
+                    *managed,
+                    Some(f.enabled),
+                    Some(f.physical_active && !f.physical_stale),
+                )
+            }),
+            Self::ManualLayout | Self::Resolution => facts().is_some_and(|f| {
+                if self == Self::Resolution {
+                    plan.can_resize_fill(wants, &f)
+                } else {
+                    wants.layout && wants.sessions && !wants.extend && !plan.isolated
+                        && f.enabled && !f.physical_stale
+                        && (f.physical_active
+                            || (f.virtual_active && f.physical_connected.is_empty()))
+                }
+            }),
+            Self::Planned => unreachable!(),
+        };
+        if allowed { Step::Disable } else { Step::Idle }
+    }
+}
+
+#[cfg(any(windows, test))]
+pub(super) fn restore_local<E>(
+    plan: &mut Plan,
+    restore: impl FnOnce() -> Result<(), E>,
+    clear_marker: impl FnOnce(),
+) -> Result<(), E> {
+    restore()?;
+    clear_marker();
+    plan.isolated = false;
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "restore_guard_tests.rs"]
+mod tests;

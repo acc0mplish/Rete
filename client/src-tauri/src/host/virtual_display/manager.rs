@@ -13,6 +13,7 @@ use rete_proto::session::{
 use tracing::{info, warn};
 
 use super::block::Blocker;
+use super::restore_guard::{Purpose, restore_local};
 use super::plan::{Capture, Plan, Step, Wants};
 use super::{
     ExtensionLayout, ExtensionResolution, HUB, Mode, device, displays_changed as bump, fail, gpu,
@@ -20,11 +21,9 @@ use super::{
 };
 use crate::host::{capture, desktop, dpi_aware};
 
-/// 有事的时候多久看一次（启用之后等它出来、改完设置之后看结果）
 const BUSY: Duration = Duration::from_millis(500);
 /// 有会话的时候多久看一次（发现显示器关了电源）
 const WATCH: Duration = Duration::from_secs(1);
-/// 没事的时候多久看一次（有会话加入、开关防窥都会马上叫醒它）
 const IDLE: Duration = Duration::from_secs(30);
 /// 启用之后这么久虚拟显示器还没出来，防窥就算失败
 const APPEAR: Duration = Duration::from_secs(15);
@@ -50,21 +49,21 @@ fn run() {
     let mut blocker: Option<Blocker> = None;
     let mut enabled_at: Option<Instant> = None;
     let mut failures = 0u32;
-    // 连着几次查不到显示设置了
     let mut look_failures = 0u32;
-    // 最近看到的本机主显示器的分辨率：虚拟显示器用一样的
     let mut mode = Mode::default();
     let mut primary_scale = None;
-    // 这次启用之后已经把虚拟显示器换成了 `mode`
     let mut mode_set = false;
     // 驱动只在启用时读配置。快速换分辨率重连时，上一块虚拟屏可能还没撤掉。
     let mut configured: Option<device::Profile> = None;
+    let mut managed = false;
     let mut layout_wait = None;
     let mut had_local = false;
     loop {
         let now = Instant::now();
         let (
             wants,
+            generation,
+            authority,
             stopping,
             layout,
             placement_pending,
@@ -103,6 +102,8 @@ fn run() {
             });
             (
                 wants,
+                w.restore_generation,
+                w.desktop_authority(&w.controls.desktops, now),
                 w.stopping,
                 w.extension_layout,
                 w.placement_pending,
@@ -119,7 +120,6 @@ fn run() {
                 manual,
             )
         };
-        // 要退出了：什么都不要了，恢复原样
         let mut wants = if stopping { Wants::default() } else { wants };
         let requested = manual.as_ref().filter(|_| wants.layout);
         let monitors = requested.map_or(&[][..], |s| s.monitors.as_slice());
@@ -129,7 +129,6 @@ fn run() {
         if !wants.privacy || !usable {
             blocker = None;
         }
-        // 上一次隔离还没恢复完时先恢复。屏保自带消息循环，期间既不要求驱动也不执行任何 VDD 操作。
         if screen && (!usable || !plan.isolated) {
             let result = dpi_aware(saver::run);
             let mut w = HUB.wants.lock().unwrap();
@@ -168,6 +167,7 @@ fn run() {
         // Code 22 是设备状态，不依赖 CCD。无屏时即使 QueryDisplayConfig 一直失败也可以重新启用。
         let state = device::enabled();
         let enabled = state.as_ref().ok().copied();
+        super::restore_guard::observe_owned(&mut managed, enabled);
         // 断线重连只保留已有的补屏。恢复过程中最后一个会话走了就不用再启用。
         if !live && enabled == Some(false) {
             wants.sessions = false;
@@ -224,6 +224,7 @@ fn run() {
             });
             continue;
         };
+        let mut reconfigure = None;
         let physical = facts.as_ref().is_some_and(|f| f.physical_active);
         if physical
             && !plan.isolated
@@ -273,6 +274,7 @@ fn run() {
             && (live || requested.is_none())
             && change == LayoutChange::Restart;
         if rebuild {
+            reconfigure = Purpose::for_rebuild(wants);
             step = plan.disable(now);
         }
         if reload && !rebuild {
@@ -373,6 +375,7 @@ fn run() {
                 && topology::current_mode().is_ok()
                 && may_rebuild(settings)
             {
+                reconfigure = Some(Purpose::Resolution);
                 step = plan.disable(now);
             } else {
                 let state = if let Err(e) = changed {
@@ -439,7 +442,6 @@ fn run() {
                     primary: Some(mode),
                     layout: monitors.to_vec(),
                 };
-                // 不能用上次的文件启用设备：其中可能是另一组输出。
                 if !layout_is_current(&manual) {
                     continue;
                 }
@@ -452,6 +454,7 @@ fn run() {
                     Ok(()) => {
                         enabled_at = Some(Instant::now());
                         configured = Some(profile);
+                        managed = true;
                         had_local = physical;
                         mode_set = false;
                         bump();
@@ -470,33 +473,54 @@ fn run() {
                 }
             }
             Step::Disable => {
-                if !stopping {
-                    let w = HUB.wants.lock().unwrap();
-                    if (w.privacy(Instant::now()) && !w.active_saver) || w.controls.layout != manual
-                    {
-                        continue;
+                let mut w = HUB.wants.lock().unwrap();
+                if w.restore_generation != generation
+                    || (!stopping && (w.extending() != wants.extend
+                        || (w.privacy(Instant::now()) && !w.active_saver)
+                        || w.controls.layout != manual))
+                {
+                    continue;
+                }
+                let purpose = reconfigure.unwrap_or_else(|| {
+                    Purpose::planned(&plan, wants, w.extension_departed)
+                });
+                step = if reconfigure.is_some()
+                    && (authority.is_none()
+                        || authority != w.desktop_authority(&w.controls.desktops, Instant::now())
+                        || w.controls.desktop != settings
+                        || (purpose == Purpose::ManualLayout && !w.controls.supports_layout))
+                {
+                    Step::Idle
+                } else {
+                    purpose.decide(
+                        &plan,
+                        wants,
+                        &mut managed,
+                        || device::enabled().ok(),
+                        || topology::facts(true).ok(),
+                    )
+                };
+                if step == Step::Idle {
+                    busy = false;
+                } else if step == Step::Disable {
+                    match device::set_enabled(false) {
+                        Ok(()) => {
+                            (enabled_at, mode_set, configured, managed) = (None, false, None, false);
+                            w.extension_departed = false;
+                            w.controls.result = None;
+                            bump();
+                        }
+                        Err(e) => {
+                            warn!(?facts, "can't disable the virtual display: {e:#}");
+                            plan.disable_failed(Instant::now());
+                        }
                     }
-                }
-                if wants.extend && !reload && !rebuild {
-                    // 本机屏已不在桌面，交回补屏逻辑，避免扩展反复启用设备
-                    super::fail_extension();
-                }
-                info!(capture = ?wants.capture, ?facts, "disabling the virtual display");
-                match device::set_enabled(false) {
-                    Ok(()) => {
-                        enabled_at = None;
-                        mode_set = false;
-                        configured = None;
-                        HUB.wants.lock().unwrap().controls.result = None;
+                    if wants.extend && !reload && !rebuild {
+                        w.fail_extensions();
                         bump();
-                    }
-                    Err(e) => {
-                        warn!("{e:#}, trying again in a moment");
-                        plan.disable_failed(Instant::now());
                     }
                 }
             }
-            // 启用或停用刚失败过：等着再试（退出时也等停用）
             Step::Backoff => {}
             Step::Extend => {
                 // Windows 可能记着“复制”或“断开此显示器”，不能只看驱动是否已启用
@@ -543,7 +567,6 @@ fn run() {
                 }
             }
             Step::Attach | Step::Prune => {
-                // 不记进注册表（不是防窥）：进程意外退出之后停用虚拟显示器就够了，Windows 记着的设置没动过
                 let result = if step == Step::Attach {
                     info!("attaching the virtual display to the empty desktop");
                     topology::attach()
@@ -561,21 +584,36 @@ fn run() {
                     Err(e) => warn!("{e:#}"),
                 }
             }
-            Step::Restore => {
-                info!("restoring the local displays");
-                if let Err(e) = topology::restore() {
-                    // 没关系：停用虚拟显示器的时候 Windows 已经把本机的显示器放回去了
-                    info!("{e:#}");
+            Step::Restore => {}
+        }
+        // Both planned and guarded restores run outside the state lock.
+        if step == Step::Restore {
+            info!("restoring the local displays");
+            match restore_local(&mut plan, topology::restore, || device::set_isolated(false)) {
+                Ok(()) => {
+                    mode_set = false;
+                    bump();
                 }
-                plan.isolated = false;
-                device::set_isolated(false);
-                bump();
+                Err(e) => {
+                    warn!("local display recovery still pending: {e:#}");
+                    {
+                        let mut w = HUB.wants.lock().unwrap();
+                        w.on = false;
+                        super::publish(&w);
+                    }
+                    if stopping {
+                        break;
+                    }
+                    wait(super::plan::RETRY);
+                    continue;
+                }
             }
         }
-        // 只留着虚拟显示器、本机的显示器都撤下了，才算开着
         {
             let mut w = HUB.wants.lock().unwrap();
-            if enabled == Some(false) && w.controls.result.take().is_some() {
+            if (enabled == Some(false) || step == Step::Restore)
+                && w.controls.result.take().is_some()
+            {
                 mode_set = false;
                 bump();
             }
@@ -609,7 +647,6 @@ fn run() {
     HUB.wake.notify_all();
     info!("virtual display manager stopped");
 }
-
 fn may_rebuild(settings: Settings) -> bool {
     let w = HUB.wants.lock().unwrap();
     !w.stopping
@@ -714,7 +751,6 @@ fn still_empty() -> bool {
 pub(super) fn wait(period: Duration) {
     let mut w = HUB.wants.lock().unwrap();
     if w.stopping {
-        // 要退出了：只差恢复原样那几步，不等太久（出了错也不空转）
         drop(w);
         std::thread::sleep(Duration::from_millis(200));
         return;
@@ -744,10 +780,11 @@ pub(super) fn recover() {
     }
     if device::was_isolated() {
         info!("the local displays were left off by privacy mode, restoring them");
-        if let Err(e) = topology::restore() {
-            warn!("{e:#}");
+        if let Err(e) = restore_local(&mut Plan::new(true), topology::restore, || {
+            device::set_isolated(false)
+        }) {
+            warn!("local display recovery still pending: {e:#}");
         }
-        device::set_isolated(false);
     }
 }
 

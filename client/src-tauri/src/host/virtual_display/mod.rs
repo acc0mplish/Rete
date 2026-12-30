@@ -64,7 +64,7 @@ pub(crate) mod device;
 #[cfg(windows)]
 pub(crate) mod gpu;
 mod layout;
-#[cfg(test)]
+mod restore_guard;
 mod restore_review;
 #[cfg(test)]
 mod restore_session_tests;
@@ -162,12 +162,10 @@ struct Wanted {
     controls: controls::Controls,
     /// 有哪些会话
     sessions: HashSet<u64>,
-    #[cfg(test)]
     restore_generation: u64,
-    #[cfg(test)]
     session_generations: HashMap<u64, u64>,
-    #[cfg(test)]
-    restore_layout_generation: u64,
+    #[cfg(any(windows, test))]
+    extension_departed: bool,
     #[cfg(windows)]
     report: Option<CaptureReport>,
     /// 要用扩展屏的会话。失败的只记着状态，不再占着屏
@@ -286,7 +284,7 @@ impl Wanted {
         self.failed = None;
         self.linger = None;
         if on {
-            self.extensions.clear();
+            self.reduce_extensions(|extensions| extensions.clear());
             self.holders.insert(id);
         } else {
             self.holders.clear();
@@ -294,32 +292,29 @@ impl Wanted {
         tracing::info!(session_id = id, on, "privacy mode requested");
     }
 
-    fn join_session(&mut self, id: u64) {
-        let _joined = self.sessions.insert(id);
+    fn join_session(&mut self, id: u64) -> restore_guard::Owner {
+        self.sessions.insert(id);
         self.idle_since = None;
-        #[cfg(test)]
-        if _joined {
-            self.advance_restore_generation();
-            self.session_generations.insert(id, self.restore_generation);
-        }
+        self.advance_restore_generation();
+        self.session_generations.insert(id, self.restore_generation);
+        restore_guard::Owner::new(id, self.restore_generation)
     }
 
-    fn leave(&mut self, id: u64, now: Instant) {
+    fn leave(&mut self, id: u64, now: Instant) -> bool {
         let was_active = self.sessions.remove(&id);
-        #[cfg(test)]
         if was_active {
             self.session_generations.remove(&id);
             self.advance_restore_generation();
         }
         #[cfg(windows)]
-        if self.controls.desktops.remove(&id) {
-            displays_changed();
-        }
+        let desktop_removed = self.controls.desktops.remove(&id);
+        #[cfg(not(windows))]
+        let desktop_removed = false;
         #[cfg(windows)]
         if self.report.as_ref().is_some_and(|r| r.session_id == id) {
             self.report = None;
         }
-        self.extensions.remove(&id);
+        self.remove_extension(id);
         if self.holders.remove(&id) && self.holders.is_empty() {
             // 等 host::ending 先锁屏，或者给断线的控制端重连的时间。
             self.linger = Some(now + PRIVACY_HOLD_MAX);
@@ -327,6 +322,7 @@ impl Wanted {
         if was_active && self.sessions.is_empty() {
             self.idle_since = Some(now);
         }
+        desktop_removed
     }
 
     /// Apply desktop privacy after handshake confirmation (called by [`Lease::confirm_desktop`], never by session `join`)
@@ -343,9 +339,8 @@ impl Wanted {
     }
 
     fn set_usable(&mut self, usable: bool) {
-        #[cfg(test)]
         if self.usable != usable {
-            self.advance_restore_layout_generation();
+            self.advance_restore_generation();
         }
         self.usable = usable;
         #[cfg(windows)]
@@ -391,8 +386,7 @@ impl Wanted {
         if self.extension_layout == Some(layout) {
             return None;
         }
-        #[cfg(test)]
-        self.advance_restore_layout_generation();
+        self.advance_restore_generation();
         self.extension_layout = Some(layout);
         self.placement_pending = true;
         self.extensions.insert(id, Extension::Starting(now));
@@ -440,7 +434,7 @@ impl Wanted {
 
     fn set_extension(&mut self, id: u64, on: bool, layout: Option<ExtensionLayout>, now: Instant) {
         if !on {
-            self.extensions.remove(&id);
+            self.remove_extension(id);
             return;
         }
         if !self.sessions.contains(&id)
@@ -453,15 +447,13 @@ impl Wanted {
         }
         #[cfg(windows)]
         if self.controls.layout.is_some() {
-            self.extensions.insert(id, Extension::Failed);
+            self.reject_extension(id);
             return;
         }
         // 重复的打开请求不能推迟超时
         if matches!(self.extensions.get(&id), None | Some(Extension::Failed)) {
             // 已经在用的屏不能改大小，否则会打断别的会话。旧控制端仍可加入任意尺寸。
             if !self.extending() {
-                #[cfg(test)]
-                self.advance_restore_layout_generation();
                 self.extension_layout = layout;
                 self.placement_pending = layout.is_some();
                 #[cfg(windows)]
@@ -471,10 +463,9 @@ impl Wanted {
             } else if let Some(layout) = layout
                 && self.extension_layout.map(|l| l.size) != Some(layout.size)
             {
-                self.extensions.insert(id, Extension::Failed);
+                self.reject_extension(id);
                 return;
             }
-            #[cfg(test)]
             self.advance_restore_generation();
             self.extensions.insert(id, Extension::Starting(now));
         }
@@ -483,7 +474,7 @@ impl Wanted {
     /// 设备启用并不等于有第二块屏：采集列表里确认有独立的虚拟显示器才算成功。插拔时可能短暂消失。
     fn extension(&mut self, id: u64, ready: bool, now: Instant) -> ExtensionState {
         if !self.usable || !self.running {
-            self.extensions.remove(&id);
+            self.remove_extension(id);
             return ExtensionState::Unavailable;
         }
         if self.privacy(now) || self.on {
@@ -500,7 +491,7 @@ impl Wanted {
             }
             Extension::Starting(start) if now.duration_since(start) >= APPEAR_WAIT => {
                 tracing::warn!(session_id = id, "no independent virtual display appeared");
-                *state = Extension::Failed;
+                self.reject_extension(id);
                 self.poke();
                 ExtensionState::Failed
             }
@@ -666,9 +657,7 @@ fn displays_changed() {
 #[cfg(any(windows, target_os = "macos"))]
 fn fail_extension() {
     let mut w = HUB.wants.lock().unwrap();
-    for state in w.extensions.values_mut() {
-        *state = Extension::Failed;
-    }
+    w.fail_extensions();
     displays_changed();
 }
 
@@ -692,6 +681,7 @@ fn failed(w: &mut Wanted, detail: String) {
 /// 一个会话对虚拟显示器的需要（见模块说明）。丢掉时离开
 pub struct Lease {
     session_id: u64,
+    owner: restore_guard::Owner,
 }
 
 pub fn available() -> bool {
@@ -711,7 +701,7 @@ pub fn join(session_id: u64) -> Lease {
     #[cfg(target_os = "macos")]
     let privacy = curtain::usable();
     let mut w = HUB.wants.lock().unwrap();
-    w.join_session(session_id);
+    let owner = w.join_session(session_id);
     w.set_usable(usable);
     #[cfg(windows)]
     {
@@ -735,7 +725,7 @@ pub fn join(session_id: u64) -> Lease {
     }
     publish(&w);
     w.poke();
-    Lease { session_id }
+    Lease { session_id, owner }
 }
 
 impl Lease {
@@ -747,10 +737,12 @@ impl Lease {
             PrivacyPolicy::Automatic => true,
         }
     }
-
     /// 登记确认和应用默认值在同一把锁内：同时连上的第二个桌面一定能看到第一个的决定。
     pub(super) fn confirm_desktop(&self, presence: &ending::Slot, requested: bool) {
         let mut w = HUB.wants.lock().unwrap();
+        if !w.owns(self.owner) {
+            return;
+        }
         let first = presence.confirmed(self.session_id, true);
         #[cfg(windows)]
         {
@@ -766,12 +758,13 @@ impl Lease {
             w.poke();
         }
     }
-
     /// 转为仅观看时只撤销本会话的请求，不取消其他控制端的防窥。
     pub(super) fn release_control(&self) {
         let mut w = HUB.wants.lock().unwrap();
-        w.holders.remove(&self.session_id);
-        w.extensions.remove(&self.session_id);
+        if !w.owns(self.owner) {
+            return;
+        }
+        w.release_requests(self.session_id);
         #[cfg(windows)]
         if w.controls.desktops.remove(&self.session_id) && w.controls.desktops.is_empty() {
             w.controls.reset_desktop();
@@ -780,24 +773,27 @@ impl Lease {
         w.poke();
         displays_changed();
     }
-
     /// 控制端手动打开 / 关闭防窥模式。
     pub fn set_privacy(&self, on: bool) {
         let mut w = HUB.wants.lock().unwrap();
+        if !w.owns(self.owner) {
+            return;
+        }
         w.set_privacy(self.session_id, on, Instant::now());
         publish(&w);
         w.poke();
     }
-
     /// 为这个会话申请 / 释放无线扩展屏。管理线程改显示设置，会话独立地确认自己能采集到它
     pub(super) fn set_extension(&self, on: bool, layout: Option<ExtensionLayout>) {
         let mut w = HUB.wants.lock().unwrap();
+        if !w.owns(self.owner) {
+            return;
+        }
         w.set_extension(self.session_id, on, layout, Instant::now());
         w.poke();
         // 共用已有屏、尺寸冲突或防窥时可能没有系统显示事件。
         displays_changed();
     }
-
     pub fn extension_details(&self) -> (bool, Option<ExtensionPosition>) {
         let w = HUB.wants.lock().unwrap();
         if !matches!(
@@ -811,47 +807,47 @@ impl Lease {
             w.extension_layout.map(|layout| layout.position),
         )
     }
-
     pub fn position_extension(&self, position: ExtensionPosition) {
         let mut w = HUB.wants.lock().unwrap();
+        if !w.owns(self.owner) {
+            return;
+        }
         if w.position_extension(self.session_id, position, Instant::now()) {
             w.poke();
             displays_changed();
         }
     }
-
     pub fn orient_extension(&self, landscape: bool) -> Option<ExtensionResolution> {
         let mut w = HUB.wants.lock().unwrap();
+        w.owns(self.owner).then_some(())?;
         let size = w.orient_extension(self.session_id, landscape, Instant::now())?;
         w.poke();
         displays_changed();
         Some(size)
     }
-
     pub fn extension(&self, ready: bool) -> Option<ExtensionState> {
-        cfg!(any(windows, target_os = "macos")).then(|| {
-            HUB.wants
-                .lock()
-                .unwrap()
-                .extension(self.session_id, ready, Instant::now())
+        if !cfg!(any(windows, target_os = "macos")) {
+            return None;
+        }
+        let mut w = HUB.wants.lock().unwrap();
+        Some(if w.owns(self.owner) {
+            w.extension(self.session_id, ready, Instant::now())
+        } else {
+            ExtensionState::Off
         })
     }
-
     /// 防窥模式的状态；这个平台没有防窥模式时为 `None`（不告诉控制端，它就不显示这个开关）
     pub fn privacy(&self) -> Option<Privacy> {
         HAS_PRIVACY.then(|| HUB.privacy.borrow().clone())
     }
-
     /// 防窥模式的状态变了
     pub fn privacy_changes(&self) -> watch::Receiver<Privacy> {
         HUB.privacy.subscribe()
     }
-
     /// 改过显示设置了（会话马上重新列出显示器）
     pub fn display_changes(&self) -> watch::Receiver<u64> {
         HUB.displays.subscribe()
     }
-
     /// 能补一块虚拟显示器（会话开始时没有显示器的话值得等它，见 [`APPEAR_WAIT`]）
     pub fn can_fill_in(&self) -> bool {
         HUB.wants.lock().unwrap().usable
@@ -870,10 +866,10 @@ impl Lease {
                 Some([d]) if Some(d.name.as_str()) == _fill_in => Capture::VirtualOnly,
                 _ => Capture::Other,
             };
-            HUB.wants
-                .lock()
-                .unwrap()
-                .report_displays(self.session_id, capture, Instant::now());
+            let mut w = HUB.wants.lock().unwrap();
+            if w.owns(self.owner) {
+                w.report_displays(self.session_id, capture, Instant::now());
+            }
         }
     }
 }
@@ -881,9 +877,10 @@ impl Lease {
 impl Drop for Lease {
     fn drop(&mut self) {
         let mut w = HUB.wants.lock().unwrap();
-        let extended = w.extensions.contains_key(&self.session_id);
-        w.leave(self.session_id, Instant::now());
-        if extended && w.extending() {
+        let Some(notify) = w.depart(self.owner, Instant::now()) else {
+            return;
+        };
+        if notify {
             displays_changed();
         }
         publish(&w);
