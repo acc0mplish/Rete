@@ -90,6 +90,7 @@ for (const lang of ["en", "ko"] as const) {
     ]) {
       const html = renderDraft(address);
       assert.ok(html.includes(expected));
+      assert.doesNotMatch(html, /data-relay-reason="controller-unsupported"/);
       for (const other of [scheme, urlParts, port443]) {
         if (other !== expected) assert.ok(!html.includes(other));
       }
@@ -97,9 +98,36 @@ for (const lang of ["en", "ko"] as const) {
         assert.ok(!html.includes(rawPart));
       }
     }
+    assert.doesNotMatch(renderDraft(":443"), /data-relay-reason="controller-unsupported"/);
     assert.equal(renderDraft("draft-relay.invalid:3478"), "");
   });
 }
+
+test("TCP-only drafts retain scheme guidance and show a localized controller limitation", () => {
+  const renderDraft = (address: string, lang: ModuleLang) =>
+    renderToStaticMarkup(createElement(view.RelayDraftHint, { address, lang }));
+  const reason = /<([a-z][\w-]*)\b[^>]*\bdata-relay-reason="controller-unsupported"[^>]*>(.*?)<\/\1>/gs;
+
+  for (const address of ["tcp://draft-relay.invalid:443", " \tTcP://draft-relay.invalid:443"]) {
+    const messages = (["en", "ko"] as const).map((lang) => {
+      const html = renderDraft(address, lang);
+      const nodes = [...html.matchAll(reason)];
+      assert.equal(nodes.length, 1, lang);
+      assert.ok(html.replace(nodes[0][0], "").includes(copy("relayGuide.scheme", lang)));
+      assert.ok(!html.includes("draft-relay.invalid"));
+      return nodes[0][2].replace(/<[^>]*>/g, "");
+    });
+    const [en, ko] = messages;
+    for (const term of [/\bthis version\b|\bcurrent\b/i, /controller/i, /TCP-only/i, /host/i, /private relay/i]) {
+      assert.match(en, term);
+    }
+    assert.match(en, /does not support|lacks|unsupported|cannot|doesn(?:'|&#x27;)t support/i);
+    assert.match(en, /need|requir|must/i);
+    assert.match(ko, /TCP/);
+    assert.match(ko, /[가-힣]/);
+    assert.notEqual(ko, en);
+  }
+});
 
 test("opt-in diagnostics render fixed localized compatibility reasons and preserve the original guide", () => {
   const problem = { kind: "incompatible", server: 1, client: 2 } as const;

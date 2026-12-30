@@ -1,12 +1,17 @@
 import type { Problem } from "../lib/api";
 import { moduleText, type ModuleLang } from "../lib/module-i18n";
 import type { RelayCompatibilityObservation, RelayCompatibilityReason } from "../lib/relay-compatibility";
-import { observedRelayCompatibility, relayDiagnosis, relayDraftHint } from "../lib/relay-diagnostics";
+import { observedRelayCompatibility, relayDiagnosis, relayDraftCompatibilityReason, relayDraftHint } from "../lib/relay-diagnostics";
 import "./relayDiagnostics.css";
 
 const compatibilityCopy: Record<RelayCompatibilityReason, Record<ModuleLang, string>> = {
   "policy-denied": { en: "Public relays are blocked by policy.", ko: "정책에 따라 공개 중계를 사용할 수 없습니다." },
   "device-unsupported": { en: "The device does not support TCP-only relay.", ko: "기기가 TCP 전용 중계를 지원하지 않습니다." },
+  "controller-unsupported": {
+    en: "This version of the controller does not support TCP-only relay. Both the host and the private relay would also need to support it.",
+    ko: "이 버전의 제어기는 TCP 전용 중계를 지원하지 않습니다. 이 방식을 사용하려면 호스트와 전용 중계도 모두 지원해야 합니다.",
+  },
+  "host-unsupported": { en: "The host does not support TCP-only relay.", ko: "호스트가 TCP 전용 중계를 지원하지 않습니다." },
   "server-unsupported": { en: "The server does not support TCP-only relay.", ko: "서버가 TCP 전용 중계를 지원하지 않습니다." },
   "version-incompatible": { en: "The relay version is incompatible.", ko: "중계 버전이 호환되지 않습니다." },
   "trust-expired": { en: "Relay trust has expired.", ko: "중계 신뢰가 만료되었습니다." },
@@ -47,6 +52,15 @@ export function RelayDiagnostics({ problem, lang, web, compatibility }: {
 export function RelayDraftHint({ address, lang }: { address: string; lang: ModuleLang }) {
   const hint = relayDraftHint(address);
   if (hint === null) return null;
-
-  return <div className="field-hint">{moduleText(`relayGuide.${hint}`, lang)}</div>;
+  const reason = relayDraftCompatibilityReason(address);
+  return (
+    <>
+      <div className="field-hint">{moduleText(`relayGuide.${hint}`, lang)}</div>
+      {reason !== null && (
+        <div className="field-hint" data-relay-reason={reason}>
+          {compatibilityCopy[reason][lang]}
+        </div>
+      )}
+    </>
+  );
 }

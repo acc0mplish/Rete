@@ -57,6 +57,10 @@ export function relayDraftHint(address: string): "scheme" | "urlParts" | "port44
   return Number(port) === 443 ? "port443" : null;
 }
 
+export function relayDraftCompatibilityReason(address: string): "controller-unsupported" | null {
+  return address.trimStart().toLowerCase().startsWith("tcp://") ? "controller-unsupported" : null;
+}
+
 type WebLoginObservation = "ready" | "authentication" | "unreachable";
 type DirectObservation = "ready" | Extract<Problem["kind"],
   "pairingRequired" | "pairingFailed" | "pairingUnavailable" | "hostKeyChanged" |

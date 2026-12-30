@@ -66,6 +66,62 @@ async def verify(page, lang, web):
     return unknown, denied
 
 
+async def verify_draft(page, lang):
+    main = page.locator("main")
+    extra = main.locator('[data-relay-reason="controller-unsupported"]')
+
+    async def render(address):
+        await page.evaluate("args => window.renderRelayDraft(...args)", [lang, address])
+
+    await render("https://relay-fixture.invalid:443")
+    await expect(main).not_to_have_text("")
+    await expect(extra).to_have_count(0)
+    scheme_guidance = await main.inner_text()
+    for address in ("tcp://relay-fixture.invalid:443", "  TcP://relay-fixture.invalid:443"):
+        await render(address)
+        await expect(main).to_contain_text(scheme_guidance)
+        await expect(extra).to_be_visible()
+        await expect(extra).to_contain_text("TCP")
+        if await page.evaluate("document.documentElement.scrollWidth > innerWidth"):
+            raise AssertionError("Relay draft guidance overflows the viewport")
+    controller_guidance = await extra.inner_text()
+    for address in ("relay-fixture.invalid:443", "udp://relay-fixture.invalid:443"):
+        await render(address)
+        await expect(main).not_to_have_text("")
+        await expect(extra).to_have_count(0)
+    await render(":443")
+    await expect(extra).to_have_count(0)
+    return controller_guidance
+
+
+async def verify_admissions(page):
+    complete = dict(tcpOnlyRequested=True, controller="supported", host="supported",
+                    server="supported", privateOnly=True, routeScope="private",
+                    version="compatible", trust="verified", authentication="verified")
+    cases = [
+        (complete, "review-required", ["spec-review-required"]),
+        (dict(complete, privateOnly=False, device="supported"),
+         "review-required", ["spec-review-required"]),
+        (dict(complete, device="unsupported"), "denied", ["device-unsupported"]),
+        (dict(complete, controller="unsupported"), "denied", ["controller-unsupported"]),
+        (dict(complete, host="unsupported"), "denied", ["host-unsupported"]),
+        (dict(complete, routeScope="public", device="unsupported", controller="unsupported",
+              host="unsupported", server="unsupported", version="incompatible",
+              trust="mismatch", authentication="failed"), "denied",
+         ["policy-denied", "device-unsupported", "controller-unsupported", "host-unsupported",
+          "server-unsupported", "version-incompatible", "trust-mismatch", "authentication-failed"]),
+        (dict(complete, tcpOnlyRequested=False, controller="unsupported"), "not-requested", []),
+    ]
+    for field in complete:
+        incomplete = dict(complete, device="supported")
+        del incomplete[field]
+        cases.append((incomplete, "unknown", ["evidence-missing"]))
+    for observation, verdict, reasons in cases:
+        actual = await page.evaluate("observation => window.evaluateRelayCompatibility(observation)", observation)
+        if actual != {"verdict": verdict, "reasons": reasons}:
+            raise AssertionError((observation, actual, verdict, reasons))
+
+
 async def main():
     process = await asyncio.create_subprocess_exec(
         "node", "--input-type=module", "--eval", BUILD,
@@ -112,11 +168,16 @@ async def main():
             page.on("pageerror", lambda error: unexpected.append(str(error)))
             await page.goto(ORIGIN + "/")
             await page.wait_for_function("typeof window.renderRelayCompatibility === 'function'")
-            for web in (False, True):
-                english = await verify(page, "en", web)
-                korean = await verify(page, "ko", web)
-                if any(en == ko for en, ko in zip(english, korean)):
-                    raise AssertionError("Expected distinct Korean and English text")
+            for width in (320, 1280):
+                await page.set_viewport_size({"width": width, "height": 800})
+                for web in (False, True):
+                    english = await verify(page, "en", web)
+                    korean = await verify(page, "ko", web)
+                    if any(en == ko for en, ko in zip(english, korean)):
+                        raise AssertionError("Expected distinct Korean and English text")
+                if await verify_draft(page, "en") == await verify_draft(page, "ko"):
+                    raise AssertionError("Expected localized TCP-only draft guidance")
+            await verify_admissions(page)
             if unexpected:
                 raise AssertionError(unexpected)
         finally:
