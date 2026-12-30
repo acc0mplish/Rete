@@ -313,6 +313,24 @@
   gap: 4px;
 }
 
+.rete-next .rete-side .devices .card-head:has(> .ghost-btn[aria-haspopup="dialog"]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+.rete-next .rete-side .devices .card-head:has(> .ghost-btn[aria-haspopup="dialog"]) > .card-title {
+  grid-column: 1; grid-row: 1; min-width: 0;
+}
+.rete-next .rete-side .devices .card-head:has(> .ghost-btn[aria-haspopup="dialog"]) > .icon-btn {
+  grid-column: 2; grid-row: 1;
+}
+.rete-next .rete-side .devices .card-head:has(> .ghost-btn[aria-haspopup="dialog"]) > .ghost-btn[aria-haspopup="dialog"] {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  justify-self: start;
+  max-width: 100%; min-width: 0; white-space: normal; overflow-wrap: break-word; text-align: start;
+}
+
 .rete-next .rete-side .devices .card-title {
   gap: 6px;
   color: var(--rh-text);
