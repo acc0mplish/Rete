@@ -136,7 +136,7 @@ test("PRD-461 GitHub closure cannot bypass any original hard or partial prerequi
 test("PRD-461 preserves unselected dependencies, exclusions, and release gates", () => {
   const catalog = structuredClone(list);
   const management = catalog.issues["GH-54"];
-  const letters = ["a", "b", "c"];
+  const letters = ["a", "b", "c", "d"];
   assert.deepEqual(Object.keys(management.parts), letters);
   for (const letter of letters) {
     assert.equal(Object.hasOwn(management.parts[letter], "after"), false, `GH-54${letter}`);

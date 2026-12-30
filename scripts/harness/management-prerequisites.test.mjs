@@ -40,13 +40,39 @@ const parts = {
       "docs/prd/PRD-663-operations.md",
     ],
   },
+  d: {
+    title: "Local organization directory, recovery and scoped console checks",
+    scope: [
+      "integration/management/organization/",
+      "integration/management/organization-directory.test.mjs",
+      "integration/management/organization-recovery.test.mjs",
+      "integration/management/organization-roles.test.mjs",
+      "integration/management/organization-jobs.test.mjs",
+      "integration/management/organization-registry.test.mjs",
+      "integration/management/organization-console.test.mjs",
+      "integration/management/organization-console.md",
+      "client/management/organizationAccess.ts",
+      "client/src/components/management/OrganizationAccess.tsx",
+      "client/src/components/management/organizationAccess.css",
+      "client/src/components/management/OrganizationView.tsx",
+      "client/tests/management/organization-access.test.ts",
+      "client/tests/browser/check_organization_access.py",
+      "client/tests/browser/organization-access.js",
+      "docs/prd/PRD-677-operations.md",
+      "docs/prd/PRD-678-operations.md",
+      "docs/prd/PRD-679-operations.md",
+      "docs/prd/PRD-680-operations.md",
+      "docs/prd/PRD-681-operations.md",
+      "docs/prd/PRD-682-operations.md",
+    ],
+  },
 };
 const entries = Object.entries(parts);
 const ids = entries.map(([letter]) => epic + letter);
 const graphFor = (catalog) =>
   collect(paths, (path) => path === LIST ? JSON.stringify(catalog) : docs.get(path)).issues;
 
-test("PRD-660 registers exactly three synthetic GH-54 prerequisites with precise scopes", () => {
+test("PRD-676 registers exactly four synthetic GH-54 prerequisites with precise scopes", () => {
   const catalog = structuredClone(list);
   const graph = graphFor(catalog);
   const parent = graph.get(epic);
@@ -79,7 +105,7 @@ test("PRD-660 registers exactly three synthetic GH-54 prerequisites with precise
   }
 });
 
-test("PRD-660 local prerequisite completion keeps the epic open and preserves the M3 gate", () => {
+test("PRD-676 local prerequisite completion keeps the epic open and preserves the M3 gate", () => {
   const catalog = structuredClone(list);
   const definitions = catalog.issues[epic].parts;
   catalog.githubStates["54"] = "OPEN";

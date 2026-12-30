@@ -1,5 +1,9 @@
 mod common;
 
+#[path = "managed_policy_lifecycle/deadline.rs"]
+mod deadline;
+#[path = "managed_policy_lifecycle/revocation.rs"]
+mod revocation;
 #[path = "managed_policy_lifecycle/session.rs"]
 mod session;
 
