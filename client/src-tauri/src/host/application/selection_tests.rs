@@ -19,13 +19,7 @@ struct Window {
     title: &'static str,
 }
 
-#[derive(Debug, Default, PartialEq, Eq)]
-struct Pending {
-    inputs: Vec<&'static str>,
-    frames: Vec<&'static str>,
-}
-
-fn offer(selection: &mut Selection<Window, Pending>, native_id: u32) -> u32 {
+fn offer(selection: &mut Selection<Window, u32>, native_id: u32) -> u32 {
     selection.offer(|id| Window { id, native_id, title: "Same name" }).unwrap().id
 }
 
@@ -35,10 +29,10 @@ fn closed_window_id_cannot_resolve_to_same_name_replacement() {
     let old = offer(&mut selection, 11);
     let another = offer(&mut selection, 12);
     assert!(matches!(selection.lookup(old, true), Lookup::Offered(w) if w.native_id == 11));
-    selection.select(old, Pending::default());
+    selection.select(old, 11);
     assert!(matches!(selection.lookup(another, true), Lookup::Missing));
 
-    drop(selection.invalidate());
+    assert_eq!(selection.invalidate(), Some(11));
     assert!(matches!(selection.lookup(old, true), Lookup::Missing));
 
     let replacement = offer(&mut selection, 21);
@@ -50,34 +44,20 @@ fn closed_window_id_cannot_resolve_to_same_name_replacement() {
 }
 
 #[test]
-fn lock_and_close_detach_pending_data_and_require_a_fresh_selection() {
-    for locked in [false, true] {
-        let mut selection = Selection::new();
-        let old = offer(&mut selection, 11);
-        assert!(matches!(selection.lookup(old, false), Lookup::Locked));
-        selection.select(old, Pending::default());
-        let pending = selection.active_mut().unwrap();
-        pending.inputs.push("old-input");
-        pending.frames.push("old-frame");
-        assert!(matches!(selection.lookup(old, true),
-            Lookup::Current(pending) if pending.frames == ["old-frame"]));
-        if locked {
-            assert!(matches!(selection.lookup(old, false), Lookup::Locked));
-        }
+fn lock_rejects_even_the_current_owner_and_reoffer_gets_a_fresh_id() {
+    let mut selection = Selection::new();
+    let old = offer(&mut selection, 11);
+    assert!(matches!(selection.lookup(old, false), Lookup::Locked));
+    selection.select(old, 11);
+    assert!(matches!(selection.lookup(old, true), Lookup::Current(&11)));
+    assert!(matches!(selection.lookup(old, false), Lookup::Locked));
 
-        let retired = selection.invalidate().unwrap();
-        assert_eq!(retired.inputs, ["old-input"]);
-        assert_eq!(retired.frames, ["old-frame"]);
-        assert!(selection.active().is_none());
-        assert!(selection.invalidate().is_none());
-        assert!(matches!(selection.lookup(old, true), Lookup::Missing));
-
-        let new = offer(&mut selection, 11);
-        assert_ne!(new, old);
-        assert!(matches!(selection.lookup(old, true), Lookup::Missing));
-        selection.select(new, Pending::default());
-        selection.active_mut().unwrap().frames.push("new-frame");
-        assert!(matches!(selection.lookup(new, true),
-            Lookup::Current(pending) if pending.inputs.is_empty() && pending.frames == ["new-frame"]));
-    }
+    assert_eq!(selection.invalidate(), Some(11));
+    assert!(selection.active().is_none());
+    assert!(selection.invalidate().is_none());
+    let new = offer(&mut selection, 11);
+    assert_ne!(new, old);
+    assert!(matches!(selection.lookup(old, true), Lookup::Missing));
+    selection.select(new, 11);
+    assert!(matches!(selection.lookup(new, true), Lookup::Current(&11)));
 }

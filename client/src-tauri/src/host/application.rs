@@ -22,7 +22,10 @@ use super::{desktop, ending, power, session};
 
 #[path = "application/selection.rs"]
 mod selection;
+#[path = "application/window_lifecycle.rs"]
+mod window_lifecycle;
 use selection::{Lookup, Selection};
+use window_lifecycle::{RequestOwner, VideoAction, retire, video_action};
 
 struct Selected {
     target: Arc<Target>,
@@ -82,11 +85,12 @@ impl Application {
     }
 
     async fn clear(&mut self) {
-        if let Some(mut s) = self.selection.invalidate() {
+        retire(self.selection.invalidate(), |s| {
             s.target.retire();
             s.input.cancel();
+        }, |mut s| async move {
             Pipeline::suspend(&mut s.pipeline).await;
-        }
+        }).await;
         self.limit = 0;
     }
 
@@ -154,28 +158,29 @@ impl Application {
             first_seq: self.flows.get(0).unwrap().next_seq(),
             started: Instant::now(),
         });
+        self.report()?;
         self.sync_video().await;
-        self.report()
+        Ok(())
     }
 
     async fn sync_video(&mut self) {
         let settings = self.quality();
         let Some(s) = self.selection.active_mut() else { return };
-        if settings.video_paused {
-            Pipeline::suspend(&mut s.pipeline).await;
-        } else if let Some(p) = &s.pipeline {
-            p.update_settings(settings);
-        } else {
-            s.started = Instant::now();
-            s.pipeline = Some(Pipeline::start(pipeline::Config {
-                stream: 0,
-                display: Source::Window(s.target.clone()),
-                settings,
-                video: self.senders.video[0].clone(),
-                out: self.senders.out.clone(),
-                flow: self.flows.get(0).unwrap().clone(),
-                cursor: Arc::default(),
-            }));
+        match video_action(settings.video_paused, s.pipeline.is_some()) {
+            VideoAction::Suspend => Pipeline::suspend(&mut s.pipeline).await,
+            VideoAction::Update => s.pipeline.as_ref().unwrap().update_settings(settings),
+            VideoAction::Start => {
+                s.started = Instant::now();
+                s.pipeline = Some(Pipeline::start(pipeline::Config {
+                    stream: 0,
+                    display: Source::Window(s.target.clone()),
+                    settings,
+                    video: self.senders.video[0].clone(),
+                    out: self.senders.out.clone(),
+                    flow: self.flows.get(0).unwrap().clone(),
+                    cursor: Arc::default(),
+                }));
+            }
         }
     }
 
@@ -248,30 +253,26 @@ impl Platform for Application {
     }
 
     async fn request(&mut self, req: Request) -> Result<()> {
+        let owner = RequestOwner::new(self.identity.is_none(), self.selection.owner());
         if let Some(state) = self.selection.active().map(|s| s.target.state())
             && !matches!(state, State::Active | State::Inactive | State::Minimized)
         {
             self.list(state).await?;
-            // Never apply an in-flight selection to the replacement catalog.
-            // Session settings and clipboard acknowledgements still need dispatch.
-            if matches!(&req, Request::Application(_)) {
-                return Ok(());
-            }
         }
+        let current = self.selection.owner();
+        let owns = owner.owns(current);
         match req {
-            Request::Application(id) if self.identity.is_none() => match id {
+            Request::Application(id) if owner.can_choose(current) => match id {
                 Some(id) => self.select(id).await?,
                 None => self.list(State::Choose).await?,
             },
-            Request::ResizeApplication { id, size } if self.identity.is_none() => {
-                if let Some(s) = self.selection.active()
-                    && s.target.id == id
-                    && s.pipeline.is_some()
+            Request::ResizeApplication { id, size } if owns => {
+                if let Some(s) = self.selection.active().filter(|s| s.target.id == id && s.pipeline.is_some())
                 {
                     s.target.resize(size);
                 }
             }
-            Request::Input(events) => {
+            Request::Input(events) if owns => {
                 if let Some(s) = self.selection.active_mut() {
                     s.input.handle(events, &[DisplayInfo {
                         index: 0, name: String::new(), x: 0, y: 0,
@@ -283,16 +284,15 @@ impl Platform for Application {
                 self.settings = settings;
                 self.sync_video().await;
             }
-            Request::View(streams) => {
-                if self.selection.active().is_some()
-                    && let [v] = streams.as_slice()
+            Request::View(streams) if owns => {
+                if let [v] = streams.as_slice()
                     && v.display == 0
                 {
                     self.limit = v.max_short;
                     self.sync_video().await;
                 }
             }
-            Request::Keyframe(req) => {
+            Request::Keyframe(req) if owns => {
                 if let Some(p) = self.selection.active().and_then(|s| s.pipeline.as_ref())
                     && req.is_none_or(|(stream, _)| stream == 0)
                 {

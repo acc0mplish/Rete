@@ -49,6 +49,10 @@ impl<C, S> Selection<C, S> {
         self.active.as_ref().map(|(_, target)| target)
     }
 
+    pub(super) fn owner(&self) -> Option<u32> {
+        self.active.as_ref().map(|(id, _)| *id)
+    }
+
     pub(super) fn active_mut(&mut self) -> Option<&mut S> {
         self.active.as_mut().map(|(_, target)| target)
     }
