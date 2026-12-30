@@ -11,6 +11,10 @@ use super::{
 };
 use crate::host::virtual_display::{Privacy, update_input_protection};
 
+#[cfg(target_os = "linux")]
+#[path = "x11_release_lab.rs"]
+mod x11_release_lab;
+
 fn status(state: PrivacyState) -> Privacy {
     Privacy {
         state,
