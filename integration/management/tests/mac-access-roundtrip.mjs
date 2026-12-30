@@ -5,15 +5,22 @@ import { createMacPermissionTransition } from '../mac-permission-transition.mjs'
 
 export const common = { arch: 'arm64', space: 'enough', requiredMiB: 128 }
 
-export function macAccessRegistry(t) {
+export function macAccessRegistry(t, { db = ':memory:', generation = 2 } = {}) {
   const admin = { id: 'admin', role: 'admin', label: 'Admin', issuer: 'issuer', subject: 'a', sites: [] }
-  const device = { id: 'mac-fixture', name: 'Synthetic Mac', site: 'lab', generation: 2, fingerprint: 'a'.repeat(64) }
+  const device = { id: 'mac-fixture', name: 'Synthetic Mac', site: 'lab', generation, fingerprint: (generation === 2 ? 'a' : 'b').repeat(64) }
   const registry = createRegistry({
-    db: ':memory:', devices: [device], members: [admin],
+    db, devices: [device], members: [admin],
     organization: { id: 'org', label: 'Test' }, sites: [{ id: 'lab', label: 'Lab' }],
   })
-  t.after(() => registry.close())
+  let closed = false
+  function close() {
+    if (closed) return
+    registry.close()
+    closed = true
+  }
+  t.after(close)
   return {
+    close,
     body: sequence => ({ id: device.id, generation: device.generation, sequence, version: '1.0.0' }),
     submit: report => registry.report(device.fingerprint, report),
     transition: createMacPermissionTransition({ registry, admin, device }),

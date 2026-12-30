@@ -1,5 +1,8 @@
 use super::{Permissions, input_allowed, screen_allowed};
 
+#[path = "macos_readiness.rs"]
+pub(crate) mod readiness;
+
 #[cfg(test)]
 #[path = "macos_access_fixture.rs"]
 mod fixture;

@@ -1,6 +1,6 @@
 import { validPreflight } from './registry/preflight.mjs'
 import { reportDelayMs } from './registry/report-recovery.mjs'
-import { validateReport } from './registry/validation.mjs'
+import { fail, validateReport } from './registry/validation.mjs'
 
 // Compose the existing registry report from a current native preflight reply.
 // The native command has no evidence of actual use, denial, or restart need.
@@ -16,6 +16,56 @@ export function composeMacPermissionReport({ id, generation, sequence, version }
   }
   validateReport(report)
   return report
+}
+
+const statuses = ['granted', 'denied', 'restart-required', 'unknown']
+
+function permissionStatus(value) {
+  if (typeof value === 'boolean') return value ? 'granted' : 'unknown'
+  return statuses.includes(value) ? value : undefined
+}
+
+// Hand off a native boolean precheck or an explicit diagnostic using the same
+// preflight status vocabulary, always in the existing registry report format.
+export function composeMacPermissionStatusReport(body, common, check) {
+  const screen = permissionStatus(check?.screen)
+  const input = permissionStatus(check?.input)
+  if (!screen || !input) fail(400, 'invalid-report')
+  if (typeof check.screen === 'boolean' && typeof check.input === 'boolean') {
+    return composeMacPermissionReport(body, common, check)
+  }
+  const report = {
+    ...body,
+    os: 'macos',
+    preflight: {
+      arch: common?.arch,
+      space: common?.space,
+      requiredMiB: common?.requiredMiB,
+      screen,
+      input,
+    },
+  }
+  validateReport(report)
+  return report
+}
+
+function exactFields(value, fields) {
+  return value !== null && typeof value === 'object' &&
+    [Object.prototype, null].includes(Object.getPrototypeOf(value)) &&
+    Reflect.ownKeys(value).length === fields.length &&
+    fields.every(key => Object.hasOwn(value, key))
+}
+
+// Native diagnoses are valid only for the report tied to that preflight check.
+export function composeMacHostReadinessReport(body, common, diagnosis) {
+  if (!exactFields(diagnosis, ['scope', 'screen', 'input']) ||
+      !exactFields(diagnosis.scope, ['id', 'generation', 'sequence']) ||
+      !body || diagnosis.scope.id !== body.id || diagnosis.scope.generation !== body.generation ||
+      diagnosis.scope.sequence !== body.sequence ||
+      !statuses.includes(diagnosis.screen) || !statuses.includes(diagnosis.input)) {
+    fail(400, 'invalid-report')
+  }
+  return composeMacPermissionStatusReport(body, common, diagnosis)
 }
 
 function timestamp(value) {

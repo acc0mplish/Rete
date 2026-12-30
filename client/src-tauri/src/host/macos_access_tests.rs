@@ -17,14 +17,39 @@ fn mac_access_preflight_matrix() {
         })
         .collect();
 
-    if let Some(path) = std::env::var_os("RETE_MAC_ACCESS_EXPORT") {
+    export_fixture("RETE_MAC_ACCESS_EXPORT", &checks);
+}
+
+fn export_fixture(variable: &str, checks: &impl serde::Serialize) {
+    if let Some(path) = std::env::var_os(variable) {
         let output = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(path)
             .expect("create new synthetic fixture");
-        serde_json::to_writer(output, &checks).expect("write synthetic fixture");
+        serde_json::to_writer(output, checks).expect("write synthetic fixture");
     }
+}
+
+#[test]
+fn mac_host_readiness_native_output() {
+    use super::readiness::PermissionStatus::{Denied, Granted, RestartRequired, Unknown};
+
+    let cases = fixture::readiness_cases();
+    let expected = [
+        (Granted, Granted),
+        (Denied, RestartRequired),
+        (Unknown, RestartRequired),
+        (Granted, Granted),
+        (Granted, Unknown),
+        (Unknown, Granted),
+        (Granted, Granted),
+    ];
+    assert_eq!(cases.len(), expected.len());
+    for ((_, diagnosis), statuses) in cases.iter().zip(expected) {
+        assert_eq!((diagnosis.screen, diagnosis.input), statuses);
+    }
+    export_fixture("RETE_MAC_HOST_READINESS_EXPORT", &cases);
 }
 
 #[test]
@@ -33,9 +58,10 @@ fn mac_access_preflight_rechecks_both_permissions_without_reusing_grants() {
     let accessibility = Cell::new(true);
     let post_event = Cell::new(false);
     let read = || {
-        sample(|| screen.get(), || {
-            input_preflight(|| accessibility.get(), || post_event.get())
-        })
+        sample(
+            || screen.get(),
+            || input_preflight(|| accessibility.get(), || post_event.get()),
+        )
     };
     let result = read();
     assert!(result.screen && result.input);
@@ -49,5 +75,8 @@ fn mac_access_preflight_rechecks_both_permissions_without_reusing_grants() {
     let result = read();
     assert!(!result.screen && result.input);
 
-    assert!(input_preflight(|| true, || panic!("trusted process must skip fallback")));
+    assert!(input_preflight(
+        || true,
+        || panic!("trusted process must skip fallback")
+    ));
 }

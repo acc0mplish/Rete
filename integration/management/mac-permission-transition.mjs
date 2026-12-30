@@ -1,39 +1,9 @@
 import { isDeepStrictEqual } from 'node:util'
 import {
-  composeMacPermissionReport, projectMacPermissionReport,
+  composeMacHostReadinessReport, projectMacPermissionReport,
 } from './mac-permission-report.mjs'
-import { fail, validateReport } from './registry/validation.mjs'
 
-const statuses = ['granted', 'denied', 'restart-required', 'unknown']
-
-function permissionStatus(value) {
-  if (typeof value === 'boolean') return value ? 'granted' : 'unknown'
-  return statuses.includes(value) ? value : undefined
-}
-
-// Hand off a native boolean precheck or an explicit diagnostic using the same
-// preflight status vocabulary, always in the existing registry report format.
-export function composeMacPermissionStatusReport(body, common, check) {
-  const screen = permissionStatus(check?.screen)
-  const input = permissionStatus(check?.input)
-  if (!screen || !input) fail(400, 'invalid-report')
-  if (typeof check.screen === 'boolean' && typeof check.input === 'boolean') {
-    return composeMacPermissionReport(body, common, check)
-  }
-  const report = {
-    ...body,
-    os: 'macos',
-    preflight: {
-      arch: common?.arch,
-      space: common?.space,
-      requiredMiB: common?.requiredMiB,
-      screen,
-      input,
-    },
-  }
-  validateReport(report)
-  return report
-}
+export { composeMacPermissionStatusReport } from './mac-permission-report.mjs'
 
 function storedPreflight(history, sequence) {
   const value = history?.find(row => row.sequence === sequence)?.preflight
@@ -127,5 +97,9 @@ export function createMacPermissionTransition({ registry, admin, device }) {
     return { accepted: true, state: state() }
   }
 
-  return { state, submit }
+  function submitReadiness(body, common, diagnosis) {
+    return submit(composeMacHostReadinessReport(body, common, diagnosis))
+  }
+
+  return { state, submit, submitReadiness }
 }
