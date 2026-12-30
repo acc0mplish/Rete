@@ -7,7 +7,6 @@ import { serveTeam } from './https-handler.mjs'
 import { createTlsMaterial, loadAssets } from './https-material.mjs'
 
 const host = '127.0.0.1'
-const apiPath = '/synthetic/organization/teams'
 const csp = "default-src 'none'; script-src 'self'; style-src 'self'; " +
   "connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
@@ -32,7 +31,7 @@ async function readControl(fixture) {
   if (pending !== '') throw new Error('Incomplete control input')
 }
 
-function responder(fixture, assets, bootstrap, origin) {
+function responder(fixture, assets, bootstrap, origin, apiPath, serveApi) {
   const authority = new URL(origin).host
   let bootstrapState = 'pending'
   return async (req, res) => {
@@ -44,7 +43,7 @@ function responder(fixture, assets, bootstrap, origin) {
       return res.writeHead(403).end()
     }
     if (req.url === apiPath) {
-      return await serveTeam(req, res, origin, fixture.endpoint)
+      return await serveApi(req, res, origin, fixture.endpoint)
     }
 
     const asset = assets.get(req.url)
@@ -79,7 +78,7 @@ function responder(fixture, assets, bootstrap, origin) {
   }
 }
 
-async function run(directory) {
+async function run(directory, scopedDevices) {
   const cleanups = []
   const t = { after: callback => cleanups.push(callback) }
   const sockets = new Set()
@@ -105,7 +104,18 @@ async function run(directory) {
   try {
     const assets = await loadAssets(directory)
     const { key, cert, pin } = await createTlsMaterial(t)
-    const fixture = await setup(t)
+    let apiPath = '/synthetic/organization/teams'
+    let serveApi = serveTeam
+    let createFixture = setup
+    if (scopedDevices) {
+      const { serveDevices } = await import('./https-handler.mjs')
+      const { deviceHttpsFixture } = await import('../scoped-devices/fixture.mjs')
+      if (typeof serveDevices !== 'function') throw new Error('Missing device HTTPS handler')
+      apiPath = '/synthetic/organization/devices'
+      serveApi = serveDevices
+      createFixture = deviceHttpsFixture
+    }
+    const fixture = await createFixture(t)
     if (stopped) return
 
     const bootstrap = Buffer.from(randomBytes(32).toString('base64url'))
@@ -132,7 +142,7 @@ async function run(directory) {
     if (stopped) return
 
     const origin = `https://${host}:${server.address().port}`
-    respond = responder(fixture, assets, bootstrap, origin)
+    respond = responder(fixture, assets, bootstrap, origin, apiPath, serveApi)
     await writeControl({ origin, pin, bootstrap: bootstrap.toString(), now: fixture.clock() })
     const control = readControl(fixture).then(terminate, fail)
     await done
@@ -157,10 +167,12 @@ async function run(directory) {
 }
 
 try {
-  if (process.argv.length !== 3 || !fstatSync(0).isFIFO() || !fstatSync(1).isFIFO()) {
+  const scopedDevices = process.argv.length === 4 && process.argv[3] === '--scoped-devices'
+  if ((process.argv.length !== 3 && !scopedDevices) ||
+      !fstatSync(0).isFIFO() || !fstatSync(1).isFIFO()) {
     throw new Error('Expected private control pipes and fixture asset directory')
   }
-  await run(process.argv[2])
+  await run(process.argv[2], scopedDevices)
 } catch {
   process.exitCode = 1
 }

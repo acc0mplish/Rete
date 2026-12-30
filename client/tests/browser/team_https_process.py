@@ -118,9 +118,9 @@ def _fixture_process(node, arguments, *, stdin, tmpdir=None):
                 process.stdout.close()
 
 
-def _write_assets(node, directory):
+def _write_assets(node, directory, bundle=TEAM_BUNDLE):
     with _fixture_process(
-        node, ["--input-type=module", "-e", TEAM_BUNDLE], stdin=subprocess.DEVNULL
+        node, ["--input-type=module", "-e", bundle], stdin=subprocess.DEVNULL
     ) as process:
         assets = _object(_read_output(
             process.stdout, limit=BUNDLE_LIMIT, deadline=time.monotonic() + BUILD_TIMEOUT
@@ -166,7 +166,7 @@ def _ready(process):
 
 
 @contextmanager
-def team_server():
+def team_server(*, _scoped_devices=False):
     """Yield private ready metadata and the acknowledged revoke operation."""
     executable = shutil.which("node")
     if executable is None:
@@ -175,9 +175,11 @@ def team_server():
     with tempfile.TemporaryDirectory(prefix="rete-team-https-") as directory:
         root = Path(directory).resolve()
         root.chmod(0o700)
-        _write_assets(node, root)
+        bundle = TEAM_BUNDLE.replace("organization-team-https.js", "scoped-devices/https-page.js")
+        _write_assets(node, root, bundle if _scoped_devices else TEAM_BUNDLE)
+        mode = ["--scoped-devices"] if _scoped_devices else []
         with _fixture_process(
-            node, [str(SERVER), str(root)], stdin=subprocess.PIPE, tmpdir=root
+            node, [str(SERVER), str(root), *mode], stdin=subprocess.PIPE, tmpdir=root
         ) as process:
             ready = _ready(process)
 

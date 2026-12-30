@@ -3,6 +3,7 @@ import type { InventoryError, ManagementSession, Option, OrganizationViewProps }
 import { useOrganizationNavigation } from "./OrganizationNavigation.tsx";
 import { OrganizationAccess, useOrganizationAccessEnabled } from "./OrganizationAccess.tsx";
 import { TeamPanel, useTeamPanelEnabled } from "./teams/TeamPanel.tsx";
+import { DevicePanel, useDevicePanelEnabled } from "./scopedDevices/DevicePanel.tsx";
 import "./organization.css";
 const KST_TIME_ZONE = "Asia/Seoul";
 
@@ -299,20 +300,19 @@ function OrganizationContent({
 }) {
   const showAccess = useOrganizationAccessEnabled(session) && !refreshing;
   const showTeams = useTeamPanelEnabled() && session.permissions.organization && !refreshing;
-  const membersPanel = showAccess || showTeams
+  const showDevices = useDevicePanelEnabled() && !refreshing && session.permissions.organization &&
+    session.permissions.clients && session.principal.role === "admin";
+  const membersPanel = showAccess || showTeams || showDevices
     ? <>{memberScopes}{showAccess && <OrganizationAccess session={session} />}
-        {showTeams && <TeamPanel session={session} />}</>
+        {showTeams && <TeamPanel session={session} />}{showDevices && <DevicePanel session={session} />}</>
     : memberScopes;
   const { navigation, destination, showNavigation } = useOrganizationNavigation({
     asset: assetLookup,
-    health: groupHealth,
-    review: siteReviewQueue,
+    health: groupHealth, review: siteReviewQueue,
     onboarding: onboardingQueue,
     retired: retiredInventory,
-    enrollment: enrollmentAudit,
-    members: membersPanel,
-    receipts: receiptHistory,
-    service: serviceAuditSummary,
+    enrollment: enrollmentAudit, members: membersPanel,
+    receipts: receiptHistory, service: serviceAuditSummary,
   }, session.permissions.organization && session.principal.role === "admin");
   const organizationName = session.organization.label.trim() || "이름 없는 조직";
   const organizationId = session.organization.id.trim() || "—";

@@ -1,13 +1,18 @@
 import { incoming, origin as fixtureOrigin } from '../oidc-fixture.mjs'
+import { deviceErrors } from '../scoped-devices/endpoint.mjs'
+import { parseDeviceCommand } from '../scoped-devices/wire.mjs'
 
 const path = '/synthetic/organization/teams'
+const devicePath = '/synthetic/organization/devices'
 const bodyLimit = 4096
 const allowedHeaders = new Set([
   'host', 'connection', 'content-length', 'content-type', 'cookie', 'origin', 'referer',
   'accept', 'accept-encoding', 'accept-language', 'cache-control', 'pragma', 'priority',
   'sec-ch-ua', 'sec-ch-ua-mobile', 'sec-ch-ua-platform', 'sec-fetch-dest',
-  'sec-fetch-mode', 'sec-fetch-site', 'user-agent', 'x-rete-team-action',
+  'sec-fetch-mode', 'sec-fetch-site', 'user-agent',
 ])
+const teamHeader = 'x-rete-team-action'
+const deviceHeader = 'x-rete-device-action'
 const errors = {
   400: 'invalid-team-request',
   401: 'organization-login-required',
@@ -34,10 +39,10 @@ function matchesHeaders(fields, raw, distinct) {
   })
 }
 
-function browserHeaders(req) {
+function browserHeaders(req, actionHeader) {
   const { rawHeaders } = req
   if (!Array.isArray(rawHeaders) || rawHeaders.length % 2 !== 0 ||
-      rawHeaders.length > allowedHeaders.size * 2) return
+      rawHeaders.length > (allowedHeaders.size + 1) * 2) return
 
   const raw = new Map()
   let length = 0
@@ -47,7 +52,7 @@ function browserHeaders(req) {
         typeof value !== 'string' || value.length > 2048 || /[^\x20-\x7e]/.test(value)) return
     const key = name.toLowerCase()
     length += name.length + value.length + 4
-    if (length > 8192 || raw.has(key) || !allowedHeaders.has(key)) return
+    if (length > 8192 || raw.has(key) || (!allowedHeaders.has(key) && key !== actionHeader)) return
     raw.set(key, value)
   }
 
@@ -58,7 +63,7 @@ function browserHeaders(req) {
   return raw
 }
 
-function sameOrigin(req, headers, origin) {
+function sameOrigin(req, headers, origin, actionHeader, action) {
   const match = /^https:\/\/(127\.0\.0\.1:([1-9][0-9]{0,4}))$/.exec(origin)
   if (!match || match[0] !== origin || Number(match[2]) > 65535 ||
       headers.get('host') !== match[1] || req.socket?.encrypted !== true) return false
@@ -69,7 +74,7 @@ function sameOrigin(req, headers, origin) {
   return headers.get('sec-fetch-site') === 'same-origin' &&
     headers.get('sec-fetch-mode') === 'cors' &&
     (!headers.has('sec-fetch-dest') || headers.get('sec-fetch-dest') === 'empty') &&
-    headers.get('x-rete-team-action') === (read ? 'read' : 'change')
+    headers.get(actionHeader) === action
 }
 
 function bodyLength(method, headers) {
@@ -104,9 +109,11 @@ async function readBody(req, length) {
 
 export async function serveTeam(req, res, origin, endpoint) {
   if (req.url !== path || !['GET', 'POST'].includes(req.method)) return reply(res, 400)
-  const headers = browserHeaders(req)
+  const headers = browserHeaders(req, teamHeader)
   if (!headers) return reply(res, 400)
-  if (!sameOrigin(req, headers, origin)) return reply(res, 403)
+  if (!sameOrigin(req, headers, origin, teamHeader, req.method === 'GET' ? 'read' : 'change')) {
+    return reply(res, 403)
+  }
   const length = bodyLength(req.method, headers)
   if (length === undefined) return reply(res, 400)
   const body = await readBody(req, length)
@@ -130,4 +137,34 @@ export async function serveTeam(req, res, origin, endpoint) {
   if (result?.status === 200) return reply(res, 200, result.body)
   const status = result?.status
   return reply(res, Number.isInteger(status) && Object.hasOwn(errors, status) ? status : 409)
+}
+
+export async function serveDevices(req, res, origin, endpoint) {
+  const reject = status => {
+    res.setHeader('Connection', 'close')
+    return reply(res, status, { error: deviceErrors[status] })
+  }
+  if (req.url !== devicePath || req.method !== 'POST') return reject(400)
+  const headers = browserHeaders(req, deviceHeader)
+  if (!headers) return reject(400)
+  if (!sameOrigin(req, headers, origin, deviceHeader, 'review')) return reject(403)
+  const length = bodyLength(req.method, headers)
+  if (length === undefined) return reject(400)
+  const body = await readBody(req, length)
+  if (body === undefined || req.complete !== true) return reject(400)
+  const command = parseDeviceCommand(body)
+  if (!command) return reject(400)
+
+  let result
+  try {
+    result = await endpoint(req, command)
+  } catch {
+    return reject(409)
+  }
+  if (result?.status === 200) return reply(res, 200, result.body)
+  const status = result?.status
+  if (Number.isInteger(status) && Object.hasOwn(deviceErrors, status)) {
+    return reply(res, status, { error: deviceErrors[status] })
+  }
+  return reject(409)
 }
