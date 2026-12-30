@@ -72,6 +72,21 @@ fn input_report(mut status: Privacy, required: bool) -> Privacy {
     status
 }
 
+// dispatch emits ReleaseHeld only for a ticket that was admitted and then
+// lost. With no ticket, the caller releases input held from an earlier batch
+// before dispatching, and lets dispatch forward only unplugs.
+fn release_before_dispatch(
+    ticket: Option<&ProtectedInput>,
+    gamepad_active: bool,
+    state: PrivacyState,
+    events: &[InputEvent],
+) -> bool {
+    ticket.is_none()
+        && (gamepad_active
+            || state == PrivacyState::On
+            || events.contains(&InputEvent::ReleaseAll))
+}
+
 impl Desktop {
     pub(super) fn requires_input_protection(&self) -> bool {
         required_for_desktop(
@@ -141,11 +156,12 @@ impl Desktop {
             let status = self.privacy_changes.borrow().clone();
             self.observe_input_epoch(status.input_epoch);
             let ticket = admit_input(&self.privacy_changes, &status);
-            if ticket.is_none()
-                && (self.protected_gamepad_active
-                    || status.state == PrivacyState::On
-                    || events.contains(&InputEvent::ReleaseAll))
-            {
+            if release_before_dispatch(
+                ticket.as_ref(),
+                self.protected_gamepad_active,
+                status.state,
+                &events,
+            ) {
                 self.release_protected_input();
             }
             let admitted = protection_cleanup::dispatch(&events, ticket.as_ref(), |action| {

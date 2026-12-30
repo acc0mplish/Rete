@@ -112,6 +112,81 @@ fn denied_batch_only_dispatches_each_requested_unplug() {
     );
 }
 
+fn caller_dispatch(
+    events: &[InputEvent],
+    ticket: Option<&ProtectedInput>,
+    gamepad_active: bool,
+    state: PrivacyState,
+) -> (bool, Vec<InputEvent>) {
+    let mut sent = Vec::new();
+    if release_before_dispatch(ticket, gamepad_active, state, events) {
+        sent.push(InputEvent::ReleaseAll);
+    }
+    let admitted = protection_cleanup::dispatch(events, ticket, |action| match action {
+        Action::ReleaseHeld => sent.push(InputEvent::ReleaseAll),
+        Action::Gamepad(event) => sent.push(event.clone()),
+    });
+    (admitted, sent)
+}
+
+#[test]
+fn missing_ticket_releases_held_input_once_before_dispatch() {
+    let events = [pressed(0), InputEvent::GamepadRemoved { pad: 1 }];
+    for (gamepad_active, state) in [
+        (true, PrivacyState::Off),
+        (false, PrivacyState::On),
+    ] {
+        let (admitted, sent) = caller_dispatch(&events, None, gamepad_active, state);
+        assert!(!admitted);
+        assert_eq!(
+            sent,
+            [InputEvent::ReleaseAll, InputEvent::GamepadRemoved { pad: 1 }]
+        );
+    }
+}
+
+#[test]
+fn missing_ticket_honors_release_all_once_without_duplicate_cleanup() {
+    let events = [
+        pressed(0),
+        InputEvent::ReleaseAll,
+        InputEvent::GamepadRemoved { pad: 1 },
+        pressed(2),
+    ];
+    let (admitted, sent) = caller_dispatch(&events, None, false, PrivacyState::Off);
+    assert!(!admitted);
+    assert_eq!(
+        sent,
+        [InputEvent::ReleaseAll, InputEvent::GamepadRemoved { pad: 1 }]
+    );
+}
+
+#[test]
+fn missing_ticket_without_held_input_skips_release() {
+    let events = [pressed(0), InputEvent::GamepadRemoved { pad: 1 }];
+    let (admitted, sent) = caller_dispatch(&events, None, false, PrivacyState::Off);
+    assert!(!admitted);
+    assert_eq!(sent, [InputEvent::GamepadRemoved { pad: 1 }]);
+}
+
+#[test]
+fn stale_ticket_releases_once_when_lost_before_dispatch() {
+    let snapshot = status(PrivacyState::On);
+    let (sender, changes) = watch::channel(snapshot.clone());
+    let ticket = admit_input(&changes, &snapshot).unwrap();
+    sender.send_modify(|old| {
+        update_input_protection(old, status(PrivacyState::ScreenOnly));
+    });
+    let events = [pressed(0), InputEvent::GamepadRemoved { pad: 1 }];
+    let (admitted, sent) =
+        caller_dispatch(&events, Some(&ticket), true, PrivacyState::ScreenOnly);
+    assert!(!admitted);
+    assert_eq!(
+        sent,
+        [InputEvent::ReleaseAll, InputEvent::GamepadRemoved { pad: 1 }]
+    );
+}
+
 #[test]
 fn loss_during_gamepad_write_requires_release_and_keeps_later_unplugs() {
     for trailing in [false, true] {
