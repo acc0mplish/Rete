@@ -101,7 +101,7 @@ System stop uses the owner captured at callback registration, so a late
 callback cannot erase a replacement approval or its stop reason.
 
 From the repository root, set `JUNIT_JAR` and `HAMCREST_JAR` to absolute paths
-for local JUnit 4.13.2 and Hamcrest Core 1.3 JARs. Run the two pure JVM suites
+for local JUnit 4.13.2 and Hamcrest Core 1.3 JARs. Run the pure JVM suites
 with `kotlinc` and `java` on PATH.
 
 ```zsh
@@ -114,13 +114,16 @@ with `kotlinc` and `java` on PATH.
   host_test=android/app/src/test/java/app/rete/android/host
   deps="$JUNIT_JAR:$HAMCREST_JAR"
   kotlinc -classpath "$deps" "$host_src/ShareReadiness.kt" \
+    "$host_src/ProjectionLifecycle.kt" "$host_test/ProjectionLifecycleTest.kt" \
     "$host_test/ShareReadinessTest.kt" "$host_test/ProjectionConsentTest.kt" \
     -include-runtime -d "$fixture_dir/projection-consent.jar"
   java -cp "$fixture_dir/projection-consent.jar:$deps" org.junit.runner.JUnitCore \
+    app.rete.android.host.ProjectionLifecycleTest \
     app.rete.android.host.ShareReadinessTest app.rete.android.host.ProjectionConsentTest
 )
 ```
 
-These suites exercise readiness transitions with synthetic ownership and
-cancellation. Android service compilation, callback delivery timing, and
-platform permission enforcement require separate verification.
+The lifecycle suite drives the same code as the service with synthetic
+projection ownership, callbacks, and a manual queue. Android service
+compilation, callback delivery timing, and platform permission enforcement
+require separate verification.
