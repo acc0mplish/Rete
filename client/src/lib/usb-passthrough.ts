@@ -36,8 +36,8 @@ export function filterSyntheticSerialDevices(
   devices: readonly unknown[],
 ): SyntheticSerialDevice[] {
   return devices.filter((device): device is SyntheticSerialDevice =>
-    typeof device === "object" && device !== null && Object.hasOwn(device, "kind") &&
-    "kind" in device && device.kind === "syntheticSerialInstrument");
+    typeof device === "object" && device !== null &&
+    Object.getOwnPropertyDescriptor(device, "kind")?.value === "syntheticSerialInstrument");
 }
 
 export type UsbDeviceStatus =

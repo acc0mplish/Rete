@@ -26,10 +26,11 @@ test("default Vite profile excludes the serial preview graph and CSS", async () 
     const code = chunks.map(file => file.code).join("\n");
     for (const path of [
       "/components/SerialPreview.tsx", "/lib/usb-preview-policy.ts",
-      "/lib/usb-passthrough.ts", "/modules/entries/usb-passthrough.tsx",
+      "/lib/usb-passthrough.ts", "/lib/serial-instrument-session.ts", "/modules/entries/usb-passthrough.tsx",
     ]) {
       assert.equal(sources.some(source => source.endsWith(path)), mode === "1", path);
     }
+    assert.equal(sources.some(source => source.includes("/tests/fixtures/")), false);
     assert.equal(code.includes("Synthetic serial preview"), mode === "1");
     assert.equal(files.some(file => file.type === "asset" && String(file.source).includes(".serial-preview")), mode === "1");
     assert.equal(chunks.some(file => file.isDynamicEntry), mode === "1");

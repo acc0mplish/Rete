@@ -51,9 +51,9 @@ function blockedReason(values: SerialPreviewGates): GateReason | undefined {
   return blocked && gateReasons[blocked];
 }
 
-function unsupportedReason(device: unknown): DeviceReason {
-  const kind = typeof device === "object" && device !== null && Object.hasOwn(device, "kind") &&
-    "kind" in device ? device.kind : undefined;
+export function unsupportedReason(device: unknown): DeviceReason {
+  const kind = typeof device === "object" && device !== null
+    ? Object.getOwnPropertyDescriptor(device, "kind")?.value : undefined;
   return unsupportedUsbKinds.find(candidate => candidate === kind) ?? "unknownDevice";
 }
 
