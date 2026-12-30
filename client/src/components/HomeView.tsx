@@ -2,18 +2,18 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { connectionModeAvailable } from "../modules/connectionModes";
-import { saveConnectionChoice } from "../lib/connectionChoice";
 import { api, type HostState } from "../lib/api";
 import { fmtCode, hostAction } from "../lib/actions";
-import { requestsPairing } from "../lib/connection-form";
 import { selectLanguage, useLang, useT, type MsgKey } from "../lib/i18n";
 import { problemText } from "../lib/messages";
-import { serverStatus, showGrid, store, tabOrder, useSessionTitle, useStore, visibleRelay, type Session } from "../lib/store";
+import { serverStatus, showGrid, store, useStore, visibleRelay } from "../lib/store";
 import { ConnectCard } from "./ConnectCard";
 import { DeviceList } from "./DeviceList";
 import { HomeWidgets } from "./HomeWidgets";
 import { ProDestination } from "./ProDestination";
-import { IconAppWindow, IconCheck, IconChevron, IconCopy, IconGlobe, IconGrid, IconLock, IconMonitor, IconRefresh, IconShieldCheck, IconTerminal, IconWarn } from "./Icons";
+import type { ProPage } from "./ProRail";
+import { ProRail } from "./ProRail";
+import { IconCheck, IconChevron, IconCopy, IconGlobe, IconGrid, IconLock, IconMonitor, IconRefresh, IconShieldCheck, IconTerminal, IconWarn } from "./Icons";
 import { ServiceNotice } from "./ServiceNotice";
 import { PairingCode } from "./PairingCode";
 import { SimpleHome } from "./SimpleHome";
@@ -39,7 +39,6 @@ if (loadHistory && typeof window !== "undefined" && localToolAvailable("ui.histo
 }
 const REDESIGN = import.meta.env.VITE_RETE_REDESIGN === "1";
 type UiMode = "simple" | "pro";
-type ProPage = "home" | "connect" | "groups" | "recent";
 const UI_MODE_KEY = "rete.ui.mode.v1";
 const NARROW_QUERY = "(max-width: 759.99px)";
 function matchesNarrow(): boolean {
@@ -99,8 +98,8 @@ export function HomeView() {
     if (typeof document === "undefined") return;
     const main = document.querySelector<HTMLElement>(".rete-main");
     if (main) main.scrollTop = 0;
-    if (page !== "groups" && page !== "recent") return;
-    const target = document.getElementById(page === "groups" ? "rete-groups" : "rete-recent");
+    if (page === "home") return;
+    const target = document.getElementById(`rete-${page}`);
     if (!target) return;
     if (!target.matches("a[href], button, input, select, textarea, [tabindex]")) target.setAttribute("tabindex", "-1");
     target.focus({ preventScroll: true });
@@ -239,12 +238,26 @@ export function HomeView() {
               <IconChevron size={16} aria-hidden="true" />
             </button>
             <div id="rete-side-scroll" className="rete-side-scroll">
-              <ProNavigation page={page} onPage={setPage} onNavigate={collapseNarrowSidebar} />
+              <ProRail page={page} onPage={setPage} onNavigate={collapseNarrowSidebar} />
               <section className="rete-side-library" aria-labelledby="rete-library-label">
                 <span id="rete-library-label" className="pro-nav-label">{ko ? "장치 라이브러리" : "Device library"}</span>
-                <DeviceList />
+                {page === "devices" ? (
+                  <div id="devices-folder-host" />
+                ) : (
+                  <DeviceList />
+                )}
               </section>
               {HomeQuickTools && homeEnabled && <Suspense fallback={null}><HomeQuickTools /></Suspense>}
+            </div>
+            <div className="client-launchers">
+              <button type="button" className="client-launcher" data-testid="client-sidebar-support-portal"
+                onClick={() => { collapseNarrowSidebar(); setPage("portal"); }}>
+                {ko ? "고객지원 포털" : "Support portal"} ↗
+              </button>
+              <button type="button" className="client-launcher" data-testid="client-sidebar-customer-client"
+                onClick={() => { collapseNarrowSidebar(); setPage("customer"); }}>
+                {ko ? "고객 클라이언트" : "Customer client"} ↗
+              </button>
             </div>
           </aside>
           <div className="rete-main-col">
@@ -260,7 +273,7 @@ export function HomeView() {
                     ),
                   } : {})} />
               ) : (
-                <ProDestination page={page} lang={lang} onHome={() => setPage("home")}
+                <ProDestination page={page} lang={lang} onHome={() => setPage("home")} onPage={setPage}
                   history={LocalHistory && historyEnabled ? <Suspense fallback={null}><LocalHistory /></Suspense> : null} />
               )}
             </div>
@@ -269,142 +282,6 @@ export function HomeView() {
         </div>
       )}
     </div>
-  );
-}
-
-type ProMode = "desktop" | "terminal";
-const PRO_MODES: readonly { id: ProMode; icon: typeof IconMonitor; label: string; en: string }[] = [
-  { id: "desktop", icon: IconMonitor, label: "원격 데스크탑", en: "Remote desktop" },
-  { id: "terminal", icon: IconTerminal, label: "원격 CLI", en: "Remote CLI" },
-];
-
-// Left rail for the Pro layout: grouped actions for home, remote modes, sessions and recents.
-function ProNavigation({ page, onPage, onNavigate }: { page: ProPage; onPage: (page: ProPage) => void; onNavigate?: () => void }) {
-  const ko = useLang() === "ko";
-  const draftMode = useStore((s) => s.draft.mode);
-  const busy = useStore((s) => s.draft.busy);
-  const error = useStore((s) => s.draft.error);
-  const view = useStore((s) => s.view);
-  const sessions = useStore((s) => s.sessions);
-  const parkedTabs = useStore((s) => s.parkedTabs);
-  const gridAvailable = useStore(showGrid);
-  const modes = PRO_MODES.filter((m) => connectionModeAvailable(m.id));
-  const activeIds = tabOrder().filter((id) => id !== "home" && id !== "grid");
-  const activeSessions = activeIds.flatMap((id) => {
-    const session = sessions.find((s) => s.id === id && !parkedTabs.includes(s));
-    return session ? [session] : [];
-  });
-  const chooseMode = (mode: ProMode) => {
-    onNavigate?.();
-    saveConnectionChoice({ mode, preset: store.get().draft.preset });
-    store.patchDraft({ mode, resolutionError: false, ...(!requestsPairing(error?.kind) && { error: null }) });
-    onPage("connect");
-  };
-
-  return (
-    <nav className="pro-nav" data-testid="pro-navigation" aria-label={ko ? "프로 탐색" : "Pro navigation"}>
-      <div className="pro-nav-section">
-        <span className="pro-nav-label">{ko ? "연결" : "Connect"}</span>
-        <div className="pro-nav-modes" role="group" aria-label={ko ? "탐색" : "Navigate"}>
-          <button type="button" className={`pro-nav-item${page === "home" ? " active" : ""}`}
-            aria-current={page === "home" ? "page" : undefined} title={ko ? "홈" : "Home"}
-            onClick={() => {
-              onNavigate?.();
-              onPage("home");
-            }}>
-            <IconAppWindow size={17} aria-hidden="true" />
-            <span className="pro-nav-mode-label">{ko ? "홈" : "Home"}</span>
-          </button>
-          {modes.map((m) => {
-            const Icon = m.icon;
-            const label = ko ? m.label : m.en;
-            const active = page === "connect" && (m.id === "terminal" ? draftMode === "terminal" : draftMode !== "terminal");
-            return (
-              <button key={m.id} type="button" className={`pro-nav-mode${active ? " active" : ""}`}
-                aria-current={active ? "page" : undefined} title={label} disabled={busy} onClick={() => chooseMode(m.id)}>
-                <Icon size={17} aria-hidden="true" />
-                <span className="pro-nav-mode-label">{label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-      <div className="pro-nav-section">
-        <span className="pro-nav-label">{ko ? "세션" : "Sessions"}</span>
-        <div className="pro-nav-modes" role="group" aria-label={ko ? "세션" : "Sessions"}>
-          <a className={`pro-nav-item${page === "groups" ? " active" : ""}`} href="#rete-groups"
-            aria-current={page === "groups" ? "page" : undefined} title={ko ? "그룹 세션" : "Group sessions"}
-            onClick={(e) => {
-              e.preventDefault();
-              onNavigate?.();
-              onPage("groups");
-            }}>
-            <IconGrid size={17} aria-hidden="true" />
-            <span className="pro-nav-mode-label">{ko ? "그룹 세션" : "Group sessions"}</span>
-          </a>
-          {gridAvailable && (
-            <button type="button" className="pro-nav-item" title={ko ? "분할 데스크탑" : "Split desktops"}
-              onClick={() => {
-                onNavigate?.();
-                store.setView("grid");
-              }}>
-              <IconGrid size={17} aria-hidden="true" />
-              <span className="pro-nav-mode-label">{ko ? "분할 데스크탑" : "Split desktops"}</span>
-            </button>
-          )}
-          <a className={`pro-nav-item${page === "recent" ? " active" : ""}`} href="#rete-recent"
-            aria-current={page === "recent" ? "page" : undefined}
-            title={ko ? "최근 연결" : "Recent connections"}
-            onClick={(e) => {
-              e.preventDefault();
-              onNavigate?.();
-              onPage("recent");
-            }}>
-            <IconRefresh size={17} aria-hidden="true" />
-            <span className="pro-nav-mode-label">{ko ? "최근 연결" : "Recent connections"}</span>
-          </a>
-          {import.meta.env.RETE_DESKTOP && typeof __RETE_OTP_POLICY__ !== "undefined" && !!__RETE_OTP_POLICY__ && (
-            <button type="button" className="pro-nav-item" data-testid="pro-otp"
-              onClick={() => { onNavigate?.(); store.openSettings("otp"); }}>
-              <IconShieldCheck size={17} aria-hidden="true" />
-              <span className="pro-nav-mode-label">{ko ? "OTP 관리" : "Manage OTP"}</span>
-            </button>
-          )}
-          <button type="button" className="pro-nav-item" data-testid="pro-modules" title={ko ? "모듈" : "Modules"}
-            onClick={() => { onNavigate?.(); store.openSettings("modules"); }}>
-            <IconGrid size={17} aria-hidden="true" />
-            <span className="pro-nav-mode-label">{ko ? "모듈" : "Modules"}</span>
-          </button>
-        </div>
-      </div>
-      {activeSessions.length > 0 && (
-        <div className="pro-nav-section">
-          <div className="pro-nav-heading">
-            <span className="pro-nav-label">{ko ? "활성 세션" : "Active sessions"}</span>
-            <span className="pro-nav-count">{activeSessions.length}</span>
-          </div>
-          <ul className="pro-nav-sessions">
-            {activeSessions.map((session) => (
-              <li key={session.id}>
-                <ProSessionButton session={session} active={view === session.id} onSelect={() => { onNavigate?.(); store.setView(session.id); }} />
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-    </nav>
-  );
-}
-
-function ProSessionButton({ session, active, onSelect }: { session: Session; active: boolean; onSelect: () => void }) {
-  const title = useSessionTitle(session);
-  const Icon = session.kind === "terminal" ? IconTerminal : IconMonitor;
-  return (
-    <button type="button" className={`pro-nav-session${active ? " active" : ""}`} aria-current={active ? "page" : undefined}
-      title={title} onClick={onSelect}>
-      <Icon size={16} aria-hidden="true" />
-      <span className="pro-nav-session-title">{title}</span>
-    </button>
   );
 }
 

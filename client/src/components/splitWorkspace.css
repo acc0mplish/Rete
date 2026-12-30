@@ -1,0 +1,30 @@
+/* Split workspace inner elements. Colors come from --rn-* tokens so the light theme follows automatically. */
+.split-pane-head { display: flex; align-items: center; gap: var(--rn-space-2); min-width: 0; padding: var(--rn-space-2) var(--rn-space-3); border-bottom: 1px solid var(--rn-line); background: var(--rn-panel-2); }
+.split-pane-head > span { flex: none; white-space: nowrap; }
+.split-pane-head select { flex: 1 1 auto; min-width: 0; height: 28px; padding: 0 var(--rn-space-2); border: 1px solid var(--rn-line); border-radius: var(--rn-radius-sm); background: var(--rn-bg); color: var(--rn-text); font-size: var(--rn-text-xs); }
+.split-pane-head select:hover { border-color: var(--rn-line-strong); }
+
+.split-pane-body { flex: 1 1 auto; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: auto; background: var(--rn-bg); }
+.split-pane-body.split-terminal { overflow: hidden; }
+.split-terminal-output { flex: 1 1 auto; min-height: 0; margin: 0; padding: var(--rn-space-3); overflow: auto; background: var(--rn-bg); color: var(--rn-text); font-family: var(--rn-mono); font-size: var(--rn-text-xs); line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.split-pane-empty { flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--rn-space-3); min-height: 96px; padding: var(--rn-space-4); text-align: center; color: var(--rn-muted); background: var(--rn-bg); }
+/* Desktop: subtle monitor outline (screen bar + stand). Terminal: prompt outline. */
+.split-pane-empty::before { content: ""; flex: none; box-sizing: border-box; width: 48px; height: 32px; color: var(--rn-line-strong); border: 2px solid currentColor; border-radius: 6px; background: linear-gradient(var(--rn-line), var(--rn-line)) 6px 6px / 12px 2px no-repeat; box-shadow: 0 8px 0 -7px currentColor; }
+.is-terminal .split-pane-empty::before { content: ">_"; display: flex; align-items: flex-end; padding: 5px 7px; background: none; font-family: var(--rn-mono); font-size: 11px; font-weight: 700; line-height: 1; letter-spacing: 1px; }
+
+.split-pane-actions { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: var(--rn-space-2); padding: var(--rn-space-2) var(--rn-space-3); border-top: 1px solid var(--rn-line); background: var(--rn-panel); }
+.split-select-devices, .split-open-interactive { display: inline-flex; align-items: center; justify-content: center; gap: var(--rn-space-1); min-height: 30px; padding: 0 var(--rn-space-3); max-width: 100%; border: 1px solid var(--rn-blue); border-radius: var(--rn-radius); background: var(--rn-blue); color: var(--rn-on-blue); font-size: var(--rn-text-xs); font-weight: 600; line-height: 1; white-space: nowrap; transition: background-color var(--rn-dur-fast) var(--rn-ease), border-color var(--rn-dur-fast) var(--rn-ease); }
+.split-select-devices:hover, .split-open-interactive:hover { background: var(--rn-blue-hover); border-color: var(--rn-blue-hover); }
+.split-select-devices:active, .split-open-interactive:active { filter: brightness(0.92); }
+
+@media (max-width: 720px) {
+  .split-pane-head { padding: var(--rn-space-1) var(--rn-space-2); }
+  .split-pane-empty { padding: var(--rn-space-3); gap: var(--rn-space-2); }
+  .split-pane-actions { padding: var(--rn-space-1) var(--rn-space-2); }
+  .split-terminal-output { padding: var(--rn-space-2); }
+  .split-select-devices, .split-open-interactive { min-height: 28px; padding: 0 var(--rn-space-2); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .split-select-devices, .split-open-interactive { transition: none; }
+}

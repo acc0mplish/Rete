@@ -55,30 +55,33 @@ async function verifySidebar(page) {
   };
   let st = await resize(1240);
   assert.ok(st && !st.collapsed, `1240px #rete-side-scroll should be expanded: ${JSON.stringify(st)}`);
-  const recent = page.locator('.rete-side button:visible, .rete-side a:visible, .rete-side [role="button"]:visible, .rete-side [role="tab"]:visible, .rete-side [role="menuitem"]:visible').filter({ hasText: /최근|recent/i }).first();
-  await recent.waitFor({ state: 'visible', timeout: 10000 });
-  await recent.click();
-  await page.waitForFunction(() => { const el = document.getElementById('rete-recent'), a = document.activeElement; return !!el && !!a && (a === el || el.contains(a)); }, null, { timeout: 10000 });
-  const recentDestination = page.locator('#rete-recent.pro-destination[data-page="recent"]');
-  await recentDestination.waitFor({ state: 'visible', timeout: 10000 });
-  assert.equal(await page.locator('.rete-main-grid').count(), 0, 'recent destination should hide dashboard grid');
-  await page.locator('.pro-nav-item[href="#rete-groups"]').click();
-  const groupsDestination = page.locator('#rete-groups.pro-destination');
-  await groupsDestination.waitFor({ state: 'visible', timeout: 10000 });
-  assert.equal(await page.locator('.rete-main-grid').count(), 0, 'groups destination should hide dashboard grid');
-  const navModes = page.locator('.pro-nav-mode');
-  const navModeCount = await navModes.count();
-  assert.ok(navModeCount > 0, 'expected at least one .pro-nav-mode control');
-  for (let i = 0; i < navModeCount; i++) {
-    const mode = navModes.nth(i);
-    await mode.click();
-    await nextFrames(page);
-    assert.equal(await mode.getAttribute('aria-current'), 'page', `.pro-nav-mode[${i}] should be active after click`);
-    assert.equal(await page.locator('.rete-main-grid').count(), 0, `.pro-nav-mode[${i}] should hide dashboard grid`);
-    const connect = page.locator('.pro-destination[data-page="connect"] .compact-connect');
-    await connect.first().waitFor({ state: 'visible', timeout: 10000 });
+  const navIds = ['home', 'devices', 'multiview', 'sessions', 'terminal', 'support', 'history', 'modules'];
+  for (const id of navIds) {
+    const navButton = page.getByTestId(`client-nav-${id}`);
+    await navButton.waitFor({ state: 'visible', timeout: 10000 });
+    if (id === 'home') continue;
+    await navButton.click();
+    await page.locator(`.pro-destination[data-page="${id}"]`).waitFor({ state: 'visible', timeout: 10000 });
+    assert.equal(await page.locator('.rete-main-grid').count(), 0, `${id} destination should hide dashboard grid`);
+    if (id === 'devices') {
+      for (const view of ['devices-view-grid', 'devices-view-list']) {
+        const toggle = page.getByTestId(view);
+        await toggle.waitFor({ state: 'visible', timeout: 10000 });
+        await toggle.click();
+        await nextFrames(page);
+      }
+    }
+    if (id === 'multiview') await page.getByTestId('quad-desktop-workspace').waitFor({ state: 'visible', timeout: 10000 });
+    if (id === 'terminal') await page.getByTestId('quad-terminal-workspace').waitFor({ state: 'visible', timeout: 10000 });
   }
-  await page.locator('.home-tab').click();
+  for (const [testid, pageName] of [['client-sidebar-support-portal', 'portal'], ['client-sidebar-customer-client', 'customer']]) {
+    const button = page.getByTestId(testid);
+    await button.waitFor({ state: 'visible', timeout: 10000 });
+    await button.click();
+    await page.locator(`.pro-destination[data-page="${pageName}"]`).waitFor({ state: 'visible', timeout: 10000 });
+    assert.equal(await page.locator('.rete-main-grid').count(), 0, `${pageName} destination should hide dashboard grid`);
+  }
+  await page.getByTestId('client-nav-home').click();
   await page.locator('.rete-main-grid').first().waitFor({ state: 'visible', timeout: 10000 });
   assert.equal(await page.locator('.pro-destination').count(), 0, 'home tab should hide pro destinations');
   for (const width of MOBILE_WIDTHS) {

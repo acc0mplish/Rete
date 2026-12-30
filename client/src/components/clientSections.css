@@ -1,0 +1,628 @@
+/* Client launchers, destination pages, split panes and support views. */
+
+/* ---------- Sidebar: original-menu launchers pinned below the scrolling nav ---------- */
+.home.rete-next .rete-side {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.home.rete-next .rete-side #rete-side-scroll,
+.home.rete-next .rete-side .rete-side-scroll {
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.home.rete-next .rete-side .client-launchers {
+  position: relative;
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  margin-top: auto;
+  padding: 8px;
+  box-sizing: border-box;
+  border-top: 1px solid var(--rete-side-line, var(--rn-line));
+  background: var(--rete-side-bg, var(--rn-panel));
+  color: var(--rete-side-text, var(--rn-text));
+}
+
+.home.rete-next .rete-side .client-launchers > button,
+.home.rete-next .rete-side .client-launchers .client-launcher {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  padding: 6px 10px;
+  box-sizing: border-box;
+  border: 1px solid var(--rete-side-line, var(--rn-line));
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--rn-dur-fast) var(--rn-ease), border-color var(--rn-dur-fast) var(--rn-ease);
+}
+
+.home.rete-next .rete-side .client-launchers > button > .client-launcher-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Trailing arrow sits at the far edge of each full-width launcher. */
+.home.rete-next .rete-side .client-launchers > button > svg:last-child,
+.home.rete-next .rete-side .client-launchers > button > .client-launcher-arrow {
+  flex: none;
+  margin-left: auto;
+}
+
+.home.rete-next .rete-side .client-launchers > button:hover {
+  background: var(--rete-side-hover, var(--rn-panel-hover));
+  border-color: var(--rete-side-hover, var(--rn-line-strong));
+}
+
+.home.rete-next .rete-side .client-launchers > :is(.client-launchers-arrow, .client-launchers-toggle, button:has(> svg:only-child)) {
+  align-self: flex-end;
+  justify-content: center;
+  width: 32px;
+  min-height: 28px;
+  padding: 0;
+}
+
+/* Collapsed rail hides the launcher strip entirely. */
+.home.rete-next.rete-side-collapsed .client-launchers,
+.home.rete-next .rete-side-collapsed .client-launchers,
+.home.rete-next .rete-pro.rete-side-collapsed .rete-side .client-launchers {
+  display: none;
+}
+
+/* Nav badges stay right-aligned while labels truncate. */
+.home.rete-next .rete-side .pro-nav .pro-nav-item {
+  min-width: 0;
+  flex-wrap: nowrap;
+}
+
+.home.rete-next .rete-side .pro-nav .pro-nav-item > :is(.pro-nav-item-label, .pro-nav-mode-label, .pro-nav-session-title) {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.home.rete-next .rete-side .pro-nav .pro-nav-item > :is(.badge, .pro-nav-badge, .pro-nav-item-badge, [class*="badge"]) {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  margin-left: auto;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--rete-side-hover, var(--rn-panel-2));
+  color: var(--rete-side-text, var(--rn-text));
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  white-space: nowrap;
+}
+
+/* Short desktop windows: keep the nav scroller inside the viewport. */
+@media (max-height: 540px) {
+  .home.rete-next .rete-side {
+    max-height: 100dvh;
+    overflow: hidden;
+  }
+
+  .home.rete-next .rete-side #rete-side-scroll,
+  .home.rete-next .rete-side .rete-side-scroll {
+    flex: 1 1 0%;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+}
+
+/* Mobile: the rail becomes a capped, scrollable nav with launchers beneath it. */
+@media (max-width: 759.99px) {
+  .home.rete-next .rete-side {
+    max-height: none;
+    overflow: visible;
+  }
+
+  .home.rete-next .rete-side #rete-side-scroll,
+  .home.rete-next .rete-side .rete-side-scroll {
+    flex: 0 1 auto;
+    max-height: min(50dvh, 400px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .home.rete-next .rete-side .client-launchers {
+    margin-top: 0;
+  }
+}
+
+/* ---------- Destination pages ---------- */
+.home.rete-next .rete-main > section.pro-destination .client-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--rn-space-2) var(--rn-space-3);
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+}
+
+.home.rete-next .rete-main > section.pro-destination .client-section-head h1,
+.home.rete-next .rete-main > section.pro-destination .client-section-head h2 {
+  flex: 1 1 12rem;
+  min-width: 0;
+  margin: 0;
+  color: var(--rn-text);
+  font-size: var(--rn-text-xl);
+  line-height: var(--rn-leading-tight);
+  overflow-wrap: anywhere;
+}
+
+.home.rete-next .rete-main > section.pro-destination .client-section-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--rn-space-2);
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  margin-left: auto;
+}
+
+.home.rete-next .rete-main > section.pro-destination .client-section-actions :is(button, a, [role="button"]) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 34px;
+  padding: 6px 12px;
+  box-sizing: border-box;
+  border: 1px solid var(--rn-line);
+  border-radius: var(--rn-radius);
+  background: var(--rn-panel-2);
+  color: var(--rn-text);
+  font: inherit;
+  font-size: var(--rn-text-sm);
+  font-weight: 600;
+  line-height: var(--rn-leading-tight);
+  text-align: center;
+  text-decoration: none;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  transition: background var(--rn-dur-fast) var(--rn-ease), border-color var(--rn-dur-fast) var(--rn-ease), color var(--rn-dur-fast) var(--rn-ease);
+}
+
+.home.rete-next .rete-main > section.pro-destination .client-section-actions :is(button, a, [role="button"]):hover {
+  background: var(--rn-panel-hover);
+  border-color: var(--rn-line-strong);
+}
+
+.home.rete-next .rete-main > section.pro-destination .client-section-actions :is(select, input:not([type="checkbox"]):not([type="radio"])) {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 34px;
+  padding: 6px 10px;
+  box-sizing: border-box;
+  border: 1px solid var(--rn-line);
+  border-radius: var(--rn-radius);
+  background: var(--rn-bg);
+  color: var(--rn-text);
+  font: inherit;
+  font-size: var(--rn-text-sm);
+  line-height: 1.2;
+}
+
+/* My devices: auto-fit grid view, single-column list view. */
+.home.rete-next .rete-main > section.pro-destination .my-devices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--rn-space-3);
+  width: 100%;
+  min-width: 0;
+}
+
+.home.rete-next .rete-main > section.pro-destination .my-devices .device-grid,
+.home.rete-next .rete-main > section.pro-destination ul.device-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: var(--rn-space-3);
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.home.rete-next .rete-main > section.pro-destination .my-devices[data-view="grid"] .device-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+}
+
+.home.rete-next .rete-main > section.pro-destination .my-devices[data-view="list"] .device-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.home.rete-next .rete-main > section.pro-destination .my-devices .device-grid > li {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* Device preview tiles host live canvases. */
+.home.rete-next .rete-main > section.pro-destination .device-previews {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: var(--rn-space-2);
+  width: 100%;
+  min-width: 0;
+}
+
+.home.rete-next .rete-main > section.pro-destination .device-previews .tile {
+  position: relative;
+  min-width: 0;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: var(--rn-radius);
+  background: var(--rn-bg);
+}
+
+.home.rete-next .rete-main > section.pro-destination .device-previews canvas,
+.home.rete-next .rete-main > section.pro-destination .device-previews .tile canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  background: var(--rn-bg);
+}
+
+/* Split panes: 1, 2 or 4 responsive panes. */
+.home.rete-next .rete-main > section.pro-destination .split-panes {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--rn-space-3);
+  width: 100%;
+  min-width: 0;
+}
+
+.home.rete-next .rete-main > section.pro-destination .split-panes[data-count="1"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.home.rete-next .rete-main > section.pro-destination .split-panes[data-count="2"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.home.rete-next .rete-main > section.pro-destination .split-panes[data-count="4"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@media (max-width: 640px) {
+  .home.rete-next .rete-main > section.pro-destination .split-panes[data-count="2"],
+  .home.rete-next .rete-main > section.pro-destination .split-panes[data-count="4"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.home.rete-next .rete-main > section.pro-destination .split-pane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--rn-space-2);
+  min-height: clamp(188px, 32vh, 380px);
+  min-width: 0;
+  max-width: 100%;
+  padding: var(--rn-space-2);
+  box-sizing: border-box;
+  border: 1px solid var(--rn-line);
+  border-radius: var(--rn-radius);
+  background: var(--rn-panel);
+  color: var(--rn-text);
+  overflow: hidden;
+}
+
+.home.rete-next .rete-main > section.pro-destination .split-pane > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* Long pane titles must wrap rather than be clipped in narrow panes. */
+.home.rete-next .rete-main > section.pro-destination .split-pane-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--rn-space-2);
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.home.rete-next .rete-main > section.pro-destination .split-pane-head > * {
+  min-width: 0;
+  max-width: 100%;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.home.rete-next .rete-main > section.pro-destination .split-pane select {
+  flex: 1 1 auto;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  padding: 4px 8px;
+  box-sizing: border-box;
+  border: 1px solid var(--rn-line);
+  border-radius: var(--rn-radius);
+  background: var(--rn-bg);
+  color: var(--rn-text);
+  font: inherit;
+  font-size: var(--rn-text-sm);
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.home.rete-next .rete-main > section.pro-destination .split-pane select:hover {
+  border-color: var(--rn-line-strong);
+}
+
+.home.rete-next .rete-main > section.pro-destination .split-pane .grid,
+.home.rete-next .rete-main > section.pro-destination .split-pane .tile {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: var(--rn-radius);
+  background: var(--rn-bg);
+}
+
+.home.rete-next .rete-main > section.pro-destination .split-pane :is(.grid, .tile) > :is(canvas, video, img) {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  object-fit: contain;
+}
+
+/* Terminal output: scrolls inside the pane instead of widening the page. */
+.home.rete-next .rete-main > section.pro-destination pre {
+  min-width: 0;
+  max-width: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.home.rete-next .rete-main > section.pro-destination .split-pane pre,
+.home.rete-next .rete-main > section.pro-destination .split-panes pre,
+.home.rete-next .rete-main > section.pro-destination .terminal pre,
+.home.rete-next .rete-main > section.pro-destination pre.terminal-output {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  max-height: 220px;
+  margin: 0;
+  padding: var(--rn-space-2);
+  box-sizing: border-box;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--rn-line);
+  border-radius: var(--rn-radius);
+  background: var(--rn-bg);
+  color: var(--rn-text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre;
+  tab-size: 2;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Support stats: three equal cells that stay side by side. */
+.home.rete-next .rete-main > section.pro-destination .support-stats {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr));
+  gap: var(--rn-space-3);
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.home.rete-next .rete-main > section.pro-destination .support-stats > * {
+  min-width: 0;
+  padding: var(--rn-space-3);
+  box-sizing: border-box;
+  border: 1px solid var(--rn-line);
+  border-radius: var(--rn-radius);
+  background: var(--rn-panel);
+  color: var(--rn-text);
+  overflow-wrap: anywhere;
+}
+
+.home.rete-next .rete-main > section.pro-destination .support-stats :is(strong, b, dd, .support-stat-value, [class*="value"]) {
+  display: block;
+  color: var(--rn-text);
+  font-size: var(--rn-text-lg);
+  font-weight: 700;
+  line-height: var(--rn-leading-tight);
+  font-variant-numeric: tabular-nums;
+}
+
+.home.rete-next .rete-main > section.pro-destination .support-stats :is(small, dt, .support-stat-label, [class*="label"]) {
+  color: var(--rn-muted);
+  font-size: var(--rn-text-sm);
+  line-height: 1.3;
+}
+
+/* Support desk: wrapping action buttons and filter row. */
+.home.rete-next .rete-main > section.pro-destination .support-desk {
+  display: flex;
+  flex-direction: column;
+  gap: var(--rn-space-3);
+  width: 100%;
+  min-width: 0;
+}
+
+.home.rete-next .rete-main > section.pro-destination .support-desk > header,
+.home.rete-next .rete-main > section.pro-destination .support-desk .support-desk-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--rn-space-2) var(--rn-space-3);
+  min-width: 0;
+}
+
+.home.rete-next .rete-main > section.pro-destination .support-desk :is(.support-desk-filters, .support-filters, .support-desk-actions, [role="toolbar"], .client-section-actions) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--rn-space-2);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.home.rete-next .rete-main > section.pro-destination .support-desk button,
+.home.rete-next .rete-main > section.pro-destination .support-desk :is(.support-desk-filters, .support-filters, [role="group"]) :is(button, a, [role="button"]) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 34px;
+  padding: 6px 12px;
+  box-sizing: border-box;
+  border: 1px solid var(--rn-line);
+  border-radius: var(--rn-radius);
+  background: var(--rn-panel-2);
+  color: var(--rn-text);
+  font: inherit;
+  font-size: var(--rn-text-sm);
+  font-weight: 600;
+  line-height: var(--rn-leading-tight);
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  transition: background var(--rn-dur-fast) var(--rn-ease), border-color var(--rn-dur-fast) var(--rn-ease), color var(--rn-dur-fast) var(--rn-ease);
+}
+
+.home.rete-next .rete-main > section.pro-destination .support-desk :is(button, a, [role="button"]):hover {
+  background: var(--rn-panel-hover);
+  border-color: var(--rn-line-strong);
+}
+
+.home.rete-next .rete-main > section.pro-destination .support-desk button:disabled {
+  opacity: .55;
+  cursor: not-allowed;
+}
+
+.home.rete-next .rete-main > section.pro-destination .support-desk :is(select, input[type="search"], input[type="text"], input[type="date"]) {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 34px;
+  padding: 6px 10px;
+  box-sizing: border-box;
+  border: 1px solid var(--rn-line);
+  border-radius: var(--rn-radius);
+  background: var(--rn-bg);
+  color: var(--rn-text);
+  font: inherit;
+  font-size: var(--rn-text-sm);
+  line-height: 1.2;
+}
+
+.home.rete-next .rete-main > section.pro-destination :is(button, a, select, input, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--rn-focus);
+  outline-offset: 2px;
+}
+
+/* Selected / active toggles: gold with dark ink in both themes. */
+.home.rete-next .rete-main > section.pro-destination [aria-pressed="true"],
+.home.rete-next .rete-main > section.pro-destination :is(.client-section-actions, .support-desk, .support-desk-filters, .support-filters, .my-devices, .device-grid, .split-pane) [aria-pressed="true"] {
+  background: #f5c84b;
+  border-color: #f5c84b;
+  color: #1a1405;
+}
+
+.home.rete-next .rete-main > section.pro-destination [aria-pressed="true"] :is(svg, span, strong, em, b, small) {
+  color: inherit;
+}
+
+.home.rete-next .rete-main > section.pro-destination [aria-pressed="true"]:hover,
+.home.rete-next .rete-main > section.pro-destination :is(.client-section-actions, .support-desk, .support-desk-filters, .support-filters, .my-devices, .device-grid, .split-pane) [aria-pressed="true"]:hover {
+  background: #f5c84b;
+  border-color: #e2b43c;
+  color: #1a1405;
+}
+
+/* Portal page and its customer view span the full destination width. */
+.home.rete-next .rete-main > section.pro-destination[data-page="portal"] {
+  width: 100%;
+  max-width: none;
+}
+
+.home.rete-next .rete-main > section.pro-destination[data-page="portal"] :is(.customer, #customer, .customer-view, .customer-page, .customer-portal, .customer-section, .portal-customer, .portal-customer-view, [data-section="customer"], [data-customer]) {
+  width: 100%;
+  max-width: none;
+  min-width: 0;
+  margin-inline: 0;
+}
+
+/* Narrow screens: stack header actions and tighten the stats triplet. */
+@media (max-width: 560px) {
+  .home.rete-next .rete-main > section.pro-destination .client-section-head h1,
+  .home.rete-next .rete-main > section.pro-destination .client-section-head h2 {
+    flex-basis: 100%;
+    font-size: var(--rn-text-lg);
+  }
+
+  .home.rete-next .rete-main > section.pro-destination .client-section-actions {
+    justify-content: flex-start;
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .home.rete-next .rete-main > section.pro-destination .support-stats {
+    gap: var(--rn-space-2);
+  }
+
+  .home.rete-next .rete-main > section.pro-destination .support-stats > * {
+    padding: var(--rn-space-2);
+  }
+}

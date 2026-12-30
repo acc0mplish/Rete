@@ -1,34 +1,25 @@
-// Pro 화면의 연결·그룹 세션·최근 연결 목적지. 모든 내용은 실제 store와 전달된 노드에서만 가져온다.
-import type { ReactNode } from "react";
+// Pro 화면의 각 메뉴 목적지. 모든 내용은 실제 store와 전달된 노드에서만 가져온다.
+import { lazy, Suspense, type ReactNode } from "react";
 import { showGrid, store, useSessionTitle, useStore, type Session } from "../lib/store";
-import { ConnectCard } from "./ConnectCard";
 import { IconGrid, IconMonitor, IconTerminal } from "./Icons";
+import { ModuleCatalogView } from "./ModuleCatalogView";
+import { MyDevices } from "./MyDevices";
+import type { ProPage } from "./ProRail";
+import { SplitWorkspace } from "./SplitWorkspace";
+import { SupportHub } from "./SupportHub";
 import "./proDestination.css";
+import "./clientSections.css";
 
-export type ProDestinationPage = "connect" | "groups" | "recent";
+const otpPolicy = typeof __RETE_OTP_POLICY__ === "undefined" ? null : __RETE_OTP_POLICY__;
+const OtpPolicyStatus = import.meta.env.RETE_DESKTOP && otpPolicy ? lazy(() => import("./OtpPolicyStatus")) : null;
 
 type ProDestinationProps = {
-  page: ProDestinationPage;
+  page: Exclude<ProPage, "home">;
   lang: "ko" | "en";
   onHome: () => void;
+  onPage: (page: ProPage) => void;
   history: ReactNode;
 };
-
-const SECTION_IDS: Record<ProDestinationPage, string> = {
-  connect: "rete-connect",
-  groups: "rete-groups",
-  recent: "rete-recent",
-};
-
-function destinationTitle(page: ProDestinationPage, ko: boolean, draftMode: string): string {
-  if (page === "connect") {
-    return draftMode === "terminal"
-      ? (ko ? "원격 CLI" : "Remote CLI")
-      : (ko ? "원격 데스크탑" : "Remote desktop");
-  }
-  if (page === "groups") return ko ? "그룹 세션" : "Group sessions";
-  return ko ? "최근 연결" : "Recent connections";
-}
 
 function modeLabel(mode: string, ko: boolean): string {
   return mode === "terminal"
@@ -36,49 +27,95 @@ function modeLabel(mode: string, ko: boolean): string {
     : (ko ? "원격 데스크탑" : "Remote desktop");
 }
 
-export function ProDestination({ page, lang, onHome, history }: ProDestinationProps) {
+export function ProDestination({ page, lang, onHome, onPage, history }: ProDestinationProps) {
   const ko = lang === "ko";
-  const draftMode = useStore((s) => s.draft.mode);
-  const title = destinationTitle(page, ko, draftMode);
   const hasHistory = history !== null && history !== undefined && history !== false && history !== "";
+  const openSettings = () => {
+    store.setSettingsSection("general");
+    store.openSettings();
+  };
   return (
     <section
       className="pro-destination"
-      data-page={page}
-      data-mode={draftMode}
-      data-testid="pro-destination"
-      id={SECTION_IDS[page]}
+      id={`rete-${page}`}
       tabIndex={-1}
-      aria-labelledby="pro-destination-title"
+      data-page={page}
+      data-testid="pro-destination"
     >
-      <header className="pro-destination-head">
-        <button type="button" className="ghost-btn small pro-destination-home" onClick={onHome}>
-          <span aria-hidden="true">←</span>
-          <span>{ko ? "홈" : "Home"}</span>
-        </button>
-        <h1 id="pro-destination-title" className="pro-destination-title">{title}</h1>
-      </header>
-      {page === "connect" && (
-        <div className="rete-col rete-col-connect">
-          {draftMode === "terminal" && (
-            <div className="pro-cli-intro">
-              <IconTerminal size={22} aria-hidden="true" />
-              <span>{ko ? "상대 PC의 제어 코드를 입력해 터미널 세션을 시작하세요." : "Enter the remote PC’s control code to start a terminal session."}</span>
+      {page === "devices" && <MyDevices lang={lang} onHome={onHome} />}
+      {(page === "multiview" || page === "terminal") && (
+        <SplitWorkspace
+          lang={lang}
+          terminal={page === "terminal"}
+          onDevices={() => onPage("devices")}
+        />
+      )}
+      {(page === "support" || page === "portal" || page === "customer") && (
+        <SupportHub page={page} lang={lang} onPage={onPage} />
+      )}
+      {page === "modules" && (
+        <div className="settings rete-settings-redesign">
+          <div className="settings-body">
+            <div className="settings-page">
+              <ModuleCatalogView lang={lang} />
             </div>
-          )}
-          <ConnectCard compact />
+          </div>
         </div>
       )}
-      {page === "groups" && <GroupsDestination ko={ko} />}
-      {page === "recent" && (
-        <div className="rete-history">
-          {hasHistory ? history : (
+      {page === "otp-vault" && (
+        <div className="pro-otp">
+          <h1 className="pro-destination-title">{ko ? "OTP 관리" : "Manage OTP"}</h1>
+          {OtpPolicyStatus && otpPolicy ? (
+            <Suspense fallback={null}>
+              <OtpPolicyStatus lang={lang} policy={otpPolicy} />
+            </Suspense>
+          ) : (
             <p className="pro-destination-empty" role="status">
               {ko
-                ? "최근 연결 기록이 비활성화되어 있습니다. 설정에서 로컬 기록을 켜면 최근 연결이 여기에 표시됩니다."
-                : "Recent history is disabled. Turn on local history in Settings to see recent connections here."}
+                ? "이 빌드에서는 OTP 정책을 사용할 수 없습니다."
+                : "OTP policy is not available in this build."}
             </p>
           )}
+        </div>
+      )}
+      {page === "history" && (
+        <div className="pro-history">
+          <h1 className="pro-destination-title">{ko ? "최근 기록" : "Recent history"}</h1>
+          <div className="rete-history">
+            {hasHistory ? history : (
+              <div className="pro-history-disabled">
+                <p className="pro-destination-empty" role="status">
+                  {ko
+                    ? "최근 기록이 비활성화되어 있습니다. 설정에서 로컬 기록을 켜면 최근 기록이 여기에 표시됩니다."
+                    : "Recent history is disabled. Turn on local history in Settings to see recent history here."}
+                </p>
+                <button
+                  type="button"
+                  className="ghost-btn small"
+                  data-testid="history-open-settings"
+                  onClick={openSettings}
+                >
+                  {ko ? "설정 열기" : "Open settings"}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+      {page === "sessions" && (
+        <div className="pro-sessions">
+          <header className="pro-sessions-head">
+            <h1 className="pro-destination-title">{ko ? "그룹 세션" : "Group sessions"}</h1>
+            <button
+              type="button"
+              className="primary-btn"
+              data-testid="sessions-new"
+              onClick={onHome}
+            >
+              {ko ? "새 세션" : "New session"}
+            </button>
+          </header>
+          <GroupsDestination ko={ko} />
         </div>
       )}
     </section>
@@ -110,8 +147,8 @@ function GroupsDestination({ ko }: { ko: boolean }) {
       {activeSessions.length === 0 ? (
         <p className="pro-destination-empty" role="status">
           {ko
-            ? "현재 활성 세션이 없습니다. 홈에서 새 연결을 시작하면 이 목록에 표시됩니다."
-            : "There are no active sessions right now. Start a new connection from Home and it will appear here."}
+            ? "현재 활성 세션이 없습니다. 홈에서 새 세션을 시작하면 이 목록에 표시됩니다."
+            : "There are no active sessions right now. Start a new session from Home and it will appear here."}
         </p>
       ) : (
         <ul className="pro-group-list" aria-label={ko ? "활성 세션" : "Active sessions"}>

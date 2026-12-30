@@ -77,7 +77,7 @@ export function GridView() {
   );
 }
 
-function Tile({ s }: { s: RemoteSession }) {
+export function Tile({ s }: { s: RemoteSession }) {
   const t = useT();
   useSession(s);
   const name = useSessionTitle(s);

@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import { BUILD_PROFILE, EXCLUDED_MODULE_IDS } from "virtual:rete-module-routes";
 import {
   forgetDevice, openSession, openTerminal, renameDevice, resetDraft, restoreDevice, setAutoHostMute, setAutoPrivacy,
@@ -179,6 +180,11 @@ export function DeviceList() {
   const allDevices = useStore((s) => s.devices);
   const devices = allDevices.filter((d) => d.server === relay.server);
   const folders = useDeviceFolders(relay.server);
+  const [folderHost, setFolderHost] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (typeof document === "undefined") return;
+    setFolderHost(document.getElementById("devices-folder-host"));
+  }, []);
   const savingServers = useStore((s) => s.savingServers);
   const [presence, setPresence] = useState<DevicePresence>(() => new Map());
   useLayoutEffect(() => {
@@ -259,7 +265,12 @@ export function DeviceList() {
             }} />
         </search>
       )}
-      {redesign && devices.length > 0 && folders.controls(devices, lang)}
+      {folderHost ? createPortal(
+        devices.length > 0
+          ? (redesign ? folders.controls(devices, lang) : null)
+          : <p className="dl-folder-empty field-hint">{lang === "ko" ? "저장된 장치 없음" : "No saved devices"}</p>,
+        folderHost,
+      ) : redesign && devices.length > 0 && folders.controls(devices, lang)}
       {redesign && devices.length > 0 && (
         <div className="dl-toolbar">
           <div className="dl-seg" role="group" aria-label={copy.order}>
