@@ -34,3 +34,24 @@ change configuration. This test exercises valid native process handles. Missing
 handles, failed waits, and failed exit queries belong to the deterministic
 observation tests. Shell launch, UAC, updater integration, and native runtime
 results cannot be established by a cross-build.
+
+## Offline kit checks
+
+Use a private Windows x64 test directory and PowerShell 7.4 or later.
+Before extracting the unsigned kit, compare the output of
+`Get-FileHash -Algorithm SHA256 -LiteralPath ./Rete-Windows-Checks-x64.zip`
+with the separately supplied hash. A digest alone cannot verify the publisher.
+Keep the extracted files together, including the four runtime DLLs.
+The templates in the repository lack the executable stamps and embedded DLL guard.
+
+Run the first command for integrity checks only. It checks the adjacent
+`Rete-InstallerTest.exe`, the DLLs and the directory contents and prints
+`INSTALLER_PACKAGE_OK`. Use the second command only to request a local observation.
+
+```powershell
+pwsh -NoProfile -NonInteractive -File ./Check-InstallerResult.ps1
+pwsh -NoProfile -NonInteractive -File ./Check-InstallerResult.ps1 -Observe
+```
+
+The parent runs the fixed self-child test for exit codes 0, 1, 259 and 740. It requires one selected test and a complete success summary. It never starts an installer. This check gives no evidence of actual rollback or post-install reporting.
+Use an ordinary user account. Keep installation, elevation and service changes outside this check.
