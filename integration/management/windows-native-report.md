@@ -142,3 +142,24 @@ source "${RETE_FORGE_ACTIVATE:?Set the DEV-Cache activation script path}" &&
 The smoke test uses Chrome with a stub callback and in-memory fixture responses.
 It covers English and Korean at 320px and desktop widths. It provides no
 verification of native Windows behavior.
+
+## Offline readiness kit
+
+Use a private Windows x64 test directory and PowerShell 7.4 or later.
+Before extracting the unsigned kit, compare the output of
+`Get-FileHash -Algorithm SHA256 -LiteralPath ./Rete-Windows-Checks-x64.zip`
+with the separately supplied hash. A digest alone cannot verify the publisher.
+Keep the extracted files together, including the four runtime DLLs.
+The templates in the repository lack the executable stamps and embedded DLL guard.
+
+Run the first command for integrity checks only. It checks the adjacent
+`Rete-Readiness.exe`, the DLLs and the directory contents and prints
+`READINESS_PACKAGE_OK`. Use the second command only to request a local observation.
+
+```powershell
+pwsh -NoProfile -NonInteractive -File ./Check-Readiness.ps1
+pwsh -NoProfile -NonInteractive -File ./Check-Readiness.ps1 -Observe
+```
+
+The command calls `--print-windows-readiness local-check 1` using a synthetic device binding. It reads installation and service state. Tray and user session stay unknown. This cannot verify live session handoff or duplicate suppression.
+Use an ordinary user account. Keep installation, elevation and service changes outside this check.
