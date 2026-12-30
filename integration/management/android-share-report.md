@@ -89,3 +89,38 @@ payloads, registry projections, replay rejection and registration replacement.
 Default CI skips this test when the fixture environment variable is absent.
 Production transport, Android callbacks on devices, and OS permission state
 are outside the synthetic fixture.
+
+## One-shot projection consent
+
+The approved request token must claim an acquisition before the service calls
+`getMediaProjection`. Claiming keeps the reported phase at approved. The
+service registers the projection stop callback before posting capture start
+to the main handler. The acquisition must still own the same readiness
+state to enter sharing. Local stop or destruction retires the acquisition.
+System stop uses the owner captured at callback registration, so a late
+callback cannot erase a replacement approval or its stop reason.
+
+From the repository root, set `JUNIT_JAR` and `HAMCREST_JAR` to absolute paths
+for local JUnit 4.13.2 and Hamcrest Core 1.3 JARs. Run the two pure JVM suites
+with `kotlinc` and `java` on PATH.
+
+```zsh
+(
+  set -eu
+  test -r "${JUNIT_JAR:?Set JUNIT_JAR to the local JAR}"
+  test -r "${HAMCREST_JAR:?Set HAMCREST_JAR to the local JAR}"
+  fixture_dir=$(mktemp -d)
+  host_src=android/app/src/main/java/app/rete/android/host
+  host_test=android/app/src/test/java/app/rete/android/host
+  deps="$JUNIT_JAR:$HAMCREST_JAR"
+  kotlinc -classpath "$deps" "$host_src/ShareReadiness.kt" \
+    "$host_test/ShareReadinessTest.kt" "$host_test/ProjectionConsentTest.kt" \
+    -include-runtime -d "$fixture_dir/projection-consent.jar"
+  java -cp "$fixture_dir/projection-consent.jar:$deps" org.junit.runner.JUnitCore \
+    app.rete.android.host.ShareReadinessTest app.rete.android.host.ProjectionConsentTest
+)
+```
+
+These suites exercise readiness transitions with synthetic ownership and
+cancellation. Android service compilation, callback delivery timing, and
+platform permission enforcement require separate verification.

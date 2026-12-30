@@ -1,5 +1,6 @@
 package app.rete.android.host
 
+import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -52,6 +53,7 @@ class HostService : Service() {
     private val main = Handler(Looper.getMainLooper())
     private var scope: CoroutineScope? = null
 
+    private var consent: ProjectionConsent? = null
     private var projection: MediaProjection? = null
     private var capture: ScreenCapture? = null
     private var audio: AudioCapture? = null
@@ -67,51 +69,52 @@ class HostService : Service() {
             ACTION_START -> start(intent, startId)
             ACTION_STOP -> stopSharing(null)
             // 通知里的"全部断开"：共享已经停了（通知留着的时候）就没什么可断的
-            ACTION_KICK_ALL -> if (projection == null) stopSelf() else kickAll()
-            else -> if (projection == null) stopSelf()
+            ACTION_KICK_ALL -> if (consent == null) stopSelf() else kickAll()
+            else -> if (consent == null) stopSelf()
         }
         return START_NOT_STICKY
     }
 
     private fun start(intent: Intent, startId: Int) {
-        if (projection != null) return
+        if (consent != null) return
         val token = intent.getStringExtra(EXTRA_SHARE_TOKEN)
-        try {
-            startForegroundCompat(notification(null, 0))
-        } catch (e: SecurityException) {
-            Log.w(TAG, "cannot enter projection foreground", e)
-            if (token != null) {
-                HostState.changeShare(getString(R.string.share_stopped_no_permission)) { it.stop(token) }
-            }
+        val owner = ProjectionConsent()
+        if (token == null || !HostState.changeShare { it.claim(token, owner) }) {
             stopSelf(startId)
             return
         }
-        if (token == null || !HostState.share.matches(token, SharePhase.APPROVED)) {
-            stopSelf(startId)
-            return
-        }
-        val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
-        @Suppress("DEPRECATION")
-        val data: Intent? = intent.getParcelableExtra(EXTRA_DATA)
-        val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        val p = runCatching {
-            data?.let { mpm.getMediaProjection(resultCode, it) }?.also { acquired ->
-                projection = acquired
-                acquired.registerCallback(object : MediaProjection.Callback() {
-                    override fun onStop() {
-                        if (projection === acquired) stopSharing(getString(R.string.share_stopped_by_system), token)
-                    }
-                }, main)
-            }
-        }.getOrNull()
-        if (p == null) {
-            Log.w(TAG, "no media projection")
-            stopSharing(getString(R.string.share_stopped_no_permission))
-            return
-        }
-        HostState.changeShare { it.start(token) }
+        consent = owner
         instance = this
+        val p = runCatching {
+            startForegroundCompat(notification(null, 0))
+            if (!HostState.share.owns(owner)) return@runCatching null
+            val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            @Suppress("DEPRECATION")
+            val data: Intent? = intent.getParcelableExtra(EXTRA_DATA)
+            data?.let { mpm.getMediaProjection(intent.getIntExtra(EXTRA_RESULT_CODE, 0), it) }
+        }.getOrNull()
+        if (p == null) return stopSharing(getString(R.string.share_stopped_no_permission), owner)
+        if (consent !== owner) return p.stop()
+        projection = p
+        runCatching {
+            p.registerCallback(object : MediaProjection.Callback() {
+                override fun onStop() = stopSharing(getString(R.string.share_stopped_by_system), owner)
+            }, main)
+        }.onSuccess {
+            // Let an already queued projection stop run before capture starts.
+            main.post { startCapture(owner, p) }
+        }
+            .onFailure { stopSharing(getString(R.string.share_stopped_no_permission), owner) }
+    }
+
+    private fun startCapture(owner: ProjectionConsent, p: MediaProjection) {
+        if (consent !== owner) return
+        if (!HostState.changeShare { it.start(owner) } || !HostState.share.owns(owner)) {
+            stopSharing(null, owner)
+            return
+        }
         startNative()
+        if (consent !== owner) return
         capture = ScreenCapture(this, p) { handle }
         // 无障碍服务开关变化：告诉控制端能不能操作
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -164,12 +167,12 @@ class HostService : Service() {
         audio?.release()
         audio = null
         releaseWakeLock()
-        HostState.update { it.copy(viewers = emptyList(), streaming = false, server = ServerState.Connecting) }
     }
 
     /** 服务器设置变了：用新设置重新连接（屏幕录制授权保留） */
     private fun restartNative() {
         stopNative()
+        HostState.update { it.copy(viewers = emptyList(), streaming = false, server = ServerState.Connecting) }
         startNative()
     }
 
@@ -319,18 +322,16 @@ class HostService : Service() {
         wakeLock = null
     }
 
-    private fun stopSharing(reason: String?, token: String? = HostState.share.token) {
-        if (token == null) {
-            stopSelf()
-            return
-        }
-        if (!HostState.changeShare(reason) { it.stop(token) }) return
+    private fun stopSharing(reason: String?, owner: ProjectionConsent? = consent) {
+        if (owner == null) return stopSelf()
+        if (owner !== consent) return
+        consent = null
+        HostState.changeShare(reason) { it.stop(owner) }
         if (instance === this) instance = null
         stopNative()
         capture?.release()
         capture = null
-        val stoppedProjection = projection
-        projection = null
+        val stoppedProjection = projection.also { projection = null }
         stoppedProjection?.stop()
         scope?.cancel()
         scope = null
@@ -341,7 +342,7 @@ class HostService : Service() {
     }
 
     override fun onDestroy() {
-        if (projection != null) stopSharing(null)
+        if (consent != null) stopSharing(null)
         super.onDestroy()
     }
 
@@ -427,7 +428,7 @@ class HostService : Service() {
 
         /** 用户同意了屏幕录制：开始共享 */
         internal fun start(context: Context, resultCode: Int, data: Intent, token: String) {
-            if (!HostState.changeShare { it.approve(token) }) return
+            if (resultCode != Activity.RESULT_OK || !HostState.changeShare { it.approve(token) }) return
             val i = Intent(context, HostService::class.java)
                 .setAction(ACTION_START)
                 .putExtra(EXTRA_RESULT_CODE, resultCode)
@@ -441,9 +442,8 @@ class HostService : Service() {
         }
 
         fun stop(context: Context) {
-            instance?.stopSharing(null) ?: run {
-                HostState.share.token?.let { token -> HostState.changeShare { it.stop(token) } }
-            }
+            instance?.stopSharing(null)
+                ?: HostState.changeShare { state -> state.token?.let(state::stop) ?: state }
         }
 
         fun kickAll() {
@@ -475,7 +475,7 @@ class HostService : Service() {
         }
 
         fun restartIfRunning(context: Context) {
-            instance?.restartNative()
+            instance?.takeIf { it.capture != null }?.restartNative()
         }
 
         fun refreshNotification() {

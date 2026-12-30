@@ -60,6 +60,7 @@ object HostState {
         val next = transition(before)
         if (next == before) return false
         share = next
+        if (before.token == next.token && before.phase == next.phase) return true
         shareObservation?.record(
             next.phase,
             newRequest = next.phase == SharePhase.REQUESTING && before.token != next.token,
