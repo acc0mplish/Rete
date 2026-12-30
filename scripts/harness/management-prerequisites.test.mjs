@@ -1,0 +1,121 @@
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { collect, ISSUE_DOC, lacks, LIST, MAP_DOC, parse } from "./issues.mjs";
+
+const root = new URL("../../", import.meta.url);
+const { issues, list } = parse(fileURLToPath(root));
+const paths = readdirSync(new URL("docs/prd/", root))
+  .map((name) => `docs/prd/${name}`)
+  .filter((path) => ISSUE_DOC.test(path) || MAP_DOC.test(path));
+const docs = new Map(paths.map((path) => [path, readFileSync(new URL(path, root), "utf8")]));
+const epic = "GH-54";
+const parts = {
+  a: {
+    title: "M3 registered policy lifecycle and immediate deny",
+    scope: [
+      "crates/rete-module/src/policy/managed_lifecycle.rs",
+      "crates/rete-module/src/policy/mod.rs",
+      "crates/rete-module/tests/managed_policy_lifecycle.rs",
+      "docs/prd/PRD-661-operations.md",
+    ],
+  },
+  b: {
+    title: "M3 local audit ingestion",
+    scope: [
+      "integration/management/registry/policy-audit-intake.mjs",
+      "integration/management/policy-audit-intake.test.mjs",
+      "integration/management/policy-audit-intake.md",
+      "docs/prd/PRD-662-operations.md",
+    ],
+  },
+  c: {
+    title: "M3 stale exception eligibility admin receipt",
+    scope: [
+      "crates/rete-module/src/policy/exception_review.rs",
+      "crates/rete-module/src/policy/exception_review/receipt.rs",
+      "crates/rete-module/tests/organization_policy_timing/exception_receipt.rs",
+      "crates/rete-module/tests/organization_policy_timing.rs",
+      "docs/prd/PRD-663-operations.md",
+    ],
+  },
+};
+const entries = Object.entries(parts);
+const ids = entries.map(([letter]) => epic + letter);
+const graphFor = (catalog) =>
+  collect(paths, (path) => path === LIST ? JSON.stringify(catalog) : docs.get(path)).issues;
+
+test("PRD-660 registers exactly three synthetic GH-54 prerequisites with precise scopes", () => {
+  const catalog = structuredClone(list);
+  const graph = graphFor(catalog);
+  const parent = graph.get(epic);
+  assert.deepEqual(parent.parts, ids);
+  assert.equal(parent.outside, list.outside[epic]);
+  assert.ok(parent.outside);
+  assert.deepEqual(parent.scope, ["docs/prd/remote-features/README.md"]);
+  assert.deepEqual(parent.hard, ids);
+  for (const [letter, { title, scope }] of entries) {
+    const id = epic + letter;
+    const definition = catalog.issues[epic].parts[letter];
+    const part = graph.get(id);
+    assert.deepEqual(Object.keys(definition).sort(), ["note", "scope", "title"], id);
+    assert.equal(part.of, epic, id);
+    assert.equal(part.github, "54", id);
+    assert.equal(part.title, title, id);
+    assert.deepEqual(part.scope, scope, id);
+    assert.deepEqual(part.hard, [], id);
+    assert.deepEqual(part.partial, [], id);
+    assert.deepEqual(part.soft, [], id);
+    assert.match(part.note, /Local synthetic fixtures only\. Grants no authority to users or organizations and confers no production or release approval\./, id);
+    assert.equal(part.outside, undefined, id);
+    assert.equal(Object.hasOwn(catalog.issues, id), false, id);
+    assert.equal(Object.hasOwn(catalog.outside, id), false, id);
+  }
+});
+
+test("PRD-660 local prerequisite completion keeps the epic open and preserves the M3 gate", () => {
+  const catalog = structuredClone(list);
+  const definitions = catalog.issues[epic].parts;
+  const originalGate = issues.get("CMP-24");
+  assert.equal(originalGate.github, "55");
+  assert.equal(originalGate.githubState, "OPEN");
+  assert.equal(originalGate.done, false);
+  assert.match(originalGate.blocked, /M3/);
+  assert.deepEqual(originalGate.partial, ["M2-11"]);
+  assert.equal(issues.get("GH-115").github, "115");
+  assert.deepEqual(issues.get("GH-115").hard, ["CMP-24"]);
+
+  function verifyProgress(remaining) {
+    const graph = graphFor(catalog);
+    const parent = graph.get(epic);
+    assert.equal(parent.githubState, "OPEN");
+    assert.equal(parent.done, false);
+    assert.deepEqual(lacks(graph, parent), remaining);
+    for (const id of ids) {
+      const part = graph.get(id);
+      assert.equal(part.githubState, "OPEN", id);
+      assert.equal(part.done, !remaining.includes(id), id);
+      assert.deepEqual(lacks(graph, part), [], id);
+    }
+    const gate = graph.get("CMP-24");
+    assert.equal(gate.githubState, "OPEN");
+    assert.equal(gate.done, false);
+    assert.equal(gate.blocked, originalGate.blocked);
+    assert.deepEqual(gate.partial, originalGate.partial);
+    assert.ok(lacks(graph, graph.get("GH-115")).includes("CMP-24"));
+  }
+
+  verifyProgress(ids);
+  for (const [index, [letter]] of entries.entries()) {
+    definitions[letter].done = true;
+    verifyProgress(ids.slice(index + 1));
+  }
+  catalog.githubStates["54"] = "CLOSED";
+  const closed = graphFor(catalog);
+  assert.equal(closed.get(epic).githubState, "CLOSED");
+  assert.equal(closed.get(epic).done, true);
+  assert.equal(closed.get("CMP-24").done, false);
+  assert.equal(closed.get("CMP-24").blocked, originalGate.blocked);
+  assert.ok(lacks(closed, closed.get("GH-115")).includes("CMP-24"));
+});

@@ -651,6 +651,45 @@
         "문서": [
           "docs/prd/remote-features/README.md"
         ]
+      },
+      "parts": {
+        "a": {
+          "title": "M3 registered policy lifecycle and immediate deny",
+          "scope": {
+            "추정": [
+              "crates/rete-module/src/policy/managed_lifecycle.rs",
+              "crates/rete-module/src/policy/mod.rs",
+              "crates/rete-module/tests/managed_policy_lifecycle.rs",
+              "docs/prd/PRD-661-operations.md"
+            ]
+          },
+          "note": "Local synthetic fixtures only. Grants no authority to users or organizations and confers no production or release approval."
+        },
+        "b": {
+          "title": "M3 local audit ingestion",
+          "scope": {
+            "추정": [
+              "integration/management/registry/policy-audit-intake.mjs",
+              "integration/management/policy-audit-intake.test.mjs",
+              "integration/management/policy-audit-intake.md",
+              "docs/prd/PRD-662-operations.md"
+            ]
+          },
+          "note": "Local synthetic fixtures only. Grants no authority to users or organizations and confers no production or release approval."
+        },
+        "c": {
+          "title": "M3 stale exception eligibility admin receipt",
+          "scope": {
+            "추정": [
+              "crates/rete-module/src/policy/exception_review.rs",
+              "crates/rete-module/src/policy/exception_review/receipt.rs",
+              "crates/rete-module/tests/organization_policy_timing/exception_receipt.rs",
+              "crates/rete-module/tests/organization_policy_timing.rs",
+              "docs/prd/PRD-663-operations.md"
+            ]
+          },
+          "note": "Local synthetic fixtures only. Grants no authority to users or organizations and confers no production or release approval."
+        }
       }
     },
     "CMP-01": {
@@ -2756,7 +2795,7 @@
     "71": "CLOSED",
     "72": "OPEN",
     "73": "OPEN",
-    "74": "OPEN",
+    "74": "CLOSED",
     "75": "CLOSED",
     "76": "CLOSED",
     "77": "OPEN",
@@ -2764,19 +2803,19 @@
     "79": "CLOSED",
     "80": "OPEN",
     "81": "CLOSED",
-    "82": "OPEN",
-    "83": "OPEN",
+    "82": "CLOSED",
+    "83": "CLOSED",
     "84": "OPEN",
     "85": "CLOSED",
     "86": "CLOSED",
     "87": "OPEN",
     "88": "OPEN",
-    "89": "OPEN",
+    "89": "CLOSED",
     "90": "CLOSED",
     "91": "CLOSED",
     "92": "CLOSED",
     "93": "CLOSED",
-    "94": "OPEN",
+    "94": "CLOSED",
     "95": "CLOSED",
     "96": "OPEN",
     "97": "CLOSED",
@@ -2787,7 +2826,7 @@
     "102": "CLOSED",
     "104": "OPEN",
     "105": "OPEN",
-    "108": "OPEN",
+    "108": "CLOSED",
     "109": "OPEN",
     "110": "CLOSED",
     "112": "CLOSED",
@@ -2800,7 +2839,7 @@
     "119": "CLOSED",
     "120": "CLOSED",
     "121": "CLOSED",
-    "122": "OPEN",
+    "122": "CLOSED",
     "123": "CLOSED",
     "124": "CLOSED",
     "125": "CLOSED",
@@ -2808,7 +2847,7 @@
     "127": "CLOSED",
     "128": "CLOSED",
     "129": "CLOSED",
-    "130": "OPEN",
+    "130": "CLOSED",
     "131": "CLOSED",
     "132": "CLOSED",
     "133": "CLOSED",
@@ -2825,7 +2864,7 @@
     "144": "CLOSED",
     "145": "CLOSED",
     "146": "CLOSED",
-    "147": "OPEN",
+    "147": "CLOSED",
     "148": "CLOSED"
   }
 }

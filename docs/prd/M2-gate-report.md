@@ -2,6 +2,16 @@
 
 **판정 보류.** 2026-12-27 M2-11(#52) 및 M2 Epic(#40)의 선행 증거는 `8143dd4` 스냅샷에 근거한다. 당시 진입 근거, 단계 값, 로컬 이슈 상태를 확인했다. 최종 통합 SHA의 CI·산출물·실기기·Apple 서명 증거와 제품 결정이 남았다. 판정 기준은 [PRD-3 §16](PRD-3-policy-entitlement.md), [M2-11 수용 기준 및 §2 체크리스트](M2-issues.md)다.
 
+## 2026-12-30 KST · PRD-660 로컬 재검증
+
+기준 커밋은 `e4004d3e44219a8364b4dc801dbef43a972d5516`이다. 검사 전후 작업 트리가 깨끗했고 Git 트리 ID는 `e92e3f1648c4a284e8ee99063c782d94cafe26bd`였다.
+
+- **게이트 ②** · `rete-module` 계약 12건, `rete-link` 계약 8건이 모두 통과했다. 예전 시드 기대값 실패와 관련된 `entitlement_hooks` 4건과 `lifecycle_hooks` 6건도 모두 통과했다. 실제 제품 조합별 진입과 거절 확인은 남아 있다.
+- **게이트 ③** · `rete-audit`의 `migration` 15건 및 `rete-server`의 `db_migrate_cli` 15건이 통과했다. Windows ACL과 기존 설치본 교체, 실제 운영 볼륨 복구는 검증하지 않았다.
+- **게이트 ⑤** · `check_identity_single_source.py --check --root .`와 `check_rename_readiness.py --check`에서 예상 밖 식별자와 허용 목록 밖 개명 대상이 모두 0건이었다. 부록 E 미해결 결정은 0건이었다. `sign-update.test.mjs` 17건과 문서·부록 검사도 통과했다. 최종 패키지 식별자 대조와 서명 확인은 별도다.
+
+게이트 ①의 12개 실물 산출물, 게이트 ④의 Apple 배포 서명·공증, 최종 원격 CI와 제품 결정은 계속 보류한다. M3 등록·정책·감사 검증용 작업은 로컬 합성 자료만 처리한다. 이 보고서는 #55 조직 권한 부여, #115 접속, M5 진입이나 출시를 승인하지 않는다.
+
 ## 2026-12-29 KST · PRD-251 기준선 및 로컬 후보 검증
 
 - `lanes/integration` 기준선 `2ed5e0649f84ebe12cf5639d64c140b4e0282f40`에서 `python3 -B scripts/ci/run_gates.py --baseline-ref main --out-dir <temporary>` 14/14 통과. `gh run list -R acc0mplish/Rete --commit 2ed5e0649f84ebe12cf5639d64c140b4e0282f40` 조회 결과 CI 실행 0건.

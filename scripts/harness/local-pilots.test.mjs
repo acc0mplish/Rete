@@ -134,8 +134,16 @@ test("PRD-461 GitHub closure cannot bypass any original hard or partial prerequi
 });
 
 test("PRD-461 preserves unselected dependencies, exclusions, and release gates", () => {
+  const catalog = structuredClone(list);
+  const management = catalog.issues["GH-54"];
+  const letters = ["a", "b", "c"];
+  assert.deepEqual(Object.keys(management.parts), letters);
+  for (const letter of letters) {
+    assert.equal(Object.hasOwn(management.parts[letter], "after"), false, `GH-54${letter}`);
+    delete management.parts[letter];
+  }
   // Pre-PRD-461 projection of every unselected dependency and blocker.
-  const unchanged = Object.entries(list.issues)
+  const unchanged = Object.entries(catalog.issues)
     .filter(([id]) => !Object.hasOwn(pilots, id))
     .map(([id, { hard, partial, soft, blocked, parts }]) => [
       id, hard, partial, soft, blocked,
@@ -148,7 +156,7 @@ test("PRD-461 preserves unselected dependencies, exclusions, and release gates",
     assert.deepEqual(row, ["CMP-10", { "문서": hard }, { "문서": partial }, undefined, undefined, []]);
     return ["CMP-10", { "문서": [...partial, ...hard] }, undefined, undefined, undefined, []];
   });
-  const digest = createHash("sha256").update(JSON.stringify([baseline, list.outside])).digest("hex");
+  const digest = createHash("sha256").update(JSON.stringify([baseline, catalog.outside])).digest("hex");
   assert.equal(digest, "63b1a7c566d74205a8198110833302f277845b7c4c210634e4f08a3837fc5efd",
     "Unselected dependency, blocker, part ordering, or exclusion changed");
   const release = issues.get("M2-11");
