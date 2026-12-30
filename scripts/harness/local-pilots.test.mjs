@@ -137,7 +137,11 @@ test("PRD-461 preserves unselected dependencies, exclusions, and release gates",
   const catalog = structuredClone(list);
   const management = catalog.issues["GH-54"];
   const letters = ["a", "b", "c", "d"];
-  assert.deepEqual(Object.keys(management.parts), letters);
+  assert.deepEqual(Object.keys(management.parts), [...letters, "e"]);
+  assert.deepEqual(Object.keys(management.parts.e).sort(), ["after", "note", "scope", "title"]);
+  assert.deepEqual(management.parts.e.after, ["d"]);
+  assert.deepEqual(issues.get("GH-54e").hard, ["GH-54d"]);
+  delete management.parts.e;
   for (const letter of letters) {
     assert.equal(Object.hasOwn(management.parts[letter], "after"), false, `GH-54${letter}`);
     delete management.parts[letter];
@@ -173,5 +177,10 @@ test("PRD-461 preserves unselected dependencies, exclusions, and release gates",
   assert.equal(m3.done, false);
   assert.ok(m3.blocked?.includes("M3"));
   assert.deepEqual(m3.partial, ["M2-11"]);
+  assert.deepEqual(m3.hard, []);
+  assert.deepEqual(issues.get("GH-115").hard, ["CMP-24"]);
+  assert.ok(lacks(issues, issues.get("GH-115")).includes("CMP-24"));
   assert.equal(list.githubStates["75"], "CLOSED");
+  assert.equal(list.githubStates["77"], "CLOSED");
+  assert.equal(list.githubStates["98"], "CLOSED");
 });

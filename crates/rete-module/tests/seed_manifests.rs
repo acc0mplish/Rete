@@ -118,6 +118,7 @@ fn seed_actions_have_exact_owners() {
     actual.sort_unstable();
     let expected = [
         ("DropOtpAccess", "core.ui-shell"),
+        #[cfg(not(feature = "test-no-terminal"))]
         ("EndTerminal", "terminal"),
         ("ForgetPaired", "core.identity"),
         ("KickAll", "core.host"),
@@ -134,6 +135,7 @@ fn seed_actions_have_exact_owners() {
         ("SetPauseAwdl", "system.awdl"),
         ("SetPreventSleep", "system.power"),
         ("SetPrivacySettings", "display.privacy"),
+        #[cfg(not(feature = "test-no-terminal"))]
         ("SetRemoteTerminal", "terminal"),
         ("SetUsbKeyboardMouse", "usb.dock"),
         ("SetViewOnly", "session.view-only"),
@@ -155,7 +157,6 @@ fn seed_declarations_are_complete_and_new_modules_stay_empty() {
                 "protocol_variants" => m.protocol_variants.len(),
                 "commands" => m.commands.len(),
                 "config_keys" => m.config_keys.len(),
-                "actions" => m.actions.len(),
                 "notice_kinds" => m.notice_kinds.len(),
                 "shared_fields" => m.shared_fields.len(),
                 "provisional_declarations" => m.provisional_declarations.len(),
@@ -168,7 +169,6 @@ fn seed_declarations_are_complete_and_new_modules_stay_empty() {
     assert_eq!(count("protocol_variants"), 93);
     assert_eq!(count("commands"), 38);
     assert_eq!(count("config_keys"), 32);
-    assert_eq!(count("actions"), 24);
     assert_eq!(count("notice_kinds"), 9);
     assert_eq!(count("shared_fields"), 16);
     assert_eq!(count("provisional_declarations"), 4);

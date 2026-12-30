@@ -722,6 +722,32 @@
           },
           "note": "Local synthetic fixtures only. Grants no authority to users or organizations and confers no production or release approval.",
           "done": true
+        },
+        "e": {
+          "title": "Synthetic department roster, team assignment and audit checks",
+          "scope": {
+            "추정": [
+              "integration/management/organization/teams/",
+              "integration/management/organization-team-console.test.mjs",
+              "integration/management/organization-team-console.md",
+              "client/management/organizationTeam/",
+              "client/src/components/management/teams/",
+              "client/src/components/management/OrganizationView.tsx",
+              "client/tests/management/organization-team-console.test.ts",
+              "client/tests/browser/organization-teams.js",
+              "client/tests/browser/check_organization_teams.py",
+              "docs/prd/PRD-698-operations.md",
+              "docs/prd/PRD-699-operations.md",
+              "docs/prd/PRD-700-operations.md",
+              "docs/prd/PRD-701-operations.md",
+              "docs/prd/PRD-702-operations.md",
+              "docs/prd/PRD-703-operations.md"
+            ]
+          },
+          "note": "Local synthetic fixtures only. Grants no authority to users or organizations and confers no production or release approval.",
+          "after": [
+            "d"
+          ]
         }
       }
     },
@@ -2832,7 +2858,7 @@
     "74": "CLOSED",
     "75": "CLOSED",
     "76": "CLOSED",
-    "77": "OPEN",
+    "77": "CLOSED",
     "78": "CLOSED",
     "79": "CLOSED",
     "80": "OPEN",
@@ -2851,9 +2877,9 @@
     "93": "CLOSED",
     "94": "CLOSED",
     "95": "CLOSED",
-    "96": "OPEN",
+    "96": "CLOSED",
     "97": "CLOSED",
-    "98": "OPEN",
+    "98": "CLOSED",
     "99": "CLOSED",
     "100": "CLOSED",
     "101": "CLOSED",

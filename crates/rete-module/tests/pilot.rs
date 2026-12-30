@@ -102,15 +102,16 @@ fn terminal_and_mic_seed_registration_matches_prd_1_section_7() {
     assert_eq!(terminal.sharing, Sharing::Shared);
     assert_eq!(terminal.read_only_semantics, Some(ReadOnlyKind::OutputOnly));
     assert_eq!(terminal.protocol.as_ref().unwrap().extension_id, 12);
-    assert_eq!(terminal.actions, vec!["SetRemoteTerminal", "EndTerminal"]);
+    let expected_actions: &[&str] = if cfg!(feature = "test-no-terminal") {
+        &[]
+    } else {
+        &["SetRemoteTerminal", "EndTerminal"]
+    };
+    assert_eq!(terminal.actions, expected_actions);
     assert_eq!(terminal.commands, vec!["read_terminal"]);
-    assert_eq!(
-        terminal.config_keys,
-        vec!["remote_terminal", "terminal_shell"]
-    );
+    assert_eq!(terminal.config_keys, ["remote_terminal", "terminal_shell"]);
     assert_eq!(terminal.permissions, Vec::new());
     assert_eq!(terminal.policy_tags, vec!["shell"]);
-    assert!(terminal.settings_schema.is_some());
     let setting_keys: Vec<&str> = terminal
         .settings_schema
         .as_ref()
@@ -133,16 +134,9 @@ fn terminal_and_mic_seed_registration_matches_prd_1_section_7() {
             .all(|dep| dep.module.as_str() == "core.identity")
     );
     assert_eq!(terminal.depends_on.len(), 3);
-    assert!(
-        terminal
-            .protocol_variants
-            .contains(&"SessionMode::Terminal".to_owned())
-    );
-    assert!(
-        terminal
-            .protocol_variants
-            .contains(&"Refusal::TerminalUnavailable".to_owned())
-    );
+    for variant in ["SessionMode::Terminal", "Refusal::TerminalUnavailable"] {
+        assert!(terminal.protocol_variants.iter().any(|value| value == variant));
+    }
 
     // Mic: mid-session toggle on Desktop and Extension, exclusive sharing,
     // shared media.opus/usb.dock dependencies and Microphone permission.
@@ -372,7 +366,10 @@ fn test_build_targets_consume_m0_17_features_and_keep_shared_dependencies() {
             .exclusive_code_paths
             .contains(&"crates/rete-link/src/host/terminal.rs")
     );
-    assert!(no_terminal.exclusive_actions.contains(&"SetRemoteTerminal"));
+    assert_eq!(
+        no_terminal.exclusive_actions,
+        &["SetRemoteTerminal", "EndTerminal"]
+    );
     assert!(no_terminal.exclusive_commands.is_empty());
     assert!(no_terminal.exclusive_config_keys.is_empty());
     assert_eq!(no_terminal.m1_deferred_commands, &["read_terminal"]);

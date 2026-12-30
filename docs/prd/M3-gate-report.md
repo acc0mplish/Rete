@@ -27,4 +27,23 @@ node --test --test-concurrency=4 integration/management/{audit-lifecycle,audit-s
 
 - [예외 검토](M3-policy-exception-review.md)는 목적과 대상이 일치하는 요청별 관리자 확인·감사 기록을 요구한다. 실제 OS 관리자 인증, 만료된 거부의 해제나 운영 권한 부여는 제공하지 않는다.
 - 실제 장치에서 프로세스 중단부터 감사 저장까지의 일괄 검증과 고정 설정 잠금 사유 화면은 남아 있다. 예외 검토와 정책 수집의 합성 결과를 실사용 인증이나 배포 근거로 사용하지 않는다.
-- GH-54d는 합성 구성원과 격리된 관리 화면만 다룬다. #55의 권한 부여, #115의 금고 접속, [M2 출시 판정](M2-gate-report.md), M5 진입 조건은 유지한다.
+
+## 2026-12-30 · GH-54 로컬 통합
+
+`8c8f0733` 기준 검증과 PRD-676 보강 이후, `bd93dcdc`에서 GH-54a~d 네 선행 작업의 로컬 통합을 확인했다.
+
+- a는 등록 정책 수명 주기와 즉시 거부, b는 로컬 감사 수집, c는 만료 정책 예외 자격의 관리자 검토 영수증이다. b의 수신 범위 감사는 수집된 근거를 기록한다. 실제 권한은 실행 시점의 인증·현재 범위·정책 검사로 판정한다.
+- d는 조직 디렉터리, 관리자 복구 검토, 역할·기기 범위 분리, 예약 작업 재검사, 등록부 조회와 조직 콘솔을 연결했다. 코디네이터 확인 기준 조직 범위 Node 85건, 웹 컴포넌트 10건, 하네스 9건, 독립 적대 검토 2인과 로컬 병합이 통과했다.
+- 서명된 로컬 OIDC 관리자 MFA로 로그인했다. 현재 권한 철회에 따른 401과 재로그인 응답을 Chrome의 실제 웹 파서와 조직 화면에 전달해 이전 행 숨김과 새 세션 표시를 확인했다. 한영 패널은 320px·1280px에서 확인했다.
+
+저장소 루트의 로컬 합성 재현 명령이다. 기존 클라이언트 의존성과 Chrome 환경을 사용한다.
+
+```bash
+node --test integration/management/organization-*.test.mjs integration/management/organization/*.test.mjs
+node --test client/tests/management/organization-access.test.ts
+source /Users/yong/DEV/Rete/.local/rete-forge/activate && node --test scripts/harness/{management-prerequisites,explicit-scope,part-scope}.test.mjs
+python3 client/tests/browser/check_organization_access.py
+python3 client/tests/browser/organization_access_transport.py
+```
+
+프로세스 메모리의 합성 조직만 검증했다. 운영 권한 부여와 실사용자 데이터는 범위 밖이다. 운영 LDAP 동기화, 실제 관리자 복구, 팀 구성원 배정·편집, 원격 변경, 보호된 자격 증명 연결은 미검증이다. #55의 권한 부여, #115의 금고 접속, [M2 출시 판정](M2-gate-report.md), M5 진입 조건은 유지한다.

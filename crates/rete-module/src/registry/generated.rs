@@ -625,6 +625,9 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         coalesce_key: None,
         role_code_paths: RegistryRoleCodePaths {
             host: &[
+                "client/src-tauri/src/desktop_build.rs",
+                "client/src-tauri/src/feature_status.rs",
+                "client/src-tauri/src/feature_status/stream.rs",
                 "client/src-tauri/src/host/",
                 "client/src-tauri/src/host/gate.rs",
                 "client/src-tauri/src/lib.rs",
@@ -635,6 +638,9 @@ pub static REGISTRY: [RegistryEntry; 61] = [
             controller: &[],
             relay: &[],
             agent: &[
+                "client/src-tauri/src/desktop_build.rs",
+                "client/src-tauri/src/feature_status.rs",
+                "client/src-tauri/src/feature_status/stream.rs",
                 "client/src-tauri/src/lib.rs",
                 "client/src-tauri/src/main.rs",
                 "client/src-tauri/src/status.rs",
@@ -1060,6 +1066,9 @@ pub static REGISTRY: [RegistryEntry; 61] = [
             local: &[
                 "client/src-tauri/src/",
                 "client/src-tauri/src/console.rs",
+                "client/src-tauri/src/desktop_build.rs",
+                "client/src-tauri/src/feature_status.rs",
+                "client/src-tauri/src/feature_status/stream.rs",
                 "client/src-tauri/src/lib.rs",
                 "client/src-tauri/src/main.rs",
                 "client/src-tauri/src/status.rs",
@@ -2727,7 +2736,10 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ],
         commands: &["read_terminal"],
         config_keys: &["remote_terminal", "terminal_shell"],
-        actions: &["SetRemoteTerminal", "EndTerminal"],
+        actions: &[
+            #[cfg(not(feature = "test-no-terminal"))] "SetRemoteTerminal",
+            #[cfg(not(feature = "test-no-terminal"))] "EndTerminal",
+        ],
         advertised_actions: RegistryAdvertisedActions {
             host: &["open-shell", "send-input", "resize"],
             controller: &["", "", ""],

@@ -482,6 +482,9 @@ export const REGISTRY: readonly ModuleManifest[] = [
     coalesceKey: null,
     roleCodePaths: {
       host: [
+        "client/src-tauri/src/desktop_build.rs",
+        "client/src-tauri/src/feature_status.rs",
+        "client/src-tauri/src/feature_status/stream.rs",
         "client/src-tauri/src/host/",
         "client/src-tauri/src/host/gate.rs",
         "client/src-tauri/src/lib.rs",
@@ -492,6 +495,9 @@ export const REGISTRY: readonly ModuleManifest[] = [
       controller: [],
       relay: [],
       agent: [
+        "client/src-tauri/src/desktop_build.rs",
+        "client/src-tauri/src/feature_status.rs",
+        "client/src-tauri/src/feature_status/stream.rs",
         "client/src-tauri/src/lib.rs",
         "client/src-tauri/src/main.rs",
         "client/src-tauri/src/status.rs",
@@ -885,6 +891,9 @@ export const REGISTRY: readonly ModuleManifest[] = [
       local: [
         "client/src-tauri/src/",
         "client/src-tauri/src/console.rs",
+        "client/src-tauri/src/desktop_build.rs",
+        "client/src-tauri/src/feature_status.rs",
+        "client/src-tauri/src/feature_status/stream.rs",
         "client/src-tauri/src/lib.rs",
         "client/src-tauri/src/main.rs",
         "client/src-tauri/src/status.rs",

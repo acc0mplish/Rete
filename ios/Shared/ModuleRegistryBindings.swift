@@ -633,6 +633,9 @@ enum ModuleRegistryBindings {
             coalesceKey: nil,
             roleCodePaths: RoleCodePaths(
                 host: [
+                    "client/src-tauri/src/desktop_build.rs",
+                    "client/src-tauri/src/feature_status.rs",
+                    "client/src-tauri/src/feature_status/stream.rs",
                     "client/src-tauri/src/host/",
                     "client/src-tauri/src/host/gate.rs",
                     "client/src-tauri/src/lib.rs",
@@ -643,6 +646,9 @@ enum ModuleRegistryBindings {
                 controller: [],
                 relay: [],
                 agent: [
+                    "client/src-tauri/src/desktop_build.rs",
+                    "client/src-tauri/src/feature_status.rs",
+                    "client/src-tauri/src/feature_status/stream.rs",
                     "client/src-tauri/src/lib.rs",
                     "client/src-tauri/src/main.rs",
                     "client/src-tauri/src/status.rs",
@@ -1051,6 +1057,9 @@ enum ModuleRegistryBindings {
                 local: [
                     "client/src-tauri/src/",
                     "client/src-tauri/src/console.rs",
+                    "client/src-tauri/src/desktop_build.rs",
+                    "client/src-tauri/src/feature_status.rs",
+                    "client/src-tauri/src/feature_status/stream.rs",
                     "client/src-tauri/src/lib.rs",
                     "client/src-tauri/src/main.rs",
                     "client/src-tauri/src/status.rs",

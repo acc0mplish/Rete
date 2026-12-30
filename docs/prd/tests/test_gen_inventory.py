@@ -190,17 +190,15 @@ class RoleCodePathTests(unittest.TestCase):
         info = gen.check_role_paths(modules, inv_text)
         self.assertEqual(gen.errors, [])
         self.assertEqual(info["diff"], 0)
-        self.assertEqual(info["shared_paths"], 10)
+        self.assertEqual(info["shared_paths"], 13)
         self.assertEqual(info["stale_allowlist"], 0)
         self.assertGreater(info["exact_paths"], 0)
         self.assertGreaterEqual(len(info["glob_patterns"]), 1)
         for pattern, count in info["glob_patterns"]:
             self.assertGreaterEqual(count, 1, pattern)
         self.assertTrue(
-            any(
-                pattern == "crates/rete-proto/src/*.rs" and count >= 1
-                for pattern, count in info["glob_patterns"]
-            ),
+            any(pattern == "crates/rete-proto/src/*.rs" and count >= 1
+                for pattern, count in info["glob_patterns"]),
             info["glob_patterns"],
         )
         self.assertGreater(info["residual_files"], 0)
@@ -261,7 +259,9 @@ class RoleCodePathTests(unittest.TestCase):
     def test_stale_shared_allowlist_fails(self):
         gen.errors.clear()
         allowlist = gen.parse_shared_allowlist()
-        self.assertEqual(len(allowlist), 10)
+        self.assertEqual(len(allowlist), 13)
+        for name in ("desktop_build.rs", "feature_status.rs", "feature_status/stream.rs"):
+            self.assertEqual(allowlist[f"client/src-tauri/src/{name}"], {"core.ui-shell", "core.host"})
         actual = dict(allowlist)
         stale_key = next(iter(actual))
         actual.pop(stale_key)

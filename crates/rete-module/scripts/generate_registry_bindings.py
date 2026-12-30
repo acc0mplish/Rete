@@ -958,8 +958,8 @@ def swift_module_case(module_id: str) -> str:
     return parts[0] + "".join(part.capitalize() for part in parts[1:])
 
 
-def rust_strings(values: list[str]) -> Seq:
-    return Seq([Raw(quote(v)) for v in values], "&[", "]", "&[]")
+def rust_strings(values: list[str], *, prefix: str = "") -> Seq:
+    return Seq([Raw(prefix + quote(v)) for v in values], "&[", "]", "&[]")
 
 
 def ts_strings(values: list[str]) -> Seq:
@@ -1151,6 +1151,9 @@ def rust_role_paths(paths: dict[str, list[str]]) -> Rec:
 
 
 def rust_manifest_entry(module: dict) -> Rec:
+    action_prefix = ""
+    if module["id"] == "terminal":
+        action_prefix = '#[cfg(not(feature = "test-no-terminal"))] '
     fields: list[tuple[str, object]] = [
         ("schema_version", Raw(str(module["schema_version"]))),
         ("id", Raw(f"ModuleId::{rust_variant(module['id'])}")),
@@ -1174,8 +1177,7 @@ def rust_manifest_entry(module: dict) -> Rec:
             Rec(
                 "RegistryRolePlatforms",
                 [
-                    (key, rust_platforms(module["platforms"][key]))
-                    for key in ROLE_KEYS
+                    (key, rust_platforms(module["platforms"][key])) for key in ROLE_KEYS
                 ],
                 " {",
                 "}",
@@ -1186,12 +1188,7 @@ def rust_manifest_entry(module: dict) -> Rec:
         ),
         (
             "roles",
-            Seq(
-                [Raw(f"Role::{v}") for v in module["roles"]],
-                "&[",
-                "]",
-                "&[]",
-            ),
+            Seq([Raw(f"Role::{v}") for v in module["roles"]], "&[", "]", "&[]"),
         ),
         (
             "entitlement",
@@ -1228,7 +1225,7 @@ def rust_manifest_entry(module: dict) -> Rec:
         ("protocol_variants", rust_strings(module["protocol_variants"])),
         ("commands", rust_strings(module["commands"])),
         ("config_keys", rust_strings(module["config_keys"])),
-        ("actions", rust_strings(module["actions"])),
+        ("actions", rust_strings(module["actions"], prefix=action_prefix)),
         (
             "advertised_actions",
             Rec(

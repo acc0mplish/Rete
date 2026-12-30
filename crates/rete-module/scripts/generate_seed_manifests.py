@@ -253,6 +253,9 @@ EXACT_SHARED_ALLOWLIST = {
     "client/src-tauri/src/lib.rs": {"core.ui-shell", "core.host"},
     "client/src-tauri/src/main.rs": {"core.ui-shell", "core.host"},
     "client/src-tauri/src/status.rs": {"core.ui-shell", "core.host"},
+    "client/src-tauri/src/desktop_build.rs": {"core.ui-shell", "core.host"},
+    "client/src-tauri/src/feature_status.rs": {"core.ui-shell", "core.host"},
+    "client/src-tauri/src/feature_status/stream.rs": {"core.ui-shell", "core.host"},
 }
 AGENT_PATH_EXCEPTIONS = {
     "terminal": [
@@ -813,7 +816,6 @@ def parse_inventory_declarations() -> dict:
         "notice_kinds": per_module(notice),
     }
 
-
 def classify_path(path: str, module_roles: list[str]) -> str | None:
     if path in AGENT_ONLY_PATHS:
         return "Agent"
@@ -852,7 +854,6 @@ def classify_path(path: str, module_roles: list[str]) -> str | None:
     if path.startswith("client/src-tauri/src/"):
         return "Local"
     return "Local"
-
 
 def build_role_code_paths(
     specs_by_id: dict[str, dict], paths_by_module: dict[str, list[str]]
@@ -897,7 +898,6 @@ def build_role_code_paths(
                 role_lists["agent"].append(token)
         result[module_id] = role_lists
     return result
-
 
 def permissions_for(
     spec: dict, permission_table: dict[str, dict]
@@ -2124,8 +2124,6 @@ def render_rust(seeds: list[dict]) -> str:
         "    vec![",
     ]
     for seed in seeds:
-        platforms = seed["platforms"]
-        role_code_paths = seed["role_code_paths"]
         entitlement = (
             "None"
             if seed["entitlement"] is None
@@ -2141,7 +2139,6 @@ def render_rust(seeds: list[dict]) -> str:
             if seed["read_only_semantics"] is None
             else f"Some(ReadOnlyKind::{seed['read_only_semantics']})"
         )
-        migration = "None"
         datagram_cap = (
             "None"
             if seed["max_datagram_rate_per_sec"] is None
@@ -2156,12 +2153,10 @@ def render_rust(seeds: list[dict]) -> str:
             f"            depends_on: {rs_depends_on(seed['depends_on'])},",
             "            conflicts_with: Vec::new(),",
             "            platforms: RolePlatforms {",
-            f"                host: {rs_platforms(platforms['host'])},",
-            f"                controller: {rs_platforms(platforms['controller'])},",
-            f"                relay: {rs_platforms(platforms['relay'])},",
-            f"                agent: {rs_platforms(platforms['agent'])},",
-            f"                local: {rs_platforms(platforms['local'])},",
-            f"                server: {rs_platforms(platforms['server'])},",
+            *(
+                f"                {role}: {rs_platforms(seed['platforms'][role])},"
+                for role in ROLE_KEYS
+            ),
             "            },",
             f"            roles: {rs_roles(seed['roles'])},",
             f"            entitlement: {entitlement},",
@@ -2172,6 +2167,14 @@ def render_rust(seeds: list[dict]) -> str:
             f"            protocol_variants: {rs_strings(seed['protocol_variants'])},",
             f"            commands: {rs_strings(seed['commands'])},",
             f"            config_keys: {rs_strings(seed['config_keys'])},",
+        ]
+        if seed["id"] == "terminal":
+            lines += [
+                '            #[cfg(feature = "test-no-terminal")]',
+                "            actions: Vec::new(),",
+                '            #[cfg(not(feature = "test-no-terminal"))]',
+            ]
+        lines += [
             f"            actions: {rs_strings(seed['actions'])},",
             f"            advertised_actions: {rs_advertised_actions(seed['advertised_actions'])},",
             f"            notice_kinds: {rs_strings(seed['notice_kinds'])},",
@@ -2182,19 +2185,17 @@ def render_rust(seeds: list[dict]) -> str:
             f"            session_modes: {rs_session_modes(seed['session_modes'])},",
             "            coalesce_key: None,",
             "            role_code_paths: RoleCodePaths {",
-            f"                host: {rs_strings(role_code_paths['host'])},",
-            f"                controller: {rs_strings(role_code_paths['controller'])},",
-            f"                relay: {rs_strings(role_code_paths['relay'])},",
-            f"                agent: {rs_strings(role_code_paths['agent'])},",
-            f"                local: {rs_strings(role_code_paths['local'])},",
-            f"                server: {rs_strings(role_code_paths['server'])},",
+            *(
+                f"                {role}: {rs_strings(seed['role_code_paths'][role])},"
+                for role in ROLE_KEYS
+            ),
             "            },",
             f"            policy_tags: {rs_strings(seed['policy_tags'])},",
             f"            default_enabled: {'true' if seed['default_enabled'] else 'false'},",
             f"            settings_schema: {rs_settings_schema(seed['settings_schema'])},",
             f"            settings_version: {seed['settings_version']},",
             f"            data_version: {seed['data_version']},",
-            f"            migration: {migration},",
+            "            migration: None,",
             f"            data_retention: DataRetention::{seed['data_retention']},",
             f"            shared_data: {rs_shared_data(seed['shared_data'])},",
             f"            assets: {rs_assets(seed['assets'])},",
@@ -2205,7 +2206,7 @@ def render_rust(seeds: list[dict]) -> str:
             f"            max_datagram_rate_per_sec: {datagram_cap},",
             "        },",
         ]
-    lines += [
+    return "\n".join(lines + [
         "    ]",
         "}",
         "",
@@ -2217,8 +2218,7 @@ def render_rust(seeds: list[dict]) -> str:
         "    vec![(\"ui.branding\", vec![\"ui.branding\"])]",
         "}",
         "",
-    ]
-    return "\n".join(lines)
+    ])
 
 
 def rs_shared_data(values: list[str]) -> str:

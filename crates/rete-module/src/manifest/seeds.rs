@@ -317,6 +317,9 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             coalesce_key: None,
             role_code_paths: RoleCodePaths {
                 host: vec![
+                    "client/src-tauri/src/desktop_build.rs".to_owned(),
+                    "client/src-tauri/src/feature_status.rs".to_owned(),
+                    "client/src-tauri/src/feature_status/stream.rs".to_owned(),
                     "client/src-tauri/src/host/".to_owned(),
                     "client/src-tauri/src/host/gate.rs".to_owned(),
                     "client/src-tauri/src/lib.rs".to_owned(),
@@ -327,6 +330,9 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
                 controller: Vec::new(),
                 relay: Vec::new(),
                 agent: vec![
+                    "client/src-tauri/src/desktop_build.rs".to_owned(),
+                    "client/src-tauri/src/feature_status.rs".to_owned(),
+                    "client/src-tauri/src/feature_status/stream.rs".to_owned(),
                     "client/src-tauri/src/lib.rs".to_owned(),
                     "client/src-tauri/src/main.rs".to_owned(),
                     "client/src-tauri/src/status.rs".to_owned(),
@@ -855,6 +861,9 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
                 local: vec![
                     "client/src-tauri/src/".to_owned(),
                     "client/src-tauri/src/console.rs".to_owned(),
+                    "client/src-tauri/src/desktop_build.rs".to_owned(),
+                    "client/src-tauri/src/feature_status.rs".to_owned(),
+                    "client/src-tauri/src/feature_status/stream.rs".to_owned(),
                     "client/src-tauri/src/lib.rs".to_owned(),
                     "client/src-tauri/src/main.rs".to_owned(),
                     "client/src-tauri/src/status.rs".to_owned(),
@@ -2815,6 +2824,9 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ],
             commands: vec!["read_terminal".to_owned()],
             config_keys: vec!["remote_terminal".to_owned(), "terminal_shell".to_owned()],
+            #[cfg(feature = "test-no-terminal")]
+            actions: Vec::new(),
+            #[cfg(not(feature = "test-no-terminal"))]
             actions: vec!["SetRemoteTerminal".to_owned(), "EndTerminal".to_owned()],
             advertised_actions: AdvertisedActions {
                 host: vec![

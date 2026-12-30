@@ -328,6 +328,9 @@ client/src-tauri/src/ core.ui-shell
 client/src-tauri/src/lib.rs core.ui-shell core.host
 client/src-tauri/src/main.rs core.ui-shell core.host
 client/src-tauri/src/status.rs core.ui-shell core.host
+client/src-tauri/src/desktop_build.rs core.ui-shell core.host
+client/src-tauri/src/feature_status.rs core.ui-shell core.host
+client/src-tauri/src/feature_status/stream.rs core.ui-shell core.host
 client/src-tauri/src/awdl/ system.awdl
 client/src-tauri/src/clipboard.rs clipboard.backend
 client/src-tauri/src/clipboard/ clipboard.text-image
@@ -939,19 +942,16 @@ def path_matches_glob(path, pattern):
     pat_parts = pattern.replace("...", "**").split("/")
     return _match_glob_parts(pat_parts, path.split("/"))
 
-
 def glob_paths(pattern, files=None):
     tracked = tracked_files() if files is None else files
     return [f for f in tracked if path_matches_glob(f, pattern)]
 
-
 def pattern_match_count(pattern, files=None):
     return len(glob_paths(pattern, files))
 
-
 def parse_shared_allowlist():
     text = read(PRD1_PATH)
-    marker = "공유 허용 목록 10건만 허용한다:"
+    marker = "공유 허용 목록 13건만 허용한다:"
     if marker not in text:
         errors.append("PRD-1: 공유 허용 목록 문장 없음")
         return {}
@@ -965,8 +965,8 @@ def parse_shared_allowlist():
         path = m.group(1)
         mods = {x.strip().strip("`") for x in re.split(r"[·,]", m.group(2)) if x.strip().strip("`")}
         out[path] = mods
-    if len(out) != 10:
-        errors.append(f"PRD-1 공유 허용 목록 {len(out)}건 (기대 10)")
+    if len(out) != 13:
+        errors.append(f"PRD-1 공유 허용 목록 {len(out)}건 (기대 13)")
     return out
 
 

@@ -13,18 +13,18 @@ default-run = "rete"
 name = "rete_lib"
 crate-type = ["rlib"]
 
-# M0-17 profile features. The M0-20 pilots attach terminal/mic code removal to
-# test-no-terminal/test-no-mic; the profile matrix harness consumes these
-# feature names and the exclusion units in crates/rete-module/src/profile.rs.
 [features]
 default = ["profile-full"]
-# profile-full keeps the shared desktop console protocol; controller builds the
-# controller UI only (no host engine); agent builds the headless host agent
-# without the controller/UI protocol stack.
+# Full keeps the shared desktop console protocol. Controller is UI-only.
+# Agent builds the headless host without the controller/UI protocol stack.
 profile-full = ["rete-link/console"]
 profile-controller = ["rete-link/profile-controller", "rete-link/console"]
 profile-agent = ["rete-link/profile-agent"]
-test-no-terminal = ["rete-link/test-no-terminal", "rete-link/console"]
+test-no-terminal = [
+    "rete-link/test-no-terminal",
+    "rete-link/console",
+    "rete-module/test-no-terminal",
+]
 test-no-mic = ["rete-link/test-no-mic", "rete-link/console"]
 # Default-off fixture-only HostM1 Tauri IPC commands. They trust caller-provided
 # organization pins, session ids and timestamps, and are compiled only in debug

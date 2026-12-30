@@ -66,13 +66,33 @@ const parts = {
       "docs/prd/PRD-682-operations.md",
     ],
   },
+  e: {
+    title: "Synthetic department roster, team assignment and audit checks",
+    scope: [
+      "integration/management/organization/teams/",
+      "integration/management/organization-team-console.test.mjs",
+      "integration/management/organization-team-console.md",
+      "client/management/organizationTeam/",
+      "client/src/components/management/teams/",
+      "client/src/components/management/OrganizationView.tsx",
+      "client/tests/management/organization-team-console.test.ts",
+      "client/tests/browser/organization-teams.js",
+      "client/tests/browser/check_organization_teams.py",
+      "docs/prd/PRD-698-operations.md",
+      "docs/prd/PRD-699-operations.md",
+      "docs/prd/PRD-700-operations.md",
+      "docs/prd/PRD-701-operations.md",
+      "docs/prd/PRD-702-operations.md",
+      "docs/prd/PRD-703-operations.md",
+    ],
+  },
 };
 const entries = Object.entries(parts);
 const ids = entries.map(([letter]) => epic + letter);
 const graphFor = (catalog) =>
   collect(paths, (path) => path === LIST ? JSON.stringify(catalog) : docs.get(path)).issues;
 
-test("PRD-676 registers exactly four synthetic GH-54 prerequisites with precise scopes", () => {
+test("PRD-676 and PRD-696 register exactly five synthetic GH-54 parts with precise scopes", () => {
   const catalog = structuredClone(list);
   const graph = graphFor(catalog);
   const parent = graph.get(epic);
@@ -86,8 +106,11 @@ test("PRD-676 registers exactly four synthetic GH-54 prerequisites with precise 
     const definition = catalog.issues[epic].parts[letter];
     const part = graph.get(id);
     const keys = ["note", "scope", "title"];
-    if (Object.hasOwn(definition, "done")) {
-      assert.equal(typeof definition.done, "boolean", id);
+    if (letter === "e") {
+      keys.unshift("after");
+      assert.deepEqual(definition.after, ["d"], id);
+    } else {
+      assert.equal(definition.done, true, id);
       keys.unshift("done");
     }
     assert.deepEqual(Object.keys(definition).sort(), keys, id);
@@ -95,10 +118,11 @@ test("PRD-676 registers exactly four synthetic GH-54 prerequisites with precise 
     assert.equal(part.github, "54", id);
     assert.equal(part.title, title, id);
     assert.deepEqual(part.scope, scope, id);
-    assert.deepEqual(part.hard, [], id);
+    assert.deepEqual(definition.scope, { ["\ucd94\uc815"]: scope }, id);
+    assert.deepEqual(part.hard, letter === "e" ? ["GH-54d"] : [], id);
     assert.deepEqual(part.partial, [], id);
     assert.deepEqual(part.soft, [], id);
-    assert.match(part.note, /Local synthetic fixtures only\. Grants no authority to users or organizations and confers no production or release approval\./, id);
+    assert.equal(part.note, "Local synthetic fixtures only. Grants no authority to users or organizations and confers no production or release approval.", id);
     assert.equal(part.outside, undefined, id);
     assert.equal(Object.hasOwn(catalog.issues, id), false, id);
     assert.equal(Object.hasOwn(catalog.outside, id), false, id);
@@ -115,6 +139,7 @@ test("PRD-676 local prerequisite completion keeps the epic open and preserves th
   assert.equal(originalGate.githubState, "OPEN");
   assert.equal(originalGate.done, false);
   assert.match(originalGate.blocked, /M3/);
+  assert.deepEqual(originalGate.hard, []);
   assert.deepEqual(originalGate.partial, ["M2-11"]);
   assert.equal(issues.get("GH-115").github, "115");
   assert.deepEqual(issues.get("GH-115").hard, ["CMP-24"]);
@@ -129,12 +154,13 @@ test("PRD-676 local prerequisite completion keeps the epic open and preserves th
       const part = graph.get(id);
       assert.equal(part.githubState, "OPEN", id);
       assert.equal(part.done, !remaining.includes(id), id);
-      assert.deepEqual(lacks(graph, part), [], id);
+      assert.deepEqual(lacks(graph, part), id === "GH-54e" && remaining.includes("GH-54d") ? ["GH-54d"] : [], id);
     }
     const gate = graph.get("CMP-24");
     assert.equal(gate.githubState, "OPEN");
     assert.equal(gate.done, false);
     assert.equal(gate.blocked, originalGate.blocked);
+    assert.deepEqual(gate.hard, originalGate.hard);
     assert.deepEqual(gate.partial, originalGate.partial);
     assert.ok(lacks(graph, graph.get("GH-115")).includes("CMP-24"));
   }
@@ -162,5 +188,14 @@ test("PRD-676 local prerequisite completion keeps the epic open and preserves th
       if (!done) remaining.push(ids[index]);
     }
     verifyProgress(snapshot, remaining);
+    snapshot.githubStates["54"] = "CLOSED";
+    const graph = graphFor(snapshot);
+    const next = graph.get("GH-54e");
+    assert.equal(graph.get(epic).done, true);
+    assert.equal(next.done, true);
+    assert.deepEqual(lacks(graph, next), []);
+    assert.equal(graph.get("CMP-24").blocked, originalGate.blocked);
+    assert.equal(graph.get("CMP-24").done, false);
+    assert.ok(lacks(graph, graph.get("GH-115")).includes("CMP-24"));
   }
 });
