@@ -1,5 +1,6 @@
 import type { Problem } from "./api";
 import type { OverlayPath, Symptom } from "./private-relay.ts";
+import { relayCompatibility, type RelayCompatibilityObservation } from "./relay-compatibility.ts";
 import { hasRelayUrlParts, validServer } from "./server-config.ts";
 
 const UNSUPPORTED_RELAY_TRANSPORT_DETAIL =
@@ -67,6 +68,19 @@ type RelayObservation = {
   outcome?: "ready" | "authentication";
 };
 
+export function observedRelayCompatibility(
+  observed: RelayCompatibilityObservation,
+  relay?: RelayObservation,
+) {
+  const diagnosis = relayDiagnosis(relay?.problem);
+  return relayCompatibility({
+    ...observed,
+    version: diagnosis === "version" ? "incompatible" : observed.version,
+    trust: diagnosis === "trust" && observed.trust !== "expired" ? "mismatch" : observed.trust,
+    authentication: relay?.outcome === "authentication" ? "failed" : observed.authentication,
+  });
+}
+
 function directReadiness(observed: DirectObservation | undefined) {
   switch (observed) {
     case "ready":
@@ -91,6 +105,7 @@ export function connectionReadiness(observed: {
   webLogin?: WebLoginObservation;
   relay?: RelayObservation;
   direct?: DirectObservation;
+  compatibility?: RelayCompatibilityObservation;
 } = {}) {
   const webLogin = observed.webLogin;
   const problem = observed.relay?.problem;
@@ -105,5 +120,11 @@ export function connectionReadiness(observed: {
       : outcome === "ready" || outcome === "authentication" ? outcome : "unknown",
     relayAddress: diagnosis === "transport" ? "unsupported-transport" : "unknown",
     direct: directReadiness(observed.direct),
+    ...(observed.compatibility === undefined ? {} : {
+      compatibility: observedRelayCompatibility({
+        ...observed.compatibility,
+        privateOnly: observed.privateOnly ?? observed.compatibility.privateOnly,
+      }, observed.relay),
+    }),
   } as const;
 }

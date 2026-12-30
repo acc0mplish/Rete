@@ -1,21 +1,45 @@
 import type { Problem } from "../lib/api";
 import { moduleText, type ModuleLang } from "../lib/module-i18n";
-import { relayDiagnosis, relayDraftHint } from "../lib/relay-diagnostics";
+import type { RelayCompatibilityObservation, RelayCompatibilityReason } from "../lib/relay-compatibility";
+import { observedRelayCompatibility, relayDiagnosis, relayDraftHint } from "../lib/relay-diagnostics";
 import "./relayDiagnostics.css";
 
-export function RelayDiagnostics({ problem, lang, web }: {
+const compatibilityCopy: Record<RelayCompatibilityReason, Record<ModuleLang, string>> = {
+  "policy-denied": { en: "Public relays are blocked by policy.", ko: "정책에 따라 공개 중계를 사용할 수 없습니다." },
+  "device-unsupported": { en: "The device does not support TCP-only relay.", ko: "기기가 TCP 전용 중계를 지원하지 않습니다." },
+  "server-unsupported": { en: "The server does not support TCP-only relay.", ko: "서버가 TCP 전용 중계를 지원하지 않습니다." },
+  "version-incompatible": { en: "The relay version is incompatible.", ko: "중계 버전이 호환되지 않습니다." },
+  "trust-expired": { en: "Relay trust has expired.", ko: "중계 신뢰가 만료되었습니다." },
+  "trust-mismatch": { en: "Relay trust verification failed.", ko: "중계 신뢰 확인에 실패했습니다." },
+  "authentication-failed": { en: "Relay authentication failed.", ko: "중계 인증에 실패했습니다." },
+  "evidence-missing": { en: "TCP-only relay compatibility is unconfirmed.", ko: "TCP 전용 중계 호환성이 확인되지 않았습니다." },
+  "spec-review-required": { en: "TCP-only relay is disabled pending specification review.", ko: "규격 검토 전까지 TCP 전용 중계는 비활성 상태입니다." },
+};
+
+export function RelayDiagnostics({ problem, lang, web, compatibility }: {
   problem: Problem | null | undefined;
   lang: ModuleLang;
   web: boolean;
+  compatibility?: RelayCompatibilityObservation;
 }) {
   const diagnosis = relayDiagnosis(problem);
-  if (diagnosis === null) return null;
+  const result = compatibility && observedRelayCompatibility(compatibility, { problem });
+  const showCompatibility = result && result.verdict !== "not-requested";
+  if (diagnosis === null && !showCompatibility) return null;
 
   return (
     <details className="relay-diagnostics">
       <summary>{moduleText("relayGuide.summary", lang)}</summary>
-      <p>{moduleText(`relayGuide.${diagnosis}`, lang)}</p>
+      {diagnosis !== null && <p>{moduleText(`relayGuide.${diagnosis}`, lang)}</p>}
       <p>{moduleText(web ? "relayGuide.web" : "relayGuide.desktop", lang)}</p>
+      {showCompatibility && (
+        <ul aria-label={lang === "ko" ? "TCP 전용 중계 호환성" : "TCP-only relay compatibility"}
+          data-relay-compatibility={result.verdict}>
+          {result.reasons.map((reason) => (
+            <li key={reason} data-relay-reason={reason}>{compatibilityCopy[reason][lang]}</li>
+          ))}
+        </ul>
+      )}
     </details>
   );
 }

@@ -100,3 +100,26 @@ for (const lang of ["en", "ko"] as const) {
     assert.equal(renderDraft("draft-relay.invalid:3478"), "");
   });
 }
+
+test("opt-in diagnostics render fixed localized compatibility reasons and preserve the original guide", () => {
+  const problem = { kind: "incompatible", server: 1, client: 2 } as const;
+  const markup = (lang: ModuleLang) => renderToStaticMarkup(createElement(view.RelayDiagnostics, {
+    problem, lang, web: true,
+    compatibility: { tcpOnlyRequested: true, routeScope: "public", server: "unsupported", trust: "expired" },
+  }));
+  const en = markup("en");
+  const ko = markup("ko");
+  for (const [lang, html] of [["en", en], ["ko", ko]] as const) {
+    assert.ok(html.includes(copy("relayGuide.version", lang)));
+    assert.ok(html.includes(copy("relayGuide.web", lang)));
+    assert.match(html, /data-relay-compatibility="denied"/);
+    for (const reason of ["policy-denied", "server-unsupported", "version-incompatible", "trust-expired"]) {
+      assert.match(html, new RegExp(`data-relay-reason="${reason}"`));
+    }
+  }
+  assert.match(en, />Relay trust has expired\.</);
+  assert.doesNotMatch(ko, />Relay trust has expired\.</);
+  assert.equal(renderToStaticMarkup(createElement(view.RelayDiagnostics, {
+    problem: null, lang: "en", web: false, compatibility: { tcpOnlyRequested: false },
+  })), "");
+});

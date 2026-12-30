@@ -14,6 +14,23 @@ policy is reported as selected. The projection performs no connection,
 route selection, authentication change, or retry. Output contains fixed codes
 without raw problem details, host addresses, or identifiers.
 
+For TCP-only diagnostics, pass the optional `compatibility` observation to
+`connectionReadiness` or `RelayDiagnostics`. Supply the request, device and
+server support, private-only policy state, route scope, version, trust, and
+authentication from current evidence for the same relay. An explicitly absent
+request returns `not-requested` and adds no compatibility guidance. Missing
+evidence yields `unknown` unless there is an explicit denial. Public routes,
+unsupported endpoints, incompatible versions, expired or failed trust, and
+authentication failures yield `denied` with fixed reason codes. Current relay
+version, trust, and authentication failures can supply negative evidence.
+Complete positive evidence yields `review-required`. TCP-only remains
+disabled pending specification review.
+
+The existing relay path uses UDP/QUIC on port 7383 by default. Management
+HTTPS and direct-session observations are independent of that path and give
+no evidence about TCP-only support. Callers that omit the optional observation
+retain the existing readiness shape and diagnostic rendering.
+
 `measureConnectionReadiness` provides two opt-in synthetic cases. Both use
 the same fixed UDP exchange on IPv4 loopback with fresh client sockets for
 initial connection and reconnect. The second case drops the relay-labelled
