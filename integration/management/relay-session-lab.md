@@ -29,6 +29,30 @@ real-device, user-screen, OS-input, clipboard, or product-performance evidence.
   3..6, and EOF at 7. Each packet is 1..32768 bytes. Measure transport setup, session approval,
   and delivery separately. Report V2 records handshake time and lengths only.
 
+## TLS pair admission and records (PRD-858 to PRD-863)
+
+The Linux fixture uses TLS 1.3 with ALPN `rete-restricted-session/2` and
+pins the test relay and each endpoint certificate as before. After TLS,
+the host and controller send a 12-byte offer. The relay validates both
+before sending the first acknowledgement. Both clients check their replies
+before the Known handshake starts. A failed second write can leave one peer
+with an acknowledgement, which alone never authorizes a session.
+
+Each offer contains `RT`, version 2, type 1, generation 1–4, role 1 (host)
+or 2 (controller), the exact two-byte feature set 7 and a four-byte
+packet bound 32768. Acknowledgements use type 2. Integers use network byte
+order. Unsupported versions, missing or unknown features, changed bounds,
+stale generations and role substitutions fail the run.
+
+Each subsequent record contains an eight-byte header with version,
+generation, source role, kind, step, zero and a two-byte length. Steps
+0–2 carry Known packets, 3 and 5 carry video, 4 and 6 carry input.
+Receiver and relay check the full header before reading the opaque
+payload. The payload must contain between 1 and 32768 bytes inclusive.
+The report schema is independent of the TLS record version. The fixture
+keeps the existing fixed packet schedule and has no production listener
+or configurable forwarding destination.
+
 ## Prerequisites (already-isolated guest prepared by operator)
 
 - Linux guest with only IPv4 loopback, no other interfaces or routes. Commands are unprivileged and
