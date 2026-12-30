@@ -18,6 +18,7 @@ import { matchPreset, presetName, presetSettings } from "../lib/presets";
 import type { RemoteSession } from "../lib/session";
 import { isDesktop, selectedRelay, store, useSession, useStore, type RelayState } from "../lib/store";
 import { ConnectionProfile, desktopConnectionProfile, profilesRegistered, type ProfileResolution } from "./ConnectionProfile";
+import { useDeviceFolders } from "./DeviceFolders";
 import { SavedDeviceActions, savedDeviceReason } from "./SavedDeviceActions";
 import { ToggleRow } from "./SettingsView";
 import devicesIllustration from "./devices.svg";
@@ -177,6 +178,7 @@ export function DeviceList() {
   const relay = useStore(selectedRelay);
   const allDevices = useStore((s) => s.devices);
   const devices = allDevices.filter((d) => d.server === relay.server);
+  const folders = useDeviceFolders(relay.server);
   const savingServers = useStore((s) => s.savingServers);
   const [presence, setPresence] = useState<DevicePresence>(() => new Map());
   useLayoutEffect(() => {
@@ -207,7 +209,7 @@ export function DeviceList() {
     setFavoriteTick((n) => n + 1);
   };
   const matched = redesign
-    ? shown.filter((d) => filter === "all" ||
+    ? shown.filter((d) => folders.matches(d.code)).filter((d) => filter === "all" ||
         (filter === "online" ? presence.get(d.code) === true : sessionFavorites.has(favoriteKey(d.server, d.code))))
     : shown;
   const visible = redesign && order === "name"
@@ -257,6 +259,7 @@ export function DeviceList() {
             }} />
         </search>
       )}
+      {redesign && devices.length > 0 && folders.controls(devices, lang)}
       {redesign && devices.length > 0 && (
         <div className="dl-toolbar">
           <div className="dl-seg" role="group" aria-label={copy.order}>
@@ -306,11 +309,19 @@ export function DeviceList() {
               onToggleFavorite={() => toggleFavorite(d)}
               onForget={() => {
                 if (sessionFavorites.delete(favoriteKey(d.server, d.code))) setFavoriteTick((n) => n + 1);
+                if (redesign) folders.forget(d.code);
                 forgetDevice(d);
                 setRemoved(d);
               }} />
           ))}
         </ul>
+      ) : redesign && folders.active && visible.length === 0 ? (
+        <div className="devices-empty dl-empty">
+          <div>
+            <h3>{lang === "ko" ? "폴더에 일치하는 기기가 없습니다." : "No devices match this folder."}</h3>
+            <button className="text-btn" onClick={() => folders.reset()}>{copy.showAll}</button>
+          </div>
+        </div>
       ) : redesign && shown.length > 0 && filter === "online" ? (
         <div className="devices-empty dl-empty">
           <div>

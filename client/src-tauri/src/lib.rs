@@ -1891,6 +1891,8 @@ pub fn run() {
             app_lock::verify_app_owner,
             console_url,
             tailscale::tailscale_peers,
+            #[cfg(target_os = "macos")]
+            tailscale::tailscale_login,
             set_language,
             set_theme,
             wallpaper::wallpaper_load,

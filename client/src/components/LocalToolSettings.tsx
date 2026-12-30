@@ -6,7 +6,7 @@ import { BuildModules } from "./BuildModules";
 type Language = "ko" | "en";
 type ToolMessages = readonly [title: string, description: string];
 
-export function LocalToolSettings({ lang }: { lang: Language }) {
+export function LocalToolSettings({ lang, hideBuild }: { lang: Language; hideBuild?: boolean }) {
   return (
     <>
       {import.meta.env.VITE_RETE_PALETTE === "1" && localToolAvailable("ui.palette") && (
@@ -101,7 +101,7 @@ export function LocalToolSettings({ lang }: { lang: Language }) {
             : ["Use encrypted settings backup", "Backs up only toolbar and saved-device view settings. Device addresses, control codes, public keys, accounts, sessions, and security data are excluded."]}
         />
       )}
-      {import.meta.env.VITE_RETE_REDESIGN === "1" && <BuildModules lang={lang} />}
+      {import.meta.env.VITE_RETE_REDESIGN === "1" && !hideBuild && <BuildModules lang={lang} />}
     </>
   );
 }

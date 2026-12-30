@@ -65,6 +65,7 @@ import { moduleText } from "../lib/module-i18n";
 import { appInfoView, MISSING_ATTRIBUTION } from "../lib/app-info";
 import { entitlementView } from "../lib/entitlement";
 import { moduleUiRegistration, paidProductDisplay } from "../modules/ui-registry";
+import { ModuleCatalogView } from "./ModuleCatalogView";
 const otpPolicy = typeof __RETE_OTP_POLICY__ === "undefined" ? null : __RETE_OTP_POLICY__;
 const LocalSnippets = import.meta.env.VITE_RETE_LOCAL_SNIPPETS === "1" ? lazy(() => import("./LocalSnippets")) : null;
 const SettingsBackup = import.meta.env.RETE_DESKTOP === true && import.meta.env.VITE_RETE_BACKUP === "1"
@@ -74,8 +75,10 @@ const OtpPolicyStatus = import.meta.env.RETE_DESKTOP && otpPolicy ? lazy(() => i
 const PrivateViewerEntry = import.meta.env.RETE_DESKTOP
   ? null
   : lazy(() => import("./PrivateViewerEntry").then(({ PrivateViewerEntry }) => ({ default: PrivateViewerEntry })));
-const SECTIONS: { id: SettingsSection; label: MsgKey | "Tailscale"; icon: typeof IconSettings }[] = [
+const SECTIONS: { id: SettingsSection; label: MsgKey | "Tailscale" | "modules" | "otp"; icon: typeof IconSettings }[] = [
   { id: "general", label: "settings.general", icon: IconSettings },
+  { id: "modules", label: "modules", icon: IconSettings },
+  { id: "otp", label: "otp", icon: IconServer },
   { id: "host", label: "settings.host", icon: IconMonitor },
   { id: "server", label: "settings.server", icon: IconServer },
   { id: "tailscale", label: "Tailscale", icon: IconServer },
@@ -85,20 +88,20 @@ const SECTIONS: { id: SettingsSection; label: MsgKey | "Tailscale"; icon: typeof
 const RETE_SETTINGS_REDESIGN = import.meta.env.VITE_RETE_REDESIGN === "1";
 export function SettingsView() {
   const t = useT();
+  const lang = useLang();
   const current = useStore((s) => s.settingsSection);
   const host = useStore((s) => s.host);
   const update = useStore((s) => s.update);
   const hasHost = !!api.host && !!host?.available;
   const hasUpdates = !!api.updates && !!update?.enabled;
-  const shown = SECTIONS.filter((s) =>
-    s.id === "host"
-      ? hasHost
-      : s.id === "updates"
-        ? hasUpdates
-        : s.id === "tailscale"
-          ? RETE_SETTINGS_REDESIGN && api.kind === "desktop" && !!api.serverSettings?.tailscalePeers
-          : true,
-  );
+  const shown = SECTIONS.filter((s) => {
+    if (s.id === "host") return hasHost;
+    if (s.id === "updates") return hasUpdates;
+    if (s.id === "tailscale") return RETE_SETTINGS_REDESIGN && api.kind === "desktop" && !!api.serverSettings?.tailscalePeers;
+    if (s.id === "modules") return RETE_SETTINGS_REDESIGN;
+    if (s.id === "otp") return RETE_SETTINGS_REDESIGN && api.kind === "desktop" && !!OtpPolicyStatus && !!otpPolicy;
+    return true;
+  });
   // 这一部分没有了（例如网页版没有本机）：显示第一部分
   const section = shown.some((s) => s.id === current) ? current : "general";
   const nav = useGlassNav(section);
@@ -137,7 +140,15 @@ export function SettingsView() {
             onClick={() => store.setSettingsSection(s.id)}
           >
             <s.icon size={19} />
-            <span>{s.label === "Tailscale" ? "Tailscale" : t(s.label)}</span>
+            <span>
+              {s.label === "Tailscale"
+                ? "Tailscale"
+                : s.label === "modules"
+                  ? lang === "ko" ? "모듈" : "Modules"
+                  : s.label === "otp"
+                    ? lang === "ko" ? "OTP 관리" : "Manage OTP"
+                    : t(s.label)}
+            </span>
             {s.id === "updates" && update?.state === "available" && <span className="nav-dot" />}
           </button>
         ))}
@@ -145,6 +156,17 @@ export function SettingsView() {
       <div className="settings-body" key={section}>
         <div className="settings-page">
           {section === "general" && <GeneralPage />}
+          {section === "modules" && <ModuleCatalogView lang={lang} />}
+          {section === "otp" && OtpPolicyStatus && otpPolicy && (
+            <>
+              <h2 className="settings-heading">{lang === "ko" ? "OTP 관리" : "Manage OTP"}</h2>
+              <Group>
+                <Suspense fallback={null}>
+                  <OtpPolicyStatus lang={lang} policy={otpPolicy} />
+                </Suspense>
+              </Group>
+            </>
+          )}
           {section === "host" && host && <HostPage host={host} />}
           {section === "server" && <ServerPage />}
           {section === "tailscale" && <TailscalePage />}

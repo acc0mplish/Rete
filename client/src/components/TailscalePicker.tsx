@@ -13,6 +13,10 @@ const messages = {
     truncated: "Only some devices are shown. You can also enter the address manually.",
     unavailable: "Tailscale is unavailable on this device.",
     signedOut: "Tailscale is signed out. Sign in from the Tailscale app.",
+    signIn: "Sign in to Tailscale",
+    signingIn: "Signing in to Tailscale…",
+    signedIn: "Signed in. Search again to load Tailscale devices.",
+    signInFailed: "Could not sign in automatically. Open the Tailscale app and sign in there.",
     timeout: "Tailscale lookup timed out.",
     invalid: "Could not read the Tailscale device list.",
     busy: "A Tailscale lookup is already running. Try again shortly.",
@@ -30,6 +34,10 @@ const messages = {
     truncated: "일부 기기만 표시됩니다. 주소를 직접 입력할 수도 있습니다.",
     unavailable: "이 기기에서 Tailscale을 사용할 수 없습니다.",
     signedOut: "Tailscale에서 로그아웃된 상태입니다. Tailscale 앱에서 로그인하세요.",
+    signIn: "Tailscale 로그인",
+    signingIn: "Tailscale 로그인 중…",
+    signedIn: "로그인했습니다. Tailscale 기기를 다시 찾아보세요.",
+    signInFailed: "자동으로 로그인하지 못했습니다. Tailscale 앱을 열어 로그인하세요.",
     timeout: "Tailscale 기기 조회 시간이 초과되었습니다.",
     invalid: "Tailscale 기기 목록을 읽을 수 없습니다.",
     busy: "이미 Tailscale 기기 조회 중입니다. 잠시 후 다시 시도하세요.",
@@ -55,11 +63,25 @@ export function TailscalePicker({ address, lang, lookup, onApply }: {
   const [result, setResult] = useState<TailscaleResult | "loading" | null>(null);
   const [host, setHost] = useState("");
   const [port, setPort] = useState(() => tailscalePortForDraft(address));
+  const loginToken = useRef(0);
+  const loginBusy = useRef(false);
+  const [login, setLogin] = useState<"pending" | "success" | "failed" | null>(null);
 
-  useLayoutEffect(() => () => request.current?.abort(), []);
+  useLayoutEffect(() => () => {
+    request.current?.abort();
+    loginToken.current += 1;
+    loginBusy.current = false;
+  }, []);
+
+  function resetLogin() {
+    loginToken.current += 1;
+    loginBusy.current = false;
+    setLogin(null);
+  }
 
   async function open() {
     if (request.current) return;
+    resetLogin();
     const current = new AbortController();
     request.current = current;
     setResult("loading");
@@ -74,11 +96,38 @@ export function TailscalePicker({ address, lang, lookup, onApply }: {
   function close() {
     request.current?.abort();
     request.current = null;
+    resetLogin();
     setResult(null);
     setHost("");
     setPort(tailscalePortForDraft(address));
     opener.current?.focus();
   }
+
+  const canSignIn = Boolean(import.meta.env.RETE_DESKTOP) && typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
+
+  async function signIn() {
+    if (loginBusy.current) return;
+    loginBusy.current = true;
+    const token = ++loginToken.current;
+    setLogin("pending");
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      if (loginToken.current !== token) return;
+      const signedIn = await invoke<boolean>("tailscale_login");
+      if (loginToken.current !== token) return;
+      setLogin(signedIn === true ? "success" : "failed");
+      loginBusy.current = false;
+    } catch {
+      if (loginToken.current !== token) return;
+      setLogin("failed");
+      loginBusy.current = false;
+    }
+  }
+
+  const loginMessage = login === "pending" ? copy.signingIn
+    : login === "success" ? copy.signedIn
+    : login === "failed" ? copy.signInFailed
+    : "";
 
   const peers = result && result !== "loading" && result.status === "ok" ? result : null;
   const hosts = new Set<string>();
@@ -91,7 +140,7 @@ export function TailscalePicker({ address, lang, lookup, onApply }: {
   const portInvalid = tailscaleDraftAddress(host || "device", port) === null;
   const status = result === "loading" ? copy.loading
     : result === null ? ""
-    : result.status !== "ok" ? copy[result.status]
+    : result.status !== "ok" ? (result.status === "signedOut" && (login === "pending" || login === "success") ? "" : copy[result.status])
     : [hosts.size === 0 ? copy.empty : "", result.truncated ? copy.truncated : ""].filter(Boolean).join(" ");
 
   return (
@@ -110,6 +159,11 @@ export function TailscalePicker({ address, lang, lookup, onApply }: {
         {copy.open}
       </button>
       <div className="field-hint" role="status">{status}</div>
+      {canSignIn && result === null && (
+        <div className="field-hint" data-testid="tailscale-login-hint">
+          {lang === "ko" ? "로그인이 필요하면 기기 찾기 후 Tailscale 로그인을 선택하세요." : "If signed out, choose Sign in to Tailscale after searching."}
+        </div>
+      )}
       {result !== null && (
         <div className="tailscale-picker-fields">
           {hosts.size > 0 && <>
@@ -128,6 +182,11 @@ export function TailscalePicker({ address, lang, lookup, onApply }: {
             {preview && <code data-testid="tailscale-preview">{preview}</code>}
           </>}
           <div className="tailscale-picker-actions">
+            {canSignIn && result !== "loading" && result.status === "signedOut" && login !== "success" &&
+              <button type="button" className="ghost-btn small" data-testid="tailscale-login"
+                disabled={login === "pending"} onClick={event => { if (event.nativeEvent.isTrusted) void signIn(); }}>
+                {copy.signIn}
+              </button>}
             {hosts.size > 0 && <button type="button" className="ghost-btn small" disabled={!preview}
               data-testid="tailscale-apply" onClick={() => {
                 if (!preview) return;
@@ -140,6 +199,7 @@ export function TailscalePicker({ address, lang, lookup, onApply }: {
               {copy.cancel}
             </button>
           </div>
+          {loginMessage && <div className="field-hint" role="status" data-testid="tailscale-login-status">{loginMessage}</div>}
         </div>
       )}
     </div>

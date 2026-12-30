@@ -1,0 +1,80 @@
+.settings.rete-settings-redesign .rete-catalog {
+  display: grid; gap: 14px; min-width: 0;
+  background: var(--rn-bg); color: var(--rn-text);
+  font-size: 13px; line-height: 1.45;
+}
+.settings.rete-settings-redesign .rete-catalog h1.page-title {
+  margin: 0; color: var(--rn-text);
+  font-size: clamp(20px, 2.4vw, 26px); font-weight: 650;
+  letter-spacing: -0.015em; line-height: 1.2;
+}
+.settings.rete-settings-redesign .rete-catalog nav {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0;
+}
+.settings.rete-settings-redesign .rete-catalog nav button {
+  box-sizing: border-box; min-height: 32px; max-width: 100%; padding: 6px 12px;
+  border: 1px solid var(--rn-line); border-radius: 6px;
+  background: var(--rn-panel); color: var(--rn-muted);
+  font: inherit; font-size: 12.5px; font-weight: 550; line-height: 1.25;
+  overflow-wrap: anywhere; cursor: pointer;
+}
+.settings.rete-settings-redesign .rete-catalog nav button:hover {
+  background: var(--rn-panel-2); color: var(--rn-text);
+}
+.settings.rete-settings-redesign .rete-catalog nav button[aria-pressed="true"] {
+  border-color: #f5c84b; background: #f5c84b; color: #1a1405; font-weight: 650;
+}
+.settings.rete-settings-redesign .rete-catalog .catalog-filters {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0;
+  padding: 10px; border: 1px solid var(--rn-line); border-radius: 8px;
+  background: var(--rn-panel);
+}
+.settings.rete-settings-redesign .rete-catalog .catalog-filters :is(input, select) {
+  box-sizing: border-box; flex: 1 1 200px; min-width: 0; min-height: 34px; max-width: 100%;
+  padding: 6px 10px; border: 1px solid var(--rn-line); border-radius: 6px;
+  background: var(--rn-panel-2); color: var(--rn-text);
+  font: inherit; font-size: 12.5px;
+}
+.settings.rete-settings-redesign .rete-catalog .catalog-filters select {
+  flex: 0 1 180px; cursor: pointer;
+}
+.settings.rete-settings-redesign .rete-catalog .catalog-filters input::placeholder {
+  color: var(--rn-muted); opacity: 1;
+}
+.settings.rete-settings-redesign .rete-catalog :is(nav button, .catalog-filters input, .catalog-filters select, .catalog-list summary):focus-visible {
+  outline: 2px solid var(--rn-focus); outline-offset: 2px;
+}
+.settings.rete-settings-redesign .rete-catalog .catalog-list {
+  display: grid; gap: 8px; min-width: 0; margin: 0; padding: 0; list-style: none;
+}
+.settings.rete-settings-redesign .rete-catalog .catalog-list > li {
+  min-width: 0; padding: 10px 12px;
+  border: 1px solid var(--rn-line); border-radius: 8px; background: var(--rn-panel);
+  overflow-wrap: anywhere; word-break: break-word;
+}
+.settings.rete-settings-redesign .rete-catalog .catalog-list summary {
+  padding: 1px 0; border-radius: 4px; color: var(--rn-text);
+  font-size: 13px; font-weight: 600; line-height: 1.4; cursor: pointer;
+}
+.settings.rete-settings-redesign .rete-catalog .catalog-list summary:hover::marker {
+  color: var(--rete-accent);
+}
+.settings.rete-settings-redesign .rete-catalog .catalog-list details[open] > summary {
+  margin-bottom: 6px;
+}
+.settings.rete-settings-redesign .rete-catalog .catalog-list :where(details, summary, code, a, p, dl, dd, [class*="id"], [class*="Id"]) {
+  min-width: 0; max-width: 100%; overflow-wrap: anywhere;
+}
+@media (max-width: 780px) {
+  .settings.rete-settings-redesign .rete-catalog { gap: 12px; }
+  .settings.rete-settings-redesign .rete-catalog .catalog-filters { padding: 8px; }
+  .settings.rete-settings-redesign .rete-catalog .catalog-filters :is(input, select) { flex: 1 1 100%; width: 100%; }
+  .settings.rete-settings-redesign .rete-catalog .catalog-list > li { padding: 9px 10px; }
+}
+@media (max-width: 420px) {
+  .settings.rete-settings-redesign .rete-catalog { gap: 10px; }
+  .settings.rete-settings-redesign .rete-catalog h1.page-title { font-size: 20px; }
+  .settings.rete-settings-redesign .rete-catalog nav { gap: 4px; }
+  .settings.rete-settings-redesign .rete-catalog nav button { flex: 1 1 auto; padding: 6px 8px; }
+  .settings.rete-settings-redesign .rete-catalog .catalog-list > li { padding: 8px; }
+}

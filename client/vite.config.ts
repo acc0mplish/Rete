@@ -40,9 +40,10 @@ const otpMode = process.env.RETE_OTP_MODULE;
 const otpSelection = otpMode === "1" ? parseBuildSelection(process.env) : null;
 const appLockIdleSeconds = process.env.RETE_APP_LOCK_IDLE_SECONDS;
 const appLockSelection = appLockIdleSeconds === undefined ? null : otpSelection ?? parseBuildSelection(process.env);
+const policyPlatform = process.env.TAURI_ENV_PLATFORM === "darwin" ? "macos" : process.env.TAURI_ENV_PLATFORM;
 const appLockMs = appLockLimit(
   appLockIdleSeconds,
-  process.env.TAURI_ENV_PLATFORM,
+  policyPlatform,
   appLockSelection?.profile ?? null,
   otpSelection?.excludeModules ?? (appLockSelection ? excludedModuleIds(appLockSelection) : []),
   process.env.RETE_APP_LOCK_MODULE,
@@ -59,7 +60,7 @@ if (appLockMs !== null) {
 const otpPolicy = otpBuild(
   otpMode,
   process.env.RETE_OTP_REGISTRATION,
-  process.env.TAURI_ENV_PLATFORM,
+  policyPlatform,
   otpSelection?.profile ?? null,
   appLockMs,
   otpSelection?.excludeModules ?? [],

@@ -367,20 +367,15 @@ function ProNavigation({ onNavigate }: { onNavigate?: () => void }) {
             <IconRefresh size={17} aria-hidden="true" />
             <span className="pro-nav-mode-label">{ko ? "최근 연결" : "Recent connections"}</span>
           </a>
+          {import.meta.env.RETE_DESKTOP && typeof __RETE_OTP_POLICY__ !== "undefined" && !!__RETE_OTP_POLICY__ && (
+            <button type="button" className="pro-nav-item" data-testid="pro-otp"
+              onClick={() => { onNavigate?.(); store.openSettings("otp"); }}>
+              <IconShieldCheck size={17} aria-hidden="true" />
+              <span className="pro-nav-mode-label">{ko ? "OTP 관리" : "Manage OTP"}</span>
+            </button>
+          )}
           <button type="button" className="pro-nav-item" data-testid="pro-modules" title={ko ? "모듈" : "Modules"}
-            onClick={() => {
-              onNavigate?.();
-              store.openSettings("general");
-              const focusSearch = () => {
-                if (typeof document === "undefined") return;
-                const search = document.querySelector<HTMLElement>('[data-testid="build-modules"] .bm-search');
-                if (!search) return;
-                search.focus();
-                if (typeof search.scrollIntoView === "function") search.scrollIntoView({ block: "center" });
-              };
-              if (typeof requestAnimationFrame === "function") requestAnimationFrame(focusSearch);
-              else setTimeout(focusSearch, 0);
-            }}>
+            onClick={() => { onNavigate?.(); store.openSettings("modules"); }}>
             <IconGrid size={17} aria-hidden="true" />
             <span className="pro-nav-mode-label">{ko ? "모듈" : "Modules"}</span>
           </button>
