@@ -39,7 +39,8 @@ source "${RETE_FORGE_ACTIVATE:?Set the DEV-Cache activation script path}" &&
   rustc --edition 2024 --test client/src-tauri/src/winsvc/reporter.rs -o "$fixture_dir/reporter"
 "$fixture_dir/reporter"
 "$fixture_dir/reporter" tests::collector_fixture --exact --nocapture > "$fixture_dir/rust-output"
-sed -n '/^\(system\|user\),NATIVE,/p' "$fixture_dir/rust-output" > "$fixture_dir/observations"
+sed -nE 's/^test tests::collector_fixture \.\.\. //; /^(system|user),NATIVE,/p' "$fixture_dir/rust-output" > "$fixture_dir/observations"
+test "$(wc -l < "$fixture_dir/observations" |tr -d ' ')" = 6
 RETE_WINDOWS_NATIVE_FIXTURE="$fixture_dir/observations" node --test integration/management/windows-native-report.test.mjs
 node --test integration/management/windows-native-report.test.mjs
 ```
@@ -99,8 +100,8 @@ fixture_dir="$(mktemp -d)" &&
   source "${RETE_FORGE_ACTIVATE:?Set the DEV-Cache activation script path}" &&
   cargo test --manifest-path client/src-tauri/Cargo.toml --locked --bin rete \
     windows_readiness::tests::emits_synthetic_windows_readiness -- --exact --nocapture \
-    > "$fixture_dir/rust-output" &&
-  sed -n 's/^SYNTHETIC //p' "$fixture_dir/rust-output" > "$fixture_dir/readiness.jsonl" &&
+    > "$fixture_dir/rust-output-ready" &&
+  sed -nE 's/^test windows_readiness::tests::emits_synthetic_windows_readiness \.\.\. //; s/^SYNTHETIC //p' "$fixture_dir/rust-output-ready" > "$fixture_dir/readiness.jsonl" &&
   RETE_WINDOWS_READINESS_FIXTURE="$fixture_dir/readiness.jsonl" node --test integration/management/windows-readiness.test.mjs
 ```
 

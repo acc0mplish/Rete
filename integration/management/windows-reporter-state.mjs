@@ -65,15 +65,15 @@ export function openWindowsReporterState(path) {
       UPDATE windows_reporter_owner SET active_run = NULL
       WHERE installation = ? AND binding = ? AND revision = ? AND active_run = ?
     `);
-    const result = db.prepare(`
-      SELECT sequence FROM windows_reporter_result
-      WHERE installation = ? AND binding = ? AND operation = ?
-    `);
     const complete = db.prepare(`
       INSERT INTO windows_reporter_result (installation, binding, operation, sequence)
       SELECT installation, binding, ?, ? FROM windows_reporter_owner
       WHERE installation = ? AND binding = ? AND revision = ? AND active_run = ?
-      ON CONFLICT (installation, binding, operation) DO NOTHING
+        AND NOT EXISTS (
+          SELECT 1 FROM windows_reporter_result AS result
+          WHERE result.installation = windows_reporter_owner.installation
+            AND result.binding IN (windows_reporter_owner.binding, ?) AND result.operation = ?
+        )
     `);
 
     return {
@@ -112,15 +112,18 @@ export function openWindowsReporterState(path) {
         if (start.run(run, installation, key, revision, candidate.instance).changes !== 1) return null;
         const fenced = [installation, key, revision, run];
         const isCurrent = () => Boolean(current.get(...fenced));
+        const runReservation = reservation(installation, key, isCurrent);
+        const otherScopeKey = JSON.stringify([...JSON.parse(key).slice(0, 3),
+          scope === 'system' ? 'user' : 'system']);
         return {
           current: isCurrent,
-          reservation: reservation(installation, key, isCurrent),
-          hasResult: operation => Boolean(result.get(installation, key, operation)),
+          reservation: runReservation,
+          hasResult: runReservation.hasResult,
           complete(operation, sequence) {
             if (!isOperationId(operation) || !positive(sequence)) {
               throw new Error('Invalid Windows reporter completion');
             }
-            return complete.run(operation, sequence, ...fenced).changes === 1;
+            return complete.run(operation, sequence, ...fenced, otherScopeKey, operation).changes === 1;
           },
           release: () => finish.run(...fenced),
         };
