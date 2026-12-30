@@ -3,6 +3,8 @@ import { stylusCursor } from "./stylus-cursor.ts";
 import type { StylusCursor } from "./stylus-cursor.ts";
 import type { MockStylusHost, StylusSample } from "./stylus.ts";
 import type { StylusMetadata } from "./stylus-session.ts";
+import { stylusApplicationInput } from "./stylus-application.ts";
+import type { StylusApplicationListener } from "./stylus-application.ts";
 
 export type StylusScope = {
   readonly target: object;
@@ -36,7 +38,7 @@ function copyFrame(frame: StylusMetadata): StylusMetadata {
     : { ...frame, sample: { ...frame.sample } };
 }
 
-export function createStylusReceiver(target: object) {
+export function createStylusReceiver(target: object, listener?: StylusApplicationListener) {
   let binding: StylusBinding | null = null;
   let highestGesture = 0;
   let activeGesture: number | null = null;
@@ -44,10 +46,23 @@ export function createStylusReceiver(target: object) {
   let last: StylusMetadata | null = null;
   let revision = 0;
 
+  function notify(frame: StylusMetadata, tool: StylusCursor["tool"] | null) {
+    if (!listener) return;
+    try {
+      listener(stylusApplicationInput(frame, tool));
+    } catch {
+      // A drawing app failure cannot undo admission or interrupt revocation.
+    }
+  }
+
   return {
     bind(next: StylusBinding | null) {
       if (next && next.target !== target) return false;
       if (binding === next) return true;
+      const closing = binding && activeGesture !== null ? {
+        host: binding.host, gesture: activeGesture, phase: "cancel" as const,
+        reason: next ? "connection-changed" as const : "session-inactive" as const,
+      } : null;
       binding = next;
       highestGesture = 0;
       if (last && last.phase !== "cancel") {
@@ -56,6 +71,7 @@ export function createStylusReceiver(target: object) {
         last = null;
         revision++;
       }
+      if (closing) notify(closing, null);
       return true;
     },
     receive(source: StylusBinding, frame: StylusMetadata): boolean {
@@ -63,15 +79,18 @@ export function createStylusReceiver(target: object) {
         || !Number.isSafeInteger(frame.gesture) || frame.gesture <= 0) return false;
       if (frame.phase === "down") {
         if (activeGesture !== null || frame.gesture <= highestGesture) return false;
-      } else if (activeGesture !== frame.gesture) return false;
+      } else if ((frame.phase !== "move" && frame.phase !== "up" && frame.phase !== "cancel")
+        || activeGesture !== frame.gesture) return false;
 
       const contact = frame.phase === "down" || frame.phase === "move";
       if (frame.phase !== "cancel" && !validSample(frame.sample, contact)) return false;
       if (frame.phase === "down") highestGesture = frame.gesture;
+      const lastContactTool = cursor?.tool ?? null;
       activeGesture = contact ? frame.gesture : null;
       cursor = frame.phase !== "cancel" && contact ? stylusCursor(frame.sample) : null;
       last = copyFrame(frame);
       revision++;
+      notify(last, lastContactTool);
       return true;
     },
     read(): StylusHostState {

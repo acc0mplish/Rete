@@ -3,13 +3,15 @@ import type { StylusControllerEndpoint, StylusSender } from "../../lib/stylus-ch
 import { attachStylusInk } from "../../lib/stylus-ink.ts";
 import { attachStylusSurface } from "../../lib/stylus-session.ts";
 import type { StylusGate } from "../../lib/stylus.ts";
+import type { StylusApplicationListener } from "../../lib/stylus-application.ts";
 
 type LocalStylusGate = StylusGate & { device: object | null };
 
 export function attachLocalStylus(
   surface: HTMLElement, gate: LocalStylusGate, canvas?: HTMLCanvasElement,
+  listener?: StylusApplicationListener,
 ) {
-  const { controller, host } = createStylusChannel(surface);
+  const { controller, host } = createStylusChannel(surface, listener);
   const ink = canvas ? attachStylusInk(canvas, host) : null;
   const endpoint: StylusControllerEndpoint = ink ? {
     bind(scope) {
