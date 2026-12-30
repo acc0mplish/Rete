@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { isOperationId } from './registry/receipts.mjs';
+import { prepareWindowsReservations } from './windows-reporter-reservations.mjs';
 import { isDeviceId } from './registry/validation.mjs';
 
 const positive = value => Number.isSafeInteger(value) && value > 0;
@@ -38,6 +39,7 @@ export function openWindowsReporterState(path) {
       ) STRICT;
     `);
 
+    const reservation = prepareWindowsReservations(db);
     const read = db.prepare('SELECT revision FROM windows_reporter_owner WHERE installation = ?');
     const replace = db.prepare(`
       INSERT INTO windows_reporter_owner (installation, binding, revision, owner)
@@ -109,8 +111,10 @@ export function openWindowsReporterState(path) {
         const run = randomUUID();
         if (start.run(run, installation, key, revision, candidate.instance).changes !== 1) return null;
         const fenced = [installation, key, revision, run];
+        const isCurrent = () => Boolean(current.get(...fenced));
         return {
-          current: () => Boolean(current.get(...fenced)),
+          current: isCurrent,
+          reservation: reservation(installation, key, isCurrent),
           hasResult: operation => Boolean(result.get(installation, key, operation)),
           complete(operation, sequence) {
             if (!isOperationId(operation) || !positive(sequence)) {

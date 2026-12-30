@@ -1,6 +1,6 @@
-import { randomInt, randomUUID, X509Certificate } from 'node:crypto';
-import { closeSync, constants, lstatSync, openSync } from 'node:fs';
-import { link, lstat, open, readFile, rename, unlink } from 'node:fs/promises';
+import { randomInt } from 'node:crypto';
+import { closeSync, lstatSync, openSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { basename, isAbsolute, dirname, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
@@ -8,6 +8,7 @@ import { readDesktopBuild, readFeatureSnapshot } from './build-manifest.mjs';
 import { relaySource } from './relay-snapshot.mjs';
 import { sendReport } from './report-ack.mjs';
 import { createReportPreparation, readReportSources } from './report-preparation.mjs';
+import { certificateFingerprint, positive, readSequence, saveSequence } from './report-sequence.mjs';
 import { sendReadiness } from './report-readiness.mjs';
 import { trustSource } from './trust-snapshot.mjs';
 import { validFeatures } from './registry/features.mjs';
@@ -15,9 +16,15 @@ import { runWatchOnce } from './watch-once.mjs';
 
 export { sendReport };
 
+export async function runDurableWindowsReporter(options) {
+  const url = validateEndpoint(options.url);
+  const { ca, cert, key } = options.tls;
+  const runner = await import('./windows-reporter-reservations.mjs');
+  return runner.runDurableWindowsReporter({ ...options, url, tls: { ca, cert, key } });
+}
+
 const reportPath = '/api/management/reports';
 const platforms = { win32: 'windows', darwin: 'macos', linux: 'linux' };
-const positive = (value) => Number.isSafeInteger(value) && value > 0;
 const readJson = async (path) => JSON.parse(await readFile(path, 'utf8'));
 const usage = 'node report.mjs CONFIG [--once [--init] | --foreground | --check | --watch-once]';
 const desktopRefreshError = new Error('Desktop build manifest refresh failed');
@@ -43,72 +50,24 @@ export function parseArgs([config, ...flags]) {
   return check ? { config, once, init, check } : { config, once, init };
 }
 
-function validateConfig(config) {
-  const { endpoint, ca, cert, key, state, id, generation } = config;
+function validateEndpoint(endpoint) {
   const url = new URL(endpoint);
   if (url.protocol !== 'https:' || url.hostname !== '127.0.0.1' ||
-      url.pathname !== reportPath || url.href !== url.origin + reportPath ||
-      typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(id) ||
-      !positive(generation) ||
-      [ca, cert, key, state].some((path) => typeof path !== 'string' || !isAbsolute(path))) {
+      url.pathname !== reportPath || url.href !== url.origin + reportPath) {
     throw new Error('Invalid reporter configuration');
   }
   return url;
 }
 
-async function readSequence(path, binding, allowMissing = false) {
-  let entry;
-  try {
-    entry = await lstat(path, { bigint: true });
-  } catch (error) {
-    if (allowMissing && error.code === 'ENOENT') return null;
-    throw error;
+function validateConfig(config) {
+  const { endpoint, ca, cert, key, state, id, generation } = config;
+  const url = validateEndpoint(endpoint);
+  if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(id) ||
+      !positive(generation) ||
+      [ca, cert, key, state].some((path) => typeof path !== 'string' || !isAbsolute(path))) {
+    throw new Error('Invalid reporter configuration');
   }
-  if (!entry.isFile()) throw new Error('Reporter state must be an owner-only regular file');
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  try {
-    const info = await file.stat({ bigint: true });
-    if (!info.isFile() || info.dev !== entry.dev || info.ino !== entry.ino ||
-        (process.getuid && (info.uid !== BigInt(process.getuid()) || (info.mode & 0o077n) !== 0n))) {
-      throw new Error('Reporter state must be an owner-only regular file');
-    }
-    const state = JSON.parse(await file.readFile('utf8'));
-    if (state.id !== binding.id || state.generation !== binding.generation ||
-        state.fingerprint !== binding.fingerprint || !positive(state.sequence) ||
-        !positive(state.sequence + 1)) {
-      throw new Error('Invalid reporter state or installation binding');
-    }
-    return state.sequence;
-  } finally {
-    await file.close();
-  }
-}
-
-async function saveSequence(path, state, init) {
-  const temp = path + '.' + randomUUID();
-  const file = await open(temp, 'wx', 0o600);
-  try {
-    try {
-      await file.writeFile(JSON.stringify(state) + '\n');
-      await file.sync();
-    } finally {
-      await file.close();
-    }
-    if (init) await link(temp, path);
-    else await rename(temp, path);
-    if (process.platform !== 'win32') {
-      const directory = await open(dirname(path), 'r');
-      try {
-        await directory.sync();
-      } finally {
-        await directory.close();
-      }
-    }
-  } finally {
-    await unlink(temp).catch((error) => {
-      if (error.code !== 'ENOENT') throw error;
-    });
-  }
+  return url;
 }
 
 function validateStateDirectory(path) {
@@ -151,7 +110,7 @@ async function readReportCredentials(config) {
   const [ca, cert, key] = await Promise.all([
     readFile(config.ca), readFile(config.cert), readFile(config.key),
   ]);
-  const fingerprint = new X509Certificate(cert).fingerprint256.replaceAll(':', '').toLowerCase();
+  const fingerprint = certificateFingerprint(cert);
   return { tls: { ca, cert, key }, fingerprint };
 }
 

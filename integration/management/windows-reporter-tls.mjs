@@ -9,10 +9,9 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { createRegistry } from './registry.mjs';
-import { sendReport } from './report-ack.mjs';
+import { runDurableWindowsReporter } from './report.mjs';
 import { startServer } from './server.mjs';
-import { sendWatchLease } from './watch-transport.mjs';
-import { openWindowsReporterState, runWindowsReporter } from './windows-reporter.mjs';
+import { openWindowsReporterState } from './windows-reporter.mjs';
 import { reporterBody } from './windows-reporter-process.mjs';
 
 const setupPath = fileURLToPath(new URL('./tests/setup.py', import.meta.url));
@@ -31,7 +30,7 @@ export async function reporterTlsFixture(t) {
   const directory = await mkdtemp(join(tmpdir(), 'rete-reporter-tls-'));
   const fixtureDir = join(directory, 'fixture');
   const statePath = join(directory, 'reporter.sqlite');
-  const states = [];
+  const states = new Set();
   let server;
   let registry;
   let url;
@@ -96,14 +95,27 @@ export async function reporterTlsFixture(t) {
     },
     openState() {
       const state = openWindowsReporterState(statePath);
-      states.push(state);
+      states.add(state);
       return state;
+    },
+    closeState(state) {
+      state.close();
+      states.delete(state);
+    },
+    stateSql(action, readOnly = true) {
+      const connection = new DatabaseSync(statePath, { readOnly });
+      try { return action(connection); } finally { connection.close(); }
     },
     watch(id, operationId = randomUUID()) {
       const current = registry.reportWatch(admin, id);
       return registry.reportWatch(admin, id, {
         action: 'start', operationId, revision: current.revision,
       }).watch;
+    },
+    cancelWatch(id, operationId) {
+      const { revision } = registry.reportWatch(admin, id);
+      const result = registry.reportWatch(admin, id, { action: 'cancel', operationId, revision });
+      assert.equal(result.watch.state, 'cancelled');
     },
     currentWatch: id => registry.reportWatch(admin, id).watch,
     control(id, action) {
@@ -114,22 +126,19 @@ export async function reporterTlsFixture(t) {
     history: id => registry.detail(admin, id).device.recentReports
       .map(report => report.sequence).sort((left, right) => left - right),
     results() {
-      const connection = new DatabaseSync(statePath, { readOnly: true });
-      try {
-        return connection.prepare(
-          'SELECT operation, sequence FROM windows_reporter_result ORDER BY rowid',
-        ).all().map(row => ({ ...row }));
-      } finally {
-        connection.close();
-      }
+      return this.stateSql(connection => connection.prepare(
+        'SELECT operation, sequence FROM windows_reporter_result ORDER BY rowid',
+      ).all().map(row => ({ ...row })));
     },
-    async run(state, { binding, revision, candidate, sequence, credentials: client = credentials.pc1 }) {
-      return runWindowsReporter({
+    sequence() {
+      return this.stateSql(connection => connection.prepare(
+        'SELECT sequence FROM windows_reporter_sequence',
+      ).get()?.sequence ?? 0);
+    },
+    async run(state, { binding, revision, candidate, sequence, lease, credentials: client = credentials.pc1 }) {
+      return runDurableWindowsReporter({
         ownership: state, binding, revision, candidate, url, tls: client,
-        body: reporterBody(binding, sequence), signal: AbortSignal.timeout(10_000),
-        persistSequence: () => {},
-        lease: sendWatchLease,
-        send: sendReport,
+        body: reporterBody(binding, sequence), signal: AbortSignal.timeout(10_000), lease,
       });
     },
   };
