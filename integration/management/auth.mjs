@@ -5,20 +5,18 @@ import { getCACertificates, setDefaultCACertificates } from 'node:tls';
 import * as oidc from 'openid-client';
 import { createLoginDeadline } from './login-deadline.mjs';
 import { FORBIDDEN } from './login-failure.mjs';
+import { createLoginObserver } from './organization/job-session/login-observer.mjs';
 import { requireAdminMfa } from './server/config.mjs';
 import { RequestError } from './server/http.mjs';
-
 const FLOW_COOKIE = '__Host-rete-flow';
 const SESSION_COOKIE = '__Host-rete-session';
 const SESSION_REVISION_HEADER = 'x-rete-session-revision';
 const FLOW_SECONDS = 300;
 const SESSION_SECONDS = 1800;
 const SESSION_MS = SESSION_SECONDS * 1000;
-
 function cookie(name, value, seconds) {
   return `${name}=${value}; Max-Age=${seconds}; Path=/; Secure; HttpOnly; SameSite=Lax`;
 }
-
 function readCookie(req, name) {
   let value = null;
   for (const part of (req.headers.cookie ?? '').split(';')) {
@@ -29,7 +27,6 @@ function readCookie(req, name) {
   }
   return value && /^[A-Za-z0-9_-]{43}$/.test(value) ? value : null;
 }
-
 function remember(entries, key, record, capacity, remove = id => entries.delete(id),
   isExpired = (value, now) => value.expires <= now) {
   const now = Date.now();
@@ -39,27 +36,22 @@ function remember(entries, key, record, capacity, remove = id => entries.delete(
   if (entries.size >= capacity) remove(entries.keys().next().value);
   entries.set(key, record);
 }
-
 function redirect(res, location) {
   res.writeHead(302, { Location: location }).end();
 }
-
 function deny(res) {
   res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8' }).end(FORBIDDEN);
 }
-
 function httpsUrl(value) {
   const url = new URL(value);
   if (url.protocol !== 'https:' || url.username || url.password) throw new Error();
   return url;
 }
-
 function hasMfa(amr) {
   return Array.isArray(amr) && amr.includes('mfa') &&
     amr.every(value => typeof value === 'string' && value.length > 0 &&
       !/[\s\p{White_Space}\p{Cc}\p{Cf}]/u.test(value));
 }
-
 export async function createAuth(config) {
   let origin;
   let provider;
@@ -93,24 +85,22 @@ export async function createAuth(config) {
   const callbackUrl = new URL('/auth/callback', origin);
   const flows = new Map();
   const sessions = new Map();
+  const observedKeys = new WeakMap();
   const loginGenerations = new Map();
   const loginsKey = randomBytes(32);
-
   function advanceLogins(subject) {
     loginGenerations.set(subject, (loginGenerations.get(subject) ?? 0n) + 1n);
   }
-
   function removeSession(key) {
     const session = sessions.get(key);
     if (!session) return;
     sessions.delete(key);
+    observedKeys.delete(session);
     advanceLogins(session.subject);
   }
-
   function findMember(subject) {
     return config.members.find(entry => entry.issuer === issuerId && entry.subject === subject);
   }
-
   function removeMismatchedSessions(subject, member) {
     for (const [key, session] of sessions) {
       if (session.subject === subject && (!member || session.memberId !== member.id)) {
@@ -118,7 +108,6 @@ export async function createAuth(config) {
       }
     }
   }
-
   function validSession(key, session, now, nowMonotonic) {
     const member = findMember(session.subject);
     if (!member || session.memberId !== member.id) {
@@ -148,6 +137,17 @@ export async function createAuth(config) {
     const key = readCookie(req, SESSION_COOKIE);
     const session = sessions.get(key);
     return session ? validSession(key, session, now, nowMonotonic) : null;
+  }
+  function readObservedSession(session) {
+    const key = observedKeys.get(session);
+    return sessions.get(key) === session ? validSession(key, session, Date.now(), performance.now()) : null;
+  }
+  function observeLogin(req) {
+    const current = currentSession(req);
+    if (!current) return null;
+    const session = sessions.get(current.key);
+    observedKeys.set(session, current.key);
+    return createLoginObserver(session, readObservedSession);
   }
 
   function myLogins(req, expectedRevision, audit) {
@@ -333,5 +333,5 @@ export async function createAuth(config) {
     return true;
   }
 
-  return { handle, member, sessionRevision, sessionRemainingMs, myLogins };
+  return { handle, member, sessionRevision, sessionRemainingMs, myLogins, observeLogin };
 }

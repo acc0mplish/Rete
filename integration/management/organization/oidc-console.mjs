@@ -5,11 +5,13 @@ import { createAuth } from '../auth.mjs'
 import { fail, isDeviceId } from '../registry/validation.mjs'
 import { createOrganizationConsole } from './console.mjs'
 import { createSessionRecovery } from './recovery-session/adapter.mjs'
+import { createSessionJobs } from './job-session/adapter.mjs'
 
 export async function createAuthenticatedOrganizationConsole({
-  config, directory, registry, inventory, clock, recoveryAudit,
+  config, directory, registry, inventory, clock, recoveryAudit, jobAudit,
 }) {
   if (recoveryAudit !== undefined && typeof recoveryAudit !== 'function') fail(400, 'invalid-recovery-audit')
+  if (jobAudit !== undefined && typeof jobAudit !== 'function') fail(400, 'invalid-job-audit')
   const oidc = { ...config.oidc }
   if (oidc.requireAdminMfa !== true) fail(400, 'organization-admin-mfa-required')
   const organizationId = config.organization?.id
@@ -70,11 +72,15 @@ export async function createAuthenticatedOrganizationConsole({
     const mono = performance.now()
     const remaining = auth.sessionRemainingMs(req)
     if (!revision || !stamp || !remaining) return
+    const observeLogin = jobAudit === undefined ? null : auth.observeLogin(req)
     for (const [key, entry] of bindings) {
       if (!entry.deadline.active(wall, mono)) bindings.delete(key)
     }
     if (bindings.size >= 4096) bindings.delete(bindings.keys().next().value)
-    bindings.set(revision, { stamp, deadline: createLoginDeadline(wall, mono, remaining) })
+    bindings.set(revision, {
+      stamp, deadline: createLoginDeadline(wall, mono, remaining),
+      ...(observeLogin && { observeLogin }),
+    })
   }
 
   function handle(req, res) {
@@ -93,6 +99,10 @@ export async function createAuthenticatedOrganizationConsole({
   function authenticate(req) {
     const member = auth.member(req)
     const sessionRevision = auth.sessionRevision(req)
+    return boundLogin(member, sessionRevision)
+  }
+
+  function boundLogin(member, sessionRevision) {
     const binding = bindings.get(sessionRevision)
     if (!member || !binding) return null
     if (!binding.deadline.active(Date.now(), performance.now()) || binding.stamp !== authority(member)) {
@@ -101,6 +111,14 @@ export async function createAuthenticatedOrganizationConsole({
     }
     const { issuer, subject } = member
     return { organizationId, issuer, subject, sessionRevision, mfa: member.role === 'admin' }
+  }
+
+  function liveJobLogin(ref) {
+    const observeLogin = bindings.get(ref)?.observeLogin
+    const current = observeLogin?.()
+    if (!current || current.revision !== ref) return null
+    const login = boundLogin(current.member, ref)
+    return login && observeLogin()?.revision === ref ? login : null
   }
 
   const console = createOrganizationConsole({
@@ -121,7 +139,16 @@ export async function createAuthenticatedOrganizationConsole({
       return session
     },
   })
-  if (recoveryAudit === undefined) return Object.freeze({ handle, console: orgConsole })
-  const recovery = createSessionRecovery({ directory: boundDirectory, clock, authenticate, recoveryAudit })
-  return Object.freeze({ handle, console: orgConsole, recovery })
+  return Object.freeze({
+    handle, console: orgConsole,
+    ...(recoveryAudit !== undefined && {
+      recovery: createSessionRecovery({ directory: boundDirectory, clock, authenticate, recoveryAudit }),
+    }),
+    ...(jobAudit !== undefined && {
+      jobs: createSessionJobs({
+        organizationId, directory: boundDirectory, registry, inventory, clock,
+        authenticate, liveLogin: liveJobLogin, jobAudit,
+      }),
+    }),
+  })
 }
