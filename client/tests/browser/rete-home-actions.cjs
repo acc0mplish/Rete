@@ -59,6 +59,28 @@ async function verifySidebar(page) {
   await recent.waitFor({ state: 'visible', timeout: 10000 });
   await recent.click();
   await page.waitForFunction(() => { const el = document.getElementById('rete-recent'), a = document.activeElement; return !!el && !!a && (a === el || el.contains(a)); }, null, { timeout: 10000 });
+  const recentDestination = page.locator('#rete-recent.pro-destination[data-page="recent"]');
+  await recentDestination.waitFor({ state: 'visible', timeout: 10000 });
+  assert.equal(await page.locator('.rete-main-grid').count(), 0, 'recent destination should hide dashboard grid');
+  await page.locator('.pro-nav-item[href="#rete-groups"]').click();
+  const groupsDestination = page.locator('#rete-groups.pro-destination');
+  await groupsDestination.waitFor({ state: 'visible', timeout: 10000 });
+  assert.equal(await page.locator('.rete-main-grid').count(), 0, 'groups destination should hide dashboard grid');
+  const navModes = page.locator('.pro-nav-mode');
+  const navModeCount = await navModes.count();
+  assert.ok(navModeCount > 0, 'expected at least one .pro-nav-mode control');
+  for (let i = 0; i < navModeCount; i++) {
+    const mode = navModes.nth(i);
+    await mode.click();
+    await nextFrames(page);
+    assert.equal(await mode.getAttribute('aria-current'), 'page', `.pro-nav-mode[${i}] should be active after click`);
+    assert.equal(await page.locator('.rete-main-grid').count(), 0, `.pro-nav-mode[${i}] should hide dashboard grid`);
+    const connect = page.locator('.pro-destination[data-page="connect"] .compact-connect');
+    await connect.first().waitFor({ state: 'visible', timeout: 10000 });
+  }
+  await page.locator('.home-tab').click();
+  await page.locator('.rete-main-grid').first().waitFor({ state: 'visible', timeout: 10000 });
+  assert.equal(await page.locator('.pro-destination').count(), 0, 'home tab should hide pro destinations');
   for (const width of MOBILE_WIDTHS) {
     st = await resize(width);
     assert.ok(st && st.collapsed, `${width}px #rete-side-scroll should start collapsed: ${JSON.stringify(st)}`);

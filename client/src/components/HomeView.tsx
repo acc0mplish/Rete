@@ -12,6 +12,7 @@ import { serverStatus, showGrid, store, tabOrder, useSessionTitle, useStore, vis
 import { ConnectCard } from "./ConnectCard";
 import { DeviceList } from "./DeviceList";
 import { HomeWidgets } from "./HomeWidgets";
+import { ProDestination } from "./ProDestination";
 import { IconAppWindow, IconCheck, IconChevron, IconCopy, IconGlobe, IconGrid, IconLock, IconMonitor, IconRefresh, IconShieldCheck, IconTerminal, IconWarn } from "./Icons";
 import { ServiceNotice } from "./ServiceNotice";
 import { PairingCode } from "./PairingCode";
@@ -38,6 +39,7 @@ if (loadHistory && typeof window !== "undefined" && localToolAvailable("ui.histo
 }
 const REDESIGN = import.meta.env.VITE_RETE_REDESIGN === "1";
 type UiMode = "simple" | "pro";
+type ProPage = "home" | "connect" | "groups" | "recent";
 const UI_MODE_KEY = "rete.ui.mode.v1";
 const NARROW_QUERY = "(max-width: 759.99px)";
 function matchesNarrow(): boolean {
@@ -61,6 +63,9 @@ export function HomeView() {
   const gridAvailable = useStore(showGrid);
   const root = useRef<HTMLDivElement>(null);
   const [uiMode, setUiMode] = useState<UiMode>(() => (REDESIGN ? readUiMode() : "pro"));
+  const [page, setPage] = useState<ProPage>("home");
+  const homeFocus = useStore((s) => s.homeFocus);
+  useEffect(() => { setPage("home"); }, [homeFocus]);
   // Desktop and narrow-screen collapse choices stay independent so resizing preserves each.
   const [desktopCollapsed, setDesktopCollapsed] = useState(false);
   const [narrowCollapsed, setNarrowCollapsed] = useState(true);
@@ -90,6 +95,16 @@ export function HomeView() {
   };
   const [actionTarget, setActionTarget] = useState<HTMLElement | null>(null);
   const showHost = !!api.host && (host === null || host.available);
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const main = document.querySelector<HTMLElement>(".rete-main");
+    if (main) main.scrollTop = 0;
+    if (page !== "groups" && page !== "recent") return;
+    const target = document.getElementById(page === "groups" ? "rete-groups" : "rete-recent");
+    if (!target) return;
+    if (!target.matches("a[href], button, input, select, textarea, [tabindex]")) target.setAttribute("tabindex", "-1");
+    target.focus({ preventScroll: true });
+  }, [page]);
   // The shared title bar already renders the Rete mark and Settings; host only the extra home controls there.
   useLayoutEffect(() => {
     if (!REDESIGN || typeof document === "undefined") return;
@@ -156,6 +171,7 @@ export function HomeView() {
   const standalone = api.kind !== "desktop";
   const chooseUiMode = (next: UiMode) => {
     setUiMode(next);
+    setPage("home");
     try { globalThis.localStorage.setItem(UI_MODE_KEY, next); } catch { /* The choice still applies to this view. */ }
   };
   const changeLanguage = (next: "ko" | "en") => {
@@ -223,7 +239,7 @@ export function HomeView() {
               <IconChevron size={16} aria-hidden="true" />
             </button>
             <div id="rete-side-scroll" className="rete-side-scroll">
-              <ProNavigation onNavigate={collapseNarrowSidebar} />
+              <ProNavigation page={page} onPage={setPage} onNavigate={collapseNarrowSidebar} />
               <section className="rete-side-library" aria-labelledby="rete-library-label">
                 <span id="rete-library-label" className="pro-nav-label">{ko ? "장치 라이브러리" : "Device library"}</span>
                 <DeviceList />
@@ -233,15 +249,20 @@ export function HomeView() {
           </aside>
           <div className="rete-main-col">
             <div className="rete-main">
-              <HomeWidgets lang={lang} host={showHost ? <ThisDevice host={host} /> : <ControllerInvite ko={ko} />} connect={<ConnectCard compact />} history={LocalHistory && historyEnabled ? <Suspense fallback={null}><LocalHistory /></Suspense> : null}
-                {...(gridAvailable ? {
-                  groups: (
-                    <button type="button" className="ghost-btn small" data-testid="open-grid" onClick={() => store.setView("grid")}>
-                      <IconGrid size={17} aria-hidden="true" />
-                      {t("tabs.grid")}
-                    </button>
-                  ),
-                } : {})} />
+              {page === "home" ? (
+                <HomeWidgets lang={lang} host={showHost ? <ThisDevice host={host} /> : <ControllerInvite ko={ko} />} connect={<ConnectCard compact />} history={LocalHistory && historyEnabled ? <Suspense fallback={null}><LocalHistory /></Suspense> : null}
+                  {...(gridAvailable ? {
+                    groups: (
+                      <button type="button" className="ghost-btn small" data-testid="open-grid" onClick={() => store.setView("grid")}>
+                        <IconGrid size={17} aria-hidden="true" />
+                        {t("tabs.grid")}
+                      </button>
+                    ),
+                  } : {})} />
+              ) : (
+                <ProDestination page={page} lang={lang} onHome={() => setPage("home")}
+                  history={LocalHistory && historyEnabled ? <Suspense fallback={null}><LocalHistory /></Suspense> : null} />
+              )}
             </div>
             <RelayStatusStrip variant="pro" />
           </div>
@@ -258,7 +279,7 @@ const PRO_MODES: readonly { id: ProMode; icon: typeof IconMonitor; label: string
 ];
 
 // Left rail for the Pro layout: grouped actions for home, remote modes, sessions and recents.
-function ProNavigation({ onNavigate }: { onNavigate?: () => void }) {
+function ProNavigation({ page, onPage, onNavigate }: { page: ProPage; onPage: (page: ProPage) => void; onNavigate?: () => void }) {
   const ko = useLang() === "ko";
   const draftMode = useStore((s) => s.draft.mode);
   const busy = useStore((s) => s.draft.busy);
@@ -277,20 +298,7 @@ function ProNavigation({ onNavigate }: { onNavigate?: () => void }) {
     onNavigate?.();
     saveConnectionChoice({ mode, preset: store.get().draft.preset });
     store.patchDraft({ mode, resolutionError: false, ...(!requestsPairing(error?.kind) && { error: null }) });
-    store.goHome();
-  };
-  const focusSection = (id: string) => {
-    if (typeof document === "undefined") return;
-    const target = document.getElementById(id);
-    if (!target) return;
-    if (!target.matches("a[href], button, input, select, textarea, [tabindex]")) target.setAttribute("tabindex", "-1");
-    target.focus({ preventScroll: true });
-    if (typeof target.scrollIntoView === "function") target.scrollIntoView({ behavior: "smooth", block: "start" });
-  };
-  const deferFocusSection = (id: string) => {
-    const run = () => focusSection(id);
-    if (typeof requestAnimationFrame === "function") requestAnimationFrame(run);
-    else setTimeout(run, 0);
+    onPage("connect");
   };
 
   return (
@@ -298,19 +306,11 @@ function ProNavigation({ onNavigate }: { onNavigate?: () => void }) {
       <div className="pro-nav-section">
         <span className="pro-nav-label">{ko ? "연결" : "Connect"}</span>
         <div className="pro-nav-modes" role="group" aria-label={ko ? "탐색" : "Navigate"}>
-          <button type="button" className={`pro-nav-item${view === "home" ? " active" : ""}`}
-            aria-current={view === "home" ? "page" : undefined} title={ko ? "홈" : "Home"}
+          <button type="button" className={`pro-nav-item${page === "home" ? " active" : ""}`}
+            aria-current={page === "home" ? "page" : undefined} title={ko ? "홈" : "Home"}
             onClick={() => {
               onNavigate?.();
-              if (view !== "home") {
-                store.goHome();
-                return;
-              }
-              if (typeof document === "undefined") return;
-              const main = document.querySelector<HTMLElement>(".rete-main");
-              if (!main) return;
-              if (typeof main.scrollTo === "function") main.scrollTo({ top: 0, behavior: "smooth" });
-              else main.scrollTop = 0;
+              onPage("home");
             }}>
             <IconAppWindow size={17} aria-hidden="true" />
             <span className="pro-nav-mode-label">{ko ? "홈" : "Home"}</span>
@@ -318,10 +318,10 @@ function ProNavigation({ onNavigate }: { onNavigate?: () => void }) {
           {modes.map((m) => {
             const Icon = m.icon;
             const label = ko ? m.label : m.en;
-            const active = draftMode === m.id;
+            const active = page === "connect" && (m.id === "terminal" ? draftMode === "terminal" : draftMode !== "terminal");
             return (
               <button key={m.id} type="button" className={`pro-nav-mode${active ? " active" : ""}`}
-                aria-pressed={active} title={label} disabled={busy} onClick={() => chooseMode(m.id)}>
+                aria-current={active ? "page" : undefined} title={label} disabled={busy} onClick={() => chooseMode(m.id)}>
                 <Icon size={17} aria-hidden="true" />
                 <span className="pro-nav-mode-label">{label}</span>
               </button>
@@ -332,12 +332,12 @@ function ProNavigation({ onNavigate }: { onNavigate?: () => void }) {
       <div className="pro-nav-section">
         <span className="pro-nav-label">{ko ? "세션" : "Sessions"}</span>
         <div className="pro-nav-modes" role="group" aria-label={ko ? "세션" : "Sessions"}>
-          <a className={`pro-nav-item${view === "grid" ? " active" : ""}`} href="#rete-groups"
-            aria-current={view === "grid" ? "page" : undefined} title={ko ? "그룹 세션" : "Group sessions"}
+          <a className={`pro-nav-item${page === "groups" ? " active" : ""}`} href="#rete-groups"
+            aria-current={page === "groups" ? "page" : undefined} title={ko ? "그룹 세션" : "Group sessions"}
             onClick={(e) => {
               e.preventDefault();
               onNavigate?.();
-              focusSection("rete-groups");
+              onPage("groups");
             }}>
             <IconGrid size={17} aria-hidden="true" />
             <span className="pro-nav-mode-label">{ko ? "그룹 세션" : "Group sessions"}</span>
@@ -352,17 +352,13 @@ function ProNavigation({ onNavigate }: { onNavigate?: () => void }) {
               <span className="pro-nav-mode-label">{ko ? "분할 데스크탑" : "Split desktops"}</span>
             </button>
           )}
-          <a className="pro-nav-item" href="#rete-recent"
+          <a className={`pro-nav-item${page === "recent" ? " active" : ""}`} href="#rete-recent"
+            aria-current={page === "recent" ? "page" : undefined}
             title={ko ? "최근 연결" : "Recent connections"}
             onClick={(e) => {
               e.preventDefault();
               onNavigate?.();
-              if (view !== "home") {
-                store.goHome();
-                deferFocusSection("rete-recent");
-              } else {
-                focusSection("rete-recent");
-              }
+              onPage("recent");
             }}>
             <IconRefresh size={17} aria-hidden="true" />
             <span className="pro-nav-mode-label">{ko ? "최근 연결" : "Recent connections"}</span>

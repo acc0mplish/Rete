@@ -229,12 +229,12 @@ html:root[data-surface="solid-glass"] .home.rete-next .rete-simple .simple-home 
   border-radius: 0;
   box-shadow: none;
 }
-html:root[data-surface="solid-glass"] .home.rete-next .rete-pro .rete-side {
+html:root[data-surface="solid-glass"]:not([data-theme="light"]) .home.rete-next .rete-pro .rete-side {
   background: #090f19;
   box-shadow: none;
 }
-html:root .home.rete-next .rete-pro .rete-side .pro-nav .pro-nav-item.active,
-html:root .home.rete-next .rete-pro .rete-side .pro-nav-mode.active {
+html:root:not([data-theme="light"]) .home.rete-next .rete-pro .rete-side .pro-nav .pro-nav-item.active,
+html:root:not([data-theme="light"]) .home.rete-next .rete-pro .rete-side .pro-nav-mode.active {
   background: #222731;
   color: inherit;
 }
@@ -257,4 +257,24 @@ html:root[data-theme="light"] .home.rete-next .rete-main.rete-main {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+
+/* Pro light: restore light sidebar/active chrome and readable relay strip. */
+html:root[data-theme="light"] .home.rete-next .rete-pro .rete-side {
+  background: var(--rete-side-bg, #f7f9fc);
+  box-shadow: none;
+}
+html:root[data-theme="light"] .home.rete-next .rete-relay-strip--pro,
+html:root[data-theme="light"] .home.rete-next .rete-pro .rete-relay-strip--pro {
+  background: #f7f9fc;
+  color: #475569;
+  border-color: #d5deea;
+}
+html:root[data-theme="light"] .home.rete-next .rete-relay-text,
+html:root[data-theme="light"] .home.rete-next .rete-relay-product,
+html:root[data-theme="light"] .home.rete-next .rete-relay-strip--pro .rete-relay-text,
+html:root[data-theme="light"] .home.rete-next .rete-relay-strip--pro .rete-relay-product,
+html:root[data-theme="light"] .home.rete-next .rete-pro .rete-relay-strip--pro .rete-relay-text,
+html:root[data-theme="light"] .home.rete-next .rete-pro .rete-relay-strip--pro .rete-relay-product {
+  color: #475569;
 }

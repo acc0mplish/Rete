@@ -6,7 +6,7 @@
 // 拖动排序、中键关闭、关掉当前标签后显示右边的。设置不是标签，齿轮按钮打开 / 关上它。
 // macOS 上最左边是系统的红绿灯按钮，右边没有窗口按钮。
 // 空白处靠 Tauri 的 data-tauri-drag-region="deep" 拖动窗口：可交互的按钮不会触发拖动。
-import { useEffect, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useContext, useEffect, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { api } from "../lib/api";
 import { closeTab, fmtCode } from "../lib/actions";
 import { FALLBACK_PRODUCT_NAME } from "../lib/app-info";
@@ -43,6 +43,7 @@ import {
   IconWinMinimize,
   IconWinRestore,
 } from "./Icons";
+import { AppLockContext } from "./AppLockBoundary";
 import { useGlassNav } from "./LiquidGlass";
 import { Logo } from "./Logo";
 import { ParkedTabsButton } from "./ParkedTabs";
@@ -96,6 +97,7 @@ export function TitleBar({ onOpenParkedTabs }: ParkedTabsProps) {
       <div className="title-actions">
         <ControlledIndicator />
         <ServerIndicator />
+        <LockButton />
         <SettingsButton />
       </div>
       {api.frame && !NATIVE_WINDOW_BUTTONS && <WindowButtons />}
@@ -455,6 +457,43 @@ function ServerIndicator() {
       <span className="dot" />
       {multi && <span className="relay-name ellipsis">{relay.name || relay.server}</span>}
       <span className="pill-text">{t(`server.short.${status}`)}</span>
+    </button>
+  );
+}
+
+/** 앱 잠금 / Lock app: only rendered when the app-lock boundary provides a controller. */
+function LockButton() {
+  const controller = useContext(AppLockContext);
+  if (!controller) return null;
+  const label = "앱 잠금 (Ctrl+Shift+L) / Lock app (Ctrl+Shift+L)";
+  return (
+    <button
+      type="button"
+      className="title-btn"
+      data-testid="title-lock"
+      title={label}
+      aria-label={label}
+      onMouseDown={keepFocus}
+      onClick={(e) => {
+        if (e.isTrusted) controller.hide();
+      }}
+    >
+      <svg
+        width={18}
+        height={18}
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={1.75}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        shapeRendering="geometricPrecision"
+        focusable="false"
+        aria-hidden="true"
+      >
+        <rect x="3.75" y="10.75" width="16.5" height="9.5" rx="2" />
+        <path d="M7.75 10.75V7.5a4.25 4.25 0 0 1 8.3-1.3" />
+      </svg>
     </button>
   );
 }

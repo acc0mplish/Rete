@@ -116,3 +116,284 @@
     outline-color: Highlight;
   }
 }
+
+/* Redesign: full-viewport centered lock screen */
+.app-lock-screen--redesign {
+  --lock-text: #e8eefb;
+  --lock-muted: #a9b8d4;
+  --lock-surface: rgba(232, 238, 251, .06);
+  --lock-line: rgba(232, 238, 251, .24);
+  --lock-gold: #f5c84b;
+  --lock-ink: #1a1405;
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: safe center;
+  justify-items: center;
+  gap: clamp(.625rem, 2.2vh, 1rem);
+  box-sizing: border-box;
+  inline-size: 100%;
+  max-inline-size: 100%;
+  block-size: 100vh;
+  height: 100dvh;
+  margin: 0;
+  padding: clamp(.75rem, 4vh, 2.75rem) max(1rem, env(safe-area-inset-right)) max(.75rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
+  border: 0;
+  border-radius: 0;
+  background:
+    radial-gradient(60% 46% at 50% 24%, rgba(52, 86, 150, .42) 0%, rgba(20, 32, 58, .28) 46%, transparent 78%),
+    linear-gradient(180deg, #0d1424 0%, #070b14 100%);
+  color: var(--lock-text);
+  text-align: center;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+:root[data-theme="light"] .app-lock-screen--redesign {
+  --lock-text: #14203a;
+  --lock-muted: #46587a;
+  --lock-surface: rgba(20, 32, 58, .05);
+  --lock-line: rgba(20, 32, 58, .24);
+  background:
+    radial-gradient(60% 46% at 50% 24%, #ffffff 0%, rgba(232, 238, 247, .7) 48%, transparent 80%),
+    linear-gradient(180deg, #e9eff8 0%, #d5dfee 100%);
+  color: var(--lock-text);
+}
+
+.app-lock-screen--redesign > :is(h1, h2, h3, p) {
+  inline-size: 100%;
+  max-inline-size: 34rem;
+  justify-self: center;
+  text-align: center;
+  text-wrap: pretty;
+}
+
+.app-lock-screen--redesign > :is(h1, h2, h3) {
+  font-size: clamp(1.5rem, 5vw, 2rem);
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -.01em;
+  text-wrap: balance;
+}
+
+.app-lock-screen--redesign > p[role="status"] {
+  font-size: clamp(.9375rem, 2.4vw, 1.0625rem);
+  color: var(--lock-text);
+}
+
+.app-lock-screen--redesign > p:not([role]) {
+  max-inline-size: 32rem;
+  font-size: .875rem;
+  line-height: 1.6;
+  color: var(--lock-muted);
+}
+
+.app-lock-screen--redesign .app-lock-screen__state {
+  justify-self: center;
+  inline-size: fit-content;
+  justify-content: center;
+  max-inline-size: 100%;
+  border-color: var(--lock-line);
+  background: var(--lock-surface);
+  color: var(--lock-muted);
+}
+
+.app-lock-screen--redesign .app-lock-screen__state::before {
+  border-color: var(--lock-gold);
+  background: var(--lock-gold);
+}
+
+.app-lock-screen--redesign .app-lock-screen__state[data-lock-state="pending"]::before {
+  border-color: var(--lock-gold);
+  background: transparent;
+  animation: lock-badge-pulse 1.4s ease-in-out infinite;
+}
+
+.app-lock-screen--redesign .app-lock-screen__state[data-lock-state="blocked"] {
+  border-color: var(--lock-line);
+  color: var(--lock-text);
+}
+
+.app-lock-screen--redesign .app-lock-screen__state[data-lock-state="blocked"]::before {
+  border-color: currentColor;
+  background: transparent;
+}
+
+/* Lock art */
+.app-lock-screen--redesign .lock-art {
+  inline-size: 148px;
+  block-size: auto;
+  max-inline-size: 100%;
+  justify-self: center;
+  overflow: visible;
+  color: var(--lock-gold);
+  filter: drop-shadow(0 10px 28px rgba(245, 200, 75, .16));
+}
+
+.app-lock-screen--redesign .lock-art .lock-orbit,
+.app-lock-screen--redesign .lock-art .lock-shackle {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.app-lock-screen--redesign .lock-art .lock-shackle {
+  transform-origin: 50% 100%;
+}
+
+.app-lock-screen--redesign svg.lock-art[data-state="pending"] .lock-orbit,
+.app-lock-screen--redesign:has(.app-lock-screen__state[data-lock-state="pending"]) svg.lock-art .lock-orbit {
+  animation: lock-orbit-spin 2.4s linear infinite;
+}
+
+.app-lock-screen--redesign svg.lock-art[data-state="pending"] .lock-shackle,
+.app-lock-screen--redesign:has(.app-lock-screen__state[data-lock-state="pending"]) svg.lock-art .lock-shackle {
+  animation: lock-shackle-lift 2s ease-in-out infinite;
+}
+
+/* Actions */
+.app-lock-screen--redesign > div {
+  display: grid;
+  gap: .625rem;
+  inline-size: 100%;
+  max-inline-size: 20rem;
+  justify-self: center;
+  margin-block-start: .25rem;
+}
+
+.app-lock-screen--redesign button {
+  inline-size: 100%;
+  min-block-size: 48px;
+  border-color: var(--lock-line);
+  background: transparent;
+  color: var(--lock-text);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.app-lock-screen--redesign button[data-testid="app-lock-unlock"] {
+  border-color: var(--lock-gold);
+  background: var(--lock-gold);
+  color: var(--lock-ink);
+  font-weight: 700;
+}
+
+.app-lock-screen--redesign button[data-testid="app-lock-recover"] {
+  border-color: var(--lock-line);
+  background: transparent;
+  color: var(--lock-text);
+  font-weight: 600;
+}
+
+.app-lock-screen--redesign button[data-testid="app-lock-unlock"]:hover:not(:disabled, [aria-disabled="true"]) {
+  border-color: #ffd96e;
+  background: #ffd96e;
+  color: var(--lock-ink);
+}
+
+.app-lock-screen--redesign button[data-testid="app-lock-recover"]:hover:not(:disabled, [aria-disabled="true"]) {
+  border-color: var(--lock-muted);
+  background: var(--lock-surface);
+  color: var(--lock-text);
+}
+
+.app-lock-screen--redesign button:is(:disabled, [aria-disabled="true"]) {
+  border-color: var(--lock-line);
+  background: var(--lock-surface);
+  color: var(--lock-muted);
+  cursor: default;
+}
+
+.app-lock-screen--redesign :focus-visible {
+  outline: 2px solid var(--lock-gold);
+  outline-offset: 3px;
+}
+
+:root[data-theme="light"] .app-lock-screen--redesign :focus-visible {
+  outline-color: var(--lock-text);
+}
+
+.app-lock-screen--redesign > h1[tabindex="-1"]:focus {
+  outline: none;
+}
+
+@keyframes lock-orbit-spin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes lock-shackle-lift {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  35%, 70% { transform: translateY(-14px) rotate(-21deg); }
+}
+
+@keyframes lock-badge-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .35; }
+}
+
+/* Short viewports (<= 540px tall): stay compact and scroll rather than clip */
+@media (max-height: 540px) {
+  .app-lock-screen--redesign {
+    gap: .5rem;
+    padding: .625rem 1rem;
+  }
+
+  .app-lock-screen--redesign .lock-art {
+    inline-size: 96px;
+  }
+
+  .app-lock-screen--redesign > :is(h1, h2, h3) {
+    font-size: 1.25rem;
+  }
+
+  .app-lock-screen--redesign > p:not([role]) {
+    font-size: .8125rem;
+    line-height: 1.45;
+  }
+
+  .app-lock-screen--redesign button {
+    min-block-size: 44px;
+  }
+}
+
+@media (max-height: 400px) {
+  .app-lock-screen--redesign .lock-art {
+    inline-size: 72px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-lock-screen--redesign .app-lock-screen__state[data-lock-state="pending"]::before,
+  .app-lock-screen--redesign svg.lock-art[data-state="pending"] .lock-orbit,
+  .app-lock-screen--redesign:has(.app-lock-screen__state[data-lock-state="pending"]) svg.lock-art .lock-orbit,
+  .app-lock-screen--redesign svg.lock-art[data-state="pending"] .lock-shackle,
+  .app-lock-screen--redesign:has(.app-lock-screen__state[data-lock-state="pending"]) svg.lock-art .lock-shackle {
+    animation: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .app-lock-screen--redesign {
+    background: Canvas;
+    color: CanvasText;
+  }
+
+  .app-lock-screen--redesign button {
+    border: 1px solid ButtonText;
+    background: ButtonFace;
+    color: ButtonText;
+  }
+
+  .app-lock-screen--redesign button[data-testid="app-lock-unlock"] {
+    border-color: Highlight;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  .app-lock-screen--redesign :focus-visible {
+    outline-color: Highlight;
+  }
+}

@@ -1,4 +1,4 @@
-import { useInsertionEffect, useLayoutEffect, useSyncExternalStore, type ReactNode } from 'react';
+import { createContext, useInsertionEffect, useLayoutEffect, useSyncExternalStore, type ReactNode } from 'react';
 import type { createAppLockController } from '../lib/appLockController';
 import { isAppLockShortcut } from '../lib/appLockShortcut';
 import { canReveal } from '../lib/appLockState';
@@ -9,6 +9,8 @@ type AppLockBoundaryProps = {
   lang: 'ko' | 'en';
   children: ReactNode;
 };
+
+export const AppLockContext = createContext<AppLockBoundaryProps['controller'] | null>(null);
 
 export function AppLockBoundary({ controller, lang, children }: AppLockBoundaryProps) {
   const state = useSyncExternalStore(
@@ -122,7 +124,13 @@ export function AppLockBoundary({ controller, lang, children }: AppLockBoundaryP
   }, [controller, deadline]);
 
   const hiddenWhileOpen = state.phase === 'open' && typeof document !== 'undefined' && document.hidden;
-  if (!hiddenWhileOpen && canReveal(state) && controller.canRender()) return <>{children}</>;
+  if (!hiddenWhileOpen && canReveal(state) && controller.canRender()) {
+    return (
+      <AppLockContext.Provider value={state.phase === 'open' ? controller : null}>
+        {children}
+      </AppLockContext.Provider>
+    );
+  }
 
   return (
     <AppLockScreen

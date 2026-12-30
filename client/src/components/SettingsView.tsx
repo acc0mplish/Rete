@@ -7,7 +7,7 @@
 // * 更新（桌面版，有更新源的构建才有）；
 // * 关于：版本、GitHub 仓库、配置文件、快捷键、卸载（macOS）、退出 Rete。
 import { BUILD_PROFILE } from "virtual:rete-module-routes";
-import { lazy, Suspense, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { api, toProblem, type HostState, type PrivacyChange, type Problem, type Relay, type ServerConfig, type UpdateChannel, type UpdateStatus } from "../lib/api";
 import { hostAction, trackAppearanceSave } from "../lib/actions";
 import { selectLanguage, t, useLang, useT, type Lang, type MsgKey } from "../lib/i18n";
@@ -41,6 +41,7 @@ import {
   IconTrash,
   IconWarn,
 } from "./Icons";
+import { AppLockContext } from "./AppLockBoundary";
 import { LocalToolSettings } from "./LocalToolSettings";
 import { LockOnEndSetting } from "./LockOnEndSetting";
 import { useLocalToolEnabled } from "../modules/local-tools";
@@ -311,6 +312,7 @@ function GeneralPage() {
   return (
     <>
       <h1 className="page-title">{t("settings.general")}</h1>
+      <AppLockSettings />
       <Group title={t("settings.appearance")}>
         <div className="row stack">
           <ThemePicker />
@@ -376,6 +378,72 @@ function GeneralPage() {
       </Group>
       {LocalSnippets && snippetsEnabled && <Suspense fallback={null}><LocalSnippets /></Suspense>}
     </>
+  );
+}
+
+function idleDuration(ms: number, ko: boolean): string {
+  const total = Math.max(0, Math.round(ms / 1000));
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  if (minutes === 0) return ko ? `${seconds}초` : `${seconds} sec`;
+  if (seconds === 0) return ko ? `${minutes}분` : `${minutes} min`;
+  return ko ? `${minutes}분 ${seconds}초` : `${minutes} min ${seconds} sec`;
+}
+
+/** 앱 잠금: 조직 정책으로 관리되므로 여기서는 끄거나 바꿀 수 없고, 지금 잠그거나 해제를 확인만 한다. */
+function AppLockSettings() {
+  const lang = useLang();
+  const controller = useContext(AppLockContext);
+  if (!controller) return null;
+  const snapshot = controller.getSnapshot();
+  const idleMs = snapshot?.phase === "open" ? snapshot.idleMs : null;
+  const ko = lang === "ko";
+  const idle = idleMs != null ? idleDuration(idleMs, ko) : null;
+  const status = idle
+    ? ko ? `유휴 시간 ${idle} 후 자동으로 잠깁니다.` : `Locks automatically after ${idle} of inactivity.`
+    : ko ? "지금은 잠금 상태입니다." : "The app is locked right now.";
+  return (
+    <Group title={ko ? "앱 잠금" : "App lock"}>
+      <Row
+        title={ko ? "자동 잠금" : "Auto-lock"}
+        desc={
+          <>
+            <span>{status}</span>
+            <span className="block">
+              {ko
+                ? "조직 정책으로 관리되는 잠금이므로 여기서는 끌 수 없습니다."
+                : "This lock is managed by policy and cannot be disabled here."}
+            </span>
+          </>
+        }
+      >
+        <div className="form-actions" style={{ flexWrap: "wrap" }}>
+          <button
+            type="button"
+            className="ghost-btn small"
+            data-testid="settings-lock"
+            onClick={(event) => {
+              if (!event.isTrusted) return;
+              controller.hide();
+            }}
+          >
+            {ko ? "지금 잠그기" : "Lock now"}
+          </button>
+          <button
+            type="button"
+            className="ghost-btn small"
+            data-testid="settings-unlock"
+            onClick={(event) => {
+              if (!event.isTrusted) return;
+              controller.hide();
+              void controller.unlock();
+            }}
+          >
+            {ko ? "잠금 해제 확인" : "Verify unlock"}
+          </button>
+        </div>
+      </Row>
+    </Group>
   );
 }
 

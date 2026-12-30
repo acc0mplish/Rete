@@ -66,9 +66,77 @@ export function AppLockScreen({
       lang={lang}
     >
       {redesignEnabled && (
-        <p className="app-lock-screen__state" data-lock-state={lockState}>
-          {messages.status[lockState]}
-        </p>
+        <>
+          <svg
+            aria-hidden="true"
+            className="lock-art"
+            data-state={lockState}
+            viewBox="0 0 160 152"
+            fill="none"
+            xmlns="http://www.w3.org/2000/svg"
+          >
+            <circle
+              className="lock-orbit"
+              cx="80"
+              cy="76"
+              r="62"
+              stroke="#f5c84b"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeDasharray="3 9"
+              opacity="0.55"
+            />
+            <g stroke="#f5c84b" strokeWidth="1.5" strokeLinecap="round" opacity="0.7">
+              <path d="M80 3V9" />
+              <path d="M80 143V149" />
+              <path d="M3 76H9" />
+              <path d="M151 76H157" />
+            </g>
+            <path
+              className="lock-shackle"
+              d="M58 78V51a22 22 0 0 1 44 0V78"
+              stroke="#aeb8c4"
+              strokeWidth="10"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            <rect x="40" y="70" width="80" height="68" rx="14" fill="#f5c84b" />
+            <path
+              d="M54 71.25H106a13.25 13.25 0 0 1 13.25 13.25"
+              stroke="#fff3bf"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              opacity="0.75"
+              transform="translate(0 1.5)"
+            />
+            <path
+              d="M119.25 110.5V124A13.25 13.25 0 0 1 106 137.25H54A13.25 13.25 0 0 1 40.75 124V110.5"
+              stroke="#b8860b"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              opacity="0.35"
+            />
+            <rect x="52" y="78" width="56" height="5" rx="2.5" fill="#fffbe6" opacity="0.35" />
+            <rect
+              x="41.5"
+              y="71.5"
+              width="77"
+              height="65"
+              rx="12.5"
+              stroke="#fff6cf"
+              strokeWidth="1"
+              opacity="0.3"
+            />
+            <circle cx="80" cy="98" r="8.5" fill="#1a1405" />
+            <path
+              d="M77 103.5L74.5 118c-.4 2.2 1.3 4 3.5 4h4c2.2 0 3.9-1.8 3.5-4L83 103.5Z"
+              fill="#1a1405"
+            />
+          </svg>
+          <p className="app-lock-screen__state" data-lock-state={lockState}>
+            {messages.status[lockState]}
+          </p>
+        </>
       )}
       <h1 id={titleId} ref={titleRef} tabIndex={-1}>{messages.title}</h1>
       <p role="status">

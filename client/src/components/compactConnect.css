@@ -788,3 +788,309 @@
     animation-duration: 1.6s;
   }
 }
+
+/* ── Light theme: scoped to the compact connect card ─────────────────── */
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect {
+  --rete-choice-bg: #f5c84b;
+  --rete-choice-ink: #1a1405;
+  background: #ffffff;
+  color: #0c1626;
+  border: 1px solid #d9e3f0;
+  box-shadow: 0 10px 28px rgb(15 32 58 / 0.1);
+}
+
+/* Heading and pairing toggle */
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .compact-head,
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .compact-title {
+  color: #0c1626;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .compact-head-icon {
+  color: #2563cc;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .pairing-toggle {
+  color: #1f5fc9;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .pairing-toggle:hover:not(:disabled) {
+  background: #eaf1fa;
+  color: #144a9e;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .pairing-toggle:focus-visible {
+  outline-color: #2563cc;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .tailscale-link {
+  border-color: #b8c4d6;
+  color: #3b4d66;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .tailscale-link:hover:not(:disabled):not([aria-disabled="true"]) {
+  background: #eaf1fa;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .tailscale-link:focus-visible {
+  outline-color: #2563cc;
+}
+
+/* Code field, paste/clear and submit */
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .compact-code {
+  background: #f5f8fc;
+  border-color: #cbd5e3;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .compact-code:focus-within {
+  border-color: #2563cc;
+  box-shadow: 0 0 0 3px rgb(37 99 204 / 0.2);
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .compact-code.invalid {
+  border-color: #c9353f;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .compact-code input {
+  color: #0c1626;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .compact-code input::placeholder {
+  color: #5f6f86;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .compact-code input:disabled {
+  opacity: 0.55;
+  -webkit-text-fill-color: #5f6f86;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .compact-clear,
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .compact-paste {
+  color: #52617a;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .compact-clear:hover:not(:disabled),
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .compact-paste:hover:not(:disabled) {
+  background: #e7eef7;
+  color: #0c1626;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .compact-clear:focus-visible,
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .compact-paste:focus-visible {
+  outline-color: #2563cc;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .compact-submit {
+  background: #2563eb;
+  color: #ffffff;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .compact-submit:hover:not(:disabled) {
+  background: #1d55c4;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .compact-submit:focus-visible {
+  outline-color: #2563cc;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .compact-submit:disabled {
+  background: #c9d6e8;
+  color: #5f6f86;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .compact-submit:disabled .spinner {
+  border-color: rgb(12 22 38 / 0.16);
+  border-top-color: #5f6f86;
+}
+
+/* Errors, hints and pairing input */
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .field-error {
+  color: #b32636;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .field-hint {
+  color: #52617a;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .alert.bad {
+  background: #fdf0f1;
+  border-color: #efb6bc;
+  color: #a1202f;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .pairing-field .field-label {
+  color: #3b4d66;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .pairing-input {
+  background: #f5f8fc;
+  border-color: #cbd5e3;
+  color: #0c1626;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .pairing-input::placeholder {
+  color: #5f6f86;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .pairing-input:focus {
+  border-color: #2563cc;
+  box-shadow: 0 0 0 3px rgb(37 99 204 / 0.2);
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .pairing-input[aria-invalid="true"] {
+  border-color: #c9353f;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .pairing-input:disabled {
+  background: #eef2f7;
+  color: #5f6f86;
+  cursor: not-allowed;
+}
+
+/* Mode segment and quality pills: active choices stay gold */
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .compact-segment {
+  background: #eef3f9;
+  border-color: #d5deeb;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .compact-segment button {
+  color: #52617a;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .compact-segment button:hover:not(:disabled):not(.is-active) {
+  background: #e2eaf4;
+  color: #0c1626;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .compact-segment button.is-active {
+  background: #f5c84b;
+  color: #1a1405;
+  box-shadow: inset 0 0 0 1px #dbb03a;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .compact-segment button:focus-visible {
+  outline-color: #2563cc;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .compact-pills button {
+  background: #f5f8fc;
+  border-color: #cbd5e3;
+  color: #3b4d66;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .compact-pills button:hover:not(:disabled):not(.is-selected) {
+  background: #eef3f9;
+  border-color: #a9b9ce;
+  color: #0c1626;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .compact-pills button.is-selected {
+  background: #f5c84b;
+  border-color: #f5c84b;
+  color: #1a1405;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .compact-pills button:focus-visible {
+  outline-color: #2563cc;
+}
+
+/* Extension settings and advanced disclosure */
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .compact-extension .resolution-field {
+  background: #f5f8fc;
+  border-color: #cbd5e3;
+  color: #0c1626;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .compact-advanced {
+  background: #f7f9fd;
+  border-color: #d5deeb;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .compact-advanced > summary {
+  color: #3b4d66;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .compact-advanced > summary:hover {
+  color: #0c1626;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .compact-advanced > summary:focus-visible {
+  outline-color: #2563cc;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .compact-advanced > summary svg {
+  color: #64748b;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .compact-advanced[open] > summary {
+  border-bottom-color: #d5deeb;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .compact-advanced-body .field-label {
+  color: #3b4d66;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .compact-advanced-body .codec-hint {
+  color: #52617a;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .compact-advanced-body .terminal-explainer {
+  background: #eef3f9;
+  border-color: #d5deeb;
+  color: #3b4d66;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .compact-advanced-body :is(select, input:not([type="checkbox"]):not([type="radio"]), textarea) {
+  background: #f5f8fc;
+  border-color: #cbd5e3;
+  color: #0c1626;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .compact-advanced-body :is(select, input:not([type="checkbox"]):not([type="radio"]), textarea)::placeholder {
+  color: #5f6f86;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .compact-advanced-body :is(select, input:not([type="checkbox"]):not([type="radio"]), textarea):focus-visible {
+  border-color: #2563cc;
+  outline-color: #2563cc;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .compact-advanced-body :is(select, input:not([type="checkbox"]):not([type="radio"]), textarea):disabled {
+  background: #eef2f7;
+  color: #5f6f86;
+  opacity: 0.7;
+  cursor: not-allowed;
+}
+
+/* Cancel, server note and disabled utility actions */
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .compact-cancel {
+  border-color: #b8c4d6;
+  color: #33465f;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .compact-cancel:hover:not(:disabled) {
+  background: #eaf1fa;
+  color: #0c1626;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .compact-cancel:focus-visible {
+  outline-color: #2563cc;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .compact-cancel:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .server-note {
+  background: #fff6e0;
+  border-color: #eccb80;
+  color: #7a4c00;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .server-note .text-btn {
+  color: #1f5fc9;
+}
+
+:root[data-theme="light"] .home.rete-next .connect-card.compact-connect .text-btn:focus-visible {
+  outline-color: #2563cc;
+}
