@@ -22,7 +22,8 @@ final class HostRunner {
     private var heartbeat: DispatchSourceTimer?
     private var lastCommand: String?
     private var announced: Set<String> = []
-
+    private let observation: ManagedBroadcastObservation?
+    init(observation: ManagedBroadcastObservation? = nil) { self.observation = observation }
     func start() {
         guard stateQueue.sync(execute: {
             guard live.heartbeat == nil else { return false }
@@ -133,13 +134,12 @@ final class HostRunner {
         return n.isEmpty ? UIDevice.current.name : n
     }
 
-    // ── 状态 ──
-
     private func publish() {
         live.heartbeat = .init(generation: session.generation, revision: UUID(), lifecycle: session.lifecycle,
                                updated: Date().timeIntervalSince1970)
-        live.save()
+        let saved = live.save()
         IPC.post(IPC.hostLive)
+        if saved, let observation { live.observe(observation, session: session) }
     }
 
     private func tick() {

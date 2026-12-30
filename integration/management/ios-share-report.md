@@ -32,3 +32,29 @@ registry receipt expiry, observation epoch rollover, share generation turnover,
 stop, and trusted observation revocation. The Node tests check input denial
 even with a synthetic input grant. ReplayKit runtime behavior, live reporting,
 and trusted binding issuance require separate verification.
+
+## Host publish lifecycle fixture
+
+```sh
+fixture_dir=$(mktemp -d) &&
+  swiftc -D RETE_MANAGED_BROADCAST_OBSERVATION_FIXTURE \
+    ios/Shared/BroadcastReadiness.swift \
+    ios/Shared/ManagedBroadcastReport.swift \
+    ios/Shared/ManagedBroadcastObservation.swift \
+    ios/Tests/ManagedBroadcastObservationTests.swift \
+    -o "$fixture_dir/ios-lifecycle-fixture" &&
+  "$fixture_dir/ios-lifecycle-fixture" > "$fixture_dir/lifecycle.json" &&
+  RETE_IOS_LIFECYCLE_FIXTURE="$fixture_dir/lifecycle.json" \
+    node --test integration/management/ios-lifecycle-report.test.mjs
+```
+
+The optional Node test consumes Swift output when explicitly supplied. The
+fixture uses the same observer and session as the host publish path. It covers
+start, pause, resume, heartbeat expiry, superseded revisions, restart, late stop,
+and terminal replay. The registry receives only the report fields and denies
+input even with a synthetic input grant.
+
+The host accepts an observer bound to an approved registration, numeric share
+generation, and initial sequence. The synchronous callback runs on the host
+state queue and must not call back into the runner. ReplayKit behavior, App Group
+storage behavior on device, and production binding and delivery remain unverified.

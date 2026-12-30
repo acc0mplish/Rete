@@ -199,9 +199,7 @@ struct HostLive: Codable, Equatable {
         var safety: String
         var justPaired: Bool
     }
-
     var heartbeat: BroadcastReadiness.Heartbeat?
-    /// connecting / connected / disconnected
     var server = "connecting"
     var serverProblem: String? = nil
     var code: Int? = nil
@@ -212,32 +210,34 @@ struct HostLive: Codable, Equatable {
     var watching = false
     var audioActive = false
     var audioFailure: String? = nil
-
     var readiness: BroadcastReadiness {
         BroadcastReadiness.evaluate(
             heartbeat, current: SharedStore.read(SharedStore.hostHeartbeatFile, as: BroadcastReadiness.Heartbeat.self),
             server: server, now: Date().timeIntervalSince1970
         )
     }
-
     var isLive: Bool { readiness != .unavailable }
-
     static func load() -> HostLive? {
         guard let live = SharedStore.read(SharedStore.hostLiveFile, as: HostLive.self), live.isLive else { return nil }
         return live
     }
-    func save() {
-        guard let heartbeat else { return }
-        if heartbeat.lifecycle != .starting {
-            let current = SharedStore.read(SharedStore.hostHeartbeatFile, as: BroadcastReadiness.Heartbeat.self)
-            guard current?.generation == heartbeat.generation else { return }
-        }
+    func save() -> Bool {
+        guard let heartbeat else { return false }
+        let current = SharedStore.read(SharedStore.hostHeartbeatFile, as: BroadcastReadiness.Heartbeat.self)
+        guard heartbeat.lifecycle == .starting
+                ? current?.generation != heartbeat.generation
+                : current?.generation == heartbeat.generation && current?.lifecycle != .stopped else { return false }
         // Invalidate the previous snapshot before publishing the matching payload.
         SharedStore.write(SharedStore.hostHeartbeatFile, heartbeat)
         SharedStore.write(SharedStore.hostLiveFile, self)
+        return true
+    }
+    func observe(_ observation: ManagedBroadcastObservation, session: BroadcastReadiness.Session) {
+        guard let heartbeat, SharedStore.read(SharedStore.hostLiveFile, as: HostLive.self)?.heartbeat == heartbeat else { return }
+        let current = SharedStore.read(SharedStore.hostHeartbeatFile, as: BroadcastReadiness.Heartbeat.self)
+        observation.publish(session: session, snapshot: heartbeat, current: current, now: Date().timeIntervalSince1970)
     }
 }
-
 /// App 发给广播扩展的命令
 struct HostCommand: Codable {
     var id: String
