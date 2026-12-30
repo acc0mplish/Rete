@@ -6,6 +6,8 @@ mod corpus;
 mod environment;
 #[path = "restricted_session/handshake.rs"]
 mod handshake;
+#[path = "restricted_session/presentation.rs"]
+mod presentation;
 #[path = "restricted_session/quic.rs"]
 mod quic;
 #[path = "restricted_session/report.rs"]
@@ -15,6 +17,7 @@ mod session;
 #[path = "restricted_session/tls.rs"]
 mod tls;
 
+use presentation::Presentation;
 use report::{Carrier, Generation, MAX_PACKET, Round, elapsed_us};
 use session::Session;
 use sha2::{Digest, Sha256};
@@ -97,19 +100,25 @@ async fn round(
     session: &mut Session,
     picture: &Picture,
     seen: &mut HashSet<[u8; 32]>,
+    presentation: &mut Option<Presentation>,
 ) -> Round {
     let video = session.video(picture);
     check_packet(&video, seen);
     let start = Instant::now();
     let delivered = link.video(&video).await;
     assert!(delivered == video, "video carrier delivery mismatch");
-    let input = session.display(picture, delivered);
+    let input = session.display(picture, delivered, presentation.as_mut()).await;
     assert!((1..=MAX_PACKET).contains(&input.len()), "input packet size outside lab limit");
     let delivered = link.input(&input).await;
     assert!(delivered == input, "input carrier delivery mismatch");
-    session.receive(picture, delivered);
+    if presentation.is_some() {
+        check_packet(&input, seen);
+    }
+    session.receive(picture, delivered, presentation.as_mut()).await;
     let elapsed_us = elapsed_us(start);
-    check_packet(&input, seen);
+    if presentation.is_none() {
+        check_packet(&input, seen);
+    }
     Round {
         side: picture.side,
         screen_bytes: video.len(),
@@ -118,7 +127,11 @@ async fn round(
     }
 }
 
-async fn run(carrier: Carrier, pictures: [[Picture; 2]; 4]) -> [Generation; 4] {
+async fn run(
+    carrier: Carrier,
+    pictures: [[Picture; 2]; 4],
+    mut presentation: Option<Presentation>,
+) -> [Generation; 4] {
     let mut generations = Vec::with_capacity(ORDER.len());
     let mut seen = HashSet::with_capacity(16);
     for ([(generation, small), (_, large)], [first, second]) in ORDER.into_iter().zip(pictures) {
@@ -131,12 +144,12 @@ async fn run(carrier: Carrier, pictures: [[Picture; 2]; 4]) -> [Generation; 4] {
         let handshake_us = elapsed_us(start);
         let small_round = bounded(
             "64px round trip",
-            round(&mut link, &mut session, &first, &mut seen),
+            round(&mut link, &mut session, &first, &mut seen, &mut presentation),
         )
         .await;
         let large_round = bounded(
             "256px round trip",
-            round(&mut link, &mut session, &second, &mut seen),
+            round(&mut link, &mut session, &second, &mut seen, &mut presentation),
         )
         .await;
         bounded("carrier close", link.close()).await;
@@ -154,6 +167,7 @@ async fn run(carrier: Carrier, pictures: [[Picture; 2]; 4]) -> [Generation; 4] {
 
 fn trial(carrier: Carrier) {
     let uid = environment::require_isolation(carrier);
+    let isolated = presentation::enabled();
     let corpus::Corpus { sha256, pictures } = corpus::load(uid);
     let udp = environment::observe_udp(carrier);
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -161,11 +175,12 @@ fn trial(carrier: Carrier) {
         .build()
         .expect("cannot create session runtime");
     let generations = runtime.block_on(async {
-        timeout(TRIAL_DEADLINE, run(carrier, pictures))
+        let presentation = isolated.then(|| Presentation::attach(uid));
+        timeout(TRIAL_DEADLINE, run(carrier, pictures, presentation))
             .await
             .expect("restricted session trial exceeded deadline")
     });
-    report::emit(carrier, udp, sha256, generations);
+    report::emit(carrier, udp, sha256, generations, isolated);
 }
 
 #[test]

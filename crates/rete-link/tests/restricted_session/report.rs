@@ -28,6 +28,8 @@ struct Report {
     udp: &'static str,
     corpus_sha256: String,
     generations: [Generation; 4],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    presentation: Option<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -61,17 +63,20 @@ pub(crate) fn emit(
     udp: &'static str,
     corpus_sha256: String,
     generations: [Generation; 4],
+    isolated: bool,
 ) {
     let report = Report {
         carrier: carrier.name(),
-        schema_version: 2,
+        schema_version: if isolated { 3 } else { 2 },
         only_loopback: true,
         udp,
         corpus_sha256,
         generations,
+        presentation: isolated.then_some("xvfb-quadrants-v1"),
     };
+    let marker = if isolated { "RETE_SESSION_VIEW_REPORT" } else { "RETE_SESSION_LAB_REPORT" };
     println!(
-        "RETE_SESSION_LAB_REPORT {}",
+        "{marker} {}",
         serde_json::to_string(&report).expect("cannot serialize session report")
     );
 }

@@ -4,7 +4,7 @@ use rete_proto::framing;
 use rete_proto::media::{self, VideoHeader};
 use rete_proto::session::{Codec, ControllerMsg, InputEvent, QualitySettings};
 
-use crate::{Picture, Transport, handshake, report::MAX_PACKET};
+use crate::{Picture, Transport, handshake, presentation::Presentation, report::MAX_PACKET};
 
 const SIDES: [u16; 2] = [64, 256];
 
@@ -53,23 +53,34 @@ impl Session {
         self.pending.clone()
     }
 
-    pub(crate) fn display(&mut self, picture: &Picture, packet: Vec<u8>) -> Vec<u8> {
+    pub(crate) async fn display(
+        &mut self,
+        picture: &Picture,
+        packet: Vec<u8>,
+        presentation: Option<&mut Presentation>,
+    ) -> Vec<u8> {
         self.check_picture(picture, Phase::Display);
         assert!(packet == self.pending, "video carrier changed packet");
         let body = open(&packet, &mut self.video_opener);
         let header = self.header(picture);
         assert!(VideoHeader::decode(&body) == Some(header), "incorrect video header");
         let encoded = header.encode();
-        assert!(
-            body.strip_prefix(&*encoded) == Some(picture.bytes.as_slice()),
-            "incorrect video payload"
-        );
+        let payload = body.strip_prefix(&*encoded).expect("incorrect video payload");
+        assert!(payload == picture.bytes.as_slice(), "incorrect video payload");
+        if let Some(view) = presentation {
+            view.present(self.generation, picture.side, payload).await;
+        }
         self.pending = seal(framing::encode(&self.input_sample()), &mut self.input_sealer);
         self.phase = Phase::Receive;
         self.pending.clone()
     }
 
-    pub(crate) fn receive(&mut self, picture: &Picture, packet: Vec<u8>) {
+    pub(crate) async fn receive(
+        &mut self,
+        picture: &Picture,
+        packet: Vec<u8>,
+        presentation: Option<&mut Presentation>,
+    ) {
         self.check_picture(picture, Phase::Receive);
         assert!(packet == self.pending, "input carrier changed packet");
         let body = open(&packet, &mut self.input_opener);
@@ -78,6 +89,15 @@ impl Session {
         assert!(matches!(message, ControllerMsg::Input { .. }), "expected controller input");
         let expected = framing::encode(&self.input_sample());
         assert!(body == expected[framing::PREFIX..], "incorrect input sample");
+        if let Some(view) = presentation {
+            let ControllerMsg::Input { t: 0, events } = message else {
+                panic!("unexpected presentation input");
+            };
+            let [InputEvent::MouseMove { x, y, stream: 0 }] = events.as_slice() else {
+                panic!("unexpected presentation event");
+            };
+            view.point(self.generation, picture.side, *x, *y).await;
+        }
         self.pending.clear();
         self.round += 1;
         self.phase = if self.round == SIDES.len() { Phase::Done } else { Phase::Video };
