@@ -8,7 +8,7 @@ import { fmtCode, hostAction } from "../lib/actions";
 import { requestsPairing } from "../lib/connection-form";
 import { selectLanguage, useLang, useT, type MsgKey } from "../lib/i18n";
 import { problemText } from "../lib/messages";
-import { showGrid, store, tabOrder, useSessionTitle, useStore, type Session } from "../lib/store";
+import { serverStatus, showGrid, store, tabOrder, useSessionTitle, useStore, visibleRelay, type Session } from "../lib/store";
 import { ConnectCard } from "./ConnectCard";
 import { DeviceList } from "./DeviceList";
 import { HomeWidgets } from "./HomeWidgets";
@@ -59,7 +59,6 @@ export function HomeView() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [actionTarget, setActionTarget] = useState<HTMLElement | null>(null);
   const showHost = !!api.host && (host === null || host.available);
-  const serverStatus = showHost ? hostStatus(host) : null;
   // The shared title bar already renders the Rete mark and Settings; host only the extra home controls there.
   useLayoutEffect(() => {
     if (!REDESIGN || typeof document === "undefined") return;
@@ -174,7 +173,7 @@ export function HomeView() {
         <div className="rete-simple">
           {showHost && <SimpleHostBar host={host} />}
           <div className="rete-simple-body"><SimpleHome onSwitchToPro={() => chooseUiMode("pro")} /></div>
-          <ReteBottomBar status={serverStatus} />
+          <RelayStatusStrip variant="simple" />
         </div>
       ) : (
         <div className={`rete-pro${sidebarCollapsed ? " rete-side-collapsed" : ""}`}>
@@ -199,10 +198,13 @@ export function HomeView() {
               </section>
               {HomeQuickTools && homeEnabled && <Suspense fallback={null}><HomeQuickTools /></Suspense>}
             </div>
-            <ReteBottomBar status={serverStatus} />
+            <SidebarFooter />
           </aside>
-          <div className="rete-main">
-            <HomeWidgets lang={lang} host={showHost ? <ThisDevice host={host} /> : <ControllerInvite ko={ko} />} connect={<ConnectCard compact />} history={LocalHistory && historyEnabled ? <Suspense fallback={null}><LocalHistory /></Suspense> : null} />
+          <div className="rete-main-col">
+            <div className="rete-main">
+              <HomeWidgets lang={lang} host={showHost ? <ThisDevice host={host} /> : <ControllerInvite ko={ko} />} connect={<ConnectCard compact />} history={LocalHistory && historyEnabled ? <Suspense fallback={null}><LocalHistory /></Suspense> : null} />
+            </div>
+            <RelayStatusStrip variant="pro" />
           </div>
         </div>
       )}
@@ -357,7 +359,7 @@ function ControllerInvite({ ko }: { ko: boolean }) {
   );
 }
 
-function ReteBottomBar({ status }: { status: { tone: Tone; label: MsgKey } | null }) {
+function SidebarFooter() {
   const t = useT();
   return (
     <footer className="rete-bottombar" data-testid="rete-bottom-bar">
@@ -369,15 +371,38 @@ function ReteBottomBar({ status }: { status: { tone: Tone; label: MsgKey } | nul
         onClick={() => store.openSettings()}
       >
         <IconSettings size={16} aria-hidden="true" />
+        <span className="rete-bottombar-label">{t("settings.title")}</span>
       </button>
-      {status ? (
-        <span className={`rete-bottombar-status status-pill ${status.tone}`} role="status">
-          <span className="dot" />
-          {t(status.label)}
-        </span>
-      ) : (
-        <span className="rete-bottombar-label">Rete Desktop</span>
-      )}
+    </footer>
+  );
+}
+
+// Real relay status shared by Pro and Simple footers. Status comes from the store, never hardcoded.
+function RelayStatusStrip({ variant }: { variant: "pro" | "simple" }) {
+  const t = useT();
+  const relay = useStore(visibleRelay);
+  const status = serverStatus(relay);
+  const product = api.kind === "desktop" ? "Rete Desktop" : "Rete Web";
+  return (
+    <footer
+      className={`rete-relay-strip rete-relay-strip--${variant}`}
+      data-testid="rete-relay-strip"
+      data-status={status}
+    >
+      <span className="rete-relay-state" role="status">
+        <span className={`rete-relay-dot is-${status}`} aria-hidden="true" />
+        <span className="rete-relay-text">{t(`server.short.${status}`)}</span>
+      </span>
+      <button
+        type="button"
+        className="rete-relay-action"
+        title={`${product} · ${t("settings.title")}`}
+        aria-label={`${product} · ${t("settings.title")}`}
+        onClick={() => store.openSettings("server")}
+      >
+        {variant === "simple" && <IconSettings size={16} aria-hidden="true" />}
+        <span>{product}</span>
+      </button>
     </footer>
   );
 }
