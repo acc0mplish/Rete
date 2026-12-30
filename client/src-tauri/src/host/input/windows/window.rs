@@ -15,6 +15,8 @@ use super::{Control, keymap, mouse, text};
 use crate::host::capture::window::Target;
 use crate::host::input::thread::Inject;
 
+#[path = "../../application/delivery.rs"]
+mod delivery;
 #[path = "../../application/input_guard.rs"]
 mod input_guard;
 use input_guard::{permits_control_change, permits_new_input};
@@ -25,10 +27,8 @@ pub(crate) struct WindowInput {
     position: Option<(f32, f32)>,
 }
 
-fn send(batch: &[INPUT]) {
-    if !batch.is_empty() {
-        unsafe { SendInput(batch, size_of::<INPUT>() as i32) };
-    }
+fn send(input: INPUT) -> bool {
+    (unsafe { SendInput(&[input], size_of::<INPUT>() as i32) }) == 1
 }
 
 impl WindowInput {
@@ -45,12 +45,7 @@ impl WindowInput {
         if !permits_control_change(down, || permitted(self)) {
             return;
         }
-        if down {
-            send(&[input]);
-            self.held.insert(control);
-        } else if self.held.remove(&control) {
-            send(&[input]);
-        }
+        delivery::change(&mut self.held, control, down, || send(input));
     }
 
     fn held_key(&self, code: &str) -> bool {
@@ -133,7 +128,7 @@ impl WindowInput {
                             if !self.cursor_on_target(point) || !self.target_is(State::Active) {
                                 break;
                             }
-                            send(&[input]);
+                            send(input);
                         }
                     }
                 }
@@ -154,9 +149,7 @@ impl WindowInput {
     }
 
     fn release_keys(&mut self) {
-        for control in self.held.drain() {
-            send(&[control.fallback(false)]);
-        }
+        delivery::release_all(&mut self.held, |control| send(control.fallback(false)));
     }
 }
 
