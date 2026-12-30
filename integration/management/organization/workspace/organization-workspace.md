@@ -26,8 +26,8 @@ screen and the signed-in workspace at 320px and 1280px. Use an existing
 empty directory.
 
 One HTTPS server binds an ephemeral port on `127.0.0.1` and serves the
-workspace bundle plus the existing team and scoped-device API paths. Both
-API handlers use endpoints from one synthetic fixture. A one-time request
+workspace bundle and the team, scoped-device and role endpoints. The three
+handlers share one synthetic directory and withdrawal store. A one-time request
 header only issues a launch cookie for `/synthetic/organization/session`.
 That endpoint accepts same-origin POST requests for session checks, login
 and logout. Only explicit login issues the organization cookie. Both cookies
@@ -41,3 +41,14 @@ revocation through private stdin and receives an acknowledgement over stdout.
 The runner removes its profile and assets on exit. Closing stdin stops the
 server and triggers its fixture and TLS cleanup callbacks. The server also
 has a six-minute lifetime limit.
+
+## Permission review
+
+Choose **권한 확인** on the viewer row. Review the named permission and
+member before confirming. The viewer remains in the team after withdrawal.
+The console allows no grant or undo. Reloading or signing back in during the
+same run retains the restriction. A fresh runner creates a new test organization.
+
+Run `python3 -B client/tests/browser/check_role_withdrawal.py` to exercise
+the confirmation, receipt and access checks in Chromium. See the
+[withdrawal contract and reproduction steps](../../organization-role-withdrawal.md).

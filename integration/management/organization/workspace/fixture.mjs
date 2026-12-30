@@ -6,6 +6,9 @@ import { createRegistry } from '../../registry.mjs'
 import { createOrganizationDirectory } from '../directory.mjs'
 import { createAuthenticatedOrganizationConsole } from '../oidc-console.mjs'
 import { cookiePair, incoming, request } from '../oidc-fixture.mjs'
+import { createWithdrawalScope } from '../role-withdrawal/scope.mjs'
+import { openWithdrawalStore } from '../role-withdrawal/store.mjs'
+import { createWorkspaceRoleEndpoint } from '../role-withdrawal/web.mjs'
 import { createScopedDeviceEndpoint } from '../scoped-devices/endpoint.mjs'
 import { signedIssuer } from '../scoped-devices/issuer-fixture.mjs'
 import { requireFresh } from '../session.mjs'
@@ -13,7 +16,7 @@ import { createTeamEndpoint } from '../teams/endpoint.mjs'
 import { createTeamRoster } from '../teams/roster.mjs'
 import { openTeamPersistence } from '../teams/storage/database.mjs'
 
-const adminPermissions = ['member.read', 'member.assign', 'member.edit', 'device.read', 'export']
+const adminPermissions = ['member.read', 'member.assign', 'member.edit', 'device.read', 'export', 'role.manage']
 const sessionRevision = /^[0-9a-f]{32}$/
 const devices = [
   ['alpha', '서울 업무 PC', 's1', 'group-1'],
@@ -42,12 +45,17 @@ export async function createWorkspaceFixture(t) {
   const folder = await mkdtemp(join(tmpdir(), 'rete-organization-workspace-'))
   let registry
   let teamDb
+  let roleDb
   t.after(async () => {
     try {
       try {
-        teamDb?.close()
+        roleDb?.close()
       } finally {
-        registry?.close()
+        try {
+          teamDb?.close()
+        } finally {
+          registry?.close()
+        }
       }
     } finally {
       await rm(folder, { recursive: true, force: true })
@@ -98,12 +106,20 @@ export async function createWorkspaceFixture(t) {
   }
   syncDirectory(true)
 
-  const { handle, console: orgConsole } = await createAuthenticatedOrganizationConsole({
-    config, directory, registry: scopedRegistry, inventory: () => inventory, clock,
+  roleDb = new DatabaseSync(join(folder, 'roles.sqlite'))
+  const withdrawalStore = openWithdrawalStore(roleDb, { organizationId, initialize: true })
+  const { handle, console: orgConsole, roles } = await createAuthenticatedOrganizationConsole({
+    config, directory, registry: scopedRegistry, inventory: () => inventory, clock, withdrawalStore,
+  })
+  // The console scopes its own reads. Give the roster the same restriction store.
+  const { directory: effectiveDirectory } = createWithdrawalScope({
+    organizationId, directory, clock, store: withdrawalStore,
   })
   teamDb = new DatabaseSync(join(folder, 'teams.sqlite'))
   const persistence = openTeamPersistence(teamDb, organizationId)
-  const roster = createTeamRoster({ organizationId, orgConsole, directory, teams, clock, persistence })
+  const roster = createTeamRoster({
+    organizationId, orgConsole, directory: effectiveDirectory, teams, clock, persistence,
+  })
 
   async function issueCookie(subject) {
     try {
@@ -158,6 +174,7 @@ export async function createWorkspaceFixture(t) {
     },
     cookie: () => issueCookie(admin.subject),
     viewerCookie: () => issueCookie(viewer.subject),
+    roleEndpoint: createWorkspaceRoleEndpoint({ roles, workspaceCurrent }),
     teamEndpoint: createTeamEndpoint({ origin: config.origin, orgConsole, roster }),
     deviceEndpoint: createScopedDeviceEndpoint({ orgConsole, includeReport: true }),
     alphaReport,

@@ -2,6 +2,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { once } from 'node:events'
 import { fstatSync } from 'node:fs'
 import https from 'node:https'
+import { serveRole } from '../role-withdrawal/web.mjs'
 import { createWorkspaceFixture } from './fixture.mjs'
 import { sessionPath } from './session-headers.mjs'
 import { createWorkspaceSession } from './session-http.mjs'
@@ -51,6 +52,9 @@ function responder(fixture, assets, bootstrap, origin) {
     }
     if (req.url === '/synthetic/organization/devices') {
       return await serveDevices(req, res, origin, fixture.deviceEndpoint)
+    }
+    if (req.method === 'POST' && req.url === '/synthetic/organization/roles') {
+      return await serveRole(req, res, origin, fixture.roleEndpoint)
     }
 
     const asset = assets.get(req.url)

@@ -20,7 +20,7 @@ const errors = {
   409: 'team-roster-stale',
 }
 
-function reply(res, status, body = { error: errors[status] }) {
+export function reply(res, status, body = { error: errors[status] }) {
   res.writeHead(status, {
     'Content-Type': 'application/json',
     'Cache-Control': 'no-store',
@@ -39,7 +39,7 @@ function matchesHeaders(fields, raw, distinct) {
   })
 }
 
-function browserHeaders(req, actionHeader) {
+export function browserHeaders(req, actionHeader) {
   const { rawHeaders } = req
   if (!Array.isArray(rawHeaders) || rawHeaders.length % 2 !== 0 ||
       rawHeaders.length > (allowedHeaders.size + 1) * 2) return
@@ -63,7 +63,7 @@ function browserHeaders(req, actionHeader) {
   return raw
 }
 
-function sameOrigin(req, headers, origin, actionHeader, action) {
+export function sameOrigin(req, headers, origin, actionHeader, action) {
   const match = /^https:\/\/(127\.0\.0\.1:([1-9][0-9]{0,4}))$/.exec(origin)
   if (!match || match[0] !== origin || Number(match[2]) > 65535 ||
       headers.get('host') !== match[1] || req.socket?.encrypted !== true) return false
@@ -77,7 +77,7 @@ function sameOrigin(req, headers, origin, actionHeader, action) {
     headers.get(actionHeader) === action
 }
 
-function bodyLength(method, headers) {
+export function bodyLength(method, headers) {
   const length = headers.get('content-length')
   if (method === 'GET') {
     if (!headers.has('content-type') && (length === undefined || length === '0')) return 0
@@ -87,7 +87,7 @@ function bodyLength(method, headers) {
       /^[1-9][0-9]{0,3}$/.test(length) && Number(length) <= bodyLimit) return Number(length)
 }
 
-async function readBody(req, length) {
+export async function readBody(req, length) {
   const chunks = []
   let received = 0
   try {

@@ -4,6 +4,7 @@ import { createWorkspaceAccess } from "../../../../management/workspace/access.t
 import { endsWorkspace } from "../../../../management/workspace/model.ts";
 import { createTeamTransport } from "../../../../management/workspace/teamTransport.ts";
 import { OrganizationView } from "../OrganizationView.tsx";
+import { RoleProvider } from "../roleWithdrawal/RoleControls.tsx";
 import { DevicePanel, DeviceProvider } from "../scopedDevices/DevicePanel.tsx";
 import { TeamPanel, TeamProvider } from "../teams/TeamPanel.tsx";
 import { useWorkspaceAuth } from "./useWorkspaceSession.ts";
@@ -27,7 +28,7 @@ function LogoutButton({ onLogout }: { onLogout: () => void }) {
 function ReadyWorkspace({ data, onRetry, onLogout }: {
   data: WorkspaceData; onRetry: () => void; onLogout: () => void;
 }) {
-  const { session, devices, teams } = data;
+  const { session, devices, teams, end } = data;
   const id = useId();
   const deviceTarget = `${id}-devices`;
   const teamTarget = `${id}-teams`;
@@ -60,9 +61,11 @@ function ReadyWorkspace({ data, onRetry, onLogout }: {
           </DeviceProvider>
         </div>
         <div id={teamTarget} tabIndex={-1}>
-          <TeamProvider transport={teams}>
-            <TeamPanel session={session} />
-          </TeamProvider>
+          <RoleProvider session={session} onEnded={end}>
+            <TeamProvider transport={teams}>
+              <TeamPanel session={session} />
+            </TeamProvider>
+          </RoleProvider>
         </div>
       </div>
       <details className="org-workspace__session">

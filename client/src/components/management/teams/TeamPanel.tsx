@@ -3,6 +3,7 @@ import {
   validTeamAlias, type TeamCommand, type TeamRow, type TeamSnapshot, type TeamTransport,
 } from "../../../../management/organizationTeam/model.ts";
 import type { ManagementSession } from "../contracts.ts";
+import { RoleControls } from "../roleWithdrawal/RoleControls.tsx";
 import { useTeamSnapshot } from "./useTeamSnapshot.ts";
 import "./teams.css";
 
@@ -37,6 +38,7 @@ const labels = {
   },
 } as const;
 
+type Language = keyof typeof labels;
 type Copy = typeof labels[keyof typeof labels];
 type Change = { action: "assign"; teamId: string | null } | { action: "edit"; alias: string | null };
 
@@ -49,8 +51,8 @@ function teamName(snapshot: TeamSnapshot, id: string | null, copy: Copy) {
   return team ? identity(team) : copy.unassigned;
 }
 
-function MemberRow({ row, snapshot, copy, busy, confirming, propose }: {
-  row: TeamRow; snapshot: TeamSnapshot; copy: Copy; busy: boolean; confirming: boolean;
+function MemberRow({ row, snapshot, session, language, copy, busy, confirming, propose }: {
+  session: ManagementSession; language: Language; row: TeamRow; snapshot: TeamSnapshot; copy: Copy; busy: boolean; confirming: boolean;
   propose: (memberId: string, change: Change) => void;
 }) {
   const [teamId, setTeamId] = useState(row.teamId ?? "");
@@ -88,11 +90,12 @@ function MemberRow({ row, snapshot, copy, busy, confirming, propose }: {
           onClick={() => propose(row.id, { action: "edit", alias: alias || null })}>{copy.edit}</button>
       </div>}
     </div>}
+    <RoleControls snapshot={snapshot} session={session} memberId={row.id} member={member} language={language} />
   </li>;
 }
 
-function Directory({ snapshot, copy, busy, save }: {
-  snapshot: TeamSnapshot; copy: Copy; busy: boolean; save: (command: TeamCommand) => void;
+function Directory({ snapshot, session, language, copy, busy, save }: {
+  session: ManagementSession; language: Language; snapshot: TeamSnapshot; copy: Copy; busy: boolean; save: (command: TeamCommand) => void;
 }) {
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("");
@@ -127,7 +130,7 @@ function Directory({ snapshot, copy, busy, save }: {
       </label>
     </div>
     {rows.length ? <ul className="org-teams__rows">
-      {rows.map(row => <MemberRow key={`${snapshot.version}:${row.id}:${reset}`} row={row} snapshot={snapshot} copy={copy}
+      {rows.map(row => <MemberRow key={`${snapshot.version}:${row.id}:${reset}`} row={row} snapshot={snapshot} session={session} language={language} copy={copy}
         busy={busy} confirming={pending !== null} propose={propose} />)}
     </ul> : <p className="org-teams__empty">{copy.empty}</p>}
     {pending && target && <div className="org-teams__confirm">
@@ -163,7 +166,7 @@ function ConnectedPanel({ transport, session }: { transport: TeamTransport; sess
     </header>
     <p className="org-teams__status" data-testid="team-status" data-state={status}
       role="status" aria-live="polite">{copy[status]}</p>
-    {snapshot && <Directory snapshot={snapshot} copy={copy} busy={busy} save={save} />}
+    {snapshot && <Directory snapshot={snapshot} session={session} language={language} copy={copy} busy={busy} save={save} />}
   </section>;
 }
 

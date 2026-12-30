@@ -34,6 +34,8 @@ export function createWorkspaceAccess(teams: TeamTransport, devices: DeviceTrans
       signal.throwIfAborted();
       return result;
     } catch (error) {
+      // Panel requests must discard late failures too. Startup preserves the refusal that ended access.
+      if (caller) lifetime.signal.throwIfAborted();
       if (!caller?.aborted && endsWorkspace(error)) end();
       throw error;
     }
@@ -86,7 +88,7 @@ export function createWorkspaceAccess(teams: TeamTransport, devices: DeviceTrans
         return value;
       }),
     };
-    return { session, teams: guardedTeams, devices: guardedDevices };
+    return { session, teams: guardedTeams, devices: guardedDevices, end };
   }
 
   return { open, close, end, checkExpiry };
