@@ -15,10 +15,17 @@ function sessionCookie(req) {
   return pairs[0]
 }
 
-export function createSessionRecovery({ directory, clock, authenticate, recoveryAudit }) {
+export function createSessionRecovery({
+  directory, clock, authenticate, recoveryAudit, recoveryProvider,
+}) {
+  const providerConfigured = recoveryProvider !== undefined
+  if (providerConfigured && typeof recoveryProvider?.send !== 'function') {
+    fail(400, 'invalid-recovery-provider')
+  }
   const pending = new Map()
   let busy = false
   let reentered = false
+  let suspended = false
 
   function checkReentry() {
     if (reentered) deny()
@@ -26,13 +33,30 @@ export function createSessionRecovery({ directory, clock, authenticate, recovery
 
   function operation(run) {
     if (busy) {
-      reentered = true
+      if (!suspended) reentered = true
       deny()
     }
     busy = true
     reentered = false
     try {
       return run()
+    } catch (error) {
+      if (!reentered && error?.code === 'invalid-recovery-request') fail(400, 'invalid-recovery-request')
+      deny()
+    } finally {
+      busy = false
+    }
+  }
+
+  async function operationAsync(run) {
+    if (busy) {
+      if (!suspended) reentered = true
+      deny()
+    }
+    busy = true
+    reentered = false
+    try {
+      return await run()
     } catch (error) {
       if (!reentered && error?.code === 'invalid-recovery-request') fail(400, 'invalid-recovery-request')
       deny()
@@ -54,6 +78,7 @@ export function createSessionRecovery({ directory, clock, authenticate, recovery
       checkReentry()
       return result === true
     },
+    ...(providerConfigured && { recoveryProvider }),
   })
 
   function requireEligibleReviewer(cookie, ticket) {
@@ -73,10 +98,62 @@ export function createSessionRecovery({ directory, clock, authenticate, recovery
     if (!eligible) deny()
   }
 
+  function requireTargetSession(cookie, targetId) {
+    const login = liveLogin(cookie)
+    if (typeof login?.issuer !== 'string' || login.issuer.trim().length === 0 ||
+        typeof login?.subject !== 'string' || login.subject.trim().length === 0) deny()
+    checkReentry()
+    const roster = directorySnapshot(directory.list())
+    checkReentry()
+    const target = roster.get(targetId)
+    if (!target || target.issuer !== login.issuer || target.subject !== login.subject) deny()
+  }
+
   function lookup(handle, approved) {
     const entry = pending.get(handle)
     if (!entry || (approved !== undefined && entry.approved !== approved)) deny()
     return entry
+  }
+
+  async function deliver(req, approvedHandle) {
+    return operationAsync(async () => {
+      if (!providerConfigured) deny()
+      const cookie = sessionCookie(req)
+      const entry = lookup(approvedHandle, true)
+      if (entry.confirmation || cookie !== entry.cookie) deny()
+      checkReentry()
+      pending.delete(approvedHandle)
+      checkReentry()
+      const delivery = review.deliver(entry.ticket)
+      suspended = true
+      let token
+      try {
+        token = await delivery
+      } finally {
+        suspended = false
+      }
+      checkReentry()
+      pending.set(token.handle, Object.freeze({
+        cookie: entry.cookie, ticket: entry.ticket, approved: true, confirmation: true, token,
+      }))
+      checkReentry()
+      return token
+    })
+  }
+
+  function confirm(req, confirmationHandle) {
+    return operation(() => {
+      if (!providerConfigured) deny()
+      const cookie = sessionCookie(req)
+      const entry = lookup(confirmationHandle, true)
+      if (!entry.confirmation) deny()
+      requireTargetSession(cookie, entry.ticket.targetId)
+      pending.delete(confirmationHandle)
+      checkReentry()
+      const result = review.confirm(entry.token, cookie)
+      checkReentry()
+      return result
+    })
   }
 
   return Object.freeze({
@@ -113,7 +190,7 @@ export function createSessionRecovery({ directory, clock, authenticate, recovery
       return operation(() => {
         const cookie = sessionCookie(req)
         const entry = lookup(handle, true)
-        if (cookie !== entry.cookie) deny()
+        if (entry.confirmation || cookie !== entry.cookie) deny()
         checkReentry()
         pending.delete(handle)
         const { checkedAt } = review.finish(entry.ticket)
@@ -132,5 +209,6 @@ export function createSessionRecovery({ directory, clock, authenticate, recovery
         checkReentry()
       })
     },
+    ...(providerConfigured && { deliver, confirm }),
   })
 }
