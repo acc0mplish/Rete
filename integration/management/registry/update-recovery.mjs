@@ -1,10 +1,10 @@
 import { createPublicKey, verify } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { updateArtifactPin } from './update-artifact.mjs'
-import { recheckUpdateBinding } from './update-binding.mjs'
+import { recheckUpdateBinding, syntheticUpdateAuthority } from './update-binding.mjs'
 import { openSyntheticUpdateCampaign } from './update-decision.mjs'
 import { verifiedUpdatePreflight } from './update-preflight.mjs'
-import { updateTime } from './update-preview.mjs'
+import { updateCampaignId, updateRowsById, updateTarget, updateTime } from './update-preview.mjs'
 import { openUpdateRecoveryJournal } from './update-recovery-journal.mjs'
 
 const choices = Object.freeze({ rollback: '1', rollforward: '3' })
@@ -45,29 +45,170 @@ function approvedPackage(attempt, target, row, now) {
   return verify(null, updateRecoveryMessage(scope, bytes), key, proof.signature) ? scope : null
 }
 
-function eligible(attempt, targetId) {
-  const { confirmation, cutoff } = attempt ?? {}
-  if (cutoff?.retryable !== true || cutoff.evidenceValid !== true) return null
-  const outcome = cutoff.outcomes.find(row => row.id === targetId)
-  if (outcome?.status !== 'failure') return null
-  return confirmation.targets.find(target => target.id === targetId)
+function indexRows(rows) {
+  if (!Array.isArray(rows) || rows.length === 0) return null
+  const ids = []
+  for (const row of rows) {
+    if (!row || typeof row !== 'object' || Array.isArray(row) ||
+        typeof row.id !== 'string' || row.id.length === 0) return null
+    ids.push(row.id)
+  }
+  return updateRowsById(rows, ids.map(id => ({ id })), true)
+}
+
+function strictCutoff(attempt) {
+  if (!attempt || typeof attempt !== 'object' || Array.isArray(attempt)) return null
+  const { confirmation, cutoff } = attempt
+  if (!confirmation || typeof confirmation !== 'object' || Array.isArray(confirmation) ||
+      !cutoff || typeof cutoff !== 'object' || Array.isArray(cutoff)) return null
+  if (cutoff.retryable !== true || cutoff.evidenceValid !== true) return null
+  const targets = indexRows(confirmation.targets)
+  const outcomes = indexRows(cutoff.outcomes)
+  if (!targets || !outcomes || targets.size !== outcomes.size) return null
+  for (const id of targets.keys()) if (!outcomes.has(id)) return null
+  const counts = cutoff.counts
+  if (!counts || typeof counts !== 'object' || Array.isArray(counts)) return null
+  const tally = { success: 0, failure: 0, unknown: 0, held: 0, canceled: 0 }
+  for (const outcome of outcomes.values()) {
+    if (typeof outcome.status !== 'string' || !Object.hasOwn(tally, outcome.status)) return null
+    tally[outcome.status]++
+  }
+  if (Object.keys(counts).length !== Object.keys(tally).length ||
+      Object.entries(tally).some(([status, count]) => counts[status] !== count)) return null
+  return { targets, outcomes }
 }
 
 export function openSyntheticUpdateRecovery(db) {
   const campaign = openSyntheticUpdateCampaign(db)
+  function canonicalAttempt(attempt, attemptId) {
+    const confirmation = attempt?.confirmation
+    if (!confirmation || typeof confirmation !== 'object' || Array.isArray(confirmation)) return false
+    const { stage, parentId } = confirmation
+    if (!Number.isInteger(stage) || stage < 1 || stage > 4) return false
+    if (parentId === null) {
+      if (attemptId !== `stage-${stage}`) return false
+      if (stage > 1) {
+        try {
+          if (campaign.readAttempt(`stage-${stage - 1}`)?.cutoff?.decision !== 'expand') return false
+        } catch {
+          return false
+        }
+      }
+      return true
+    }
+    if (typeof parentId !== 'string' || parentId.length === 0 ||
+        attemptId !== `${parentId}/retry`) return false
+    try {
+      const parent = campaign.readAttempt(parentId)
+      return parent?.confirmation?.stage === stage && parent?.cutoff?.retryable === true
+    } catch {
+      return false
+    }
+  }
+  function attemptTarget(attempt, attemptId, targetId, roster) {
+    if (!attempt || typeof attempt !== 'object' || Array.isArray(attempt)) return null
+    const { confirmation, cutoff } = attempt
+    if (!confirmation || typeof confirmation !== 'object' || Array.isArray(confirmation) ||
+        !cutoff || typeof cutoff !== 'object' || Array.isArray(cutoff) ||
+        confirmation.id !== attemptId ||
+        confirmation.campaignId !== updateCampaignId ||
+        confirmation.approval?.campaignId !== updateCampaignId ||
+        !updateTime(confirmation.approvedAt) || !updateTime(cutoff.at) ||
+        confirmation.approvedAt > cutoff.at ||
+        !canonicalAttempt(attempt, attemptId)) return null
+    const authority = syntheticUpdateAuthority()
+    if (!isDeepStrictEqual(confirmation.session, authority.session) ||
+        !isDeepStrictEqual(confirmation.approval, authority.approval)) return null
+    const indexed = strictCutoff(attempt)
+    if (!indexed) return null
+    const target = indexed.targets.get(targetId)
+    const outcome = indexed.outcomes.get(targetId)
+    if (!target || !outcome || outcome.status !== 'failure') return null
+    if (!Array.isArray(roster)) return null
+    const rosterIndex = indexRows(roster)
+    if (!rosterIndex) return null
+    const stageIds = new Set()
+    for (const device of rosterIndex.values()) {
+      if (device.stage === confirmation.stage) stageIds.add(device.id)
+    }
+    if (stageIds.size === 0) return null
+    for (const [id, entry] of indexed.targets) {
+      const device = rosterIndex.get(id)
+      if (!device || device.stage !== confirmation.stage ||
+          !isDeepStrictEqual(updateTarget(device), entry)) return null
+    }
+    if (confirmation.parentId === null) {
+      if (indexed.targets.size !== stageIds.size ||
+          [...indexed.targets.keys()].some(id => !stageIds.has(id))) return null
+    } else {
+      if (typeof confirmation.parentId !== 'string' || confirmation.parentId.length === 0) return null
+      let parent
+      try {
+        parent = campaign.readAttempt(confirmation.parentId)
+      } catch {
+        return null
+      }
+      if (!parent || parent.confirmation?.stage !== confirmation.stage ||
+          parent.cutoff?.retryable !== true) return null
+      const parentIndexed = strictCutoff(parent)
+      if (!parentIndexed) return null
+      const failed = new Set()
+      for (const [id, row] of parentIndexed.outcomes) {
+        if (row.status === 'failure') failed.add(id)
+      }
+      if (failed.size === 0 || failed.size !== indexed.targets.size ||
+          [...indexed.targets.keys()].some(id => !failed.has(id))) return null
+    }
+    if (campaign.recoveryAuthority(attemptId, attempt) !== true) return null
+    return target
+  }
+  function resolveTarget(attempt, attemptId, targetId, handoff) {
+    if (!attempt || !handoff || typeof handoff !== 'object' || Array.isArray(handoff)) return null
+    const { confirmation, cutoff } = attempt
+    if (!confirmation || typeof confirmation !== 'object' || Array.isArray(confirmation) ||
+        !cutoff || typeof cutoff !== 'object' || Array.isArray(cutoff) ||
+        confirmation.id !== attemptId ||
+        handoff.attemptId !== attemptId || handoff.targetId !== targetId ||
+        !updateTime(cutoff.at) || cutoff.at !== handoff.cutoffAt) return null
+    let roster
+    try {
+      roster = campaign.roster()
+    } catch {
+      return null
+    }
+    const target = attemptTarget(attempt, attemptId, targetId, roster)
+    if (!target || handoff.generation !== target.generation) return null
+    return target
+  }
   function authorized(handoff, now) {
+    if (!handoff || typeof handoff !== 'object' || Array.isArray(handoff) ||
+        typeof handoff.attemptId !== 'string') return false
     const saved = campaign.approvedExpiry(handoff.attemptId)
-    return updateTime(now) && (saved === null || (updateTime(saved) && now < saved)) &&
-      updateTime(handoff.validUntil) && now < handoff.validUntil &&
-      updateTime(handoff.expiresAt) && now < handoff.expiresAt
+    if (!(updateTime(now) && (saved === null || (updateTime(saved) && now < saved)) &&
+        updateTime(handoff.validUntil) && now < handoff.validUntil &&
+        updateTime(handoff.expiresAt) && now < handoff.expiresAt)) return false
+    let attempt
+    try {
+      attempt = campaign.readAttempt(handoff.attemptId)
+    } catch {
+      return false
+    }
+    return Boolean(resolveTarget(attempt, handoff.attemptId, handoff.targetId, handoff))
   }
   const journal = openUpdateRecoveryJournal(db, authorized)
 
   function begin(attemptId, targetId, live, now, readPreflight, channelAvailable = false) {
-    const attempt = campaign.readAttempt(attemptId)
-    const target = eligible(attempt, targetId)
+    let attempt
+    let roster
+    try {
+      attempt = campaign.readAttempt(attemptId)
+      roster = campaign.roster()
+    } catch {
+      return null
+    }
+    const target = attemptTarget(attempt, attemptId, targetId, roster)
     if (!target || !updateTime(now) || now <= attempt.cutoff.at ||
-        !recheckUpdateBinding(attempt.confirmation, campaign.roster(), live, now) ||
+        !recheckUpdateBinding(attempt.confirmation, roster, live, now) ||
         journal.get(attemptId, targetId)) return null
 
     const saved = campaign.approvedExpiry(attemptId)
@@ -80,7 +221,18 @@ export function openSyntheticUpdateRecovery(db) {
       scope = approvedPackage(attempt, target, row, now)
       return Boolean(scope)
     })
-    if (!rows || !recheckUpdateBinding(attempt.confirmation, campaign.roster(), live, now) ||
+    let currentAttempt
+    let currentRoster
+    try {
+      currentAttempt = campaign.readAttempt(attemptId)
+      currentRoster = campaign.roster()
+    } catch {
+      return null
+    }
+    const currentTarget = attemptTarget(currentAttempt, attemptId, targetId, currentRoster)
+    if (!rows || !currentTarget || !isDeepStrictEqual(currentAttempt, attempt) ||
+        !isDeepStrictEqual(currentTarget, target) ||
+        !recheckUpdateBinding(currentAttempt.confirmation, currentRoster, live, now) ||
         live.expiresAt !== limit || campaign.approvedExpiry(attemptId) !== saved) return null
     const handoff = {
       ...scope, validUntil: Math.min(scope.expiresAt, saved ?? Infinity, limit ?? Infinity),
@@ -91,9 +243,15 @@ export function openSyntheticUpdateRecovery(db) {
 
   function report(attemptId, targetId, evidence, now) {
     const record = journal.get(attemptId, targetId)
-    const attempt = campaign.readAttempt(attemptId)
-    const target = eligible(attempt, targetId)
-    if (!target || !record || record.report || record.handoff.generation !== target.generation) return false
+    let attempt
+    try {
+      attempt = campaign.readAttempt(attemptId)
+    } catch {
+      return false
+    }
+    if (!record || record.report) return false
+    const target = resolveTarget(attempt, attemptId, targetId, record.handoff)
+    if (!target) return false
     const { handoff } = record
     const expected = {
       attemptId, targetId, generation: target.generation, startedAt: handoff.startedAt,

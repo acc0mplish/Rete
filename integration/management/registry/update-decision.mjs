@@ -39,6 +39,8 @@ export function openSyntheticUpdateCampaign(db) {
   const execution = openUpdateExecution(db)
   transaction(() => {
     if (!db.prepare('SELECT 1 FROM main.synthetic_update_campaign WHERE id = ?').get(updateCampaignId)) {
+      const attempt = db.prepare('SELECT 1 FROM main.synthetic_update_attempt LIMIT 1').get()
+      requireUpdate(!attempt, 'update-roster-unavailable')
       const saved = db.prepare('INSERT INTO main.synthetic_update_campaign VALUES (?, ?)')
         .run(updateCampaignId, JSON.stringify(syntheticUpdateRoster()))
       requireUpdate(saved.changes === 1, 'update-roster-unavailable')
@@ -132,6 +134,42 @@ export function openSyntheticUpdateCampaign(db) {
   function priorCheck(id) {
     return db.prepare('SELECT prior FROM main.synthetic_update_check_started WHERE id = ? ORDER BY prior DESC LIMIT 1')
       .get(id)?.prior
+  }
+  function firstPriorCheck(id) {
+    return db.prepare('SELECT prior FROM main.synthetic_update_check_started WHERE id = ? ORDER BY prior ASC LIMIT 1')
+      .get(id)?.prior
+  }
+  function recoveryAuthority(id, attempt) {
+    try {
+      if (typeof id !== 'string' || !attempt || typeof attempt !== 'object') return false
+      const saved = readAttempt(id)
+      if (!saved || !isDeepStrictEqual(saved, attempt)) return false
+      const { confirmation, cutoff } = saved
+      if (!confirmation || typeof confirmation !== 'object' || confirmation.id !== id || !cutoff) return false
+      const approvedAt = confirmation.approvedAt
+      if (!updateTime(approvedAt) || !updateTime(cutoff.at)) return false
+      const earliest = firstPriorCheck(id)
+      const latest = priorCheck(id)
+      const checked = checkedAt(id)
+      if (!updateTime(earliest) || earliest !== approvedAt ||
+          !updateTime(latest) || latest < approvedAt ||
+          !updateTime(checked) || checked <= latest || checked > cutoff.at) return false
+      if (!Array.isArray(cutoff.outcomes) || !cutoff.outcomes.every(row => {
+        if (!row || typeof row !== 'object') return false
+        const { status, startedAt, observedAt } = row
+        const timed = updateTime(observedAt) && observedAt >= checked && observedAt <= cutoff.at
+        if (status === 'success' || status === 'failure') {
+          return updateTime(startedAt) && timed && startedAt >= checked && startedAt <= observedAt
+        }
+        if (startedAt === null || startedAt === undefined) {
+          return observedAt === null || observedAt === undefined || timed
+        }
+        return updateTime(startedAt) && timed && startedAt >= checked && startedAt <= observedAt
+      })) return false
+      return execution.started(id) && !execution.rejected(id) && execution.matchesPin(confirmation)
+    } catch {
+      return false
+    }
   }
   function recheck(id, confirmation, live, now) {
     liveChecks.delete(id)
@@ -228,5 +266,5 @@ export function openSyntheticUpdateCampaign(db) {
       return result
     })
   }
-  return { roster, preview, readAttempt, approvedExpiry, approve, recheck, cutoff }
+  return { roster, preview, readAttempt, approvedExpiry, recoveryAuthority, approve, recheck, cutoff }
 }

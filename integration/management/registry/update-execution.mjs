@@ -40,6 +40,10 @@ export function openUpdateExecution(db) {
       }
       return { summary, bindingValid: matchesUpdatePreflight(confirmation, preflight, now) && pinned(live) }
     },
+    matchesPin(confirmation) {
+      return typeof confirmation?.id === 'string' && Array.isArray(confirmation.targets) &&
+        readPin.get(confirmation.id)?.policy === encodePolicy(confirmation)
+    },
     rejected: id => Boolean(rejection.get(id)),
     reject(id) {
       if (!rejection.get(id) && (deny.run(id).changes !== 1 || !rejection.get(id))) {
