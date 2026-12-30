@@ -29,6 +29,7 @@ use std::time::{Duration, Instant};
 
 use socket2::{Domain, Protocol, Socket, Type};
 
+use crate::{PartialFrame, partial_prefix};
 use self::fixture::{Client, Fixture, accept};
 
 const ADDRESS: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::LOCALHOST), 443);
@@ -42,12 +43,22 @@ pub(crate) struct Tls {
     controller: Client,
     generation: u8,
     step: u8,
-    relay: JoinHandle<()>,
+    relay: Option<JoinHandle<()>>,
     handshake_start: SyncSender<Instant>,
+    lossy: bool,
+    cut: Option<SyncSender<()>>,
 }
 
 impl Tls {
     pub(crate) async fn connect(generation: u8) -> Self {
+        Self::connect_with(generation, false).await
+    }
+
+    pub(crate) async fn connect_lossy(generation: u8) -> Self {
+        Self::connect_with(generation, true).await
+    }
+
+    async fn connect_with(generation: u8, lossy: bool) -> Self {
         assert!(matches!(std::env::var("RETE_SESSION_LAB").as_deref(), Ok("tls443")));
         assert!((1..=4).contains(&generation));
         // The restricted test entry point owns the namespace and UDP isolation checks.
@@ -56,6 +67,7 @@ impl Tls {
         let deadline = Instant::now() + DEADLINE;
         let relay_config = fixture.clone();
         let (handshake_start, start) = mpsc::sync_channel(1);
+        let (cut, cut_signal) = mpsc::sync_channel(1);
         let relay = thread::spawn(move || {
             let mut host = relay_config.admit(accept(&listener, deadline), HOST);
             let mut controller =
@@ -74,6 +86,24 @@ impl Tls {
             forward(&mut controller, &mut host, generation, 2);
             host.sock.end_handshake();
             controller.sock.end_handshake();
+            if lossy {
+                let partial = records::read_partial(&mut host, generation, 3)
+                    .expect("read partial relay TLS record");
+                records::write_partial_raw(
+                    &mut controller,
+                    generation,
+                    3,
+                    partial.declared,
+                    &partial.bytes,
+                )
+                .expect("forward partial relay TLS record");
+                cut_signal
+                    .recv_timeout(deadline::remaining(deadline).expect("relay deadline"))
+                    .expect("missing TLS loss signal");
+                host.sock.abort();
+                controller.sock.abort();
+                return;
+            }
             forward(&mut host, &mut controller, generation, 3);
             forward(&mut controller, &mut host, generation, 4);
             forward(&mut host, &mut controller, generation, 5);
@@ -95,7 +125,54 @@ impl Tls {
         negotiation::confirm(&mut host, generation, HOST).expect("confirm fixture host TLS");
         negotiation::confirm(&mut controller, generation, CONTROLLER)
             .expect("confirm fixture controller TLS");
-        Self { host, controller, generation, step: 0, relay, handshake_start }
+        Self {
+            host,
+            controller,
+            generation,
+            step: 0,
+            relay: Some(relay),
+            handshake_start,
+            lossy,
+            cut: lossy.then_some(cut),
+        }
+    }
+
+    pub(crate) fn break_during_video(&mut self, packet: &[u8]) -> PartialFrame {
+        assert!(self.lossy, "TLS connection is not lossy");
+        assert!(self.step == 3, "unexpected TLS video sequence");
+        assert!((1..=MAX_PACKET).contains(&packet.len()), "invalid TLS video packet size");
+        let partial = partial_prefix(packet.len());
+        records::write_partial(&mut self.host, self.generation, 3, packet, partial)
+            .expect("write partial TLS packet");
+        let received = records::read_partial(&mut self.controller, self.generation, 3)
+            .expect("read partial TLS packet");
+        assert!(received.declared == packet.len(), "partial TLS record length mismatch");
+        assert!(received.bytes.as_slice() == &packet[..partial], "partial TLS bytes mismatch");
+        self.cut
+            .take()
+            .expect("missing TLS loss signal")
+            .send(())
+            .expect("signal TLS loss");
+        let mut remainder = vec![0u8; packet.len() - partial];
+        assert!(
+            self.controller.read_exact(&mut remainder).is_err(),
+            "partial TLS frame completed after loss"
+        );
+        self.step = 4;
+        PartialFrame {
+            declared_bytes: received.declared,
+            partial_bytes: received.bytes.len(),
+        }
+    }
+
+    pub(crate) fn abort(mut self) {
+        assert!(self.lossy, "abort requires a lossy TLS connection");
+        let relay = self.relay.take().expect("missing TLS relay");
+        self.host.sock.abort();
+        self.controller.sock.abort();
+        drop(self.host);
+        drop(self.controller);
+        assert!(relay.join().is_ok(), "TLS lossy relay failed");
     }
 
     pub(crate) fn begin_handshake(&mut self, deadline: Instant) {
@@ -137,6 +214,7 @@ impl Tls {
     }
 
     pub(crate) async fn close(mut self) {
+        assert!(!self.lossy, "lossy TLS connection cannot close cleanly");
         assert!(self.step == 7, "incomplete TLS sequence");
         self.host.conn.send_close_notify();
         self.controller.conn.send_close_notify();
@@ -144,7 +222,8 @@ impl Tls {
         self.controller.flush().expect("close fixture controller TLS");
         expect_end(&mut self.host);
         expect_end(&mut self.controller);
-        assert!(self.relay.join().is_ok(), "TLS fixture relay failed");
+        let relay = self.relay.take().expect("missing TLS relay");
+        assert!(relay.join().is_ok(), "TLS fixture relay failed");
     }
 }
 

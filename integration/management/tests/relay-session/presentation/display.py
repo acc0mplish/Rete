@@ -8,14 +8,27 @@ from display_server import authenticated_display, deadline, private_server, requ
 WINDOW_ORIGIN = 8
 MAX_SIDE = 256
 COLOR_MASK = 0xFFFFFF
+RECOVERY_ROUNDS = ORDER[2:4]
+
+
+def required_rounds(recovery):
+    """Select only the fixed recovery suffix, never an untrusted custom order."""
+    require(type(recovery) is bool, "invalid recovery selection")
+    rounds = RECOVERY_ROUNDS if recovery else ORDER
+    require(len(rounds) == (2 if recovery else 8)
+            and rounds == (ORDER[2:4] if recovery else ORDER),
+            "unexpected presentation order")
+    return rounds
 
 
 class PrivateView:
-    def __init__(self, connection, frames):
+    def __init__(self, connection, frames, recovery=False):
+        order = required_rounds(recovery)
         from Xlib import X
 
         self.connection = connection
         self.frames = frames
+        self.order = order
         self.round = 0
         self.awaiting_point = False
         self.failed = False
@@ -57,10 +70,10 @@ class PrivateView:
         require(not self.x_error, "private X request failed")
 
     def _check_round(self, generation, side, awaiting_point):
-        require(not self.failed and self.round < len(ORDER)
+        require(not self.failed and self.round < len(self.order)
                 and self.awaiting_point == awaiting_point
                 and type(generation) is int and type(side) is int
-                and (generation, side) == ORDER[self.round],
+                and (generation, side) == self.order[self.round],
                 "unexpected presentation round")
         self.failed = True
 
@@ -104,16 +117,18 @@ class PrivateView:
 
 
 @contextmanager
-def private_view():
+def private_view(recovery=False):
     """Expose synchronous presentation and pointer checks to the timed coordinator."""
+    order = required_rounds(recovery)
     require_guest()
     frames = trusted_frames()
     with private_server() as (server, channel, cookie):
         with deadline(5):
-            view = PrivateView(authenticated_display(channel, cookie), frames)
+            view = PrivateView(authenticated_display(channel, cookie), frames, recovery)
             require(server.poll() is None, "private X server exited during setup")
+        require(view.order == order and view.round == 0, "unexpected private view order")
         yield view
-        require(view.round == len(ORDER) and not view.failed and not view.awaiting_point,
+        require(view.round == len(order) and not view.failed and not view.awaiting_point,
                 "incomplete private presentation")
         with deadline(2):
             require(server.poll() is None, "private X server exited during trial")

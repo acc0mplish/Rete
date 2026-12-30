@@ -1,5 +1,6 @@
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
+use std::os::fd::AsRawFd;
 use std::time::{Duration, Instant};
 
 pub(super) struct DeadlineStream {
@@ -22,6 +23,20 @@ impl DeadlineStream {
     pub(super) fn end_handshake(&mut self) {
         self.check_handshake();
         self.handshake = None;
+    }
+
+    pub(super) fn abort(&self) {
+        let linger = libc::linger { l_onoff: 1, l_linger: 0 };
+        // SAFETY: setsockopt writes the live linger struct with its exact size.
+        unsafe {
+            libc::setsockopt(
+                self.socket.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_LINGER,
+                (&linger as *const libc::linger).cast(),
+                std::mem::size_of::<libc::linger>() as libc::socklen_t,
+            );
+        }
     }
 
     pub(super) fn check_handshake(&self) {

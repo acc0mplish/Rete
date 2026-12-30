@@ -51,6 +51,35 @@ pub(crate) struct Round {
     pub(crate) elapsed_us: u64,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Loss {
+    pub(crate) generation: u8,
+    pub(crate) connect_us: u64,
+    pub(crate) handshake_us: u64,
+    pub(crate) handshake_bytes: [usize; 3],
+    pub(crate) side: u16,
+    pub(crate) declared_bytes: usize,
+    pub(crate) partial_bytes: usize,
+    pub(crate) completed: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RecoveryReport {
+    carrier: &'static str,
+    schema_version: u8,
+    only_loopback: bool,
+    udp: &'static str,
+    corpus_sha256: String,
+    loss: Loss,
+    reconnect: Generation,
+    stale_rejected: bool,
+    partial_rejected: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    presentation: Option<&'static str>,
+}
+
 pub(crate) fn elapsed_us(start: Instant) -> u64 {
     let elapsed = Instant::now().checked_duration_since(start).expect("monotonic clock regressed");
     let micros = elapsed.as_nanos().div_ceil(1_000);
@@ -76,7 +105,36 @@ pub(crate) fn emit(
     };
     let marker = if isolated { "RETE_SESSION_VIEW_REPORT" } else { "RETE_SESSION_LAB_REPORT" };
     println!(
-        "{marker} {}",
+        "\n{marker} {}",
         serde_json::to_string(&report).expect("cannot serialize session report")
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn emit_recovery(
+    carrier: Carrier,
+    udp: &'static str,
+    corpus_sha256: String,
+    loss: Loss,
+    reconnect: Generation,
+    stale_rejected: bool,
+    partial_rejected: bool,
+    isolated: bool,
+) {
+    let report = RecoveryReport {
+        carrier: carrier.name(),
+        schema_version: 1,
+        only_loopback: true,
+        udp,
+        corpus_sha256,
+        loss,
+        reconnect,
+        stale_rejected,
+        partial_rejected,
+        presentation: isolated.then_some("xvfb-quadrants-v1"),
+    };
+    println!(
+        "\nRETE_SESSION_RECOVERY_REPORT {}",
+        serde_json::to_string(&report).expect("cannot serialize recovery report")
     );
 }

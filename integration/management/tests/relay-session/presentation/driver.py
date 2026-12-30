@@ -15,12 +15,14 @@ sys.dont_write_bytecode = True
 from display_server import deadline
 from protocol import DIGEST, ORDER, UDP, present_round, report, require
 from protocol_files import corpus, executable, guard_environment
+from recovery_report import recovery_report
 
 
 TRIAL_SECONDS = 125
 ROUND_SECONDS = 12
 OUTPUT_LIMIT = 65536
 MODE = "isolated-v1"
+RECOVERY_FLAG = "--recovery"
 
 
 class Exchange:
@@ -114,7 +116,8 @@ def require_waitable_children():
     require(signal.getsignal(signal.SIGCHLD) == signal.SIG_DFL)
 
 
-def child_report(path, carrier, corpus_path, frames, private_view):
+def child_report(path, carrier, corpus_path, frames, private_view, recovery=False):
+    require(type(recovery) is bool)
     require_waitable_children()
     child_env = {
         "RETE_SESSION_LAB": carrier,
@@ -122,8 +125,13 @@ def child_report(path, carrier, corpus_path, frames, private_view):
         "RETE_SESSION_CORPUS_SHA256": DIGEST,
         "RETE_SESSION_PRESENTATION": MODE,
     }
-    args = [path, "--ignored", "--exact", f"restricted_{carrier}", "--nocapture"]
-    with private_view() as view:
+    name = f"restricted_recovery_{carrier}" if recovery else f"restricted_{carrier}"
+    args = [path, "--ignored", "--exact", name, "--nocapture"]
+    if recovery:
+        rounds = tuple(zip(ORDER[2:4], frames[2:4], strict=True))
+    else:
+        rounds = tuple(zip(ORDER, frames, strict=True))
+    with (private_view(recovery=True) if recovery else private_view()) as view:
         parent, endpoint = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
         with parent, endpoint:
             child = subprocess.Popen(
@@ -134,7 +142,7 @@ def child_report(path, carrier, corpus_path, frames, private_view):
                 endpoint.close()
                 with deadline(TRIAL_SECONDS), selectors.DefaultSelector() as selector:
                     exchange = Exchange(parent, child, selector)
-                    for (g, side), frame in zip(ORDER, frames, strict=True):
+                    for (g, side), frame in rounds:
                         exchange.until = monotonic() + ROUND_SECONDS
                         present_round(exchange.read, exchange.ack, view, g, side, frame)
                     stdout, stderr = exchange.finish()
@@ -148,11 +156,16 @@ def child_report(path, carrier, corpus_path, frames, private_view):
                         child.stdout.close()
                     finally:
                         child.stderr.close()
+    if recovery:
+        return recovery_report(stdout, stderr, carrier, frames)
     return report(stdout, stderr, carrier, frames)
 
 
 def run(args):
-    require(len(args) == 1)
+    require(len(args) in (1, 2))
+    recovery = len(args) == 2
+    if recovery:
+        require(args[1] == RECOVERY_FLAG)
     require(os.environ.get("RETE_SESSION_PRESENTATION", "") in ("", MODE))
     guard_environment()
     carrier = os.environ["RETE_SESSION_LAB"]
@@ -162,7 +175,7 @@ def run(args):
     path = executable(args[0])
     from display import private_view
 
-    return child_report(path, carrier, corpus_path, frames, private_view)
+    return child_report(path, carrier, corpus_path, frames, private_view, recovery)
 
 
 def main():

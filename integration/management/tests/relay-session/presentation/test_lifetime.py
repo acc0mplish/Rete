@@ -33,12 +33,17 @@ class LifetimeTests(unittest.TestCase):
         self.replace(display, "deadline", side_effect=lambda _: nullcontext())
         self.replace(driver, "deadline", side_effect=lambda _: nullcontext())
         self.view = self.replace(display, "PrivateView")
-        self.view.return_value = Mock(round=len(display.ORDER), failed=False, awaiting_point=False)
+        self.view.return_value = Mock(
+            round=0, order=display.ORDER, failed=False, awaiting_point=False)
         self.replace(driver.socket, "socketpair", return_value=(MagicMock(), MagicMock()))
         self.replace(driver.selectors, "DefaultSelector")
         self.launch = self.replace(driver.subprocess, "Popen")
         self.launch.return_value.poll.return_value = 0
-        self.replace(driver, "present_round")
+
+        def present_round(*_):
+            self.view.return_value.round += 1
+
+        self.replace(driver, "present_round", side_effect=present_round)
         self.finish = self.replace(driver, "Exchange").return_value.finish
         self.finish.return_value = (b"result", b"")
         self.report = self.replace(driver, "report")

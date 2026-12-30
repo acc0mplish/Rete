@@ -10,6 +10,8 @@ mod handshake;
 mod presentation;
 #[path = "restricted_session/quic.rs"]
 mod quic;
+#[path = "restricted_session/recovery.rs"]
+mod recovery;
 #[path = "restricted_session/report.rs"]
 mod report;
 #[path = "restricted_session/session.rs"]
@@ -31,6 +33,17 @@ pub(crate) struct Picture {
     pub(crate) bytes: Vec<u8>,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PartialFrame {
+    pub(crate) declared_bytes: usize,
+    pub(crate) partial_bytes: usize,
+}
+
+pub(crate) fn partial_prefix(len: usize) -> usize {
+    assert!(len >= 2, "frame too short for partial delivery");
+    len / 2
+}
+
 const ORDER: [[(u8, u16); 2]; 4] = [
     [(1, 64), (1, 256)],
     [(2, 64), (2, 256)],
@@ -43,12 +56,20 @@ const TRIAL_DEADLINE: Duration = Duration::from_secs(120);
 enum Transport {
     Tls443(tls::Tls),
     Quic(quic::Quic),
+    Memory,
 }
 
 impl Transport {
-    async fn connect(carrier: Carrier, generation: u8) -> Self {
+    pub(crate) async fn connect(carrier: Carrier, generation: u8) -> Self {
         match carrier {
             Carrier::Tls443 => Self::Tls443(tls::Tls::connect(generation).await),
+            Carrier::Quic => Self::Quic(quic::Quic::connect(generation).await),
+        }
+    }
+
+    pub(crate) async fn connect_lossy(carrier: Carrier, generation: u8) -> Self {
+        match carrier {
+            Carrier::Tls443 => Self::Tls443(tls::Tls::connect_lossy(generation).await),
             Carrier::Quic => Self::Quic(quic::Quic::connect(generation).await),
         }
     }
@@ -59,43 +80,66 @@ impl Transport {
         match self {
             Self::Tls443(link) => link.handshake(index, packet).await,
             Self::Quic(link) => link.handshake(index, packet).await,
+            Self::Memory => packet.to_vec(),
         }
     }
 
-    async fn video(&mut self, packet: &[u8]) -> Vec<u8> {
+    pub(crate) async fn video(&mut self, packet: &[u8]) -> Vec<u8> {
         match self {
             Self::Tls443(link) => link.video(packet).await,
             Self::Quic(link) => link.video(packet).await,
+            Self::Memory => packet.to_vec(),
         }
     }
 
-    async fn input(&mut self, packet: &[u8]) -> Vec<u8> {
+    pub(crate) async fn input(&mut self, packet: &[u8]) -> Vec<u8> {
         match self {
             Self::Tls443(link) => link.input(packet).await,
             Self::Quic(link) => link.input(packet).await,
+            Self::Memory => packet.to_vec(),
         }
     }
 
-    async fn close(self) {
+    pub(crate) async fn break_during_video(&mut self, packet: &[u8]) -> PartialFrame {
+        match self {
+            Self::Tls443(link) => link.break_during_video(packet),
+            Self::Quic(link) => link.break_during_video(packet).await,
+            Self::Memory => {
+                let partial = partial_prefix(packet.len());
+                PartialFrame { declared_bytes: packet.len(), partial_bytes: partial }
+            }
+        }
+    }
+
+    pub(crate) async fn abort(self) {
+        match self {
+            Self::Tls443(link) => link.abort(),
+            Self::Quic(link) => link.abort().await,
+            Self::Memory => {}
+        }
+    }
+
+    pub(crate) async fn close(self) {
         match self {
             Self::Tls443(link) => link.close().await,
             Self::Quic(link) => link.close().await,
+            Self::Memory => {}
         }
     }
 }
 
-async fn bounded<T>(phase: &str, operation: impl Future<Output = T>) -> T {
+pub(crate) async fn bounded<T>(phase: &str, operation: impl Future<Output = T>) -> T {
     timeout(PHASE_DEADLINE, operation)
         .await
         .unwrap_or_else(|_| panic!("{phase} exceeded the session deadline"))
 }
 
-fn check_packet(packet: &[u8], seen: &mut HashSet<[u8; 32]>) {
+pub(crate) fn check_packet(packet: &[u8], seen: &mut HashSet<[u8; 32]>) {
     assert!((1..=MAX_PACKET).contains(&packet.len()), "packet size outside lab limit");
     assert!(seen.insert(Sha256::digest(packet).into()), "repeated sealed packet");
 }
 
-async fn round(
+pub(crate) async fn round(
     link: &mut Transport,
     session: &mut Session,
     picture: &Picture,
@@ -183,6 +227,33 @@ fn trial(carrier: Carrier) {
     report::emit(carrier, udp, sha256, generations, isolated);
 }
 
+fn recovery_trial(carrier: Carrier) {
+    let uid = environment::require_isolation(carrier);
+    let isolated = presentation::enabled();
+    let corpus::Corpus { sha256, pictures } = corpus::load(uid);
+    let udp = environment::observe_udp(carrier);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("cannot create recovery runtime");
+    let outcome = runtime.block_on(async {
+        let presentation = isolated.then(|| Presentation::attach(uid));
+        timeout(TRIAL_DEADLINE, recovery::run(carrier, &pictures, presentation))
+            .await
+            .expect("restricted recovery trial exceeded deadline")
+    });
+    report::emit_recovery(
+        carrier,
+        udp,
+        sha256,
+        outcome.loss,
+        outcome.reconnect,
+        outcome.stale_rejected,
+        outcome.partial_rejected,
+        isolated,
+    );
+}
+
 #[test]
 #[ignore = "requires opt-in, verified corpus and isolated Linux with UDP denied"]
 fn restricted_tls443() {
@@ -193,4 +264,16 @@ fn restricted_tls443() {
 #[ignore = "requires opt-in, verified corpus and isolated Linux with UDP available"]
 fn restricted_quic() {
     trial(Carrier::Quic);
+}
+
+#[test]
+#[ignore = "requires opt-in, verified corpus and isolated Linux with UDP denied"]
+fn restricted_recovery_tls443() {
+    recovery_trial(Carrier::Tls443);
+}
+
+#[test]
+#[ignore = "requires opt-in, verified corpus and isolated Linux with UDP available"]
+fn restricted_recovery_quic() {
+    recovery_trial(Carrier::Quic);
 }
