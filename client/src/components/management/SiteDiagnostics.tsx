@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import type { SiteDiagnostic, SiteReviewAccess } from "./contracts.ts";
+import { IncidentSummary } from "./IncidentSummary.tsx";
 import { SiteReviewPanel } from "./SiteReviewPanel.tsx";
 import "./diagnosticFilter.css";
 
@@ -37,16 +38,10 @@ export function SiteDiagnostics({ entries, review, excludesSuspended }: {
   }, [visible]);
 
   const labelCounts = new Map<string, number>();
-  const totals = {
-    "collection-outage": { sites: 0, devices: 0 },
-    "report-delay": { sites: 0, devices: 0 },
-  };
   for (const entry of entries) {
     labelCounts.set(entry.site.label, (labelCounts.get(entry.site.label) ?? 0) + 1);
-    totals[entry.cause].sites += 1;
-    totals[entry.cause].devices += entry.affected;
   }
-  const affected = totals["collection-outage"].devices + totals["report-delay"].devices;
+  const affected = entries.reduce((sum, entry) => sum + entry.affected, 0);
 
   return (
     <details className="rm-site-diagnostics" data-testid="site-diagnostics" onToggle={event => {
@@ -57,12 +52,7 @@ export function SiteDiagnostics({ entries, review, excludesSuspended }: {
         <span>영향 사업장 {numbers.format(entries.length)}곳 · 영향 기기 {numbers.format(affected)}대</span>
       </summary>
       <div className="rm-site-diagnostics-body">
-        <p>집계 기준 · 보고 상태 필터 제외{excludesSuspended && " · 관리 보고 정지 기기 제외"}</p>
-        <div className="rm-diagnostic-totals">
-          {(["collection-outage", "report-delay"] as const).map(cause => (
-            <p key={cause}>{causeLabels[cause]} · 영향 사업장 {numbers.format(totals[cause].sites)}곳 · 영향 기기 {numbers.format(totals[cause].devices)}대</p>
-          ))}
-        </div>
+        <IncidentSummary entries={entries} filter={filter} excludesSuspended={excludesSuspended} />
         <label className="rm-diagnostic-filter">
           진단 원인
           <select data-testid="diagnostic-filter" value={filter} onChange={event => {

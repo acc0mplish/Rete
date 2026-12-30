@@ -1,0 +1,58 @@
+.rm-incident-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--klic-component-field-spacing-internal);
+  min-inline-size: 0;
+  margin-block-start: var(--klic-component-field-spacing-internal);
+  overflow-wrap: anywhere;
+}
+
+.rm-incident-summary :is(h3, p, dl, dt, dd) {
+  margin: 0;
+  min-inline-size: 0;
+}
+
+.rm-incident-summary h3 {
+  font-size: var(--klic-component-text-body-font-size);
+  font-weight: var(--klic-component-heading-font-weight);
+}
+
+.rm-incident-summary > p {
+  color: var(--klic-component-block-color-muted);
+}
+
+.rm-incident-summary-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: var(--klic-component-field-spacing-internal);
+  inline-size: 100%;
+}
+
+.rm-incident-summary-group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: calc(var(--klic-component-field-spacing-internal) / 2);
+  padding: var(--klic-component-field-spacing-internal);
+  border: calc(var(--klic-primitive-dimension-step-2) / 8) solid var(--klic-component-block-color-border);
+  border-radius: var(--klic-component-card-radius-default);
+  background: var(--klic-component-card-background-default);
+}
+
+.rm-incident-summary-group dt {
+  font-weight: var(--klic-component-heading-font-weight);
+}
+
+.rm-incident-summary-group dd {
+  display: grid;
+  gap: calc(var(--klic-component-field-spacing-internal) / 2);
+}
+
+.rm-incident-summary-group time {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-inline-size: 20rem) {
+  .rm-incident-summary-groups {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
