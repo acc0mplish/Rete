@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createStylusChannel } from "../../../src/lib/stylus-channel.ts";
 import { attachStylusSurface } from "../../../src/lib/stylus-session.ts";
 
-function capture(withdrawPolicy) {
+function capture(withdrawPolicy, platform = "linux") {
   let now = 0;
   class FixturePen extends Event {
     constructor(type, index) {
@@ -28,7 +28,7 @@ function capture(withdrawPolicy) {
     getBoundingClientRect: () => ({ left: 0, top: 0, width: 64, height: 64 }),
   });
   const gate = {
-    host: "linux", device: {}, connection: {}, compiled: true, runtimeEnabled: true,
+    host: platform, device: {}, connection: {}, compiled: true, runtimeEnabled: true,
     surfaceApproved: true, pointerEventsSupported: true, deviceSupported: true,
     policyAllowed: true, entitled: true, moduleNegotiated: true,
   };
@@ -56,8 +56,13 @@ export function capturePolicyLoss() {
   return capture(true);
 }
 
-function exactTrace() {
-  const { inputs, state } = captureFixedStroke();
+export function inspectWindowsStroke(withdrawPolicy = false) {
+  const captureResult = capture(withdrawPolicy, "windows");
+  assert.equal(captureResult.state.last?.host, "windows");
+  return captureResult;
+}
+
+export function exactTrace({ inputs, state } = captureFixedStroke()) {
   assert.equal(inputs.length, 65);
   assert.equal(state.activeGesture, null);
   assert.equal(state.last?.phase, "up");
@@ -84,6 +89,8 @@ function exactTrace() {
 if (import.meta.main) {
   if (process.argv.length === 3 && process.argv[2] === "--synthetic") {
     process.stdout.write(exactTrace());
+  } else if (process.argv.length === 3 && process.argv[2] === "--synthetic-windows") {
+    process.stdout.write(exactTrace(inspectWindowsStroke()));
   } else {
     process.exitCode = 2;
   }
