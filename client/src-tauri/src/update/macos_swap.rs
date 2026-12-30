@@ -123,3 +123,10 @@ impl Swap {
 #[cfg(test)]
 #[path = "macos_swap_tests.rs"]
 mod macos_swap_tests;
+#[cfg(test)]
+#[path = "macos_profile_tests.rs"]
+mod macos_profile_tests;
+
+#[cfg(test)]
+#[path = "macos_backup_tests.rs"]
+mod macos_backup_tests;

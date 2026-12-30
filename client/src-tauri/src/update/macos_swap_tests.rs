@@ -189,3 +189,6 @@ mod macos_rollback_tests;
 
 #[path = "macos_verified_tests.rs"]
 mod macos_verified_tests;
+
+#[path = "macos_republish_tests.rs"]
+mod macos_republish_tests;
