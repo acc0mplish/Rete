@@ -1,5 +1,6 @@
 import { updateArtifactPin } from './update-artifact.mjs'
 import { matchesUpdatePreflight } from './update-preflight.mjs'
+import { evaluateUpdateTargets } from './update-target-plan.mjs'
 
 export { matchesUpdatePreflight as matchesUpdateExecution } from './update-preflight.mjs'
 
@@ -31,9 +32,13 @@ export function openUpdateExecution(db) {
       if (writePin.run(confirmation.id, policy).changes !== 1 ||
           readPin.get(confirmation.id)?.policy !== policy) throw new Error('update-approval-unavailable')
     },
-    matches(confirmation, readPreflight, now) {
-      return readPin.get(confirmation.id)?.policy === encodePolicy(confirmation) &&
-        matchesUpdatePreflight(confirmation, readPreflight, now)
+    evaluate(confirmation, preflight, now, live, matches, summary) {
+      const pinned = live => readPin.get(confirmation.id)?.policy === encodePolicy(confirmation) && matches(live)
+      if (!pinned(live)) return { summary, bindingValid: false }
+      if (typeof preflight?.readTarget === 'function') {
+        return evaluateUpdateTargets(confirmation, preflight, now, current => pinned(live) && pinned(current), summary)
+      }
+      return { summary, bindingValid: matchesUpdatePreflight(confirmation, preflight, now) && pinned(live) }
     },
     rejected: id => Boolean(rejection.get(id)),
     reject(id) {

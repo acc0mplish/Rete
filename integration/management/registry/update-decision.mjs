@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import { recheckUpdateBinding, matchesUpdateConfirmation } from './update-binding.mjs'
 import { openUpdateExecution } from './update-execution.mjs'
+import { decideUpdateStage } from './update-target-plan.mjs'
 import {
   summarizeUpdate, syntheticUpdateRoster, updateCampaignId, updateTarget, updateTime,
 } from './update-preview.mjs'
@@ -13,19 +14,7 @@ function unexpired(expiry, now) {
   return expiry === undefined || (updateTime(expiry) && now < expiry)
 }
 
-export function decideUpdateStage(stage, summary) {
-  const { counts, outcomes, evidenceValid } = summary
-  if (!evidenceValid || counts.unknown || counts.held || counts.canceled) return 'stop'
-  if (stage === 1) {
-    const firstStart = Math.min(...outcomes.map(row => row.startedAt))
-    return outcomes.length === 5 && counts.success === 5 &&
-      outcomes.every(row => row.observedAt - firstStart <= 15 * 60_000) ? 'expand' : 'stop'
-  }
-  const size = [20, 40, 47][stage - 2]
-  if (outcomes.length !== size || counts.success + counts.failure !== size ||
-      counts.success * 100 <= 95 * size || counts.failure * 100 >= 5 * size) return 'stop'
-  return stage === 4 ? 'complete' : 'expand'
-}
+export { decideUpdateStage } from './update-target-plan.mjs'
 
 export function openSyntheticUpdateCampaign(db) {
   const liveChecks = new Map()
@@ -213,20 +202,23 @@ export function openSyntheticUpdateCampaign(db) {
       const from = updateTime(checked) ? checked : attempt.confirmation.approvedAt
       const targets = roster().filter(device =>
         attempt.confirmation.targets.some(target => target.id === device.id))
-      const summary = summarizeUpdate(targets, reports, { from, cutoffAt: now, attemptId: id })
-      const prior = priorCheck(id)
-      const bindingValid = fresh && localCheck === checked && updateTime(checked) && updateTime(prior) &&
-        checked > prior && prior >= attempt.confirmation.approvedAt &&
-        !rejected(id) && bindingMatches(id, attempt, confirmation, live, now, live?.expiresAt) &&
-        execution.matches(attempt.confirmation, preflight, now)
+      const [prior, expiry] = [priorCheck(id), approvedExpiry(id)]
+      const matches = current => current && fresh && localCheck === checked && updateTime(checked) &&
+        updateTime(prior) && checked > prior && prior >= attempt.confirmation.approvedAt &&
+        attempt.confirmation.id === id && !rejected(id) && execution.started(id) &&
+        checkedAt(id) === checked && priorCheck(id) === prior &&
+        approvedExpiry(id) === expiry && isDeepStrictEqual(readAttempt(id), attempt) &&
+        bindingMatches(id, attempt, confirmation, current, now, current.expiresAt)
+      const { summary, bindingValid, ...targetEvidence } = execution.evaluate(attempt.confirmation, preflight,
+        now, live, matches, summarizeUpdate(targets, reports, { from, cutoffAt: now, attemptId: id }))
       if (!bindingValid) execution.reject(id)
       const retry = attempt.confirmation.parentId !== null
       const blocked = !bindingValid || !summary.evidenceValid ||
         summary.counts.unknown || summary.counts.held || summary.counts.canceled
       const decision = blocked ? 'stop' : retry ? 'retry-reviewed' :
         decideUpdateStage(attempt.confirmation.stage, summary)
-      const result = { ...summary, at: now, decision,
-        retryable: bindingValid && summary.evidenceValid && summary.counts.failure > 0 }
+      const retryable = bindingValid && summary.evidenceValid && summary.counts.failure > 0
+      const result = { ...summary, ...targetEvidence, at: now, decision, retryable }
       const encoded = JSON.stringify(result)
       const saved = db.prepare('UPDATE main.synthetic_update_attempt SET cutoff = ? WHERE id = ? AND cutoff IS NULL')
         .run(encoded, id)
@@ -236,5 +228,5 @@ export function openSyntheticUpdateCampaign(db) {
       return result
     })
   }
-  return { roster, preview, readAttempt, approve, recheck, cutoff }
+  return { roster, preview, readAttempt, approvedExpiry, approve, recheck, cutoff }
 }
