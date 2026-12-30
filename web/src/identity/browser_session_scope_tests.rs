@@ -180,3 +180,21 @@ fn ambiguous_cookie_cannot_switch_accounts_or_log_out() {
     assert!(browser.account(&valid).is_none());
     assert_expired(browser.logout(&cookie_headers(&switched)));
 }
+
+#[test]
+fn random_failure_preserves_current_cookie_and_epoch() {
+    let alice = controller("org", "issuer", "alice", "desk");
+    let mut browser = BrowserSessions::synthetic([("alice", alice.clone())]);
+    browser.authority.register_controller(alice.clone());
+    let first = session_cookie(browser.login(&cookie_headers("rete_auth=personal"), Some("alice")));
+    let headers = cookie_headers(&first);
+    let tab = browser.open_tab(&headers, "main").unwrap();
+    let id = first.strip_prefix("__Host-rete_org=").unwrap();
+    for unavailable in [None, Some(id.to_owned())] {
+        let response = browser.login_with_test_random(&headers, &alice, unavailable);
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert!(!response.headers().contains_key(SET_COOKIE));
+        assert!(browser.account(&headers).is_some());
+        assert!(browser.authority.identity(&tab).is_some());
+    }
+}

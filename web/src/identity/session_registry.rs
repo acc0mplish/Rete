@@ -4,12 +4,12 @@ use tokio::sync::mpsc;
 
 use super::{organization::Tab, session_grants::Grant};
 
-#[cfg(unix)]
+#[cfg(all(test, unix))]
 use super::socket_guard::SocketGuard;
 
 enum Transport {
     Commands(mpsc::Receiver<()>),
-    #[cfg(unix)]
+    #[cfg(all(test, unix))]
     Socket(SocketGuard),
 }
 
@@ -17,7 +17,7 @@ impl Transport {
     fn is_closed(&self) -> bool {
         match self {
             Self::Commands(commands) => commands.is_closed(),
-            #[cfg(unix)]
+            #[cfg(all(test, unix))]
             Self::Socket(socket) => socket.is_closed(),
         }
     }
@@ -41,7 +41,7 @@ impl SessionRegistry {
         sender
     }
 
-    #[cfg(unix)]
+    #[cfg(all(test, unix))]
     pub(super) fn open_socket(&mut self, grant: &Grant, tab: &Tab, stream: tokio::net::UnixStream) {
         self.insert(grant, tab, Transport::Socket(SocketGuard::new(stream)));
     }
@@ -57,7 +57,7 @@ impl SessionRegistry {
         );
     }
 
-    #[cfg(unix)]
+    #[cfg(all(test, unix))]
     pub(super) fn queue_socket_data(&self, grant: &Grant, data: &'static [u8]) -> Option<()> {
         let session = self.sessions.get(&grant.number)?;
         match &session.transport {
@@ -73,7 +73,7 @@ impl SessionRegistry {
         }
         match &mut session.transport {
             Transport::Commands(commands) => commands.try_recv().ok(),
-            #[cfg(unix)]
+            #[cfg(all(test, unix))]
             Transport::Socket(_) => None,
         }
     }
@@ -87,6 +87,7 @@ impl SessionRegistry {
             .retain(|_, session| !session.transport.is_closed());
     }
 
+    #[cfg(test)]
     pub(super) fn len(&self) -> usize {
         self.sessions.len()
     }

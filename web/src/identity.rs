@@ -81,27 +81,31 @@ mod tests {
 
 #[cfg(test)]
 mod account_handoff_tests;
-#[cfg(test)]
+#[cfg(any(test, feature = "organization-session-preview"))]
 mod browser_session;
 #[cfg(test)]
 mod browser_session_scope_tests;
 #[cfg(test)]
 mod browser_session_tests;
-#[cfg(test)]
+#[cfg(any(test, feature = "organization-session-preview"))]
 mod login_epochs;
 #[cfg(test)]
 mod login_epochs_tests;
-#[cfg(test)]
+#[cfg(any(test, feature = "organization-session-preview"))]
 mod organization;
+#[cfg(feature = "organization-session-preview")]
+pub(crate) mod organization_runtime;
+#[cfg(all(test, feature = "organization-session-preview"))]
+mod organization_runtime_tests;
 #[cfg(test)]
 mod organization_tests;
 #[cfg(test)]
 mod revocation_tests;
-#[cfg(test)]
+#[cfg(any(test, feature = "organization-session-preview"))]
 mod session_grants;
 #[cfg(test)]
 mod session_grants_tests;
-#[cfg(test)]
+#[cfg(any(test, feature = "organization-session-preview"))]
 mod session_registry;
 #[cfg(all(test, unix))]
 mod socket_fixture;

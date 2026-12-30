@@ -9,7 +9,7 @@ use super::organization::Tab;
 pub(super) const HANDOFF_TTL: Duration = Duration::from_secs(15);
 
 #[derive(Clone)]
-pub(super) struct Grant {
+pub(crate) struct Grant {
     pub(super) number: u64,
     marker: Arc<()>,
 }
@@ -73,6 +73,7 @@ impl PendingGrants {
         self.entries.retain(|_, pending| keep(&pending.tab));
     }
 
+    #[cfg(test)]
     pub(super) fn len(&self) -> usize {
         self.entries.len()
     }

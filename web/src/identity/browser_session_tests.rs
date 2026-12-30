@@ -20,7 +20,9 @@ pub(super) fn session_cookie(response: Response) -> String {
     assert_eq!(response.headers().get_all(SET_COOKIE).iter().count(), 1);
     let value = response.headers()[SET_COOKIE].to_str().unwrap();
     let (pair, attributes) = value.split_once(';').unwrap();
-    assert!(pair.starts_with("__Host-rete_org=synthetic-"));
+    let id = pair.strip_prefix("__Host-rete_org=").unwrap();
+    assert_eq!(id.len(), 64);
+    assert!(id.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')));
     assert_eq!(attributes, " Path=/; Secure; HttpOnly; SameSite=Strict");
     pair.to_owned()
 }
@@ -73,10 +75,7 @@ fn provider_and_registration_required_before_cookie_rotation() {
     let mut duplicate = current.clone();
     duplicate.append(COOKIE, second.parse().unwrap());
     assert!(browser.account(&duplicate).is_none());
-    assert_eq!(
-        browser.logout(&duplicate).status(),
-        StatusCode::UNAUTHORIZED
-    );
+    assert_eq!(browser.logout(&duplicate).status(), StatusCode::UNAUTHORIZED);
     assert!(
         browser
             .account(&cookie_headers("__Host-rete_org=unknown"))

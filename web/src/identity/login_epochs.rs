@@ -31,6 +31,7 @@ impl LoginEpoch {
         &self.controller.actor
     }
 
+    #[cfg(test)]
     pub(super) fn generation(&self) -> u64 {
         self.generation
     }
@@ -60,6 +61,7 @@ impl LoginEpochs {
         Some(self.epoch(controller, generation))
     }
 
+    #[cfg(test)]
     pub(super) fn current_for(&mut self, controller: &Controller) -> Option<LoginEpoch> {
         match self.current.get(controller).copied() {
             Some(generation) => Some(self.epoch(controller, generation)),

@@ -10,6 +10,7 @@ license = "MIT"
 
 [features]
 profile-web-console = []
+organization-session-preview = []
 # Default-off SESSION 2 wire release flag (PRD-2 section 8 release rule).
 session2 = ["rete-link/session2", "rete-proto/session2"]
 

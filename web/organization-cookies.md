@@ -1,4 +1,4 @@
-# Synthetic organization browser sessions
+# Organization browser sessions
 
 PRD-562 exercises a test-only adapter over OrganizationAuthority. An out-of-band
 synthetic provider maps fixture assertions to server-configured controllers.
@@ -7,8 +7,9 @@ accepts HTTP Cookie and Set-Cookie headers. In-memory tests and
 the PRD-607 loopback fixture share the adapter.
 
 The session cookie is host-only, Secure, HttpOnly, and SameSite=Strict with
-Path=/. Responses use no-store. The cookie value is a synthetic process-local
-session identifier. Server state binds it to a controller and its login epoch.
+Path=/. Responses use no-store. The cookie carries a process-local 256-bit
+random session identifier encoded as lowercase hex. Server state binds it to
+a controller and its login epoch.
 Successful login rotates the identifier and ends the previous browser epoch.
 Re-login to the same controller also invalidates that controller's prior epoch.
 Missing organization cookies allow a fresh login. Malformed or repeated
@@ -32,6 +33,27 @@ and device history isolation, and the existing personal password cookie through
 the production HTTP router in memory. On Unix the lifecycle test uses anonymous
 Unix stream pairs to check EOF, queued frame discard, rejected grant replay, and
 continued traffic for an unrelated account.
+
+## Host-process preview (PRD-625)
+
+Enable the default-off `organization-session-preview` Cargo feature to compile
+the in-process `identity::organization_runtime` service. The host initializes
+one runtime with its fixed registered organization, issuer, subject, controller
+name, and existing controller identity. For each login, the host authenticates
+that exact registration outside HTTP and passes a consumed `PreverifiedLogin`.
+Request headers supply the existing cookie for replacement. Missing or
+mismatched evidence rejects login. Random source failure or a collision with a
+live session ID returns 503 before cookie or epoch changes.
+
+The host uses the runtime for account lookup, tab binding, handoff, logout, and
+role revocation. Tab and grant handles stay in the host. A grant binds one
+tab revision and target for 15 seconds and can be redeemed once. The host
+uses a server-side monotonic clock for issuance and redemption. Replacement,
+logout, and revocation invalidate the affected tabs and grants and close the
+in-process command channels. Role revocation disables login for that runtime.
+The host owns authentication, HTTPS delivery, and policy event handling. The
+feature adds no HTTP route. The assertion map and Unix socket adapters compile
+only for tests.
 
 ## Chrome lifecycle fixture (PRD-607)
 

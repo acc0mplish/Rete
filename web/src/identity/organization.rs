@@ -10,16 +10,16 @@ use super::{
 };
 
 #[derive(Clone, Eq, Hash, PartialEq)]
-pub(super) struct Actor {
-    pub(super) organization: String,
-    pub(super) issuer: String,
-    pub(super) subject: String,
+pub(crate) struct Actor {
+    pub(crate) organization: String,
+    pub(crate) issuer: String,
+    pub(crate) subject: String,
 }
 
 #[derive(Clone, Eq, Hash, PartialEq)]
-pub(super) struct Controller {
-    pub(super) actor: Actor,
-    pub(super) name: String,
+pub(crate) struct Controller {
+    pub(crate) actor: Actor,
+    pub(crate) name: String,
 }
 
 struct Binding {
@@ -29,7 +29,7 @@ struct Binding {
 }
 
 #[derive(Clone)]
-pub(super) struct Tab(Arc<Binding>);
+pub(crate) struct Tab(Arc<Binding>);
 
 impl Tab {
     pub(super) fn same_revision(&self, other: &Self) -> bool {
@@ -46,9 +46,9 @@ pub(super) struct OrganizationAuthority {
 }
 
 impl OrganizationAuthority {
-    pub(super) fn activate_synthetic() -> Self {
+    fn new(controllers: HashMap<Controller, Identity>) -> Self {
         Self {
-            controllers: HashMap::new(),
+            controllers,
             epochs: LoginEpochs::default(),
             tabs: HashMap::new(),
             pending: PendingGrants::default(),
@@ -56,6 +56,15 @@ impl OrganizationAuthority {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn activate_synthetic() -> Self {
+        Self::new(HashMap::new())
+    }
+    #[cfg(feature = "organization-session-preview")]
+    pub(super) fn with_registered(controller: Controller, identity: Identity) -> Self {
+        Self::new(HashMap::from([(controller, identity)]))
+    }
+    #[cfg(test)]
     pub(super) fn register_controller(&mut self, controller: Controller) {
         self.controllers
             .entry(controller)
@@ -71,10 +80,12 @@ impl OrganizationAuthority {
         Some(epoch)
     }
 
+    #[cfg(test)]
     pub(super) fn start_login(&mut self, controller: &Controller) -> Option<LoginEpoch> {
         self.begin_login(controller)
     }
 
+    #[cfg(test)]
     pub(super) fn open_tab(&mut self, tab: &str, controller: &Controller) -> Option<Tab> {
         if !self.controllers.contains_key(controller) {
             return None;
@@ -99,6 +110,7 @@ impl OrganizationAuthority {
         Some(binding)
     }
 
+    #[cfg(test)]
     pub(super) fn open_epoch_tab(&mut self, tab: &str, epoch: &LoginEpoch) -> Option<Tab> {
         self.open_tab_in_epoch(tab, epoch)
     }
@@ -130,7 +142,7 @@ impl OrganizationAuthority {
         Some(self.sessions.open(grant, tab))
     }
 
-    #[cfg(unix)]
+    #[cfg(all(test, unix))]
     pub(super) fn redeem_socket(
         &mut self,
         grant: &Grant,
@@ -144,18 +156,12 @@ impl OrganizationAuthority {
         Some(())
     }
 
-    #[cfg(unix)]
+    #[cfg(all(test, unix))]
     pub(super) fn queue_socket_data(&self, grant: &Grant, data: &'static [u8]) -> Option<()> {
         self.sessions.queue_socket_data(grant, data)
     }
 
-    fn consume_handoff(
-        &mut self,
-        grant: &Grant,
-        tab: &Tab,
-        target: &str,
-        now: Instant,
-    ) -> Option<()> {
+    fn consume_handoff(&mut self, grant: &Grant, tab: &Tab, target: &str, now: Instant) -> Option<()> {
         self.cleanup(now);
         self.identity(tab)?;
         self.pending.consume(grant, tab, target)
@@ -165,6 +171,7 @@ impl OrganizationAuthority {
         self.sessions.receive(grant)
     }
 
+    #[cfg(test)]
     pub(super) fn logout(&mut self, tab: &Tab) {
         if self.is_current(tab) {
             self.logout_epoch(&tab.0.epoch);
@@ -181,20 +188,17 @@ impl OrganizationAuthority {
         self.sessions.retain_tabs(|tab| &tab.0.epoch != epoch);
     }
 
+    #[cfg(test)]
     pub(super) fn end_login(&mut self, epoch: &LoginEpoch) {
         self.logout_epoch(epoch);
     }
 
     pub(super) fn revoke_role(&mut self, actor: &Actor) {
-        self.epochs
-            .retain_controllers(|controller| &controller.actor != actor);
-        self.controllers
-            .retain(|controller, _| &controller.actor != actor);
+        self.epochs.retain_controllers(|controller| &controller.actor != actor);
+        self.controllers.retain(|controller, _| &controller.actor != actor);
         self.tabs.retain(|_, tab| &tab.0.controller.actor != actor);
-        self.pending
-            .retain_tabs(|tab| &tab.0.controller.actor != actor);
-        self.sessions
-            .retain_tabs(|tab| &tab.0.controller.actor != actor);
+        self.pending.retain_tabs(|tab| &tab.0.controller.actor != actor);
+        self.sessions.retain_tabs(|tab| &tab.0.controller.actor != actor);
     }
 
     pub(super) fn cleanup(&mut self, now: Instant) {
@@ -202,27 +206,23 @@ impl OrganizationAuthority {
         self.sessions.remove_disconnected();
     }
 
+    #[cfg(test)]
     pub(super) fn counts(&self) -> (usize, usize) {
         (self.pending.len(), self.sessions.len())
     }
 
     fn is_current(&self, tab: &Tab) -> bool {
-        self.tabs
-            .get(&tab.0.tab)
-            .is_some_and(|current| current.same_revision(tab))
+        self.tabs.get(&tab.0.tab).is_some_and(|current| current.same_revision(tab))
     }
 
     fn invalidate(&mut self, previous: &Tab) {
         self.pending.retain_tabs(|tab| !tab.same_revision(previous));
-        self.sessions
-            .retain_tabs(|tab| !tab.same_revision(previous));
+        self.sessions.retain_tabs(|tab| !tab.same_revision(previous));
     }
 
     fn invalidate_controller(&mut self, controller: &Controller) {
         self.tabs.retain(|_, tab| &tab.0.controller != controller);
-        self.pending
-            .retain_tabs(|tab| &tab.0.controller != controller);
-        self.sessions
-            .retain_tabs(|tab| &tab.0.controller != controller);
+        self.pending.retain_tabs(|tab| &tab.0.controller != controller);
+        self.sessions.retain_tabs(|tab| &tab.0.controller != controller);
     }
 }
