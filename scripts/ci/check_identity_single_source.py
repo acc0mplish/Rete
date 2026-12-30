@@ -2481,6 +2481,17 @@ def scan_repository(
 
     literal_patterns = build_literal_patterns(identity)
     frozen_patterns = build_frozen_patterns(allowlist)
+    # Required literals from the builders, including empty tokens.
+    exact_tokens, insensitive_tokens = {frozen.entry.token or "" for frozen in frozen_patterns}, set()
+    for pattern in literal_patterns:
+        if pattern.regex.flags & re.IGNORECASE:
+            insensitive_tokens.add(pattern.expected)
+        else:
+            exact_tokens.add(pattern.expected)
+    alternatives = "|".join(map(re.escape, sorted(insensitive_tokens)))
+    insensitive_candidate = re.compile(
+        alternatives if insensitive_tokens else r"(?!)", re.IGNORECASE
+    ).search
     whole_file_entries = [entry for entry in allowlist if entry.whole_file]
     line_entries = [entry for entry in allowlist if not entry.whole_file]
 
@@ -2504,11 +2515,7 @@ def scan_repository(
                 continue
             rel = path.relative_to(root).as_posix()
             whole_entry = next(
-                (
-                    entry
-                    for entry in whole_file_entries
-                    if fnmatch.fnmatchcase(rel, entry.path)
-                ),
+                (entry for entry in whole_file_entries if fnmatch.fnmatchcase(rel, entry.path)),
                 None,
             )
             if whole_entry is not None:
@@ -2534,6 +2541,10 @@ def scan_repository(
                 continue
             result.scanned_files += 1
             suffix = path.suffix.lower()
+            applicable_patterns = [
+                pattern for pattern in literal_patterns
+                if not pattern.paths or any(fnmatch.fnmatchcase(rel, glob) for glob in pattern.paths)
+            ]
             production_mask = (
                 _rust_production_mask(lines) if suffix == ".rs" else [True] * len(lines)
             )
@@ -2552,17 +2563,17 @@ def scan_repository(
                     in_block_comment = True
                 if _is_comment_only(line, suffix):
                     continue
+                if not (
+                    any(token in line for token in exact_tokens) or insensitive_candidate(line)
+                ):
+                    continue
 
                 # Frozen wire/persisted strings are reported as allowed.
                 frozen_candidates: list[tuple[int, int, FrozenPattern]] = []
                 for frozen in frozen_patterns:
                     for match in frozen.regex.finditer(line):
-                        frozen_candidates.append(
-                            (match.start(), match.end(), frozen)
-                        )
-                frozen_candidates.sort(
-                    key=lambda item: (-(item[1] - item[0]), item[0])
-                )
+                        frozen_candidates.append((match.start(), match.end(), frozen))
+                frozen_candidates.sort(key=lambda item: (-(item[1] - item[0]), item[0]))
                 selected_frozen: list[tuple[int, int, FrozenPattern]] = []
                 for start, end, frozen in frozen_candidates:
                     if any(
@@ -2590,12 +2601,7 @@ def scan_repository(
                     (kept_start, kept_end)
                     for kept_start, kept_end, _ in selected_frozen
                 ]
-                for pattern in literal_patterns:
-                    if pattern.paths and not any(
-                        fnmatch.fnmatchcase(rel, path_pattern)
-                        for path_pattern in pattern.paths
-                    ):
-                        continue
+                for pattern in applicable_patterns:
                     for match in pattern.regex.finditer(line):
                         start, end = match.start(), match.end()
                         if end == start:
@@ -2607,15 +2613,9 @@ def scan_repository(
                             continue
                         claimed_spans.append((start, end))
                         text = (
-                            pattern.expected
-                            if pattern.id
-                            in {
-                                "product_name",
-                                "service_identifier",
-                                "data_path",
-                                "update_channel_prefix",
-                            }
-                            else match.group(0)
+                            pattern.expected if pattern.id in {
+                                "product_name", "service_identifier", "data_path", "update_channel_prefix",
+                            } else match.group(0)
                         )
                         sample = MatchSample(
                             path=rel,
