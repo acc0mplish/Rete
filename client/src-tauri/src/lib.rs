@@ -52,6 +52,11 @@ mod clipboard;
 #[cfg(not(feature = "profile-agent"))]
 mod clipfiles;
 mod config;
+/// Local-proof credential vault boundary (#115). GH-115 is an existing
+/// `core.identity` parent item in the frozen catalog, not a registered module;
+/// compiled only for tests so production artifacts contain no vault code.
+#[cfg(test)]
+pub mod credential_vault;
 #[cfg(not(feature = "profile-agent"))]
 mod console;
 #[cfg(not(feature = "profile-agent"))]
