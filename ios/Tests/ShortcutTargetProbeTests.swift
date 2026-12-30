@@ -3,6 +3,70 @@ import XCTest
 @testable import Rete
 
 final class ShortcutTargetProbeTests: XCTestCase {
+    func testEffectiveGestureModeChangeRetiresQueuedShortcutsAndTickets() throws {
+        let input = ShortcutDeliveryFixture()
+        let gestures = Gestures()
+        let original = try XCTUnwrap(input.readiness.ticket)
+        let revision = try XCTUnwrap(input.target.current)
+        let releaseBatch = "0: ControlLeft down, ControlLeft up"
+
+        func transition(_ preference: String, from previous: Gestures.Mode) {
+            XCTAssertTrue(ShortcutTarget.applyGestureMode(
+                preference, phone: false, multitouch: false, gestures: gestures
+            ) {
+                XCTAssertEqual(gestures.mode, previous)
+                input.cancel()
+                XCTAssertNil(input.readiness.ticket)
+                input.send([Input.key("ControlLeft", false)])
+            })
+        }
+
+        input.withPausedDelivery {
+            input.send([Input.key("ControlLeft", true)], now: false)
+            input.tap(original, key: "KeyA")
+            transition("touch", from: .trackpad)
+            input.refresh()
+            input.tap(original, key: "KeyA")
+            input.sender.shortcut([Input.key("KeyB", true)], for: revision)
+        }
+        input.drain(in: self)
+        XCTAssertEqual(gestures.mode, .touch)
+        XCTAssertEqual(input.batches, ["0: ControlLeft down", "0: ControlLeft up"])
+        let touch = try XCTUnwrap(input.readiness.ticket)
+        XCTAssertNotEqual(touch, original)
+
+        input.withPausedDelivery {
+            input.send([Input.key("ControlLeft", true), Input.key("ControlLeft", false)], now: false)
+            input.tap(touch, key: "KeyA")
+            input.keyboardOpen = false
+            transition("auto", from: .touch)
+            input.refresh()
+            XCTAssertNil(input.readiness.ticket)
+            input.tap(touch, key: "KeyA")
+        }
+        input.drain(in: self)
+        XCTAssertEqual(gestures.mode, .trackpad)
+        let cleanup = ["0: ControlLeft down", "0: ControlLeft up", releaseBatch]
+        XCTAssertEqual(input.batches, cleanup)
+
+        input.keyboardOpen = true
+        input.refresh()
+        let trackpad = try XCTUnwrap(input.readiness.ticket)
+        let trackpadRevision = input.target.current
+        input.withPausedDelivery {
+            input.tap(touch, key: "KeyA")
+            input.tap(trackpad)
+            XCTAssertFalse(ShortcutTarget.applyGestureMode(
+                "trackpad", phone: false, multitouch: false, gestures: gestures
+            ) { XCTFail("Equivalent preference retired active input") })
+            input.refresh()
+        }
+        input.drain(in: self)
+        XCTAssertEqual(input.target.current, trackpadRevision)
+        XCTAssertEqual(input.readiness.ticket, trackpad)
+        XCTAssertEqual(input.batches, cleanup + [ShortcutDeliveryFixture.chord(on: 0)])
+    }
+
     func testOnlyCurrentShortcutReachesConfirmedDisplay() throws {
         let input = ShortcutDeliveryFixture()
         var displays = input.displays

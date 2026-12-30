@@ -148,17 +148,17 @@ class RemoteSession(
     /** 被控端的提示，按类别（capture / audio / permissions / other）各保留一条 */
     val notices = MutableStateFlow<Map<String, Notice>>(emptyMap())
     private val keyboardTarget = KeyboardTarget(initialDisplayPresent = false)
-    private val keyboardEpoch = keyboardTarget.epoch
-    internal val keyboardGeneration = keyboardEpoch.asStateFlow()
+    internal val keyboardGeneration = keyboardTarget.epoch.asStateFlow()
 
     @Synchronized
     internal fun setKeyboardResumed(activity: Any, active: Boolean) = keyboardTarget.resumed(activity, active)
-    @Synchronized
-    internal fun closeKeyboard(activity: Any) = keyboardTarget.closeKeyboard(activity)
+    @Synchronized internal fun closeKeyboard(activity: Any) = keyboardTarget.closeKeyboard(activity)
 
     @Synchronized
     internal fun keyboardGenerationFor(activity: Any): Any? =
-        keyboardEpoch.value.takeIf { keyboardTarget.current(activity) && keyboardAvailable() }
+        keyboardGeneration.value.takeIf { keyboardTarget.current(activity) && keyboardAvailable() }
+    @Synchronized
+    internal fun changeInputMode(previous: Enum<*>, next: Enum<*>) = keyboardTarget.changeInputMode(previous, next)
 
     internal fun keyboardAvailable(): Boolean =
         keyboardTarget.confirmed && keyboardTarget.foreground() && app.session.value === this && !closed && !viewOnly && _phase.value == Phase.Live &&
@@ -318,13 +318,13 @@ class RemoteSession(
         },
     )
 
-    private val sender = InputSender({ keyboardEpoch.value }, ::deliverInput)
+    private val sender = InputSender({ keyboardGeneration.value }, ::deliverInput)
 
     // Serialize the final generation check and command with target changes.
     @Synchronized
     private fun deliverInput(events: List<Any>) {
         if (viewOnly) return
-        val batch = KeyboardDispatch.flush(events, keyboardEpoch.value, keyboardAvailable())
+        val batch = KeyboardDispatch.flush(events, keyboardGeneration.value, keyboardAvailable())
         if (batch.length() > 0) command { Commands.input(it, batch) }
     }
 

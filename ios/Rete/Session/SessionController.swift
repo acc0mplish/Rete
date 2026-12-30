@@ -557,7 +557,6 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         _ = session.videoSize
         _ = session.mouseLock
         _ = session.hello
-        refreshShortcuts()
         let extending = session.extensionState == .on
         if extending && !wasExtending { fitScreen() }
         wasExtending = extending
@@ -569,6 +568,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         menuEdge.doubleTapEnabled = !session.viewOnly && app.settings.doubleTapKeyboard
         _ = app.settings.navKeys
         updateMode()
+        refreshShortcuts()
         updateOrientation()
         updateNavBar()
         updateOverlay()
@@ -749,16 +749,16 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
 
     /// 自动时手机用触屏、电脑用触控板；显式选择对两者都生效。
     private func updateMode() {
-        let mode = Gestures.sessionMode(ui.mode ?? app.settings.touchMode, phone: session.os.isPhone,
-                                        multitouch: session.hello?.touch == true)
-        if gestures.mode != mode { cancelInput() }
-        gestures.mode = mode
+        let changed = ShortcutTarget.applyGestureMode(
+            ui.mode ?? app.settings.touchMode, phone: session.os.isPhone,
+            multitouch: session.hello?.touch == true, gestures: gestures
+        ) { invalidateShortcuts(); cancelInput(); releaseKeys() }
         gestures.relative = relative
-        ui.effectiveMode = mode
+        ui.effectiveMode = gestures.mode
+        if changed { refreshShortcuts() }
         setNeedsUpdateOfPrefersPointerLocked()
         updateCursorLayer()
     }
-
     func setMode(_ m: String) {
         ui.mode = m
         updateMode()

@@ -185,9 +185,9 @@ fun PhoneSession(
     val app = ReteApp.instance
     val ctx = LocalContext.current
     val settings by app.settings.flow.collectAsState()
-    val video by session.videoSize.collectAsState()
+    val video = session.videoSize.collectAsState().value
     val cursor by session.cursor.collectAsState()
-    val hello by session.hello.collectAsState()
+    val hello = session.hello.collectAsState().value
     val hostOs by session.hostOs.collectAsState()
     val name by session.hostName.collectAsState()
     val notices by session.notices.collectAsState()
@@ -201,13 +201,12 @@ fun PhoneSession(
     val extendedDisplay by session.extensionDisplay.collectAsState()
     val virtual by session.virtualDisplay.collectAsState()
     val extension = extendedDisplay?.state
-    val phase by session.phase.collectAsState()
-    val access by session.access.collectAsState()
+    val phase = session.phase.collectAsState().value
+    val access = session.access.collectAsState().value
     // 连上之后以对方报告的平台为准
     val os = hello?.platform?.takeIf { it != OsKind.UNKNOWN } ?: OsKind.of(hostOs)
     val touch = hello?.touch == true
     val actions = if (access.viewOnly) emptyList() else hello?.actions ?: emptyList()
-
     var mode by remember(os) { mutableStateOf(initialMode(settings.touchMode, os)) }
     var menu by remember { mutableStateOf(false) }
     var menuAtEnd by rememberSaveable { mutableStateOf(true) }
@@ -244,6 +243,11 @@ fun PhoneSession(
         }
     }
     val gm = gestureMode(mode, os, touch)
+    fun applyGestureMode(next: Gestures.Mode) {
+        if (!session.changeInputMode(view.gestures.mode, next)) return
+        view.gestures.cancel()
+        view.gestures.mode = next
+    }
     val tipKey = gm.name.lowercase()
     val showTips = !access.viewOnly && phase == RemoteSession.Phase.Live && video != null && tipKey !in settings.tipsSeen
 
@@ -258,7 +262,7 @@ fun PhoneSession(
     DisposableEffect(Unit) { onDispose { view.editor = null } }
 
     val displays by session.displays.collectAsState()
-    val currentDisplay by session.currentDisplay.collectAsState()
+    val currentDisplay = session.currentDisplay.collectAsState().value
     val mouseLock by session.mouseLock.collectAsState()
     LaunchedEffect(video) { video?.let { view.setVideoSize(it.first, it.second) } }
     LaunchedEffect(cursor, extension, settings.localCursor) {
@@ -284,8 +288,7 @@ fun PhoneSession(
             if (keyboardOpen.value) view.hideKeyboard(close = true)
             editor = null
         }
-        view.gestures.cancel()
-        view.gestures.mode = gm
+        applyGestureMode(gm)
         view.showCursor = !access.viewOnly && (gm == Gestures.Mode.TRACKPAD || gm == Gestures.Mode.TOUCH)
     }
 
@@ -307,17 +310,11 @@ fun PhoneSession(
     }
     // 特殊键那一排：控制电脑时键盘一打开就有（换成快捷键面板、接着实体键盘没弹出系统键盘时也在），控制手机时跟着系统键盘
     val inputBar = !access.viewOnly && (if (hasShortcuts) keyboardOpen.value else imeVisible)
-
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val orientation = LocalConfiguration.current.orientation
     val hostView = LocalView.current
     val rotation = hostView.display?.rotation
     var resumeVersion by remember(lifecycle) { mutableIntStateOf(0) }
-    val expectedPhase = phase
-    val expectedAccess = access
-    val expectedHello = hello
-    val hasVideo = video != null
-    val display = currentDisplay
     val keyboardShown = keyboardOpen.value
     val menuShown = menu
     val shortcutMode = shortcutsOpen
@@ -325,18 +322,18 @@ fun PhoneSession(
     val inputAllowed = shortcutInputAllowed(notices)
     val shortcutsReady = remember(
         inputAllowed, generation,
-        session, view, kb, lifecycle, resumeVersion, expectedPhase, expectedAccess, hasVideo, expectedHello,
-        extension, display, orientation, rotation, landscape, keyboardShown, menuShown, shortcutMode, imeVisible,
+        session, view, kb, lifecycle, resumeVersion, phase, access, video != null, hello, gm,
+        extension, currentDisplay, orientation, rotation, landscape, keyboardShown, menuShown, shortcutMode, imeVisible,
     ) {
         ShortcutReadiness(
             current = {
-                generation === session.keyboardGeneration.value && session.keyboardAvailable() &&
+                generation === session.keyboardGeneration.value && view.gestures.mode == gm && session.keyboardAvailable() &&
                     inputAllowed && shortcutInputAllowed(session.notices.value) &&
-                    expectedPhase == RemoteSession.Phase.Live && hasVideo &&
+                    phase == RemoteSession.Phase.Live && video != null &&
                     app.session.value === session && session.phase.value == RemoteSession.Phase.Live &&
-                    !expectedAccess.viewOnly && !session.viewOnly && session.access.value === expectedAccess &&
-                    session.videoSize.value != null && session.hello.value === expectedHello &&
-                    session.currentDisplay.value == display &&
+                    !access.viewOnly && !session.viewOnly && session.access.value === access &&
+                    session.videoSize.value != null && session.hello.value === hello &&
+                    session.currentDisplay.value == currentDisplay &&
                     (session.extension == null || session.extensionDisplay.value?.state == ExtensionState.ON) &&
                     lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && view.isAttachedToWindow &&
                     view.resources.configuration.orientation == orientation && hostView.display?.rotation == rotation &&
@@ -364,7 +361,6 @@ fun PhoneSession(
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-
     val hideKeyboard = {
         shortcutsReady.close()
         view.hideKeyboard(close = true)
@@ -553,7 +549,6 @@ fun PhoneSession(
             )
         }
     }
-
     if (menu) {
         val close = {
             shortcutsReady.close()
@@ -563,7 +558,12 @@ fun PhoneSession(
             when (page) {
                 SessionPage.QUICK -> QuickControls(
                     session, name, landscape, mode,
-                    onMode = { mode = it; close() },
+                    onMode = changeMode@{ next ->
+                        if (mode == next) return@changeMode
+                        applyGestureMode(gestureMode(next, os, touch))
+                        mode = next
+                        close()
+                    },
                     onFit = if (view.zoomed) ({ view.fit(); close() }) else null,
                     onRotate = { close(); onRotate() },
                     onKeyboard = { close(); keyboardOpen.value = true },

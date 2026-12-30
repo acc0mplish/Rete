@@ -26,6 +26,16 @@ import Observation
         revision = sender.currentTarget
     }
 
+    // Preferences and host capabilities can resolve to the same effective mode.
+    static func applyGestureMode(_ preference: String, phone: Bool, multitouch: Bool,
+                                 gestures: Gestures, retire: () -> Void) -> Bool {
+        let next = Gestures.sessionMode(preference, phone: phone, multitouch: multitouch)
+        guard gestures.mode != next else { return false }
+        retire()
+        gestures.mode = next
+        return true
+    }
+
     func reset(_ sender: InputSender, index: Int = -1, displays: [DisplayInfo] = []) {
         displayPresent = listed(index, in: displays)
         requested = nil

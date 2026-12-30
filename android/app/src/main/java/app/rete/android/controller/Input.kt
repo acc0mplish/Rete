@@ -111,10 +111,13 @@ internal class KeyboardTarget(initialDisplayPresent: Boolean = true) {
     fun invalidate() {
         epoch.value = Epoch(epoch.value.target)
     }
-
+    fun changeInputMode(previous: Enum<*>, next: Enum<*>): Boolean {
+        if (previous == next) return false
+        invalidate()
+        return true
+    }
     private val held = HeldInput()
     fun track(event: Any): Boolean = held.track(event)
-
     fun closeKeyboard(activity: Any) {
         if (owner === activity) invalidate()
     }
@@ -158,9 +161,7 @@ internal class KeyboardTarget(initialDisplayPresent: Boolean = true) {
     @Volatile var background = false
         private set
     @Volatile private var owner: Any? = null
-
     fun foreground(): Boolean = !background && owner != null
-
     fun current(activity: Any): Boolean = foreground() && owner === activity
 
     fun resumed(activity: Any, active: Boolean) {
@@ -174,7 +175,6 @@ internal class KeyboardTarget(initialDisplayPresent: Boolean = true) {
         background = next
         invalidate()
     }
-
     fun changeDisplay(index: Int, displays: List<DisplayInfo>, next: Int, updated: List<DisplayInfo>) {
         val pending = requested
         if (pending != null) {

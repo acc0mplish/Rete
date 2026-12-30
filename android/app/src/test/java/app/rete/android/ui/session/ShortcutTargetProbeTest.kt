@@ -10,6 +10,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ShortcutTargetProbeTest {
+    private enum class InputMode { TRACKPAD, TOUCH, MULTITOUCH }
+
     @Test
     fun deliversOneShortcutToConfirmedDisplayAfterRetiringOldCallbacks() {
         val input = ShortcutDeliveryFixture()
@@ -80,6 +82,36 @@ class ShortcutTargetProbeTest {
         input.notices = emptyMap()
         input.keyboard.refreshInput()
         assertRetired()
+
+        fun changeMode(previous: InputMode, next: InputMode, releaseBeforeChange: Boolean) {
+            val epoch = target.epoch.value
+            input.keyboard.keyDown("ShiftLeft")
+            assertEquals(listOf("ShiftLeft+"), input.drain())
+            val old = queueShortcut()
+            if (releaseBeforeChange) input.keyboard.keyUp("ShiftLeft")
+
+            assertTrue(target.changeInputMode(previous, next))
+            assertSame(epoch.target, target.epoch.value.target)
+            assertFalse(old.run(click))
+            input.keyboard.refreshInput()
+            assertEquals(listOf("ShiftLeft-"), input.drain())
+            assertRetired()
+        }
+
+        changeMode(InputMode.TRACKPAD, InputMode.TOUCH, releaseBeforeChange = true)
+        changeMode(InputMode.TOUCH, InputMode.TRACKPAD, releaseBeforeChange = false)
+        changeMode(InputMode.TRACKPAD, InputMode.TOUCH, releaseBeforeChange = false)
+        changeMode(InputMode.TOUCH, InputMode.MULTITOUCH, releaseBeforeChange = false)
+
+        val epoch = target.epoch.value
+        val unchanged = input.surface()
+        val press = { input.keyboard.press("Escape") }
+        assertTrue(unchanged.run(press))
+        assertFalse(target.changeInputMode(InputMode.MULTITOUCH, InputMode.MULTITOUCH))
+        input.keyboard.refreshInput()
+        assertSame(epoch, target.epoch.value)
+        assertTrue(unchanged.run(press))
+        assertEquals(listOf("Escape+", "Escape-", "Escape+", "Escape-"), input.drain())
 
         assertTrue(target.confirmed)
         assertTrue(target.current(input.owner))
