@@ -190,7 +190,7 @@ class RoleCodePathTests(unittest.TestCase):
         info = gen.check_role_paths(modules, inv_text)
         self.assertEqual(gen.errors, [])
         self.assertEqual(info["diff"], 0)
-        self.assertEqual(info["shared_paths"], 13)
+        self.assertEqual(info["shared_paths"], 15)
         self.assertEqual(info["stale_allowlist"], 0)
         self.assertGreater(info["exact_paths"], 0)
         self.assertGreaterEqual(len(info["glob_patterns"]), 1)
@@ -259,13 +259,13 @@ class RoleCodePathTests(unittest.TestCase):
     def test_stale_shared_allowlist_fails(self):
         gen.errors.clear()
         allowlist = gen.parse_shared_allowlist()
-        self.assertEqual(len(allowlist), 13)
-        for name in ("desktop_build.rs", "feature_status.rs", "feature_status/stream.rs"):
+        self.assertEqual(len(allowlist), 15)
+        self.assertEqual({p for p in allowlist if p.endswith("/")}, {"client/src-tauri/src/host/capture/", "server/src/broker/"})
+        for name in ("desktop_build.rs", "feature_status.rs", "feature_status/stream.rs",
+                     "windows_readiness.rs", "status/lock_on_end.rs"):
             self.assertEqual(allowlist[f"client/src-tauri/src/{name}"], {"core.ui-shell", "core.host"})
-        actual = dict(allowlist)
-        stale_key = next(iter(actual))
-        actual.pop(stale_key)
-        errors = gen.shared_allowlist_errors(allowlist, actual)
+        stale_key = next(iter(allowlist))
+        errors = gen.shared_allowlist_errors(allowlist, {p: owners for p, owners in allowlist.items() if p != stale_key})
         self.assertTrue(any("썩은 예외" in e and stale_key in e for e in errors), errors)
 
 

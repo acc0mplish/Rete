@@ -1,6 +1,43 @@
 # M2 게이트 검증 보고서
 
-**판정 보류.** 2026-12-27 M2-11(#52) 및 M2 Epic(#40)의 선행 증거는 `8143dd4` 스냅샷에 근거한다. 당시 진입 근거, 단계 값, 로컬 이슈 상태를 확인했다. PRD-697/704 로컬 산출물 증거를 아래에 기록했다. 최종 원격 CI·설치·실기기·Apple 서명과 제품 결정이 남았다. 판정 기준은 [PRD-3 §16](PRD-3-policy-entitlement.md), [M2-11 수용 기준 및 §2 체크리스트](M2-issues.md)다.
+**판정 보류.** 2026-12-27 M2-11(#52) 및 M2 Epic(#40)의 선행 증거는 `8143dd4` 스냅샷에 근거한다. 당시 진입 근거, 단계 값, 로컬 이슈 상태를 확인했다. PRD-886~889에서 전체 19개 프로필의 로컬 검증 결과를 갱신했다. 최종 원격 CI·설치·실기기·Apple 서명과 제품 결정이 남았다. 판정 기준은 [PRD-3 §16](PRD-3-policy-entitlement.md), [M2-11 수용 기준 및 §2 체크리스트](M2-issues.md)다.
+
+## 2026-12-30 KST · PRD-886~889 산출물 대조
+
+제품과 검증 코드의 기준은 `262e827e4eb96a78b0c7867659f5010dc0972c1b`이며 트리는 `c9354bebd58740aa9e57f3cce47af64b2ce3ef9e`이다. 로컬에서 실제로 빌드한 15개 데스크톱 패키지의 필수 포함 검사가 통과했고 제외 대상 위반은 0건이다. 이번 검증에는 Windows 네이티브 실행, 설치본 교체, 출시 서명과 원격 CI 결과가 포함되지 않는다.
+
+| 검증 대상 | 실행 환경 | 결과 |
+|---|---|---|
+| 필수 12개 | 아래 데스크톱 3종별 controller, agent, test-no-mic, test-no-terminal | 12개 통과, 제외 대상 위반 0건 |
+| 추가 full 3개 | macOS ARM64, Linux ARM64, Windows x86_64 GNU 교차 빌드 | 3개 통과, 제외 대상 위반 0건 |
+| 나머지 4개 | Android·iOS 시드와 바인딩 컴파일, 웹·중계 서버 시드 | 4개 통과 |
+| 음성 대조 | 별도 복사본의 agent-macos에 window_size.rs의 화면 전용 소유권 증거 추가 | 해당 프로필만 실패, 전체 명령 종료 코드 1 |
+
+### 원인과 수정
+
+`3648ecd7`에서 macOS agent가 컴파일한 소스 중 `windows_readiness.rs`와 `status/lock_on_end.rs`가 화면 전용 디렉터리의 잔여 파일로 잘못 분류됐다. 전자는 공통 CLI의 요청 분기이며 후자는 공통 상태 형식이다. 실제 Windows 설치 상태를 읽는 기능은 Windows full로 제한된다. 두 경로만 공용으로 선언해 [PRD-1 제7장](PRD-1-module-foundation.md)의 공유 경로가 13개에서 15개로 늘었다.
+
+- 수정 전에는 실제 패키징과 소유권·인벤토리 회귀 검사가 실패했다. 수정 후 같은 의존 목록과 세 운영체제의 새 agent 빌드에서 두 파일이 모두 공용으로 분류됐다. 별도 화면 전용 파일과 같은 디렉터리의 다른 파일은 계속 제외한다.
+- 61개 시드를 직전 커밋과 비교했다. 두 파일이 `core.host`의 host·agent와 `core.ui-shell`의 local에 들어간 6개 경로 값만 달라졌다. 역할 의존 표, 산출물 수집기, 패키지 거부 조건은 보존했다.
+- 소유권 3건, 인벤토리 23건, 패키징 13건, 단일 출처 28건, 개명 준비 31건과 업데이트 서명 스크립트 17건이 통과했다. Rust 모듈 기본·터미널 제외 구성 각 277건, TypeScript·Swift·Kotlin 바인딩에서 경로 15개와 등록 61개를 확인했다.
+
+### 판정과 재현
+
+`run_gates.py --baseline-ref main`의 기준은 `b157c15d`이다. XcodeGen으로 만든 프로젝트와 권한 파일이 소스 검사에 남았을 때 식별자 중복 15건이 감지됐다. 이 실행에서 생성한 파일 8개를 소스 트리 밖에 보관하고 검사 예외를 추가하지 않은 상태에서 14개가 모두 통과했다. 같은 소스의 역할 경로와 시드 동결 확인 후 아래 명령으로 검증했다. `$cells`에는 개별 빌드의 번들, 바인딩 결과와 패키징 매니페스트를 둔다.
+
+```sh
+python3 scripts/ci/profile_packaging.py --verify-artifacts --cells-root "$cells"
+python3 scripts/ci/run_profile_matrix.py --final --root . --artifacts-root "$cells" \
+  --out m0-17-final-matrix.json --enforce-gate --seed-freeze-verified
+```
+
+최종 결과는 19개 통과, 필수 12개 통과, 실패·미실행 0개다. `m0-17-final-matrix.json` SHA-256은 `a38ede7d9de06bb418444edeed60d91b83abcea8dfd99d3fe4d9dccc94c549a8`이다. 실행 파일과 패키지의 해시를 대조한 로컬 목록 `verified-profiles.json` SHA-256은 `ceafea4281749d5b07805f4387c0864ac6990f9576e0b916a2984286d8b6ea1e`이다.
+
+### 모바일 검증 범위
+
+XcodeGen 2.49.1과 Xcode 27.3에서 저장소의 Rust 빌드 단계로 새 시뮬레이터 라이브러리를 만들었다. 전용 iOS 시뮬레이터에서 기본 시험 135건이 통과했으며 생략은 0건이다. 이전에 별도로 추가해 실행한 합성 키체인 사례는 이 수에 포함하지 않았다.
+
+Android는 SDK와 NDK가 없는 환경에서 프로젝트 Kotlin 소스 24개 중 전체 파일 20개와 필요한 선언을 그대로 발췌한 4개를 JVM에서 컴파일했다. 기존 JUnit 21개 클래스의 172건과 두 공유 상태 진입점의 관리 등록부 왕복 시험이 통과했다. 정식 Android 앱 빌드, 실기기와 배포용 IPA 검증이 남았다.
 
 ## 2026-12-30 KST · PRD-766~768 모듈 이주와 호스트 세션 판정
 
@@ -95,8 +132,8 @@ M2 판정은 보류한다. 최종 SHA의 원격 CI, 실제 패키징·실기기�
 
 | 게이트 | 판정 및 증거 | 최종 확인 조건 |
 |---|---|---|
-| ① controller·agent·테스트 빌드 산출물 검사 0건 | **로컬 스테이징 통과.** 필수 12셀·유예 full 3셀에서 필수 포함 확인·제외 위반 0건. 유예 4셀은 시드 증거. 과거 `b5f1e5d` 패키징, `54d6a14` 테스트 빌드 게이트 안정화, `73c1a12` 크로스플랫폼 매니페스트 조정. 로컬 계약 검사 19셀, 게이트 12셀, 유예 7셀. [CI 워크플로](../../.github/workflows/ci.yml) | 최종 원격 CI의 실제 번들·패키징 매니페스트를 확보한다. Windows 네이티브 실행과 모바일 실기기 증거는 미확보다. `m0-17-final-matrix.json`에 12셀의 제외 검사 0건과 차단 결과, 전체 19셀의 실제 상태를 기록한다. 설치·제거·프로필 교체 후 제외 자산·서비스 잔존 0건을 플랫폼별 확인한다. |
-| ② capability 계약 | **로컬 통과.** 계약 12+8, 두 seed 훅 스위트 및 모듈 기본·test-no-terminal 각 276건 통과. 과거 `e844a50`의 신규 계약 테스트는 모듈 12개·링크 8개 통과 기록이 있다. 당시 모듈 전체 스위트는 lifecycle·entitlement seed 기대값 2건 실패했다. [계약 추적표 §3–5](M2-04-capability-contract-traceability.md) | 최종 SHA의 원격 계약·전체 스위트 증거를 확보한다. 로컬 등록·광고·거부·세션 판정과 Chrome에서 확인한 안내를 실제 원격 상대와의 연결에서도 대조한다. |
+| ① controller·agent·테스트 빌드 산출물 검사 0건 | **로컬 최종 매트릭스 통과.** PRD-886~889 기준 19/19, 필수 12/12, 데스크톱 패키지 15개 위반 0건. 대조본의 agent-macos만 실패했다. | [원격 CI](../../.github/workflows/ci.yml)의 최종 커밋별 번들과 매니페스트, Windows 네이티브 실행, 설치·제거·교체 후 잔여 검사와 모바일 실기기 증거가 필요하다. |
+| ② capability 계약 | **로컬 통과.** 계약 12+8, 두 seed 훅 스위트 및 모듈 기본·test-no-terminal 각 277건 통과. 과거 `e844a50`의 신규 계약 테스트는 모듈 12개·링크 8개 통과 기록이 있다. 당시 모듈 전체 스위트는 lifecycle·entitlement seed 기대값 2건 실패했다. [계약 추적표 §3–5](M2-04-capability-contract-traceability.md) | 최종 SHA의 원격 계약·전체 스위트 증거를 확보한다. 로컬 등록·광고·거부·세션 판정과 Chrome에서 확인한 안내를 실제 원격 상대와의 연결에서도 대조한다. |
 | ③ 리브랜딩 데이터 이주 | **로컬 부분 통과.** 감사 이주·서버 CLI 각 15건과 Docker 볼륨 5단계 통과. 과거 `6050afe`의 DB·감사 경로, 백업·충돌·롤백 및 fail-closed, 환경변수·도메인 검증 기록이 있다. 이후 `3926be3`에 모듈 소비자 구현이 들어갔다. [이주 보고서 §4·6](M2-07-data-migration-report.md) · [이주 설계](M2-migration-design.md) | 최종 SHA에서 설정·데이터 버전 상승/실패 복원·감사·비활성 모듈·다운그레이드, Windows ACL/서비스 계정, 최종 배포용 Docker 이미지와 볼륨, 설치·업그레이드 후 Rete 경로와 플랫폼 식별자를 확인한다. |
 | ④ macOS 공증·iOS 서명 | **외부 차단·미실행.** `87ae122`로 릴리스 경로를 연결했다. 서명된 패키지와 Apple 검증 결과는 미확보다. [서명 증거 §6–8](M2-10-evidence-report.md) | 승인된 릴리스에서 Developer ID/Hardened Runtime 서명, `codesign --verify --deep --strict`, `spctl --assess --type execute`, 앱·DMG `xcrun stapler validate` 및 깨끗한 Mac 설치·실행을 기록한다. iOS는 서명 IPA, 앱/확장 `codesign -dv`, 양쪽 프로비저닝 `security cms -D`, App Group, export·기기 설치/실행 및 게시 증거를 기록한다. 자격 증명 누락 시 unsigned 게시 차단 결과와 키 자료 비커밋 확인을 남긴다. |
 | ⑤ 식별자 단일 출처 | **로컬 통과, 최종 CI 미확인.** 14/14, unexpected 0, 부록 E 미해결 0. 과거 `1b205b4`로 차단 게이트 등록. `client/build-identity.json` 기준 로컬 8개 검사 실패 0, unexpected 0, 게이트 목록 14개를 확인했다. [빌드 식별자](../../client/build-identity.json) · [검사기](../../scripts/ci/check_identity_single_source.py) | 최종 SHA의 원격 14개 게이트와 단일 출처 음성 테스트, 빌드 소비 지점 및 실제 산출물의 ID 대조를 기록한다. `80272ea`에 개명 잔여 0건 기록이 있다. |
@@ -115,7 +152,7 @@ M2 판정은 보류한다. 최종 SHA의 원격 CI, 실제 패키징·실기기�
 | M2-05 #46 | CLOSED | 게이트 ⑤. [식별자 검사기](../../scripts/ci/check_identity_single_source.py) |
 | M2-06 #47 | CLOSED | `77d0249` 및 부록 E 전면 집행 보고가 있다. 기준 커밋에서 발견한 하네스와 문서의 개명 잔여 53건은 현재 Rete 경로와 테스트 기준으로 전환해 해소했다. wire·persisted·env·도메인·OS·자산은 최종 산출물과 행별 대조한다. [개명 보고서](M2-06-rename-gate-report.md) |
 | M2-07 #48 | CLOSED | 게이트 ③. [이주 보고서](M2-07-data-migration-report.md) |
-| M2-08 #49 | CLOSED | 게이트 ①. 과거 단계 값·정적 계약 확인. 필수 12셀·유예 full 3셀 실물 스테이징 통과, 유예 4셀 시드 확인. 최종 원격 CI와 설치·제거·교체 결과 대기. [매트릭스](../../crates/rete-module/seeds/profile_matrix.json) |
+| M2-08 #49 | CLOSED | 게이트 ①. 과거 단계 값·정적 계약 확인. 로컬 매트릭스 19/19, 필수 12/12, 제외 위반 0건과 대조본 거부 확인. 최종 원격 CI와 설치·제거·교체 결과 대기. [매트릭스](../../crates/rete-module/seeds/profile_matrix.json) |
 | M2-09 #50 | CLOSED | `2c2abc4` 기반 프로필 고정과 교차 프로필 거부. 실제 릴리스에서 데스크톱·Android·iOS의 `Rete_{version}_{profile}_{target}`, `Rete-update.json`, `rete-update-v1`, 자산 키·업로드·릴리스 노트·`SHA256SUMS.txt` 일치 및 같은 버전/타깃의 프로필별 충돌 0건 확인 필요. 기본판 브랜드 필드 거부와 화이트라벨 브랜드·프로필·채널 바인딩도 재검증한다. [업데이트 테스트](../../.github/scripts/sign-update.test.mjs) · [릴리스 워크플로](../../.github/workflows/release.yml) |
 | M2-10 #51 | CLOSED | 게이트 ④. [서명 보고서](M2-10-evidence-report.md) |
 | M2-11 #52 | OPEN | 보고서 작성. 최종 증거 및 완료 선언 보류. [수용 기준](M2-issues.md#m2-11-m2-게이트-검증-패키지) |

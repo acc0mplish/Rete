@@ -308,7 +308,6 @@ SPECS = {
     "Refusal": REFUSAL,
     "Notice": NOTICES,
 }
-
 # 소스 경로 소유. 가장 긴 접두가 이긴다. 공유 경로는 모듈을 여러 개 적는다.
 PATHS = """
 crates/rete-proto/src/*.rs core.proto
@@ -331,6 +330,8 @@ client/src-tauri/src/status.rs core.ui-shell core.host
 client/src-tauri/src/desktop_build.rs core.ui-shell core.host
 client/src-tauri/src/feature_status.rs core.ui-shell core.host
 client/src-tauri/src/feature_status/stream.rs core.ui-shell core.host
+client/src-tauri/src/windows_readiness.rs core.ui-shell core.host
+client/src-tauri/src/status/lock_on_end.rs core.ui-shell core.host
 client/src-tauri/src/awdl/ system.awdl
 client/src-tauri/src/clipboard.rs clipboard.backend
 client/src-tauri/src/clipboard/ clipboard.text-image
@@ -482,7 +483,6 @@ def build_owner_maps():
     for name, spec in SPECS.items():
         _ = spec
     return outs
-
 
 def parse_provisional():
     text = read(PRD1_PATH)
@@ -951,7 +951,7 @@ def pattern_match_count(pattern, files=None):
 
 def parse_shared_allowlist():
     text = read(PRD1_PATH)
-    marker = "공유 허용 목록 13건만 허용한다:"
+    marker = "공유 허용 목록 15건만 허용한다:"
     if marker not in text:
         errors.append("PRD-1: 공유 허용 목록 문장 없음")
         return {}
@@ -965,8 +965,8 @@ def parse_shared_allowlist():
         path = m.group(1)
         mods = {x.strip().strip("`") for x in re.split(r"[·,]", m.group(2)) if x.strip().strip("`")}
         out[path] = mods
-    if len(out) != 13:
-        errors.append(f"PRD-1 공유 허용 목록 {len(out)}건 (기대 13)")
+    if len(out) != 15:
+        errors.append(f"PRD-1 공유 허용 목록 {len(out)}건 (기대 15)")
     return out
 
 

@@ -256,6 +256,8 @@ EXACT_SHARED_ALLOWLIST = {
     "client/src-tauri/src/desktop_build.rs": {"core.ui-shell", "core.host"},
     "client/src-tauri/src/feature_status.rs": {"core.ui-shell", "core.host"},
     "client/src-tauri/src/feature_status/stream.rs": {"core.ui-shell", "core.host"},
+    "client/src-tauri/src/windows_readiness.rs": {"core.ui-shell", "core.host"},
+    "client/src-tauri/src/status/lock_on_end.rs": {"core.ui-shell", "core.host"},
 }
 AGENT_PATH_EXCEPTIONS = {
     "terminal": [
@@ -305,10 +307,8 @@ EXPECTED_SYNTHETIC = {
     },
 }
 
-
 def fail(message: str) -> None:
     raise SystemExit(f"FAIL: {message}")
-
 
 def unique(items: list[str]) -> list[str]:
     out: list[str] = []

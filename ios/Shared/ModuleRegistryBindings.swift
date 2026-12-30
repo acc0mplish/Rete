@@ -641,6 +641,8 @@ enum ModuleRegistryBindings {
                     "client/src-tauri/src/lib.rs",
                     "client/src-tauri/src/main.rs",
                     "client/src-tauri/src/status.rs",
+                    "client/src-tauri/src/status/lock_on_end.rs",
+                    "client/src-tauri/src/windows_readiness.rs",
                     "crates/rete-link/src/host/"
                 ],
                 controller: [],
@@ -652,6 +654,8 @@ enum ModuleRegistryBindings {
                     "client/src-tauri/src/lib.rs",
                     "client/src-tauri/src/main.rs",
                     "client/src-tauri/src/status.rs",
+                    "client/src-tauri/src/status/lock_on_end.rs",
+                    "client/src-tauri/src/windows_readiness.rs",
                     "client/src/modules/agent-entry.ts",
                     "client/src/modules/entries/terminal-agent.tsx"
                 ],
@@ -1063,6 +1067,8 @@ enum ModuleRegistryBindings {
                     "client/src-tauri/src/lib.rs",
                     "client/src-tauri/src/main.rs",
                     "client/src-tauri/src/status.rs",
+                    "client/src-tauri/src/status/lock_on_end.rs",
+                    "client/src-tauri/src/windows_readiness.rs",
                     "client/src/"
                 ],
                 server: []
