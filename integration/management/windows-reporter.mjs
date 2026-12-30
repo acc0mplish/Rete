@@ -11,7 +11,7 @@ export function openWindowsReporterState(path) {
   const ownership = openOwnerStore(path);
   let reader;
   try {
-    reader = new DatabaseSync(path, { readOnly: true });
+    reader = new DatabaseSync(path, { readOnly: true, timeout: 1000 });
     const read = reader.prepare(
       'SELECT binding FROM windows_reporter_owner WHERE installation = ? AND revision = ?',
     );

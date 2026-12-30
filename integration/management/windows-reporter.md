@@ -68,6 +68,7 @@ runner succeeds. Intermediate phases stay in memory. Restart reconciliation
 replaces the previous revision, including an abandoned run slot. In-flight
 network requests cannot be recalled. If the process stops between server
 acceptance and the SQLite commit, reconcile with the existing server receipt.
+The read-only SQLite connection waits up to 1000 ms on a lock, matching the owner connection.
 
 ## PRD-468 synthetic registry proof
 
