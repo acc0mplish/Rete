@@ -8,6 +8,7 @@ import { compareLogoutSession, openSessionChannel } from "./sessionChannel.ts";
 import type { ConsoleIdentity } from "./sessionChannel.ts";
 import { expiryDelay } from "./sessionExpiry.ts";
 import "./page.css";
+import "./portal.css";
 
 const CLIENTS = "#/manage/clients";
 const UNAVAILABLE: InventoryError = { status: 503, code: "unavailable" };
@@ -33,6 +34,8 @@ function Console() {
   const [logoutFailed, setLogoutFailed] = useState(false);
   const [sessionDeadline, setSessionDeadline] = useState<SessionDeadline | null>(null);
   const [expiryWarning, setExpiryWarning] = useState(false);
+  const [lightTheme, setLightTheme] = useState(() =>
+    typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: light)").matches === true);
   const identity = useRef<ConsoleIdentity | null>(null);
   const pendingLogout = useRef<ConsoleIdentity | null>(null);
   const request = useRef<AbortController | null>(null);
@@ -214,8 +217,21 @@ function Console() {
   const refresh = useCallback(() => void check("refresh"), [check]);
   const signIn = () => window.location.assign("/auth/login");
   const logout = () => void check(pendingLogout.current ? "retry" : "initial");
+  useEffect(() => {
+    if (import.meta.env.VITE_RETE_REDESIGN !== "1") return;
+    const media = window.matchMedia?.("(prefers-color-scheme: light)");
+    if (!media) return;
+    const update = () => setLightTheme(media.matches);
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
 
-  return <div hidden={!active} inert={!active}>
+  const redesign = import.meta.env.VITE_RETE_REDESIGN === "1";
+  return <div hidden={!active} inert={!active}
+    className={redesign ? "rete-portal" : undefined}
+    data-rete-redesign={redesign ? "portal" : undefined}
+    data-rete-theme={redesign ? (lightTheme ? "light" : "dark") : undefined}>
     <ManagementShell key={generation} inventory={inventory} liveSession={session} onRefreshSession={refresh}
       sessionRevision={active && !checking && !logoutFailed ? session.sessionRevision : undefined}
       backgroundCheck={checking === "background"}

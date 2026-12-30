@@ -1,0 +1,602 @@
+/*
+ * Opt-in title bar refresh — enabled only when <header> also has `.rete-titlebar`
+ * (TitleBar adds it when VITE_RETE_REDESIGN === "1"). Every rule is scoped to that
+ * class so the existing title bar and its styles stay untouched outside the opt-in.
+ *
+ * Visual language: compact dark-navy chrome (#0b111b), blue #3276dd for the active
+ * tab accent, yellow #ffe344 restrained to focus and small highlights. Layout, drag
+ * regions, overflow scrolling, close/settings/window actions stay owned by TitleBar.
+ */
+
+.titlebar.rete-titlebar {
+  --rt-bg: #0b111b;
+  --rt-bg-top: #0e1521;
+  --rt-surface: #172234;
+  --rt-surface-top: #1c2a40;
+  --rt-hover: rgba(255, 255, 255, 0.065);
+  --rt-press: rgba(255, 255, 255, 0.11);
+  --rt-line: rgba(255, 255, 255, 0.085);
+  --rt-line-strong: rgba(255, 255, 255, 0.14);
+  --rt-text: #eaf0f9;
+  --rt-text-2: #a5b4ca;
+  --rt-text-3: #73839a;
+  --rt-accent: #3276dd;
+  --rt-accent-text: #7fb2ff;
+  --rt-accent-soft: rgba(50, 118, 221, 0.18);
+  --rt-yellow: #ffe344;
+  --rt-focus: #ffe344;
+  --rt-close-hover: #d13438;
+  --titlebar-h: 42px;
+
+  position: relative;
+  gap: 0;
+  padding-left: 8px;
+  color: var(--rt-text);
+  background: linear-gradient(180deg, var(--rt-bg-top), var(--rt-bg));
+  border-bottom: 1px solid var(--rt-line);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.titlebar.rete-titlebar.native-buttons {
+  padding-left: 78px;
+}
+
+.titlebar.rete-titlebar ::selection {
+  background: var(--rt-accent-soft);
+}
+
+
+.titlebar.rete-titlebar .tabstrip {
+  gap: 2px;
+  padding: 0 6px 0 2px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+}
+
+.titlebar.rete-titlebar .tabstrip::-webkit-scrollbar {
+  display: none;
+}
+
+.titlebar.rete-titlebar .brand {
+  position: relative;
+  margin-right: 2px;
+  padding-right: 10px;
+}
+
+.titlebar.rete-titlebar .brand::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: 0;
+  width: 1px;
+  height: 16px;
+  background: var(--rt-line);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.titlebar.rete-titlebar .tab {
+  flex: 0 1 188px;
+  min-width: 96px;
+  height: 32px;
+  min-height: 32px;
+  gap: 2px;
+  padding: 0 4px 0 2px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--rt-text-2);
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: 0.005em;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease;
+}
+
+.titlebar.rete-titlebar .tab:not(.active):hover {
+  background: var(--rt-hover);
+  color: var(--rt-text);
+}
+
+.titlebar.rete-titlebar .tab.active {
+  isolation: isolate;
+  background: linear-gradient(180deg, var(--rt-surface-top), var(--rt-surface));
+  border-color: var(--rt-line);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 1px 2px rgba(0, 0, 0, 0.32);
+  color: var(--rt-text);
+  font-weight: 600;
+}
+
+.titlebar.rete-titlebar .tab.active::before {
+  display: none;
+}
+
+.titlebar.rete-titlebar .tab.active::after {
+  content: "";
+  position: absolute;
+  top: -1px;
+  left: 10px;
+  right: 10px;
+  height: 2px;
+  border-radius: 0 0 2px 2px;
+  background: linear-gradient(90deg, var(--rt-accent), #6ca4f5);
+  pointer-events: none;
+}
+
+.titlebar.rete-titlebar .tab.dragging {
+  z-index: 3;
+  border-color: var(--rt-accent);
+  background: var(--rt-surface);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42);
+  cursor: grabbing;
+}
+
+.titlebar.rete-titlebar .tab-select {
+  gap: 6px;
+  padding: 0 0 0 5px;
+  border-radius: 6px;
+}
+
+.titlebar.rete-titlebar .tab-icon {
+  width: 16px;
+  height: 16px;
+}
+
+.titlebar.rete-titlebar .tab-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.titlebar.rete-titlebar .tab-term {
+  color: var(--rt-text-3);
+}
+
+.titlebar.rete-titlebar .tab.active .tab-term {
+  color: var(--rt-accent-text);
+}
+
+.titlebar.rete-titlebar .tab .tab-term.waiting {
+  color: var(--rt-yellow);
+}
+
+.titlebar.rete-titlebar .tab-warn {
+  color: var(--rt-yellow);
+}
+
+.titlebar.rete-titlebar .tab-count {
+  color: var(--rt-text-3);
+}
+
+.titlebar.rete-titlebar .tab.active .tab-count {
+  color: var(--rt-accent-text);
+}
+
+.titlebar.rete-titlebar .tab-title {
+  font-weight: inherit;
+}
+
+.titlebar.rete-titlebar .home-tab {
+  flex: none;
+  min-width: 54px;
+  padding: 0 12px;
+  font-weight: 600;
+}
+
+.titlebar.rete-titlebar .tab.pinned {
+  flex: none;
+  width: 40px;
+  min-width: 40px;
+  padding: 0;
+}
+
+.titlebar.rete-titlebar .tab-close-device {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--rt-text-3);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.titlebar.rete-titlebar .tab-active-state {
+  color: var(--rt-accent-text);
+}
+
+.titlebar.rete-titlebar .tab-close {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  color: var(--rt-text-3);
+  transition:
+    opacity 0.1s ease,
+    background-color 0.1s ease,
+    color 0.1s ease;
+}
+
+.titlebar.rete-titlebar .tab.active .tab-close {
+  opacity: 0.75;
+}
+
+.titlebar.rete-titlebar .tab:hover .tab-close,
+.titlebar.rete-titlebar .tab.active:hover .tab-close,
+.titlebar.rete-titlebar .tab:focus-within .tab-close {
+  opacity: 1;
+}
+
+.titlebar.rete-titlebar .tab-close:hover {
+  background: var(--rt-press);
+  color: var(--rt-text);
+}
+
+.titlebar.rete-titlebar .tab-divider {
+  height: 16px;
+  margin: 0 4px;
+  background: var(--rt-line);
+}
+
+.titlebar.rete-titlebar .tab-add {
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  min-width: 30px;
+  min-height: 30px;
+  margin-left: 2px;
+  border-radius: 8px;
+  color: var(--rt-text-2);
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease;
+}
+
+.titlebar.rete-titlebar .tab-add:hover {
+  background: var(--rt-hover);
+  color: var(--rt-yellow);
+}
+
+.titlebar.rete-titlebar .tab-add:active {
+  background: var(--rt-press);
+}
+
+
+.titlebar.rete-titlebar .title-actions {
+  gap: 4px;
+  padding: 0 4px 0 6px;
+  border-left: 1px solid var(--rt-line);
+  margin-left: 4px;
+}
+
+.titlebar.rete-titlebar.native-buttons .title-actions,
+html.os-web .titlebar.rete-titlebar .title-actions {
+  padding-right: 10px;
+}
+
+.titlebar.rete-titlebar .pill-btn {
+  min-height: 28px;
+  gap: 6px;
+  padding: 0 9px;
+  border-radius: 8px;
+  color: var(--rt-text-2);
+  font-size: 12px;
+  font-weight: 500;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease,
+    border-color 0.14s ease;
+}
+
+.titlebar.rete-titlebar .pill-btn:hover {
+  background: var(--rt-hover);
+  color: var(--rt-text);
+}
+
+.titlebar.rete-titlebar .pill-btn.server {
+  border: 1px solid var(--rt-line);
+  font-variant-numeric: tabular-nums;
+}
+
+.titlebar.rete-titlebar .pill-btn.server:hover {
+  border-color: var(--rt-line-strong);
+  box-shadow: none;
+}
+
+.titlebar.rete-titlebar .pill-btn.warn {
+  border: 1px solid rgba(255, 227, 68, 0.35);
+  background: rgba(255, 227, 68, 0.1);
+  color: var(--rt-yellow);
+}
+
+.titlebar.rete-titlebar .pill-btn.warn:hover {
+  background: rgba(255, 227, 68, 0.16);
+  color: var(--rt-yellow);
+}
+
+.titlebar.rete-titlebar .pill-count {
+  background: var(--rt-yellow);
+  color: #16150a;
+}
+
+.titlebar.rete-titlebar .title-btn {
+  width: 30px;
+  height: 30px;
+  min-width: 30px;
+  min-height: 30px;
+  border-radius: 8px;
+  color: var(--rt-text-2);
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease;
+}
+
+.titlebar.rete-titlebar .title-btn:hover {
+  background: var(--rt-hover);
+  color: var(--rt-text);
+}
+
+.titlebar.rete-titlebar .title-btn.on {
+  background: var(--rt-accent-soft);
+  box-shadow: inset 0 0 0 1px rgba(50, 118, 221, 0.5);
+  color: #dce9ff;
+}
+
+.titlebar.rete-titlebar .title-btn svg {
+  transition: transform 0.16s ease;
+}
+
+.titlebar.rete-titlebar .title-btn.on svg {
+  transform: none;
+}
+
+.titlebar.rete-titlebar .title-btn:not(.on):hover svg {
+  transform: rotate(18deg);
+}
+
+.titlebar.rete-titlebar .title-dot {
+  top: 4px;
+  right: 4px;
+  background: var(--rt-yellow);
+  box-shadow: 0 0 0 2px var(--rt-bg);
+}
+
+
+.titlebar.rete-titlebar .win-btn {
+  width: 42px;
+  color: var(--rt-text-2);
+  transition:
+    background-color 0.1s ease,
+    color 0.1s ease;
+}
+
+.titlebar.rete-titlebar .win-btn:hover {
+  background: var(--rt-hover);
+  color: var(--rt-text);
+}
+
+.titlebar.rete-titlebar .win-btn:active {
+  background: var(--rt-press);
+}
+
+.titlebar.rete-titlebar .win-btn.close:hover {
+  background: var(--rt-close-hover);
+  color: #fff;
+}
+
+.titlebar.rete-titlebar .win-btn.close:active {
+  background: #b52c2f;
+  color: #fff;
+}
+
+
+.titlebar.rete-titlebar :is(button, .tab-select):focus-visible {
+  outline: 2px solid var(--rt-focus);
+  outline-offset: -2px;
+}
+
+.titlebar.rete-titlebar .tab:focus-within {
+  border-color: var(--rt-line-strong);
+}
+
+
+:root[data-theme="light"] .titlebar.rete-titlebar {
+  --rt-bg: #e9eff8;
+  --rt-bg-top: #f5f8fc;
+  --rt-surface: #ffffff;
+  --rt-surface-top: #ffffff;
+  --rt-hover: rgba(15, 23, 42, 0.06);
+  --rt-press: rgba(15, 23, 42, 0.1);
+  --rt-line: rgba(15, 23, 42, 0.1);
+  --rt-line-strong: rgba(15, 23, 42, 0.18);
+  --rt-text: #0f1a2e;
+  --rt-text-2: #475a74;
+  --rt-text-3: #6f8098;
+  --rt-accent-text: #1f5fbf;
+  --rt-accent-soft: rgba(50, 118, 221, 0.12);
+  --rt-focus: #1f5fbf;
+  background: linear-gradient(180deg, var(--rt-bg-top), var(--rt-bg));
+  border-bottom-color: var(--rt-line);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.6) inset;
+}
+
+:root[data-theme="light"] .titlebar.rete-titlebar .tab.active {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 1px 2px rgba(15, 23, 42, 0.1);
+}
+
+:root[data-theme="light"] .titlebar.rete-titlebar .tab.active::after {
+  background: linear-gradient(90deg, var(--rt-accent), #5c9af0);
+}
+
+:root[data-theme="light"] .titlebar.rete-titlebar .tab-icon svg {
+  color: inherit;
+}
+
+:root[data-theme="light"] .titlebar.rete-titlebar .tab-add:hover {
+  color: var(--rt-accent-text);
+}
+
+:root[data-theme="light"] .titlebar.rete-titlebar .tab-warn,
+:root[data-theme="light"] .titlebar.rete-titlebar .tab .tab-term.waiting {
+  color: #a3720a;
+}
+
+:root[data-theme="light"] .titlebar.rete-titlebar .pill-btn.warn {
+  border-color: rgba(180, 130, 10, 0.35);
+  background: rgba(255, 227, 68, 0.28);
+  color: #6b4f00;
+}
+
+:root[data-theme="light"] .titlebar.rete-titlebar .pill-btn.warn:hover {
+  background: rgba(255, 227, 68, 0.42);
+  color: #573f00;
+}
+
+:root[data-theme="light"] .titlebar.rete-titlebar .pill-count {
+  color: #241c00;
+}
+
+:root[data-theme="light"] .titlebar.rete-titlebar .title-btn.on {
+  background: var(--rt-accent-soft);
+  box-shadow: inset 0 0 0 1px rgba(50, 118, 221, 0.38);
+  color: var(--rt-accent-text);
+}
+
+:root[data-theme="light"] .titlebar.rete-titlebar .title-dot {
+  background: #d9a800;
+  box-shadow: 0 0 0 2px var(--rt-surface-top);
+}
+
+:root[data-theme="light"] .titlebar.rete-titlebar .tab.dragging {
+  background: var(--rt-surface);
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.16);
+}
+
+
+@media (max-width: 720px) {
+  .titlebar.rete-titlebar .tab {
+    flex-basis: 148px;
+    min-width: 88px;
+  }
+
+  .titlebar.rete-titlebar .tab-close-device {
+    display: none;
+  }
+}
+
+@media (max-width: 560px) {
+  .titlebar.rete-titlebar {
+    padding-left: 4px;
+  }
+
+  .titlebar.rete-titlebar.native-buttons {
+    padding-left: 78px;
+  }
+
+  .titlebar.rete-titlebar .tabstrip {
+    padding: 0 4px 0 0;
+  }
+
+  .titlebar.rete-titlebar .brand {
+    padding-right: 6px;
+  }
+
+  .titlebar.rete-titlebar .brand::after {
+    display: none;
+  }
+
+  .titlebar.rete-titlebar .tab {
+    flex-basis: 124px;
+    min-width: 72px;
+  }
+
+  .titlebar.rete-titlebar .home-tab {
+    min-width: 48px;
+    padding: 0 8px;
+  }
+
+  .titlebar.rete-titlebar .title-actions {
+    gap: 2px;
+    padding: 0 2px 0 4px;
+    margin-left: 0;
+  }
+
+  .titlebar.rete-titlebar .pill-btn {
+    padding: 0 6px;
+    gap: 4px;
+  }
+
+  .titlebar.rete-titlebar .title-btn {
+    width: 28px;
+    min-width: 28px;
+  }
+
+  .titlebar.rete-titlebar .win-btn {
+    width: 38px;
+  }
+}
+
+@media (pointer: coarse) {
+  .titlebar.rete-titlebar {
+    --titlebar-h: 48px;
+  }
+
+  .titlebar.rete-titlebar .tab {
+    height: auto;
+    min-height: 44px;
+  }
+
+  .titlebar.rete-titlebar :is(.tab-close, .tab-add, .title-btn, .pill-btn) {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .titlebar.rete-titlebar .tab-close {
+    width: 44px;
+    height: 44px;
+  }
+
+  .titlebar.rete-titlebar .win-btn {
+    min-width: 44px;
+  }
+
+  .titlebar.rete-titlebar .tab-close {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .titlebar.rete-titlebar *,
+  .titlebar.rete-titlebar *::before,
+  .titlebar.rete-titlebar *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+
+  .titlebar.rete-titlebar .title-btn svg,
+  .titlebar.rete-titlebar .title-btn:hover svg,
+  .titlebar.rete-titlebar .title-btn.on svg {
+    transform: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .titlebar.rete-titlebar {
+    border-bottom: 1px solid CanvasText;
+  }
+
+  .titlebar.rete-titlebar .tab.active {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+
+  .titlebar.rete-titlebar .tab.active::after {
+    background: Highlight;
+  }
+}

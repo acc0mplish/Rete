@@ -53,8 +53,10 @@ import {
 } from "./querySelection.ts";
 import { MAX_SELECTION, VERSION_CURSOR_EXPIRED_MESSAGE, VERSION_UNAVAILABLE_MESSAGE, useFleetSelection } from "./useFleetSelection.ts";
 import { useLoad } from "./useLoad.ts";
+import type { Lang } from "../../lib/i18n.ts";
 import "./klic.css";
 import "./shell.css";
+import "./roleWorkspace.css";
 
 declare const __RETE_MANAGEMENT_PREVIEW__: boolean;
 // Preview entry points do not set the live build's compile-time flag.
@@ -202,6 +204,267 @@ export function ManagementShell(props: ManagementShellProps) {
   }, [identity, navigation.browse, navigation.route, navigation.go]);
   return <ConsoleSession {...props} {...navigation} inventory={boundInventory} identity={identity} />;
 }
+
+function envFlag(read: () => boolean): boolean {
+  try {
+    return read();
+  } catch {
+    return false;
+  }
+}
+const REDESIGN_ENABLED = envFlag(() =>
+  typeof import.meta !== "undefined" && import.meta.env != null && import.meta.env.VITE_RETE_REDESIGN === "1");
+type WorkspaceLabels = {
+  readonly console: string;
+  readonly navAside: string;
+  readonly primaryNavAdmin: string;
+  readonly primaryNavEmployee: string;
+  readonly areasAdmin: string;
+  readonly areasEmployee: string;
+  readonly clients: string;
+  readonly organizationInfo: string;
+  readonly organizationContext: string;
+  readonly role: string;
+  readonly admin: string;
+  readonly employee: string;
+  readonly noAreas: string;
+  readonly workspaceAdmin: string;
+  readonly workspaceEmployee: string;
+  readonly synced: string;
+  readonly refresh: string;
+  readonly logout: string;
+  readonly scenarios: string;
+  readonly testData: string;
+  readonly language: string;
+  readonly korean: string;
+  readonly english: string;
+};
+const WORKSPACE_TEXT: Record<Lang, WorkspaceLabels> = {
+  ko: {
+    console: "조직 관리 콘솔",
+    navAside: "작업 공간 탐색",
+    primaryNavAdmin: "관리 메뉴",
+    primaryNavEmployee: "구성원 메뉴",
+    areasAdmin: "관리 영역",
+    areasEmployee: "내 작업 공간",
+    clients: "클라이언트",
+    organizationInfo: "조직 정보",
+    organizationContext: "현재 조직",
+    role: "역할",
+    admin: "관리자",
+    employee: "구성원",
+    noAreas: "허용된 작업 영역이 없습니다.",
+    workspaceAdmin: "관리자 작업 공간",
+    workspaceEmployee: "구성원 작업 공간",
+    synced: "갱신",
+    refresh: "새로고침",
+    logout: "로그아웃",
+    scenarios: "시나리오",
+    testData: "시험 데이터",
+    language: "언어",
+    korean: "한국어",
+    english: "English",
+  },
+  en: {
+    console: "Organization Admin",
+    navAside: "Workspace navigation",
+    primaryNavAdmin: "Admin navigation",
+    primaryNavEmployee: "Employee navigation",
+    areasAdmin: "Admin areas",
+    areasEmployee: "My workspace",
+    clients: "Clients",
+    organizationInfo: "Organization",
+    organizationContext: "Current organization",
+    role: "Role",
+    admin: "Admin",
+    employee: "Employee",
+    noAreas: "No work areas are available for this account.",
+    workspaceAdmin: "Admin workspace",
+    workspaceEmployee: "Employee workspace",
+    synced: "Synced",
+    refresh: "Refresh",
+    logout: "Sign out",
+    scenarios: "Scenarios",
+    testData: "Test data",
+    language: "Language",
+    korean: "한국어",
+    english: "English",
+  },
+};
+
+function standaloneLanguage(): Lang {
+  const tag = typeof navigator === "undefined" ? undefined : navigator.language;
+  return /^ko(?:-|$)/i.test(tag ?? "") ? "ko" : "en";
+}
+function useStandaloneLanguage(): readonly [Lang, ((next: Lang) => void) | undefined] {
+  const [lang, setLang] = useState<Lang>(standaloneLanguage);
+  return [lang, setLang];
+}
+type WorkspaceAreaId = "clients" | "organization";
+type WorkspaceArea = {
+  readonly id: WorkspaceAreaId;
+  readonly href: string;
+  readonly testId: string;
+  readonly label: string;
+  readonly icon: "clients" | "organization";
+};
+
+function roleText(labels: WorkspaceLabels, isAdmin: boolean) {
+  return {
+    role: isAdmin ? "admin" as const : "employee" as const,
+    name: isAdmin ? labels.admin : labels.employee,
+    workspace: isAdmin ? labels.workspaceAdmin : labels.workspaceEmployee,
+    areasHeading: isAdmin ? labels.areasAdmin : labels.areasEmployee,
+    navigation: isAdmin ? labels.primaryNavAdmin : labels.primaryNavEmployee,
+  };
+}
+function isWorkspaceAreaCurrent(id: WorkspaceAreaId, route: string): boolean {
+  return id === "clients" ? route.startsWith(CLIENTS) : route === ORGANIZATION;
+}
+function allowedWorkspaceAreas(account: ManagementSession, labels: WorkspaceLabels): WorkspaceArea[] {
+  const areas: WorkspaceArea[] = [];
+  if (account.permissions.clients) {
+    areas.push({ id: "clients", href: CLIENTS, testId: "nav-clients", label: labels.clients, icon: "clients" });
+  }
+  if (account.permissions.organization) {
+    areas.push({ id: "organization", href: ORGANIZATION, testId: "nav-organization",
+      label: labels.organizationInfo, icon: "organization" });
+  }
+  return areas;
+}
+function formatWorkspaceSyncedAt(value: string, lang: Lang): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat(lang === "ko" ? "ko-KR" : "en-US", {
+    dateStyle: "short", timeStyle: "medium", timeZone: "Asia/Seoul",
+  }).format(date);
+}
+
+function RoleWorkspaceSidebar({ account, route, labels, onNavigate }: {
+  account: ManagementSession;
+  route: string;
+  labels: WorkspaceLabels;
+  onNavigate: (hash: string) => void;
+}) {
+  const isAdmin = account.principal.role === "admin" || (previewControls && account.principal.role === "조직 관리자");
+  const text = roleText(labels, isAdmin);
+  const areas = allowedWorkspaceAreas(account, labels);
+  return (
+    <aside className="rete-ws-sidebar" aria-label={labels.navAside} data-testid="workspace-sidebar">
+      <div className="rete-ws-brand">
+        <svg className="rete-ws-logo" viewBox="0 0 40 40" width="34" height="34" aria-hidden="true">
+          <rect className="rete-ws-logo-bg" width="40" height="40" rx="9" />
+          <path className="rete-ws-logo-ink" d="M12 28V12h13l4 6-8 4 7 6M12 12l9 10-9 6"
+            strokeWidth="1.6" fill="none" strokeLinejoin="round" />
+          <path className="rete-ws-logo-nodes" d="M12 12h.01M25 12h.01M29 18h.01M21 22h.01M12 28h.01M28 28h.01"
+            strokeWidth="4.5" strokeLinecap="round" />
+        </svg>
+        <div><strong>Rete</strong><span>{labels.console}</span></div>
+      </div>
+      <div className="rete-ws-org">
+        <span className="rete-ws-org-icon"><Icon type="organization" /></span>
+        <div>
+          <span className="rete-ws-org-label">{labels.organizationContext}</span>
+          <strong>{account.organization.label}</strong>
+        </div>
+      </div>
+      <nav className="rete-ws-nav" aria-label={text.navigation} data-testid="workspace-nav">
+        <p className="rete-ws-nav-heading">{text.areasHeading}</p>
+        {areas.length === 0
+          ? <p className="rete-ws-nav-empty">{labels.noAreas}</p>
+          : areas.map(area => (
+            <a key={area.id} href={area.href} data-testid={area.testId}
+              aria-current={isWorkspaceAreaCurrent(area.id, route) ? "page" : undefined}
+              onClick={event => {
+                if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                event.preventDefault();
+                onNavigate(area.href);
+              }}>
+              <Icon type={area.icon} />
+              <span>{area.label}</span>
+            </a>
+          ))}
+      </nav>
+      <div className="rete-ws-role-card" data-role={text.role} data-testid="workspace-role">
+        <span className="rete-ws-role-icon"><Icon type={isAdmin ? "admin" : "employee"} /></span>
+        <div className="rete-ws-role-meta">
+          <span className="rete-ws-role-label">{labels.role}</span>
+          <strong>{text.name}</strong>
+          <span className="rete-ws-role-code">{account.principal.role}</span>
+        </div>
+      </div>
+    </aside>
+  );
+}
+
+function RoleWorkspaceHeader({
+  account, route, labels, lang, onLangChange, previewControls, scenarioControls, showScenarios,
+  onToggleScenarios, onRefresh, onLogout,
+}: {
+  account: ManagementSession;
+  route: string;
+  labels: WorkspaceLabels;
+  lang: Lang;
+  onLangChange?: (next: Lang) => void;
+  previewControls: boolean;
+  scenarioControls?: ReactNode;
+  showScenarios: boolean;
+  onToggleScenarios: () => void;
+  onRefresh: () => void;
+  onLogout: () => void;
+}) {
+  const isAdmin = account.principal.role === "admin" || (previewControls && account.principal.role === "조직 관리자");
+  const text = roleText(labels, isAdmin);
+  const areas = allowedWorkspaceAreas(account, labels);
+  const currentArea = areas.find(area => isWorkspaceAreaCurrent(area.id, route));
+  return (
+    <div className="rete-ws-toolbar" data-testid="workspace-header">
+      <div className="rete-ws-heading">
+        <span className="rete-ws-eyebrow">
+          {text.workspace}
+          {currentArea && <>
+            <span className="rete-ws-dot" aria-hidden="true">/</span>
+            <span>{currentArea.label}</span>
+          </>}
+        </span>
+        <div className="rete-ws-title-row">
+          <strong>{account.organization.label}</strong>
+          <span className="rete-ws-role-chip" data-role={text.role} data-testid="workspace-role-chip">
+            <Icon type={isAdmin ? "admin" : "employee"} />
+            {text.name}
+          </span>
+        </div>
+        <span className="rete-ws-principal">
+          {account.principal.label} <span aria-hidden="true">·</span> {account.principal.role}
+        </span>
+      </div>
+      <div className="rete-ws-actions">
+        <time className="rete-ws-synced" dateTime={account.syncedAt}>
+          {labels.synced} {formatWorkspaceSyncedAt(account.syncedAt, lang)} KST
+        </time>
+        {onLangChange && <div className="rete-ws-lang" role="group" aria-label={labels.language}
+          data-testid="workspace-language">
+          <button type="button" lang="ko" aria-pressed={lang === "ko"}
+            onClick={() => onLangChange("ko")}>{labels.korean}</button>
+          <button type="button" lang="en" aria-pressed={lang === "en"}
+            onClick={() => onLangChange("en")}>{labels.english}</button>
+        </div>}
+        {previewControls && scenarioControls && <>
+          <span className="rete-ws-badge">{labels.testData}</span>
+          <button type="button" className="rete-ws-button" data-testid="scenarios" aria-expanded={showScenarios}
+            aria-controls="rete-ms-scenarios" onClick={onToggleScenarios}>
+            {labels.scenarios} <span aria-hidden="true">{showScenarios ? "▴" : "▾"}</span>
+          </button>
+        </>}
+        <button type="button" className="rete-ws-button rete-ws-button--accent" data-testid="refresh"
+          onClick={onRefresh}><Icon type="refresh" />{labels.refresh}</button>
+        <button type="button" className="rete-ws-button rete-ws-button--quiet" data-testid="logout"
+          onClick={onLogout}><Icon type="logout" />{labels.logout}</button>
+      </div>
+    </div>
+  );
+}
+
 function ConsoleSession({
   inventory, identity, scenarioControls, blocked, liveSession, backgroundCheck, sessionExpiryWarning,
   onRefreshSession, sessionRevision, onSignIn, onLogout, route, browse, go,
@@ -211,6 +474,7 @@ function ConsoleSession({
   scenarioControls?: ReactNode;
   blocked?: LoginState;
 }) {
+  const [workspaceLang, setWorkspaceLang] = useStandaloneLanguage();
   const [myLoginsRefresh, setMyLoginsRefresh] = useState(0);
   const [staleLoginsSession, setStaleLoginsSession] = useState<string | null>(null);
   const [uncertainLoginsSession, setUncertainLoginsSession] = useState<string | null>(null);
@@ -284,6 +548,8 @@ function ConsoleSession({
     : error ? { kind: "error", error }
     : { kind: "checking" });
   const account = !error && session.kind === "ready" ? session.data : null;
+  const workspaceAccount = REDESIGN_ENABLED ? account : null;
+  const workspaceLabels = WORKSPACE_TEXT[workspaceLang];
   const canAssign = !previewControls && account?.principal.role === "admin" && account.permissions.organization;
   const canCompareGroups = canAssign && !!liveSession;
   const canBrowseUnassigned = canCompareGroups && account?.permissions.clients === true &&
@@ -416,52 +682,73 @@ function ConsoleSession({
     {concealed && <div className="rete-ms">
       <main className="rete-ms-main" style={{ gridColumn: "1 / -1" }}>{login(loginState)}</main>
     </div>}
-    <div className="rete-ms" hidden={concealed} inert={concealed} style={concealed ? { display: "none" } : undefined}>
-      <aside className="rete-ms-sidebar" aria-label="콘솔 탐색">
-        <div className="rete-ms-brand">
-          <svg viewBox="0 0 40 40" width="38" height="38" aria-hidden="true">
-            <rect className="rete-ms-brand-mark" width="40" height="40" rx="10" />
-            <path d="M12 28V12h13l4 6-8 4 7 6M12 12l9 10-9 6" stroke="currentColor" strokeWidth="1.6" fill="none" strokeLinejoin="round" />
-            <path d="M12 12h.01M25 12h.01M29 18h.01M21 22h.01M12 28h.01M28 28h.01" stroke="currentColor" strokeWidth="4.5" strokeLinecap="round" />
-          </svg>
-          <div><strong>Rete</strong><span>조직 관리 콘솔</span></div>
-        </div>
-        {account && <div className="rete-ms-workspace">
-          <span className="rete-ms-org-icon"><Icon type="organization" /></span>
-          <div><span>현재 조직</span><strong>{account.organization.label}</strong></div>
-        </div>}
-        <nav className="rete-ms-nav" aria-label="관리 메뉴">
-          {account?.permissions.clients && <a href={CLIENTS} data-testid="nav-clients"
-            onClick={event => {
-              if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-              event.preventDefault();
-              go(CLIENTS);
-            }}
-            aria-current={route.startsWith(CLIENTS) ? "page" : undefined}><Icon type="clients" />클라이언트</a>}
-          {account?.permissions.organization && <a href={ORGANIZATION} data-testid="nav-organization"
-            aria-current={organizationRoute ? "page" : undefined}><Icon type="organization" />조직 정보</a>}
-        </nav>
-      </aside>
+    <div className={workspaceAccount ? "rete-ms rete-ms--role-workspace" : "rete-ms"} hidden={concealed}
+      inert={concealed} style={concealed ? { display: "none" } : undefined}>
+      {workspaceAccount ? (
+        <RoleWorkspaceSidebar account={workspaceAccount} route={route} labels={workspaceLabels} onNavigate={go} />
+      ) : (
+        <aside className="rete-ms-sidebar" aria-label="콘솔 탐색">
+          <div className="rete-ms-brand">
+            <svg viewBox="0 0 40 40" width="38" height="38" aria-hidden="true">
+              <rect className="rete-ms-brand-mark" width="40" height="40" rx="10" />
+              <path d="M12 28V12h13l4 6-8 4 7 6M12 12l9 10-9 6" stroke="currentColor" strokeWidth="1.6" fill="none" strokeLinejoin="round" />
+              <path d="M12 12h.01M25 12h.01M29 18h.01M21 22h.01M12 28h.01M28 28h.01" stroke="currentColor" strokeWidth="4.5" strokeLinecap="round" />
+            </svg>
+            <div><strong>Rete</strong><span>조직 관리 콘솔</span></div>
+          </div>
+          {account && <div className="rete-ms-workspace">
+            <span className="rete-ms-org-icon"><Icon type="organization" /></span>
+            <div><span>현재 조직</span><strong>{account.organization.label}</strong></div>
+          </div>}
+          <nav className="rete-ms-nav" aria-label="관리 메뉴">
+            {account?.permissions.clients && <a href={CLIENTS} data-testid="nav-clients"
+              onClick={event => {
+                if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                event.preventDefault();
+                go(CLIENTS);
+              }}
+              aria-current={route.startsWith(CLIENTS) ? "page" : undefined}><Icon type="clients" />클라이언트</a>}
+            {account?.permissions.organization && <a href={ORGANIZATION} data-testid="nav-organization"
+              aria-current={organizationRoute ? "page" : undefined}><Icon type="organization" />조직 정보</a>}
+          </nav>
+        </aside>
+      )}
       <div className="rete-ms-body">
         <header className="rete-ms-controls">
-          <div className="rete-ms-toolbar">
-            <div className="rete-ms-context">
-              <strong>{account?.organization.label ?? "조직 관리 콘솔"}</strong>
-              {account && <span>{account.principal.label} <span aria-hidden="true">·</span> {account.principal.role}</span>}
+          {workspaceAccount ? (
+            <RoleWorkspaceHeader
+              account={workspaceAccount}
+              route={route}
+              labels={workspaceLabels}
+              lang={workspaceLang}
+              onLangChange={setWorkspaceLang}
+              previewControls={previewControls}
+              scenarioControls={scenarioControls}
+              showScenarios={showScenarios}
+              onToggleScenarios={() => setShowScenarios(open => !open)}
+              onRefresh={blocked ? onLogout : refresh}
+              onLogout={logout}
+            />
+          ) : (
+            <div className="rete-ms-toolbar">
+              <div className="rete-ms-context">
+                <strong>{account?.organization.label ?? "조직 관리 콘솔"}</strong>
+                {account && <span>{account.principal.label} <span aria-hidden="true">·</span> {account.principal.role}</span>}
+              </div>
+              <div className="rete-ms-actions">
+                {account && <time dateTime={account.syncedAt}>갱신 {formatSyncedAt.format(new Date(account.syncedAt))} KST</time>}
+                {previewControls && scenarioControls && <>
+                  <span className="rete-ms-badge">시험 데이터</span>
+                  <button type="button" data-testid="scenarios" aria-expanded={showScenarios}
+                    aria-controls="rete-ms-scenarios" onClick={() => setShowScenarios(open => !open)}>
+                    시나리오 <span aria-hidden="true">{showScenarios ? "▴" : "▾"}</span>
+                  </button>
+                </>}
+                <button type="button" data-testid="refresh" onClick={blocked ? onLogout : refresh}><Icon type="refresh" />새로고침</button>
+                {account && <button type="button" data-testid="logout" onClick={logout}>로그아웃</button>}
+              </div>
             </div>
-            <div className="rete-ms-actions">
-              {account && <time dateTime={account.syncedAt}>갱신 {formatSyncedAt.format(new Date(account.syncedAt))} KST</time>}
-              {previewControls && scenarioControls && <>
-                <span className="rete-ms-badge">시험 데이터</span>
-                <button type="button" data-testid="scenarios" aria-expanded={showScenarios}
-                  aria-controls="rete-ms-scenarios" onClick={() => setShowScenarios(open => !open)}>
-                  시나리오 <span aria-hidden="true">{showScenarios ? "▴" : "▾"}</span>
-                </button>
-              </>}
-              <button type="button" data-testid="refresh" onClick={blocked ? onLogout : refresh}><Icon type="refresh" />새로고침</button>
-              {account && <button type="button" data-testid="logout" onClick={logout}>로그아웃</button>}
-            </div>
-          </div>
+          )}
           {!previewControls && liveSession && account && !checking && route !== LOGIN &&
             sessionRevision && myLoginsSession && inventory.myLogins &&
             <MyLogins key={JSON.stringify([myLoginsSession, myLoginsRefresh])}
@@ -1178,11 +1465,14 @@ function DetailOverlay({ id, detail, assignmentEditor, assignmentReceipt, report
   );
 }
 
-function Icon({ type }: { type: "organization" | "clients" | "refresh" }) {
+function Icon({ type }: { type: "organization" | "clients" | "refresh" | "logout" | "admin" | "employee" }) {
   return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
     strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     {type === "organization" && <path d="M4 21h16M6 21V4h9v17m0-12h3v12M9 8h3m-3 4h3m-3 4h3" />}
     {type === "clients" && <path d="M4 5h16v11H4zM8 20h8m-4-4v4" />}
     {type === "refresh" && <path d="M20 7v5h-5M4 17v-5h5m-5 0a8 8 0 0 1 14-5l2 5M4 12l2 5a8 8 0 0 0 14-5" />}
+    {type === "logout" && <path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l5-5-5-5M15 12H4" />}
+    {type === "admin" && <path d="M12 3l7 3v5.2c0 4.4-2.8 7.9-7 9.8-4.2-1.9-7-5.4-7-9.8V6l7-3zM9.2 12l2 2 3.6-3.8" />}
+    {type === "employee" && <path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM5 20c.6-3.3 3.2-5 7-5s6.4 1.7 7 5" />}
   </svg>;
 }

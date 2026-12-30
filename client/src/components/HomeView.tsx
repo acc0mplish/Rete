@@ -1,19 +1,23 @@
 // 桌面端把本机和连接表单并列；控制端没有被控服务，用相同位置展示最近连接。
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { api, type HostState } from "../lib/api";
 import { fmtCode, hostAction } from "../lib/actions";
-import { useT, type MsgKey } from "../lib/i18n";
+import { selectLanguage, useLang, useT, type MsgKey } from "../lib/i18n";
 import { problemText } from "../lib/messages";
 import { store, useStore } from "../lib/store";
 import { ConnectCard } from "./ConnectCard";
 import { DeviceList } from "./DeviceList";
-import { IconCheck, IconChevron, IconCopy, IconLock, IconMonitor, IconRefresh, IconShieldCheck, IconTerminal, IconWarn } from "./Icons";
+import { IconCheck, IconChevron, IconCopy, IconGlobe, IconLock, IconMonitor, IconRefresh, IconSettings, IconShieldCheck, IconTerminal, IconWarn } from "./Icons";
 import { ServiceNotice } from "./ServiceNotice";
 import { PairingCode } from "./PairingCode";
+import { SimpleHome } from "./SimpleHome";
 import { AccessToggle } from "./SettingsView";
 import { loadModuleEntry, type TerminalEntry } from "../modules/runtime";
 import { localToolPreferences } from "../lib/local-tool-preferences";
 import { localToolAvailable, localToolEnabled, useLocalToolEnabled } from "../modules/local-tools";
+import "./reteDesign.css";
+import "./reteHome.css";
 const LocalTerminals = lazy(() => loadModuleEntry<TerminalEntry>("terminal").then((m) => ({ default: m.LocalView })));
 const HomeQuickTools = import.meta.env.VITE_RETE_HOME === "1"
   ? lazy(() => import("./HomeQuickTools").then((m) => ({ default: m.HomeQuickTools }))) : null;
@@ -26,17 +30,39 @@ if (loadHistory && typeof window !== "undefined" && localToolAvailable("ui.histo
   const unsubscribe = localToolPreferences().subscribe(activate);
   activate();
 }
+const REDESIGN = import.meta.env.VITE_RETE_REDESIGN === "1";
+type UiMode = "simple" | "pro";
+const UI_MODE_KEY = "rete.ui.mode.v1";
+
+function readUiMode(): UiMode {
+  try {
+    return globalThis.localStorage?.getItem(UI_MODE_KEY) === "simple" ? "simple" : "pro";
+  } catch {
+    return "pro";
+  }
+}
+
 export function HomeView() {
   const t = useT();
+  const lang = useLang();
   const homeEnabled = useLocalToolEnabled("ui.home");
   const historyEnabled = useLocalToolEnabled("ui.history");
   const host = useStore((s) => s.host);
   const root = useRef<HTMLDivElement>(null);
+  const [uiMode, setUiMode] = useState<UiMode>(() => (REDESIGN ? readUiMode() : "pro"));
+  const [actionTarget, setActionTarget] = useState<HTMLElement | null>(null);
   const showHost = !!api.host && (host === null || host.available);
+  // The shared title bar already renders the Rete mark and Settings; host only the extra home controls there.
+  useLayoutEffect(() => {
+    if (!REDESIGN || typeof document === "undefined") return;
+    setActionTarget(document.querySelector<HTMLElement>(".rete-titlebar .title-actions"));
+  }, []);
   // 跟手的高光只在主页、精确指针移动时更新。不要把帧循环或监听器留给远程画面。
   useEffect(() => {
-    const home = root.current!;
-    const mark = home.querySelector<HTMLElement>(".crystal-mark")!;
+    if (REDESIGN) return;
+    const home = root.current;
+    const mark = home?.querySelector<HTMLElement>(".crystal-mark");
+    if (!home || !mark) return;
     const motion = matchMedia("(prefers-reduced-motion: no-preference) and (hover: hover)");
     let frame = 0;
     const move = (e: PointerEvent) => {
@@ -68,23 +94,126 @@ export function HomeView() {
       home.removeEventListener("pointerleave", reset);
     };
   }, []);
+  if (!REDESIGN) {
+    return (
+      <div className="home" ref={root}>
+        <div className={`home-inner ${showHost ? "with-host" : "controller-only"}`}>
+          <div className="connect-scroll"><ConnectCard /></div>
+          <aside className="device-pane glass-panel">
+            <div className="device-scroll">
+              {showHost && <ThisDevice host={host} />}
+              {HomeQuickTools && homeEnabled && <Suspense fallback={null}><HomeQuickTools /></Suspense>}
+              <DeviceList />
+              {LocalHistory && historyEnabled && <Suspense fallback={null}><LocalHistory /></Suspense>}
+              {showHost && host?.runtime === "running" && host.controllers.length === 0 && (
+                <p className="card-foot"><IconLock size={19} />{t("host.share")}</p>
+              )}
+            </div>
+          </aside>
+        </div>
+      </div>
+    );
+  }
+  const ko = lang === "ko";
+  const standalone = api.kind !== "desktop";
+  const chooseUiMode = (next: UiMode) => {
+    setUiMode(next);
+    try { globalThis.localStorage.setItem(UI_MODE_KEY, next); } catch { /* The choice still applies to this view. */ }
+  };
+  const changeLanguage = (next: "ko" | "en") => {
+    if (lang === next) return;
+    void selectLanguage(next, api);
+  };
+  const controls = (
+    <>
+      {standalone && (
+        <div className="rete-lang" role="group" aria-label={ko ? "언어" : "Language"}>
+          <IconGlobe size={15} aria-hidden="true" />
+          <button type="button" lang="ko" aria-pressed={lang === "ko"} aria-label="한국어"
+            className={lang === "ko" ? "active" : ""} onClick={() => changeLanguage("ko")}>한국어</button>
+          <button type="button" lang="en" aria-pressed={lang === "en"} aria-label="English"
+            className={lang === "en" ? "active" : ""} onClick={() => changeLanguage("en")}>EN</button>
+        </div>
+      )}
+      <div className="rete-segmented" role="group" aria-label={ko ? "앱 화면 모드" : "App layout mode"}>
+        <button type="button" data-testid="app-ui-mode-simple" aria-pressed={uiMode === "simple"}
+          className={uiMode === "simple" ? "active" : ""} onClick={() => chooseUiMode("simple")}>
+          {ko ? "심플" : "Simple"}
+        </button>
+        <button type="button" data-testid="app-ui-mode-pro" aria-pressed={uiMode === "pro"}
+          className={uiMode === "pro" ? "active" : ""} onClick={() => chooseUiMode("pro")}>
+          {ko ? "프로" : "Pro"}
+        </button>
+      </div>
+    </>
+  );
   return (
-    <div className="home" ref={root}>
-      <div className={`home-inner ${showHost ? "with-host" : "controller-only"}`}>
-        <div className="connect-scroll"><ConnectCard /></div>
-        <aside className="device-pane glass-panel">
-          <div className="device-scroll">
-            {showHost && <ThisDevice host={host} />}
-            {HomeQuickTools && homeEnabled && <Suspense fallback={null}><HomeQuickTools /></Suspense>}
-            <DeviceList />
-            {LocalHistory && historyEnabled && <Suspense fallback={null}><LocalHistory /></Suspense>}
-            {showHost && host?.runtime === "running" && host.controllers.length === 0 && (
-              <p className="card-foot"><IconLock size={19} />{t("host.share")}</p>
+    <div className="home rete-next" ref={root}>
+      {actionTarget ? (
+        createPortal(
+          <div className="rete-home-actions" data-tauri-drag-region="false">{controls}</div>,
+          actionTarget,
+        )
+      ) : (
+        <header className="rete-top">
+          <div className="rete-top-actions">{controls}</div>
+        </header>
+      )}
+      {uiMode === "simple" ? (
+        <div className="rete-simple">
+          {showHost && <SimpleHostBar host={host} />}
+          <div className="rete-simple-body"><SimpleHome /></div>
+        </div>
+      ) : (
+        <div className="rete-pro">
+          <aside className="rete-side" aria-label={ko ? "기기 라이브러리" : "Device library"}>
+            <div className="rete-side-scroll">
+              <DeviceList />
+              {HomeQuickTools && homeEnabled && <Suspense fallback={null}><HomeQuickTools /></Suspense>}
+            </div>
+            <button type="button" className="rete-side-settings" onClick={() => store.openSettings()}>
+              <IconSettings size={17} aria-hidden="true" />
+              <span>{t("settings.title")}</span>
+            </button>
+          </aside>
+          <div className="rete-main">
+            <div className={`rete-main-grid ${showHost ? "" : "single"}`}>
+              {showHost && <div className="rete-col"><ThisDevice host={host} /></div>}
+              <div className="rete-col"><ConnectCard /></div>
+            </div>
+            {LocalHistory && historyEnabled && (
+              <div className="rete-history">
+                <Suspense fallback={null}><LocalHistory /></Suspense>
+              </div>
             )}
           </div>
-        </aside>
-      </div>
+        </div>
+      )}
     </div>
+  );
+}
+
+function SimpleHostBar({ host }: { host: HostState | null }) {
+  const t = useT();
+  const status = hostStatus(host);
+  return (
+    <section className="rete-simple-host" aria-label={t("host.title")}>
+      <div className="rete-simple-host-head">
+        <span className="rete-simple-host-label"><IconMonitor size={16} aria-hidden="true" />{t("host.title")}</span>
+        <span className={`status-pill ${status.tone}`}><span className="dot" />{t(status.label)}</span>
+      </div>
+      {host && host.controllers.length > 0 && <Controllers host={host} />}
+      {host?.pairingLocked && (
+        <div className="alert warn" role="alert">
+          <IconWarn size={16} />
+          <span className="alert-text">{t("host.pairingLocked")}</span>
+          <button className="ghost-btn small" onClick={() => hostAction({ cmd: "newPairing" })}>
+            {t("host.pairingLockedAction")}
+          </button>
+        </div>
+      )}
+      {host && <HostAlerts host={host} />}
+    </section>
   );
 }
 type Tone = "good" | "warn" | "bad" | "muted";

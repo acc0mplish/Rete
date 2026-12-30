@@ -1,0 +1,606 @@
+/* Rete · shared design tokens for the redesigned desktop views and public portals.
+ *
+ * Everything is scoped under .rete-next / .rete-public so existing styles outside
+ * the opt-in never change. Dark navy is the default; an explicit light theme is
+ * enabled by <html data-theme="light">. No external fonts or packages.
+ */
+
+.rete-next,
+.rete-public {
+  /* Core palette */
+  --rn-bg: #0b111b;
+  --rn-panel: #111a28;
+  --rn-line: #253044;
+  --rn-text: #f1f5fc;
+  --rn-muted: #9eacc0;
+  --rn-blue: #3276dd;
+  --rn-yellow: #ffe344;
+
+  /* Surfaces and dividers */
+  --rn-panel-2: #162235;
+  --rn-panel-hover: #1a2940;
+  --rn-line-strong: #34435c;
+  --rn-overlay: rgb(3 7 14 / 0.72);
+
+  /* Ink on accents and interactive states */
+  --rn-on-blue: #ffffff;
+  --rn-on-yellow: #161b00;
+  --rn-link: #8fb8ff;
+  --rn-focus: #8ab4ff;
+  --rn-blue-hover: #4686e9;
+  --rn-blue-soft: rgb(50 118 221 / 0.16);
+  --rn-yellow-soft: rgb(255 227 68 / 0.14);
+  --rn-hover: rgb(241 245 252 / 0.05);
+  --rn-press: rgb(241 245 252 / 0.1);
+  --rn-selection: rgb(50 118 221 / 0.42);
+
+  /* Status */
+  --rn-good: #46d39a;
+  --rn-good-soft: rgb(70 211 154 / 0.14);
+  --rn-warn: #ffd166;
+  --rn-warn-soft: rgb(255 209 102 / 0.14);
+  --rn-danger: #ff7b7b;
+  --rn-danger-soft: rgb(255 123 123 / 0.14);
+
+  /* Typography (Korean + English) */
+  --rn-font:
+    Pretendard, "Pretendard Variable", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo",
+    "Noto Sans KR", "Malgun Gothic", "Segoe UI", system-ui, sans-serif;
+  --rn-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  --rn-text-xs: 0.75rem;
+  --rn-text-sm: 0.8125rem;
+  --rn-text-md: 0.875rem;
+  --rn-text-lg: 1rem;
+  --rn-text-xl: 1.25rem;
+  --rn-text-2xl: 1.5rem;
+  --rn-leading: 1.5;
+  --rn-leading-tight: 1.25;
+
+  /* Spacing and layout */
+  --rn-space-1: 4px;
+  --rn-space-2: 8px;
+  --rn-space-3: 12px;
+  --rn-space-4: 16px;
+  --rn-space-5: 20px;
+  --rn-space-6: 24px;
+  --rn-space-8: 32px;
+  --rn-gutter: clamp(16px, 3vw, 32px);
+  --rn-header-h: 56px;
+  --rn-content-max: 1200px;
+  --rn-control-h: 34px;
+
+  /* Restrained radii and elevation */
+  --rn-radius-sm: 4px;
+  --rn-radius: 6px;
+  --rn-radius-lg: 10px;
+  --rn-radius-pill: 999px;
+  --rn-shadow: 0 12px 32px rgb(0 0 0 / 0.35);
+  --rn-shadow-sm: 0 2px 8px rgb(0 0 0 / 0.24);
+
+  /* Motion */
+  --rn-ease: cubic-bezier(0.2, 0.76, 0.22, 1);
+  --rn-dur-fast: 120ms;
+  --rn-dur: 180ms;
+
+  color-scheme: dark;
+  font-family: var(--rn-font);
+  font-size: var(--rn-text-md);
+  line-height: var(--rn-leading);
+  color: var(--rn-text);
+  background: var(--rn-bg);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  accent-color: var(--rn-blue);
+}
+
+:root[data-theme="light"] .rete-next,
+:root[data-theme="light"] .rete-public {
+  color-scheme: light;
+  --rn-bg: #f3f6fb;
+  --rn-panel: #ffffff;
+  --rn-line: #d5deeb;
+  --rn-text: #0c1626;
+  --rn-muted: #52617a;
+  --rn-blue: #2563cc;
+  --rn-yellow: #ffe344;
+  --rn-panel-2: #f7f9fd;
+  --rn-panel-hover: #eaf1fa;
+  --rn-line-strong: #b8c4d6;
+  --rn-overlay: rgb(12 22 38 / 0.42);
+  --rn-on-blue: #ffffff;
+  --rn-on-yellow: #161b00;
+  --rn-link: #1f5fc9;
+  --rn-focus: #2563cc;
+  --rn-blue-hover: #1d54b3;
+  --rn-blue-soft: rgb(37 99 204 / 0.1);
+  --rn-yellow-soft: rgb(240 207 22 / 0.2);
+  --rn-hover: rgb(12 22 38 / 0.05);
+  --rn-press: rgb(12 22 38 / 0.1);
+  --rn-selection: rgb(37 99 204 / 0.2);
+  --rn-good: #0f7b4f;
+  --rn-good-soft: rgb(15 123 79 / 0.1);
+  --rn-warn: #8a5a00;
+  --rn-warn-soft: rgb(245 180 0 / 0.16);
+  --rn-danger: #b32636;
+  --rn-danger-soft: rgb(179 38 54 / 0.1);
+  --rn-shadow: 0 12px 30px rgb(15 32 58 / 0.1);
+  --rn-shadow-sm: 0 2px 8px rgb(15 32 58 / 0.08);
+}
+
+/* ── Scoped reset and shared typography ─────────────────────────────── */
+
+.rete-next *,
+.rete-next *::before,
+.rete-next *::after,
+.rete-public *,
+.rete-public *::before,
+.rete-public *::after {
+  box-sizing: border-box;
+}
+
+.rete-next ::selection,
+.rete-public ::selection {
+  background: var(--rn-selection);
+  color: var(--rn-text);
+}
+
+.rete-next h1,
+.rete-next h2,
+.rete-next h3,
+.rete-next h4,
+.rete-next p,
+.rete-public h1,
+.rete-public h2,
+.rete-public h3,
+.rete-public h4,
+.rete-public p {
+  margin: 0;
+}
+
+.rete-next h1,
+.rete-next h2,
+.rete-next h3,
+.rete-next h4,
+.rete-public h1,
+.rete-public h2,
+.rete-public h3,
+.rete-public h4 {
+  color: var(--rn-text);
+  font-weight: 650;
+  line-height: var(--rn-leading-tight);
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.rete-next h1,
+.rete-public h1 {
+  font-size: clamp(1.375rem, 1.1rem + 1vw, 1.75rem);
+}
+
+.rete-next h2,
+.rete-public h2 {
+  font-size: var(--rn-text-xl);
+}
+
+.rete-next h3,
+.rete-public h3 {
+  font-size: var(--rn-text-lg);
+}
+
+.rete-next h4,
+.rete-public h4 {
+  font-size: var(--rn-text-md);
+}
+
+.rete-next p,
+.rete-public p {
+  line-height: var(--rn-leading);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.rete-next small,
+.rete-public small {
+  font-size: var(--rn-text-xs);
+  color: var(--rn-muted);
+}
+
+.rete-next a,
+.rete-public a {
+  color: var(--rn-link);
+  text-decoration: none;
+  text-underline-offset: 3px;
+}
+
+.rete-next a:hover,
+.rete-public a:hover {
+  text-decoration: underline;
+}
+
+.rete-next code,
+.rete-next kbd,
+.rete-next pre,
+.rete-public code,
+.rete-public kbd,
+.rete-public pre {
+  font-family: var(--rn-mono);
+  font-size: 0.92em;
+}
+
+.rete-next img,
+.rete-next svg,
+.rete-public img,
+.rete-public svg {
+  max-width: 100%;
+}
+
+.rete-next img,
+.rete-public img {
+  height: auto;
+}
+
+.rete-next button,
+.rete-next input,
+.rete-next select,
+.rete-next textarea,
+.rete-public button,
+.rete-public input,
+.rete-public select,
+.rete-public textarea {
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+}
+
+.rete-next button,
+.rete-public button {
+  cursor: pointer;
+}
+
+.rete-next button:disabled,
+.rete-public button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.rete-next table,
+.rete-public table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.rete-next th,
+.rete-public th {
+  color: var(--rn-muted);
+  font-size: var(--rn-text-xs);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-align: left;
+  text-transform: uppercase;
+}
+
+.rete-next td,
+.rete-next th,
+.rete-public td,
+.rete-public th {
+  padding: var(--rn-space-2) var(--rn-space-3);
+  border-bottom: 1px solid var(--rn-line);
+  vertical-align: middle;
+}
+
+/* ── Keyboard focus ─────────────────────────────────────────────────── */
+
+.rete-next :focus-visible,
+.rete-public :focus-visible {
+  outline: 2px solid var(--rn-focus);
+  outline-offset: 2px;
+  border-radius: var(--rn-radius-sm);
+}
+
+.rete-next :focus:not(:focus-visible),
+.rete-public :focus:not(:focus-visible) {
+  outline: none;
+}
+
+/* ── Shared primitives (optional helpers for opt-in pages) ──────────── */
+
+.rete-next .rn-container,
+.rete-public .rn-container {
+  width: 100%;
+  max-width: var(--rn-content-max);
+  margin-inline: auto;
+  padding-inline: var(--rn-gutter);
+}
+
+.rete-next .rn-card,
+.rete-public .rn-card {
+  background: var(--rn-panel);
+  border: 1px solid var(--rn-line);
+  border-radius: var(--rn-radius-lg);
+  box-shadow: var(--rn-shadow-sm);
+}
+
+.rete-next .rn-divider,
+.rete-public .rn-divider {
+  height: 1px;
+  border: 0;
+  margin: 0;
+  background: var(--rn-line);
+}
+
+.rete-next .rn-btn,
+.rete-public .rn-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--rn-space-2);
+  min-height: var(--rn-control-h);
+  padding: 0 var(--rn-space-4);
+  border: 1px solid var(--rn-line);
+  border-radius: var(--rn-radius);
+  background: var(--rn-panel);
+  color: var(--rn-text);
+  font-size: var(--rn-text-sm);
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  text-decoration: none;
+  transition:
+    background-color var(--rn-dur-fast) var(--rn-ease),
+    border-color var(--rn-dur-fast) var(--rn-ease),
+    color var(--rn-dur-fast) var(--rn-ease);
+}
+
+.rete-next .rn-btn:hover:not(:disabled),
+.rete-public .rn-btn:hover:not(:disabled) {
+  background: var(--rn-panel-hover);
+  border-color: var(--rn-line-strong);
+  text-decoration: none;
+}
+
+.rete-next .rn-btn:active:not(:disabled),
+.rete-public .rn-btn:active:not(:disabled) {
+  background: var(--rn-press);
+}
+
+.rete-next .rn-btn--primary,
+.rete-public .rn-btn--primary {
+  background: var(--rn-blue);
+  border-color: var(--rn-blue);
+  color: var(--rn-on-blue);
+}
+
+.rete-next .rn-btn--primary:hover:not(:disabled),
+.rete-public .rn-btn--primary:hover:not(:disabled) {
+  background: var(--rn-blue-hover);
+  border-color: var(--rn-blue-hover);
+}
+
+.rete-next .rn-btn--accent,
+.rete-public .rn-btn--accent {
+  background: var(--rn-yellow);
+  border-color: var(--rn-yellow);
+  color: var(--rn-on-yellow);
+}
+
+.rete-next .rn-btn--accent:hover:not(:disabled),
+.rete-public .rn-btn--accent:hover:not(:disabled) {
+  background: #f5da2b;
+  border-color: #f5da2b;
+}
+
+.rete-next .rn-btn--ghost,
+.rete-public .rn-btn--ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--rn-muted);
+}
+
+.rete-next .rn-btn--ghost:hover:not(:disabled),
+.rete-public .rn-btn--ghost:hover:not(:disabled) {
+  background: var(--rn-hover);
+  border-color: transparent;
+  color: var(--rn-text);
+}
+
+.rete-next .rn-btn--sm,
+.rete-public .rn-btn--sm {
+  min-height: 28px;
+  padding: 0 var(--rn-space-3);
+  font-size: var(--rn-text-xs);
+}
+
+.rete-next .rn-input,
+.rete-next .rn-select,
+.rete-next .rn-textarea,
+.rete-public .rn-input,
+.rete-public .rn-select,
+.rete-public .rn-textarea {
+  width: 100%;
+  min-height: var(--rn-control-h);
+  padding: 0 var(--rn-space-3);
+  border: 1px solid var(--rn-line);
+  border-radius: var(--rn-radius);
+  background: var(--rn-bg);
+  color: var(--rn-text);
+  font-size: var(--rn-text-sm);
+  transition:
+    border-color var(--rn-dur-fast) var(--rn-ease),
+    background-color var(--rn-dur-fast) var(--rn-ease);
+}
+
+.rete-next .rn-textarea,
+.rete-public .rn-textarea {
+  min-height: 96px;
+  padding: var(--rn-space-2) var(--rn-space-3);
+  line-height: var(--rn-leading);
+  resize: vertical;
+}
+
+.rete-next .rn-input::placeholder,
+.rete-next .rn-textarea::placeholder,
+.rete-public .rn-input::placeholder,
+.rete-public .rn-textarea::placeholder {
+  color: var(--rn-muted);
+  opacity: 0.75;
+}
+
+.rete-next .rn-input:hover,
+.rete-next .rn-select:hover,
+.rete-next .rn-textarea:hover,
+.rete-public .rn-input:hover,
+.rete-public .rn-select:hover,
+.rete-public .rn-textarea:hover {
+  border-color: var(--rn-line-strong);
+}
+
+.rete-next .rn-input:focus-visible,
+.rete-next .rn-select:focus-visible,
+.rete-next .rn-textarea:focus-visible,
+.rete-public .rn-input:focus-visible,
+.rete-public .rn-select:focus-visible,
+.rete-public .rn-textarea:focus-visible {
+  border-color: var(--rn-focus);
+  outline-offset: 1px;
+}
+
+.rete-next .rn-badge,
+.rete-public .rn-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--rn-space-1);
+  padding: 2px var(--rn-space-2);
+  border: 1px solid var(--rn-line);
+  border-radius: var(--rn-radius-pill);
+  background: var(--rn-panel-2);
+  color: var(--rn-muted);
+  font-size: var(--rn-text-xs);
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.rete-next .rn-badge--blue,
+.rete-public .rn-badge--blue {
+  border-color: transparent;
+  background: var(--rn-blue-soft);
+  color: var(--rn-link);
+}
+
+.rete-next .rn-badge--yellow,
+.rete-public .rn-badge--yellow {
+  border-color: transparent;
+  background: var(--rn-yellow-soft);
+  color: var(--rn-text);
+}
+
+.rete-next .rn-badge--good,
+.rete-public .rn-badge--good {
+  border-color: transparent;
+  background: var(--rn-good-soft);
+  color: var(--rn-good);
+}
+
+.rete-next .rn-badge--warn,
+.rete-public .rn-badge--warn {
+  border-color: transparent;
+  background: var(--rn-warn-soft);
+  color: var(--rn-warn);
+}
+
+.rete-next .rn-badge--danger,
+.rete-public .rn-badge--danger {
+  border-color: transparent;
+  background: var(--rn-danger-soft);
+  color: var(--rn-danger);
+}
+
+.rete-next .rn-muted,
+.rete-public .rn-muted {
+  color: var(--rn-muted);
+}
+
+.rete-next .rn-tabular,
+.rete-public .rn-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.rete-next .rn-skip-link,
+.rete-public .rn-skip-link {
+  position: absolute;
+  top: var(--rn-space-2);
+  left: var(--rn-space-2);
+  z-index: 100;
+  padding: var(--rn-space-2) var(--rn-space-4);
+  border-radius: var(--rn-radius);
+  background: var(--rn-blue);
+  color: var(--rn-on-blue);
+  font-weight: 600;
+  transform: translateY(-200%);
+  transition: transform var(--rn-dur-fast) var(--rn-ease);
+}
+
+.rete-next .rn-skip-link:focus-visible,
+.rete-public .rn-skip-link:focus-visible {
+  transform: translateY(0);
+}
+
+.rete-next .rn-visually-hidden,
+.rete-public .rn-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ── Responsive ─────────────────────────────────────────────────────── */
+
+@media (max-width: 720px) {
+  .rete-next,
+  .rete-public {
+    --rn-header-h: 52px;
+    --rn-control-h: 38px;
+  }
+
+  .rete-next th,
+  .rete-public th {
+    padding-inline: var(--rn-space-2);
+  }
+
+  .rete-next td,
+  .rete-public td {
+    padding-inline: var(--rn-space-2);
+  }
+}
+
+/* ── Reduced motion ─────────────────────────────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .rete-next,
+  .rete-public {
+    --rn-dur-fast: 0.01ms;
+    --rn-dur: 0.01ms;
+    scroll-behavior: auto;
+  }
+
+  .rete-next *,
+  .rete-next *::before,
+  .rete-next *::after,
+  .rete-public *,
+  .rete-public *::before,
+  .rete-public *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

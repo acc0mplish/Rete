@@ -9,7 +9,7 @@
 import { useEffect, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { api } from "../lib/api";
 import { closeTab, fmtCode } from "../lib/actions";
-import { useT } from "../lib/i18n";
+import { useLang, useT } from "../lib/i18n";
 import { sessionStateText } from "../lib/messages";
 import { NATIVE_WINDOW_BUTTONS } from "../lib/platform";
 import {
@@ -45,12 +45,28 @@ import { useGlassNav } from "./LiquidGlass";
 import { Logo } from "./Logo";
 import { ParkedTabsButton } from "./ParkedTabs";
 import { tabCloseText, tabConnectionState } from "./TabCloseDialog";
+import "./reteTitle.css";
 
 type ParkedTabsProps = { onOpenParkedTabs?: (targets: readonly Session[]) => void };
 
+/** Opt-in visual refresh; all existing title bar actions stay unchanged. */
+const RETE_REDESIGN = import.meta.env.VITE_RETE_REDESIGN === "1";
+
+/** Only the refreshed bar's own accessible label needs new copy. i18n already resolves the
+ * standalone/browser locale from navigator.language and reacts to the saved language switch. */
+function titleBarLabel(lang: ReturnType<typeof useLang>): string {
+  return lang === "ko" ? "Rete 창 및 탭" : "Rete window and tabs";
+}
+
 export function TitleBar({ onOpenParkedTabs }: ParkedTabsProps) {
+  const lang = useLang();
+  const redesigned = RETE_REDESIGN ? "rete-titlebar" : "";
   return (
-    <header className={`titlebar ${NATIVE_WINDOW_BUTTONS ? "native-buttons" : ""}`} data-tauri-drag-region="deep">
+    <header
+      className={`titlebar ${NATIVE_WINDOW_BUTTONS ? "native-buttons" : ""} ${redesigned}`}
+      aria-label={RETE_REDESIGN ? titleBarLabel(lang) : undefined}
+      data-tauri-drag-region="deep"
+    >
       <TabStrip onOpenParkedTabs={onOpenParkedTabs} />
       <div className="title-actions">
         <ControlledIndicator />

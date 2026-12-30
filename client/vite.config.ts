@@ -21,6 +21,17 @@ import { buildBrandingForVite, readBuildEnv } from "./scripts/white-label.mjs";
 // console.web-owned frontend modules (platforms.local = ["Web"]); the web
 // console build leaves this unset and keeps the real web backend/UI.
 const desktop = !!process.env.TAURI_ENV_PLATFORM;
+// Opt-in web portals build: VITE_RETE_PORTALS=1 adds the support and customer
+// entry pages on the web target only. Default web and desktop builds keep the
+// single index.html entry and all existing module gates untouched.
+const portalInputs =
+  !desktop && process.env.VITE_RETE_PORTALS === "1"
+    ? {
+        main: fileURLToPath(new URL("./index.html", import.meta.url)),
+        support: fileURLToPath(new URL("./support/index.html", import.meta.url)),
+        customer: fileURLToPath(new URL("./customer/index.html", import.meta.url)),
+      }
+    : null;
 const captureProfile = parseBuildSelection(process.env).profile;
 const regionCaptureIncluded = (captureProfile === "full" || captureProfile === "controller") &&
   (process.env.VITE_RETE_REGION_CAPTURE === "1" || process.env.VITE_RETE_LOCAL_CAPTURE === "1");
@@ -353,6 +364,7 @@ export default defineConfig({
     target: "es2023",
     assetsInlineLimit: 0,
     chunkSizeWarningLimit: 800,
+    ...(portalInputs ? { rolldownOptions: { input: portalInputs } } : {}),
   },
   worker: {
     format: "es",
