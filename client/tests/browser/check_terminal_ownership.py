@@ -17,12 +17,25 @@ HTML = """<!doctype html><meta charset="utf-8">
 <link rel="icon" href="/fixture-icon.svg"><div id="root"></div>
 <script type="module" src="/fixture.js"></script>"""
 ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"/>'
-BUNDLE = """
+BUNDLE = r"""
 import { build } from "vite";
 const result = await build({
   configFile: false, envFile: false, publicDir: false, logLevel: "error",
   cacheDir: process.argv[1], css: { postcss: { plugins: [] } },
   oxc: { jsx: { runtime: "automatic" } },
+  plugins: [{
+    name: "offline-terminal-dependencies", enforce: "pre",
+    resolveId(id, importer) {
+      // TerminalSession only reads the route. Keep tab actions and media workers out of this bundle.
+      if (id === "./store" && importer?.endsWith("/src/lib/terminal.ts")) return "\0fixture:store";
+      if (id === "./backend/web" || id === "./backend/tauri") return "\0fixture:backend";
+    },
+    load(id) {
+      if (id === "\0fixture:store") return 'export const store = { get: () => ({ route: "auto" }) };';
+      if (id === "\0fixture:backend") return `export const webBackend = () => ({ kind: "web", frame: null });
+        export const tauriBackend = webBackend;`;
+    },
+  }],
   build: { write: false, modulePreload: false, rolldownOptions: {
     input: "tests/browser/terminal-ownership.js", output: { codeSplitting: false },
   } },
@@ -151,6 +164,24 @@ async def exercise(context, bundle, lang):
         assert await call("input", "late") is False
         assert await call("output", "late") is False
         assert await call("requestResume") == {"ok": False, "reason": message}
+
+    for scenario in ("expiry", True, "active", "mismatch", "pending", "grant", "dispose", "replacement", "activeDispose"):
+        assert await call("prepare", lang) is True
+        expiry = scenario == "expiry"
+        pending = scenario in ("pending", "grant", "dispose", "replacement")
+        attempts = 2 if expiry else 1
+        assert await call("exerciseSession", scenario) == {
+            "opens": 0 if pending else attempts,
+            "inputs": 2 if expiry else int(scenario is True),
+            "connects": attempts, "connected": 0 if pending else attempts,
+            "staleIgnored": expiry, "freshOpens": 0,
+            "disconnects": [] if scenario == "replacement" else list(range(1, attempts + 1)),
+            "live": 0, "state": "closed", "sid": None, "failed": scenario not in ("dispose", "activeDispose"),
+            "cleared": True, "ended": True,
+        }, scenario
+        if expiry:
+            await status(copy["expired"])
+            await expect(rows).to_have_count(3)
 
     assert await page.locator("input, textarea, select, form, [contenteditable]").count() == 0
     assert await page.evaluate("location.origin") == ORIGIN

@@ -2,6 +2,7 @@ import { createElement } from "react";
 import { createRoot } from "react-dom/client";
 import TerminalOwnership from "../../src/components/TerminalOwnership";
 import { createTerminalLifecycle } from "../../src/lib/terminal-lifecycle";
+import { TerminalSession } from "../../src/lib/terminal";
 import { setLang } from "../../src/lib/i18n";
 
 // Expected UI copy is independent of the product translations.
@@ -108,6 +109,109 @@ window.terminalOwnershipFixture = {
   },
   output(data, old = false) {
     return controller.output(old ? previous : token, data);
+  },
+  async exerciseSession(scenario = "expiry") {
+    const revokeDuringSend = scenario === true;
+    const disconnects = [];
+    const live = new Set();
+    let release;
+    let connected = 0;
+    const pending = ["pending", "grant", "dispose", "replacement"].includes(scenario);
+    const terminalToken = "fixture-terminal";
+    const callbacks = [];
+    const opens = [];
+    let inputs = 0;
+    let freshOpens = 0;
+    let now = 100;
+    let grantAllows = true;
+    const link = {
+      transportEpoch: 1,
+      async connect(_code, _options, _view, onEvent) {
+        callbacks.push(onEvent);
+        onEvent({ type: "terminalAvailable", terminals: [{ number: 1, token: terminalToken }] });
+        const sid = callbacks.length;
+        if (pending) await new Promise((resolve) => { release = resolve; });
+        if (link.transportEpoch === 1) live.add(sid);
+        return { sid, resume: [1], hostKey: "fixture-key", safety: "",
+          hostName: "fixture", hostOs: "fixture" };
+      },
+      async command(command) {
+        if (command.cmd === "disconnect") {
+          disconnects.push(command.sid);
+          live.delete(command.sid);
+        }
+        if (command.cmd === "terminalOpen") {
+          if (command.resume?.token !== terminalToken) freshOpens++;
+          opens.push(command.term);
+        }
+        if (command.cmd === "terminalInput") {
+          inputs++;
+          if (revokeDuringSend) grantAllows = false;
+        }
+      },
+    };
+    token = controller.start("fixture-window");
+    const session = new TerminalSession({ server: "fixture", link }, "123456", undefined, undefined, {
+      controller, window: token, binding: origin, terminalToken, now: () => now,
+      current: (scope) => ({ scope, binding: origin, ownerId: origin.assigneeId,
+        policyAllows: true, grantAllows, expiresAt: 200 }),
+    });
+    session.onConnected = () => connected++;
+    const opened = (attempt, response = terminalToken) => callbacks[attempt]({
+      type: "terminalOpened", term: opens[attempt] ?? 1, token: response,
+      number: 1, offset: 0, replay: 0, resumed: true,
+    });
+    const symbol = String.fromCodePoint(0x25c6);
+    let staleIgnored = false;
+    try {
+      const opening = session.open();
+      if (pending) {
+        if (scenario === "grant") grantAllows = false;
+        else if (scenario === "dispose") session.dispose();
+        else controller.revoke();
+        if (scenario === "replacement") link.transportEpoch++;
+        release();
+      }
+      await opening;
+      if (!pending) opened(0, scenario === "mismatch" ? "other" : terminalToken);
+      if (revokeDuringSend) session.input(symbol.repeat(70_000));
+      if (scenario === "active") controller.revoke();
+      if (scenario === "activeDispose") session.dispose();
+      if (scenario === "expiry") {
+        session.input(symbol);
+        session.reconnect();
+        await Promise.resolve();
+        opened(0);
+        session.input(symbol);
+        staleIgnored = session.termState === "opening" && inputs === 1;
+        opened(1);
+        session.input(symbol);
+        now = 200;
+        session.input(symbol);
+      }
+      if (session.sid !== null || session.state !== "closed" || live.size || session.termState === "open") {
+        throw Error("Connection survived assignment teardown");
+      }
+      for (const [index, callback] of callbacks.entries()) {
+        opened(index);
+        callback({ type: "closed", retry: true, reason: { kind: "serverLost" } });
+      }
+      session.reconnect();
+      session.restart();
+      session.input(symbol);
+      await Promise.resolve();
+      return {
+        opens: opens.length, inputs, connects: callbacks.length, connected, staleIgnored,
+        freshOpens, disconnects, live: live.size, state: session.state, sid: session.sid,
+        failed: session.termState === "failed" && session.termError?.error === "unavailable",
+        cleared: !session.pendingConnect && session.token === null && session.resume === null
+          && !session.assignment.engaged() && !session.assignment.matchesToken(terminalToken),
+        ended: controller.getSnapshot().phase === "terminated",
+      };
+    } finally {
+      session.dispose();
+      if (live.size || session.sid !== null || session.state !== "closed") throw Error("Zombie session");
+    }
   },
   snapshot() {
     const state = controller.getSnapshot();

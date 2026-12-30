@@ -42,7 +42,7 @@ export function TerminalView({ s, powerBinding, powerOwner }: {
   const title = useSessionTitle(s);
 
   // 程序退出了、开不了终端：卡片里的按钮拿走了键盘，回来时还给终端
-  const termDone = s.state === "live" && (s.termState === "exited" || s.termState === "failed");
+  const termDone = s.assignmentDenied || s.state === "live" && (s.termState === "exited" || s.termState === "failed");
   useEffect(() => {
     if (s.state === "live" && s.termState === "open") s.focus();
   }, [s, s.state, s.termState]);
@@ -183,10 +183,10 @@ export function TerminalView({ s, powerBinding, powerOwner }: {
               </div>
               {s.termState === "failed" && s.termError && <div className="muted">{termErrorText(s.termError)}</div>}
               <div className="overlay-actions">
-                <button className="primary-btn small" autoFocus onClick={() => s.restart()}>
+                {!s.assignmentDenied && <button className="primary-btn small" autoFocus onClick={() => s.restart()}>
                   <IconRefresh size={16} />
                   {t("terminal.restart")}
-                </button>
+                </button>}
                 <button className="ghost-btn" onClick={() => closeTab(s.id)}>
                   {t("session.close")}
                 </button>
@@ -195,7 +195,7 @@ export function TerminalView({ s, powerBinding, powerOwner }: {
           </div>
         )}
 
-        {!live && <SessionOverlay key={s.state} s={s} />}
+        {!live && !s.assignmentDenied && <SessionOverlay key={s.state} s={s} />}
       </div>
     </div>
   );

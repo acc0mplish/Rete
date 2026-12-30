@@ -24,6 +24,7 @@ import {
   type TermError,
 } from "./api";
 import { disconnectParked, type PendingOpen } from "./hidden-close";
+import { createTerminalAssignment, type TerminalAssignmentRegistration } from "./terminal-assignment";
 import { ConnectionAttempt } from "./connection-attempt";
 import { chunks, cut } from "./term-text";
 import { t } from "./i18n";
@@ -147,10 +148,8 @@ export class TerminalSession {
   hostName = "";
   hostOs = "";
   hostPlatform: Platform | null = null;
-  /** 对方的端到端加密公钥：我的设备里记着的，或者第一次连上时记下的 */
   hostKey: string | null = null;
   safety: string | null = null;
-  /** 往返时延（输入、输出都走控制通道，直连通着时两条路各发一份，先到的算数） */
   rttMs: number | null = null;
   retries = 0;
   termState: TermState = "opening";
@@ -160,7 +159,6 @@ export class TerminalSession {
   termError: { error: TermError; detail: string | null } | null = null;
   fontSize = loadFontSize();
 
-  /** 连上了（第一次和每次重连）：记进我的设备 */
   onConnected: ((s: TerminalSession) => void) | null = null;
 
   version = 0;
@@ -179,29 +177,36 @@ export class TerminalSession {
   private attemptAt = 0;
   private onlineAt = -1;
 
-  /** xterm 和它所在的元素：一直是同一个，切换标签时整个挪走、挪回来 */
   readonly element: HTMLDivElement;
   private readonly term: Terminal;
   private readonly fit = new FitAddon();
   private opened = false;
+  private readonly assignment;
+  private unsubscribeAssignment?: () => void;
+  private assignmentTimer?: number;
+  private sidEpoch?: number;
+  private denied = false;
+  get assignmentDenied() { return this.denied; }
   private host: HTMLElement | null = null;
   private resizeObs: ResizeObserver | null = null;
   private resizeTimer: number | undefined;
-  /** 这个会话里的终端的编号（重开一个时加一） */
   private termId = 0;
-  /** 接回终端用的凭证（对方开好时给的） */
   private token: string | null = null;
-  /** 交给 xterm 的输出到了哪里（下一个字节的位置）：接回终端时从这里接着要 */
   private received = 0;
-  /** 新屏幕重放到这里之前的输出时，不能把旧的终端查询再答一次。 */
   private replay = 0;
-  /** xterm 处理完了的、告诉了对方的 */
   private processed = 0;
   private acked = 0;
   private ackTimer: number | undefined;
   private openTimer: number | undefined;
 
-  constructor(target: SessionTarget, code: string, saved?: Pick<SavedDevice, "resume" | "name" | "os" | "hostKey">, pairing?: string | null) {
+  constructor(target: SessionTarget, code: string, saved?: Pick<SavedDevice, "resume" | "name" | "os" | "hostKey">, pairing?: string | null, assignment?: TerminalAssignmentRegistration) {
+    this.assignment = assignment === undefined ? null : createTerminalAssignment(this.id, assignment);
+    if (assignment) {
+      const { controller, window: owner, binding } = assignment;
+      this.unsubscribeAssignment = controller.subscribe(() => {
+        if (!controller.permitsAssignment(owner, binding)) this.denyAssignment();
+      });
+    }
     this.server = target.server;
     this.link = target.link;
     this.code = code;
@@ -228,23 +233,35 @@ export class TerminalSession {
     });
   }
 
-  // ───────────────────────── 订阅 ─────────────────────────
-
   subscribe = (fn: () => void) => {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
   };
   getVersion = () => this.version;
-
   private emit() {
     this.version++;
     for (const l of this.listeners) l();
   }
-
-  // ───────────────────────── 连接 ─────────────────────────
-
+  private checkAssignment() {
+    if (!this.assignment || this.denied || this.disposed) return;
+    clearTimeout(this.assignmentTimer);
+    if (!this.assignment.permits()) return this.denyAssignment();
+    this.assignmentTimer = window.setTimeout(() => this.checkAssignment(),
+      Math.min(this.assignment.remaining(), 0x7fffffff));
+  }
   private async start(): Promise<void> {
     if (this.hiddenClosed || this.disposed) return;
+    if (this.assignment) {
+      if (this.pendingConnect || this.denied) return;
+      this.checkAssignment();
+      if (this.denied || this.disposed) return;
+      this.attempt.invalidate();
+      this.disconnectAssigned();
+      this.assignment.reset();
+      ++this.inputRevision;
+      if (this.termState === "open") this.termState = "opening";
+    }
+    const epoch = this.assignment ? this.transportEpoch : undefined;
     const gen = this.attempt.begin(), pending: PendingOpen = this.pendingConnect = {};
     // 事件和 connect 回复不保证先后。每次尝试只消费自己的列表一次。
     let available: AvailableTerminal[] | null = null;
@@ -282,15 +299,25 @@ export class TerminalSession {
     } finally {
       this.attempt.finish(gen);
       if (this.pendingConnect === pending) this.pendingConnect = undefined;
-      pending.finish?.(info?.sid);
+      if (this.assignment && this.disposed && pending.finish) {
+        pending.finish(undefined);
+        pending.finish = undefined;
+      } else {
+        pending.finish?.(this.assignment && epoch !== this.transportEpoch ? undefined : info?.sid);
+      }
       if (pending.retry && !pending.finish) void Promise.resolve().then(() => this.retryNow());
     }
     if (!this.attempt.accepts(gen) || this.disposed) {
-      if (!pending.finish) this.command({ cmd: "disconnect", sid: info.sid });
+      if (!pending.finish && (!this.assignment || epoch === this.transportEpoch)) {
+        this.command({ cmd: "disconnect", sid: info.sid });
+      }
       return;
     }
     this.acknowledgedClose = false;
+    if (this.assignment && epoch !== this.transportEpoch) return this.denyAssignment();
+    this.sidEpoch = epoch;
     this.sid = info.sid;
+    if (this.assignment && !this.assignment.permits()) return this.denyAssignment();
     this.connectedOnce = true;
     if (this.hiddenClosed) return;
     this.resume = info.resume;
@@ -318,9 +345,8 @@ export class TerminalSession {
       }
     }
     this.emit();
-    this.onConnected?.(this);
+    if (!this.assignment || (this.attempt.accepts(gen) && !this.disposed)) this.onConnected?.(this);
   }
-
   /** 连一次；重连凭证作废了的处理和桌面会话一样（见 session.ts 的 connect） */
   private async connect(): Promise<void> {
     try {
@@ -332,7 +358,6 @@ export class TerminalSession {
       await this.start();
     }
   }
-
   /** 第一次连接：带着重连凭证时，对方不在线不算失败，等它上线（见 session.ts 的 open） */
   async open(): Promise<void> {
     try {
@@ -343,13 +368,11 @@ export class TerminalSession {
       this.scheduleRetry(p);
     }
   }
-
   get resumeToken(): ResumeToken | null {
-    return this.resume;
+    return this.assignment ? null : this.resume;
   }
-
   private scheduleRetry(reason: Problem | null) {
-    if (this.disposed || this.hiddenClosed) return;
+    if (this.disposed || this.hiddenClosed || this.denied) return;
     this.sid = null;
     this.closedReason = reason;
     clearTimeout(this.retryTimer);
@@ -378,13 +401,12 @@ export class TerminalSession {
       this.retries++;
     }
     this.emit();
-    if (!this.hiddenClosed && !this.disposed) this.retryTimer = window.setTimeout(() => this.retryNow(), delay);
+    if (!this.hiddenClosed && !this.disposed && !this.denied) this.retryTimer = window.setTimeout(() => this.retryNow(), delay);
   }
-
   private retryNow() {
     clearTimeout(this.retryTimer);
     this.retryTimer = undefined;
-    if (this.disposed || this.hiddenClosed || this.attempt.attempting) return;
+    if (this.disposed || this.hiddenClosed || this.denied || this.attempt.attempting) return;
     // Closed can invalidate an attempt before its reply delivers a late SID.
     if (this.pendingConnect) {
       this.pendingConnect.retry = true;
@@ -392,29 +414,26 @@ export class TerminalSession {
     }
     this.connect().catch((e) => this.scheduleRetry(toProblem(e)));
   }
-
   /** 服务器通知：控制码为 `code` 的被控端重新上线了 */
   hostOnline(code: number) {
     if (code !== this.codeNum || this.disposed) return;
     this.onlineAt = performance.now();
     if (this.state === "waiting") this.retryNow();
   }
-
   /** 与服务器（重新）连上了 */
   serverConnected() {
     const kind = this.closedReason?.kind;
     if (this.state === "waiting" || (this.state === "reconnecting" && kind && NO_SERVER.has(kind))) this.retryNow();
   }
-
   /** 带着用户输入的配对码重新连（见 session.ts 的 pairWith） */
   pairWith(pairing: string) {
+    if (this.denied || (this.assignment && this.disposed)) return;
     this.pairing = pairing.replace(/\D/g, "");
     this.reconnect();
   }
-
   /** 手动重连（关闭状态下） */
   reconnect() {
-    if (this.disposed || this.hiddenClosed) return;
+    if (this.disposed || this.hiddenClosed || this.denied) return;
     this.retries = 0;
     this.state = "reconnecting";
     this.emit();
@@ -428,32 +447,33 @@ export class TerminalSession {
     return disconnectParked(this, this.link, confirm, () => this.acknowledgedClose, () => this.disposed, unopened);
   }
   dispose() {
+    if (this.assignment && this.disposed) return;
     this.disposed = true;
     this.attempt.invalidate();
     clearTimeout(this.retryTimer);
     clearTimeout(this.ackTimer);
     clearTimeout(this.resizeTimer);
     clearTimeout(this.openTimer);
-    if (this.sid !== null) this.command({ cmd: "disconnect", sid: this.sid });
+    if (this.assignment) this.endAssignment();
+    else if (this.sid !== null) this.command({ cmd: "disconnect", sid: this.sid });
     this.sid = null;
     this.state = "closed";
     this.detach();
     this.term.dispose();
     this.emit();
   }
-
-  // ───────────────────────── 终端 ─────────────────────────
-
   private offer(available: AvailableTerminal[]) {
     clearTimeout(this.openTimer);
+    if (this.assignment) return this.choose(available.find((item) => this.assignment?.matchesToken(item.token)));
     if (available.length <= 1) return this.choose(available[0]);
     this.choices = available;
     this.termState = "choosing";
     this.emit();
   }
-
   /** 新标签没有历史，从位置 0 开始重放；多个终端时用户也可以选择新建。 */
   choose(terminal?: AvailableTerminal) {
+    if (this.assignment && (!this.assignment.matchesToken(terminal?.token ?? null)
+      || this.termState !== "opening" || this.assignment.engaged())) return this.denyAssignment();
     this.choices = [];
     this.number = terminal?.number ?? null;
     this.token = terminal?.token ?? null;
@@ -461,35 +481,38 @@ export class TerminalSession {
     this.openTerminal();
     this.emit();
   }
-
   /** 只有用户明确确认结束时才调用。关窗口和关标签只走 dispose。 */
   terminate() {
     if (this.sid !== null && this.termState === "open") {
       this.command({ cmd: "terminalClose", sid: this.sid, term: this.termId });
     }
   }
-
   /** 会话连上了：开终端，断线前开着的就接回来 */
   private openTerminal() {
     if (this.sid === null) return;
+    if (this.assignment && this.sidEpoch !== this.transportEpoch) return this.denyAssignment();
     // 程序退出了、开不了的不再接（用户点"重新打开"才开新的）
     if (this.termState === "exited" || this.termState === "failed") return;
     this.termState = "opening";
     this.termId++;
+    if (this.assignment && (!this.assignment.matchesToken(this.token)
+      || !this.assignment.begin(this.termId, this.sid, this.transportEpoch))) return this.denyAssignment();
     const resume = this.token !== null ? { token: this.token, offset: this.received } : undefined;
     this.command({ cmd: "terminalOpen", sid: this.sid, term: this.termId, size: this.size(), resume });
+    if (this.assignment && (this.denied || this.disposed || this.termState !== "opening")) return;
     const term = this.termId;
     clearTimeout(this.openTimer);
     this.openTimer = window.setTimeout(() => {
       if (this.termId !== term || this.termState !== "opening" || this.sid === null) return;
+      if (this.assignment) return this.denyAssignment();
       this.termState = "failed";
       this.termError = { error: "unavailable", detail: "no answer (the remote Rete may be too old for terminals)" };
       this.emit();
     }, OPEN_TIMEOUT_MS);
   }
-
   /** 程序退出了 / 开不了之后，开一个新的终端 */
   restart() {
+    if (this.assignment) return this.denyAssignment();
     this.termState = "opening";
     this.exitCode = null;
     this.termError = null;
@@ -497,12 +520,52 @@ export class TerminalSession {
     this.choose();
     this.focus();
   }
-
   private size() {
     return { cols: Math.max(1, this.term.cols), rows: Math.max(1, this.term.rows) };
   }
-
+  private disconnectAssigned() {
+    const sid = this.sid;
+    this.sid = null;
+    if (sid !== null && this.sidEpoch === this.transportEpoch && !this.hiddenClosed) {
+      this.command({ cmd: "disconnect", sid });
+    }
+  }
+  private endAssignment() {
+    this.unsubscribeAssignment?.();
+    this.unsubscribeAssignment = undefined;
+    clearTimeout(this.assignmentTimer);
+    ++this.inputRevision;
+    if (this.pendingConnect) this.pendingConnect.retry = false;
+    this.pendingConnect = undefined;
+    this.resume = this.pairing = this.token = null;
+    this.safety = null;
+    if (this.termState === "open") this.termState = "exited";
+    this.number = this.rttMs = null;
+    this.choices = [];
+    this.state = "closed";
+    this.disconnectAssigned();
+    this.assignment?.end();
+  }
+  private denyAssignment(error: TermError = "unavailable", detail: string | null = null) {
+    if (this.denied || this.disposed) return;
+    this.denied = true;
+    this.attempt.invalidate();
+    clearTimeout(this.retryTimer);
+    clearTimeout(this.ackTimer);
+    clearTimeout(this.resizeTimer);
+    clearTimeout(this.openTimer);
+    this.termState = "failed";
+    this.closedReason = { kind: "terminalUnavailable" };
+    this.termError = { error, detail };
+    this.endAssignment();
+    this.emit();
+  }
   private onEvent(ev: SessionEvent) {
+    if (this.assignment && this.sid !== null && ev.type !== "closed" && this.sidEpoch !== this.transportEpoch) {
+      return this.denyAssignment();
+    }
+    if (this.assignment && "term" in ev && !this.assignment.pendingOrActive(ev.term, this.sid, this.transportEpoch)) return;
+    if (this.assignment && ev.type === "terminalOutput" && !this.canSendAssigned()) return;
     switch (ev.type) {
       case "hello":
         this.hostName = ev.hostname;
@@ -516,6 +579,12 @@ export class TerminalSession {
         break;
       case "terminalOpened": {
         if (ev.term !== this.termId) return;
+        if (this.assignment) {
+          if (this.termState !== "opening") return;
+          if (!this.assignment.accept(ev.term, this.sid, this.transportEpoch, ev.resumed, ev.token)) {
+            return this.denyAssignment();
+          }
+        }
         const resumedFrom = this.received;
         if (ev.resumed && ev.offset > resumedFrom) {
           // 断开太久，中间有一段输出对方没留住
@@ -539,7 +608,7 @@ export class TerminalSession {
         this.received += ev.bytes;
         const end = this.received;
         this.term.write(ev.data, () => {
-          if (this.disposed || this.termId !== ev.term) return;
+          if (this.disposed || this.termId !== ev.term || this.denied) return;
           this.processed = Math.max(this.processed, end);
           this.scheduleAck();
         });
@@ -547,6 +616,7 @@ export class TerminalSession {
       }
       case "terminalExited":
         if (ev.term !== this.termId) return;
+        this.assignment?.invalidate();
         this.termState = "exited";
         this.exitCode = ev.code;
         this.token = null;
@@ -555,12 +625,15 @@ export class TerminalSession {
         if (ev.term !== this.termId) return;
         clearTimeout(this.openTimer);
         // 本机用户可能刚刚结束了这个终端。不要在重连时悄悄再开一个。
+        if (this.assignment) return this.denyAssignment(ev.error, ev.detail);
         if (ev.error === "expired") this.token = null;
         this.termState = "failed";
         this.termError = { error: ev.error, detail: ev.detail };
         break;
       case "closed":
         if (this.disposed) return;
+        this.assignment?.reset();
+        if (this.assignment) ++this.inputRevision;
         this.attempt.invalidate();
         clearTimeout(this.retryTimer);
         this.acknowledgedClose = ev.retry === true || ev.retry === false;
@@ -584,7 +657,6 @@ export class TerminalSession {
     }
     this.emit();
   }
-
   /** xterm 处理完了一段输出：攒一会儿再确认（攒够了马上确认） */
   private scheduleAck() {
     if (this.processed - this.acked >= ACK_BYTES) {
@@ -593,7 +665,6 @@ export class TerminalSession {
       this.ackTimer = window.setTimeout(() => this.sendAck(), ACK_DELAY_MS);
     }
   }
-
   private sendAck() {
     clearTimeout(this.ackTimer);
     this.ackTimer = undefined;
@@ -601,7 +672,6 @@ export class TerminalSession {
     this.acked = this.processed;
     this.command({ cmd: "terminalAck", sid: this.sid, term: this.termId, offset: this.acked });
   }
-
   /** 键盘输入、粘贴 */
   private tabHidden = false;
   private inputRevision = 0;
@@ -612,7 +682,6 @@ export class TerminalSession {
     ++this.inputRevision;
     if (hidden) this.term.blur();
   }
-
   private input(data: string) {
     if (this.tabHidden) return;
     if (this.sid === null || this.termState !== "open" || !data) return;
@@ -623,21 +692,19 @@ export class TerminalSession {
       this.command({ cmd: "terminalInput", sid: this.sid, term: this.termId, data: part });
     }
   }
-
   private scheduleResize() {
     clearTimeout(this.resizeTimer);
     this.resizeTimer = window.setTimeout(() => this.sendResize(), RESIZE_DELAY_MS);
   }
-
   private sendResize() {
     clearTimeout(this.resizeTimer);
     if (this.sid === null || this.termState !== "open") return;
     this.command({ cmd: "terminalResize", sid: this.sid, term: this.termId, size: this.size() });
   }
-
   /** 复制粘贴的快捷键（见文件开头）。返回 false：xterm 不处理这个键 */
   private onKey(e: KeyboardEvent): boolean {
     if (e.type !== "keydown") return true;
+    if (!this.canSendAssigned()) return false;
     const mod = OS === "mac" ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
     if (!mod || e.altKey) return true;
     if (e.code === "KeyC" && (e.shiftKey || this.term.hasSelection())) {
@@ -659,7 +726,7 @@ export class TerminalSession {
   }
 
   private async pasteClipboard() {
-    if (this.tabHidden) return;
+    if (this.tabHidden || !this.canSendAssigned()) return;
     const revision = this.inputRevision;
     try {
       const text = await api.localClipboardText();
@@ -673,11 +740,9 @@ export class TerminalSession {
 
   /** 粘贴一段文字（太长的截掉） */
   paste(text: string) {
-    if (this.tabHidden) return;
+    if (this.tabHidden || !this.canSendAssigned()) return;
     this.term.paste(text.slice(0, cut(text, MAX_PASTE)));
   }
-
-  // ───────────────────────── 显示 ─────────────────────────
 
   /** 显示在 `host` 里（同一时刻只在一个地方） */
   attach(host: HTMLElement) {
@@ -709,11 +774,9 @@ export class TerminalSession {
       // 还没渲染出来（字体没加载完）：下一次再算
     }
   }
-
   focus() {
     if (!this.tabHidden) this.term.focus();
   }
-
   /** 字号：所有终端共用，记在这台电脑上 */
   setFontSize(size: number) {
     if (!(FONT_SIZES as readonly number[]).includes(size) || size === this.fontSize) return;
@@ -727,13 +790,19 @@ export class TerminalSession {
     this.refit();
     this.emit();
   }
-
   /** 切到这个标签时重新计算终端尺寸。 */
   setForeground(foreground: boolean) {
     if (foreground) queueMicrotask(() => this.refit());
   }
-
+  private canSendAssigned() {
+    if (!this.assignment) return true;
+    if (this.disposed || this.hiddenClosed || this.termState !== "open") return false;
+    if (this.assignment.active(this.termId, this.sid, this.transportEpoch)) return true;
+    this.denyAssignment();
+    return false;
+  }
   private command(c: Command) {
+    if (c.cmd !== "disconnect" && c.cmd !== "terminalOpen" && !this.canSendAssigned()) return;
     void this.link.command(c).catch(() => {});
   }
 }

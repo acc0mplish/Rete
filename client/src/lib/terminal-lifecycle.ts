@@ -90,6 +90,10 @@ export function createTerminalLifecycle(initialBinding: TerminalBinding) {
     return finish(reason);
   };
 
+  function permitsAssignment(token: TerminalWindow, binding: TerminalBinding): boolean {
+    return activeMatches(token) && checkResume(ownership, binding).allowed;
+  }
+
   return {
     getSnapshot: () => snapshot,
     subscribe(listener: () => void) {
@@ -184,9 +188,8 @@ export function createTerminalLifecycle(initialBinding: TerminalBinding) {
       }
       return finish("terminated");
     },
-    permitsFixture(token: TerminalWindow, binding: TerminalBinding): boolean {
-      return activeMatches(token) && checkResume(ownership, binding).allowed;
-    },
+    permitsAssignment,
+    permitsFixture: permitsAssignment,
     input(token: TerminalWindow, _data?: string): boolean {
       return activeMatches(token);
     },
