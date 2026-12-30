@@ -9,6 +9,7 @@ const context = {
     includedInBuild: true,
     enabled: true,
     organizationAllows: true,
+    entitled: true,
     localSupportsPrint: true,
     remoteSupportsPrint: true,
   },
@@ -18,7 +19,31 @@ const { scope } = context;
 const pdf = () => new TextEncoder().encode("%PDF-1.7\nsynthetic fixture\n%%EOF\n");
 const noOutput = () => assert.fail("unexpected output");
 
-test("defaults closed and requires all five gates, synthetic peers and matching scope", async () => {
+test("revoked gates cannot prevent clearing ready bytes or replacing authority", async (t) => {
+  const { proxy, revoke } = Proxy.revocable(context.gates, {});
+  const queue = createPrintQueue(noOutput);
+  queue.update({ ...context, gates: proxy });
+  const ready = await queue.enqueue(scope, true, pdf);
+  assert.equal(ready.status, "ready");
+  if (ready.status !== "ready") return;
+
+  const fill = t.mock.method(Uint8Array.prototype, "fill");
+  revoke();
+  queue.update(null);
+  fill.mock.restore();
+  const cleared = fill.mock.calls[0]?.this as Uint8Array;
+  assert.equal(cleared.length, pdf().length);
+  assert.ok(cleared.every(byte => byte === 0));
+  assert.deepEqual(queue.getSnapshot(), { available: false, jobs: [] });
+
+  queue.update(context);
+  assert.equal(queue.approve(scope, ready.jobId, true).status, "not-ready");
+  const fresh = await queue.enqueue(scope, true, pdf);
+  assert.equal(fresh.status, "ready");
+  if (fresh.status === "ready") assert.equal(queue.cancel(fresh.jobId).status, "cancelled");
+});
+
+test("defaults closed and requires every gate, synthetic peers and matching scope", async () => {
   const queue = createPrintQueue(noOutput);
   const load = () => assert.fail("unexpected load");
   assert.equal((await queue.enqueue(scope, true, load)).status, "blocked");

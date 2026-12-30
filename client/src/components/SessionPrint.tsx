@@ -75,6 +75,12 @@ function PrintAttempt({ copy, context, scope, load, sink, lang }: {
 
   useLayoutEffect(() => {
     queue.update(context);
+    if (attempt.current && !queue.getSnapshot().jobs.some(job => job.id === attempt.current?.id)) {
+      attempt.current = null;
+      setPhase("failed");
+    }
+    consent.current = false;
+    setChecked(false);
   }, [queue, context]);
 
   function finish(receipt: PrintReceipt) {

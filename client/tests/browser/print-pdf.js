@@ -10,7 +10,7 @@ window.mountPrintPdf = async (source) => {
     syntheticPeers: true,
     scope: { sessionId: "fixture", localPeerId: "local", remotePeerId: "target-a", connectionEpoch: 1 },
     gates: {
-      includedInBuild: true, enabled: true, organizationAllows: false,
+      includedInBuild: true, enabled: true, organizationAllows: false, entitled: true,
       localSupportsPrint: true, remoteSupportsPrint: true,
     },
   };
@@ -48,6 +48,14 @@ window.mountPrintPdf = async (source) => {
   window.printPdf = {
     policy(organizationAllows) {
       context = { ...context, gates: { ...context.gates, organizationAllows } };
+      render();
+    },
+    entitled(allowed) {
+      context = { ...context, gates: { ...context.gates, entitled: allowed } };
+      render();
+    },
+    gate(name, allowed) {
+      context = { ...context, gates: { ...context.gates, [name]: allowed } };
       render();
     },
     changeTarget(remotePeerId) {

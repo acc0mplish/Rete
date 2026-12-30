@@ -32,7 +32,7 @@ let context = {
   syntheticPeers: true,
   scope: { sessionId: "fixture-session", localPeerId: "fixture-local", remotePeerId: "fixture-remote", connectionEpoch: 1 },
   gates: {
-    includedInBuild: true, enabled: true, organizationAllows: true,
+    includedInBuild: true, enabled: true, organizationAllows: true, entitled: true,
     localSupportsPrint: true, remoteSupportsPrint: true,
   },
 };
@@ -53,6 +53,14 @@ void loadSessionPrint?.().then(({ default: Panel }) => {
   window.sessionPrintFixture = {
     policy(allowed) {
       context = { ...context, gates: { ...context.gates, organizationAllows: allowed } };
+      render();
+    },
+    entitled(allowed) {
+      context = { ...context, gates: { ...context.gates, entitled: allowed } };
+      render();
+    },
+    gate(name, allowed) {
+      context = { ...context, gates: { ...context.gates, [name]: allowed } };
       render();
     },
     complete(index, valid = true) {
