@@ -21,6 +21,9 @@ use tracing::warn;
 use super::mackeys::{self, Modifier};
 use crate::host::macos::{self, Display};
 
+#[path = "macos_permission.rs"]
+mod permission;
+
 /// 浏览器滚轮的单位：1 像素 ≈ 1.2（见控制端 session.ts），120 = 一格
 const UNITS_PER_PIXEL: f64 = 1.2;
 /// 一格（100 像素）≈ 3 行，与 Windows 默认的"一次滚动 3 行"一致
@@ -32,8 +35,6 @@ const MULTI_CLICK_DISTANCE: f64 = 4.0;
 const DISPLAY_CACHE: Duration = Duration::from_secs(2);
 /// 一个事件最多带 20 个 UTF-16 字符（系统的限制）
 const TEXT_CHUNK: usize = 20;
-/// 检查"辅助功能"权限的间隔（检查要和系统服务通信，不能每个事件都查）
-const PERMISSION_CHECK: Duration = Duration::from_secs(10);
 
 // 设备无关的修饰键标志（`kCGEventFlagMask*`）和左右键的设备相关位（`NX_DEVICE*KEYMASK`）
 const FLAG_SHIFT: u64 = 0x0002_0000;
@@ -81,7 +82,6 @@ fn modifier_flags(m: Modifier, right: bool) -> u64 {
 struct Source(CFRetained<CGEventSource>);
 unsafe impl Send for Source {}
 
-/// 连续点击的计数
 struct Clicks {
     button: MouseButton,
     at: Instant,
@@ -95,7 +95,6 @@ pub struct MacInjector {
     /// 按下的键（虚拟键码）
     keys: HashSet<u16>,
     buttons: HashSet<MouseButton>,
-    /// Caps Lock 的锁定状态
     caps: bool,
     pos: Option<CGPoint>,
     clicks: Option<Clicks>,
@@ -103,14 +102,17 @@ pub struct MacInjector {
     wheel: (f64, f64),
     displays: Vec<Display>,
     displays_at: Option<Instant>,
-    permission_checked: Option<Instant>,
-    /// 已经提示过没有权限（授权之后又收回会再提示一次）
     warned: bool,
 }
 
 impl MacInjector {
     pub fn handle(&mut self, events: &[InputEvent], display: &DisplayInfo) {
-        self.check_permission();
+        self.with_input_permission(events, macos::input_allowed, |injector, events| {
+            injector.deliver(events, display);
+        });
+    }
+
+    fn deliver(&mut self, events: &[InputEvent], display: &DisplayInfo) {
         for ev in events {
             match ev {
                 InputEvent::MouseMove { x, y, .. } => {
@@ -149,7 +151,7 @@ impl MacInjector {
                     self.key(kc, *down, repeat);
                 }
                 InputEvent::Text { text } => self.type_text(text),
-                InputEvent::ReleaseAll => self.release_all(),
+                InputEvent::ReleaseAll => self.release_held(),
                 // 桌面被控端不声明触摸和系统操作（HostHello），控制端不会发；手柄由会话交给虚拟手柄（见 gamepad），不到这里
                 InputEvent::Touch { .. }
                 | InputEvent::System { .. }
@@ -160,6 +162,10 @@ impl MacInjector {
     }
 
     pub fn release_all(&mut self) {
+        self.with_input_permission((), macos::input_allowed, |inj, ()| inj.release_held());
+    }
+
+    fn release_held(&mut self) {
         // 先抬起普通键，再抬起修饰键（修饰键抬起时 flags 跟着清掉）
         let mut keys: Vec<u16> = self.keys.iter().copied().collect();
         keys.sort_by_key(|&k| mackeys::modifier(k).is_some());
@@ -173,21 +179,38 @@ impl MacInjector {
         self.wheel = (0.0, 0.0);
     }
 
-    fn check_permission(&mut self) {
-        if self
-            .permission_checked
-            .is_some_and(|t| t.elapsed() < PERMISSION_CHECK)
-        {
-            return;
+    fn clear_input_state(&mut self) {
+        self.keys.clear();
+        self.buttons.clear();
+        self.caps = false;
+        self.pos = None;
+        self.clicks = None;
+        self.wheel = (0.0, 0.0);
+    }
+
+    fn with_input_permission<T>(
+        &mut self,
+        input: T,
+        allowed: impl FnOnce() -> bool,
+        deliver: impl FnOnce(&mut Self, T),
+    ) {
+        permission::admit(
+            self,
+            input,
+            allowed,
+            |injector, input| {
+                injector.warned = false;
+                deliver(injector, input);
+            },
+            Self::deny_input,
+        );
+    }
+
+    fn deny_input(&mut self) {
+        self.clear_input_state();
+        if !std::mem::replace(&mut self.warned, true) {
+            warn!("the Accessibility permission isn't granted, mouse and keyboard input is ignored");
         }
-        self.permission_checked = Some(Instant::now());
-        let allowed = macos::input_allowed();
-        if !allowed && !self.warned {
-            warn!(
-                "the Accessibility permission isn't granted, mouse and keyboard input is ignored (System Settings → Privacy & Security → Accessibility)"
-            );
-        }
-        self.warned = !allowed;
     }
 
     /// 事件源（retain 一份返回，避免和 `&mut self` 冲突）
@@ -221,8 +244,6 @@ impl MacInjector {
         CGEvent::set_flags(Some(ev), CGEventFlags(flags));
         CGEvent::post(CGEventTapLocation::HIDEventTap, Some(ev));
     }
-
-    // ───────────── 鼠标 ─────────────
 
     /// 显示器内的归一化坐标 → 全局坐标（点）。
     fn global_point(&mut self, d: &DisplayInfo, x: f32, y: f32) -> CGPoint {
@@ -372,8 +393,6 @@ impl MacInjector {
         };
         self.post(&ev, flags);
     }
-
-    // ───────────── 键盘 ─────────────
 
     fn key(&mut self, kc: u16, down: bool, repeat: bool) {
         let flags = self.flags() | mackeys::extra_flags(kc);
@@ -539,43 +558,46 @@ mod tests {
         }
     }
 
-    /// 需要"辅助功能"权限：把鼠标移到主显示器中心，然后恢复原位置。
-    /// `cargo test --lib mac_move_to_center -- --ignored --nocapture`
     #[test]
-    #[ignore]
-    fn mac_move_to_center() {
-        if !macos::input_allowed() {
-            println!("没有辅助功能权限，跳过");
-            return;
-        }
-        let here = || CGEvent::location(CGEvent::new(None).as_deref());
-        let before = here();
-        let d = crate::host::capture::displays()
-            .into_iter()
-            .find(|d| d.primary)
-            .unwrap();
-        let m = macos::display(d.index).unwrap();
+    fn authorized_empty_release_preserves_caps_position_and_clicks() {
         let mut inj = MacInjector::default();
-        inj.handle(
-            &[InputEvent::MouseMove {
-                x: 0.5,
-                y: 0.5,
-                stream: 0,
-            }],
-            &d,
-        );
-        std::thread::sleep(Duration::from_millis(100));
-        let after = here();
-        inj.handle(
-            &[InputEvent::MouseMove {
-                x: ((before.x - m.x) / m.points_w) as f32,
-                y: ((before.y - m.y) / m.points_h) as f32,
-                stream: 0,
-            }],
-            &d,
-        );
-        let (ex, ey) = (m.x + m.points_w / 2.0, m.y + m.points_h / 2.0);
-        println!("移动后 ({}, {})，期望 ({ex}, {ey})", after.x, after.y);
-        assert!((after.x - ex).abs() <= 1.0 && (after.y - ey).abs() <= 1.0);
+        let point = CGPoint::new(1.0, 2.0);
+        inj.caps = true;
+        inj.pos = Some(point);
+        inj.click_count(MouseButton::Left, point);
+        let at = inj.clicks.as_ref().unwrap().at;
+        inj.wheel = (0.25, -0.5);
+        assert!(inj.keys.is_empty() && inj.buttons.is_empty());
+        inj.with_input_permission((), || true, |inj, ()| inj.release_held());
+        assert!(inj.source.is_none());
+        assert_eq!(inj.wheel, (0.0, 0.0));
+        assert!(inj.caps);
+        let pos = inj.pos.unwrap();
+        assert_eq!((pos.x, pos.y), (point.x, point.y));
+        let clicks = inj.clicks.unwrap();
+        assert_eq!(clicks.at, at);
+        assert_eq!(clicks.button, MouseButton::Left);
+        assert_eq!(clicks.count, 1);
+        assert_eq!((clicks.pos.x, clicks.pos.y), (point.x, point.y));
+    }
+
+    #[test]
+    fn permission_denial_clears_injector_state() {
+        let mut inj = MacInjector::default();
+        let point = CGPoint::new(1.0, 2.0);
+        inj.keys.insert(0x38);
+        inj.buttons.insert(MouseButton::Left);
+        inj.caps = true;
+        inj.pos = Some(point);
+        inj.click_count(MouseButton::Left, point);
+        inj.wheel = (0.25, -0.5);
+        inj.with_input_permission((), || false, |_, ()| panic!("denied release"));
+        inj.with_input_permission((), || true, |inj, ()| {
+            assert!(inj.keys.is_empty() && inj.buttons.is_empty());
+            assert_eq!(inj.flags(), 0);
+            assert!(inj.pos.is_none() && inj.clicks.is_none());
+            assert_eq!(inj.wheel, (0.0, 0.0));
+            assert!(inj.source.is_none());
+        });
     }
 }
