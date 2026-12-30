@@ -1,5 +1,7 @@
 //! Advisory review of expired organization policy for PRD-630.
 
+mod receipt;
+
 use std::collections::BTreeMap;
 
 use crate::decision::{AuditAvailability, Decision, is_risky};
@@ -44,17 +46,7 @@ pub struct PolicyExceptionReview {
 }
 
 impl PolicyExceptionReview {
-    /// Records an explicit request after local OS administrator confirmation
-    /// and successful audit recording for this request and target.
-    pub fn start(
-        context: &PolicyExceptionReviewContext<'_>,
-        reason: &str,
-        administrator_confirmed: bool,
-        audit_recorded: bool,
-    ) -> Option<Self> {
-        if reason.trim().is_empty() || !administrator_confirmed || !audit_recorded {
-            return None;
-        }
+    fn snapshot(context: &PolicyExceptionReviewContext<'_>) -> Option<Self> {
         let (registration, synced_at) = eligible(context)?;
         let request = &context.evaluation;
         Some(Self {
@@ -112,6 +104,9 @@ fn eligible<'a>(
         || registration.org_id() != context.pin.org_id()
         || !(registration.issued_at()..=registration.expires_at()).contains(&request.now)
         || request.revocation.device_revoked(&request.device_id)
+        || request
+            .peer_id
+            .is_some_and(|peer| request.revocation.device_revoked(&peer))
         || request.revocation.issuer_revoked(context.pin.key_id())
     {
         return None;
