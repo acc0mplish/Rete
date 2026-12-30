@@ -7,8 +7,10 @@ import { createFixtureCertificate } from './relay-carrier-certificate.mjs';
 import { ioTimeoutMs, loopback } from './relay-carrier-fixture.mjs';
 import { serveFixturePeer } from './relay-carrier-peer.mjs';
 import { measureFixtureRoundTrips } from './relay-carrier-roundtrip.mjs';
+import { restrictedPort, observeRestrictedUdp } from './relay-restricted-route.mjs';
+import { summarizeRestrictedCarrier } from './relay-carrier-comparison.mjs';
 
-export async function runCarrierLab() {
+async function measureCarrierLab(listenPort) {
   const credentials = await createFixtureCertificate();
   let generation = 1;
   let counts;
@@ -39,7 +41,7 @@ export async function runCarrierLab() {
 
   try {
     const listening = once(server, 'listening');
-    server.listen({ host: loopback, port: 0 });
+    server.listen({ host: loopback, port: listenPort });
     await listening;
     const { port } = server.address();
     const initial = await measure(port);
@@ -60,17 +62,33 @@ export async function runCarrierLab() {
   }
 }
 
+export function runCarrierLab() {
+  return measureCarrierLab(0);
+}
+
+export async function runRestrictedCarrierLab() {
+  const udp = await observeRestrictedUdp();
+  const report = {
+    measurement: 'linux-offline-loopback-tls-443',
+    udp,
+    ...await measureCarrierLab(restrictedPort),
+  };
+  summarizeRestrictedCarrier(report);
+  return report;
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  if (process.argv.length === 3 && process.argv[2] === '--run') {
+  const mode = process.argv[2];
+  if (process.argv.length === 3 && ['--run', '--restricted-test'].includes(mode)) {
     try {
-      const report = await runCarrierLab();
+      const report = await (mode === '--run' ? runCarrierLab() : runRestrictedCarrierLab());
       console.log(JSON.stringify(report, null, 2));
-    } catch {
-      console.error('Carrier TLS fixture failed');
+    } catch (error) {
+      console.error(mode === '--run' ? 'Carrier TLS fixture failed' : `Restricted carrier fixture failed: ${error.message}`);
       process.exitCode = 1;
     }
   } else {
-    console.error('Pass --run to start the local carrier TLS fixture');
+    console.error('Pass --run for the local fixture or --restricted-test in the offline Linux fixture');
     process.exitCode = 2;
   }
 }

@@ -77,15 +77,44 @@ function summarize(report, carrier) {
   };
 }
 
-export function compareCarrierReports(quic, tls) {
+export function summarizeRestrictedCarrier(report) {
+  exactKeys(report, ['measurement', 'udp', 'initial', 'reconnects'], 'restricted carrier');
+  const { measurement, udp, ...tls } = report;
+  assert.equal(measurement, 'linux-offline-loopback-tls-443');
+  exactKeys(udp, ['observation', 'stage', 'code'], 'UDP policy observation');
+  assert.equal(udp.observation, 'udp-loopback-policy-denied');
+  assert.ok(['bind', 'send'].includes(udp.stage), 'Unknown UDP probe stage');
+  assert.ok(['EACCES', 'EPERM'].includes(udp.code), 'Missing UDP policy error');
+  return { measurement, udp, ...summarize(tls, 'tls') };
+}
+
+function elapsed(summary) {
+  return {
+    connectionMs: summary.cycles.reduce((total, cycle) => total + cycle.connectionMs, 0),
+    acceptedRoundTripMs: summary.cycles.reduce((total, cycle) =>
+      total + cycle.samples.reduce((sum, sample) => sum + sample.roundTripMs, 0), 0),
+    reconnectCycleMs: summary.cycles.slice(1).reduce((total, cycle) => total + cycle.cycleMs, 0),
+  };
+}
+
+export function compareCarrierReports(quic, tls, restricted) {
   const comparison = { quic: summarize(quic, 'quic'), tls: summarize(tls, 'tls') };
   assert.deepEqual(comparison.quic.totals, comparison.tls.totals);
+  if (restricted !== undefined) {
+    comparison.restrictedTls = summarizeRestrictedCarrier(restricted);
+    assert.deepEqual(comparison.tls.totals, comparison.restrictedTls.totals);
+    comparison.elapsed = {
+      localQuic: elapsed(comparison.quic),
+      localTls: elapsed(comparison.tls),
+      restrictedLoopbackTls443: elapsed(comparison.restrictedTls),
+    };
+  }
   return comparison;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  if (process.argv.length !== 4) {
-    console.error('Usage: node relay-carrier-comparison.mjs QUIC_REPORT.json TLS_REPORT.json');
+  if (![4, 5].includes(process.argv.length)) {
+    console.error('Usage: node relay-carrier-comparison.mjs QUIC_REPORT.json TLS_REPORT.json [RESTRICTED_TLS_REPORT.json]');
     process.exitCode = 2;
   } else {
     try {

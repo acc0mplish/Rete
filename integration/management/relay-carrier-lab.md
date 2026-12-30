@@ -64,3 +64,48 @@ synthetic response delay. QUIC has zero configured delay. All timings are
 raw fixture observations. Byte totals count accepted payloads per direction.
 Protocol headers, handshake traffic, retransmissions, and rejected payloads
 are outside those byte totals.
+
+## Offline Linux restricted test
+
+Run inside the dedicated offline Linux VM using the host harness's
+`--network none` namespace and existing process socket policy. The harness
+must provide working IPv4 loopback, no other interfaces, a non-root process
+with no inheritable, permitted, effective, or ambient capabilities,
+`no_new_privs`, and an existing unprivileged-port floor of 443 or lower.
+Reserve `127.0.0.1:443` for the fixture and keep other guests and unrelated
+processes out of the namespace. The host owns VM and namespace provenance.
+The fixture checks the guest's observable UID, privilege, namespace,
+interfaces, route devices, and port floor through process APIs and `/proc`.
+
+The harness must deny the fixture's UDP socket setup/bind or the fixed UDP
+send with `EACCES` or `EPERM` while permitting TCP loopback on port 443.
+An offline namespace alone can allow loopback UDP. The probe binds on
+loopback and attempts one fixed 16 KiB synthetic screen frame to
+`127.0.0.1:443` over UDP if bind succeeds. The report records the actual
+denied operation (`bind` or `send`) and errno. A successful send, timeout,
+or other error aborts before TLS. This observation establishes policy
+rejection of the fixture attempt. No UDP receiver or packet-loss count is used.
+
+```sh
+RETE_RELAY_RESTRICTED_LAB=1 node --test integration/management/relay-restricted-route.test.mjs
+node integration/management/tests/relay-carrier-lab.mjs --restricted-test > /tmp/rete-carrier-restricted.json
+```
+
+The TLS server and client use the same fixed loopback TCP port and existing
+certificate, admission, and generation checks. The two sizes for each of the
+two screen generations and the fixed wrong-direction refusal probe define
+the five client frame bodies. Accepted responses contain the matching
+synthetic input bodies. Neither standalone mode takes destination, port,
+route, or payload arguments. The restricted mode reports only after all
+three reconnects and their observations pass validation.
+
+Compare using the existing two baseline reports. The third report adds
+separately labeled elapsed sums across four connections and eight accepted
+round trips, plus the elapsed sum of the three reconnect cycles. Those cycle
+intervals already include connection and sample work. Compare matching
+payload totals and refusal counts. These times describe local fixture
+execution, including the configured TLS response delay.
+
+```sh
+node integration/management/tests/relay-carrier-comparison.mjs /tmp/rete-carrier-quic.json /tmp/rete-carrier-tls.json /tmp/rete-carrier-restricted.json
+```
