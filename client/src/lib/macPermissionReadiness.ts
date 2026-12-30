@@ -1,9 +1,9 @@
-import type { MacPermissionResult } from "./macPermissionDelta";
+import { macScreenStatus, parseMacPermissionResult, type MacPermissionResult } from "./macPermissionDelta.ts";
 
 export function macPermissionReadiness(result: MacPermissionResult | null, viewOnly: boolean) {
-  // A failed preflight cannot distinguish a denial from a pending restart.
+  const permissions = parseMacPermissionResult(result);
   return {
-    viewing: result?.screen === true ? "passed" : "unknown",
-    input: viewOnly ? "restricted" : result?.input === true ? "passed" : "unknown",
+    viewing: macScreenStatus(permissions),
+    input: viewOnly ? "restricted" : permissions?.input === true ? "passed" : "unknown",
   } as const;
 }

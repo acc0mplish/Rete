@@ -1297,11 +1297,9 @@ async fn virtual_display_gpus() -> Result<Vec<String>, Problem> {
 }
 
 #[cfg(not(feature = "profile-agent"))]
-#[derive(Serialize)]
-struct MacPermissionCheck {
-    screen: bool,
-    input: bool,
-}
+mod macos_diagnostic_wire;
+#[cfg(not(feature = "profile-agent"))]
+use macos_diagnostic_wire::MacPermissionCheck;
 
 #[cfg(not(feature = "profile-agent"))]
 #[derive(Serialize)]
@@ -1329,11 +1327,12 @@ fn host_state(
                 if state.services.lock().unwrap().host.is_none() {
                     return None;
                 }
-                let permissions = host::macos::permissions();
-                return Some(MacPermissionCheck {
-                    screen: permissions.screen,
-                    input: permissions.input,
-                });
+                let (permissions, screen_denied) = host::macos::diagnostic_permissions();
+                return Some(MacPermissionCheck::new(
+                    permissions.screen,
+                    permissions.input,
+                    screen_denied,
+                ));
             }
             #[cfg(not(all(target_os = "macos", not(feature = "profile-controller"))))]
             None
@@ -2520,12 +2519,7 @@ mod tests {
             Some(true),
             CONSOLE,
             || panic!("permission check must not read the host view"),
-            || {
-                Some(MacPermissionCheck {
-                    screen: true,
-                    input: false,
-                })
-            },
+            || Some(MacPermissionCheck::new(true, false, false)),
         );
         assert_eq!(
             serde_json::to_value(response).unwrap(),

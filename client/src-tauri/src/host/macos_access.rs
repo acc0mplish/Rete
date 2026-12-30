@@ -17,14 +17,30 @@ pub fn permissions() -> Permissions {
     operation_permissions(&operation::SCREEN_CAPTURE, screen_allowed, input_allowed)
 }
 
+/// Reads current preflights and explicit capture denial for a manual check.
+pub fn diagnostic_permissions() -> (Permissions, bool) {
+    observe_permissions(&operation::SCREEN_CAPTURE, screen_allowed, input_allowed)
+}
+
 fn operation_permissions(
     capture: &operation::ScreenCapture,
     screen: impl FnOnce() -> bool,
     input: impl FnOnce() -> bool,
 ) -> Permissions {
-    sample(|| capture.allowed(screen()), input)
+    observe_permissions(capture, screen, input).0
 }
 
+fn observe_permissions(
+    capture: &operation::ScreenCapture,
+    screen: impl FnOnce() -> bool,
+    input: impl FnOnce() -> bool,
+) -> (Permissions, bool) {
+    let (screen, denied) = capture.observe_permission(screen());
+    let input = input();
+    (Permissions { screen, input }, denied)
+}
+
+#[cfg(test)]
 fn sample(screen: impl FnOnce() -> bool, input: impl FnOnce() -> bool) -> Permissions {
     Permissions {
         screen: screen(),

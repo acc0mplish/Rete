@@ -61,7 +61,7 @@ pub struct Permissions {
 #[path = "macos_access.rs"]
 mod access;
 pub(crate) use access::operation;
-pub use access::permissions;
+pub use access::{diagnostic_permissions, permissions};
 
 /// 能否采集屏幕和系统声音
 pub fn screen_allowed() -> bool {

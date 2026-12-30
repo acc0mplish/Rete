@@ -1,42 +1,20 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { t, useLang } from "../lib/i18n";
-import type { MacPermissionResult } from "../lib/macPermissionDelta";
+import { parseMacPermissionResult, type MacPermissionResult } from "../lib/macPermissionDelta";
 import { macPermissionReadiness } from "../lib/macPermissionReadiness";
 import { projectMacPermissionRecheck, type MacPermissionSample } from "../lib/macPermissionReport";
+import { macPermissionCopy } from "./macPermissionCopy";
 import "./macPermissionCheck.css";
 
-type PermissionPane = keyof MacPermissionResult;
+type PermissionPane = "screen" | "input";
 const deltaMessage = {
   passed: "macPermission.deltaPassed",
   unknown: "macPermission.deltaUnknown",
   same: "macPermission.deltaSame",
 } as const;
-const readinessCopy = {
-  en: {
-    viewing: { passed: "Viewing prerequisite passed.", unknown: "Viewing prerequisite unconfirmed." },
-    input: {
-      passed: "Remote input prerequisite passed.",
-      unknown: "Remote input prerequisite unconfirmed.",
-      restricted: "Remote input restricted by viewing-only mode.",
-    },
-    unknown: "An unconfirmed result does not establish a denial or a need to restart.",
-    usage: "Actual screen capture and remote input were not tested.",
-  },
-  ko: {
-    viewing: { passed: "시청에 필요한 권한 점검을 통과했습니다.", unknown: "시청에 필요한 권한은 미확인 상태입니다." },
-    input: {
-      passed: "원격 입력에 필요한 권한 점검을 통과했습니다.",
-      unknown: "원격 입력에 필요한 권한은 미확인 상태입니다.",
-      restricted: "화면 보기 전용 모드에서 원격 입력이 제한됩니다.",
-    },
-    unknown: "미확인 결과만으로는 권한 거부 여부나 앱 재실행 필요 여부를 알 수 없습니다.",
-    usage: "실제 화면 캡처와 원격 입력은 확인하지 않았습니다.",
-  },
-} as const;
-
 type CheckState =
   | { kind: "idle" | "checking" | "unavailable" }
-  | ({ kind: "complete" } & ReturnType<typeof projectMacPermissionRecheck>);
+  | ({ kind: "complete"; previousScreenDenied: boolean } & ReturnType<typeof projectMacPermissionRecheck>);
 
 export function MacPermissionCheck({ check, viewOnly, onReview }: {
   check: () => Promise<MacPermissionResult | null>;
@@ -70,7 +48,7 @@ export function MacPermissionCheck({ check, viewOnly, onReview }: {
 
     let permissions: MacPermissionResult | null;
     try {
-      permissions = await check();
+      permissions = parseMacPermissionResult(await check());
     } catch {
       permissions = null;
     }
@@ -80,9 +58,13 @@ export function MacPermissionCheck({ check, viewOnly, onReview }: {
       setState({ kind: "unavailable" });
       return;
     }
-    const current = { permissions: { screen: permissions.screen, input: permissions.input }, checkedAt: new Date() };
+    const current = { permissions, checkedAt: new Date() };
     if (!previous || current.checkedAt > previous.checkedAt) lastResult.current = current;
-    setState({ kind: "complete", ...projectMacPermissionRecheck(previous, current) });
+    setState({
+      kind: "complete",
+      previousScreenDenied: previous?.permissions.screenDenied === true,
+      ...projectMacPermissionRecheck(previous, current),
+    });
   }
 
   async function runReview(pane: PermissionPane) {
@@ -108,7 +90,18 @@ export function MacPermissionCheck({ check, viewOnly, onReview }: {
   const checking = state.kind === "checking";
   const permissions = state.kind === "complete" ? state.permissions : null;
   const readiness = macPermissionReadiness(permissions, viewOnly);
-  const copy = readinessCopy[lang];
+  const screenDenied = readiness.viewing === "denied";
+  const copy = macPermissionCopy[lang];
+
+  function resultDelta(kind: PermissionPane, report: Extract<CheckState, { kind: "complete" }>) {
+    const delta = report.delta?.[kind];
+    if (!delta) return null;
+    if (delta === "denied") return copy.denial.delta;
+    if (kind === "screen" && report.previousScreenDenied && delta !== "same") {
+      return copy.denial[delta];
+    }
+    return t(deltaMessage[delta]);
+  }
   return (
     <section className="group" aria-labelledby={titleId}>
       <h2 className="group-title" id={titleId}>{t("macPermission.title")}</h2>
@@ -135,7 +128,7 @@ export function MacPermissionCheck({ check, viewOnly, onReview }: {
                 <div data-testid="mac-permission-viewing-readiness">{copy.viewing[readiness.viewing]}</div>
                 <div data-testid="mac-permission-input-readiness">{copy.input[readiness.input]}</div>
                 <div data-testid="mac-permission-usage">{copy.usage}</div>
-                {(!permissions?.screen || !permissions?.input) && <div>{copy.unknown}</div>}
+                {!screenDenied && (!permissions?.screen || !permissions?.input) && <div>{copy.unknown}</div>}
               </div>
             )}
             {state.kind === "complete" && (
@@ -152,11 +145,16 @@ export function MacPermissionCheck({ check, viewOnly, onReview }: {
                       <dt className="row-title">{t(`macPermission.${kind}`)}</dt>
                       <dd>
                         <span className={`row-status ${state.permissions[kind] ? "good" : "warn"}`}>
-                          {t(state.permissions[kind] ? "macPermission.passed" : "macPermission.unknown")}
+                          {kind === "screen" && screenDenied
+                            ? copy.denial.status
+                            : t(state.permissions[kind] ? "macPermission.passed" : "macPermission.unknown")}
                         </span>
+                        {kind === "screen" && screenDenied && (
+                          <div className="row-desc" data-testid="mac-screen-denial">{copy.denial.message}</div>
+                        )}
                         {state.delta && (
                           <div className="row-desc" data-testid={`mac-permission-delta-${kind}`}>
-                            {t(deltaMessage[state.delta[kind]])}
+                            {resultDelta(kind, state)}
                           </div>
                         )}
                         {!state.permissions[kind] && <div className="row-desc">{t(`macPermission.${kind}Hint`)}</div>}

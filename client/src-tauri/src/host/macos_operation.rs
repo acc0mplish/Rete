@@ -10,6 +10,10 @@ use objc2_screen_capture_kit::{SCStreamErrorCode, SCStreamErrorDomain};
 #[path = "macos_operation_tests.rs"]
 mod tests;
 
+#[cfg(test)]
+#[path = "macos_diagnostic_tests.rs"]
+mod diagnostic_tests;
+
 pub(crate) static SCREEN_CAPTURE: ScreenCapture = ScreenCapture(Mutex::new(State {
     generation: 0,
     active: BTreeSet::new(),
@@ -55,8 +59,14 @@ impl ScreenCapture {
         }
     }
 
-    pub(super) fn allowed(&self, preflight: bool) -> bool {
-        preflight && self.0.lock().unwrap().denied_through.is_none()
+    pub(super) fn observe_permission(&self, preflight: bool) -> (bool, bool) {
+        let denied = self.0.lock().unwrap().denied_through.is_some();
+        (preflight && !denied, denied)
+    }
+
+    #[cfg(test)]
+    fn allowed(&self, preflight: bool) -> bool {
+        self.observe_permission(preflight).0
     }
 
     fn record(&self, generation: u64, evidence: Evidence) {

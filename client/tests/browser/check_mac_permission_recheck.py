@@ -8,6 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from playwright.async_api import async_playwright, expect
+from mac_permission_denial import exercise_denial
 
 CLIENT = Path(__file__).resolve().parents[2]
 ORIGIN = "http://permission-fixture.test"
@@ -51,7 +52,6 @@ COPY = {
 
 async def exercise(context, files, lang):
     errors = []
-
     async def serve(route):
         url = route.request.url
         path = url.removeprefix(ORIGIN)
@@ -61,7 +61,6 @@ async def exercise(context, files, lang):
             return
         body, content_type = files[path]
         await route.fulfill(body=body, content_type=content_type, headers={"Content-Security-Policy": CSP})
-
     async def reject_socket(socket):
         errors.append("Unexpected WebSocket")
         await socket.close()
@@ -84,15 +83,12 @@ async def exercise(context, files, lang):
     status = page.get_by_role("status")
     view_pass, view_unknown, input_pass, input_unknown, restricted, lost, restored, failed, review_failed = COPY[lang]
     calls = []
-
     async def assert_calls():
         assert await page.evaluate("permissionFixture.calls") == calls
-
     async def finish(**outcome):
         await page.evaluate("(outcome) => permissionFixture.finish(outcome)", outcome)
-
-    async def start_check():
-        await check.click()
+    async def start_check(activate=None):
+        await (activate or check.click)()
         calls.append(CALL)
         await expect(check).to_be_disabled()
         await expect(result).to_have_count(0)
@@ -141,6 +137,8 @@ async def exercise(context, files, lang):
     await expect(remote_input).to_have_text(restricted)
     await expect(viewing).to_have_text(view_pass)
 
+    await exercise_denial(page, lang, start_check, finish, assert_calls,
+                          view_pass=view_pass, view_unknown=view_unknown, failed=failed)
     await start_check()
     await finish(fail=True)
     await expect(status).to_contain_text(failed)
@@ -158,6 +156,8 @@ async def exercise(context, files, lang):
 
 
 async def run():
+    if not __debug__:
+        raise SystemExit("Run this fixture without Python optimization; assertions are required.")
     with TemporaryDirectory(prefix="rete-mac-permission-") as directory:
         env = dict.fromkeys(("HOME", "USERPROFILE", "TMPDIR"), directory)
         env["PATH"] = os.environ.get("PATH", os.defpath)
