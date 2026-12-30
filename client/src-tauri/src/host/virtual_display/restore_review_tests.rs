@@ -186,15 +186,5 @@ fn privacy_release_restores_independently_of_device_ownership() {
     }
 }
 
-#[test]
-fn startup_recovery_without_departure_keeps_the_planned_disable() {
-    use super::super::{plan::{Plan, Step, Wants}, restore_guard::Purpose};
-    let plan = Plan::new(true);
-    let wants = Wants::default();
-    let purpose = Purpose::planned(&plan, wants, false);
-    let mut managed = false;
-    assert_eq!(
-        purpose.decide(&plan, wants, &mut managed, || unreachable!(), || unreachable!()),
-        Step::Disable
-    );
-}
+#[path = "startup_restore_tests.rs"]
+mod startup_restore_tests;

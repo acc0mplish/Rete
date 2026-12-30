@@ -13,7 +13,7 @@ use rete_proto::session::{
 use tracing::{info, warn};
 
 use super::block::Blocker;
-use super::restore_guard::{Purpose, restore_local};
+use super::restore_guard::{Purpose, isolation_lost, recovery_pending, revoke_isolation};
 use super::plan::{Capture, Plan, Step, Wants};
 use super::{
     ExtensionLayout, ExtensionResolution, HUB, Mode, device, displays_changed as bump, fail, gpu,
@@ -21,6 +21,7 @@ use super::{
 };
 use crate::host::{capture, desktop, dpi_aware};
 
+const RECOVERY_PENDING: &str = "local display recovery still pending";
 const BUSY: Duration = Duration::from_millis(500);
 /// 有会话的时候多久看一次（发现显示器关了电源）
 const WATCH: Duration = Duration::from_secs(1);
@@ -46,6 +47,7 @@ pub(super) fn spawn() -> bool {
 fn run() {
     info!("virtual display manager started");
     let mut plan = Plan::new(device::was_isolated());
+    let mut fill = Plan::default();
     let mut blocker: Option<Blocker> = None;
     let mut enabled_at: Option<Instant> = None;
     let mut failures = 0u32;
@@ -129,7 +131,7 @@ fn run() {
         if !wants.privacy || !usable {
             blocker = None;
         }
-        if screen && (!usable || !plan.isolated) {
+        if screen && !plan.isolated {
             let result = dpi_aware(saver::run);
             let mut w = HUB.wants.lock().unwrap();
             w.on = false;
@@ -143,7 +145,8 @@ fn run() {
             }
             continue;
         }
-        if !usable {
+        let recovering = recovery_pending(&plan, wants.privacy);
+        if !usable && !recovering {
             if stopping {
                 break;
             }
@@ -164,11 +167,28 @@ fn run() {
             continue;
         }
         desktop::follow();
-        // Code 22 是设备状态，不依赖 CCD。无屏时即使 QueryDisplayConfig 一直失败也可以重新启用。
         let state = device::enabled();
         let enabled = state.as_ref().ok().copied();
+        if managed && enabled == Some(false) {
+            (enabled_at, mode_set, configured) = (None, false, None);
+        }
         super::restore_guard::observe_owned(&mut managed, enabled);
-        // 断线重连只保留已有的补屏。恢复过程中最后一个会话走了就不用再启用。
+        if isolation_lost(&plan, wants.privacy, enabled) {
+            let available = device::usable();
+            let mut w = HUB.wants.lock().unwrap();
+            if w.restore_generation == generation && !w.active_saver {
+                revoke_isolation(&mut w, available);
+                super::publish(&w);
+            }
+            // Re-read demand and generation before attempting recovery.
+            continue;
+        }
+        if usable && enabled.is_none() && !device::usable() {
+            let mut w = HUB.wants.lock().unwrap();
+            w.set_usable(false);
+            super::publish(&w);
+            continue;
+        }
         if !live && enabled == Some(false) {
             wants.sessions = false;
             wants.layout = false;
@@ -183,21 +203,22 @@ fn run() {
                 if look_failures == 1 || look_failures.is_multiple_of(LOOK_TRIES) {
                     warn!(?enabled, capture = ?wants.capture, "can't look at the displays: {e:#}");
                 }
-                // 设备没了（例如刚在卸载时删掉了）：不再管了，下一个会话加入时重新看能不能用
-                if enabled.is_none() && !device::usable() {
-                    let mut w = HUB.wants.lock().unwrap();
-                    w.set_usable(false);
-                    super::publish(&w);
-                    continue;
-                }
                 None
             }
         };
-        // 查询显示设置、探测 GPU 都可能耗时。不能凭过期的无屏报告去改设备。
-        if wants.capture == Capture::Empty && !still_empty() {
+        let pending_step = if recovering && usable && live && !stopping && !screen
+            && let Some(f) = &facts
+        {
+            super::restore_guard::pending_step(&mut fill, wants, f, topology::local_layout(), now)
+        } else {
+            Step::Restore
+        };
+        let restoring = recovering && pending_step == Step::Restore;
+        if !restoring && wants.capture == Capture::Empty && !still_empty() {
             continue;
         }
-        if let Some(request) = requested
+        if !restoring
+            && let Some(request) = requested
             && live
             && (request.state == State::Applying
                 || facts
@@ -208,7 +229,9 @@ fn run() {
             finish_layout(request, State::Failed, vec![]);
             continue;
         }
-        let mut step = if let Some(f) = &facts {
+        let mut step = if recovering {
+            pending_step
+        } else if let Some(f) = &facts {
             plan.step(wants, f, now)
         } else if let Some(step) = enabled.and_then(|on| plan.without_topology(wants, on, now)) {
             step
@@ -216,7 +239,6 @@ fn run() {
             if stopping {
                 break;
             }
-            // 插拔时常常查不到（拔掉 HDMI 时见过 ERROR_GEN_FAILURE）。先很快再看，一直查不到就慢下来。
             wait(if look_failures < LOOK_TRIES {
                 BUSY
             } else {
@@ -418,7 +440,6 @@ fn run() {
                 failures = 0;
             }
             Step::Wait => {
-                // 不是这里启用的（进程启动之前就启用着）：从现在算起
                 let since = *enabled_at.get_or_insert(now);
                 if wants.privacy && now.duration_since(since) > APPEAR {
                     // 看得出是没出来，还是出来了没认出来（#50）
@@ -447,7 +468,9 @@ fn run() {
                 }
                 let result =
                     device::write_settings(&profile, &gpu).and_then(|_| device::set_enabled(true));
-                if !wants.privacy && !wants.extend {
+                if recovering {
+                    fill.fill_attempted(Instant::now());
+                } else if !wants.privacy && !wants.extend {
                     plan.fill_attempted(Instant::now());
                 }
                 match result {
@@ -502,6 +525,11 @@ fn run() {
                 };
                 if step == Step::Idle {
                     busy = false;
+                } else if step == Step::Disable && !topology::cleanup_observable(purpose) {
+                    step = Step::Idle;
+                    plan.disable_failed(now);
+                    busy = false;
+                    warn!("virtual display cleanup deferred: live topology is uncertain");
                 } else if step == Step::Disable {
                     match device::set_enabled(false) {
                         Ok(()) => {
@@ -540,9 +568,7 @@ fn run() {
             }
             Step::Isolate => {
                 info!("privacy mode: only the virtual display stays on the desktop");
-                // 先记下来：改到一半进程没了，下次启动按它恢复
                 device::set_isolated(true);
-                // 连着好几次都没改成（报错，或者改完了 Windows 又把本机的显示器放回了桌面）：算失败
                 failures += 1;
                 let r = topology::isolate();
                 if r.is_ok() {
@@ -553,7 +579,6 @@ fn run() {
                 if let Err(e) = &r {
                     warn!("{e:#}");
                 }
-                // 改成了的这一次先不算：下一轮看它留没留住
                 let give_up = match &r {
                     Err(_) => failures >= MAX_FAILURES,
                     Ok(()) => failures > MAX_FAILURES,
@@ -586,28 +611,28 @@ fn run() {
             }
             Step::Restore => {}
         }
-        // Both planned and guarded restores run outside the state lock.
         if step == Step::Restore {
-            info!("restoring the local displays");
-            match restore_local(&mut plan, topology::restore, || device::set_isolated(false)) {
-                Ok(()) => {
-                    mode_set = false;
-                    bump();
-                }
-                Err(e) => {
-                    warn!("local display recovery still pending: {e:#}");
-                    {
-                        let mut w = HUB.wants.lock().unwrap();
-                        w.on = false;
-                        super::publish(&w);
-                    }
-                    if stopping {
-                        break;
-                    }
-                    wait(super::plan::RETRY);
-                    continue;
-                }
+            let current = HUB.wants.lock().unwrap();
+            if current.restore_generation != generation
+                || (!current.stopping && current.privacy(Instant::now()) && !current.active_saver)
+            {
+                continue;
             }
+            drop(current);
+            let result = topology::recover_local(&mut plan, &mut managed);
+            if !managed {
+                (enabled_at, mode_set, configured) = (None, false, None);
+            }
+            if !report_recovery(result) {
+                if stopping {
+                    break;
+                }
+                wait(super::plan::RETRY);
+                continue;
+            }
+            fill = Plan::default();
+            mode_set = false;
+            bump();
         }
         {
             let mut w = HUB.wants.lock().unwrap();
@@ -617,7 +642,8 @@ fn run() {
                 mode_set = false;
                 bump();
             }
-            let on = plan.isolated && step == Step::Idle && w.privacy(now) && !w.active_saver;
+            let on = wants.privacy && plan.isolated && step == Step::Idle
+                && w.privacy(now) && !w.active_saver;
             if w.on != on {
                 w.on = on;
                 if on {
@@ -765,27 +791,28 @@ pub(super) fn wait(period: Duration) {
     w.poked = false;
 }
 
-/// 进程启动时、卸载时：上次没恢复的恢复掉（停用虚拟显示器；撤下过本机的显示器的话按 Windows 记着的设置恢复）
 pub(super) fn recover() {
-    desktop::follow();
-    match device::enabled() {
-        Ok(true) => {
-            info!("the virtual display was left enabled, disabling it");
-            if let Err(e) = device::set_enabled(false) {
-                warn!("{e:#}");
-            }
-        }
-        Ok(false) => {}
-        Err(e) => warn!("{e:#}"),
-    }
     if device::was_isolated() {
-        info!("the local displays were left off by privacy mode, restoring them");
-        if let Err(e) = restore_local(&mut Plan::new(true), topology::restore, || {
-            device::set_isolated(false)
-        }) {
-            warn!("local display recovery still pending: {e:#}");
-        }
+        desktop::follow();
+        let mut managed = false;
+        report_recovery(topology::recover_local(&mut Plan::new(true), &mut managed));
     }
+}
+
+fn report_recovery(result: anyhow::Result<()>) -> bool {
+    let mut w = HUB.wants.lock().unwrap();
+    w.on = false;
+    if let Err(e) = result {
+        warn!("{RECOVERY_PENDING}: {e:#}");
+        w.failed.get_or_insert_with(|| RECOVERY_PENDING.into());
+        super::publish(&w);
+        return false;
+    }
+    if w.failed.as_deref() == Some(RECOVERY_PENDING) {
+        w.failed = None;
+    }
+    super::publish(&w);
+    true
 }
 
 #[cfg(test)]

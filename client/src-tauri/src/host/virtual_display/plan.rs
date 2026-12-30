@@ -245,6 +245,19 @@ impl Plan {
         Some(self.enable_fill(now))
     }
 
+    // The recovery guard suppresses driver restarts. Re-arm the ordinary
+    // attach check even if a successful call left the output inactive.
+    #[cfg(any(windows, test))]
+    pub(super) fn pending_fill(&mut self, wants: Wants, f: &Facts, now: Instant) -> Step {
+        if self
+            .pruned_at
+            .is_some_and(|last| now.saturating_duration_since(last) >= PRUNE_RETRY)
+        {
+            self.pruned_at = None;
+        }
+        self.step(wants, f, now)
+    }
+
     pub fn step(&mut self, wants: Wants, f: &Facts, now: Instant) -> Step {
         if f.enabled {
             self.enable_retry_at = None;
@@ -505,6 +518,84 @@ mod tests {
         capture: Capture::Empty,
         ..SESSION
     };
+
+    #[test]
+    fn recovery_retries_failed_and_unverified_attach_only_after_cooldown() {
+        use super::super::restore_guard::{LocalLayout::NoPhysical, pending_step};
+
+        let mut fill = Plan::default();
+        let t = Instant::now();
+        let mut f = facts(true, false, false);
+        let poll = |p: &mut Plan, f: &Facts, at| pending_step(p, EMPTY, f, NoPhysical, at);
+        assert_eq!(poll(&mut fill, &f, t), Step::Attach);
+        // Failed attach leaves the same CCD snapshot.
+        let retry = t + PRUNE_RETRY;
+        let early = retry - Duration::from_millis(1);
+        assert_eq!(poll(&mut fill, &f, early), Step::Wait);
+        assert_eq!(poll(&mut fill, &f, retry), Step::Attach);
+        // Apparent success without activation must neither spin nor stall.
+        assert_eq!(poll(&mut fill, &f, retry), Step::Wait);
+        assert_eq!(poll(&mut fill, &f, t + FILL_WAIT), Step::Wait);
+        let next = retry + PRUNE_RETRY;
+        assert_eq!(poll(&mut fill, &f, next), Step::Attach);
+        f.virtual_active = true;
+        assert_eq!(poll(&mut fill, &f, next), Step::Idle);
+        assert_eq!(poll(&mut fill, &f, next + RESTART_GAP), Step::Idle);
+
+        let mut ordinary = Plan::default();
+        assert_eq!(ordinary.step(EMPTY, &f, t), Step::Idle);
+        f.virtual_active = false;
+        assert_eq!(ordinary.step(EMPTY, &f, t), Step::Attach);
+        assert_eq!(ordinary.step(EMPTY, &f, retry), Step::Wait);
+        assert_eq!(ordinary.step(EMPTY, &f, t + FILL_WAIT), Step::Disable);
+    }
+
+    #[test]
+    fn pending_attach_rechecks_driver_demand_and_local_recovery() {
+        use super::super::restore_guard::{
+            LocalLayout::*, RestoreOutcome, pending_step, recovery_pending, restore_local,
+        };
+
+        let mut fill = Plan::default();
+        let mut isolated = Plan::new(true);
+        let t = Instant::now();
+        let mut f = facts(true, false, false);
+        assert_eq!(pending_step(&mut fill, EMPTY, &f, NoPhysical, t), Step::Attach);
+        let later = t + FILL_WAIT;
+        assert_eq!(pending_step(&mut fill, EMPTY, &f, NoPhysical, later), Step::Wait);
+        let now = later + Duration::from_millis(100);
+        assert_eq!(pending_step(&mut fill, EMPTY, &f, NoPhysical, now), Step::Attach);
+        f = Facts::default();
+        assert_eq!(pending_step(&mut fill, EMPTY, &f, NoPhysical, now), Step::Enable);
+        fill.fill_attempted(now);
+        assert_eq!(pending_step(&mut fill, EMPTY, &f, NoPhysical, now), Step::Backoff);
+        f.enabled = true;
+        assert_eq!(pending_step(&mut fill, EMPTY, &f, NoPhysical, now), Step::Wait);
+        f.virtual_connected = true;
+        assert_eq!(pending_step(&mut fill, EMPTY, &f, NoPhysical, now), Step::Attach);
+        let due = now + PRUNE_RETRY;
+        for w in [NOBODY, PRIVACY] {
+            assert_eq!(pending_step(&mut fill, w, &f, NoPhysical, due), Step::Restore);
+        }
+        for layout in [Uncertain, NeedsRecovery, Viable] {
+            assert_eq!(pending_step(&mut fill, EMPTY, &f, layout, due), Step::Restore);
+        }
+        f.physical_connected.push(MONITOR);
+        assert_eq!(pending_step(&mut fill, EMPTY, &f, NoPhysical, due), Step::Restore);
+        assert!(recovery_pending(&isolated, false));
+        let mut marker = true;
+        assert_eq!(
+            restore_local(
+                &mut isolated,
+                || Ok::<_, ()>(Viable),
+                None::<fn() -> Result<(), ()>>,
+                || panic!("must preserve the returned display"),
+                || marker = false,
+            ),
+            Ok(RestoreOutcome::Preserved)
+        );
+        assert!(!marker && !recovery_pending(&isolated, false));
+    }
 
     #[test]
     fn manual_shared_screen_stays_enabled_until_the_last_request_is_gone() {

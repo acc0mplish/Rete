@@ -11,6 +11,9 @@
 //! * 要在控制台会话、当前的输入桌面上调用（调用的线程先 `desktop::follow`）。
 
 mod dpi;
+#[path = "local_restore.rs"]
+mod local_restore;
+pub(super) use local_restore::{cleanup_observable, local_layout, recover_local};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -119,7 +122,7 @@ struct Displays {
     /// Rete 建的设备的设备节点（不在时为 `None`）
     rete_node: Option<u32>,
     /// 按 LUID：这块显卡就是 Rete 建的设备
-    adapters: HashMap<i64, bool>,
+    adapters: HashMap<i64, Option<bool>>,
     /// 按输出：接着的显示器
     monitors: HashMap<Target, Monitor>,
 }
@@ -141,14 +144,18 @@ impl Displays {
             .or_insert_with(|| monitor(p.targetInfo.adapterId, p.targetInfo.id, self.rete_node))
     }
 
-    /// 这条路径的输出接着虚拟显示器：显卡就是 Rete 建的设备，或者显示器挂在它下面（见模块说明）
-    fn is_virtual(&mut self, p: &DISPLAYCONFIG_PATH_INFO) -> bool {
+    fn dedicated(&mut self, p: &DISPLAYCONFIG_PATH_INFO) -> Option<bool> {
         let adapter = p.targetInfo.adapterId;
-        let dedicated = *self.adapters.entry(luid_key(adapter)).or_insert_with(|| {
+        *self.adapters.entry(luid_key(adapter)).or_insert_with(|| {
             let ours = INSTANCE.replace('\\', "#");
-            adapter_path(adapter).is_some_and(|p| p.to_uppercase().contains(&ours))
-        });
-        dedicated || self.monitor(p) == Monitor::Rete
+            adapter_path(adapter)
+                .filter(|path| !path.is_empty())
+                .map(|path| path.to_uppercase().contains(&ours))
+        })
+    }
+
+    fn is_virtual(&mut self, p: &DISPLAYCONFIG_PATH_INFO) -> bool {
+        self.dedicated(p) == Some(true) || self.monitor(p) == Monitor::Rete
     }
 }
 
@@ -215,10 +222,9 @@ fn monitor(adapter: LUID, id: u32, rete_node: Option<u32>) -> Monitor {
     match r {
         CR_SUCCESS => {
             let mut parent = 0;
-            if rete_node.is_some()
-                && unsafe { CM_Get_Parent(&mut parent, node, 0) } == CR_SUCCESS
-                && Some(parent) == rete_node
-            {
+            if unsafe { CM_Get_Parent(&mut parent, node, 0) } != CR_SUCCESS {
+                Monitor::Unknown
+            } else if Some(parent) == rete_node {
                 Monitor::Rete
             } else {
                 Monitor::Other
@@ -824,16 +830,6 @@ fn only_virtual(cfg: Config) -> Result<()> {
     Ok(())
 }
 
-/// 按 Windows 记着的设置（接着的这几个显示器上次的样子）恢复：防窥结束、意外退出之后
-pub(super) fn restore() -> Result<()> {
-    let r = unsafe { SetDisplayConfig(None, None, SDC_APPLY | SDC_USE_DATABASE_CURRENT) };
-    ensure!(
-        r == 0,
-        "SetDisplayConfig(SDC_USE_DATABASE_CURRENT) failed ({r})"
-    );
-    Ok(())
-}
-
 /// 桌面上的第一个虚拟显示器：GDI 名字和现在的大小
 fn virtual_source() -> Option<(String, u32, u32)> {
     let cfg = query(QDC_ONLY_ACTIVE_PATHS).ok()?;
@@ -982,7 +978,7 @@ mod tests {
         };
         let mut displays = Displays {
             rete_node: None,
-            adapters: HashMap::from([(0, false)]),
+            adapters: HashMap::from([(0, Some(false))]),
             monitors: HashMap::from([
                 ((0, 1), Monitor::Other),
                 ((0, 2), Monitor::Other),
@@ -1116,7 +1112,7 @@ mod tests {
         };
         let mut displays = Displays {
             rete_node: None,
-            adapters: HashMap::from([(0, false)]),
+            adapters: HashMap::from([(0, Some(false))]),
             monitors: HashMap::from([
                 ((0, 1), Monitor::Other),
                 ((0, 2), Monitor::Other),
@@ -1188,7 +1184,7 @@ mod tests {
         vdd.targetInfo.id = 2;
         let mut displays = Displays {
             rete_node: None,
-            adapters: HashMap::from([(luid_key(panel.targetInfo.adapterId), false)]),
+            adapters: HashMap::from([(luid_key(panel.targetInfo.adapterId), Some(false))]),
             monitors: HashMap::from([
                 (target(&panel), Monitor::Other),
                 (target(&vdd), Monitor::Rete),

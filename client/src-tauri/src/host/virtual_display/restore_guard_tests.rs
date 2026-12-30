@@ -179,20 +179,18 @@ fn partial_release_and_timeout_leave_other_demand_intact() {
 }
 
 #[test]
-fn failed_physical_restore_preserves_marker_and_retries() {
-    let mut plan = Plan::new(true);
-    let mut marker = true;
+fn planned_disable_requires_a_known_owned_enable() {
+    let plan = Plan::new(false);
     let wants = Wants::default();
-    let mut managed = false;
-    for result in [Err("unavailable"), Ok(())] {
-        let purpose = Purpose::planned(&plan, wants, true);
-        assert_eq!(purpose, Purpose::RestorePrivacy);
+    for (mut owned, enabled, expected) in [
+        (false, Some(true), Step::Idle),
+        (true, None, Step::Idle),
+        (true, Some(false), Step::Idle),
+        (true, Some(true), Step::Disable),
+    ] {
         assert_eq!(
-            purpose.decide(&plan, wants, &mut managed, || Some(true), || unreachable!()),
-            Step::Restore
+            Purpose::Planned.decide(&plan, wants, &mut owned, || enabled, || unreachable!()),
+            expected,
         );
-        assert_eq!(restore_local(&mut plan, || result, || marker = false), result);
-        assert_eq!(plan.isolated, result.is_err());
-        assert_eq!(marker, result.is_err());
     }
 }
