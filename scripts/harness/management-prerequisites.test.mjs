@@ -92,15 +92,15 @@ const parts = {
 };
 const entries = Object.entries(parts);
 const ids = entries.map(([letter]) => epic + letter);
-const optionalDone = new Set(["i", "j", "k", "l", "m", "n", "o"]);
+const omitWhenIncomplete = new Set(["i", "j", "k", "l", "m", "n", "o", "p"]);
 const dependencies = new Map(entries.map(([letter, { after = [] }]) =>
   [epic + letter, after.map((prerequisite) => epic + prerequisite)]));
 const localNote = "Local synthetic fixtures only. Grants no authority to users or organizations and confers no production or release approval.";
 const graphFor = (catalog) =>
   collect(paths, (path) => path === LIST ? JSON.stringify(catalog) : docs.get(path)).issues;
 
-test("PRD-873 registers exactly fifteen synthetic GH-54 parts with precise scopes", () => {
-  assert.deepEqual(ids, [..."abcdefghijklmno"].map((letter) => epic + letter));
+test("PRD-890 registers exactly sixteen synthetic GH-54 parts with precise scopes", () => {
+  assert.deepEqual(ids, [..."abcdefghijklmnop"].map((letter) => epic + letter));
   const parent = issues.get(epic);
   assert.deepEqual(parent.parts, ids);
   assert.equal(parent.outside, list.outside[epic]);
@@ -112,8 +112,7 @@ test("PRD-873 registers exactly fifteen synthetic GH-54 parts with precise scope
     const definition = list.issues[epic].parts[letter];
     const part = issues.get(id);
     const keys = ["note", "scope", "title"];
-    if ("lm".includes(letter)) assert.equal(definition.done, true, id);
-    if (!optionalDone.has(letter) || Object.hasOwn(definition, "done")) {
+    if (letter !== "p" || Object.hasOwn(definition, "done")) {
       keys.unshift("done");
       assert.equal(definition.done, true, id);
     }
@@ -139,7 +138,7 @@ test("PRD-873 registers exactly fifteen synthetic GH-54 parts with precise scope
   }
 });
 
-test("PRD-873 checks every child completion combination and preserves the M3 gate", () => {
+test("PRD-890 checks every child completion combination and preserves the M3 gate", () => {
   const originalGate = issues.get("CMP-24");
   assert.equal(originalGate.github, "55");
   assert.equal(originalGate.githubState, "OPEN");
@@ -179,7 +178,7 @@ test("PRD-873 checks every child completion combination and preserves the M3 gat
     for (const [index, [letter]] of entries.entries()) {
       const done = Boolean(mask & (1 << index));
       const definition = snapshot.issues[epic].parts[letter];
-      if (done || !optionalDone.has(letter)) definition.done = done;
+      if (done || !omitWhenIncomplete.has(letter)) definition.done = done;
       else delete definition.done;
       if (!done) remaining.add(ids[index]);
     }

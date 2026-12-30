@@ -168,4 +168,21 @@ export const followups = {
       "docs/prd/PRD-885-operations.md",
     ],
   },
+  p: {
+    title: "Separate roster administrators from device readers in the signed synthetic workspace",
+    after: ["n"],
+    scope: [
+      "integration/management/organization/workspace/", "integration/management/organization/console.mjs",
+      "integration/management/organization/scoped-devices/endpoint.mjs", "integration/management/organization-workspace-duties.test.mjs",
+      "integration/management/organization-workspace-authority.test.mjs", "client/management/workspace/",
+      "client/src/components/management/workspace/", "client/tests/management/organization-workspace-duties.test.ts",
+      "client/tests/management/organization-workspace-authority.test.ts", "client/tests/browser/organization-duties/",
+      "client/tests/browser/check_organization_duties.py", "client/tests/browser/check_organization_workspace.py",
+      "docs/prd/PRD-891-operations.md", "docs/prd/PRD-892-operations.md",
+      "docs/prd/PRD-893-operations.md", "docs/prd/PRD-894-operations.md",
+      "docs/prd/PRD-895-operations.md", "docs/prd/PRD-896-operations.md",
+      "docs/prd/PRD-897-operations.md", "docs/prd/PRD-898-operations.md",
+      "docs/prd/PRD-899-operations.md",
+    ],
+  },
 };
