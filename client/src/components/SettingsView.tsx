@@ -58,6 +58,7 @@ import { ToolbarPreferencesRows, toolbarPositionHint, toolbarPreferencesAvailabl
 import { RoutePreference } from "./Route";
 import { WallpaperPicker } from "./Wallpaper";
 import { AppearanceControls, REDESIGN_APPEARANCE_ENABLED } from "./appearanceControls";
+import "./reteSettings.css";
 import { WindowsLocalReadinessPanel } from "./WindowsLocalReadiness";
 import { GlassSelect, LiquidChoices, useGlassNav } from "./LiquidGlass";
 import { moduleText } from "../lib/module-i18n";
@@ -80,6 +81,7 @@ const SECTIONS: { id: SettingsSection; label: MsgKey; icon: typeof IconSettings 
   { id: "updates", label: "settings.updates", icon: IconDownload },
   { id: "about", label: "settings.about", icon: IconInfo },
 ];
+const RETE_SETTINGS_REDESIGN = import.meta.env.VITE_RETE_REDESIGN === "1";
 export function SettingsView() {
   const t = useT();
   const current = useStore((s) => s.settingsSection);
@@ -111,7 +113,7 @@ export function SettingsView() {
     return () => window.removeEventListener("keydown", esc);
   }, []);
   return (
-    <div className="settings">
+    <div className={`settings${RETE_SETTINGS_REDESIGN ? " rete-settings-redesign" : ""}`}>
       <nav className="settings-nav glass-panel" ref={nav} aria-label={t("settings.title")}>
         <button className="settings-back" aria-label={t("settings.back")} onClick={store.closeSettings}>
           <IconArrowLeft size={16} />

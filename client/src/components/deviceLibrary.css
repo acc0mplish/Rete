@@ -81,3 +81,17 @@
 .devices-redesign .dl-empty .text-btn {
   margin-top: 4px;
 }
+
+.devices-redesign .dl-fav {
+  font-size: 1.125rem;
+  line-height: 1;
+}
+
+.devices-redesign .dl-fav[aria-pressed="true"] {
+  color: var(--accent, #2563eb);
+}
+
+.devices-redesign .dl-fav:focus-visible {
+  outline: 2px solid var(--focus, #2563eb);
+  outline-offset: 2px;
+}

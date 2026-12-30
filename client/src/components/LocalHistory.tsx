@@ -1,4 +1,4 @@
-import { useId, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useState, useSyncExternalStore } from "react";
 import { captureHistoryDevice } from "../lib/history-device";
 import { useLang, type Lang } from "../lib/i18n";
 import { localToolPreferences } from "../lib/local-tool-preferences";
@@ -11,10 +11,20 @@ import {
 import { createBrowserHistory, refreshHistoryOnStorage } from "../lib/session-history-storage";
 import { canUseHistoryDevices, HistoryDevice, historyDeviceName, useHistoryDevices } from "./HistoryDevice";
 import "./localHistory.css";
+import "./reteHistory.css";
+
+const reteRedesign = (import.meta as ImportMeta & { readonly env?: Record<string, unknown> }).env?.VITE_RETE_REDESIGN === "1";
+
+type HistoryFilter = "all" | "desktop" | "terminal";
+
+function matchesFilter(type: HistoryType, filter: HistoryFilter): boolean {
+  if (filter === "all") return true;
+  return filter === "terminal" ? type === "terminal" : type !== "terminal";
+}
 
 type Copy = Record<HistoryType | HistoryStatus |
   "title" | "enable" | "hint" | "search" | "remove" | "clear" | "reset" |
-  "empty" | "noMatches" | "error" | "deleteConflict" | "seconds", string>;
+  "empty" | "noMatches" | "error" | "deleteConflict" | "seconds" | "filter" | "all" | "count", string>;
 
 const copy = {
   en: {
@@ -26,6 +36,7 @@ const copy = {
     deleteConflict: "Another window changed the history. Review the updated list and retry the deletion if needed.",
     desktop: "Remote desktop", viewOnly: "View only", application: "Remote app",
     extension: "Extended display", terminal: "Terminal", ended: "Ended", interrupted: "Interrupted",
+    filter: "Filter by session type", all: "All", count: "{shown} of {total} sessions",
   },
   ko: {
     title: "로컬 세션 이력", enable: "이 기기에 세션 기록",
@@ -36,6 +47,7 @@ const copy = {
     deleteConflict: "다른 창에서 이력을 변경해 삭제 요청을 적용하지 못했습니다. 목록을 확인하고 필요하면 다시 삭제하세요.",
     desktop: "원격 데스크톱", viewOnly: "보기 전용", application: "원격 앱",
     extension: "확장 화면", terminal: "터미널", ended: "종료", interrupted: "중단",
+    filter: "세션 유형 필터", all: "전체", count: "전체 {total}건 중 {shown}건",
   },
 } satisfies Record<Lang, Copy>;
 
@@ -104,10 +116,17 @@ function HistoryPanel() {
   const titleId = useId();
   const hintId = useId();
   const [query, setQuery] = useState("");
+  const [typeFilter, setTypeFilter] = useState<HistoryFilter>("all");
   const { enabled, entries, error, deleteConflict } = useSyncExternalStore(history.subscribe, history.getSnapshot);
   const [pending, setPending] = useState<boolean | null>(null);
   const [deleting, setDeleting] = useState(false);
   const { state, matches } = useHistoryDevices(entries, enabled && !error && pending === null);
+  useEffect(() => {
+    if (!enabled) {
+      setQuery("");
+      setTypeFilter("all");
+    }
+  }, [enabled]);
   function changeConsent(checked: boolean) {
     setPending(checked);
     void history.setEnabled(checked).finally(() => setPending(null));
@@ -116,16 +135,22 @@ function HistoryPanel() {
     setDeleting(true);
     void change().finally(() => setDeleting(false));
   }
+  const filters: HistoryFilter[] = ["all"];
+  if (entries.some((entry) => matchesFilter(entry.type, "desktop"))) filters.push("desktop");
+  if (entries.some((entry) => matchesFilter(entry.type, "terminal"))) filters.push("terminal");
+  const filter = filters.includes(typeFilter) ? typeFilter : "all";
   const dates = new Intl.DateTimeFormat(lang, { dateStyle: "medium", timeStyle: "short" });
   const rows = entries.map((entry, index) => {
     const time = dates.format(entry.timestamp);
     const device = matches.get(entry);
     return { entry, index, time, device, name: device ? historyDeviceName(device) : "" };
-  }).filter(({ entry, time, name }) => historyMatches([time, t[entry.type], t[entry.status], name], query));
+  }).filter(({ entry }) => matchesFilter(entry.type, filter))
+    .filter(({ entry, time, name }) => historyMatches([time, t[entry.type], t[entry.status], name], query));
   const firstDeviceRow = new Map(rows.toReversed().flatMap(({ device, entry }) => device ? [[device, entry] as const] : []));
+  const countText = t.count.replace("{shown}", String(rows.length)).replace("{total}", String(entries.length));
 
   return (
-    <section className="local-history" aria-labelledby={titleId}>
+    <section className={reteRedesign ? "local-history rete-history" : "local-history"} aria-labelledby={titleId}>
       <h2 id={titleId} className="card-title">{t.title}</h2>
       <label className="local-history-consent">
         <input type="checkbox" checked={pending ?? enabled} disabled={pending !== null || deleting} aria-describedby={hintId}
@@ -148,6 +173,17 @@ function HistoryPanel() {
             {t.search}
             <input type="search" value={query} onChange={(event) => setQuery(event.currentTarget.value)} />
           </label>
+          {reteRedesign && (
+            <div className="rete-history-controls">
+              <div className="rete-history-filters" role="group" aria-label={t.filter}>
+                {filters.map((value) => (
+                  <button key={value} type="button" className="rete-history-filter" aria-pressed={filter === value}
+                    onClick={() => setTypeFilter(value)}>{value === "all" ? t.all : t[value]}</button>
+                ))}
+              </div>
+              <span className="rete-history-count" role="status" aria-live="polite">{countText}</span>
+            </div>
+          )}
           <button type="button" className="ghost-btn small" disabled={!entries.length || pending !== null || deleting}
             onClick={() => deleteEntries(() => history.clear(entries))}>{t.clear}</button>
           {!rows.length && <p role="status">{entries.length ? t.noMatches : t.empty}</p>}

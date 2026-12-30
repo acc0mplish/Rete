@@ -136,18 +136,28 @@ function savedDeviceDispatch(profiles: boolean): SavedDeviceDispatch {
 }
 
 type DeviceOrder = "recent" | "name";
-type DeviceFilter = "all" | "online";
+type DeviceFilter = "all" | "online" | "favorites";
+
+// Session-only favorites: never persisted to storage or sent to the backend.
+const sessionFavorites = new Set<string>();
+function favoriteKey(server: string, code: string) {
+  return `${server}\u0000${code}`;
+}
 
 const REDESIGN_COPY = {
   en: {
     order: "Order devices", recent: "Recent", name: "Name",
-    filter: "Filter devices", all: "All", online: "Online",
-    noOnline: "No online devices", noOnlineHint: "Show all devices to see the full list.", showAll: "Show all",
+    filter: "Filter devices", all: "All", online: "Online", favorites: "Favorites",
+    favorite: "Add to favorites", unfavorite: "Remove from favorites",
+    noOnline: "No online devices", noOnlineHint: "Show all devices to see the full list.",
+    noFavorites: "No favorite devices", noFavoritesHint: "Star a device to keep it here.", showAll: "Show all",
   },
   ko: {
     order: "기기 정렬", recent: "최근순", name: "이름순",
-    filter: "기기 필터", all: "전체", online: "온라인",
-    noOnline: "온라인 기기 없음", noOnlineHint: "전체 기기를 표시해 목록을 확인하세요.", showAll: "전체 보기",
+    filter: "기기 필터", all: "전체", online: "온라인", favorites: "즐겨찾기",
+    favorite: "즐겨찾기에 추가", unfavorite: "즐겨찾기에서 제거",
+    noOnline: "온라인 기기 없음", noOnlineHint: "전체 기기를 표시해 목록을 확인하세요.",
+    noFavorites: "즐겨찾기한 기기 없음", noFavoritesHint: "별표를 눌러 기기를 즐겨찾기에 추가하세요.", showAll: "전체 보기",
   },
 } as const;
 
@@ -163,6 +173,7 @@ export function DeviceList() {
   const copy = REDESIGN_COPY[lang];
   const [order, setOrder] = useState<DeviceOrder>("recent");
   const [filter, setFilter] = useState<DeviceFilter>("all");
+  const [, setFavoriteTick] = useState(0);
   const relay = useStore(selectedRelay);
   const allDevices = useStore((s) => s.devices);
   const devices = allDevices.filter((d) => d.server === relay.server);
@@ -189,7 +200,16 @@ export function DeviceList() {
   const searchComposing = useRef(false);
   const { query, updateQuery, shown, grid, palette } = useDeviceSearch(devices, relay.server, search);
   const onlineCount = devices.reduce((total, d) => total + (presence.get(d.code) === true ? 1 : 0), 0);
-  const matched = redesign ? shown.filter((d) => filter === "all" || presence.get(d.code) === true) : shown;
+  const favoriteCount = devices.reduce((total, d) => total + (sessionFavorites.has(favoriteKey(d.server, d.code)) ? 1 : 0), 0);
+  const toggleFavorite = (device: SavedDevice) => {
+    const key = favoriteKey(device.server, device.code);
+    if (!sessionFavorites.delete(key)) sessionFavorites.add(key);
+    setFavoriteTick((n) => n + 1);
+  };
+  const matched = redesign
+    ? shown.filter((d) => filter === "all" ||
+        (filter === "online" ? presence.get(d.code) === true : sessionFavorites.has(favoriteKey(d.server, d.code))))
+    : shown;
   const visible = redesign && order === "name"
     ? matched.slice().sort((a, b) => deviceTitle(a).localeCompare(deviceTitle(b), lang) || a.code.localeCompare(b.code))
     : redesign ? sortDevices(matched) : matched;
@@ -252,6 +272,9 @@ export function DeviceList() {
             <button type="button" className="dl-chip" aria-pressed={filter === "online"}
               aria-label={`${copy.online} ${onlineCount}`}
               onClick={() => setFilter("online")}>{copy.online}<span className="dl-count" aria-hidden="true">{onlineCount}</span></button>
+            <button type="button" className="dl-chip" aria-pressed={filter === "favorites"}
+              aria-label={`${copy.favorites} ${favoriteCount}`}
+              onClick={() => setFilter("favorites")}>{copy.favorites}<span className="dl-count" aria-hidden="true">{favoriteCount}</span></button>
           </div>
         </div>
       )}
@@ -278,7 +301,11 @@ export function DeviceList() {
               profile={import.meta.env.VITE_RETE_PROFILES === "1" && profiles
                 ? desktopConnectionProfile([d], relay.server, d.code, preset, decoders, true)
                 : undefined}
+              favorite={redesign && sessionFavorites.has(favoriteKey(d.server, d.code))}
+              showFavorite={redesign}
+              onToggleFavorite={() => toggleFavorite(d)}
               onForget={() => {
+                if (sessionFavorites.delete(favoriteKey(d.server, d.code))) setFavoriteTick((n) => n + 1);
                 forgetDevice(d);
                 setRemoved(d);
               }} />
@@ -289,6 +316,14 @@ export function DeviceList() {
           <div>
             <h3>{copy.noOnline}</h3>
             <p>{copy.noOnlineHint}</p>
+            <button className="text-btn" onClick={() => setFilter("all")}>{copy.showAll}</button>
+          </div>
+        </div>
+      ) : redesign && shown.length > 0 && filter === "favorites" ? (
+        <div className="devices-empty dl-empty">
+          <div>
+            <h3>{copy.noFavorites}</h3>
+            <p>{copy.noFavoritesHint}</p>
             <button className="text-btn" onClick={() => setFilter("all")}>{copy.showAll}</button>
           </div>
         </div>
@@ -315,7 +350,7 @@ export function DeviceList() {
   );
 }
 
-function DeviceItem({ device, online, session, relay, dispatch, profile, onOpen, onForget }: {
+function DeviceItem({ device, online, session, relay, dispatch, profile, onOpen, onForget, favorite, showFavorite, onToggleFavorite }: {
   device: SavedDevice;
   online?: boolean;
   session?: RemoteSession;
@@ -324,8 +359,12 @@ function DeviceItem({ device, online, session, relay, dispatch, profile, onOpen,
   profile?: ProfileResolution;
   onOpen: (target: SavedDeviceTarget, mode: SavedDeviceMode) => Promise<SavedDeviceBlock | undefined>;
   onForget: () => void;
+  favorite?: boolean;
+  showFavorite?: boolean;
+  onToggleFavorite: () => void;
 }) {
   const t = useT();
+  const copy = REDESIGN_COPY[useLang()];
   useSession(session);
   const [editing, setEditing] = useState(false);
   const renameComposing = useRef(false);
@@ -454,6 +493,14 @@ function DeviceItem({ device, online, session, relay, dispatch, profile, onOpen,
         <button type="button" className="icon-btn" disabled={!!block("terminal")} title={t("devices.terminal")}
           aria-label={`${t("connect.openTerminal")} · ${title}`} onClick={() => open("terminal")}>
           <IconTerminal size={17} />
+        </button>
+      )}
+      {showFavorite && (
+        <button type="button" className="icon-btn dl-fav" aria-pressed={favorite === true}
+          aria-label={`${favorite ? copy.unfavorite : copy.favorite} · ${title}`}
+          title={favorite ? copy.unfavorite : copy.favorite}
+          onClick={onToggleFavorite}>
+          <span aria-hidden="true">{favorite ? "★" : "☆"}</span>
         </button>
       )}
       <button type="button" ref={more} className="icon-btn more" aria-label={moreLabel} title={moreLabel}

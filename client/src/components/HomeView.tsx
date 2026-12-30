@@ -325,7 +325,7 @@ function ThisDevice({ host }: { host: HostState | null }) {
   const status = hostStatus(host);
   const running = host?.runtime === "running";
   const [viewing, setViewing] = useState(false);
-  const count = host?.terminals.length ?? 0;
+  const count = connectionModeAvailable("terminal") ? host?.terminals.length ?? 0 : 0;
   useEffect(() => { if (!count) setViewing(false); }, [count]);
   return (
     <section className="card host-card" aria-labelledby="host-title">

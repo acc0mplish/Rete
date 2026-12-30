@@ -31,7 +31,13 @@
 }
 .rete-layout-panel label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
 .rete-layout-panel input { margin: 0; accent-color: var(--rh-yellow, #f5c451); }
-.rete-layout-panel button {
+.rete-layout-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.rete-layout-panel button,
+.rete-layout-retry {
   padding: 2px 9px;
   border: 1px solid var(--rh-border, rgb(127 127 127 / .35));
   border-radius: 6px;
@@ -40,11 +46,27 @@
   font: inherit;
   cursor: pointer;
 }
+.rete-layout-panel button:disabled,
+.rete-layout-retry:disabled {
+  opacity: .5;
+  cursor: default;
+}
+.rete-layout-hint {
+  flex-basis: 100%;
+  opacity: .8;
+}
 .rete-layout-settings summary:focus-visible,
 .rete-layout-panel input:focus-visible,
-.rete-layout-panel button:focus-visible {
+.rete-layout-panel button:focus-visible,
+.rete-layout-retry:focus-visible {
   outline: 2px solid currentColor;
   outline-offset: 2px;
+}
+.rete-layout-error {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
 }
 .rete-layout-status {
   padding: 2px 7px;

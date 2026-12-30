@@ -1,5 +1,6 @@
 import { StrictMode, useEffect, useId, useRef, useState } from "react";
-import type { FormEvent } from "react";
+import type { FormEvent, MouseEvent } from "react";
+import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { consumePortalHandoff, portalLink } from "../lib/portalHandoff";
 import "../components/reteDesign.css";
@@ -27,11 +28,6 @@ interface TopicCopy {
   description: string;
 }
 
-interface StepCopy {
-  title: string;
-  description: string;
-}
-
 interface PlatformCopy {
   name: string;
   requirement: string;
@@ -50,9 +46,6 @@ interface PortalCopy {
     eyebrow: string;
     title: string;
     lead: string;
-    trust: readonly string[];
-    stepsLabel: string;
-    steps: readonly StepCopy[];
   };
   topics: {
     step: string;
@@ -64,7 +57,6 @@ interface PortalCopy {
   };
   request: {
     summaryKicker: string;
-    assurance: readonly string[];
     formLabel: string;
     title: string;
     intro: string;
@@ -75,6 +67,9 @@ interface PortalCopy {
     noteLabel: string;
     notePlaceholder: string;
     submit: string;
+    clearInputs: string;
+    inputsCleared: string;
+    discardConfirm: string;
     backendNote: string;
     unavailableTitle: string;
     unavailableBody: string;
@@ -111,17 +106,6 @@ const COPY: Record<Lang, PortalCopy> = {
       eyebrow: "Rete 고객지원 미리보기 · 접수 서버 연결 전",
       title: "어떤 도움이 필요하신가요?",
       lead: "다섯 가지 과일 중 지금 상황과 가장 가까운 항목을 고르세요. 현재는 미리보기 화면이며, 접수 서버가 아직 연결되지 않아 입력한 내용이 전송되거나 저장되지 않습니다.",
-      trust: [
-        "미리보기에서는 입력한 내용이 전송·저장되지 않습니다",
-        "제출해도 접수 번호가 발급되지 않습니다",
-        "입력 내용은 이 브라우저에서만 검증됩니다",
-      ],
-      stepsLabel: "이용 순서",
-      steps: [
-        { title: "과일 선택", description: "지금 겪는 문제와 가장 가까운 항목을 고릅니다." },
-        { title: "내용 작성", description: "성함, 상담원 6자리 코드, 겪고 있는 증상을 선택적으로 간단히 적습니다. 모든 항목은 선택 사항입니다." },
-        { title: "미리보기 확인", description: "현재는 접수 서버 연결 전이라 제출해도 실제 전송이나 접수는 이뤄지지 않습니다." },
-      ],
     },
     topics: {
       step: "01",
@@ -164,10 +148,6 @@ const COPY: Record<Lang, PortalCopy> = {
     },
     request: {
       summaryKicker: "02 · 선택한 주제",
-      assurance: [
-        "상담원은 고객이 동의한 동안에만 화면을 볼 수 있습니다.",
-        "공유는 언제든 즉시 종료할 수 있습니다.",
-      ],
       formLabel: "고객지원 요청 양식",
       title: "요청 내용을 적어주세요",
       intro: "모든 항목은 선택 사항입니다. 편한 내용만 간단히 적어주세요.",
@@ -178,6 +158,9 @@ const COPY: Record<Lang, PortalCopy> = {
       noteLabel: "어떤 도움이 필요한가요?",
       notePlaceholder: "겪고 있는 증상과 화면에 보이는 내용을 적어주세요. (선택, 500자 이하)",
       submit: "지원 요청 보내기",
+      clearInputs: "입력 지우기",
+      inputsCleared: "입력한 내용을 모두 지웠습니다.",
+      discardConfirm: "작성 중인 입력 내용이 있습니다. 저장되지 않은 내용을 버리고 이동할까요?",
       backendNote: "현재 접수 서버가 연결되지 않아 제출해도 실제로 전송·저장되지 않습니다.",
       unavailableTitle: "접수 서버가 아직 연결되지 않았습니다",
       unavailableBody:
@@ -219,7 +202,7 @@ const COPY: Record<Lang, PortalCopy> = {
     },
     footer: {
       rights: "Rete 고객지원 포털",
-      privacy: "화면 공유는 고객 동의 후 시작되며 언제든 종료할 수 있습니다.",
+      privacy: "미리보기 화면에서는 입력한 내용이 전송·저장되지 않습니다.",
       clientLink: "고객 클라이언트",
     },
   },
@@ -235,17 +218,6 @@ const COPY: Record<Lang, PortalCopy> = {
       eyebrow: "Rete Support preview · intake server not connected yet",
       title: "What can we help you with?",
       lead: "Pick the fruit that best matches your situation. This is a preview: the intake server isn't connected yet, so anything you enter isn't sent or saved.",
-      trust: [
-        "Entries aren't sent or stored in this preview",
-        "No ticket number is issued yet",
-        "Entries are only checked in this browser",
-      ],
-      stepsLabel: "How it works",
-      steps: [
-        { title: "Pick a fruit", description: "Choose the topic closest to the problem you're facing." },
-        { title: "Add details", description: "Optionally add your name, a six-digit agent code, and a short description. All fields are optional." },
-        { title: "Preview status", description: "The intake server isn't connected yet, so nothing is sent or filed when you submit." },
-      ],
     },
     topics: {
       step: "01",
@@ -288,10 +260,6 @@ const COPY: Record<Lang, PortalCopy> = {
     },
     request: {
       summaryKicker: "02 · Selected topic",
-      assurance: [
-        "Agents can only see your screen while you consent.",
-        "You can stop sharing at any moment.",
-      ],
       formLabel: "Support request form",
       title: "Tell us what's going on",
       intro: "All fields are optional. Add only the details you're comfortable sharing.",
@@ -302,6 +270,9 @@ const COPY: Record<Lang, PortalCopy> = {
       noteLabel: "What do you need help with?",
       notePlaceholder: "Describe the symptoms and what you see on screen. (optional, up to 500 characters)",
       submit: "Send support request",
+      clearInputs: "Clear inputs",
+      inputsCleared: "All inputs cleared.",
+      discardConfirm: "You have unsaved input. Discard it and leave this page?",
       backendNote: "The intake server isn't connected yet, so submitting won't actually send or store anything.",
       unavailableTitle: "The intake server isn't connected yet",
       unavailableBody:
@@ -343,7 +314,7 @@ const COPY: Record<Lang, PortalCopy> = {
     },
     footer: {
       rights: "Rete Support Portal",
-      privacy: "Screen sharing starts only with your consent and can be stopped at any time.",
+      privacy: "In this preview, nothing you enter is sent or stored.",
       clientLink: "Customer client",
     },
   },
@@ -356,6 +327,8 @@ interface FormValues {
 }
 
 type FieldErrors = Partial<Record<FieldKey, ErrorCode>>;
+
+const EMPTY_VALUES: FormValues = { name: "", agentCode: "", note: "" };
 
 function detectInitialLanguage(): Lang {
   try {
@@ -447,25 +420,6 @@ function IconCheck({ className }: IconProps) {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true" focusable="false">
       <path d="m5 12.5 4.5 4.5L19 7.5" />
-    </svg>
-  );
-}
-
-function IconShield({ className }: IconProps) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true" focusable="false">
-      <path d="M12 3 5 5.6v5.2c0 4.4 2.9 7.9 7 9.2 4.1-1.3 7-4.8 7-9.2V5.6L12 3Z" />
-      <path d="m9 11.6 2.1 2.1L15.2 9.6" />
-    </svg>
-  );
-}
-
-function IconLock({ className }: IconProps) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true" focusable="false">
-      <rect x="5" y="10.5" width="14" height="9.5" rx="2.4" />
-      <path d="M8.2 10.5V8a3.8 3.8 0 0 1 7.6 0v2.5" />
-      <path d="M12 14.4v2.2" />
     </svg>
   );
 }
@@ -741,9 +695,10 @@ const handoff = consumePortalHandoff();
 function SupportPortal() {
   const [lang, setLang] = useState<Lang>(() => handoff?.lang ?? detectInitialLanguage());
   const [fruit, setFruit] = useState<FruitId>(handoff?.topic ?? "apple");
-  const [values, setValues] = useState<FormValues>({ name: "", agentCode: "", note: "" });
+  const [values, setValues] = useState<FormValues>(EMPTY_VALUES);
   const [errors, setErrors] = useState<FieldErrors>({});
   const [status, setStatus] = useState<SubmitStatus>("idle");
+  const [clearedNotice, setClearedNotice] = useState(false);
   const [platform] = useState<PlatformId>(detectPlatform);
   const nameRef = useRef<HTMLInputElement>(null);
   const agentCodeRef = useRef<HTMLInputElement>(null);
@@ -753,6 +708,7 @@ function SupportPortal() {
   const topic = copy.topics.items[fruit];
   const noteLength = values.note.length;
   const noteOver = noteLength > MAX_NOTE;
+  const isDirty = values.name !== "" || values.agentCode !== "" || values.note !== "";
 
   useEffect(() => {
     document.documentElement.lang = lang;
@@ -764,6 +720,30 @@ function SupportPortal() {
     }
   }, [lang]);
 
+  useEffect(() => {
+    // Private draft text lives only in memory: wipe it before the page can be cached or restored.
+    const clearPrivateDraft = () => {
+      flushSync(() => {
+        setValues(EMPTY_VALUES);
+        setErrors({});
+        setStatus("idle");
+        setClearedNotice(false);
+      });
+      if (nameRef.current) nameRef.current.value = "";
+      if (agentCodeRef.current) agentCodeRef.current.value = "";
+      if (noteRef.current) noteRef.current.value = "";
+    };
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) clearPrivateDraft();
+    };
+    window.addEventListener("pagehide", clearPrivateDraft);
+    window.addEventListener("pageshow", handlePageShow);
+    return () => {
+      window.removeEventListener("pagehide", clearPrivateDraft);
+      window.removeEventListener("pageshow", handlePageShow);
+    };
+  }, []);
+
   const updateField = (field: FieldKey, value: string) => {
     setValues((prev) => ({ ...prev, [field]: value }));
     setErrors((prev) => {
@@ -773,6 +753,7 @@ function SupportPortal() {
       return next;
     });
     if (status !== "idle") setStatus("idle");
+    if (clearedNotice) setClearedNotice(false);
   };
 
   const selectFruit = (next: FruitId) => {
@@ -781,8 +762,22 @@ function SupportPortal() {
     if (status !== "idle") setStatus("idle");
   };
 
+  const clearInputs = () => {
+    setValues(EMPTY_VALUES);
+    setErrors({});
+    setStatus("idle");
+    setClearedNotice(true);
+  };
+
+  const guardInternalNavigation = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (!isDirty) return;
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (!window.confirm(copy.request.discardConfirm)) event.preventDefault();
+  };
+
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    setClearedNotice(false);
     const nextErrors = validateRequest(values);
     setErrors(nextErrors);
     const firstInvalid = FIELD_ORDER.find((field) => Boolean(nextErrors[field]));
@@ -803,7 +798,7 @@ function SupportPortal() {
     <div data-testid="customer-support-portal" className="rete-public">
       <header className="rp-header">
         <div className="rp-header-inner">
-          <a className="rp-brand" href="./" aria-label={copy.brandHomeLabel}>
+          <a className="rp-brand" href="./" aria-label={copy.brandHomeLabel} onClick={guardInternalNavigation}>
             <LogoMark size={26} />
             <span>Rete</span>
             <span className="rp-brand-suffix">{copy.brandSuffix}</span>
@@ -812,9 +807,10 @@ function SupportPortal() {
           <div className="rp-header-actions">
             <nav aria-label={copy.headerNavLabel}>
               <a
-                className="rp-btn rp-btn-ghost"
+                className="rp-btn rp-btn-ghost rp-handoff"
                 href={portalLink("customer", fruit, lang)}
                 data-testid="open-customer-client"
+                onClick={guardInternalNavigation}
               >
                 <IconClient />
                 <span>{copy.customerClient}</span>
@@ -843,36 +839,12 @@ function SupportPortal() {
 
       <main className="rp-main">
         <section className="rp-hero" aria-labelledby="rp-hero-title">
-          <div>
-            <p className="rp-eyebrow">
-              <span className="rp-eyebrow-dot" aria-hidden="true" />
-              {copy.hero.eyebrow}
-            </p>
-            <h1 id="rp-hero-title">{copy.hero.title}</h1>
-            <p className="rp-hero-lead">{copy.hero.lead}</p>
-            <ul className="rp-trust">
-              {copy.hero.trust.map((item) => (
-                <li key={item}>{item}</li>
-              ))}
-            </ul>
-          </div>
-
-          <aside className="rp-steps" aria-label={copy.hero.stepsLabel}>
-            <p className="rp-steps-title">{copy.hero.stepsLabel}</p>
-            <ol>
-              {copy.hero.steps.map((step, index) => (
-                <li key={step.title}>
-                  <span className="rp-step-num" aria-hidden="true">
-                    {String(index + 1).padStart(2, "0")}
-                  </span>
-                  <div>
-                    <strong>{step.title}</strong>
-                    <span className="rp-step-desc">{step.description}</span>
-                  </div>
-                </li>
-              ))}
-            </ol>
-          </aside>
+          <p className="rp-eyebrow">
+            <span className="rp-eyebrow-dot" aria-hidden="true" />
+            {copy.hero.eyebrow}
+          </p>
+          <h1 id="rp-hero-title">{copy.hero.title}</h1>
+          <p className="rp-hero-lead">{copy.hero.lead}</p>
         </section>
 
         <section className="rp-section" aria-labelledby="rp-topics-title">
@@ -938,14 +910,6 @@ function SupportPortal() {
               </p>
               <h2 id="rp-request-title">{topic.headline}</h2>
               <p>{topic.description}</p>
-              <ul className="rp-assurance">
-                {copy.request.assurance.map((line, index) => (
-                  <li key={line}>
-                    {index === 0 ? <IconShield /> : <IconLock />}
-                    <span>{line}</span>
-                  </li>
-                ))}
-              </ul>
             </div>
 
             <form className="rp-form" noValidate onSubmit={handleSubmit} aria-label={copy.request.formLabel}>
@@ -1052,10 +1016,30 @@ function SupportPortal() {
                 </div>
               ) : null}
 
-              <button type="submit" className="rp-btn rp-btn-primary" data-testid="submit-customer-support-btn">
-                <span>{copy.request.submit}</span>
-                <IconArrowRight />
-              </button>
+              <div className="rp-form-actions">
+                <div className="rp-form-buttons">
+                  <button type="submit" className="rp-btn rp-btn-primary" data-testid="submit-customer-support-btn">
+                    <span>{copy.request.submit}</span>
+                    <IconArrowRight />
+                  </button>
+                  <button
+                    type="button"
+                    className="rp-btn rp-btn-secondary"
+                    data-testid="clear-inputs-btn"
+                    onClick={clearInputs}
+                  >
+                    <span>{copy.request.clearInputs}</span>
+                  </button>
+                </div>
+                <p
+                  className="rp-form-status"
+                  role="status"
+                  aria-live="polite"
+                  data-testid="clear-inputs-status"
+                >
+                  {clearedNotice ? copy.request.inputsCleared : ""}
+                </p>
+              </div>
             </form>
           </div>
         </section>
@@ -1076,9 +1060,10 @@ function SupportPortal() {
               </div>
             </div>
             <a
-              className="rp-btn rp-btn-ghost"
+              className="rp-btn rp-btn-ghost rp-handoff"
               href={portalLink("customer", fruit, lang)}
               data-testid="open-customer-client-download"
+              onClick={guardInternalNavigation}
             >
               <IconClient />
               <span>{copy.download.openClient}</span>
@@ -1141,9 +1126,10 @@ function SupportPortal() {
             <strong>{copy.footer.rights}</strong> · {copy.footer.privacy}
           </span>
           <a
-            className="rp-footer-link"
+            className="rp-btn rp-btn-ghost rp-handoff"
             href={portalLink("customer", fruit, lang)}
             data-testid="footer-customer-client"
+            onClick={guardInternalNavigation}
           >
             <span>{copy.footer.clientLink}</span>
             <IconArrowRight />

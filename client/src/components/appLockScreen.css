@@ -63,6 +63,54 @@
   outline-offset: 2px;
 }
 
+.app-lock-screen--redesign {
+  gap: var(--klic-component-field-spacing-internal, 1rem);
+  padding: clamp(.875rem, 5vw, 1.5rem);
+}
+
+.app-lock-screen--redesign .app-lock-screen__state {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: .375rem;
+  box-sizing: border-box;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  padding: .125rem .5rem;
+  border: 1px solid var(--klic-component-block-color-border, var(--border-2, GrayText));
+  border-radius: 999px;
+  background: var(--klic-component-block-color-surface, var(--well, Canvas));
+  color: var(--klic-component-block-color-muted, var(--text-2, GrayText));
+  font-size: .8125rem;
+  font-weight: 600;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.app-lock-screen--redesign .app-lock-screen__state::before {
+  content: "";
+  flex: none;
+  inline-size: .5rem;
+  block-size: .5rem;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  background: var(--klic-component-block-color-accent, currentColor);
+}
+
+.app-lock-screen--redesign .app-lock-screen__state[data-lock-state="pending"]::before {
+  background: transparent;
+}
+
+.app-lock-screen--redesign .app-lock-screen__state[data-lock-state="blocked"] {
+  border-style: dashed;
+  color: var(--klic-component-block-color-text, var(--text, CanvasText));
+}
+
+.app-lock-screen--redesign .app-lock-screen__state[data-lock-state="blocked"]::before {
+  border-style: dashed;
+  background: transparent;
+}
+
 @media (forced-colors: active) {
   .app-lock-screen :focus-visible {
     outline-color: Highlight;

@@ -18,6 +18,11 @@ const copy = {
     shortcut: "이 창에서 Ctrl+Shift+L을 누르면 화면이 즉시 숨겨집니다. 다시 열려면 본인 확인이 필요합니다.",
     unlock: "본인 확인",
     recover: "복구",
+    status: {
+      locked: "잠김",
+      pending: "인증 대기",
+      blocked: "정책 차단",
+    },
   },
   en: {
     title: "App locked",
@@ -27,8 +32,15 @@ const copy = {
     shortcut: "Press Ctrl+Shift+L in this window to hide the screen immediately. Verify your identity again to reopen it.",
     unlock: "Verify identity",
     recover: "Recovery",
+    status: {
+      locked: "Locked",
+      pending: "Verification pending",
+      blocked: "Policy blocked",
+    },
   },
 };
+
+const redesignEnabled = import.meta.env?.VITE_RETE_REDESIGN === "1";
 
 export function AppLockScreen({
   lang,
@@ -40,6 +52,7 @@ export function AppLockScreen({
   const titleId = useId();
   const titleRef = useRef<HTMLHeadingElement>(null);
   const messages = copy[lang];
+  const lockState = blocked ? "blocked" : pending ? "pending" : "locked";
 
   useEffect(() => {
     titleRef.current?.focus();
@@ -47,11 +60,16 @@ export function AppLockScreen({
 
   return (
     <section
-      className="app-lock-screen"
+      className={redesignEnabled ? "app-lock-screen app-lock-screen--redesign" : "app-lock-screen"}
       data-testid="app-lock-screen"
       aria-labelledby={titleId}
       lang={lang}
     >
+      {redesignEnabled && (
+        <p className="app-lock-screen__state" data-lock-state={lockState}>
+          {messages.status[lockState]}
+        </p>
+      )}
       <h1 id={titleId} ref={titleRef} tabIndex={-1}>{messages.title}</h1>
       <p role="status">
         {blocked ? messages.blocked : pending ? messages.pending : messages.locked}

@@ -87,6 +87,7 @@ interface Copy {
   noPermissionsGranted: string;
   willRequestPrefix: string;
   noneSelected: string;
+  resetPermissions: string;
   permissionsNote: string;
   permissions: Record<PermissionKey, PermissionCopy>;
   footerProduct: string;
@@ -150,7 +151,7 @@ const COPY: Record<Lang, Copy> = {
     requestDesc:
       "신뢰할 수 있는 백엔드가 연결되면 요청을 보낼 수 있습니다. 지금은 접수와 번호 발급이 모두 비활성화되어 있습니다.",
     selectedTopicPrefix: "선택한 도움 유형",
-    requestButton: (fruitName) => `${fruitName} · 상담원에게 요청`,
+    requestButton: (fruitName) => `${fruitName} · 사용 가능 여부 확인`,
     requestNotSent: "요청이 전송되지 않았습니다. 신뢰할 수 있는 백엔드가 아직 연결되지 않았습니다.",
     privacyNote:
       "연결 전까지 선택 내용은 이 화면에만 머뭅니다. 비밀번호나 인증 코드는 요청하지 않습니다.",
@@ -161,6 +162,7 @@ const COPY: Record<Lang, Copy> = {
     noPermissionsGranted: "현재 허용된 권한 없음",
     willRequestPrefix: "연결 시 요청",
     noneSelected: "선택 없음",
+    resetPermissions: "권한 선택 모두 초기화",
     permissionsNote: "원격 제어를 켜면 화면 보기도 함께 선택되며, 화면 보기를 끄면 원격 제어도 해제됩니다.",
     permissions: {
       allowViewScreen: {
@@ -243,7 +245,7 @@ const COPY: Record<Lang, Copy> = {
     requestDesc:
       "Requests can be sent once a trusted backend is connected. Triage and code issuance are both inactive for now.",
     selectedTopicPrefix: "Selected topic",
-    requestButton: (fruitName) => `${fruitName} · Request support`,
+    requestButton: (fruitName) => `${fruitName} · Check availability`,
     requestNotSent: "Request not sent. No trusted backend is connected yet.",
     privacyNote:
       "Until connected, your choices stay on this screen only. We never ask for passwords or verification codes.",
@@ -254,6 +256,7 @@ const COPY: Record<Lang, Copy> = {
     noPermissionsGranted: "No permissions granted yet",
     willRequestPrefix: "Request on connect",
     noneSelected: "None selected",
+    resetPermissions: "Reset all permission selections",
     permissionsNote:
       "Enabling remote control also selects screen viewing. Turning off screen viewing clears remote control.",
     permissions: {
@@ -691,6 +694,22 @@ function CustomerClient() {
     document.title = COPY[lang].docTitle;
   }, [lang]);
 
+  useEffect(() => {
+    const clearPermissions = () => {
+      setPermissions((current) =>
+        PERMISSION_KEYS.some((key) => current[key]) ? { ...NO_PERMISSIONS } : current,
+      );
+    };
+    window.addEventListener("pagehide", clearPermissions);
+    window.addEventListener("pageshow", clearPermissions);
+    window.addEventListener("popstate", clearPermissions);
+    return () => {
+      window.removeEventListener("pagehide", clearPermissions);
+      window.removeEventListener("pageshow", clearPermissions);
+      window.removeEventListener("popstate", clearPermissions);
+    };
+  }, []);
+
   const selectFruit = (fruitId: FruitId) => {
     if (fruitId === selectedFruit) return;
     setSelectedFruit(fruitId);
@@ -988,6 +1007,20 @@ function CustomerClient() {
                   );
                 })}
               </div>
+
+              {selectedPermissionLabels.length > 0 && (
+                <div className="cc-perm-reset-row">
+                  <button
+                    type="button"
+                    className="cc-perm-reset"
+                    data-testid="customer-perm-reset"
+                    onClick={() => setPermissions({ ...NO_PERMISSIONS })}
+                  >
+                    <RefreshIcon />
+                    <span>{copy.resetPermissions}</span>
+                  </button>
+                </div>
+              )}
 
               <p className="cc-perm-summary" aria-live="polite">
                 {copy.willRequestPrefix}:{" "}

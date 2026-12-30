@@ -1,9 +1,10 @@
-import { useState, type ReactNode } from "react";
+import { useState, type KeyboardEvent, type ReactNode, type SyntheticEvent } from "react";
 import "./homeWidgets.css";
 
 type Lang = "ko" | "en";
 type Layout = { swapped: boolean; showHistory: boolean };
 type View = { layout: Layout; failed: boolean };
+type State = { saved: Layout; draft: Layout; loadFailed: boolean; saveFailed: boolean };
 type Props = { host: ReactNode; connect: ReactNode; history: ReactNode; lang: Lang };
 
 const KEY = "rete.home-layout.v1";
@@ -12,13 +13,21 @@ const DEFAULTS: Layout = { swapped: false, showHistory: true };
 const TEXT = {
   ko: {
     settings: "레이아웃 설정", swap: "호스트와 연결 영역 바꾸기", history: "기록 표시",
-    reset: "초기화", failed: "레이아웃이 저장되지 않음",
+    reset: "초기화", apply: "적용", cancel: "취소", retry: "다시 시도",
+    preview: "미리보기 중 — 적용하거나 취소하세요",
+    failed: "레이아웃이 저장되지 않음", loadFailed: "저장된 레이아웃을 읽지 못함",
   },
   en: {
     settings: "Layout settings", swap: "Swap host and connect", history: "Show history",
-    reset: "Reset", failed: "Layout not saved",
+    reset: "Reset", apply: "Apply", cancel: "Cancel", retry: "Retry",
+    preview: "Previewing — apply or cancel",
+    failed: "Layout not saved", loadFailed: "Saved layout could not be loaded",
   },
 } as const;
+
+function sameLayout(a: Layout, b: Layout): boolean {
+  return a.swapped === b.swapped && a.showHistory === b.showHistory;
+}
 
 function parse(raw: string | null): Layout | null {
   if (raw === null) return DEFAULTS;
@@ -49,32 +58,80 @@ function writeLayout(layout: Layout): boolean {
 }
 
 export function HomeWidgets({ host, connect, history, lang }: Props) {
-  const [view, setView] = useState<View>(readLayout);
+  const [state, setState] = useState<State>(() => {
+    const initial = readLayout();
+    return { saved: initial.layout, draft: initial.layout, loadFailed: initial.failed, saveFailed: false };
+  });
   const text = TEXT[lang];
   const hasHost = host != null;
   const hasConnect = connect != null;
   const hasHistory = history != null;
   const canSwap = hasHost && hasConnect;
   const showTools = canSwap || hasHistory;
-  const { layout, failed } = view;
+  const { saved, draft } = state;
+  const dirty = !sameLayout(draft, saved);
+  const hasPendingWork = dirty || state.saveFailed;
 
-  function update(next: Layout) {
-    setView({ layout: next, failed: !writeLayout(next) });
+  function preview(next: Layout) {
+    setState((current) => ({ ...current, draft: next }));
   }
+
+  function cancel() {
+    setState((current) =>
+      sameLayout(current.draft, current.saved) && !current.saveFailed
+        ? current
+        : { ...current, draft: current.saved, saveFailed: false },
+    );
+  }
+
+  function collapse() {
+    cancel();
+  }
+
+  function apply() {
+    if (writeLayout(draft)) {
+      setState({ saved: draft, draft, loadFailed: false, saveFailed: false });
+    } else {
+      setState((current) => ({ ...current, saveFailed: true }));
+    }
+  }
+
+  function retry() {
+    if (state.saveFailed) {
+      apply();
+      return;
+    }
+    const next = readLayout();
+    setState({ saved: next.layout, draft: next.layout, loadFailed: next.failed, saveFailed: false });
+  }
+
+  function handlePanelKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key === "Escape" && hasPendingWork) {
+      event.preventDefault();
+      cancel();
+    }
+  }
+
+  const errorMessage = state.saveFailed ? text.failed : state.loadFailed ? text.loadFailed : null;
 
   return (
     <>
       {showTools ? (
         <div className="rete-layout-tools">
-          <details className="rete-layout-settings">
+          <details
+            className="rete-layout-settings"
+            onToggle={(event: SyntheticEvent<HTMLDetailsElement>) => {
+              if (!event.currentTarget.open) collapse();
+            }}
+          >
             <summary>{text.settings}</summary>
-            <div className="rete-layout-panel" role="group" aria-label={text.settings}>
+            <div className="rete-layout-panel" role="group" aria-label={text.settings} onKeyDown={handlePanelKeyDown}>
               {canSwap ? (
                 <label>
                   <input
                     type="checkbox"
-                    checked={layout.swapped}
-                    onChange={(event) => update({ ...layout, swapped: event.target.checked })}
+                    checked={draft.swapped}
+                    onChange={(event) => preview({ ...draft, swapped: event.target.checked })}
                   />
                   <span>{text.swap}</span>
                 </label>
@@ -83,24 +140,34 @@ export function HomeWidgets({ host, connect, history, lang }: Props) {
                 <label>
                   <input
                     type="checkbox"
-                    checked={layout.showHistory}
-                    onChange={(event) => update({ ...layout, showHistory: event.target.checked })}
+                    checked={draft.showHistory}
+                    onChange={(event) => preview({ ...draft, showHistory: event.target.checked })}
                   />
                   <span>{text.history}</span>
                 </label>
               ) : null}
-              <button type="button" onClick={() => update(DEFAULTS)}>{text.reset}</button>
+              <div className="rete-layout-actions">
+                <button type="button" onClick={() => preview(DEFAULTS)}>{text.reset}</button>
+                <button type="button" onClick={cancel} disabled={!hasPendingWork}>{text.cancel}</button>
+                <button type="button" onClick={apply} disabled={!hasPendingWork}>{text.apply}</button>
+              </div>
+              {dirty ? <span className="rete-layout-hint">{text.preview}</span> : null}
             </div>
           </details>
-          {failed ? <span className="rete-layout-status" role="status">{text.failed}</span> : null}
+          {errorMessage !== null ? (
+            <span className="rete-layout-error">
+              <span className="rete-layout-status" role="status">{errorMessage}</span>
+              <button type="button" className="rete-layout-retry" onClick={retry}>{text.retry}</button>
+            </span>
+          ) : null}
         </div>
       ) : null}
-      <div className={`rete-main-grid${hasHost ? "" : " single"}${canSwap && layout.swapped ? " swapped" : ""}`}>
+      <div className={`rete-main-grid${hasHost ? "" : " single"}${canSwap && draft.swapped ? " swapped" : ""}`}>
         {hasHost ? <div className="rete-col rete-col-host" key="host">{host}</div> : null}
         {hasConnect ? <div className="rete-col rete-col-connect" key="connect">{connect}</div> : null}
       </div>
       {hasHistory ? (
-        <div className="rete-history" hidden={!layout.showHistory} key="history">{history}</div>
+        <div className="rete-history" hidden={!draft.showHistory} key="history">{history}</div>
       ) : null}
     </>
   );

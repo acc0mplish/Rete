@@ -119,7 +119,7 @@ test("a stale clear refreshes after tool OFF/ON without pruning the new generati
 test("LocalHistory buttons keep the rendered generation even after a newer snapshot is published", async () => {
   const mocks: Record<string, string> = {
     "./history-fixture-hooks": `export const useId = () => "id", useState = value => [value, () => {}],
-      useSyncExternalStore = (_, get) => get();`,
+      useEffect = () => {}, useSyncExternalStore = (_, get) => get();`,
     "../lib/i18n": 'export const useLang = () => "en";',
     "../lib/store": "export const store = {};",
     "../modules/local-tools": "export const localToolAvailable = () => true, useLocalToolEnabled = () => true;",

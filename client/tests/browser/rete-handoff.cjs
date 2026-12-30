@@ -103,6 +103,21 @@ async function waitToggle(page, locator, expected, label) {
   throw new Error(`${label}: expected checked=${expected}, last=${last}`);
 }
 
+async function clickWithConfirm(page, locator, accept, label) {
+  const dialogPromise = page.waitForEvent("dialog", { timeout: 10000 });
+  const clickPromise = locator.click();
+  try {
+    const dialog = await dialogPromise;
+    await (accept ? dialog.accept() : dialog.dismiss());
+    await clickPromise;
+    assert.equal(dialog.type(), "confirm", `${label}: expected window confirm dialog`);
+    return dialog;
+  } catch (error) {
+    await clickPromise.catch(() => {});
+    throw error;
+  }
+}
+
 async function gotoAndWait(page, path, cardPrefix) {
   await page.goto(urlFor(path), { waitUntil: "domcontentloaded" });
   await page.locator(`[data-testid^="${cardPrefix}"]:visible`).first().waitFor({ state: "visible", timeout: 15000 });
@@ -174,7 +189,35 @@ async function runCase(browser, testCase) {
     await codeInput.fill(AGENT_CODE);
     assert.equal(await codeInput.inputValue(), AGENT_CODE, `${name}: agent code input did not accept digits`);
 
-    await (await visible(page, "open-customer-client")).click();
+    const supportPathBeforeDismiss = new URL(page.url()).pathname;
+    await clickWithConfirm(
+      page,
+      await visible(page, "open-customer-client"),
+      false,
+      `${name}: dismiss dirty-code confirm`,
+    );
+    assert.equal(
+      await codeInput.inputValue(),
+      AGENT_CODE,
+      `${name}: dismissed confirm cleared the agent code input`,
+    );
+    assert.equal(
+      new URL(page.url()).pathname,
+      supportPathBeforeDismiss,
+      `${name}: dismissed confirm changed the support path`,
+    );
+    assert.match(
+      new URL(page.url()).pathname,
+      /\/support\/?$/,
+      `${name}: dismissed confirm left the support route`,
+    );
+
+    await clickWithConfirm(
+      page,
+      await visible(page, "open-customer-client"),
+      true,
+      `${name}: accept dirty-code confirm`,
+    );
     await page.waitForFunction(() => /\/customer\/?$/.test(location.pathname), null, { timeout: 15000 });
     await page.waitForFunction(() => location.search === "" && location.hash === "", null, { timeout: 5000 });
 
@@ -189,6 +232,17 @@ async function runCase(browser, testCase) {
     }
     await permission.click();
     await waitToggle(page, permission, true, `${name}: permission toggle on`);
+
+    await (await visible(page, "customer-perm-reset")).click();
+    await waitToggle(page, permission, false, `${name}: permission reset button`);
+
+    await permission.click();
+    await waitToggle(page, permission, true, `${name}: permission toggle on again`);
+    await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+    await waitToggle(page, permission, false, `${name}: pagehide permission reset`);
+
+    await permission.click();
+    await waitToggle(page, permission, true, `${name}: permission toggle on before peach`);
 
     const clientPeach = await visible(page, "client-fruit-peach");
     await clientPeach.click();

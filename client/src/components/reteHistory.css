@@ -1,0 +1,94 @@
+/* Opt-in redesign styles for LocalHistory; scoped to .rete-history. */
+.rete-history .rete-history-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-block: 6px;
+}
+
+.rete-history .rete-history-filters {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 2px;
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 4%, transparent);
+}
+
+.rete-history .rete-history-filter {
+  min-height: 28px;
+  padding: 3px 10px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.8125rem;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.rete-history .rete-history-filter:hover {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+
+.rete-history .rete-history-filter[aria-pressed="true"] {
+  border-color: color-mix(in srgb, currentColor 30%, transparent);
+  background: color-mix(in srgb, currentColor 16%, transparent);
+  font-weight: 600;
+}
+
+.rete-history .rete-history-filter:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 1px;
+}
+
+.rete-history .rete-history-count {
+  margin-inline-start: auto;
+  font-size: 0.8125rem;
+  opacity: 0.78;
+  white-space: nowrap;
+}
+
+@media (max-width: 480px) {
+  .rete-history .rete-history-controls {
+    align-items: stretch;
+  }
+
+  .rete-history .rete-history-filters {
+    flex: 1 1 100%;
+    border-radius: 12px;
+  }
+
+  .rete-history .rete-history-filter {
+    flex: 1 1 auto;
+    text-align: center;
+  }
+
+  .rete-history .rete-history-count {
+    margin-inline-start: 0;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  .rete-history .rete-history-filters {
+    border-color: color-mix(in srgb, currentColor 24%, transparent);
+    background: color-mix(in srgb, currentColor 7%, transparent);
+  }
+
+  .rete-history .rete-history-filter[aria-pressed="true"] {
+    border-color: color-mix(in srgb, currentColor 40%, transparent);
+    background: color-mix(in srgb, currentColor 22%, transparent);
+  }
+}
+
+@media (forced-colors: active) {
+  .rete-history .rete-history-filter[aria-pressed="true"] {
+    border-color: Highlight;
+    background: Highlight;
+    color: HighlightText;
+  }
+}

@@ -1,0 +1,40 @@
+.mgmt-support-dashboard__toolbar {
+  display: flex;
+  gap: 0.5rem;
+  justify-content: flex-end;
+}
+
+.mgmt-support-dashboard__filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+  margin-block: 0.75rem;
+}
+
+.mgmt-support-dashboard__filter-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.mgmt-support-dashboard__filter-buttons button[aria-pressed="true"] {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+.mgmt-support-dashboard__filter-buttons span {
+  font-variant-numeric: tabular-nums;
+}
+
+.mgmt-support-dashboard__search {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 14rem;
+}
+
+.mgmt-support-dashboard__search input {
+  padding: 0.35rem 0.5rem;
+  font: inherit;
+}

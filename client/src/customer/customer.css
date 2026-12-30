@@ -991,6 +991,43 @@ body {
   background: #ffffff;
 }
 
+.customer-client .cc-perm-reset-row {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.customer-client .cc-perm-reset {
+  height: 28px;
+  padding: 0 9px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--cc-line);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--cc-text-2);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    color 0.15s ease,
+    border-color 0.15s ease,
+    background 0.15s ease;
+}
+
+.customer-client .cc-perm-reset:hover {
+  color: var(--cc-text);
+  border-color: rgba(162, 190, 234, 0.36);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.customer-client .cc-perm-reset .cc-icon {
+  width: 13px;
+  height: 13px;
+}
+
 .customer-client .cc-perm-summary {
   margin: 1px 0 0;
   padding-top: 1px;
