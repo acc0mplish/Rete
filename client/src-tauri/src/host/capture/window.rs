@@ -116,7 +116,6 @@ impl Window {
             tid,
         }
     }
-
     fn visible(self) -> bool {
         let hwnd = self.hwnd();
         unsafe {
@@ -156,7 +155,6 @@ impl Window {
         }
         (r.right > r.left && r.bottom > r.top).then_some(r)
     }
-
     pub(crate) fn describe(self, id: u32) -> Option<AppWindow> {
         if !self.visible() {
             return None;
@@ -179,7 +177,6 @@ impl Window {
             frame: None,
         })
     }
-
     fn state(self) -> ApplicationState {
         unsafe {
             if IsIconic(self.hwnd()).as_bool() {
@@ -238,18 +235,21 @@ impl Target {
         })
     }
 
+    pub(crate) fn retire(&self) {
+        self.closed.store(true, Ordering::Release);
+    }
     pub(super) fn fail(&self) {
         self.failed.store(true, Ordering::Release);
     }
-
     pub(crate) fn ready(&self) -> bool {
         self.ready.load(Ordering::Acquire)
     }
-
     pub(crate) fn state(&self) -> ApplicationState {
         if !desktop::user_desktop() {
+            self.retire();
             ApplicationState::Locked
         } else if self.closed.load(Ordering::Acquire) || !self.window.visible() {
+            self.retire();
             ApplicationState::Closed
         } else if self.failed.load(Ordering::Acquire) {
             ApplicationState::Failed
@@ -325,7 +325,7 @@ impl WindowCapture {
         let factory = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()
             .context("IGraphicsCaptureItemInterop")?;
         ensure!(
-            desktop::user_desktop() && target.window.visible(),
+            !target.closed.load(Ordering::Acquire) && desktop::user_desktop() && target.window.visible(),
             "window is unavailable"
         );
         let item: GraphicsCaptureItem =
@@ -339,7 +339,7 @@ impl WindowCapture {
         let closed = target.clone();
         let closed_token =
             item.Closed(&TypedEventHandler::<_, IInspectable>::new(move |_, _| {
-                closed.closed.store(true, Ordering::Release);
+                closed.retire();
                 Ok(())
             }))?;
         let stream = CaptureStream::start(&device, &item, size)?;

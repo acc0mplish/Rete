@@ -1,13 +1,11 @@
-//! 单窗口会话。与桌面会话共用编码、拥塞控制和输入队列，但没有显示器采集、全局剪贴板、
-//! 系统混音或虚拟外设。换窗口、锁屏、断线都先撤掉旧的输入目标。
-
+//! Window-only host sessions share the encoder and input queue.
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use rete_link::host::{Acks, Admitted, Flows, Platform, Request, Senders, Start};
 use rete_proto::session::{
-    AppWindow, ApplicationState as State, ByeReason, HostHello, HostMsg, QualitySettings,
+    AppWindow, ApplicationState as State, ByeReason, DisplayInfo, HostHello, HostMsg, QualitySettings,
     stricter_short,
 };
 use anyhow::Result;
@@ -21,6 +19,10 @@ use super::gate::DesktopGate;
 use super::input::InjectorThread;
 use super::pipeline::{self, Pipeline};
 use super::{desktop, ending, power, session};
+
+#[path = "application/selection.rs"]
+mod selection;
+use selection::{Lookup, Selection};
 
 struct Selected {
     target: Arc<Target>,
@@ -42,9 +44,7 @@ pub(super) struct Application {
     limit: u16,
     tick: Interval,
     _awake: Option<power::Awake>,
-    next_id: u32,
-    choices: Vec<(Window, AppWindow)>,
-    selected: Option<Selected>,
+    selection: Selection<(Window, AppWindow), Selected>,
     initial_list: bool,
     locked: bool,
 }
@@ -68,14 +68,11 @@ impl Application {
             limit: 0,
             tick,
             _awake: None,
-            next_id: 0,
-            choices: Vec::new(),
-            selected: None,
+            selection: Selection::new(),
             initial_list: true,
             locked: false,
         }
     }
-
     fn quality(&self) -> QualitySettings {
         QualitySettings {
             draw_cursor: false,
@@ -85,40 +82,40 @@ impl Application {
     }
 
     async fn clear(&mut self) {
-        if let Some(mut s) = self.selected.take() {
+        if let Some(mut s) = self.selection.invalidate() {
+            s.target.retire();
             s.input.cancel();
             Pipeline::suspend(&mut s.pipeline).await;
         }
         self.limit = 0;
-        self.choices.clear();
     }
 
-    async fn list(&mut self, mut state: State) -> Result<()> {
+    async fn list(&mut self, state: State) -> Result<()> {
         self.clear().await;
         self.initial_list = false;
-        self.locked = !desktop::user_desktop();
-        if self.locked {
-            state = State::Locked;
+        let listed = if state == State::Locked || !desktop::user_desktop() {
+            None
         } else {
-            self.choices = tokio::task::spawn_blocking(window::list).await?;
-            for (_, item) in &mut self.choices {
-                self.next_id = self
-                    .next_id
-                    .checked_add(1)
-                    .ok_or_else(|| anyhow::anyhow!("window id space exhausted"))?;
-                item.id = self.next_id;
-            }
+            Some(tokio::task::spawn_blocking(window::list).await?)
+        };
+        let choices = selection::checked_catalog(listed, desktop::user_desktop);
+        self.locked = choices.is_none();
+        let mut windows = Vec::new();
+        for (window, mut info) in choices.into_iter().flatten() {
+            let offered = self.selection.offer(|id| { info.id = id; (window, info) })
+                .ok_or_else(|| anyhow::anyhow!("window id space exhausted"))?;
+            windows.push(offered.1.clone());
         }
         self.senders.out.send(&HostMsg::Applications {
-            state,
-            windows: self.choices.iter().map(|(_, info)| info.clone()).collect(),
+            state: if self.locked { State::Locked } else { state },
+            windows,
             first_seq: 0,
         })?;
         Ok(())
     }
 
     fn report(&self) -> Result<()> {
-        if let Some(s) = &self.selected {
+        if let Some(s) = self.selection.active() {
             self.senders.out.send(&HostMsg::Applications {
                 state: s.state,
                 windows: vec![s.info.clone()],
@@ -129,15 +126,14 @@ impl Application {
     }
 
     async fn select(&mut self, id: u32) -> Result<()> {
-        if let Some(s) = &self.selected
-            && s.target.id == id
-        {
-            s.target.activate();
-            return self.refresh().await;
-        }
-        let Some((window, info)) = self.choices.iter().find(|(_, info)| info.id == id).cloned()
-        else {
-            return self.list(State::Closed).await;
+        let (window, info) = match self.selection.lookup(id, desktop::user_desktop()) {
+            Lookup::Current(s) => {
+                s.target.activate();
+                return self.refresh().await;
+            }
+            Lookup::Offered(choice) => choice.clone(),
+            Lookup::Locked => return self.list(State::Locked).await,
+            Lookup::Missing => return self.list(State::Closed).await,
         };
         self.clear().await;
         let target = Target::new(window, id);
@@ -149,7 +145,7 @@ impl Application {
         let Some(info) = window.selected(&info, state) else {
             return self.list(State::Closed).await;
         };
-        self.selected = Some(Selected {
+        self.selection.select(id, Selected {
             input: InjectorThread::window(target.clone()),
             target,
             pipeline: None,
@@ -162,10 +158,9 @@ impl Application {
         self.report()
     }
 
-    /// 暂停不取消选定的窗口；锁屏、目标关闭等仍由 refresh 处理。
     async fn sync_video(&mut self) {
         let settings = self.quality();
-        let Some(s) = &mut self.selected else { return };
+        let Some(s) = self.selection.active_mut() else { return };
         if settings.video_paused {
             Pipeline::suspend(&mut s.pipeline).await;
         } else if let Some(p) = &s.pipeline {
@@ -185,7 +180,7 @@ impl Application {
     }
 
     async fn refresh(&mut self) -> Result<()> {
-        let Some(s) = &mut self.selected else {
+        let Some(s) = self.selection.active_mut() else {
             let locked = !desktop::user_desktop();
             if self.initial_list || self.locked != locked {
                 self.list(State::Choose).await?;
@@ -253,13 +248,23 @@ impl Platform for Application {
     }
 
     async fn request(&mut self, req: Request) -> Result<()> {
+        if let Some(state) = self.selection.active().map(|s| s.target.state())
+            && !matches!(state, State::Active | State::Inactive | State::Minimized)
+        {
+            self.list(state).await?;
+            // Never apply an in-flight selection to the replacement catalog.
+            // Session settings and clipboard acknowledgements still need dispatch.
+            if matches!(&req, Request::Application(_)) {
+                return Ok(());
+            }
+        }
         match req {
             Request::Application(id) if self.identity.is_none() => match id {
                 Some(id) => self.select(id).await?,
                 None => self.list(State::Choose).await?,
             },
             Request::ResizeApplication { id, size } if self.identity.is_none() => {
-                if let Some(s) = &self.selected
+                if let Some(s) = self.selection.active()
                     && s.target.id == id
                     && s.pipeline.is_some()
                 {
@@ -267,9 +272,11 @@ impl Platform for Application {
                 }
             }
             Request::Input(events) => {
-                if let Some(s) = &mut self.selected {
-                    // 队列按显示器区分路；应用的注入器不使用这里的坐标，而在注入时取实时窗口位置。
-                    s.input.handle(events, &[session::fallback_display()]);
+                if let Some(s) = self.selection.active_mut() {
+                    s.input.handle(events, &[DisplayInfo {
+                        index: 0, name: String::new(), x: 0, y: 0,
+                        width: s.info.width, height: s.info.height, primary: true,
+                    }]);
                 }
             }
             Request::Settings(settings) => {
@@ -277,8 +284,7 @@ impl Platform for Application {
                 self.sync_video().await;
             }
             Request::View(streams) => {
-                // 只接受第 0 路的大小，不接受选屏。
-                if self.selected.is_some()
+                if self.selection.active().is_some()
                     && let [v] = streams.as_slice()
                     && v.display == 0
                 {
@@ -287,7 +293,7 @@ impl Platform for Application {
                 }
             }
             Request::Keyframe(req) => {
-                if let Some(p) = self.selected.as_ref().and_then(|s| s.pipeline.as_ref())
+                if let Some(p) = self.selection.active().and_then(|s| s.pipeline.as_ref())
                     && req.is_none_or(|(stream, _)| stream == 0)
                 {
                     p.request_keyframe(req.map(|(_, after)| after));
@@ -311,7 +317,7 @@ impl Platform for Application {
     }
 
     fn video_stalled(&self) -> bool {
-        self.selected.is_some() && self.flows.get(0).unwrap().ack_stalled()
+        self.selection.active().is_some() && self.flows.get(0).unwrap().ack_stalled()
     }
 
     async fn stop(mut self) {
