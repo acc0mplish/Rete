@@ -19,7 +19,7 @@ import type { ThemePref } from "./theme";
 import type { BrandTheme } from "./branding.ts";
 import type { VisibilityWindow } from "./visibility";
 import type { Wallpaper } from "./wallpaper";
-
+import type { WindowsLocalReadiness } from "./windowsLocalReadiness";
 export type Codec = "h264" | "h265" | "av1" | "av1High" | "riv";
 
 /** 与 rete_proto::session::QualitySettings 对应 */
@@ -355,13 +355,13 @@ export type HostAction =
 export interface LocalHost {
   state(): Promise<HostState>;
   checkMacPermissions?(): Promise<{ screen: boolean; input: boolean } | null>;
+  checkWindowsLocalReadiness?(): Promise<WindowsLocalReadiness | null>;
   readTerminal(number: number, offset: number): Promise<TerminalChunk | null>;
   virtualDisplayGpus(): Promise<string[]>;
   /** 变了（包括在托盘菜单里操作的）。返回取消订阅的函数 */
   onChanged(cb: (s: HostState) => void): () => void;
   run(action: HostAction): Promise<void>;
 }
-
 export type TailscaleResult =
   | {
       status: "ok";

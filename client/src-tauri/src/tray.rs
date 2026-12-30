@@ -16,7 +16,7 @@ use crate::status::{AppStatus, AwdlView, ServicePhase};
 use crate::update::{UpdateProblem, UpdateState, UpdateStatus};
 use rete_link::ServerState;
 
-const TRAY_ID: &str = "rete";
+pub(crate) const TRAY_ID: &str = "rete";
 static ICON_PNG: &[u8] = include_bytes!("../icons/tray.png");
 
 macro_rules! tray_text {

@@ -1,0 +1,24 @@
+.windows-readiness,
+.windows-readiness-button {
+  overflow-wrap: anywhere;
+}
+
+.windows-readiness-button {
+  align-self: flex-start;
+  max-inline-size: 100%;
+  white-space: normal;
+}
+
+.windows-readiness-status:empty {
+  position: absolute;
+}
+
+.windows-readiness-results {
+  display: grid;
+  gap: var(--klic-component-field-spacing-internal, .5rem);
+  margin: 0;
+}
+
+.windows-readiness-results dd {
+  margin: 0;
+}

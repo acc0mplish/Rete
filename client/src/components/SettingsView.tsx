@@ -6,6 +6,7 @@
 // * 服务器：连接状态、地址和证书指纹（桌面版可以改）；
 // * 更新（桌面版，有更新源的构建才有）；
 // * 关于：版本、GitHub 仓库、配置文件、快捷键、卸载（macOS）、退出 Rete。
+import { BUILD_PROFILE } from "virtual:rete-module-routes";
 import { lazy, Suspense, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { api, toProblem, type HostState, type PrivacyChange, type Problem, type Relay, type ServerConfig, type UpdateChannel, type UpdateStatus } from "../lib/api";
 import { hostAction, trackAppearanceSave } from "../lib/actions";
@@ -55,12 +56,12 @@ import { TailscalePicker } from "./TailscalePicker";
 import { ToolbarPreferencesRows, toolbarPositionHint, toolbarPreferencesAvailable } from "./ToolbarPreferences";
 import { RoutePreference } from "./Route";
 import { WallpaperPicker } from "./Wallpaper";
+import { WindowsLocalReadinessPanel } from "./WindowsLocalReadiness";
 import { GlassSelect, LiquidChoices, useGlassNav } from "./LiquidGlass";
 import { moduleText } from "../lib/module-i18n";
 import { appInfoView, MISSING_ATTRIBUTION } from "../lib/app-info";
 import { entitlementView } from "../lib/entitlement";
 import { moduleUiRegistration, paidProductDisplay } from "../modules/ui-registry";
-
 const otpPolicy = typeof __RETE_OTP_POLICY__ === "undefined" ? null : __RETE_OTP_POLICY__;
 const LocalSnippets = import.meta.env.VITE_RETE_LOCAL_SNIPPETS === "1" ? lazy(() => import("./LocalSnippets")) : null;
 const SettingsBackup = import.meta.env.RETE_DESKTOP === true && import.meta.env.VITE_RETE_BACKUP === "1"
@@ -70,7 +71,6 @@ const OtpPolicyStatus = import.meta.env.RETE_DESKTOP && otpPolicy ? lazy(() => i
 const PrivateViewerEntry = import.meta.env.RETE_DESKTOP
   ? null
   : lazy(() => import("./PrivateViewerEntry").then(({ PrivateViewerEntry }) => ({ default: PrivateViewerEntry })));
-
 const SECTIONS: { id: SettingsSection; label: MsgKey; icon: typeof IconSettings }[] = [
   { id: "general", label: "settings.general", icon: IconSettings },
   { id: "host", label: "settings.host", icon: IconMonitor },
@@ -78,7 +78,6 @@ const SECTIONS: { id: SettingsSection; label: MsgKey; icon: typeof IconSettings 
   { id: "updates", label: "settings.updates", icon: IconDownload },
   { id: "about", label: "settings.about", icon: IconInfo },
 ];
-
 export function SettingsView() {
   const t = useT();
   const current = useStore((s) => s.settingsSection);
@@ -90,7 +89,6 @@ export function SettingsView() {
   // 这一部分没有了（例如网页版没有本机）：显示第一部分
   const section = shown.some((s) => s.id === current) ? current : "general";
   const nav = useGlassNav(section);
-
   useEffect(() => {
     const active = nav.current?.querySelector<HTMLElement>(".active");
     if (document.activeElement === document.body) active?.focus({ preventScroll: true });
@@ -110,7 +108,6 @@ export function SettingsView() {
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);
   }, []);
-
   return (
     <div className="settings">
       <nav className="settings-nav glass-panel" ref={nav} aria-label={t("settings.title")}>
@@ -452,6 +449,7 @@ function HostPage({ host }: { host: HostState }) {
   const running = host.runtime === "running";
   const localHost = api.host;
   const checkMacPermissions = localHost?.checkMacPermissions;
+  const checkWindowsLocalReadiness = localHost?.checkWindowsLocalReadiness;
   // macOS 的登录项也能在系统设置里改。只在进入本页、切回本页时查，不在后台轮询。
   useEffect(() => {
     if (OS !== "mac") return;
@@ -460,7 +458,6 @@ function HostPage({ host }: { host: HostState }) {
     window.addEventListener("focus", refresh);
     return () => window.removeEventListener("focus", refresh);
   }, []);
-
   const autostartTitle = OS === "win" && !host.userInstall ? t("autostart.service") : t("autostart.user");
   const autostartHint =
     autostart?.note === "notInstalled"
@@ -576,6 +573,10 @@ function HostPage({ host }: { host: HostState }) {
         </Group>
       )}
 
+      {OS === "win" && api.kind === "desktop" && BUILD_PROFILE === "full" && host.available &&
+        typeof checkWindowsLocalReadiness === "function" && (
+          <WindowsLocalReadinessPanel check={() => checkWindowsLocalReadiness.call(localHost)} />
+        )}
       {OS === "mac" && host.available && running && typeof checkMacPermissions === "function" && (
         <MacPermissionCheck
           check={() => checkMacPermissions.call(localHost)}
@@ -588,7 +589,6 @@ function HostPage({ host }: { host: HostState }) {
             : undefined}
         />
       )}
-
       {host.privacySettings && (
         <PrivacyGroup
           value={host.privacySettings}

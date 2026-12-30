@@ -29,11 +29,13 @@ is needed.
 ## Local verification commands
 
 Run from the repository root. Take the next step only after the previous
-command succeeds. The portable Rust command runs on a non-Windows host.
+command succeeds. Set `RETE_FORGE_ACTIVATE` to the absolute path of your
+local DEV-Cache activation script before using these commands. The portable
+Rust command runs on a non-Windows host.
 
 ```sh
 fixture_dir="$(mktemp -d)"
-source /Users/yong/DEV/Rete/.local/rete-forge/activate &&
+source "${RETE_FORGE_ACTIVATE:?Set the DEV-Cache activation script path}" &&
   rustc --edition 2024 --test client/src-tauri/src/winsvc/reporter.rs -o "$fixture_dir/reporter"
 "$fixture_dir/reporter"
 "$fixture_dir/reporter" tests::collector_fixture --exact --nocapture > "$fixture_dir/rust-output"
@@ -47,7 +49,7 @@ the desktop check uses the repository's normal frontend assets and toolchain.
 Use the same-shell DEV-Cache activation on the Rete development host.
 
 ```sh
-source /Users/yong/DEV/Rete/.local/rete-forge/activate &&
+source "${RETE_FORGE_ACTIVATE:?Set the DEV-Cache activation script path}" &&
   cargo check --manifest-path client/src-tauri/Cargo.toml --lib --locked --target x86_64-pc-windows-msvc
 ```
 
@@ -94,7 +96,7 @@ activation and Cargo execution.
 
 ```sh
 fixture_dir="$(mktemp -d)" &&
-  source /Users/yong/DEV/Rete/.local/rete-forge/activate &&
+  source "${RETE_FORGE_ACTIVATE:?Set the DEV-Cache activation script path}" &&
   cargo test --manifest-path client/src-tauri/Cargo.toml --locked --bin rete \
     windows_readiness::tests::emits_synthetic_windows_readiness -- --exact --nocapture \
     > "$fixture_dir/rust-output" &&
@@ -110,3 +112,32 @@ The temporary loopback registry uses test certificates and SQLite.
 The synthetic cases do not establish the behavior of a real Windows
 installation, SCM access permissions, service transitions, login, or tray
 state.
+
+## Windows local readiness panel
+
+Only the main console window in the Windows full desktop build can send
+`invoke("host_state", { windowsReadiness: true })`, when the user starts the
+read-only check in Settings. Routine host status queries use `host_state`
+without this flag. Missing, malformed, or failed readiness replies are shown
+as unknown.
+The panel shows installation scope, SCM service status, this app's tray
+registration, active console match, and authenticated local agent status.
+Console match compares sessions and does not establish login or lock state.
+Results expire 45 seconds after the request starts.
+
+The local check does not change configuration, switch the report owner, or
+send a report. The existing `--print-windows-readiness` v1 CLI emits a
+report specimen bound to an ID and generation. The settings check displays
+local status only and returns no IDs, user data, or paths.
+
+Run the synthetic panel smoke test from the repository root after activating
+DEV-Cache in the same shell.
+
+```sh
+source "${RETE_FORGE_ACTIVATE:?Set the DEV-Cache activation script path}" &&
+  python3 client/tests/browser/check_windows_local_readiness.py
+```
+
+The smoke test uses Chrome with a stub callback and in-memory fixture responses.
+It covers English and Korean at 320px and desktop widths. It provides no
+verification of native Windows behavior.

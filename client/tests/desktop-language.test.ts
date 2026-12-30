@@ -6,17 +6,48 @@ import { setImmediate } from "node:timers/promises";
 import { runInNewContext } from "node:vm";
 import type { Backend } from "../src/lib/api.ts";
 
-function desktopBackend(invoke: (command: string, args: object) => Promise<void>): Backend {
+function desktopBackend(
+  invoke: (command: string, args: object) => Promise<void>,
+  { profile = "full", label = "main", platform = "Win32",
+    userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" } = {},
+  checkWindowsLocalReadiness: (boundInvoke: typeof invoke) => Promise<null> = async () => null,
+): Backend {
   const source = readFileSync(new URL("../src/lib/backend/tauri.ts", import.meta.url), "utf8")
     .replace(/^import[\s\S]*?from "[^"]+";\r?\n/gm, "")
     .replace(/^export function tauriBackend/m, "function tauriBackend");
   return runInNewContext(stripTypeScriptTypes(source) + "\ntauriBackend();", {
     invoke,
     ConsoleLink: class {},
-    getCurrentWindow: () => ({}),
+    BUILD_PROFILE: profile,
+    getCurrentWindow: () => ({ label }),
+    navigator: { platform, userAgent },
+    checkWindowsLocalReadiness,
     reportFirstPaint: async () => {},
   });
 }
+
+test("only the full Windows main window exposes the manual readiness check", async () => {
+  const invoke = async () => {};
+  const calls: unknown[] = [];
+  const check = async (boundInvoke: unknown) => {
+    calls.push(boundInvoke);
+    return null;
+  };
+  for (const options of [
+    { profile: "controller" },
+    { label: "session-1" },
+    { platform: "Linux x86_64", userAgent: "Mozilla/5.0 (X11; Linux x86_64)" },
+  ]) {
+    const { host } = desktopBackend(invoke, options, check);
+    assert.ok(host);
+    assert.equal(host.checkWindowsLocalReadiness, undefined);
+  }
+  const { host } = desktopBackend(invoke, {}, check);
+  assert.ok(host?.checkWindowsLocalReadiness);
+  assert.equal(calls.length, 0);
+  assert.equal(await host.checkWindowsLocalReadiness(), null);
+  assert.deepEqual(calls, [invoke]);
+});
 
 test("desktop preference saves stay ordered after a language save fails", async () => {
   const first = Promise.withResolvers<void>();

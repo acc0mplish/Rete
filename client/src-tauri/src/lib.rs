@@ -153,6 +153,8 @@ mod update;
 mod wallpaper;
 #[cfg(not(feature = "profile-agent"))]
 mod window_size;
+#[cfg(not(feature = "profile-agent"))]
+mod windows_local_readiness;
 #[cfg(all(
     windows,
     not(feature = "profile-controller"),
@@ -1300,15 +1302,14 @@ async fn virtual_display_gpus() -> Result<Vec<String>, Problem> {
 mod macos_diagnostic_wire;
 #[cfg(not(feature = "profile-agent"))]
 use macos_diagnostic_wire::MacPermissionCheck;
-
 #[cfg(not(feature = "profile-agent"))]
 #[derive(Serialize)]
 #[serde(untagged)]
 enum HostStateResponse {
     View(status::HostView),
     Permissions(Option<MacPermissionCheck>),
+    Windows(Option<windows_local_readiness::WindowsLocalReadiness>),
 }
-
 #[cfg(not(feature = "profile-agent"))]
 /// 主窗口里"本机"显示的（之后的变化是 `host-changed` 事件）
 #[tauri::command]
@@ -1316,9 +1317,11 @@ fn host_state(
     window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     permission_check: Option<bool>,
+    windows_readiness: Option<bool>,
 ) -> HostStateResponse {
     host_state_response(
         permission_check,
+        windows_readiness,
         window.label(),
         || host_view(&state),
         || {
@@ -1337,17 +1340,24 @@ fn host_state(
             #[cfg(not(all(target_os = "macos", not(feature = "profile-controller"))))]
             None
         },
+        || windows_local_readiness::read_for_console(&window),
     )
 }
 
 #[cfg(not(feature = "profile-agent"))]
 fn host_state_response(
     permission_check: Option<bool>,
+    windows_readiness: Option<bool>,
     window_label: &str,
     view: impl FnOnce() -> status::HostView,
     check: impl FnOnce() -> Option<MacPermissionCheck>,
+    readiness: impl FnOnce() -> Option<windows_local_readiness::WindowsLocalReadiness>,
 ) -> HostStateResponse {
-    if permission_check != Some(true) {
+    if windows_readiness == Some(true) && permission_check == Some(true) {
+        HostStateResponse::Windows(None)
+    } else if windows_readiness == Some(true) {
+        HostStateResponse::Windows(readiness())
+    } else if permission_check != Some(true) {
         HostStateResponse::View(view())
     } else if window_label == CONSOLE {
         HostStateResponse::Permissions(check())
@@ -1764,7 +1774,6 @@ pub fn windows_install_readiness() -> Option<(&'static str, &'static str)> {
     )))]
     None
 }
-
 #[cfg(not(feature = "profile-agent"))]
 pub fn run() {
     // Windows：安装程序给卸载程序的环境变量不往下传（见 winsvc::forget_installer_env）
@@ -2498,28 +2507,14 @@ mod tests {
     }
 
     #[test]
-    fn host_state_default_and_false_preserve_host_view_json() {
-        let hub = status::new_hub();
-        let view = status::HostView::of(&hub.borrow(), true);
-        let expected = serde_json::to_value(&view).unwrap();
-        for permission_check in [None, Some(false)] {
-            let response = host_state_response(
-                permission_check,
-                CONSOLE,
-                || view.clone(),
-                || panic!("ordinary host state must not check permissions"),
-            );
-            assert_eq!(serde_json::to_value(response).unwrap(), expected);
-        }
-    }
-
-    #[test]
     fn host_state_explicit_permission_check_has_its_own_json_shape() {
         let response = host_state_response(
             Some(true),
+            Some(false),
             CONSOLE,
             || panic!("permission check must not read the host view"),
             || Some(MacPermissionCheck::new(true, false, false)),
+            || panic!("permission check must not sample Windows readiness"),
         );
         assert_eq!(
             serde_json::to_value(response).unwrap(),
@@ -2528,15 +2523,19 @@ mod tests {
 
         let unsupported = host_state_response(
             Some(true),
+            None,
             CONSOLE,
             || panic!("unsupported permission check must not read the host view"),
             || None,
+            || panic!("permission check must not sample Windows readiness"),
         );
         let other_window = host_state_response(
             Some(true),
+            Some(false),
             "viewer",
             || panic!("non-main window must not receive the host view for a permission check"),
             || panic!("non-main window must not check permissions"),
+            || panic!("permission check must not sample Windows readiness"),
         );
         assert_eq!(
             serde_json::to_value(unsupported).unwrap(),

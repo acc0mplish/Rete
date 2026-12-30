@@ -6,6 +6,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { currentMonitor, getCurrentWindow, Window as TauriWindow } from "@tauri-apps/api/window";
+import { BUILD_PROFILE } from "virtual:rete-module-routes";
 import type {
   Backend,
   HostState,
@@ -26,6 +27,7 @@ import { checkMacPermissions } from "../mac-permission-check";
 import type { ThemePref } from "../theme";
 import { reportFirstPaint } from "../visibility";
 import { desktopWallpaper, wallpaperBytes, type Wallpaper } from "../wallpaper";
+import { checkWindowsLocalReadiness } from "../windowsLocalReadiness";
 
 /** 把异步注册的监听变成同步返回的取消函数 */
 function unlistenLater(p: Promise<UnlistenFn>): () => void {
@@ -114,7 +116,13 @@ class DesktopConsole extends ConsoleLink implements Backend {
       tailscalePeers: () => invoke<TailscaleResult>("tailscale_peers"),
     }),
   };
-  readonly host = host;
+  readonly host: LocalHost = {
+    ...host,
+    ...(BUILD_PROFILE === "full" && getCurrentWindow().label === "main" &&
+      (/^Win/.test(navigator.platform) || /\bWindows\b/.test(navigator.userAgent)) && {
+        checkWindowsLocalReadiness: () => checkWindowsLocalReadiness(invoke),
+      }),
+  };
 
   constructor() {
     super(() => invoke<string>("console_url"));
