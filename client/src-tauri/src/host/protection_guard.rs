@@ -46,9 +46,20 @@ fn required_for_desktop(enabled: bool, view_only: bool, extension: bool) -> bool
     enabled && !view_only && !extension
 }
 
-fn admit_input(changes: &watch::Receiver<Privacy>, snapshot: &Privacy) -> Option<ProtectedInput> {
+pub(super) fn admit_input(
+    changes: &watch::Receiver<Privacy>,
+    snapshot: &Privacy,
+) -> Option<ProtectedInput> {
     let ticket = ProtectedInput::new(changes, snapshot.input_epoch);
     (snapshot.state == PrivacyState::On && ticket.is_current()).then_some(ticket)
+}
+
+pub(super) fn clipboard_guard(
+    owner: &std::sync::Arc<()>,
+    ticket: ProtectedInput,
+) -> std::sync::Arc<dyn Fn() -> bool + Send + Sync> {
+    let generation = std::sync::Arc::downgrade(owner);
+    std::sync::Arc::new(move || generation.strong_count() != 0 && ticket.is_current())
 }
 
 const REQUIRED_DETAIL: &str = "input-protection-required";
@@ -109,9 +120,14 @@ impl Desktop {
     }
 
     pub(super) fn refresh_input_protection(&mut self) -> Result<()> {
+        self.reconcile_clipboard();
         if self.requires_input_protection() {
-            let status = self.privacy_changes.borrow().clone();
+            let mut status = self.privacy_changes.borrow().clone();
             self.observe_input_epoch(status.input_epoch);
+            if self.privacy_changes.has_changed().is_err() {
+                self.release_protected_input();
+                status.state = PrivacyState::Unavailable;
+            }
             self.send_privacy(status, true)?;
         } else if let Some(status) = self.screens.privacy() {
             self.send_privacy(status, false)?;

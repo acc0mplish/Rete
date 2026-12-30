@@ -1,16 +1,15 @@
 //! 剪贴板图片只在内存里处理。线上是静态、无损的 RGBA8 PNG，不信任对方声称的文件大小或图片尺寸。
 use std::borrow::Cow;
 use std::io::Cursor;
-use std::sync::Weak;
-use std::sync::atomic::AtomicU64;
 
+use arboard::ImageData;
 use rete_link::controller::Clip;
 use rete_link::files::{RemoteFile, RemoteOffer};
 use rete_proto::files::MAX_CLIPBOARD_PNG;
-use arboard::ImageData;
 use tokio::sync::watch;
 
-use super::{POLL, hash, retry_write, sequence, with_clipboard};
+use super::protection::retry_write;
+use super::{POLL, hash, sequence, with_checked_clipboard};
 
 const MAX_SIDE: usize = 16_384;
 const MAX_RGBA: usize = 64 << 20;
@@ -92,28 +91,35 @@ impl Incoming {
     pub fn write(
         &mut self,
         changed: &mut watch::Receiver<()>,
-        synced: &Weak<AtomicU64>,
+        allowed: impl Fn() -> bool,
     ) -> Option<u64> {
+        if !allowed() {
+            return None;
+        }
         let Self { offer, file } = self;
         // 在前一项写完之后记下序号，否则会把我们自己的前一次写入当作更新的本机复制。
         let seq = sequence();
-        let current = || synced.strong_count() != 0 && offer.is_current() && sequence() == seq;
-        let data = offer
-            .runtime()
-            .block_on(while_current(read_png(file), changed, current))?;
+        let current = || allowed() && offer.is_current() && sequence() == seq;
+        let data =
+            offer
+                .runtime()
+                .block_on(while_current(read_png(file, &current), changed, &current))?;
+        if !current() {
+            return None;
+        }
         let image = decode(&data)?;
         drop(data);
         let fingerprint = pixel_hash(&image);
         retry_write(
             || !changed.has_changed().unwrap_or(true) && current(),
-            || place(&image),
+            || place(&image, &current),
         )
         .then_some(fingerprint)
     }
 }
 
-fn place(image: &ImageData<'_>) -> bool {
-    with_clipboard(|c| {
+fn place(image: &ImageData<'_>, allowed: &dyn Fn() -> bool) -> bool {
+    with_checked_clipboard(allowed, |c| {
         c.set_image(ImageData {
             width: image.width,
             height: image.height,
@@ -123,21 +129,29 @@ fn place(image: &ImageData<'_>) -> bool {
     .is_ok()
 }
 
-async fn while_current<T>(
+pub(super) async fn while_current<T>(
     read: impl Future<Output = Option<T>>,
     changed: &mut watch::Receiver<()>,
     current: impl Fn() -> bool,
 ) -> Option<T> {
+    let mut read = std::pin::pin!(read);
+    let checked_read = std::future::poll_fn(|cx| {
+        if current() {
+            read.as_mut().poll(cx)
+        } else {
+            std::task::Poll::Ready(None)
+        }
+    });
     tokio::select! {
         biased;
         _ = changed.changed() => None,
         _ = async { while current() { tokio::time::sleep(POLL).await; } } => None,
-        data = read => data,
+        data = checked_read => data.filter(|_| current()),
     }
 }
 
 /// `RemoteOffer::image` 已经按编码大小筛过。复用文件流的额度、加密和中转限额，不占用控制 / 大块通道。
-async fn read_png(file: &mut RemoteFile) -> Option<Vec<u8>> {
+async fn read_png(file: &mut RemoteFile, current: impl Fn() -> bool) -> Option<Vec<u8>> {
     let len = usize::try_from(file.size()).ok()?;
     if !(1..=MAX_CLIPBOARD_PNG).contains(&len) {
         return None;
@@ -145,6 +159,9 @@ async fn read_png(file: &mut RemoteFile) -> Option<Vec<u8>> {
     let mut data = vec![0; len];
     let mut pos = 0;
     while pos < len {
+        if !current() {
+            return None;
+        }
         let n = tokio::time::timeout(
             std::time::Duration::from_secs(30),
             file.read(&mut data[pos..]),
@@ -191,34 +208,6 @@ mod tests {
         assert!(decode(&png[..png.len() / 2]).is_none());
     }
 
-    #[tokio::test]
-    async fn new_local_or_remote_copy_cancels_a_stalled_image() {
-        use std::cell::Cell;
-        for local in [false, true] {
-            let (tx, mut changed) = watch::channel(());
-            let current = Cell::new(true);
-            let (start, started) = tokio::sync::oneshot::channel();
-            let read = async {
-                start.send(()).unwrap();
-                std::future::pending::<Option<Vec<u8>>>().await
-            };
-            let cancel = async {
-                started.await.unwrap();
-                if local {
-                    current.set(false);
-                } else {
-                    tx.send_replace(());
-                }
-            };
-            let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(3), async {
-                tokio::join!(while_current(read, &mut changed, || current.get()), cancel)
-            })
-            .await
-            .unwrap();
-            assert!(result.is_none());
-        }
-    }
-
     #[test]
     #[ignore = "replaces the system clipboard; use an isolated desktop"]
     fn system_clipboard_roundtrips_a_bitmap() {
@@ -227,11 +216,11 @@ mod tests {
             height: 1,
             bytes: Cow::Borrowed(&[25, 55, 70, 255, 0, 0, 0, 0]),
         };
-        assert!(retry_write(|| true, || place(&image)));
+        assert!(retry_write(|| true, || place(&image, &|| true)));
         let Some(Clip::Image {
             png,
             pixel_hash: got,
-        }) = super::super::read_clip().unwrap()
+        }) = super::super::read_clip(|| true, false).unwrap()
         else {
             panic!("expected a clipboard bitmap")
         };

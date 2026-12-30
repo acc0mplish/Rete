@@ -51,3 +51,46 @@ rechecks the epoch and state before each adapter call and each text piece.
 An in-flight synchronous adapter call can finish. Reacquiring protection only
 authorizes fresh requests. Release commands and disconnect cleanup bypass the
 requirement.
+
+The same opt-in gates clipboard text, images and file offers for ordinary
+desktop control. The host requires input to be enabled, a confirmed session,
+and an open privacy watch reporting `On`. Linux clipboard sync also needs
+a nonempty `DISPLAY`. The session reads current privacy before polling or
+applying inbound clipboard data, even if the watch notification is still
+pending. The host acknowledges denied inbound offers to unblock the file
+channel and uses the existing privacy status and reason.
+
+On Windows and Linux, the platform placement queue cannot recheck a guarded
+session's authority at the end of the queue. For opt-in guarded sessions,
+incoming ordinary file offers are currently rejected before placement.
+The host sends `Ready` to release the sender's wait. This acknowledges the
+offer without placing files. Clipboard text and image offers remain
+eligible while the session's authority is current.
+
+For guarded file-list reads, the Windows service uses the existing logged-in
+tray RPC and checks session authority before the call and after it returns.
+A missing tray or stale authority yields no file list. There is no local
+SYSTEM fallback for guarded file-list reads.
+
+A privacy loss invalidates the session's clipboard ticket and discards its
+sync instance, even when the watch skips straight to a later `On`. The host
+withdraws its prior outgoing offer through `Files::withdraw`. Returning to
+`On` creates a new guarded sync instance. That instance must establish its
+baseline before emitting updates to avoid sending copies made during the gap. Outbound updates are checked again before
+publication, including after asynchronous file-provider preparation. Loss
+during preparation cancels publication of that result.
+
+A synchronous OS call already in flight may finish. Withdrawing an offer
+clears its pending announcement. It does not implicitly revoke downloads
+through the separate file-transfer channel or recover data already delivered.
+
+Pending file approvals retain a weak reference to the original clipboard
+generation. A grant checks the live role, module and generation before
+resuming transfers. A stale offer gets a denial and `Ready`. Approval
+covers module access only and does not confirm OS placement. File placement
+uses the checked instance without obtaining a replacement. Desktop shutdown
+synchronously invalidates the current generation and withdraws offers when
+the driver loop exits, before microphone release or pipeline cleanup can
+suspend. Cleanup requests cannot recreate the clipboard. A delayed or failed
+microphone release leaves the clipboard revoked. The platform microphone
+release attempt still precedes release of the exclusive arbiter lease.

@@ -291,6 +291,14 @@ pub trait Platform: Send {
     /// Session start (called only after handshake confirmation): send [`HostMsg::Hello`] and startup notices, start capture, setup, and audio
     fn start(&mut self, start: Start) -> impl Future<Output = Result<()>> + Send;
 
+    /// Permanently revoke session clipboard work before any asynchronous cleanup.
+    fn revoke_clipboard(&mut self) {}
+
+    /// Capture the clipboard instance that will handle the next file request.
+    fn clipboard_authority(&mut self) -> ClipboardAuthority {
+        ClipboardAuthority::Plain
+    }
+
     /// 执行控制端的请求。返回错误时会话结束
     fn request(&mut self, req: Request) -> impl Future<Output = Result<()>> + Send;
 
@@ -378,6 +386,20 @@ impl<A: Platform, B: Platform> Platform for Either<A, B> {
         match self {
             Either::Left(a) => a.start(start).await,
             Either::Right(b) => b.start(start).await,
+        }
+    }
+
+    fn clipboard_authority(&mut self) -> ClipboardAuthority {
+        match self {
+            Either::Left(a) => a.clipboard_authority(),
+            Either::Right(b) => b.clipboard_authority(),
+        }
+    }
+
+    fn revoke_clipboard(&mut self) {
+        match self {
+            Either::Left(a) => a.revoke_clipboard(),
+            Either::Right(b) => b.revoke_clipboard(),
         }
     }
 
@@ -589,6 +611,7 @@ async fn drive<P: Platform>(
 ) -> Result<()> {
     // 本机用户可能在端到端握手期间已经点了断开，不能先开始采集再处理这个通知。
     if kick.has_changed().unwrap_or(false) {
+        platform.revoke_clipboard();
         out.send(&HostMsg::Bye(*kick.borrow_and_update()))?;
         return Ok(());
     }
@@ -1049,7 +1072,7 @@ async fn drive<P: Platform>(
                         }
                     }
                     Request::ClipboardFiles(offer) => {
-                        let effective = if view_only {
+                        let effective = if view_only || *policy.borrow() {
                             SessionMode::ViewOnly
                         } else {
                             admitted.mode
@@ -1070,6 +1093,7 @@ async fn drive<P: Platform>(
                             send_module_refusal(out, "clipboard.files", 0, 0, reason);
                             continue;
                         }
+                        let authority = platform.clipboard_authority();
                         let decision = match snapshots.decision("clipboard.files").cloned() {
                             Some(decision) => decision,
                             None => {
@@ -1096,6 +1120,17 @@ async fn drive<P: Platform>(
                                     // available; controller->host upload is blocked.
                                     offer.ready();
                                 } else {
+                                    if !authority.matches(&platform.clipboard_authority()) {
+                                        offer.ready();
+                                        send_module_refusal(
+                                            out,
+                                            "clipboard.files",
+                                            0,
+                                            0,
+                                            ReasonCode::ApprovalDenied,
+                                        );
+                                        continue;
+                                    }
                                     if let Some(files) = files
                                         && !view_only
                                     {
@@ -1106,9 +1141,11 @@ async fn drive<P: Platform>(
                             }
                             Decision::Pending { .. } => {
                                 let request_id = fresh_request_id();
-                                if let Some(previous) =
-                                    pending_files.replace(PendingFiles { request_id, offer })
-                                {
+                                if let Some(previous) = pending_files.replace(PendingFiles {
+                                    request_id,
+                                    offer,
+                                    authority,
+                                }) {
                                     previous.offer.ready();
                                     send_module_refusal(
                                         out,
@@ -1248,9 +1285,10 @@ async fn drive<P: Platform>(
                     .await?;
                 }
                 if start_files {
+                    let restricted = view_only || *policy.borrow();
                     start_pending_files_after_approval(
                         admitted,
-                        view_only,
+                        restricted,
                         &enforcer,
                         &mut snapshots,
                         platform,
@@ -1357,9 +1395,8 @@ async fn drive<P: Platform>(
         }
     }
     }.await;
-    // Session stop path: release the platform microphone (dropping its
-    // process-global lease) before releasing the Exclusive arbiter lease so a
-    // new session cannot observe a stale `BUSY`.
+    platform.revoke_clipboard();
+    // Release the platform microphone before the arbiter lease to avoid stale BUSY.
     incoming.set_mic(None);
     if mic_active || mic_lease.is_some() {
         if let Err(e) = platform.request(Request::Mic(false)).await {
@@ -1495,61 +1532,9 @@ async fn start_pending_mic_after_approval<P: Platform>(
     Ok(())
 }
 
-async fn start_pending_files_after_approval<P: Platform>(
-    admitted: &Admitted,
-    view_only: bool,
-    enforcer: &SessionModeEnforcer,
-    snapshots: &mut SnapshotSupervisor,
-    platform: &mut P,
-    out: &Outbox,
-    files: Option<&crate::files::Files>,
-    pending_files: &mut Option<PendingFiles>,
-) -> Result<()> {
-    let Some(pending) = pending_files.take() else {
-        return Ok(());
-    };
-    let Some(Decision::Allow { constraints }) = snapshots.decision("clipboard.files").cloned()
-    else {
-        return Ok(());
-    };
-    send_approval_notice(out, "clipboard.files", 0, 0, pending.request_id, 2, 1);
-    let effective = if view_only {
-        SessionMode::ViewOnly
-    } else {
-        admitted.mode
-    };
-    if !enforcer.module_allowed("clipboard.files", effective, None) {
-        pending.offer.ready();
-        send_module_refusal(
-            out,
-            "clipboard.files",
-            0,
-            0,
-            ReasonCode::SessionModeForbidden,
-        );
-        snapshots.release("clipboard.files", 0);
-        return Ok(());
-    }
-    if let Some(reason) = snapshots.blocked_reason("clipboard.files") {
-        pending.offer.ready();
-        send_module_refusal(out, "clipboard.files", 0, 0, reason);
-        return Ok(());
-    }
-    if constraints.read_only {
-        // DownloadOnly: approved offer cannot upload controller files to host.
-        pending.offer.ready();
-        return Ok(());
-    }
-    if let Some(files) = files
-        && !view_only
-    {
-        files.set_paused(false);
-    }
-    platform
-        .request(Request::ClipboardFiles(pending.offer))
-        .await?;
-    Ok(())
-}
+mod clipboard_authority;
+pub use clipboard_authority::ClipboardAuthority;
+use clipboard_authority::start_pending_files_after_approval;
 
 /// Maps a module-backed host request to its manifest module for the session
 /// mode gate. Non-module core requests return `None`.
@@ -1590,6 +1575,7 @@ struct PendingMic {
 /// A controller file offer waiting for M1 approval before it is placed on the
 /// host clipboard.
 struct PendingFiles {
+    authority: ClipboardAuthority,
     request_id: [u8; 16],
     offer: crate::files::RemoteOffer,
 }
@@ -1934,8 +1920,7 @@ mod tests {
         ModuleTerminated(String, ReasonCode),
     }
 
-    #[derive(Clone, Default)]
-    struct Log(Arc<Mutex<Vec<Call>>>);
+    include!("session/clipboard_authority_tests.rs");
 
     impl Log {
         fn push(&self, c: Call) {
@@ -1972,6 +1957,14 @@ mod tests {
     }
 
     impl Platform for Fake {
+        fn clipboard_authority(&mut self) -> ClipboardAuthority {
+            self.log.clipboard_authority()
+        }
+
+        fn revoke_clipboard(&mut self) {
+            self.log.revoke_clipboard();
+        }
+
         type Event = Option<u32>;
         fn acks(&self) -> Arc<dyn Acks> {
             Arc::new(self.log.clone())
@@ -1999,6 +1992,9 @@ mod tests {
                     .lock()
                     .unwrap()
                     .push(arbiter.holder("media.mic").is_some());
+            }
+            if matches!(req, Request::Mic(false)) {
+                self.log.delay_release().await?;
             }
             self.log.push(Call::Request(req));
             Ok(())

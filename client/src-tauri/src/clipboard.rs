@@ -8,6 +8,14 @@
 //!   （见 `winsvc::clip`）。
 
 mod image;
+mod protection;
+#[cfg(test)]
+mod protection_tests;
+mod sequence_guard;
+#[cfg(test)]
+mod sequence_guard_tests;
+
+use protection::{ClipboardWriter, Guard, Write, permitted, writer};
 
 // Windows 隐私屏保接收的也是不可信的 RGBA8 PNG，复用尺寸、分配和格式检查。
 #[cfg(windows)]
@@ -15,13 +23,12 @@ pub(crate) use image::decode as decode_png;
 
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use rete_link::controller::Clip;
 use rete_link::files::RemoteOffer;
 use rete_proto::session::MAX_CLIPBOARD_TEXT;
-use tokio::sync::watch;
 use tracing::{debug, info, warn};
 
 /// 轮询间隔（被控端与控制端相同）
@@ -34,7 +41,7 @@ pub fn sequence() -> u32 {
     }
     #[cfg(target_os = "linux")]
     {
-        x11_watch::sequence()
+        x11_watch::snapshot().seq
     }
     #[cfg(target_os = "macos")]
     {
@@ -91,16 +98,22 @@ fn hash_clip(c: &Clip) -> u64 {
     }
 }
 
-/// 剪贴板里复制的文件（没有时为 `None`）。Windows 服务里的被控端请托盘以登录的用户的身份读（见模块说明）；
-/// 没有托盘时自己读（多半读不到，反正也公告不了：本机的文件也要托盘读）
-fn get_files() -> Result<Option<Vec<std::path::PathBuf>>, arboard::Error> {
+/// Read copied files. A guarded Windows service uses only the logged-in tray.
+fn get_files(
+    allowed: &dyn Fn() -> bool,
+    _guarded: bool,
+) -> Result<Option<Vec<std::path::PathBuf>>, arboard::Error> {
     #[cfg(windows)]
-    if crate::winsvc::is_agent()
-        && let Some(files) = crate::winsvc::clip::copied_files()
-    {
-        return files;
+    if crate::winsvc::is_agent() {
+        if _guarded {
+            return protection::guarded_read(allowed, crate::winsvc::clip::copied_files)
+                .unwrap_or(Ok(None));
+        }
+        if allowed() && let Some(files) = crate::winsvc::clip::copied_files() {
+            return files;
+        }
     }
-    local_files()
+    local_files(allowed)
 }
 
 /// 托盘替服务里的被控端读：本机剪贴板里复制的文件，自己放进去的对方的文件不算（见模块说明）
@@ -109,12 +122,12 @@ pub fn copied_files() -> Result<Option<Vec<std::path::PathBuf>>, arboard::Error>
     if crate::clipfiles::is_ours() {
         return Ok(None);
     }
-    local_files()
+    local_files(&|| true)
 }
 
 /// 本进程读剪贴板里复制的文件
-fn local_files() -> Result<Option<Vec<std::path::PathBuf>>, arboard::Error> {
-    match with_clipboard(|c| c.get().file_list()) {
+fn local_files(allowed: &dyn Fn() -> bool) -> Result<Option<Vec<std::path::PathBuf>>, arboard::Error> {
+    match with_checked_clipboard(allowed, |c| c.get().file_list()) {
         // 自己放进去的对方的文件（Linux：本程序挂的文件系统里的）不算本机复制的
         Ok(files)
             if !files.is_empty() && !files.iter().all(|f| crate::clipfiles::is_our_path(f)) =>
@@ -129,11 +142,14 @@ fn local_files() -> Result<Option<Vec<std::path::PathBuf>>, arboard::Error> {
 }
 
 /// 文件列表优先（即使是 PNG 文件也还是文件），再取位图，最后才取文本：有的软件给图片附带了文本网址。
-fn read_content() -> Result<Option<Clip>, arboard::Error> {
-    if let Some(files) = get_files()? {
+fn read_content(allowed: &dyn Fn() -> bool, guarded: bool) -> Result<Option<Clip>, arboard::Error> {
+    if !allowed() {
+        return Ok(None);
+    }
+    if let Some(files) = get_files(allowed, guarded)? {
         return Ok(Some(Clip::Files(files)));
     }
-    match with_clipboard(|c| c.get_image()) {
+    match with_checked_clipboard(allowed, |c| c.get_image()) {
         Ok(img) => {
             if let Some(clip) = image::encode(&img) {
                 return Ok(Some(clip));
@@ -147,19 +163,39 @@ fn read_content() -> Result<Option<Clip>, arboard::Error> {
         Err(arboard::Error::ContentNotAvailable | arboard::Error::ConversionFailure) => {}
         Err(e) => return Err(e),
     }
-    match get_text() {
+    match with_checked_clipboard(allowed, |c| c.get_text()) {
         Ok(t) => Ok(Some(Clip::Text(t))),
         Err(arboard::Error::ContentNotAvailable) => Ok(None),
         Err(e) => Err(e),
     }
 }
 
-fn read_clip() -> Result<Option<Clip>, arboard::Error> {
-    if crate::clipfiles::is_ours() {
+fn checked<T>(
+    allowed: &dyn Fn() -> bool,
+    action: impl FnOnce() -> Result<T, arboard::Error>,
+) -> Result<T, arboard::Error> {
+    if allowed() {
+        action()
+    } else {
+        Err(arboard::Error::ContentNotAvailable)
+    }
+}
+
+fn with_checked_clipboard<T>(
+    allowed: &dyn Fn() -> bool,
+    action: impl FnOnce(&mut arboard::Clipboard) -> Result<T, arboard::Error>,
+) -> Result<T, arboard::Error> {
+    checked(allowed, || {
+        with_clipboard(|clipboard| checked(allowed, || action(clipboard)))
+    })
+}
+
+fn read_clip(allowed: impl Fn() -> bool, guarded: bool) -> Result<Option<Clip>, arboard::Error> {
+    if !allowed() || crate::clipfiles::is_ours() {
         return Ok(None);
     }
     for attempt in 0..3 {
-        match read_content() {
+        match read_content(&allowed, guarded) {
             Ok(c) => return Ok(c),
             Err(e) if attempt == 2 => return Err(e),
             // 其它程序正占用剪贴板，稍后重试；失败不能被缓存成这个序号没有内容。
@@ -167,115 +203,6 @@ fn read_clip() -> Result<Option<Clip>, arboard::Error> {
         }
     }
     unreachable!()
-}
-
-fn retry_write(current: impl Fn() -> bool, mut write: impl FnMut() -> bool) -> bool {
-    for attempt in 0..3 {
-        if !current() {
-            return false;
-        }
-        if write() {
-            return true;
-        }
-        if attempt < 2 {
-            std::thread::sleep(Duration::from_millis(40));
-        }
-    }
-    false
-}
-
-/// 整个进程只有一个写入任务。正在写一项时，其余更新只保留最新的一项；
-/// 不让不同会话或连续更新创建无界的阻塞任务，也不让旧写入晚于新写入完成。
-#[derive(Default)]
-struct ClipboardWriter {
-    state: Mutex<Writes>,
-    changed: watch::Sender<()>,
-}
-
-#[derive(Default)]
-struct Writes {
-    running: bool,
-    pending: Option<Update>,
-}
-
-enum Write {
-    Text(String),
-    Image(Box<image::Incoming>),
-}
-
-struct Update {
-    value: Write,
-    synced: Weak<AtomicU64>,
-    changed: watch::Receiver<()>,
-}
-
-impl Update {
-    fn write(&mut self) -> Option<u64> {
-        match &mut self.value {
-            Write::Text(t) => retry_write(
-                || !self.changed.has_changed().unwrap_or(true) && self.synced.strong_count() != 0,
-                || set_text(t).is_ok(),
-            )
-            .then(|| hash(t)),
-            Write::Image(i) => i.write(&mut self.changed, &self.synced),
-        }
-    }
-}
-
-impl ClipboardWriter {
-    fn busy(&self) -> bool {
-        self.state.lock().unwrap().running
-    }
-
-    /// 文件的放置交给平台，之前尚未写入的文本 / 图片不应在它之后覆盖剪贴板。
-    fn supersede(&self) {
-        let mut state = self.state.lock().unwrap();
-        self.changed.send_replace(());
-        state.pending.take();
-    }
-
-    /// true 表示调用方需要启动唯一的写任务。
-    fn push(&self, value: Write, synced: &Arc<AtomicU64>) -> bool {
-        let mut state = self.state.lock().unwrap();
-        self.changed.send_replace(());
-        state.pending = Some(Update {
-            value,
-            synced: Arc::downgrade(synced),
-            changed: self.changed.subscribe(),
-        });
-        !std::mem::replace(&mut state.running, true)
-    }
-
-    fn drain(&self, mut write: impl FnMut(&mut Update) -> Option<u64>) {
-        loop {
-            let mut update = {
-                let mut state = self.state.lock().unwrap();
-                match state.pending.take() {
-                    Some(update) => update,
-                    None => {
-                        state.running = false;
-                        return;
-                    }
-                }
-            };
-            // 会话已经结束的、尚未开始的写入不再执行。
-            if update.synced.strong_count() == 0 {
-                continue;
-            }
-            if let Some(h) = write(&mut update) {
-                if let Some(synced) = update.synced.upgrade() {
-                    synced.store(h, Ordering::Release);
-                }
-            } else {
-                debug!("clipboard write skipped or failed");
-            }
-        }
-    }
-}
-
-fn writer() -> &'static Arc<ClipboardWriter> {
-    static WRITER: OnceLock<Arc<ClipboardWriter>> = OnceLock::new();
-    WRITER.get_or_init(Arc::default)
 }
 
 /// 一次读取这么久还没返回算慢。剪贴板里的内容可能要复制它的程序现做（延迟渲染），内容大（Excel 里一大片）、
@@ -321,9 +248,13 @@ struct Pending {
 struct Running(Arc<AtomicUsize>);
 
 impl Running {
-    fn start(count: &Arc<AtomicUsize>) -> Self {
-        count.fetch_add(1, Ordering::AcqRel);
-        Self(count.clone())
+    fn start(count: &Arc<AtomicUsize>) -> Option<Self> {
+        count
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |running| {
+                (running < MAX_READS).then_some(running + 1)
+            })
+            .ok()?;
+        Some(Self(count.clone()))
     }
 }
 
@@ -334,6 +265,14 @@ impl Drop for Running {
 }
 
 impl ClipboardReader {
+    fn shared_budget() -> Self {
+        static RUNNING: OnceLock<Arc<AtomicUsize>> = OnceLock::new();
+        Self(Mutex::new(Reads {
+            running: RUNNING.get_or_init(Arc::default).clone(),
+            ..Reads::default()
+        }))
+    }
+
     fn poll(
         &self,
         seq: u32,
@@ -397,14 +336,14 @@ impl ClipboardReader {
             return Some(clip.clone());
         }
         if state.pending.is_none() {
-            if state.running.load(Ordering::Acquire) >= MAX_READS {
+            let Some(running) = Running::start(&state.running) else {
                 if !std::mem::replace(&mut state.saturated, true) {
                     warn!(
                         "{MAX_READS} clipboard reads are stuck, waiting for one of them to return"
                     );
                 }
                 return None;
-            }
+            };
             state.saturated = false;
             let (tx, rx) = tokio::sync::oneshot::channel();
             state.pending = Some(Pending {
@@ -413,7 +352,6 @@ impl ClipboardReader {
                 rx,
                 slow: false,
             });
-            let running = Running::start(&state.running);
             tokio::task::spawn_blocking(move || {
                 let started = Instant::now();
                 let clip = read().map(|clip| {
@@ -438,12 +376,14 @@ impl ClipboardReader {
 
 fn reader() -> &'static ClipboardReader {
     static READER: OnceLock<ClipboardReader> = OnceLock::new();
-    READER.get_or_init(ClipboardReader::default)
+    READER.get_or_init(ClipboardReader::shared_budget)
 }
 
 /// 单个会话的同步状态。
 pub struct ClipSync {
-    last_seq: u32,
+    last_seq: Option<sequence_guard::Sample>,
+    guard: Guard,
+    protected_reader: Option<ClipboardReader>,
     synced: Arc<AtomicU64>,
     /// 最近放进本机剪贴板的对方的文件：会话结束时还在剪贴板里的话拿掉
     applied: Mutex<Option<RemoteOffer>>,
@@ -452,28 +392,52 @@ pub struct ClipSync {
 impl ClipSync {
     pub fn new() -> Self {
         // 从"当前状态"开始，只同步之后的变化
+        Self::from_guard(None, Some(sequence()))
+    }
+
+    pub fn guarded(guard: Arc<dyn Fn() -> bool + Send + Sync>) -> Self {
+        Self::from_guard(Some(guard), None)
+    }
+
+    fn from_guard(guard: Guard, last_seq: Option<u32>) -> Self {
         Self {
-            last_seq: sequence(),
+            last_seq: last_seq.map(sequence_guard::Sample::ordinary),
+            protected_reader: guard.as_ref().map(|_| ClipboardReader::shared_budget()),
+            guard,
             synced: Arc::new(AtomicU64::new(0)),
             applied: Mutex::new(None),
         }
     }
 
+    pub fn is_guarded(&self) -> bool {
+        self.guard.is_some()
+    }
+
+    pub fn permitted(&self) -> bool {
+        permitted(&self.guard)
+    }
+
     /// 本机剪贴板有新内容（文本、图片或复制的文件，且不是对端刚写入的）时返回它。
     pub fn poll(&mut self) -> Option<Clip> {
         // 写入过程中不读取中间状态，否则 A、B 连续更新时会把短暂的 A 当成本机变化回传。
-        if writer().busy() {
+        if !self.permitted() || writer().busy() {
             return None;
         }
-        let seq = sequence();
-        if seq == self.last_seq {
+        let sample = self.sample();
+        let seq = self.read_sequence(sample)?;
+        let reader = self.protected_reader.as_ref().unwrap_or_else(|| reader());
+        let guard = self.guard.clone();
+        let owner = Arc::downgrade(&self.synced);
+        let clip = reader.poll(seq, Instant::now(), move || {
+            read_clip(
+                || guard.is_none() || (owner.strong_count() != 0 && permitted(&guard)),
+                guard.is_some(),
+            )
+        })?;
+        if !self.permitted() || writer().busy() || self.sample() != sample || !self.permitted() {
             return None;
         }
-        let clip = reader().poll(seq, Instant::now(), read_clip)?;
-        if writer().busy() || sequence() != seq {
-            return None;
-        }
-        self.last_seq = seq;
+        self.last_seq = Some(sample);
         let clip = clip?;
         let h = hash_clip(&clip);
         if self.synced.swap(h, Ordering::AcqRel) == h {
@@ -484,6 +448,10 @@ impl ClipSync {
 
     /// 只有带位图标记的公告才取回像素；普通文件仍由 [`crate::clipfiles`] 放置、粘贴时才传。
     pub fn apply_files(&self, offer: RemoteOffer) {
+        if !self.permitted() {
+            offer.ready();
+            return;
+        }
         // 之后本机再复制同样的东西也要同步过去
         self.synced.store(0, Ordering::Release);
         if let Some(file) = offer.image() {
@@ -491,14 +459,12 @@ impl ClipSync {
             self.queue(Write::Image(Box::new(image::Incoming { offer, file })));
             return;
         }
-        writer().supersede();
-        *self.applied.lock().unwrap() = Some(offer.clone());
-        crate::clipfiles::apply(offer);
+        writer().apply_offer(offer, &self.synced, &self.guard, &self.applied);
     }
 
     /// 串行写入对端的最新文本。只有写入成功才更新同步哈希；写入期间 poll 不回传中间状态。
     pub fn apply(&self, text: String) {
-        if text.len() > MAX_CLIPBOARD_TEXT {
+        if !self.permitted() || text.len() > MAX_CLIPBOARD_TEXT {
             return;
         }
         self.withdraw_mac_files();
@@ -510,16 +476,25 @@ impl ClipSync {
 
     fn withdraw_mac_files(&self) {
         #[cfg(target_os = "macos")]
-        if let Some(offer) = self.applied.lock().unwrap().take() {
-            crate::clipfiles::withdraw(&offer);
+        {
+            let mut applied = self.applied.lock().unwrap();
+            if self.permitted()
+                && let Some(offer) = applied.take()
+            {
+                crate::clipfiles::withdraw(&offer);
+            }
         }
+    }
+
+    fn enqueue(&self, writer: &ClipboardWriter, value: Write) -> bool {
+        writer.push(value, &self.synced, &self.guard)
     }
 
     fn queue(&self, value: Write) {
         let writer = writer();
-        if writer.push(value, &self.synced) {
+        if self.enqueue(writer, value) {
             let writer = writer.clone();
-            tokio::task::spawn_blocking(move || writer.drain(Update::write));
+            tokio::task::spawn_blocking(move || writer.drain(protection::Update::write));
         }
     }
 }
@@ -527,7 +502,10 @@ impl ClipSync {
 /// 控制端会话用它同步本机剪贴板（见 `rete_link::controller::Frontend::Desktop`）
 impl rete_link::controller::ClipboardSync for ClipSync {
     fn reset(&mut self) {
-        *self = Self::new();
+        *self = match self.guard.clone() {
+            Some(guard) => Self::guarded(guard),
+            None => Self::new(),
+        };
     }
 
     fn poll(&mut self) -> Option<Clip> {
@@ -714,7 +692,7 @@ mod tests {
         let writer = Arc::new(ClipboardWriter::default());
         let synced = Arc::new(AtomicU64::new(0));
         let text = |s: &str| Write::Text(s.to_owned());
-        assert!(writer.push(text("A"), &synced));
+        assert!(writer.push(text("A"), &synced, &None));
         let (started, ready) = mpsc::channel();
         let (release, wait) = mpsc::channel();
         let w = writer.clone();
@@ -735,16 +713,16 @@ mod tests {
         });
         ready.recv_timeout(Duration::from_secs(5)).unwrap();
         assert!(writer.busy());
-        assert!(!writer.push(text("B"), &synced));
-        assert!(!writer.push(text("C"), &synced));
+        assert!(!writer.push(text("B"), &synced, &None));
+        assert!(!writer.push(text("C"), &synced, &None));
         release.send(()).unwrap();
         assert_eq!(task.join().unwrap(), ["A", "C"]);
         assert_eq!(synced.load(Ordering::Acquire), hash("C"));
         assert!(!writer.busy());
-        assert!(writer.push(text("failed"), &synced));
+        assert!(writer.push(text("failed"), &synced, &None));
         writer.drain(|_| None);
         assert_eq!(synced.load(Ordering::Acquire), hash("C"));
-        assert!(writer.push(text("cancelled"), &synced));
+        assert!(writer.push(text("cancelled"), &synced, &None));
         drop(synced);
         writer.drain(|_| panic!("a closed session must not write queued text"));
     }
@@ -753,8 +731,8 @@ mod tests {
 /// Linux：监听 CLIPBOARD 选择的所有者变化（XFIXES），每次变化计数加一，作用相当于 Windows 的剪贴板序号。
 #[cfg(target_os = "linux")]
 mod x11_watch {
-    use std::sync::Once;
-    use std::sync::atomic::{AtomicU32, Ordering};
+    use super::sequence_guard::Sample;
+    use std::sync::{Mutex, Once};
     use std::time::Duration;
 
     use x11rb::connection::Connection;
@@ -762,29 +740,29 @@ mod x11_watch {
     use x11rb::protocol::xfixes::{ConnectionExt as _, SelectionEventMask};
     use x11rb::protocol::xproto::ConnectionExt as _;
 
-    static SEQ: AtomicU32 = AtomicU32::new(1);
+    static WATCH: Mutex<Sample> = Mutex::new(Sample::INITIAL);
     static START: Once = Once::new();
 
-    pub fn sequence() -> u32 {
+    pub(super) fn snapshot() -> Sample {
         START.call_once(|| {
             let _ = std::thread::Builder::new()
                 .name("rete-clipboard".into())
                 .spawn(|| {
                     let mut failures = 0u32;
                     loop {
-                        if let Err(e) = watch() {
+                        let result = watch();
+                        WATCH.lock().unwrap().lost();
+                        if let Err(e) = result {
                             failures += 1;
                             if failures == 1 || failures.is_multiple_of(60) {
                                 tracing::warn!("can't watch the clipboard: {e:#}");
                             }
                         }
-                        // 连接断开：可能错过了变化，让下一次轮询重新读取
-                        SEQ.fetch_add(1, Ordering::AcqRel);
                         std::thread::sleep(Duration::from_secs(5));
                     }
                 });
         });
-        SEQ.load(Ordering::Acquire)
+        *WATCH.lock().unwrap()
     }
 
     fn watch() -> anyhow::Result<()> {
@@ -796,9 +774,10 @@ mod x11_watch {
             | SelectionEventMask::SELECTION_CLIENT_CLOSE;
         x.conn.xfixes_select_selection_input(x.root(), atom, mask)?;
         x.conn.flush()?;
+        WATCH.lock().unwrap().restored();
         loop {
             if let Event::XfixesSelectionNotify(_) = x.conn.wait_for_event()? {
-                SEQ.fetch_add(1, Ordering::AcqRel);
+                WATCH.lock().unwrap().changed();
             }
         }
     }

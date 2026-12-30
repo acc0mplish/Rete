@@ -34,25 +34,20 @@ use tokio::sync::{mpsc, watch};
 use tokio::time::{Interval, MissedTickBehavior};
 use tracing::{info, warn};
 
-use super::annotation::Annotations;
-use super::audio::{self, AudioSubscription};
-use super::camera;
-use super::capture;
-use super::cursor::SharedCursor;
-use super::ending;
-use super::gamepad::{self, Gamepads};
-use super::gate::DesktopGate;
-use super::input::InjectorThread;
-use super::mic::{self, MicInput, MicLease, MicSession};
-use super::pipeline::{self, Pipeline};
-use super::power::{self, Awake};
-use super::virtual_display::{self, Lease, Privacy, VirtualScreen};
+use super::{
+    annotation::Annotations, audio::{self, AudioSubscription}, camera, capture,
+    cursor::SharedCursor, ending, gamepad::{self, Gamepads}, gate::DesktopGate,
+    input::InjectorThread, mic::{self, MicInput, MicLease, MicSession},
+    pipeline::{self, Pipeline}, power::{self, Awake},
+    virtual_display::{self, Lease, Privacy, VirtualScreen},
+};
 #[cfg(target_os = "linux")]
 use super::wayland;
 use crate::clipboard::{self, ClipSync};
 use crate::config;
-use rete_link::controller::Clip;
 
+#[path = "clipboard_protection.rs"]
+mod clipboard_protection;
 #[path = "protection_guard.rs"]
 mod protection_guard;
 
@@ -350,6 +345,8 @@ struct Desktop {
     host_mute: Option<audio::mute::Lease>,
     /// 从同意控制时起同步，不把等待授权时复制的东西发出去。纯 Wayland 没有 X11 剪贴板。
     clip: Option<ClipSync>,
+    clip_generation: Option<Arc<()>>,
+    clipboard_stopped: bool,
     clip_tick: Interval,
     /// 剪贴板里的文件（见 `rete_link::files`）。
     files: Option<rete_link::files::Files>,
@@ -504,6 +501,8 @@ impl Desktop {
             sound: None,
             host_mute: None,
             clip: None,
+            clip_generation: None,
+            clipboard_stopped: false,
             clip_tick: ticker(clipboard::POLL),
             files: senders.files,
             permission_tick: ticker(PERMISSION_CHECK),
@@ -795,11 +794,7 @@ impl Desktop {
 
     fn enable_input(&mut self, injector: InjectorThread) {
         self.injector = Some(injector);
-        #[cfg(target_os = "linux")]
-        if std::env::var_os("DISPLAY").is_none_or(|v| v.is_empty()) {
-            return;
-        }
-        self.clip = Some(ClipSync::new());
+        self.reconcile_clipboard();
     }
 
     fn missing_permissions(&self) -> (bool, bool) {
@@ -936,7 +931,7 @@ impl Desktop {
             self.release_protected_gamepads();
             self.presence.deactivate();
             self.screens.release_control();
-            self.clip = None;
+            self.clear_clipboard();
             self.host_mute = None;
             self.mic.wanted = false;
             self.camera = None;
@@ -1021,6 +1016,17 @@ impl Platform for Desktop {
         } else {
             None
         }
+    }
+
+    fn revoke_clipboard(&mut self) {
+        if !self.clipboard_stopped {
+            self.clipboard_stopped = true;
+            self.clear_clipboard();
+        }
+    }
+
+    fn clipboard_authority(&mut self) -> rete_link::host::session::ClipboardAuthority {
+        self.file_authority()
     }
 
     /// Pre-warm only the process-cached, resource-free host identity before Confirm (PRD-1 P7).
@@ -1261,16 +1267,8 @@ impl Platform for Desktop {
                     self.sync_annotations(true)?;
                 }
             }
-            Request::Clipboard(text) => {
-                if let Some(clip) = &self.clip {
-                    clip.apply(text);
-                }
-            }
-            // 控制端复制了文件：放进本机剪贴板，粘贴时才取（见 crate::clipfiles）
-            Request::ClipboardFiles(offer) => match &self.clip {
-                Some(clip) => clip.apply_files(offer),
-                None => offer.ready(),
-            },
+            Request::Clipboard(text) => self.apply_clipboard(text)?,
+            Request::ClipboardFiles(offer) => self.apply_clipboard_files(offer)?,
             Request::Audio(enabled) => {
                 if !enabled {
                     self.sound = None;
@@ -1375,7 +1373,7 @@ impl Platform for Desktop {
         };
         tokio::select! {
             event = sharing => event,
-            _ = self.clip_tick.tick(), if self.clip.is_some() => Tick::Clipboard,
+            _ = self.clip_tick.tick(), if self.injector.is_some() => Tick::Clipboard,
             // 声音采集打不开 / 恢复了（只在控制端开着声音时）
             failure = audio_failure(&mut self.sound) => Tick::Audio(failure),
             muted = audio::mute::Lease::changed(&mut self.host_mute) => Tick::HostMute(muted),
@@ -1386,7 +1384,7 @@ impl Platform for Desktop {
             // 只关心别的会话放开了麦克风：自己打开、放开的时候不在等
             _ = self.mic.owner.changed(), if !self.view_only && self.mic.waiting() => Tick::MicCheck,
             _ = self.mic.tick.tick(), if self.mic.missing() => Tick::MicCheck,
-            _ = self.privacy_changes.changed(), if self.identity.is_none() && !self.view_only && self.extension.is_none() => Tick::Privacy,
+            Ok(()) = self.privacy_changes.changed(), if self.identity.is_none() && !self.view_only && self.extension.is_none() => Tick::Privacy,
             // 虚拟显示器改了显示设置：马上重新列出显示器，不等定时检查
             _ = self.display_changes.changed() => Tick::Displays,
             () = awdl_due(&mut self.awdl_tick) => Tick::Awdl,
@@ -1424,31 +1422,7 @@ impl Platform for Desktop {
                     self.out.send(&notice(Notice::Wayland))?;
                 }
             },
-            Tick::Clipboard => match self.clip.as_mut().and_then(ClipSync::poll) {
-                // 走大块通道：1 MiB 的剪贴板不挡控制消息。网络慢、前面排满了就丢掉这一次
-                Some(Clip::Text(text)) => {
-                    if let Some(f) = &self.files {
-                        f.withdraw();
-                    }
-                    if let Err(e) = self.out.send(&HostMsg::Clipboard { text }) {
-                        warn!(session_id, "dropped a clipboard update: {e:#}");
-                    }
-                }
-                Some(Clip::Image { png, .. }) => {
-                    if let Some(f) = &self.files {
-                        f.offer_image(png);
-                    }
-                }
-                // 本机复制了文件：只发清单，控制端粘贴时才来取。
-                Some(Clip::Files(paths)) => {
-                    if let Some(f) = self.files.clone()
-                        && let Some(provider) = super::clip_provider(paths).await
-                    {
-                        f.offer(provider);
-                    }
-                }
-                None => {}
-            },
+            Tick::Clipboard => self.poll_clipboard().await?,
             Tick::Audio(failure) => {
                 self.out.send(&notice(match failure {
                     Some(detail) => Notice::AudioFailed { detail },
@@ -1555,6 +1529,7 @@ impl Platform for Desktop {
     }
 
     async fn stop(mut self) {
+        self.revoke_clipboard();
         self.annotations = Annotations::default();
         self.camera = None;
         if let Some(injector) = &mut self.injector {
