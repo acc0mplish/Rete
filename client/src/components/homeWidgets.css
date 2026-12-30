@@ -103,10 +103,13 @@
  * Top geometry: 48px header + 24px main padding + 28px summary row + 24px gap
  * places the .rete-main-grid at y=124.
  */
+:root[data-theme="dark"] .home.rete-next {
+  --rh-bg: #0c121d;
+}
 .home.rete-next .rete-main.rete-main {
   box-sizing: border-box;
   padding: 24px 40px;
-  background: #0c121d;
+  background: var(--rh-bg);
   background-image: none;
 }
 .home.rete-next .rete-layout-tools.rete-layout-tools {

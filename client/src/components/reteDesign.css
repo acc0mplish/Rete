@@ -94,6 +94,17 @@
   accent-color: var(--rn-blue);
 }
 
+.settings.rete-settings-redesign.rete-next {
+  width: 100%;
+  --rn-bg: #0c121d;
+  --rn-text: #eff5fd;
+}
+
+:root[data-theme="light"] .settings.rete-settings-redesign.rete-next {
+  --rn-bg: #edf4fc;
+  --rn-text: #0a2038;
+}
+
 :root[data-theme="light"] .rete-next,
 :root[data-theme="light"] .rete-public {
   color-scheme: light;

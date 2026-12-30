@@ -1,21 +1,49 @@
 /* Opt-in Settings refresh; scoped to the root modifier so the default layout is untouched. */
 .settings.rete-settings-redesign {
   --rs-gap: clamp(10px, 2.2vw, 20px);
-  --rs-line: color-mix(in srgb, currentColor 14%, transparent);
-  --rs-fill: color-mix(in srgb, currentColor 5%, transparent);
-  --rs-fill-strong: color-mix(in srgb, currentColor 10%, transparent);
-  min-height: 100dvh;
-  padding: var(--rs-gap);
-  gap: var(--rs-gap);
+  /* Remap legacy settings tokens onto the shared Rete Next palette. */
+  --bg: var(--rn-bg);
+  --text: var(--rn-text);
+  --text-2: var(--rn-muted);
+  --text-3: var(--rn-muted);
+  --border: var(--rn-line);
+  --border-strong: var(--rn-line-strong);
+  --line: var(--rn-line);
+  --surface: var(--rn-panel);
+  --surface-2: var(--rn-panel-2);
+  --panel: var(--rn-panel);
+  --well: var(--rn-panel-2);
+  --accent: var(--rn-blue);
+  --accent-soft: color-mix(in srgb, var(--rn-blue) 14%, transparent);
+  --rs-line: var(--rn-line);
+  --rs-fill: var(--rn-panel);
+  --rs-fill-strong: var(--rn-panel-2);
+  --rs-accent: var(--rete-accent, var(--rn-blue));
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  padding: 0;
+  gap: 0;
   overflow-x: clip;
+  color: var(--rn-text);
+  background: var(--rn-bg);
+  background-image: none;
+  backdrop-filter: none;
 }
 .settings.rete-settings-redesign,
 .settings.rete-settings-redesign * { box-sizing: border-box; min-width: 0; max-width: 100%; }
 .settings.rete-settings-redesign .settings-nav {
-  display: flex; flex-direction: column; gap: 4px;
-  padding: 10px; overflow-wrap: anywhere;
-  border: 1px solid var(--rs-line); border-radius: 14px; background: var(--rs-fill);
+  display: flex; flex-direction: column; gap: 2px;
+  padding: 10px 8px; overflow-wrap: anywhere;
+  border: 0; border-inline-end: 1px solid var(--rn-line);
+  border-radius: 0; background: var(--rn-panel);
+  background-image: none; box-shadow: none; backdrop-filter: none;
 }
+.settings.rete-settings-redesign .settings-nav-title { color: var(--rn-muted); padding: 6px 10px 4px; }
+.settings.rete-settings-redesign .settings-nav::before,
+.settings.rete-settings-redesign .settings-nav::after,
+.settings.rete-settings-redesign .settings-nav .nav-item.active::before { display: none; }
+.settings.rete-settings-redesign .rete-appearance-picker { padding: 12px 14px; }
 .settings.rete-settings-redesign .settings-nav-title,
 .settings.rete-settings-redesign .page-title,
 .settings.rete-settings-redesign .group-title,
@@ -35,25 +63,43 @@
 .settings.rete-settings-redesign [role="status"] { white-space: normal; }
 .settings.rete-settings-redesign .settings-nav .nav-item,
 .settings.rete-settings-redesign .settings-back {
-  min-height: 40px; border-radius: 10px;
+  min-height: 40px; border: 0; border-radius: 8px;
   line-height: 1.3; text-align: start; white-space: normal; overflow-wrap: anywhere;
+  color: var(--rn-muted); background: transparent;
+  background-image: none; box-shadow: none; backdrop-filter: none;
 }
-.settings.rete-settings-redesign .settings-nav .nav-item { gap: 10px; padding-inline: 10px; }
-.settings.rete-settings-redesign .settings-nav .nav-item.active { background: var(--rs-fill-strong); font-weight: 600; }
+.settings.rete-settings-redesign .settings-back { padding-inline: 10px; }
+.settings.rete-settings-redesign .settings-nav .nav-item { gap: 10px; padding-inline: 12px; }
+.settings.rete-settings-redesign .settings-nav .nav-item:hover { color: var(--rn-text); background: color-mix(in srgb, var(--rn-text) 5%, transparent); }
+.settings.rete-settings-redesign .settings-nav .nav-item.active {
+  color: var(--rn-text); font-weight: 600;
+  background: color-mix(in srgb, var(--rn-text) 8%, var(--rn-panel-2));
+  box-shadow: inset 2px 0 0 var(--rs-accent);
+}
 .settings.rete-settings-redesign .settings-nav .nav-item svg { flex: none; }
 .settings.rete-settings-redesign .nav-dot { flex: none; margin-inline-start: auto; }
 .settings.rete-settings-redesign .settings-page {
   display: flex; flex-direction: column; gap: var(--rs-gap);
-  width: 100%; max-width: 920px;
+  width: 100%; max-width: calc(920px + 2 * var(--rs-gap));
+  padding: var(--rs-gap);
+  padding-bottom: max(var(--rs-gap), env(safe-area-inset-bottom, 0px));
+  color: var(--rn-text);
 }
 .settings.rete-settings-redesign .page-title {
-  margin: 0; font-size: clamp(1.35rem, 3.6vw, 1.75rem); line-height: 1.2;
+  margin: 0; font-size: clamp(1.35rem, 3.6vw, 1.75rem); line-height: 1.2; color: var(--rn-text);
 }
 .settings.rete-settings-redesign .group {
-  padding: clamp(10px, 2.4vw, 18px);
-  border: 1px solid var(--rs-line); border-radius: 14px; background: var(--rs-fill);
+  padding: 6px 0;
+  border: 0; border-radius: 0; background: transparent;
+  background-image: none; box-shadow: none; backdrop-filter: none;
 }
-.settings.rete-settings-redesign .group-title { margin: 0 0 8px; font-size: 0.95rem; line-height: 1.35; }
+.settings.rete-settings-redesign .group + .group {
+  margin-top: 4px; padding-top: 18px; border-top: 1px solid var(--rn-line);
+}
+.settings.rete-settings-redesign .group-title { margin: 0 0 6px; font-size: 0.9rem; font-weight: 600; line-height: 1.35; color: var(--rn-text); }
+.settings.rete-settings-redesign .group-foot { color: var(--rn-muted); }
+.settings.rete-settings-redesign .row-title { color: var(--rn-text); }
+.settings.rete-settings-redesign .row-desc { color: var(--rn-muted); }
 .settings.rete-settings-redesign .rows { display: flex; flex-direction: column; gap: 2px; }
 .settings.rete-settings-redesign .row {
   display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding-block: 10px;
@@ -91,15 +137,18 @@
 @media (max-width: 720px) {
   .settings.rete-settings-redesign { flex-direction: column; grid-template-columns: minmax(0, 1fr); }
   .settings.rete-settings-redesign .settings-nav {
-    flex-direction: row; flex-wrap: nowrap; align-items: center;
+    flex-direction: row; flex-wrap: nowrap; align-items: center; gap: 4px;
+    padding: 8px 10px;
+    border-inline-end: 0; border-bottom: 1px solid var(--rn-line);
     overflow-x: auto; overscroll-behavior-inline: contain;
   }
+  .settings.rete-settings-redesign .settings-nav .nav-item.active { box-shadow: inset 0 -2px 0 var(--rs-accent); }
   .settings.rete-settings-redesign .settings-nav-title { flex: 0 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .settings.rete-settings-redesign .settings-nav .nav-item,
   .settings.rete-settings-redesign .settings-back { flex: none; white-space: nowrap; }
 }
 @media (max-width: 420px) {
-  .settings.rete-settings-redesign { --rs-gap: 8px; padding-inline: 8px; }
+  .settings.rete-settings-redesign { --rs-gap: 8px; }
   .settings.rete-settings-redesign .row { gap: 8px 10px; padding-block: 8px; }
   .settings.rete-settings-redesign .row-text { flex-basis: 11rem; }
   .settings.rete-settings-redesign .theme-options { gap: 8px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 80px), 1fr)); }

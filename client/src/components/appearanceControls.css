@@ -136,3 +136,242 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* Redesigned settings form controls. Scoped strictly to the redesigned settings shell. */
+.settings.rete-settings-redesign select,
+.settings.rete-settings-redesign .ghost-btn,
+.settings.rete-settings-redesign .segmented {
+  font: inherit;
+  color: var(--rn-text);
+}
+
+/* Theme picker: full-width row of three equal cards even inside column-stacked rows. */
+.settings.rete-settings-redesign .row.stack .theme-picker,
+.settings.rete-settings-redesign .theme-picker {
+  align-self: stretch;
+  width: 100%;
+  min-width: 0;
+}
+
+.settings.rete-settings-redesign .theme-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.settings.rete-settings-redesign .theme-option {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  min-width: 0;
+  padding: 6px;
+  border: 1px solid var(--rn-line-strong);
+  border-radius: 10px;
+  background: var(--rn-panel-2);
+  color: var(--rn-text);
+  font-size: 12px;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.settings.rete-settings-redesign .theme-option.active,
+.settings.rete-settings-redesign .theme-option:has(input:checked) {
+  border-color: var(--rete-accent, var(--rn-blue));
+  box-shadow: 0 0 0 1px var(--rete-accent, var(--rn-blue));
+}
+
+.settings.rete-settings-redesign .theme-option:focus-visible,
+.settings.rete-settings-redesign .theme-option:has(input:focus-visible) {
+  outline: 2px solid var(--rn-focus);
+  outline-offset: 2px;
+}
+
+.settings.rete-settings-redesign .theme-option .theme-preview {
+  --p-bg: #edf4fc;
+  --p-card: #ffffff;
+  --p-ink: #3276dd;
+  display: grid;
+  grid-template-rows: 9px 1fr;
+  gap: 3px;
+  width: 100%;
+  height: 42px;
+  min-height: 0;
+  padding: 3px;
+  border-radius: 6px;
+  background: var(--p-bg);
+  color: var(--p-ink);
+  overflow: hidden;
+}
+
+.settings.rete-settings-redesign .theme-option .theme-preview > * {
+  min-width: 0;
+  border-radius: 3px;
+  background: var(--p-card);
+}
+
+.settings.rete-settings-redesign .theme-option .theme-preview > :first-child {
+  background: var(--p-ink);
+}
+
+.settings.rete-settings-redesign .theme-option[data-theme="dark"] .theme-preview,
+.settings.rete-settings-redesign .theme-option:has(input[value="dark"]) .theme-preview {
+  --p-bg: #0c121d;
+  --p-card: #172438;
+  --p-ink: #3276dd;
+}
+
+.settings.rete-settings-redesign .theme-option[data-theme="system"] .theme-preview,
+.settings.rete-settings-redesign .theme-option:has(input[value="system"]) .theme-preview {
+  --p-bg: linear-gradient(90deg, #edf4fc 50%, #0c121d 50%);
+  --p-card: linear-gradient(90deg, #ffffff 50%, #172438 50%);
+  --p-ink: #3276dd;
+}
+
+.settings.rete-settings-redesign .theme-option .theme-label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0 4px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.2;
+  text-align: center;
+  color: var(--rn-text);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.settings.rete-settings-redesign .wallpaper-picker,
+.settings.rete-settings-redesign .swatches {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  align-self: stretch;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.settings.rete-settings-redesign .wallpaper-picker > *,
+.settings.rete-settings-redesign .swatches > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* Appearance picker: 3 columns desktop, 2 medium, 1 narrow. */
+.settings.rete-settings-redesign .rete-appearance-picker {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+}
+
+.settings.rete-settings-redesign .rete-appearance-picker > * {
+  min-width: 0;
+}
+
+.settings.rete-settings-redesign .rete-appearance-picker > p,
+.settings.rete-settings-redesign .rete-appearance-picker > .rete-appearance-preview {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 1100px) {
+  .settings.rete-settings-redesign .rete-appearance-picker {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .settings.rete-settings-redesign .rete-appearance-picker {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.settings.rete-settings-redesign select {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--rn-line-strong);
+  border-radius: 8px;
+  background: var(--rn-panel-2);
+  color: var(--rn-text);
+}
+
+.settings.rete-settings-redesign .ghost-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--rn-line-strong);
+  border-radius: 8px;
+  background: var(--rn-panel-2);
+  color: var(--rn-text);
+  cursor: pointer;
+}
+
+.settings.rete-settings-redesign .ghost-btn:hover:not(:disabled) {
+  border-color: var(--rn-focus);
+}
+
+.settings.rete-settings-redesign select:focus-visible,
+.settings.rete-settings-redesign .ghost-btn:focus-visible,
+.settings.rete-settings-redesign .segmented button:focus-visible {
+  outline: 2px solid var(--rn-focus);
+  outline-offset: 2px;
+}
+
+.settings.rete-settings-redesign .segmented {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  max-width: 100%;
+  padding: 3px;
+  border: 1px solid var(--rn-line-strong);
+  border-radius: 8px;
+  background: var(--rn-panel-2);
+}
+
+.settings.rete-settings-redesign .segmented button {
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--rn-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.settings.rete-settings-redesign .segmented button[aria-pressed="true"],
+.settings.rete-settings-redesign .segmented button[aria-selected="true"],
+.settings.rete-settings-redesign .segmented button.active {
+  border-color: var(--rete-accent, var(--rn-blue));
+  background: var(--rn-line-strong);
+  color: var(--rn-text);
+}
+
+.settings.rete-settings-redesign .ghost-btn[data-testid="appearance-apply"]:enabled {
+  border-color: var(--rete-accent, var(--rn-blue));
+  background: var(--rete-accent, var(--rn-blue));
+  color: #fff;
+}
+
+.settings.rete-settings-redesign .ghost-btn:disabled,
+.settings.rete-settings-redesign .segmented button:disabled {
+  border-color: var(--rn-line-strong);
+  background: var(--rn-panel-2);
+  color: var(--rn-muted);
+  cursor: not-allowed;
+  opacity: .7;
+}

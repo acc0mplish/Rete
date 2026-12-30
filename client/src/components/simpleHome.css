@@ -1,21 +1,21 @@
 /* Simple home: flat KLIC dark surfaces (canvas #0c121d, sidebar #0a0f19, hairline #202733, ink #f3f5fa, blue #3171db).
    Scoped under .home.rete-next .simple-home so the Pro layout and legacy home keep their own tokens. */
 .home.rete-next .simple-home {
-  --simple-bg: #0c121d;
-  --simple-sidebar: #0a0f19;
-  --simple-subtle: #0e1522;
-  --simple-elevated: #131c2b;
-  --simple-line: #202733;
-  --simple-line-strong: #2f3948;
+  --simple-bg: var(--rh-bg);
+  --simple-sidebar: #090f19;
+  --simple-subtle: var(--rh-control-bg);
+  --simple-elevated: var(--rh-surface-2);
+  --simple-line: var(--rh-border);
+  --simple-line-strong: var(--rh-border-strong);
   --simple-hover-line: #2b4a78;
-  --simple-text: #f3f5fa;
-  --simple-text-2: #9fb0c7;
-  --simple-text-3: #73849b;
-  --simple-blue: #3171db;
-  --simple-blue-hover: #3d7ee6;
+  --simple-text: var(--rh-text);
+  --simple-text-2: var(--rh-text-2);
+  --simple-text-3: var(--rh-muted);
+  --simple-blue: var(--rete-accent, var(--rh-blue));
+  --simple-blue-hover: var(--rete-accent-hover, var(--rh-blue-hover));
   --simple-blue-text: #6ea3ff;
   --simple-ring: rgb(49 113 219 / 0.26);
-  --simple-focus: #6ea3ff;
+  --simple-focus: color-mix(in srgb, var(--simple-blue) 70%, var(--simple-text));
   --simple-good: #3ecf8e;
   --simple-bad: #ff8f9a;
   --simple-on-blue: #ffffff;
@@ -737,10 +737,12 @@
   color: var(--simple-text);
   font-weight: 600;
   text-shadow: none;
+  background: color-mix(in srgb, color-mix(in srgb, var(--simple-blue) 70%, var(--simple-text)) 12%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--simple-blue) 60%, var(--simple-text));
 }
 
 .home.rete-next .simple-home .connect-form .choices input:checked + span svg {
-  color: var(--simple-blue-text);
+  color: color-mix(in srgb, var(--simple-blue) 60%, var(--simple-text));
 }
 
 .home.rete-next .simple-home .connect-form .choices input:focus-visible {
@@ -748,7 +750,7 @@
 }
 
 .home.rete-next .simple-home .connect-form .choices input:focus-visible + span {
-  outline: 2px solid var(--simple-blue-text);
+  outline: 2px solid var(--simple-focus);
   outline-offset: -2px;
 }
 
@@ -1149,8 +1151,8 @@
   }
   .home.rete-next .simple-home .connect-form .quality-field .choices.presets input:checked + span {
     color: var(--simple-text);
-    background: transparent;
-    box-shadow: none;
+    background: color-mix(in srgb, color-mix(in srgb, var(--simple-blue) 70%, var(--simple-text)) 12%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--simple-blue) 60%, var(--simple-text));
   }
 }
 
@@ -1162,21 +1164,21 @@
 
 /* ---------- Light theme keeps the same flat structure with light KLIC tokens ---------- */
 :root[data-theme="light"] .home.rete-next .simple-home {
-  --simple-bg: #f4f7fb;
+  --simple-bg: var(--rh-bg);
   --simple-sidebar: #ffffff;
-  --simple-subtle: #eef3fa;
-  --simple-elevated: #ffffff;
-  --simple-line: #d9e2ee;
-  --simple-line-strong: #c2cfdf;
+  --simple-subtle: var(--rh-control-bg);
+  --simple-elevated: var(--rh-surface-2);
+  --simple-line: var(--rh-border);
+  --simple-line-strong: var(--rh-border-strong);
   --simple-hover-line: #8fb2e4;
-  --simple-text: #142033;
-  --simple-text-2: #4a5d75;
-  --simple-text-3: #66788f;
-  --simple-blue: #2563c9;
-  --simple-blue-hover: #1c4fa8;
+  --simple-text: var(--rh-text);
+  --simple-text-2: var(--rh-text-2);
+  --simple-text-3: var(--rh-muted);
+  --simple-blue: var(--rete-accent, var(--rh-blue));
+  --simple-blue-hover: var(--rete-accent-hover, var(--rh-blue-hover));
   --simple-blue-text: #1c56b0;
   --simple-ring: rgb(37 99 201 / 0.22);
-  --simple-focus: #1c56b0;
+  --simple-focus: color-mix(in srgb, var(--simple-blue) 70%, var(--simple-text));
   --simple-good: #219653;
   --simple-bad: #b42337;
   --surface-hover: #e3ecf8;

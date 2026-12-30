@@ -113,7 +113,7 @@ export function SettingsView() {
     return () => window.removeEventListener("keydown", esc);
   }, []);
   return (
-    <div className={`settings${RETE_SETTINGS_REDESIGN ? " rete-settings-redesign" : ""}`}>
+    <div className={`settings${RETE_SETTINGS_REDESIGN ? " rete-settings-redesign rete-next" : ""}`}>
       <nav className="settings-nav glass-panel" ref={nav} aria-label={t("settings.title")}>
         <button className="settings-back" aria-label={t("settings.back")} onClick={store.closeSettings}>
           <IconArrowLeft size={16} />

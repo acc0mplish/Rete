@@ -65,32 +65,32 @@
 .rete-appearance-sample * { box-sizing: border-box; min-width: 0; max-width: 100%; }
 .rete-appearance-sample :is(button, input, select) { max-width: 100%; font: inherit; }
 :root[data-theme="light"] .rete-appearance-sample { --rete-preview-bg: #fff; --rete-preview-line: rgb(24 71 112 / .24); color: #0a2038; color-scheme: light; }
-:is(.home.rete-next, .rete-appearance-sample) {
+:is(.home.rete-next, .rete-appearance-sample, .settings.rete-settings-redesign) {
   font-family: var(--rete-font-sans, "Pretendard Variable", Pretendard, system-ui, -apple-system, "Segoe UI", Roboto, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif);
   font-size: var(--rete-font-size, 14px);
 }
-:is(.home.rete-next, .rete-appearance-sample) :is(code, kbd, samp, pre, .mono, .big-code, .pairing-code) {
+:is(.home.rete-next, .rete-appearance-sample, .settings.rete-settings-redesign) :is(code, kbd, samp, pre, .mono, .big-code, .pairing-code) {
   font-family: var(--rete-font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
 }
-:root[data-font-sans="pretendard"] :is(.home.rete-next, .rete-appearance-sample) { --rete-font-sans: "Pretendard Variable", Pretendard, system-ui, -apple-system, "Segoe UI", Roboto, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; }
-:root[data-font-sans="spoqa"] :is(.home.rete-next, .rete-appearance-sample) { --rete-font-sans: "Spoqa Han Sans Neo", "Spoqa Han Sans", system-ui, -apple-system, "Segoe UI", Roboto, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; }
-:root[data-font-sans="wanted"] :is(.home.rete-next, .rete-appearance-sample) { --rete-font-sans: "Wanted Sans Variable", "Wanted Sans", system-ui, -apple-system, "Segoe UI", Roboto, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; }
-:root[data-font-sans="suit"] :is(.home.rete-next, .rete-appearance-sample) { --rete-font-sans: "SUIT Variable", SUIT, system-ui, -apple-system, "Segoe UI", Roboto, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; }
-:root[data-font-sans="paperlogy"] :is(.home.rete-next, .rete-appearance-sample) { --rete-font-sans: Paperlogy, "Paperlogy Variable", system-ui, -apple-system, "Segoe UI", Roboto, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; }
-:root[data-font-sans="noto"] :is(.home.rete-next, .rete-appearance-sample) { --rete-font-sans: "Noto Sans KR", "Noto Sans CJK KR", "Noto Sans", system-ui, -apple-system, "Segoe UI", Roboto, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; }
-:root[data-font-mono="jetbrains"] :is(.home.rete-next, .rete-appearance-sample) { --rete-font-mono: "JetBrains Mono", "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-:root[data-font-mono="geist"] :is(.home.rete-next, .rete-appearance-sample) { --rete-font-mono: "Geist Mono", GeistMono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-:root[data-font-mono="system"] :is(.home.rete-next, .rete-appearance-sample) { --rete-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
-:root[data-font-size="md"] :is(.home.rete-next, .rete-appearance-sample) { --rete-font-size: 14px; }
-:root[data-font-size="sm"] :is(.home.rete-next, .rete-appearance-sample) { --rete-font-size: 13px; }
-:root[data-font-size="lg"] :is(.home.rete-next, .rete-appearance-sample) { --rete-font-size: 16px; }
+:root[data-font-sans="pretendard"] :is(.home.rete-next, .rete-appearance-sample, .settings.rete-settings-redesign) { --rete-font-sans: "Pretendard Variable", Pretendard, system-ui, -apple-system, "Segoe UI", Roboto, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; }
+:root[data-font-sans="spoqa"] :is(.home.rete-next, .rete-appearance-sample, .settings.rete-settings-redesign) { --rete-font-sans: "Spoqa Han Sans Neo", "Spoqa Han Sans", system-ui, -apple-system, "Segoe UI", Roboto, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; }
+:root[data-font-sans="wanted"] :is(.home.rete-next, .rete-appearance-sample, .settings.rete-settings-redesign) { --rete-font-sans: "Wanted Sans Variable", "Wanted Sans", system-ui, -apple-system, "Segoe UI", Roboto, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; }
+:root[data-font-sans="suit"] :is(.home.rete-next, .rete-appearance-sample, .settings.rete-settings-redesign) { --rete-font-sans: "SUIT Variable", SUIT, system-ui, -apple-system, "Segoe UI", Roboto, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; }
+:root[data-font-sans="paperlogy"] :is(.home.rete-next, .rete-appearance-sample, .settings.rete-settings-redesign) { --rete-font-sans: Paperlogy, "Paperlogy Variable", system-ui, -apple-system, "Segoe UI", Roboto, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; }
+:root[data-font-sans="noto"] :is(.home.rete-next, .rete-appearance-sample, .settings.rete-settings-redesign) { --rete-font-sans: "Noto Sans KR", "Noto Sans CJK KR", "Noto Sans", system-ui, -apple-system, "Segoe UI", Roboto, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; }
+:root[data-font-mono="jetbrains"] :is(.home.rete-next, .rete-appearance-sample, .settings.rete-settings-redesign) { --rete-font-mono: "JetBrains Mono", "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+:root[data-font-mono="geist"] :is(.home.rete-next, .rete-appearance-sample, .settings.rete-settings-redesign) { --rete-font-mono: "Geist Mono", GeistMono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+:root[data-font-mono="system"] :is(.home.rete-next, .rete-appearance-sample, .settings.rete-settings-redesign) { --rete-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+:root[data-font-size="md"] :is(.home.rete-next, .rete-appearance-sample, .settings.rete-settings-redesign) { --rete-font-size: 14px; }
+:root[data-font-size="sm"] :is(.home.rete-next, .rete-appearance-sample, .settings.rete-settings-redesign) { --rete-font-size: 13px; }
+:root[data-font-size="lg"] :is(.home.rete-next, .rete-appearance-sample, .settings.rete-settings-redesign) { --rete-font-size: 16px; }
 
-html:root:not([style*="--primary:"])[data-brand-theme="klic"] :is(.home.rete-next, .rete-appearance-sample) { --rete-accent: #0f766e; --rete-accent-strong: #134e4a; --rete-accent-hover: #0d6b63; --rete-on-accent: #fff; }
-html:root:not([style*="--primary:"])[data-brand-theme="royal-blue"] :is(.home.rete-next, .rete-appearance-sample) { --rete-accent: #1d4ed8; --rete-accent-strong: #1e40af; --rete-accent-hover: #2563eb; --rete-on-accent: #fff; }
-html:root:not([style*="--primary:"])[data-brand-theme="navy"] :is(.home.rete-next, .rete-appearance-sample) { --rete-accent: #1e3a8a; --rete-accent-strong: #172554; --rete-accent-hover: #1e40af; --rete-on-accent: #fff; }
-html:root:not([style*="--primary:"])[data-brand-theme="emerald"] :is(.home.rete-next, .rete-appearance-sample) { --rete-accent: #047857; --rete-accent-strong: #065f46; --rete-accent-hover: #057a55; --rete-on-accent: #fff; }
-html:root:not([style*="--primary:"])[data-brand-theme="violet"] :is(.home.rete-next, .rete-appearance-sample) { --rete-accent: #6d28d9; --rete-accent-strong: #5b21b6; --rete-accent-hover: #7c3aed; --rete-on-accent: #fff; }
-html:root:not([style*="--primary:"])[data-brand-theme="ocean"] :is(.home.rete-next, .rete-appearance-sample) { --rete-accent: #2b6fd6; --rete-accent-strong: #2359ad; --rete-accent-hover: #2563eb; --rete-on-accent: #fff; }
+html:root:not([style*="--primary:"])[data-brand-theme="klic"] :is(.home.rete-next, .rete-appearance-sample, .settings.rete-settings-redesign) { --rete-accent: #0f766e; --rete-accent-strong: #134e4a; --rete-accent-hover: #0d6b63; --rete-on-accent: #fff; }
+html:root:not([style*="--primary:"])[data-brand-theme="royal-blue"] :is(.home.rete-next, .rete-appearance-sample, .settings.rete-settings-redesign) { --rete-accent: #1d4ed8; --rete-accent-strong: #1e40af; --rete-accent-hover: #2563eb; --rete-on-accent: #fff; }
+html:root:not([style*="--primary:"])[data-brand-theme="navy"] :is(.home.rete-next, .rete-appearance-sample, .settings.rete-settings-redesign) { --rete-accent: #1e3a8a; --rete-accent-strong: #172554; --rete-accent-hover: #1e40af; --rete-on-accent: #fff; }
+html:root:not([style*="--primary:"])[data-brand-theme="emerald"] :is(.home.rete-next, .rete-appearance-sample, .settings.rete-settings-redesign) { --rete-accent: #047857; --rete-accent-strong: #065f46; --rete-accent-hover: #057a55; --rete-on-accent: #fff; }
+html:root:not([style*="--primary:"])[data-brand-theme="violet"] :is(.home.rete-next, .rete-appearance-sample, .settings.rete-settings-redesign) { --rete-accent: #6d28d9; --rete-accent-strong: #5b21b6; --rete-accent-hover: #7c3aed; --rete-on-accent: #fff; }
+html:root:not([style*="--primary:"])[data-brand-theme="ocean"] :is(.home.rete-next, .rete-appearance-sample, .settings.rete-settings-redesign) { --rete-accent: #2b6fd6; --rete-accent-strong: #2359ad; --rete-accent-hover: #2563eb; --rete-on-accent: #fff; }
 
 html:root:not([style*="--primary:"])[data-brand-theme] .home.rete-next .connect-button:not(:disabled) {
   color: var(--rete-on-accent, #fff);
@@ -117,19 +117,28 @@ html:root:not([style*="--primary:"])[data-brand-theme] .rete-appearance-sample :
   background: var(--rete-accent, #2b6fd6);
 }
 
+.settings.rete-settings-redesign .rows {
+  --rete-preview-bg: var(--rn-panel);
+  --rete-preview-line: var(--rn-line);
+  background: var(--rn-panel);
+  border-color: var(--rn-line);
+  border-radius: 10px;
+  box-shadow: none;
+}
 html:root[data-surface="solid-glass"] .home.rete-next :is(.rete-main .card, .card:not(.devices), .rete-history, .rete-simple-host, .rete-side, .rete-top),
 html:root[data-surface="solid-glass"] .rete-appearance-sample {
   border-color: var(--rh-border, var(--rete-preview-line));
   background: color-mix(in srgb, var(--rh-surface, var(--rete-preview-bg)) 94%, transparent);
   box-shadow: 0 1px 0 rgb(255 255 255 / .05), 0 10px 26px rgb(0 0 0 / .2);
 }
-html:root[data-surface="flat"] .home.rete-next :is(.rete-main .card, .card:not(.devices), .rete-history, .rete-simple-host, .rete-side, .rete-top),
+html:root[data-surface="flat"] .home.rete-next :is(.rete-main .card, .card:not(.devices), .rete-history, .rete-simple-host, .simple-home-devices, .rete-side, .rete-top),
 html:root[data-surface="flat"] .rete-appearance-sample {
   border-color: var(--rh-border-strong, var(--rete-preview-line));
   background: var(--rh-surface, var(--rete-preview-bg));
   box-shadow: none;
 }
-html:root[data-surface="glass"] .home.rete-next :is(.rete-main .card, .card:not(.devices), .rete-history, .rete-simple-host, .rete-side, .rete-top),
+html:root[data-surface="glass"] .home.rete-next :is(.rete-main .card, .card:not(.devices), .rete-history, .rete-simple-host, .simple-home-devices, .rete-side, .rete-top),
+html:root[data-surface="glass"] .settings.rete-settings-redesign .rows,
 html:root[data-surface="glass"] .rete-appearance-sample {
   border-color: color-mix(in srgb, var(--rh-border, var(--rete-preview-line)) 85%, transparent);
   background: color-mix(in srgb, var(--rh-surface, var(--rete-preview-bg)) 72%, transparent);
@@ -137,7 +146,8 @@ html:root[data-surface="glass"] .rete-appearance-sample {
   -webkit-backdrop-filter: blur(12px) saturate(1.15);
   backdrop-filter: blur(12px) saturate(1.15);
 }
-html:root[data-surface="liquid-glass"] .home.rete-next :is(.rete-main .card, .card:not(.devices), .rete-history, .rete-simple-host, .rete-side, .rete-top),
+html:root[data-surface="liquid-glass"] .home.rete-next :is(.rete-main .card, .card:not(.devices), .rete-history, .rete-simple-host, .simple-home-devices, .rete-side, .rete-top),
+html:root[data-surface="liquid-glass"] .settings.rete-settings-redesign .rows,
 html:root[data-surface="liquid-glass"] .rete-appearance-sample {
   border-color: color-mix(in srgb, var(--rh-border-strong, var(--rete-preview-line)) 90%, transparent);
   background: linear-gradient(145deg, color-mix(in srgb, var(--rh-surface, var(--rete-preview-bg)) 82%, transparent), color-mix(in srgb, var(--rh-surface-2, var(--rete-preview-bg)) 62%, transparent));
@@ -148,7 +158,9 @@ html:root[data-surface="liquid-glass"] .rete-appearance-sample {
 
 html:root[data-radius="default"] .home.rete-next :is(.rete-main .card, .card:not(.devices), .rete-history, .rete-simple-host),
 html:root[data-radius="default"] .rete-appearance-sample { border-radius: 10px; }
-html:root[data-radius="sharp"] .home.rete-next :is(.rete-main .card, .card:not(.devices), .rete-history, .rete-simple-host),
+html:root[data-radius="sharp"] .home.rete-next :is(.rete-main .card, .card:not(.devices), .rete-history, .rete-simple-host, .simple-home-devices),
+html:root[data-radius="sharp"] .settings.rete-settings-redesign :is(.rows, .theme-option, select, .ghost-btn),
 html:root[data-radius="sharp"] .rete-appearance-sample { border-radius: 2px; }
-html:root[data-radius="rounded"] .home.rete-next :is(.rete-main .card, .card:not(.devices), .rete-history, .rete-simple-host),
+html:root[data-radius="rounded"] .home.rete-next :is(.rete-main .card, .card:not(.devices), .rete-history, .rete-simple-host, .simple-home-devices),
+html:root[data-radius="rounded"] .settings.rete-settings-redesign :is(.rows, .theme-option, select, .ghost-btn),
 html:root[data-radius="rounded"] .rete-appearance-sample { border-radius: 18px; }
