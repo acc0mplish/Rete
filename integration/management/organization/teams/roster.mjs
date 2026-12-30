@@ -3,53 +3,25 @@ import { fail, isDeviceId } from '../../registry/validation.mjs'
 import { validPrincipal } from '../session.mjs'
 import { checkTimes, readCatalog, readCommand, validLabel, validRevision } from './roster-validation.mjs'
 
-function forbidden() {
-  fail(403, 'team-forbidden')
-}
+import {
+  applyCommand, cleanup, forbidden, holdsTeam, inScope, memberKey, mutable, project, stale,
+} from './storage/roster-helpers.mjs'
 
-function stale() {
-  fail(409, 'team-roster-stale')
-}
+const storageUnavailable = Symbol()
 
-function holdsTeam(member, team) {
-  return member.sites.includes(team.siteId) && member.groups.includes(team.groupId)
-}
-
-function inScope(actor, member) {
-  return Array.isArray(member.sites) && Array.isArray(member.groups) &&
-    member.sites.length > 0 && member.groups.length > 0 &&
-    member.sites.every(site => actor.sites.includes(site)) &&
-    member.groups.every(group => actor.groups.includes(group))
-}
-
-function mutable(actor, member) {
-  return member.id !== actor.id && member.role === 'viewer'
-}
-
-function sameAccount(member, saved) {
-  return member?.role === 'viewer' && member.issuer === saved.issuer &&
-    member.subject === saved.subject && member.source === saved.source &&
-    member.revision === saved.revision
-}
-
-// Compare current directory values rather than object identity. A trusted
-// directory may return an equal copy for an unrelated member during review.
-function memberKey(member) {
+function storageCall(operation) {
   try {
-    return JSON.stringify([
-      member?.organizationId, member?.id, member?.enabled, member?.role, member?.source,
-      member?.issuer, member?.subject, member?.revision, member?.label, member?.syncedAt,
-      member?.permissions, member?.sites, member?.groups,
-    ])
+    return operation()
   } catch {
-    stale()
+    throw storageUnavailable
   }
 }
 
-export function createTeamRoster({ organizationId, orgConsole, directory, teams, clock }) {
+export function createTeamRoster({ organizationId, orgConsole, directory, teams, clock, persistence }) {
   if (!isDeviceId(organizationId)) fail(400, 'invalid-organization')
   const catalog = readCatalog(teams)
-  const overlays = new Map()
+  const persistent = persistence !== undefined
+  const volatileOverlays = new Map()
   const versions = new Map()
   const events = []
 
@@ -68,50 +40,23 @@ export function createTeamRoster({ organizationId, orgConsole, directory, teams,
     stale()
   }
 
-  function cleanup(members) {
-    for (const [id, saved] of overlays) {
-      const member = members.get(id)
-      if (!sameAccount(member, saved)) {
-        overlays.delete(id)
-        continue
-      }
-      if (saved.teamId !== null) {
-        const team = catalog.get(saved.teamId)
-        if (!team || !holdsTeam(member, team)) {
-          overlays.set(id, { ...saved, teamId: null })
-        }
-      }
-    }
-  }
-
-  function project(targets, allowedTeams) {
-    return targets.map(member => {
-      const eligibleTeamIds = allowedTeams.filter(team => holdsTeam(member, team)).map(team => team.id)
-      const saved = overlays.get(member.id)
-      return {
-        id: member.id,
-        label: member.label,
-        alias: saved?.alias ?? null,
-        teamId: eligibleTeamIds.includes(saved?.teamId) ? saved.teamId : null,
-        eligibleTeamIds,
-      }
-    })
-  }
-
-  function snapshotVersion(scopeRevision, refs, rows, previous, rotate) {
+  function snapshotVersion(overlays, refs, rows, previous) {
     // Assignments outside this login's eligible teams must not affect its version.
     const stamp = JSON.stringify(rows.map(row => {
       const saved = overlays.get(row.id)
-      return [saved?.aliasRevision ?? null, row.teamId,
+      return [row.alias, saved?.aliasRevision ?? null, row.teamId,
         ...row.eligibleTeamIds.map(id => saved?.teamRevisions?.get(id) ?? null)]
     }))
-    if (!rotate && previous?.stamp === stamp && previous.refs.length === refs.length &&
-        refs.every((ref, index) => ref === previous.refs[index])) return previous.version
-    const version = randomUUID()
+    if (previous?.stamp === stamp && previous.refs.length === refs.length &&
+        refs.every((ref, index) => ref === previous.refs[index])) return previous
+    return { refs, stamp, version: randomUUID() }
+  }
+
+  function rememberVersion(scopeRevision, snapshot) {
+    if (versions.get(scopeRevision) === snapshot) return
     versions.delete(scopeRevision)
     if (versions.size >= 4096) versions.delete(versions.keys().next().value)
-    versions.set(scopeRevision, { refs, stamp, version })
-    return version
+    versions.set(scopeRevision, snapshot)
   }
 
   async function evaluate(session, command) {
@@ -144,6 +89,10 @@ export function createTeamRoster({ organizationId, orgConsole, directory, teams,
     }
     if (memberKey(resolved) !== memberKey(actor)) forbidden()
 
+    // Cleanup interprets missing accounts as removals, even outside the actor's scope.
+    for (const member of members.values()) {
+      if (!validPrincipal(member, organizationId, checkedAt)) stale()
+    }
     const scoped = member => member?.organizationId === organizationId &&
       member.enabled === true && inScope(actor, member)
     const prior = before.filter(scoped)
@@ -169,39 +118,46 @@ export function createTeamRoster({ organizationId, orgConsole, directory, teams,
     const canAssign = actor.permissions.includes('member.assign')
     const canEdit = actor.permissions.includes('member.edit')
     const allowedTeams = [...catalog.values()].filter(team => holdsTeam(actor, team))
-    cleanup(members)
     const targets = visible.filter(member => mutable(actor, member) &&
       allowedTeams.some(team => holdsTeam(member, team)))
-    let rows = project(targets, allowedTeams)
-    const refs = [memberKey(actor), ...targets.map(memberKey)]
-    let version = snapshotVersion(scopeRevision, refs, rows, versions.get(scopeRevision), false)
-    if (command) {
+    const assign = command?.action === 'assign'
+    function authorizeCommand() {
+      if (!command) return
       if (command.organizationId !== organizationId || command.principalId !== principalId) forbidden()
       if (command.scopeRevision !== scopeRevision) stale()
-      const row = rows.find(entry => entry.id === command.memberId)
-      const member = members.get(command.memberId)
-      const assign = command.action === 'assign'
-      if (!row || !member || !mutable(actor, member) || (assign ? !canAssign : !canEdit) ||
-          (assign && command.teamId !== null && !row.eligibleTeamIds.includes(command.teamId))) forbidden()
-      if (command.version !== version) stale()
-
-      const { issuer, subject, source, revision } = member
-      const saved = overlays.get(member.id) ?? {
-        issuer, subject, source, revision, teamId: null, alias: null,
-      }
-      if (assign) {
-        const teamRevisions = new Map(saved.teamRevisions)
-        const revision = randomUUID()
-        if (saved.teamId !== null) teamRevisions.set(saved.teamId, revision)
-        if (command.teamId !== null) teamRevisions.set(command.teamId, revision)
-        overlays.set(member.id, { ...saved, teamId: command.teamId, teamRevisions })
-      } else {
-        overlays.set(member.id, { ...saved, alias: command.alias, aliasRevision: randomUUID() })
-      }
-      rows = project(targets, allowedTeams)
-      version = snapshotVersion(scopeRevision, refs, rows, null, true)
-      record(command.action, 200)
+      const member = targets.find(target => target.id === command.memberId)
+      if (!member || (assign ? !canAssign : !canEdit) ||
+          (assign && command.teamId !== null && !allowedTeams.some(team =>
+            team.id === command.teamId && holdsTeam(member, team)))) forbidden()
+      return member
     }
+
+    const authorizedMember = persistent ? authorizeCommand() : undefined
+    if (!persistent) cleanup(volatileOverlays, members, catalog)
+    const saved = persistent && storageCall(() => {
+      if (persistence?.organizationId !== organizationId) throw storageUnavailable
+      return persistence.load(members, catalog)
+    })
+    const overlays = persistent ? new Map(saved.overlays) : volatileOverlays
+    let rows = project(overlays, targets, allowedTeams)
+    const refs = [memberKey(actor), ...targets.map(memberKey)]
+    let snapshot = snapshotVersion(overlays, refs, rows, versions.get(scopeRevision))
+    if (!persistent) rememberVersion(scopeRevision, snapshot)
+    let event = null
+    if (command) {
+      const member = persistent ? authorizedMember : authorizeCommand()
+      if (command.version !== snapshot.version) stale()
+      applyCommand(overlays, member, command, assign)
+      rows = project(overlays, targets, allowedTeams)
+      snapshot = snapshotVersion(overlays, refs, rows)
+      event = { action: command.action, status: 200 }
+    }
+    if (persistent && (saved.dirty || event)) {
+      storageCall(() => persistence.commit(saved.revision, overlays, event))
+    }
+    rememberVersion(scopeRevision, snapshot)
+    if (event) record(event.action, event.status)
+    const { version } = snapshot
     return {
       organizationId, principalId, scopeRevision, version, checkedAt, directorySyncedAt, canAssign, canEdit,
       teams: allowedTeams.map(({ id, label }) => ({ id, label })),
@@ -210,13 +166,21 @@ export function createTeamRoster({ organizationId, orgConsole, directory, teams,
   }
 
   return Object.freeze({
-    read: session => evaluate(session),
+    async read(session) {
+      try {
+        return await evaluate(session)
+      } catch (error) {
+        if (error === storageUnavailable) stale()
+        throw error
+      }
+    },
     async change(session, input) {
       let command
       try {
         command = readCommand(input)
         return await evaluate(session, command)
       } catch (error) {
+        if (error === storageUnavailable) stale()
         const status = error?.status
         const knownStatus = [400, 401, 403, 409].includes(status)
         record(command?.action ?? 'invalid', knownStatus ? status : 409)
