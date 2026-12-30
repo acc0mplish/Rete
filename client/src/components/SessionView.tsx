@@ -1,11 +1,5 @@
-import {
-  lazy, Suspense, type ReactNode,
-  useCallback,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useRef, useState, useSyncExternalStore,
-} from "react";
+import { lazy, Suspense, type ReactNode,
+  useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { closeTab, fmtCode, openSession, toggleFullscreen } from "../lib/actions";
 import { watchLocalScreen } from "../lib/local-screen";
 import { ORIENTATIONS } from "../lib/connection-form";
@@ -61,16 +55,19 @@ import { ModifierPicker } from "./ModifierPicker";
 import { toolbarModuleEnabled } from "./toolbarModules";
 import { useLocalToolEnabled } from "../modules/local-tools";
 import type { MinimapApprovalProvider } from "../lib/minimap-session";
-type SessionMinimapProps = { s: RemoteSession; minimapApproval?: MinimapApprovalProvider };
+import type { RegionCaptureProvider } from "../lib/region-capture-session";
+import { loadSessionRegionCapture } from "../modules/region-capture-entry";
+const Capture = loadSessionRegionCapture && lazy(loadSessionRegionCapture);
+type SessionSurfaceProps = { s: RemoteSession; minimapApproval?: MinimapApprovalProvider; regionCapture?: RegionCaptureProvider };
 const ViewportMinimap = import.meta.env.VITE_RETE_MINIMAP === "1" ? lazy(async () => {
   const [{ default: Minimap }, { useMinimapApproval, minimapScreenKey }] = await Promise.all([import("./ViewportMinimap"), import("../lib/minimap-session")]);
-  return { default: function SessionMinimap({ s, minimapApproval, hostRef }: SessionMinimapProps & { hostRef: { current: HTMLDivElement | null } }) {
+  return { default: function SessionMinimap({ s, minimapApproval, hostRef }: SessionSurfaceProps & { hostRef: { current: HTMLDivElement | null } }) {
     const approval = useMinimapApproval(s, minimapApproval, store);
     return <Minimap key={minimapScreenKey(s.screen)} hostRef={hostRef} screen={s.screen} approval={approval} />;
   } };
 }) : null;
 /** 把会话的 canvas 挂到当前位置（同一时刻只会挂在一个地方） */
-export function CanvasHost({ s, interactive, minimapApproval }: SessionMinimapProps & { interactive: boolean }) {
+export function CanvasHost({ s, interactive, minimapApproval, regionCapture }: SessionSurfaceProps & { interactive: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const scrollStyle = useStore((st) => st.scrollStyle);
   const hidden = useStore((st) => st.consoleHidden);
@@ -90,6 +87,8 @@ export function CanvasHost({ s, interactive, minimapApproval }: SessionMinimapPr
   return <><div ref={ref} className={`canvas-host ${native ? "native" : ""} ${native && !s.annotating && s.zoom === 1 && scrollStyle !== "bar" ? "auto-scroll" : ""}`} />
     {ViewportMinimap && minimapEnabled && !hidden && !s.application && native && s.zoom > 1 && !s.annotating && !s.pointerLocked && <Suspense fallback={null}>
       <ViewportMinimap hostRef={ref} s={s} minimapApproval={minimapApproval} />
+    </Suspense>}{Capture && interactive && regionCapture && <Suspense fallback={null}>
+      <Capture session={s} hostRef={ref} provider={regionCapture} />
     </Suspense>}</>;
 }
 type Combo = { label: MsgKey; keys: string[] };
@@ -150,7 +149,7 @@ type Menu =
   | "sessions";
 /** 鼠标模式的图标（工具栏的鼠标按钮显示现在的） */
 const MOUSE_ICONS: Record<MouseMode, typeof IconMouse> = { auto: IconMouse, desktop: IconPointer, game: IconGamepad };
-export function SessionView({ s, minimapApproval, children }: SessionMinimapProps & { children?: ReactNode }) {
+export function SessionView({ s, minimapApproval, regionCapture, children }: SessionSurfaceProps & { children?: ReactNode }) {
   const hostMuteId = useId();
   // 订阅语言切换（文案直接用导入的 t）
   useT();
@@ -954,7 +953,7 @@ export function SessionView({ s, minimapApproval, children }: SessionMinimapProp
         }}
       >
         {live && s.extension && s.extensionState !== "on" ? <ExtensionStatus s={s} />
-          : !s.application ? <CanvasHost s={s} interactive={live} minimapApproval={minimapApproval} /> : live && (
+          : !s.application ? <CanvasHost s={s} interactive={live} minimapApproval={minimapApproval} regionCapture={regionCapture} /> : live && (
           !s.appWindow ? <ApplicationPicker s={s} /> : detachedApp ? <DetachedApplication s={s} /> : (
             <>
               <CanvasHost s={s} interactive={s.appInteractive} />

@@ -21,6 +21,9 @@ import { buildBrandingForVite, readBuildEnv } from "./scripts/white-label.mjs";
 // console.web-owned frontend modules (platforms.local = ["Web"]); the web
 // console build leaves this unset and keeps the real web backend/UI.
 const desktop = !!process.env.TAURI_ENV_PLATFORM;
+const captureProfile = parseBuildSelection(process.env).profile;
+const regionCaptureIncluded = (captureProfile === "full" || captureProfile === "controller") &&
+  (process.env.VITE_RETE_REGION_CAPTURE === "1" || process.env.VITE_RETE_LOCAL_CAPTURE === "1");
 
 const otpMode = process.env.RETE_OTP_MODULE;
 const otpSelection = otpMode === "1" ? parseBuildSelection(process.env) : null;
@@ -328,6 +331,7 @@ export default defineConfig({
   ],
   define: {
     "import.meta.env.RETE_DESKTOP": desktop,
+    "import.meta.env.RETE_REGION_CAPTURE_INCLUDED": regionCaptureIncluded,
     __RETE_APP_LOCK_MS__: JSON.stringify(appLockMs),
     __RETE_OTP_POLICY__: JSON.stringify(otpPolicy),
     __RETE_MANAGED_QUALITY__: JSON.stringify(managedQuality),
