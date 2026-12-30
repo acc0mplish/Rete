@@ -115,12 +115,15 @@ async def run():
         env["PATH"] = os.environ.get("PATH", os.defpath)
         bundles = await build_bundles(directory, env)
         async with async_playwright() as playwright:
-            browser = await playwright.chromium.launch(
-                headless=True, env=env, timeout=5_000,
-                args=["--disable-background-networking", "--disable-component-update",
-                      "--disable-sync", "--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND",
-                      "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"],
-            )
+            launch_options = {
+                "headless": True, "env": env, "timeout": 5_000,
+                "args": ["--disable-background-networking", "--disable-component-update",
+                         "--disable-sync", "--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND",
+                         "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"],
+            }
+            if os.environ.get("RETE_STYLUS_CHROME") == "1":
+                launch_options["channel"] = "chrome"
+            browser = await playwright.chromium.launch(**launch_options)
             try:
                 for enabled, bundle in zip((False, True), bundles):
                     await asyncio.wait_for(exercise(browser, bundle, enabled), 20)

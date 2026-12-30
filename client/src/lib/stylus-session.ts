@@ -24,6 +24,28 @@ const pointerEvents = [
   "lostpointercapture",
 ] as const;
 
+// Button 2 is the pen barrel; releasing it while contact remains is a move,
+// not the end of the stroke. Some hosts also report a contact lift as a move
+// carrying only non-contact buttons with the tip (0) or eraser (5) released.
+function endsContact(event: PointerEvent): boolean {
+  if (event.type === "pointercancel") return true;
+  const contact = (event.buttons & stylusContactButtons) !== 0;
+  if (event.type === "pointerup") return !contact || event.button !== 2;
+  return event.type === "pointermove" && !contact
+    && (event.button === 0 || event.button === 5);
+}
+
+// Lifting the tip or eraser can leave the barrel (2) pressed. The pointer is
+// physically released only when no button remains after a contact lift is
+// normalized, or on pointercancel.
+function releasesPointer(event: PointerEvent): boolean {
+  if (event.type === "pointercancel") return true;
+  const buttons = endsContact(event)
+    ? event.buttons & ~stylusContactButtons
+    : event.buttons;
+  return buttons === 0;
+}
+
 export function attachStylusSurface(
   surface: HTMLElement, initialGate: StylusGate, endpoint?: StylusControllerEndpoint,
 ) {
@@ -43,7 +65,7 @@ export function attachStylusSurface(
   let disposed = false;
   let lastGestureEvent = -Infinity;
   let validAfter = -Infinity;
-  // Keep the canceled pointer claimed through its physical release edge.
+  // Keep the pointer claimed through its physical release edge.
   let held: Pick<Gesture, "pointerId" | "time"> | null = null;
   let send: StylusSender | null = null;
 
@@ -68,11 +90,11 @@ export function attachStylusSurface(
     records.push(entry);
   }
 
-  function cancel(reason: CancelReason, released = false) {
+  function cancel(reason: CancelReason, hold = true) {
     if (!active) return;
     const { host, gesture } = active;
     lastGestureEvent = Math.max(active.time, view?.performance.now() ?? active.time);
-    if (endpoint && !released) held = active;
+    if (endpoint && hold) held = active;
     active = null;
     publish({ host, gesture, phase: "cancel", reason });
   }
@@ -87,11 +109,13 @@ export function attachStylusSurface(
   function consumeHeld(event: PointerEvent): boolean {
     if (!held || event.pointerId !== held.pointerId) return false;
     consume(event);
-    if (Number.isFinite(event.timeStamp) && event.timeStamp >= held.time && (event.type === "pointercancel"
-      || (event.type === "pointerup" && (event.buttons & stylusContactButtons) === 0))) {
-      held = null;
-      validAfter = Math.max(validAfter, event.timeStamp);
-      if (disposed) listeners.abort();
+    if (Number.isFinite(event.timeStamp) && event.timeStamp >= held.time) {
+      held.time = event.timeStamp;
+      if (releasesPointer(event)) {
+        held = null;
+        validAfter = Math.max(validAfter, event.timeStamp);
+        if (disposed) listeners.abort();
+      }
     }
     return true;
   }
@@ -135,18 +159,23 @@ export function attachStylusSurface(
     }
 
     if (!active || active.pointerId !== pointerId || timeStamp < active.time) return;
-    if (type === "pointercancel") return cancel("pointer-cancel", true);
-    if (type === "pointerleave") return cancel("pointer-left");
-    if (type === "lostpointercapture") return cancel("capture-lost");
+    active.time = timeStamp;
+    if (type === "pointercancel") return cancel("pointer-cancel", false);
+    if (type === "pointerleave") return cancel("pointer-left", !releasesPointer(event));
+    if (type === "lostpointercapture") {
+      return cancel("capture-lost", !releasesPointer(event));
+    }
     const { host, gesture, bounds } = active;
-    const released = type === "pointerup";
+    const released = endsContact(event);
     const sample = stylusSample(event, bounds, released);
     if (!sample || (released ? (sample.buttons & stylusContactButtons) !== 0 : !sample.contact)) {
-      return cancel("invalid-sample", released && (event.buttons & stylusContactButtons) === 0);
+      return cancel("invalid-sample", !releasesPointer(event));
     }
-    active.time = timeStamp;
     lastGestureEvent = timeStamp;
-    if (released) active = null;
+    if (released) {
+      if (endpoint && !releasesPointer(event)) held = active;
+      active = null;
+    }
     publish({ host, gesture, phase: released ? "up" : "move", sample });
   }
 
@@ -162,9 +191,12 @@ export function attachStylusSurface(
         consume(event);
         if (seen.has(event)) return;
         seen.add(event);
-        if (active && event.timeStamp >= active.time
-          && (event.type === "pointerup" || event.type === "pointercancel")) {
-          cancel(event.type === "pointercancel" ? "pointer-cancel" : "pointer-left");
+        if (active && event.timeStamp >= active.time) {
+          active.time = event.timeStamp;
+          if (endsContact(event)) {
+            cancel(event.type === "pointercancel" ? "pointer-cancel" : "pointer-left",
+              !releasesPointer(event));
+          }
         }
         consumeHeld(event);
       };

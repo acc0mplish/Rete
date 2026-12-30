@@ -83,6 +83,12 @@ test("pressure curve, fixed local coordinates, signed tilt and barrel button met
   assert.deepEqual(stylusSample({ ...input, buttons: 2 }, bounds, true), {
     x: 0.25, y: 0.5, pressure: 0, tiltX: -90, tiltY: 90, buttons: 2, contact: false,
   });
+  assert.deepEqual(stylusSample({ ...input, buttons: 1 }, bounds, true), {
+    x: 0.25, y: 0.5, pressure: 0, tiltX: -90, tiltY: 90, buttons: 0, contact: false,
+  });
+  assert.deepEqual(stylusSample({ ...input, buttons: 34 }, bounds, true), {
+    x: 0.25, y: 0.5, pressure: 0, tiltX: -90, tiltY: 90, buttons: 2, contact: false,
+  });
   for (const pressure of [0, 0.25, 0.75, 1]) {
     assert.equal(stylusSample({ ...input, pressure }, bounds, false)?.pressure, pressure ** 2);
   }
