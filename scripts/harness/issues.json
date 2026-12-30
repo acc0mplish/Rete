@@ -1037,6 +1037,36 @@
             "k"
           ],
           "done": true
+        },
+        "r": {
+          "title": "Enforce current authority for signed synthetic organization jobs",
+          "scope": {
+            "\ucd94\uc815": [
+              "integration/management/organization/",
+              "integration/management/organization-job-session.test.mjs",
+              "integration/management/organization-scheduled-jobs.test.mjs",
+              "docs/prd/PRD-915-operations.md"
+            ]
+          },
+          "note": "Local synthetic fixtures only. Grants no authority to users or organizations and confers no production or release approval.",
+          "after": [
+            "q"
+          ]
+        },
+        "s": {
+          "title": "Check test-only typed vault references under the existing identity gate",
+          "scope": {
+            "\ucd94\uc815": [
+              "client/src-tauri/src/lib.rs",
+              "client/src-tauri/src/credential_vault.rs",
+              "client/src-tauri/src/credential_vault/",
+              "docs/prd/PRD-923-operations.md"
+            ]
+          },
+          "note": "Local synthetic fixtures only. Grants no authority to users or organizations and confers no production or release approval.",
+          "after": [
+            "q"
+          ]
         }
       }
     },

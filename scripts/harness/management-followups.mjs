@@ -197,4 +197,24 @@ export const followups = {
       "docs/prd/PRD-913-operations.md",
     ],
   },
+  r: {
+    title: "Enforce current authority for signed synthetic organization jobs",
+    after: ["q"],
+    scope: [
+      "integration/management/organization/",
+      "integration/management/organization-job-session.test.mjs",
+      "integration/management/organization-scheduled-jobs.test.mjs",
+      "docs/prd/PRD-915-operations.md",
+    ],
+  },
+  s: {
+    title: "Check test-only typed vault references under the existing identity gate",
+    after: ["q"],
+    scope: [
+      "client/src-tauri/src/lib.rs",
+      "client/src-tauri/src/credential_vault.rs",
+      "client/src-tauri/src/credential_vault/",
+      "docs/prd/PRD-923-operations.md",
+    ],
+  },
 };
