@@ -675,7 +675,8 @@
               "docs/prd/PRD-662-operations.md"
             ]
           },
-          "note": "Local synthetic fixtures only. Grants no authority to users or organizations and confers no production or release approval."
+          "note": "Local synthetic fixtures only. Grants no authority to users or organizations and confers no production or release approval.",
+          "done": true
         },
         "c": {
           "title": "M3 stale exception eligibility admin receipt",

@@ -12,6 +12,7 @@ import {
 import { createBulkPreflight, reportState } from './registry/bulk-preflight.mjs'
 import { createConsoleLoginAudit } from './registry/console-login-audit.mjs'
 import { createDesktopBuildStore, reconcileDesktopBuild } from './registry/desktop-build.mjs'
+import { bindPolicyAuditWrite } from './registry/policy-audit-write.mjs'
 import { createDeviceAuditStore } from './registry/device-audit-store.mjs'
 import { createEnrollmentAudit, reconcileEnrollmentAudit } from './registry/enrollment-audit.mjs'
 import { createFirstReceipt, reconcileFirstReceipt } from './registry/first-receipt.mjs'
@@ -472,7 +473,7 @@ export function createRegistry(config, dependencies = {}) {
       findBound, inScope, assignments, allSites: new Set(sites.keys()), readScopedDevices,
     })
 
-    return {
+    return bindPolicyAuditWrite({
       auditQueries, supportPreview,
       fieldRecovery: createFieldRecovery({
         db, scope, transact, findBound, inScope, reportControl, authorize: authorizeFieldRecovery,
@@ -793,23 +794,6 @@ export function createRegistry(config, dependencies = {}) {
         if (result === null) fail(409, 'stale-watch')
         return result
       },
-      deviceAudit(fingerprint, body) {
-        if (!deviceAudits) fail(404, 'not-found')
-        if (!body || typeof body !== 'object' || Array.isArray(body) ||
-            Object.keys(body).length !== 4 ||
-            !['id', 'generation', 'first', 'records'].every(field => Object.hasOwn(body, field)) ||
-            !isDeviceId(body.id) ||
-            !Number.isSafeInteger(body.generation) || body.generation < 1 ||
-            !Number.isSafeInteger(body.first) || body.first < 1 ||
-            !Array.isArray(body.records) || body.records.length < 1 || body.records.length > 32) {
-          fail(400, 'invalid-audit')
-        }
-        return reportTransaction(transact, () => {
-          const saved = requireReportBinding(fingerprint, body)
-          if (saved.report_suspended) fail(403, 'forbidden')
-          return deviceAudits.collect({ organization: organization.id, id: body.id, generation: body.generation }, body)
-        })
-      },
       reportReadiness(fingerprint, body) {
         validateReadiness(body)
         return transaction(db, () => {
@@ -887,7 +871,7 @@ export function createRegistry(config, dependencies = {}) {
         auditQueries?.close()
         db.close()
       },
-    }
+    }, { db, deviceAudits, organization, requireReportBinding, write: operation => reportTransaction(transact, operation) })
   } catch (error) {
     db.close()
     throw error
