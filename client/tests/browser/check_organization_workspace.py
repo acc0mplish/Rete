@@ -4,6 +4,7 @@ import argparse
 from contextlib import contextmanager
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -82,13 +83,19 @@ def load_page(context, page, ready, blocked):
     cdp.send("Fetch.disable")
     cdp.detach()
     cookies = context.cookies()
-    assert len(cookies) == 1, "Expected one workspace session cookie"
+    assert len(cookies) == 1, "Expected only the workspace launch cookie"
     cookie = cookies[0]
-    assert cookie["name"] == "__Host-rete-session" and cookie["value"]
-    assert cookie["domain"] == "127.0.0.1" and cookie["path"] == "/"
+    assert cookie["name"] == "__Secure-rete-launch", "Unexpected pre-login cookie"
+    assert re.fullmatch(r"[A-Za-z0-9_-]{43}", cookie["value"]), "Invalid launch cookie"
+    assert cookie["domain"] == "127.0.0.1" and cookie["path"] == "/synthetic/organization/session"
     assert cookie["httpOnly"] and cookie["secure"] and cookie["sameSite"] == "Strict"
     assert page.evaluate("document.cookie === ''"), "Workspace cookie is script-visible"
-    expect(page.get_by_test_id("workspace-ready")).to_be_visible()
+    expect(page.get_by_test_id("workspace-signin")).to_be_visible()
+    expect(page.get_by_test_id("workspace-login")).to_be_enabled()
+    expect(page.get_by_test_id("workspace-ready")).to_have_count(0)
+    assert all(secret not in page.content() for secret in (ready["bootstrap"], cookie["value"])), (
+        "Bootstrap or launch credential appears in markup"
+    )
 
 
 def run(interactive, screenshots, journey):
@@ -116,7 +123,7 @@ def run(interactive, screenshots, journey):
                 page.on("download", lambda _: downloads.append(True))
                 load_page(context, page, ready, blocked)
                 if interactive:
-                    print("Synthetic workspace open. Close the tab to exit. Limit 5 minutes.", flush=True)
+                    print("Synthetic sign-in open. Close the tab to exit. Limit 5 minutes.", flush=True)
                     try:
                         if not page.is_closed():
                             page.wait_for_event("close", timeout=300_000)

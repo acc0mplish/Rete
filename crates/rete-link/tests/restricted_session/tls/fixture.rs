@@ -1,4 +1,4 @@
-use std::io::{self, Read, Write};
+use std::io;
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::thread;
@@ -13,7 +13,7 @@ use rustls::{ClientConfig, ClientConnection, RootCertStore, ServerConfig, Server
 use super::deadline::{DeadlineStream, remaining};
 use super::{ADDRESS, CONTROLLER, HOST};
 
-const ALPN: &[u8] = b"rete-restricted-session/1";
+const ALPN: &[u8] = b"rete-restricted-session/2";
 const TLS13: &[&rustls::SupportedProtocolVersion] = &[&rustls::version::TLS13];
 
 pub(super) type Client = StreamOwned<ClientConnection, DeadlineStream>;
@@ -61,7 +61,7 @@ impl Fixture {
         }
     }
 
-    pub(super) fn connect(&self, generation: u8, role: u8, deadline: Instant) -> Client {
+    pub(super) fn connect(&self, role: u8, deadline: Instant) -> Client {
         let socket = TcpStream::connect_timeout(&ADDRESS, remaining(deadline).expect("TLS connect deadline"))
             .expect("connect to fixture relay");
         assert!(socket.peer_addr().expect("fixture relay address") == ADDRESS);
@@ -72,25 +72,15 @@ impl Fixture {
         connection.complete_io(&mut socket).expect("fixture client TLS handshake");
         verify_peer(connection.alpn_protocol(), connection.peer_certificates(), &self.relay_pin);
 
-        let mut stream = StreamOwned::new(connection, socket);
-        let preface = [generation, role];
-        stream.write_all(&preface).expect("write fixture endpoint preface");
-        stream.flush().expect("flush fixture endpoint preface");
-        check_preface(&mut stream, preface);
-        stream
+        StreamOwned::new(connection, socket)
     }
 
-    pub(super) fn admit(&self, mut socket: DeadlineStream, generation: u8, role: u8) -> Server {
+    pub(super) fn admit(&self, mut socket: DeadlineStream, role: u8) -> Server {
         let mut connection = ServerConnection::new(self.relay.clone()).expect("create fixture relay TLS");
         connection.complete_io(&mut socket).expect("fixture relay TLS handshake");
         verify_peer(connection.alpn_protocol(), connection.peer_certificates(), &self.client_pins[role_index(role)]);
 
-        let mut stream = StreamOwned::new(connection, socket);
-        let preface = [generation, role];
-        check_preface(&mut stream, preface);
-        stream.write_all(&preface).expect("acknowledge fixture endpoint preface");
-        stream.flush().expect("flush fixture relay preface");
-        stream
+        StreamOwned::new(connection, socket)
     }
 }
 
@@ -132,12 +122,6 @@ fn role_index(role: u8) -> usize {
         CONTROLLER => 1,
         _ => panic!("invalid fixture endpoint role"),
     }
-}
-
-fn check_preface(stream: &mut impl Read, expected: [u8; 2]) {
-    let mut preface = [0; 2];
-    stream.read_exact(&mut preface).expect("read fixture TLS preface");
-    assert!(preface == expected, "wrong fixture TLS generation or role");
 }
 
 pub(super) fn accept(listener: &TcpListener, deadline: Instant) -> DeadlineStream {

@@ -37,8 +37,12 @@ use crate::identity::DeviceId;
 use crate::manifest::{ModuleId, ReadOnlyKind};
 use crate::reason::ReasonCode;
 
-use super::bundle::{BundleAction, FixedSetting, PolicyBundle, fixed_setting_owners, tag_modules};
+use super::bundle::{BundleAction, PolicyBundle, tag_modules};
 use super::verify::{BundleFreshness, RevocationInput};
+
+#[path = "fixed_reasons.rs"]
+mod fixed_reasons;
+use fixed_reasons::{FixedReasons, FixedSettings};
 
 /// Host local policy action in fixture and store evaluations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -135,6 +139,21 @@ pub struct PolicyModuleEvaluation {
     pub verdict: PolicyVerdict,
     /// Non-conflicting fixed settings applied for this module.
     pub applied_fixed_settings: BTreeMap<String, String>,
+    fixed_reasons: FixedReasons,
+}
+
+impl PolicyModuleEvaluation {
+    /// Returns the verified lock reason for an applied fixed setting.
+    /// Absent, deferred, and conflicting settings have no applied reason.
+    pub fn fixed_setting_reason(&self, key: &str) -> Option<&str> {
+        self.fixed_reasons.reason(key)
+    }
+
+    /// Reports whether verified candidates disagree on the value or lock
+    /// reason for this key, including conflicts during a running session.
+    pub fn fixed_setting_conflicted(&self, key: &str) -> bool {
+        self.fixed_reasons.conflicted(key)
+    }
 }
 
 /// Policy evaluation error.
@@ -235,57 +254,11 @@ fn peer_denied(bundle: &PolicyBundle, module: &str, peer_id: Option<DeviceId>) -
     }
 }
 
-fn setting_owned_by(key: &str, module: &str) -> bool {
-    fixed_setting_owners(key)
-        .iter()
-        .any(|(owner, _)| *owner == module)
-}
-
 fn default_approval_expires_at(now: u64) -> Timestamp {
     // The bundle format carries no approval expiry (remote approval is M3).
     // A short placeholder keeps Pending representable for the E-08 audit
     // priority cell without changing denial semantics.
     now.saturating_add(300)
-}
-
-/// Records one candidate's fixed setting for `module` and detects conflicts
-/// across all candidate bundles, including bundles received during a running
-/// session.
-///
-/// `active_now` says whether the value may be applied in the current
-/// evaluation. Values from a bundle received during a running session are
-/// tracked for conflict detection but kept out of `fixed_seen`, so a
-/// non-conflicting value waits for the next module session while a conflict
-/// still forces `deny` immediately (E-05 rule 3 + rule 4).
-fn observe_fixed_setting(
-    key: &str,
-    setting: &FixedSetting,
-    active_now: bool,
-    fixed_seen: &mut BTreeMap<String, FixedSetting>,
-    received_seen: &mut BTreeMap<String, FixedSetting>,
-    fixed_conflicts: &mut Vec<String>,
-) {
-    let conflicts_with_existing = fixed_seen
-        .get(key)
-        .is_some_and(|existing| existing != setting)
-        || received_seen
-            .get(key)
-            .is_some_and(|existing| existing != setting);
-    if conflicts_with_existing {
-        if !fixed_conflicts.iter().any(|conflict| conflict == key) {
-            fixed_conflicts.push(key.to_owned());
-        }
-        return;
-    }
-    if active_now {
-        fixed_seen
-            .entry(key.to_owned())
-            .or_insert_with(|| setting.clone());
-    } else {
-        received_seen
-            .entry(key.to_owned())
-            .or_insert_with(|| setting.clone());
-    }
 }
 
 pub(crate) fn evaluate_policy_module(
@@ -299,9 +272,7 @@ pub(crate) fn evaluate_policy_module(
     let mut any_approval = false;
     let mut any_read_only = false;
     let mut min_time_limit: Option<u32> = None;
-    let mut fixed_seen: BTreeMap<String, FixedSetting> = BTreeMap::new();
-    let mut received_fixed_seen: BTreeMap<String, FixedSetting> = BTreeMap::new();
-    let mut fixed_conflicts: Vec<String> = Vec::new();
+    let mut fixed_settings = FixedSettings::default();
 
     if !device_revoked {
         for candidate in candidates {
@@ -315,27 +286,14 @@ pub(crate) fn evaluate_policy_module(
             let received_during_session =
                 request.phase == EvaluationPhase::DuringSession && candidate.received_now;
 
+            fixed_settings.observe(bundle, request.module, !received_during_session);
+
             if received_during_session {
                 let mut raw = RawAction::default();
                 bundle_actions_for_module(bundle, request.module, &mut raw);
                 let peer_denied = peer_denied(bundle, request.module, request.peer_id);
                 if raw.deny || peer_denied {
                     any_deny = true;
-                }
-                // Fixed-setting conflicts force deny immediately, but a
-                // non-conflicting value waits for the next module session.
-                for (key, setting) in bundle.fixed_settings() {
-                    if !setting_owned_by(key, request.module) {
-                        continue;
-                    }
-                    observe_fixed_setting(
-                        key,
-                        setting,
-                        false,
-                        &mut fixed_seen,
-                        &mut received_fixed_seen,
-                        &mut fixed_conflicts,
-                    );
                 }
                 // Constraints, approval and allow from a bundle received
                 // during the running session wait for the next module session.
@@ -375,20 +333,6 @@ pub(crate) fn evaluate_policy_module(
                     None => secs,
                 });
             }
-
-            for (key, setting) in bundle.fixed_settings() {
-                if !setting_owned_by(key, request.module) {
-                    continue;
-                }
-                observe_fixed_setting(
-                    key,
-                    setting,
-                    true,
-                    &mut fixed_seen,
-                    &mut received_fixed_seen,
-                    &mut fixed_conflicts,
-                );
-            }
         }
     }
 
@@ -400,16 +344,8 @@ pub(crate) fn evaluate_policy_module(
     if device_revoked && server_module {
         any_deny = true;
     }
-    if !fixed_conflicts.is_empty() {
-        any_deny = true;
-    }
-
-    let mut applied_fixed_settings = BTreeMap::new();
-    for (key, setting) in &fixed_seen {
-        if !fixed_conflicts.contains(key) {
-            applied_fixed_settings.insert(key.clone(), setting.value.clone());
-        }
-    }
+    let (applied_fixed_settings, fixed_reasons) = fixed_settings.finish();
+    any_deny |= fixed_reasons.has_conflicts();
 
     let expires_at = min_time_limit.map(|secs| request.now.saturating_add(u64::from(secs)));
     let constraints = Constraints {
@@ -474,6 +410,7 @@ pub(crate) fn evaluate_policy_module(
         evaluation,
         verdict,
         applied_fixed_settings,
+        fixed_reasons,
     })
 }
 

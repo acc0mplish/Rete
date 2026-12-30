@@ -13,6 +13,9 @@ use rete_proto::signal::Peer;
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
+mod lock_on_end;
+pub use lock_on_end::LockOnEndRule;
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AppStatus {
     /// 控制台开着：控制端服务（控制台的身份）在运行。和被控端无关，被控端一直运行
@@ -56,6 +59,8 @@ pub struct HostStatus {
     /// 托盘还没连上服务里的被控端、服务里的被控端是旧版本），托盘里不显示这一项
     #[serde(default)]
     pub lock_on_end: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lock_on_end_rule: Option<LockOnEndRule>,
     /// 不自动睡眠（macOS，菜单栏图标的菜单里切换，见 `host::power`）。`None`：这个平台没有这一项（Windows、Linux）、
     /// 被控端还没启动，菜单里不显示这一项
     #[serde(default)]
@@ -94,27 +99,6 @@ pub struct PrivacySettings {
     /// 更换图片后 `image` 仍为 true，设置页也要知道保存的结果。图片本身不放进状态。
     pub revision: u32,
     pub failed: bool,
-}
-
-impl Default for HostStatus {
-    fn default() -> Self {
-        Self {
-            server: ServerState::Connecting,
-            code: None,
-            controllers: Vec::new(),
-            pairing: None,
-            pairing_locked: false,
-            paired: 0,
-            lock_on_end: None,
-            prevent_sleep: None,
-            remote_terminal: None,
-            view_only: None,
-            terminals: Vec::new(),
-            usb_keyboard_mouse: None,
-            virtual_display_gpu: None,
-            privacy_settings: None,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -211,6 +195,8 @@ pub struct HostView {
     /// 开机 / 登录时自动启动。`None`：这里没有这一项（Linux、调试构建）
     pub autostart: Option<AutostartView>,
     pub lock_on_end: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lock_on_end_rule: Option<LockOnEndRule>,
     pub remote_terminal: Option<bool>,
     pub view_only: Option<bool>,
     #[cfg(target_os = "linux")]
@@ -321,6 +307,7 @@ impl HostView {
                 .collect(),
             autostart: autostart(st),
             lock_on_end: h.lock_on_end,
+            lock_on_end_rule: h.lock_on_end_rule.clone(),
             remote_terminal: h.remote_terminal,
             view_only: h.view_only,
             #[cfg(target_os = "linux")]

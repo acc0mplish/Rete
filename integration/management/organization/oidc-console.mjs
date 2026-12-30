@@ -8,7 +8,7 @@ import { createSessionRecovery } from './recovery-session/adapter.mjs'
 import { createSessionJobs } from './job-session/adapter.mjs'
 
 export async function createAuthenticatedOrganizationConsole({
-  config, directory, registry, inventory, clock, recoveryAudit, jobAudit,
+  config, directory, registry, inventory, clock, recoveryAudit, jobAudit, withdrawalStore,
 }) {
   if (recoveryAudit !== undefined && typeof recoveryAudit !== 'function') fail(400, 'invalid-recovery-audit')
   if (jobAudit !== undefined && typeof jobAudit !== 'function') fail(400, 'invalid-job-audit')
@@ -41,6 +41,15 @@ export async function createAuthenticatedOrganizationConsole({
     },
   }
 
+  let withdrawalScope
+  if (withdrawalStore !== undefined) {
+    const { createWithdrawalScope } = await import('./role-withdrawal/scope.mjs')
+    withdrawalScope = createWithdrawalScope({
+      organizationId, directory: boundDirectory, clock, store: withdrawalStore,
+    })
+  }
+  const effectiveDirectory = withdrawalScope?.directory ?? boundDirectory
+
   const auth = await createAuth({
     origin: config.origin,
     oidc,
@@ -50,7 +59,8 @@ export async function createAuthenticatedOrganizationConsole({
 
   function authority(member) {
     const { issuer, subject } = member
-    const actor = directory.resolve({ issuer, subject })
+    const actor = withdrawalScope ? effectiveDirectory.resolve({ issuer, subject }) :
+      directory.resolve({ issuer, subject })
     const now = clock()
     if (!validTime(now) || !validPrincipal(actor, organizationId, now) ||
         !matches(actor, member, issuer, subject)) return null
@@ -122,7 +132,7 @@ export async function createAuthenticatedOrganizationConsole({
   }
 
   const console = createOrganizationConsole({
-    organizationId, directory: boundDirectory, registry, inventory, clock, authenticate,
+    organizationId, directory: effectiveDirectory, registry, inventory, clock, authenticate,
   })
 
   const orgConsole = Object.freeze({
@@ -141,12 +151,13 @@ export async function createAuthenticatedOrganizationConsole({
   })
   return Object.freeze({
     handle, console: orgConsole,
+    ...(withdrawalScope && { roles: withdrawalScope.bind(authenticate) }),
     ...(recoveryAudit !== undefined && {
-      recovery: createSessionRecovery({ directory: boundDirectory, clock, authenticate, recoveryAudit }),
+      recovery: createSessionRecovery({ directory: effectiveDirectory, clock, authenticate, recoveryAudit }),
     }),
     ...(jobAudit !== undefined && {
       jobs: createSessionJobs({
-        organizationId, directory: boundDirectory, registry, inventory, clock,
+        organizationId, directory: effectiveDirectory, registry, inventory, clock,
         authenticate, liveLogin: liveJobLogin, jobAudit,
       }),
     }),

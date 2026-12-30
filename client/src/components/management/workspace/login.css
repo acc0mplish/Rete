@@ -1,0 +1,156 @@
+/* PRD-835 조직 관리 로그인 셸. 모든 선택자는 .rete-ms 아래로 한정한다. */
+
+.rete-ms .org-login,
+.rete-ms .org-login__panel,
+.rete-ms .org-login__action,
+.rete-ms .org-login__notice,
+.rete-ms .org-login__brand svg,
+.rete-ms .org-workspace__logout { box-sizing: border-box; }
+
+.rete-ms .org-login {
+  display: flex; align-items: center; justify-content: center;
+  inline-size: 100%; min-block-size: 100vh; min-block-size: 100dvh;
+  padding: calc(var(--klic-component-field-spacing-internal) * 5) calc(var(--klic-component-field-spacing-internal) * 3);
+  background: var(--klic-component-block-color-secondary-surface);
+  color: var(--klic-component-block-color-text);
+  font-family: var(--klic-component-text-body-font-family);
+  font-size: var(--klic-component-text-body-font-size);
+  line-height: 1.5; text-align: center;
+}
+
+.rete-ms .org-login__panel {
+  display: flex; flex-direction: column; align-items: center;
+  inline-size: 100%; min-inline-size: 0; max-inline-size: calc(var(--klic-component-block-right-panel-width-default) * 7 / 8);
+  padding: calc(var(--klic-component-block-section-gap) + var(--klic-component-field-spacing-internal)) calc(var(--klic-component-card-spacing-default) * 3);
+  border: 1px solid var(--klic-component-block-color-border);
+  border-radius: var(--klic-component-block-surface-radius);
+  background: var(--klic-component-block-color-panel);
+  overflow-wrap: anywhere;
+}
+
+.rete-ms .org-login__brand {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center;
+  gap: var(--klic-component-field-spacing-internal); max-inline-size: 100%;
+}
+
+.rete-ms .org-login__brand svg {
+  display: block; flex: none;
+  inline-size: var(--klic-component-button-size-lg-height);
+  block-size: var(--klic-component-button-size-lg-height);
+  padding: calc(var(--klic-component-field-spacing-internal) * 3 / 4);
+  border-radius: var(--klic-component-card-radius-default);
+  background: var(--klic-component-button-background-default);
+  color: var(--klic-component-block-color-on-accent);
+}
+
+.rete-ms .org-login__brand strong,
+.rete-ms .org-login__title {
+  font-family: var(--klic-component-heading-font-family);
+  font-size: var(--klic-component-heading-section-font-size);
+  font-weight: var(--klic-component-heading-font-weight);
+}
+
+.rete-ms .org-login__brand strong { line-height: 1; color: var(--klic-component-wordmark-color); }
+
+.rete-ms .org-login__brand span {
+  padding: calc(var(--klic-component-field-spacing-internal) / 2) var(--klic-component-field-spacing-internal);
+  border: 1px solid var(--klic-component-block-color-border);
+  border-radius: var(--klic-component-card-radius-default);
+  background: var(--klic-component-block-color-selected);
+  color: var(--klic-component-block-color-accent);
+  font-size: var(--klic-component-block-typography-label-font-size);
+  font-weight: var(--klic-component-heading-font-weight);
+  line-height: 1.5; white-space: nowrap;
+}
+
+.rete-ms .org-login__title {
+  margin: calc(var(--klic-component-field-spacing-internal) * 2) 0 0;
+  max-inline-size: 100%; line-height: 1.35;
+  color: var(--klic-component-block-color-text);
+  word-break: keep-all; overflow-wrap: anywhere;
+}
+
+.rete-ms .org-login__description {
+  margin: var(--klic-component-field-spacing-internal) 0 0;
+  max-inline-size: 100%; color: var(--klic-component-block-color-muted);
+  font-size: calc(var(--klic-component-text-body-font-size) * 7 / 8);
+  line-height: 1.65; word-break: keep-all; overflow-wrap: anywhere;
+}
+
+.rete-ms .org-login__notice {
+  inline-size: 100%; margin: var(--klic-component-field-spacing-internal) 0 0;
+  padding: calc(var(--klic-component-field-spacing-internal) * 3 / 4) var(--klic-component-field-spacing-internal);
+  border-radius: var(--klic-component-card-radius-default);
+  background: var(--klic-component-block-color-danger-surface);
+  color: var(--klic-component-block-color-danger);
+  font-size: calc(var(--klic-component-text-body-font-size) * 7 / 8);
+  line-height: 1.5; overflow-wrap: anywhere;
+}
+
+.rete-ms .org-login__action {
+  appearance: none; -webkit-appearance: none; display: inline-flex; align-items: center; justify-content: center;
+  inline-size: 100%; min-block-size: var(--klic-component-button-size-lg-height);
+  margin: var(--klic-component-block-section-gap) 0 0;
+  padding: calc(var(--klic-component-field-spacing-internal) * 3 / 4) var(--klic-component-card-spacing-default);
+  border: 1px solid var(--klic-component-button-background-default);
+  border-radius: var(--klic-component-card-radius-default);
+  background: var(--klic-component-button-background-default);
+  color: var(--klic-component-block-color-on-accent);
+  font: inherit; font-size: var(--klic-component-text-body-font-size);
+  font-weight: var(--klic-component-heading-font-weight); line-height: 1.3;
+  text-align: center; cursor: pointer; overflow-wrap: anywhere;
+}
+
+.rete-ms .org-login__action:hover:not(:disabled) {
+  border-color: var(--klic-component-button-background-hover);
+  background: var(--klic-component-button-background-hover);
+}
+
+.rete-ms .org-login__action:active:not(:disabled) {
+  border-color: var(--klic-component-button-background-active);
+  background: var(--klic-component-button-background-active);
+}
+
+.rete-ms .org-login__action:disabled {
+  border-color: var(--klic-component-block-color-border);
+  background: var(--klic-component-block-color-soft);
+  color: var(--klic-component-block-color-muted);
+  cursor: progress;
+}
+
+.rete-ms .org-login__action:focus-visible,
+.rete-ms .org-workspace__logout:focus-visible {
+  outline: calc(var(--klic-component-field-spacing-internal) / 4) solid var(--klic-component-interaction-focus-color);
+  outline-offset: calc(var(--klic-component-field-spacing-internal) / 4);
+}
+
+.rete-ms .org-workspace__logout {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-block-size: var(--klic-component-button-size-lg-height);
+  padding: calc(var(--klic-component-field-spacing-internal) / 2) var(--klic-component-card-spacing-default);
+  border: 1px solid var(--klic-component-block-color-control-border);
+  border-radius: var(--klic-component-card-radius-default);
+  background: var(--klic-component-card-background-default);
+  color: var(--klic-component-block-color-text);
+  font: inherit; font-size: calc(var(--klic-component-text-body-font-size) * 7 / 8);
+  font-weight: var(--klic-component-heading-font-weight); line-height: 1.3;
+  white-space: nowrap; cursor: pointer;
+}
+
+.rete-ms .org-workspace__logout:hover {
+  border-color: var(--klic-component-block-color-accent);
+  background: var(--klic-component-block-color-soft);
+}
+
+.rete-ms .org-workspace__logout:active { background: var(--klic-component-block-color-selected); }
+.rete-ms .org-workspace__identity .org-workspace__logout { justify-self: start; }
+.rete-ms .org-workspace__shell > .org-workspace__logout { justify-self: end; }
+
+@media (max-width: 420px) {
+  .rete-ms .org-login {
+    padding: calc(var(--klic-component-block-section-gap) - var(--klic-component-field-spacing-internal)) calc(var(--klic-component-field-spacing-internal) * 2);
+  }
+
+  .rete-ms .org-login__panel { padding: calc(var(--klic-component-card-spacing-default) + var(--klic-component-field-spacing-internal)); }
+  .rete-ms .org-login__brand span { white-space: normal; }
+}

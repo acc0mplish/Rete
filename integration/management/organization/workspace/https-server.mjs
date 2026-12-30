@@ -2,7 +2,10 @@ import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { once } from 'node:events'
 import { fstatSync } from 'node:fs'
 import https from 'node:https'
+import { serveRole } from '../role-withdrawal/web.mjs'
 import { createWorkspaceFixture } from './fixture.mjs'
+import { sessionPath } from './session-headers.mjs'
+import { createWorkspaceSession } from './session-http.mjs'
 import { serveDevices, serveTeam } from '../teams/https-handler.mjs'
 import { createTlsMaterial, loadAssets } from '../teams/https-material.mjs'
 
@@ -33,6 +36,7 @@ async function readControl(fixture) {
 
 function responder(fixture, assets, bootstrap, origin) {
   const authority = new URL(origin).host
+  const workspaceSession = createWorkspaceSession(fixture, origin)
   let bootstrapState = 'pending'
   return async (req, res) => {
     const hosts = req.headersDistinct.host
@@ -42,11 +46,15 @@ function responder(fixture, assets, bootstrap, origin) {
     if (nonce !== undefined && (req.method !== 'GET' || req.url !== '/')) {
       return res.writeHead(403).end()
     }
+    if (req.url === sessionPath) return await workspaceSession.serve(req, res)
     if (req.url === '/synthetic/organization/teams') {
       return await serveTeam(req, res, origin, fixture.teamEndpoint)
     }
     if (req.url === '/synthetic/organization/devices') {
       return await serveDevices(req, res, origin, fixture.deviceEndpoint)
+    }
+    if (req.method === 'POST' && req.url === '/synthetic/organization/roles') {
+      return await serveRole(req, res, origin, fixture.roleEndpoint)
     }
 
     const asset = assets.get(req.url)
@@ -65,11 +73,8 @@ function responder(fixture, assets, bootstrap, origin) {
       if (candidate.length !== bootstrap.length || !timingSafeEqual(candidate, bootstrap)) {
         return res.writeHead(403).end()
       }
-      bootstrapState = 'claimed'
       bootstrap.fill(0)
-      const session = await fixture.cookie()
-      if (res.destroyed) throw new Error('Bootstrap connection closed')
-      res.setHeader('Set-Cookie', session + '; Path=/; Secure; HttpOnly; SameSite=Strict')
+      res.setHeader('Set-Cookie', workspaceSession.launchCookie())
       bootstrapState = 'issued'
     }
 
@@ -112,13 +117,14 @@ async function run(directory) {
     if (stopped) return
 
     const bootstrap = Buffer.from(randomBytes(32).toString('base64url'))
-    server = https.createServer({ key, cert }, (req, res) => {
+    const onRequest = (req, res) => {
       res.setHeader('Cache-Control', 'no-store')
       res.setHeader('X-Content-Type-Options', 'nosniff')
       const request = respond(req, res).catch(fail)
       requests.add(request)
       void request.then(() => requests.delete(request))
-    })
+    }
+    server = https.createServer({ key, cert }, onRequest)
     server.setTimeout(10_000, socket => socket.destroy())
     server.on('connection', socket => {
       if (stopped) socket.destroy()
@@ -127,8 +133,12 @@ async function run(directory) {
         socket.once('close', () => sockets.delete(socket))
       }
     })
-    server.on('checkContinue', req => req.destroy())
-    server.on('checkExpectation', req => req.destroy())
+    const onExpectation = (req, res) => {
+      if (req.url === sessionPath) onRequest(req, res)
+      else req.destroy()
+    }
+    server.on('checkContinue', onExpectation)
+    server.on('checkExpectation', onExpectation)
     server.on('error', fail)
     const listening = once(server, 'listening')
     server.listen(0, host)

@@ -273,7 +273,6 @@ export interface TerminalChunk {
   data: string; // base64 原始字节，交给 xterm 流式解码
   more: boolean;
 }
-
 /**
  * 主窗口里"本机"显示的（桌面版，与 Rust 的 status::HostView 对应）：本机的控制码、配对码、谁在控制本机，
  * 还有设置里本机的选项。某一项是 null 表示这里没有这一项（那个系统没有、还不知道），不显示
@@ -295,6 +294,7 @@ export interface HostState {
   /** 开机 / 登录时自动启动。note（macOS）：notInstalled = 先拖进"应用程序"文件夹，needsApproval = 要在系统设置里允许 */
   autostart: { on: boolean; enabled: boolean; note: "notInstalled" | "needsApproval" | null } | null;
   lockOnEnd: boolean | null;
+  lockOnEndRule?: { kind: "fixed"; on: boolean; reason: string } | { kind: "conflict" } | { kind: "unavailable" } | null;
   remoteTerminal: boolean | null;
   /** 本机强制仅观看；旧版服务未提供此设置。 */
   viewOnly: boolean | null;

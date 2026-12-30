@@ -489,12 +489,20 @@ fn after_exit(script: &str, args: &[&std::ffi::OsStr]) -> Result<(), UpdateProbl
     })
 }
 
+#[cfg(any(windows, test))]
+#[path = "windows_observation.rs"]
+mod windows_observation;
+#[cfg(test)]
+#[path = "windows_observation_tests.rs"]
+mod windows_observation_tests;
+#[cfg(all(windows, test))]
+#[path = "windows_process_tests.rs"]
+mod windows_process_tests;
 #[cfg(windows)]
 mod windows {
     use std::path::Path;
-
     use tracing::{info, warn};
-    use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED};
+    use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, HANDLE, WAIT_OBJECT_0};
     use windows::Win32::System::Com::{
         COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx,
     };
@@ -505,14 +513,9 @@ mod windows {
     };
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
     use windows::core::{HSTRING, PCWSTR, w};
-
-    use super::{Done, UpdateProblem};
-
-    /// 安装包没有提升权限、又需要管理员权限时的退出码（见 hooks.nsh）
-    const ERROR_ELEVATION_REQUIRED: u32 = 740;
+    use super::{Done, UpdateProblem, windows_observation::observe};
 
     /// 运行安装包（被动模式），等它结束。`elevate`：以管理员身份运行（为所有用户安装的那一份）。
-    /// 一般等不到结束：安装包停下这一份 Rete 的时候本进程就退出了
     pub(super) fn run_installer(file: &Path, elevate: bool) -> Result<Done, UpdateProblem> {
         // ShellExecuteEx 可能用到外壳扩展（COM）
         unsafe {
@@ -539,25 +542,22 @@ mod windows {
             });
         }
         info!(elevate, "the installer is running");
-        if info.hProcess.is_invalid() {
-            return Ok(Done::InstallerExited);
-        }
-        let mut code = 0u32;
-        unsafe {
-            WaitForSingleObject(info.hProcess, INFINITE);
-            let _ = GetExitCodeProcess(info.hProcess, &mut code);
-            let _ = CloseHandle(info.hProcess);
-        }
-        match code {
-            0 => Ok(Done::InstallerExited),
-            ERROR_ELEVATION_REQUIRED => Err(UpdateProblem::Declined),
-            c => {
-                warn!(code = c, "the installer failed");
-                Err(UpdateProblem::Install {
-                    detail: format!("the installer exited with code {c}"),
-                })
-            }
-        }
+        observe_process(info.hProcess)
+    }
+
+    pub(super) fn observe_process(handle: HANDLE) -> Result<Done, UpdateProblem> {
+        observe(
+            (!handle.is_invalid()).then_some(handle),
+            |handle| unsafe { WaitForSingleObject(*handle, INFINITE) == WAIT_OBJECT_0 },
+            |handle| {
+                let mut code = 0;
+                unsafe { GetExitCodeProcess(*handle, &mut code) }.ok()?;
+                Some(code)
+            },
+            |handle| {
+                let _ = unsafe { CloseHandle(handle) };
+            },
+        )
     }
 
     pub(super) fn open(url: &str) {

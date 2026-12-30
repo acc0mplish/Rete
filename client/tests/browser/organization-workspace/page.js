@@ -4,4 +4,5 @@ import { OrganizationWorkspace } from "../../../src/components/management/worksp
 import "../../../src/components/management/klic.css";
 
 document.documentElement.lang = "ko";
+document.body.classList.add("rete-org-workspace-page");
 createRoot(document.getElementById("root")).render(createElement(OrganizationWorkspace));

@@ -5,14 +5,19 @@ import { DatabaseSync } from 'node:sqlite'
 import { createRegistry } from '../../registry.mjs'
 import { createOrganizationDirectory } from '../directory.mjs'
 import { createAuthenticatedOrganizationConsole } from '../oidc-console.mjs'
-import { cookiePair } from '../oidc-fixture.mjs'
+import { cookiePair, incoming, request } from '../oidc-fixture.mjs'
+import { createWithdrawalScope } from '../role-withdrawal/scope.mjs'
+import { openWithdrawalStore } from '../role-withdrawal/store.mjs'
+import { createWorkspaceRoleEndpoint } from '../role-withdrawal/web.mjs'
 import { createScopedDeviceEndpoint } from '../scoped-devices/endpoint.mjs'
 import { signedIssuer } from '../scoped-devices/issuer-fixture.mjs'
+import { requireFresh } from '../session.mjs'
 import { createTeamEndpoint } from '../teams/endpoint.mjs'
 import { createTeamRoster } from '../teams/roster.mjs'
 import { openTeamPersistence } from '../teams/storage/database.mjs'
 
-const adminPermissions = ['member.read', 'member.assign', 'member.edit', 'device.read', 'export']
+const adminPermissions = ['member.read', 'member.assign', 'member.edit', 'device.read', 'export', 'role.manage']
+const sessionRevision = /^[0-9a-f]{32}$/
 const devices = [
   ['alpha', '서울 업무 PC', 's1', 'group-1'],
   ['beta', '서울 지원 PC', 's1', 'group-1'],
@@ -40,12 +45,17 @@ export async function createWorkspaceFixture(t) {
   const folder = await mkdtemp(join(tmpdir(), 'rete-organization-workspace-'))
   let registry
   let teamDb
+  let roleDb
   t.after(async () => {
     try {
       try {
-        teamDb?.close()
+        roleDb?.close()
       } finally {
-        registry?.close()
+        try {
+          teamDb?.close()
+        } finally {
+          registry?.close()
+        }
       }
     } finally {
       await rm(folder, { recursive: true, force: true })
@@ -96,12 +106,20 @@ export async function createWorkspaceFixture(t) {
   }
   syncDirectory(true)
 
-  const { handle, console: orgConsole } = await createAuthenticatedOrganizationConsole({
-    config, directory, registry: scopedRegistry, inventory: () => inventory, clock,
+  roleDb = new DatabaseSync(join(folder, 'roles.sqlite'))
+  const withdrawalStore = openWithdrawalStore(roleDb, { organizationId, initialize: true })
+  const { handle, console: orgConsole, roles } = await createAuthenticatedOrganizationConsole({
+    config, directory, registry: scopedRegistry, inventory: () => inventory, clock, withdrawalStore,
+  })
+  // The console scopes its own reads. Give the roster the same restriction store.
+  const { directory: effectiveDirectory } = createWithdrawalScope({
+    organizationId, directory, clock, store: withdrawalStore,
   })
   teamDb = new DatabaseSync(join(folder, 'teams.sqlite'))
   const persistence = openTeamPersistence(teamDb, organizationId)
-  const roster = createTeamRoster({ organizationId, orgConsole, directory, teams, clock, persistence })
+  const roster = createTeamRoster({
+    organizationId, orgConsole, directory: effectiveDirectory, teams, clock, persistence,
+  })
 
   async function issueCookie(subject) {
     try {
@@ -115,9 +133,48 @@ export async function createWorkspaceFixture(t) {
     }
   }
 
+  async function workspaceCurrent(cookie) {
+    if (typeof cookie !== 'string') return null
+    try {
+      const session = await orgConsole.open(incoming('GET', '/', { cookie }))
+      let review
+      try {
+        review = await orgConsole.review(session)
+      } finally {
+        await orgConsole.close(session)
+      }
+      const { principalId, scopeRevision, directorySyncedAt, rows } = review
+      const actor = rows.find(row => row.id === principalId)
+      if (principalId !== admin.id || actor?.role !== 'admin' ||
+          !adminPermissions.every(permission => actor.permissions.includes(permission)) ||
+          !sessionRevision.test(scopeRevision)) return null
+      requireFresh({ syncedAt: directorySyncedAt }, clock())
+      return { scopeRevision }
+    } catch {
+      return null
+    }
+  }
+
   return {
+    async workspaceLogin() {
+      const cookie = await issueCookie(admin.subject)
+      const current = await workspaceCurrent(cookie)
+      if (!current) throw new Error('Synthetic workspace login failed')
+      return { cookie, scopeRevision: current.scopeRevision }
+    },
+    workspaceCurrent,
+    async workspaceLogout(cookie, scopeRevision) {
+      if (typeof scopeRevision !== 'string' || !sessionRevision.test(scopeRevision)) return false
+      const current = await workspaceCurrent(cookie)
+      if (current?.scopeRevision !== scopeRevision) return false
+      const response = await request(handle, incoming('POST', '/auth/logout', {
+        cookie, origin: config.origin, 'x-rete-session-revision': scopeRevision,
+      }))
+      return response.status === 204
+    },
     cookie: () => issueCookie(admin.subject),
     viewerCookie: () => issueCookie(viewer.subject),
+    roleEndpoint: createWorkspaceRoleEndpoint({ roles, workspaceCurrent }),
     teamEndpoint: createTeamEndpoint({ origin: config.origin, orgConsole, roster }),
     deviceEndpoint: createScopedDeviceEndpoint({ orgConsole, includeReport: true }),
     alphaReport,

@@ -65,7 +65,7 @@ use rete_module::identity::{
     pin_org_key_from_admin_channel,
 };
 use rete_module::policy::{
-    EvaluationPhase, ImmediateDenyEnforcer, LocalPolicyAction, PolicyEnforcementRequest,
+    ImmediateDenyEnforcer, LocalPolicyAction, PolicyEnforcementRequest,
     PolicyError, PolicyEvaluationRequest, PolicyKillDirective, PolicyStore, PolicyVerifyContext,
     ReceiveOutcome, RevocationInput,
 };
@@ -74,6 +74,8 @@ use serde::{Deserialize, Serialize};
 use tracing::warn;
 
 use super::lifecycle::LifecycleDispatcher;
+
+mod lock_on_end;
 
 /// Host-wide M1 enforcement handle shared by the desktop gate and sessions.
 ///
@@ -91,6 +93,7 @@ pub struct HostM1 {
 #[derive(Default)]
 struct M1State {
     policy: PolicyStore,
+    lock_on_end_revoked: bool,
     decisions: BTreeMap<DecisionKey, DecisionEntry>,
     stale: BTreeMap<Option<u64>, StaleEntry>,
     grants: BTreeMap<[u8; 16], TrackedGrant>,
@@ -277,18 +280,11 @@ impl M1State {
         stale_at: Timestamp,
     ) -> Option<DecisionCandidate> {
         let context = self.evaluation.as_ref()?;
-        let now = context.at.max(stale_at);
-        let request = PolicyEvaluationRequest {
-            now,
-            device_id: context.device_id,
+        let request = context.next_session_request(
             module,
-            phase: EvaluationPhase::NextSession,
-            local_policy: context.local_policy,
-            peer_id: self.derived_peer(session_id, context.peer_id),
-            revocation: &context.revocation,
-            audit: context.audit,
-            entitlement: context.entitlement,
-        };
+            stale_at,
+            self.derived_peer(session_id, context.peer_id),
+        );
         let decision = match self.policy.evaluate(&request) {
             Ok(evaluated) => evaluated.evaluation.decision,
             Err(error) => {
@@ -936,6 +932,10 @@ impl HostM1 {
     fn state(&self) -> MutexGuard<'_, M1State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
+    pub(super) fn lock_on_end_rule(&self) -> Option<crate::status::LockOnEndRule> {
+        lock_on_end::project(self)
+    }
+
     pub(super) fn policy_sequence(&self) -> u64 {
         self.state().next_seq
     }
@@ -1086,8 +1086,8 @@ impl HostM1 {
     /// directives to the host session path.
     ///
     /// A rejected bundle follows the existing E-05 rule: it consumes no
-    /// version and keeps the previously stored policy, and the rejection
-    /// outcome is returned to the caller. Accepted bundles that turn a running
+    /// version, but revocation can still remove stored bundles before
+    /// verification. Accepted bundles that turn a running
     /// module from allow to deny publish
     /// `EnforcementSignal::PolicyDecision { decision: Deny(policy_denied) }`.
     /// The stored policy, directive decisions and evaluation context commit
@@ -1108,6 +1108,7 @@ impl HostM1 {
                 ..*enforcement
             };
             let mut enforcer = SignalDenyEnforcer::default();
+            let lock_sources = lock_on_end::source_count(&state.policy);
             let outcome = state.policy.receive_and_enforce(
                 crypto,
                 context,
@@ -1115,6 +1116,14 @@ impl HostM1 {
                 &resolved_enforcement,
                 &mut enforcer,
             );
+            // Rejection can only remove sources. Never treat that as a verified omission.
+            if outcome.is_accepted() {
+                if !enforcement.revocation.is_stale(enforcement.now) {
+                    state.lock_on_end_revoked = false;
+                }
+            } else if lock_on_end::source_count(&state.policy) < lock_sources {
+                state.lock_on_end_revoked = true;
+            }
             let mut broadcasts = Vec::new();
             for directive in enforcer.directives {
                 if !directive.terminate_subsession {

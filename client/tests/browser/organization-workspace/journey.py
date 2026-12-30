@@ -2,23 +2,22 @@
 
 from playwright.sync_api import expect
 
+from session_steps import check_session_response, check_signin, session_response
+from tab_session import check_cleared, check_secretless, exercise_session
 from workspace_reports import (
-    DEVICES, REPORTS, capture_workspace, check_devices, check_preview, check_report,
+    DEVICES, capture_workspace, check_devices, check_preview, check_report,
 )
 
 TEAM_PATH = "/synthetic/organization/teams"
 DEVICE_PATH = "/synthetic/organization/devices"
 ALIAS = "지원 담당자"
-CLEARED = (
-    "team-panel", "team-row-viewer", "team-choice-viewer", "scoped-devices",
-    "scoped-row-alpha", "scoped-row-beta", "scoped-detail", "scoped-preview", "scoped-export",
-)
 
 def check_overflow(page, width):
     fits = page.evaluate("""() => {
         const page = document.documentElement;
         if (page.scrollWidth > page.clientWidth + 1) return false;
         const selectors = [
+            '[data-testid="workspace-signin"]',
             '[data-testid="workspace-ready"]',
             '[data-testid="team-panel"]',
             '[data-testid="scoped-devices"]',
@@ -30,10 +29,6 @@ def check_overflow(page, width):
         }));
     }""")
     assert fits, f"Organization workspace overflows at {width}px"
-
-def check_secretless(page):
-    assert page.evaluate("() => document.cookie === ''"), "Session cookie is visible to page script"
-    assert "__Host-rete-session=" not in page.content(), "Session cookie appears in markup"
 
 def team_viewer(response):
     assert response.status == 200, "Team request was rejected"
@@ -61,6 +56,7 @@ def run_journey(page, revoke, screenshots=None):
     assert page.viewport_size is not None and page.viewport_size["width"] == 1280, \
         "Workspace journey requires a 1280px viewport"
     expect(page.locator("html")).to_have_attribute("lang", "ko")
+    revision = exercise_session(page, screenshots, check_overflow)
     expect(get("workspace-ready")).to_be_visible()
     expect(get("team-row-viewer")).to_be_visible()
     expect(get("scoped-row-alpha")).to_be_visible()
@@ -137,7 +133,7 @@ def run_journey(page, revoke, screenshots=None):
     search.fill("")
     with page.expect_response(device_post("list", query="")) as pending:
         get("scoped-submit").click()
-    check_devices(pending.value, DEVICES)
+    stamped = check_devices(pending.value, DEVICES)
 
     with page.expect_response(device_post("export")) as pending:
         get("scoped-export").click()
@@ -147,9 +143,11 @@ def run_journey(page, revoke, screenshots=None):
     check_secretless(page)
 
     url = page.url
-    with page.expect_response(device_post("list", query="")) as pending:
-        refreshed = page.reload()
-    reports = check_devices(pending.value, DEVICES)
+    with page.expect_response(session_response(page, "current")) as restored:
+        with page.expect_response(device_post("list", query="")) as pending:
+            refreshed = page.reload(wait_until="commit")
+    assert check_session_response(restored.value) == revision, "Reload changed the session revision"
+    assert pending.value.status == 200, "Restored device list request failed"
     assert refreshed is not None and refreshed.status == 200 and page.url == url, "Workspace reload failed"
     assert refreshed.request.header_value("x-rete-bootstrap") is None, "Bootstrap nonce replayed"
     assert refreshed.header_value("set-cookie") is None, "Reload reissued the session cookie"
@@ -164,7 +162,20 @@ def run_journey(page, revoke, screenshots=None):
     expect(page.locator('[data-testid^="scoped-row-"]')).to_have_count(2)
     check_secretless(page)
 
+    with page.expect_response(device_post("list", query="")) as pending:
+        get("scoped-reload").click()
+    response = pending.value
+    reports = check_devices(response, DEVICES)
+    receipt = response.json()
+    assert receipt.keys() == {"organizationId", "principalId", "scopeRevision",
+                              "checkedAt", "directorySyncedAt", "canExport", "rows"}
+    assert receipt["scopeRevision"] == revision and receipt["canExport"] is True
+    assert type(receipt["directorySyncedAt"]) is int and 0 < receipt["directorySyncedAt"] <= receipt["checkedAt"]
+    assert reports["alpha"]["lastReportAt"] == stamped["alpha"]["lastReportAt"]
+    expect(get("scoped-status")).to_have_attribute("data-state", "ready")
+    expect(page.locator('[data-testid^="scoped-row-"]')).to_have_count(2)
     capture_workspace(page, screenshots, reports, check_overflow)
+    expect(get("workspace-logout")).to_be_visible()
     page.set_viewport_size({"width": 1280, "height": 900})
 
     revoke()
@@ -173,9 +184,17 @@ def run_journey(page, revoke, screenshots=None):
     assert pending.value.status in (401, 403), "Revoked device refresh was not denied"
     ended = get("workspace-ended")
     expect(ended).to_be_visible()
+    expect(get("workspace-logout")).to_be_enabled()
     expect(ended).to_contain_text("다시 로그인하세요")
     expect(get("workspace-ready")).to_have_count(0)
-    expect(page.locator(REPORTS)).to_have_count(0)
-    for test_id in CLEARED:
-        expect(get(test_id)).to_have_count(0)
-    check_secretless(page)
+    check_cleared(page)
+
+    with page.expect_response(session_response(page, "current")) as current:
+        with page.expect_response(session_response(page, "logout")) as logout:
+            get("workspace-logout").click()
+    assert logout.value.status == 401, "Revoked logout was not rejected"
+    assert logout.value.request.header_value("x-rete-session-revision") == revision
+    assert current.value.status == 401, "Revoked session was not confirmed absent"
+    check_signin(page)
+    expect(get("workspace-auth-error")).to_have_count(0)
+    check_cleared(page)

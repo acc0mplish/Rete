@@ -34,6 +34,7 @@ pub(crate) mod ending;
 pub(crate) mod gamepad;
 pub mod gate;
 pub(crate) mod lifecycle;
+mod lock_on_end_policy;
 pub mod m1;
 pub(crate) mod optional_runtime;
 #[cfg(not(feature = "profile-agent"))]
@@ -217,22 +218,17 @@ pub(crate) async fn clip_provider(
     None
 }
 
-/// 托盘菜单里切换"结束远程后锁屏"（见 [`ending`]）：写进 config.toml，马上生效，托盘里跟着变。
-/// 写不进去就不改（不然重新启动之后又变回去，和菜单里看到的不一样）。要写文件：不在主线程、异步任务里调用
+/// Persists the local preference on a blocking thread and refreshes the toggle.
 pub(crate) fn set_lock_on_end(hub: &StatusHub, on: bool) {
-    match config::save_lock_on_end(on) {
-        Ok(()) => {
-            ending::set_lock_on_end(on);
-            info!(
-                on,
-                "locking the screen when the remote control ends: changed"
-            );
+    lock_on_end_policy::LOCK_ON_END_POLICY.set(hub, ending::lock_on_end, || {
+        match config::save_lock_on_end(on) {
+            Ok(()) => {
+                ending::set_lock_on_end(on);
+                info!(on, "locking the screen when the remote control ends: changed");
+            }
+            Err(e) => warn!("can't change locking the screen when the remote control ends: {e:#}"),
         }
-        Err(e) => warn!("can't change locking the screen when the remote control ends: {e:#}"),
-    }
-    // 勾选项被点击时系统已经翻转了勾选状态：没改成也要按现在的刷新一次
-    let on = ending::lock_on_end();
-    hub.send_modify(|s| s.host.lock_on_end = Some(on));
+    });
 }
 
 /// 同时控制桌面的会话共用键鼠。只在创建新的一套时读取，不在改设置时插拔设备。

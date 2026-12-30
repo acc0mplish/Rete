@@ -1,9 +1,25 @@
 #![cfg(all(target_os = "linux", feature = "client"))]
 
+#[path = "tls/admission.rs"]
+mod admission;
 #[path = "tls/deadline.rs"]
 mod deadline;
 #[path = "tls/fixture.rs"]
 mod fixture;
+#[path = "tls/negotiation.rs"]
+mod negotiation;
+#[path = "tls/records.rs"]
+mod records;
+
+#[cfg(test)]
+#[path = "tls/admission_tests.rs"]
+mod admission_tests;
+#[cfg(test)]
+#[path = "tls/negotiation_tests.rs"]
+mod negotiation_tests;
+#[cfg(test)]
+#[path = "tls/records_tests.rs"]
+mod records_tests;
 
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};
@@ -24,6 +40,7 @@ const CONTROLLER: u8 = 2;
 pub(crate) struct Tls {
     host: Client,
     controller: Client,
+    generation: u8,
     step: u8,
     relay: JoinHandle<()>,
     handshake_start: SyncSender<Instant>,
@@ -40,25 +57,27 @@ impl Tls {
         let relay_config = fixture.clone();
         let (handshake_start, start) = mpsc::sync_channel(1);
         let relay = thread::spawn(move || {
-            let mut host = relay_config.admit(accept(&listener, deadline), generation, HOST);
+            let mut host = relay_config.admit(accept(&listener, deadline), HOST);
             let mut controller =
-                relay_config.admit(accept(&listener, deadline), generation, CONTROLLER);
+                relay_config.admit(accept(&listener, deadline), CONTROLLER);
             drop(listener);
+            negotiation::admit(&mut host, &mut controller, generation)
+                .expect("admit fixture TLS pair");
             let limit = start.recv_timeout(deadline::remaining(deadline).expect("relay deadline"))
                 .expect("missing Known handshake start");
             host.sock.begin_handshake(limit);
             controller.sock.begin_handshake(limit);
 
             // Only the outer test envelope is interpreted. Rete ciphertext is opaque.
-            forward(&mut controller, &mut host, 0);
-            forward(&mut host, &mut controller, 1);
-            forward(&mut controller, &mut host, 2);
+            forward(&mut controller, &mut host, generation, 0);
+            forward(&mut host, &mut controller, generation, 1);
+            forward(&mut controller, &mut host, generation, 2);
             host.sock.end_handshake();
             controller.sock.end_handshake();
-            forward(&mut host, &mut controller, 3);
-            forward(&mut controller, &mut host, 4);
-            forward(&mut host, &mut controller, 5);
-            forward(&mut controller, &mut host, 6);
+            forward(&mut host, &mut controller, generation, 3);
+            forward(&mut controller, &mut host, generation, 4);
+            forward(&mut host, &mut controller, generation, 5);
+            forward(&mut controller, &mut host, generation, 6);
 
             expect_end(&mut host);
             expect_end(&mut controller);
@@ -68,9 +87,15 @@ impl Tls {
             controller.flush().expect("close relay controller TLS");
         });
 
-        let host = fixture.connect(generation, HOST, deadline);
-        let controller = fixture.connect(generation, CONTROLLER, deadline);
-        Self { host, controller, step: 0, relay, handshake_start }
+        let mut host = fixture.connect(HOST, deadline);
+        negotiation::offer(&mut host, generation, HOST).expect("offer fixture host TLS");
+        let mut controller = fixture.connect(CONTROLLER, deadline);
+        negotiation::offer(&mut controller, generation, CONTROLLER)
+            .expect("offer fixture controller TLS");
+        negotiation::confirm(&mut host, generation, HOST).expect("confirm fixture host TLS");
+        negotiation::confirm(&mut controller, generation, CONTROLLER)
+            .expect("confirm fixture controller TLS");
+        Self { host, controller, generation, step: 0, relay, handshake_start }
     }
 
     pub(crate) fn begin_handshake(&mut self, deadline: Instant) {
@@ -84,8 +109,8 @@ impl Tls {
         assert!(index == self.step, "unexpected TLS handshake sequence");
         self.host.sock.check_handshake();
         let delivered = match index {
-            0 | 2 => exchange(&mut self.controller, &mut self.host, index, packet),
-            1 => exchange(&mut self.host, &mut self.controller, index, packet),
+            0 | 2 => exchange(&mut self.controller, &mut self.host, self.generation, index, packet),
+            1 => exchange(&mut self.host, &mut self.controller, self.generation, index, packet),
             _ => panic!("unexpected TLS handshake sequence"),
         };
         self.host.sock.check_handshake();
@@ -99,14 +124,14 @@ impl Tls {
 
     pub(crate) async fn video(&mut self, packet: &[u8]) -> Vec<u8> {
         assert!(matches!(self.step, 3 | 5), "unexpected TLS video sequence");
-        let delivered = exchange(&mut self.host, &mut self.controller, self.step, packet);
+        let delivered = exchange(&mut self.host, &mut self.controller, self.generation, self.step, packet);
         self.step += 1;
         delivered
     }
 
     pub(crate) async fn input(&mut self, packet: &[u8]) -> Vec<u8> {
         assert!(matches!(self.step, 4 | 6), "unexpected TLS input sequence");
-        let delivered = exchange(&mut self.controller, &mut self.host, self.step, packet);
+        let delivered = exchange(&mut self.controller, &mut self.host, self.generation, self.step, packet);
         self.step += 1;
         delivered
     }
@@ -134,67 +159,25 @@ fn listen() -> TcpListener {
     socket.into()
 }
 
-fn exchange(source: &mut Client, destination: &mut Client, step: u8, packet: &[u8]) -> Vec<u8> {
-    write_packet(source, step, packet);
-    let delivered = read_packet(destination, step);
+fn exchange(
+    source: &mut Client,
+    destination: &mut Client,
+    generation: u8,
+    step: u8,
+    packet: &[u8],
+) -> Vec<u8> {
+    records::write_packet(source, generation, step, packet).expect("write TLS packet");
+    let delivered = records::read_packet(destination, generation, step).expect("read TLS packet");
     assert!(delivered == packet, "TLS fixture packet mismatch");
     delivered
 }
 
-fn forward(source: &mut impl Read, destination: &mut impl Write, step: u8) {
-    write_packet(destination, step, &read_packet(source, step));
-}
-
-fn write_packet(stream: &mut impl Write, step: u8, packet: &[u8]) {
-    assert!((1..=MAX_PACKET).contains(&packet.len()), "invalid TLS packet size");
-    stream.write_all(&[step]).expect("write TLS packet step");
-    stream.write_all(&(packet.len() as u16).to_be_bytes()).expect("write TLS packet size");
-    stream.write_all(packet).expect("write TLS packet");
-    stream.flush().expect("flush TLS packet");
-}
-
-fn read_packet(stream: &mut impl Read, step: u8) -> Vec<u8> {
-    let mut header = [0; 3];
-    stream.read_exact(&mut header).expect("read TLS packet envelope");
-    assert!(header[0] == step, "unexpected TLS packet step");
-    let size = usize::from(u16::from_be_bytes([header[1], header[2]]));
-    assert!((1..=MAX_PACKET).contains(&size), "invalid TLS packet size");
-    let mut packet = vec![0; size];
-    stream.read_exact(&mut packet).expect("read TLS packet");
-    packet
+fn forward(source: &mut impl Read, destination: &mut impl Write, generation: u8, step: u8) {
+    let packet = records::read_packet(source, generation, step).expect("read relay TLS packet");
+    records::write_packet(destination, generation, step, &packet).expect("write relay TLS packet");
 }
 
 fn expect_end(stream: &mut impl Read) {
     let mut byte = [0];
     assert!(stream.read(&mut byte).expect("read TLS close notification") == 0, "extra TLS data");
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{expect_end, read_packet, write_packet};
-
-    #[test]
-    fn tls_packet_steps_discriminate() {
-        for written in 0..7 {
-            let mut envelope = Vec::new();
-            write_packet(&mut envelope, written, &[0xa5]);
-
-            let mut stream = envelope.as_slice();
-            assert_eq!(read_packet(&mut stream, written), [0xa5]);
-            expect_end(&mut stream);
-
-            for expected in (0..7).filter(|&step| step != written) {
-                let mut stream = envelope.as_slice();
-                let error = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    read_packet(&mut stream, expected)
-                }))
-                .expect_err("wrong TLS step accepted");
-                assert_eq!(
-                    error.downcast_ref::<&str>().copied(),
-                    Some("unexpected TLS packet step")
-                );
-                assert_eq!(stream, &[0xa5], "wrong step consumed the payload");
-            }
-        }
-    }
 }
