@@ -8,7 +8,7 @@ import { createSessionRecovery } from './recovery-session/adapter.mjs'
 import { createSessionJobs } from './job-session/adapter.mjs'
 
 export async function createAuthenticatedOrganizationConsole({
-  config, directory, registry, inventory, clock, recoveryAudit, jobAudit, withdrawalStore,
+  config, directory, registry, inventory, clock, recoveryAudit, jobAudit, withdrawalStore, enableReportControl,
 }) {
   if (recoveryAudit !== undefined && typeof recoveryAudit !== 'function') fail(400, 'invalid-recovery-audit')
   if (jobAudit !== undefined && typeof jobAudit !== 'function') fail(400, 'invalid-job-audit')
@@ -149,8 +149,16 @@ export async function createAuthenticatedOrganizationConsole({
       return session
     },
   })
+  let reportControl
+  if (enableReportControl === true) {
+    const { createWorkspaceReportControl } = await import('./report-control/authority.mjs')
+    reportControl = createWorkspaceReportControl({
+      organizationId, authenticate, directory: effectiveDirectory, registry, inventory, clock,
+    })
+  }
   return Object.freeze({
     handle, console: orgConsole,
+    ...(enableReportControl === true && { reportControl }),
     ...(withdrawalScope && { roles: withdrawalScope.bind(authenticate) }),
     ...(recoveryAudit !== undefined && {
       recovery: createSessionRecovery({ directory: effectiveDirectory, clock, authenticate, recoveryAudit }),

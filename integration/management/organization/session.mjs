@@ -2,7 +2,7 @@ import { fail, isDeviceId, isSiteId } from '../registry/validation.mjs'
 
 export const permissions = Object.freeze([
   'member.read', 'member.assign', 'member.edit', 'device.read', 'session.run',
-  'policy.release', 'request.approve', 'export', 'role.manage',
+  'policy.release', 'request.approve', 'export', 'role.manage', 'report.manage',
 ])
 
 const maxAge = 300_000

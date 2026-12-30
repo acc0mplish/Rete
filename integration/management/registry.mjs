@@ -378,7 +378,6 @@ export function createRegistry(config, dependencies = {}) {
       return saved
     }
     const verifyStoredReportBinding = createStoredReportBindingVerifier(checkActiveBinding)
-
     function scope(member) {
       if (!member) fail(401, 'unauthenticated')
       const configured = members.get(member.id)
@@ -412,7 +411,6 @@ export function createRegistry(config, dependencies = {}) {
     const readGroupPolicy = createGroupPolicyReader(db)
     const receiptHistory = createReceiptHistory(db, organization.id, readScopedDevices)
     const readBatchHistory = createBatchHistory(db, organization.id, readScopedDevices)
-
     function rows(allowed, asOf, admin) {
       const scoped = readScopedDevices(allowed)
       const metadata = assignments.projectScoped(scoped.map(saved => saved.id), admin)
@@ -472,7 +470,6 @@ export function createRegistry(config, dependencies = {}) {
       db, organizationId: organization.id, startup, memberTeams, scope, transact,
       findBound, inScope, assignments, allSites: new Set(sites.keys()), readScopedDevices,
     })
-
     return bindPolicyAuditWrite({
       auditQueries, supportPreview,
       fieldRecovery: createFieldRecovery({
@@ -735,13 +732,16 @@ export function createRegistry(config, dependencies = {}) {
           return includeHistory === true ? reviews.write(access, siteId, body, true) : reviews.write(access, siteId, body)
         })
       },
-      controlReport(member, id, body) {
+      controlReport(member, id, body, expectedEditVersion) {
         return transaction(db, () => {
           const { configured, admin, allowed } = scope(member)
           if (!admin) fail(403, 'forbidden')
           const saved = isDeviceId(id) && readControlBinding(id)
           if (!saved || !inScope(saved, allowed)) fail(404, 'not-found')
           checkActiveBinding(saved)
+          if (expectedEditVersion !== undefined && assignments.project(id, true).editVersion !== expectedEditVersion) {
+            fail(409, 'stale-assignment')
+          }
           const { control, verify } = reportControl.write(saved, configured.id, body)
           if (control.suspended) reportWatches.suspended(saved, control.events[0].recordedAt)
           else fieldReturn.resume(saved, control.events[0].recordedAt)

@@ -3,7 +3,7 @@ import { validCount } from "./groupHealth.ts";
 
 export const organizationAccessPermissions = Object.freeze([
   "member.read", "member.assign", "member.edit", "device.read", "session.run",
-  "policy.release", "request.approve", "export", "role.manage",
+  "policy.release", "request.approve", "export", "role.manage", "report.manage",
 ] as const);
 
 type Permission = typeof organizationAccessPermissions[number];

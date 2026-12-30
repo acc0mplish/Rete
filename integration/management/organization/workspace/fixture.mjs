@@ -16,7 +16,7 @@ import { createTeamEndpoint } from '../teams/endpoint.mjs'
 import { createTeamRoster } from '../teams/roster.mjs'
 import { openTeamPersistence } from '../teams/storage/database.mjs'
 
-const adminPermissions = ['member.read', 'member.assign', 'member.edit', 'device.read', 'export', 'role.manage']
+const adminPermissions = ['member.read', 'member.assign', 'member.edit', 'device.read', 'export', 'role.manage', 'report.manage']
 const sessionRevision = /^[0-9a-f]{32}$/
 const devices = [
   ['alpha', '서울 업무 PC', 's1', 'group-1'],
@@ -85,6 +85,9 @@ export async function createWorkspaceFixture(t) {
     lastReportAt: registry.detail(admin, 'alpha').device.lastReportAt,
   }
   const scopedRegistry = {
+    controlReport(actor, id, body, expectedEditVersion) {
+      return registry.controlReport(actor, id, body, expectedEditVersion)
+    },
     detail(actor, id) {
       const detail = registry.detail(actor, id)
       const { group } = detail.device
@@ -108,8 +111,8 @@ export async function createWorkspaceFixture(t) {
 
   roleDb = new DatabaseSync(join(folder, 'roles.sqlite'))
   const withdrawalStore = openWithdrawalStore(roleDb, { organizationId, initialize: true })
-  const { handle, console: orgConsole, roles } = await createAuthenticatedOrganizationConsole({
-    config, directory, registry: scopedRegistry, inventory: () => inventory, clock, withdrawalStore,
+  const { handle, console: orgConsole, roles, reportControl } = await createAuthenticatedOrganizationConsole({
+    config, directory, registry: scopedRegistry, inventory: () => inventory, clock, withdrawalStore, enableReportControl: true,
   })
   // The console scopes its own reads. Give the roster the same restriction store.
   const { directory: effectiveDirectory } = createWithdrawalScope({
@@ -177,6 +180,7 @@ export async function createWorkspaceFixture(t) {
     roleEndpoint: createWorkspaceRoleEndpoint({ roles, workspaceCurrent }),
     teamEndpoint: createTeamEndpoint({ origin: config.origin, orgConsole, roster }),
     deviceEndpoint: createScopedDeviceEndpoint({ orgConsole, includeReport: true }),
+    reportEndpoint: reportControl,
     alphaReport,
     suspendAlpha() {
       const { revision } = registry.detail(admin, 'alpha').device.reportControl

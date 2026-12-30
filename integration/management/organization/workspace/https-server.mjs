@@ -2,6 +2,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { once } from 'node:events'
 import { fstatSync } from 'node:fs'
 import https from 'node:https'
+import { serveReportControl } from '../report-control/web.mjs'
 import { serveRole } from '../role-withdrawal/web.mjs'
 import { createWorkspaceFixture } from './fixture.mjs'
 import { sessionPath } from './session-headers.mjs'
@@ -57,6 +58,9 @@ function responder(fixture, assets, bootstrap, origin) {
       return await serveRole(req, res, origin, fixture.roleEndpoint)
     }
 
+    if (req.method === 'POST' && req.url === '/synthetic/organization/report-control') {
+      return await serveReportControl(req, res, origin, fixture.reportEndpoint)
+    }
     const asset = assets.get(req.url)
     if (!asset || req.method !== 'GET') return res.writeHead(404).end()
     const lengths = req.headersDistinct['content-length']

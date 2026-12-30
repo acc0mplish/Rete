@@ -9,7 +9,7 @@ const maxAge = 300_000
 const freshAt = now - 1_000
 const permissions = Object.freeze([
   'member.read', 'member.assign', 'member.edit', 'device.read', 'session.run',
-  'policy.release', 'request.approve', 'export', 'role.manage',
+  'policy.release', 'request.approve', 'export', 'role.manage', 'report.manage',
 ])
 const readOnly = new Set(['member.read', 'device.read'])
 const siteId = 'site-a'
@@ -47,9 +47,9 @@ function scope(action, overrides = {}) {
   return deepFreeze({ organizationId, action, siteId, groupId, ...overrides })
 }
 
-test('all nine permissions are granted with explicit permission, correct scope and fresh admin MFA', () => {
-  assert.equal(permissions.length, 9)
-  assert.equal(new Set(permissions).size, 9)
+test('all ten permissions are granted with explicit permission, correct scope and fresh admin MFA', () => {
+  assert.equal(permissions.length, 10)
+  assert.equal(new Set(permissions).size, 10)
   for (const action of permissions) {
     const frozenActor = actor()
     const frozenScope = scope(action)

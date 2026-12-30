@@ -26,8 +26,8 @@ screen and the signed-in workspace at 320px and 1280px. Use an existing
 empty directory.
 
 One HTTPS server binds an ephemeral port on `127.0.0.1` and serves the
-workspace bundle and the team, scoped-device and role endpoints. The three
-handlers share one synthetic directory and withdrawal store. A one-time request
+workspace bundle and the team, scoped-device, role and report endpoints.
+These handlers share one synthetic directory and withdrawal store. A one-time request
 header only issues a launch cookie for `/synthetic/organization/session`.
 That endpoint accepts same-origin POST requests for session checks, login
 and logout. Only explicit login issues the organization cookie. Both cookies
@@ -52,3 +52,10 @@ same run retains the restriction. A fresh runner creates a new test organization
 Run `python3 -B client/tests/browser/check_role_withdrawal.py` to exercise
 the confirmation, receipt and access checks in Chromium. See the
 [withdrawal contract and reproduction steps](../../organization-role-withdrawal.md).
+
+## Device reporting
+
+Open a single device and choose **보고 상태 확인** to review its registration
+generation and reporting status. Pausing or resuming requires a separate
+confirmation. The control only changes acceptance of status reports for the
+current registration. See [reporting controls and verification](../../organization-report-control.md).

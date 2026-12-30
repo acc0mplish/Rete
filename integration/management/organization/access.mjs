@@ -2,7 +2,7 @@ import { isDeviceId, isSiteId } from '../registry/validation.mjs'
 
 const actions = new Set([
   'member.read', 'member.assign', 'member.edit', 'device.read', 'session.run',
-  'policy.release', 'request.approve', 'export', 'role.manage',
+  'policy.release', 'request.approve', 'export', 'role.manage', 'report.manage',
 ])
 const reads = new Set(['member.read', 'device.read'])
 

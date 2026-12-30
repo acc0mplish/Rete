@@ -4,6 +4,7 @@ import { createWorkspaceAccess } from "../../../../management/workspace/access.t
 import { endsWorkspace } from "../../../../management/workspace/model.ts";
 import { createTeamTransport } from "../../../../management/workspace/teamTransport.ts";
 import { OrganizationView } from "../OrganizationView.tsx";
+import { ReportProvider } from "../organizationReportControl/ReportControls.tsx";
 import { RoleProvider } from "../roleWithdrawal/RoleControls.tsx";
 import { DevicePanel, DeviceProvider } from "../scopedDevices/DevicePanel.tsx";
 import { TeamPanel, TeamProvider } from "../teams/TeamPanel.tsx";
@@ -57,7 +58,9 @@ function ReadyWorkspace({ data, onRetry, onLogout }: {
       <div className="org-workspace__panels">
         <div id={deviceTarget} tabIndex={-1}>
           <DeviceProvider transport={devices}>
-            <DevicePanel session={session} />
+            <ReportProvider session={session} onEnded={end}>
+              <DevicePanel session={session} />
+            </ReportProvider>
           </DeviceProvider>
         </div>
         <div id={teamTarget} tabIndex={-1}>
