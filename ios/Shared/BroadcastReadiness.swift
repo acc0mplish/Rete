@@ -8,9 +8,7 @@ enum BroadcastReadiness: Equatable {
         var blocksInput: Bool { self == .localBroadcastViewOnly }
     }
 
-    enum Lifecycle: String, Codable {
-        case starting, running, paused, stopped
-    }
+    enum Lifecycle: String, Codable { case starting, running, paused, stopped }
 
     final class Session {
         let generation: UUID
@@ -44,13 +42,10 @@ enum BroadcastReadiness: Equatable {
         }
     }
 
-    enum Relay: String {
-        case connecting, connected, disconnected
-    }
+    enum Relay: String { case connecting, connected, disconnected }
 
     struct Heartbeat: Codable, Equatable {
-        let generation: UUID
-        let revision: UUID
+        let generation, revision: UUID
         let lifecycle: Lifecycle
         let updated: TimeInterval
     }
@@ -58,9 +53,69 @@ enum BroadcastReadiness: Equatable {
     static let heartbeatInterval: TimeInterval = 2
     static let role = Role.localBroadcastViewOnly
 
-    case unavailable
-    case paused
-    case running(Relay)
+    case unavailable, paused, running(Relay)
+
+    final class AppReader {
+        private let lock = NSLock()
+        private let current: () -> Heartbeat?
+        private let now: () -> TimeInterval
+        private var lastClock: TimeInterval
+        private var watermark: TimeInterval
+        private var seen = Set<UUID>()
+        private var candidate: Heartbeat?
+        private var needsBaseline = true
+
+        init(now: @escaping () -> TimeInterval = { Date().timeIntervalSince1970 },
+             current: @escaping () -> Heartbeat?) {
+            self.current = current
+            self.now = now
+            let launch = now()
+            lastClock = launch
+            watermark = launch
+            if let initial = current() {
+                seen.insert(initial.revision)
+                needsBaseline = false
+            }
+        }
+
+        func readiness(_ h: Heartbeat?, server: String) -> BroadcastReadiness {
+            lock.lock()
+            defer { lock.unlock() }
+            let live = current()
+            let clock = now()
+            guard clock.isFinite else {
+                candidate = nil
+                return .unavailable
+            }
+            if clock < lastClock || !lastClock.isFinite {
+                watermark = clock
+                candidate = nil
+                needsBaseline = true
+            }
+            lastClock = clock
+            guard let live else {
+                candidate = nil
+                return .unavailable
+            }
+            if live != candidate {
+                candidate = nil
+                let unseen = seen.insert(live.revision).inserted
+                guard BroadcastReadiness.matchingHeartbeat(live, current: live, now: clock) != nil else {
+                    return .unavailable
+                }
+                if needsBaseline {
+                    guard h == live else { return .unavailable }
+                    needsBaseline = false
+                    watermark = max(watermark, live.updated)
+                    return .unavailable
+                }
+                guard unseen, live.updated > watermark else { return .unavailable }
+                watermark = live.updated
+                candidate = live
+            }
+            return BroadcastReadiness.evaluate(h, current: live, server: server, now: clock)
+        }
+    }
 
     static func matchingHeartbeat(
         _ snapshot: Heartbeat?, current: Heartbeat?, now: TimeInterval

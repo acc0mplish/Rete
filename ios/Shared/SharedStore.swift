@@ -210,17 +210,12 @@ struct HostLive: Codable, Equatable {
     var watching = false
     var audioActive = false
     var audioFailure: String? = nil
-    var readiness: BroadcastReadiness {
-        BroadcastReadiness.evaluate(
-            heartbeat, current: SharedStore.read(SharedStore.hostHeartbeatFile, as: BroadcastReadiness.Heartbeat.self),
-            server: server, now: Date().timeIntervalSince1970
-        )
-    }
+    private static let reader = BroadcastReadiness.AppReader(current: {
+        SharedStore.read(SharedStore.hostHeartbeatFile, as: BroadcastReadiness.Heartbeat.self)
+    })
+    var readiness: BroadcastReadiness { Self.reader.readiness(heartbeat, server: server) }
     var isLive: Bool { readiness != .unavailable }
-    static func load() -> HostLive? {
-        guard let live = SharedStore.read(SharedStore.hostLiveFile, as: HostLive.self), live.isLive else { return nil }
-        return live
-    }
+    static func load() -> HostLive? { reader.load(SharedStore.read(SharedStore.hostLiveFile, as: HostLive.self)) }
     func save() -> Bool {
         guard let heartbeat else { return false }
         let current = SharedStore.read(SharedStore.hostHeartbeatFile, as: BroadcastReadiness.Heartbeat.self)
@@ -236,6 +231,11 @@ struct HostLive: Codable, Equatable {
         guard let heartbeat, SharedStore.read(SharedStore.hostLiveFile, as: HostLive.self)?.heartbeat == heartbeat else { return }
         let current = SharedStore.read(SharedStore.hostHeartbeatFile, as: BroadcastReadiness.Heartbeat.self)
         observation.publish(session: session, snapshot: heartbeat, current: current, now: Date().timeIntervalSince1970)
+    }
+}
+extension BroadcastReadiness.AppReader {
+    func load(_ live: HostLive?) -> HostLive? {
+        readiness(live?.heartbeat, server: live?.server ?? "") == .unavailable ? nil : live
     }
 }
 /// App 发给广播扩展的命令
