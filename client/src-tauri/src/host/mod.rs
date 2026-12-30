@@ -404,7 +404,7 @@ async fn run(
     // M2 module loader: migrate settings/data revisions and surface
     // `temporarily_unavailable` modules before serving sessions. Seed
     // manifests are revision 0, so this does not create data directories.
-    module_loader::load_startup_manifests();
+    gate.bind_startup_modules(&module_loader::load_startup_manifests());
     // 上次意外退出时虚拟显示器还启用着、防窥撤下的本机显示器还没放回来：先恢复，再接会话
     let _ = tokio::task::spawn_blocking(virtual_display::recover).await;
     let events = Arc::new(TrayStatus {

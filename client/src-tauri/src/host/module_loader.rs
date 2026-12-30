@@ -621,14 +621,13 @@ pub(crate) fn startup_loader() -> Option<ModuleLoader> {
 
 /// Runs the production startup load over the frozen seed manifests.
 ///
-/// Zero-version seed modules initialize without creating data directories.
-/// Any manifest that later bumps a revision without a concrete executor is
-/// marked `temporarily_unavailable` and audited; downgrades default to the
-/// non-destructive read-only policy until per-module downgrade choices are
-/// decided.
-pub(crate) fn load_startup_manifests() {
+/// Seed revisions start at zero. Missing migration executors fail closed and
+/// are audited. Downgrades default to read-only.
+pub(crate) fn load_startup_manifests() -> ModuleLoadReport {
     let Some(loader) = startup_loader() else {
-        return;
+        return ModuleLoadReport {
+            outcomes: Vec::new(),
+        };
     };
     // test-no-terminal builds must not pull the full seed table into the
     // binary: its terminal manifest carries the excluded action strings that
@@ -646,14 +645,15 @@ pub(crate) fn load_startup_manifests() {
         DowngradePolicy::ReadOnly,
         &FailClosedExecutor,
     );
-    for outcome in report.outcomes {
-        if let ModuleLoadStatus::TemporarilyUnavailable { detail } = outcome.status {
+    for outcome in &report.outcomes {
+        if let ModuleLoadStatus::TemporarilyUnavailable { detail } = &outcome.status {
             warn!(
                 module = outcome.module.as_str(),
                 detail, "module is temporarily unavailable"
             );
         }
     }
+    report
 }
 
 fn read_versions(dir: &Path) -> Result<Option<ModuleVersions>, String> {

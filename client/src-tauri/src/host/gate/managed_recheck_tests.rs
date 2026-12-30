@@ -42,6 +42,7 @@ pub(super) fn fixture() -> (DesktopGate, ManagedObserverEvidence) {
             true
         })),
         lifecycle,
+        startup_unavailable: std::sync::OnceLock::new(),
         _test_ledger_dir: None,
     };
     let evidence = ManagedObserverEvidence {

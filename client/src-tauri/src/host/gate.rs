@@ -6,9 +6,11 @@
 //! * 更换控制码时配对码也换一个、配对过的控制端全部忘掉（见 [`DesktopGate::reset`]）。
 
 pub mod managed_recheck;
+mod startup;
 
+use std::collections::HashSet;
 use std::path::Path;
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 use tokio::sync::watch;
 
 use rete_approval::{
@@ -69,6 +71,7 @@ pub struct DesktopGate {
     lifecycle: Arc<LifecycleDispatcher>,
     optional_runtime: Arc<OptionalRuntime>,
     m1: Arc<HostM1>,
+    startup_unavailable: OnceLock<HashSet<String>>,
     #[cfg(test)]
     _test_ledger_dir: Option<TestLedgerDir>,
 }
@@ -229,6 +232,7 @@ impl DesktopGate {
             lifecycle,
             enforcement,
             optional_runtime,
+            startup_unavailable: OnceLock::new(),
             #[cfg(test)]
             _test_ledger_dir: None,
         }
@@ -489,29 +493,15 @@ impl Gate for DesktopGate {
         super::terminal::supported()
     }
 
-    /// Host decisions for session snapshots: the migrated `remote_terminal`
-    /// local policy takes precedence for terminal when disabled (org allow
-    /// cannot override local false); otherwise the verified M1 decision applies.
     fn module_decision(&self, session_id: u64, module: &str) -> Decision {
-        if module == "terminal" && super::terminal::supported() && !super::terminal::allowed() {
-            return Decision::deny(ReasonCode::PolicyDenied);
-        }
-        if module == "display.privacy"
-            && self
-                .hub
-                .borrow()
-                .host
-                .privacy_settings
-                .as_ref()
-                .and_then(|settings| settings.policy)
-                .is_some_and(|policy| policy == config::PrivacyPolicy::Disabled)
+        if self
+            .startup_unavailable
+            .get()
+            .is_some_and(|unavailable| unavailable.contains(module))
         {
-            return Decision::deny(ReasonCode::DisabledLocal);
+            return Decision::deny(ReasonCode::TemporarilyUnavailable);
         }
-        if let Some(decision) = self.optional_runtime.decision_override(module) {
-            return decision;
-        }
-        self.m1.module_decision(session_id, module)
+        self.module_decision_after_startup(session_id, module)
     }
 
     fn extension(&self) -> bool {
@@ -523,6 +513,10 @@ impl Gate for DesktopGate {
         super::capture::window::supported()
     }
 }
+
+#[cfg(test)]
+#[path = "gate/startup_tests.rs"]
+mod startup_tests;
 
 #[cfg(test)]
 mod tests {
