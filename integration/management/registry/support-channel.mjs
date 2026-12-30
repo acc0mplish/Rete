@@ -35,15 +35,27 @@ export function createSupportChannel({ db, scope, evidence, clock, read, consent
     if (typeof kind !== 'string' || !Object.hasOwn(frames, kind)) fail(400, 'invalid-component')
   }
 
+  function requireOwner(state, sessionId) {
+    if (!state.independentHost) return
+    const peer = channels.get(key(sessionId, 'independent-host'))
+    if (!peer?.live() || state.hostOwner?.instance !== peer.instance) fail(409, 'host-unavailable')
+  }
+
   function active(session) {
     const state = read(session)
     if (state.stop !== null || state.grantRevoked) fail(409, 'session-stopping')
+    return state
   }
 
-  function use(actor, requireSession, sessionId, kind, apply) {
+  function use(actor, requireSession, sessionId, kind, apply, independentHost) {
     requireKind(kind)
     const result = evidence.transact(() => {
-      active(requireSession(actor, sessionId))
+      const session = requireSession(actor, sessionId)
+      const state = active(session)
+      if (independentHost !== undefined && (state.independentHost === true) !== independentHost) {
+        fail(409, 'wrong-host-mode')
+      }
+      requireOwner(state, sessionId)
       const channel = channels.get(key(sessionId, kind))
       if (!channel) fail(409, 'channel-closed')
       const time = clock()
@@ -63,6 +75,17 @@ export function createSupportChannel({ db, scope, evidence, clock, read, consent
   }
 
   return {
+    takeFrame,
+    peer(sessionId) {
+      return channels.get(key(sessionId, 'independent-host'))
+    },
+    bindPeer(sessionId, peer) {
+      const id = key(sessionId, 'independent-host')
+      channels.set(id, peer)
+      peer.closed.then(() => {
+        if (channels.get(id) === peer) channels.delete(id)
+      })
+    },
     cleanup(sessionId, effect) {
       for (const kind of effect === 'grant' ? Object.keys(frames) : [effect]) close(sessionId, kind)
     },
@@ -80,7 +103,7 @@ export function createSupportChannel({ db, scope, evidence, clock, read, consent
         requireKind(kind)
         const session = evidence.transact(() => {
           const session = scope.requireOperator(operator, sessionId)
-          active(session)
+          requireOwner(active(session), sessionId)
           if (channels.has(key(sessionId, kind))) fail(409, 'channel-open')
           return session
         })
@@ -88,7 +111,10 @@ export function createSupportChannel({ db, scope, evidence, clock, read, consent
           userId: session.userId, hostId: session.hostId, operation: kind, parameters: {},
         }
         consent.consumeConsent(operator, sessionId, approvalId, action)
-        const { epoch, expiresAt } = evidence.transact(() => evidence.readConsent(approvalId))
+        const { epoch, expiresAt } = evidence.transact(() => {
+          requireOwner(active(session), sessionId)
+          return evidence.readConsent(approvalId)
+        })
         const { port1: sender, port2: receiver } = new MessageChannel()
         sender.unref()
         receiver.unref()
@@ -102,14 +128,18 @@ export function createSupportChannel({ db, scope, evidence, clock, read, consent
         })
       },
       receiveFrame(host, sessionId, kind) {
-        return use(host, scope.requireHost, sessionId, kind, channel => {
-          if (channel.deadline === null) return null
-          const frame = receiveMessageOnPort(channel.receiver)
-          if (!frame) return null
-          channel.deadline = null
-          return frame.message
-        })
+        return takeFrame(host, sessionId, kind, false, frame => frame)
       },
     },
+  }
+
+  function takeFrame(host, sessionId, kind, independentHost, deliver) {
+    return use(host, scope.requireHost, sessionId, kind, channel => {
+      if (channel.deadline === null) return null
+      const frame = receiveMessageOnPort(channel.receiver)
+      if (!frame) return null
+      channel.deadline = null
+      return deliver(frame.message)
+    }, independentHost)
   }
 }

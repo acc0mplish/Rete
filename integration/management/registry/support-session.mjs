@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { createSupportChannel } from './support-channel.mjs'
 import { createSupportConsent } from './support-consent.mjs'
 import { createSupportEvidence } from './support-evidence.mjs'
+import { createSupportHostLifecycle } from './support-host-lifecycle.mjs'
 import { createSupportScope } from './support-scope.mjs'
 import { createSupportTermination } from './support-termination.mjs'
 import { fail } from './validation.mjs'
@@ -19,7 +20,7 @@ function validTime(value) {
 }
 
 export function createSyntheticSupport({
-  db, organizationId, generation, sessions, now = Date.now, monotonicNow = monotonicMilliseconds,
+  db, organizationId, generation, sessions, independentHost = false, now = Date.now, monotonicNow = monotonicMilliseconds,
 }) {
   const scope = createSupportScope({ organizationId, generation, sessions })
   const evidence = createSupportEvidence(db, organizationId, generation, scope.sessions)
@@ -66,11 +67,27 @@ export function createSyntheticSupport({
     }
     return evidence.readSession(session.id)
   }
+  if (independentHost === true) {
+    evidence.transact(() => {
+      for (const session of scope.sessions) {
+        const state = read(session)
+        if (state.independentHost === true) continue
+        if (state.stop !== null) fail(409, 'session-stopping')
+        state.independentHost = true
+        evidence.saveSession(session.id, state)
+      }
+    })
+  }
   const consent = createSupportConsent({ scope, evidence, clock, organizationId, generation })
   const channel = createSupportChannel({ db, scope, evidence, clock, read, consent, organizationId, generation })
+  const { api, settleIndependent } = createSupportTermination({ scope, evidence, read, cleanup: channel.cleanup })
+  const lifecycle = independentHost === true
+    ? createSupportHostLifecycle({ api, settleIndependent, channel, scope, evidence, read, generation, organizationId })
+    : {}
   return {
     ...consent,
     ...channel.api,
-    ...createSupportTermination({ scope, evidence, read, cleanup: channel.cleanup }),
+    ...api,
+    ...lifecycle,
   }
 }

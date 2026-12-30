@@ -1,3 +1,4 @@
+import { matchesOwner } from './support-host-owner.mjs'
 import { randomUUID } from 'node:crypto'
 import { fail } from './validation.mjs'
 
@@ -45,7 +46,7 @@ export function createSupportTermination({ scope, evidence, read, cleanup }) {
     })
   }
 
-  return {
+  const api = {
     listSessions(operator, query) {
       return evidence.transact(() => scope.list(operator, query).map(session => {
         const { id, siteId, transport } = session
@@ -88,27 +89,13 @@ export function createSupportTermination({ scope, evidence, read, cleanup }) {
     receiveStop(host, sessionId, stopId, component) {
       return withStop(host, scope.requireHost, sessionId, stopId, (state, stop) => {
         if (component !== undefined && !components.includes(component)) fail(400, 'invalid-component')
-        // Legacy receipts lack component evidence and must be reissued after a scoped host read.
-        if (!stop.effects) {
-          stop.effects = {}
-          stop.receipt = null
-          if (stop.state === 'terminated') stop.state = 'pending'
-        }
-        for (const effect of component === undefined ? components : [component]) {
-          if (confirmed(state, effect)) continue
-          if (Object.hasOwn(stop.effects, effect)) fail(503, 'evidence-unavailable')
-          cleanup(sessionId, effect)
-          if (effect === 'grant') state.grantRevoked = true
-          else state[effect] = false
-          stop.effects[effect] = randomUUID()
-        }
-        if (components.every(effect => confirmed(state, effect))) stop.receipt ??= randomUUID()
-        else if (component !== undefined) stop.state = 'pending'
-        return { stopId, receipt: stop.receipt }
+        if (state.independentHost === true) fail(409, 'independent-host-required')
+        return recordCleanup(sessionId, stopId, state, stop, component)
       })
     },
     confirmStop(operator, sessionId, reply) {
       return withStop(operator, scope.requireOperator, sessionId, reply?.stopId, (state, stop) => {
+        if (state.independentHost === true) fail(409, 'independent-host-required')
         if (!stop.receipt || stop.receipt !== reply.receipt ||
             !components.every(component => confirmed(state, component))) fail(409, 'unverified-stop')
         stop.state = 'terminated'
@@ -116,4 +103,39 @@ export function createSupportTermination({ scope, evidence, read, cleanup }) {
       })
     },
   }
+
+  function recordCleanup(sessionId, stopId, state, stop, component) {
+    // Legacy receipts lack component evidence and must be reissued after a scoped host read.
+    if (!stop.effects) {
+      stop.effects = {}
+      stop.receipt = null
+      if (stop.state === 'terminated') stop.state = 'pending'
+    }
+    for (const effect of component === undefined ? components : [component]) {
+      if (confirmed(state, effect)) continue
+      if (Object.hasOwn(stop.effects, effect)) fail(503, 'evidence-unavailable')
+      cleanup(sessionId, effect)
+      if (effect === 'grant') state.grantRevoked = true
+      else state[effect] = false
+      stop.effects[effect] = randomUUID()
+    }
+    if (components.every(effect => confirmed(state, effect))) stop.receipt ??= randomUUID()
+    else if (component !== undefined) stop.state = 'pending'
+    return { stopId, receipt: stop.receipt }
+  }
+
+  function settleIndependent(operator, host, sessionId, reply, verifyLive) {
+    return withStop(operator, scope.requireOperator, sessionId, reply.stopId, (state, stop) => {
+      scope.requireHost(host, sessionId)
+      if (state.independentHost !== true || !verifyLive() ||
+          !matchesOwner(state.hostOwner, reply, sessionId)) fail(409, 'unverified-stop')
+      stop.hostReceipt = { ...state.hostOwner, stopId: stop.id }
+      recordCleanup(sessionId, reply.stopId, state, stop)
+      stop.receipt = reply.attempt
+      stop.state = 'terminated'
+      return stopStatus(stop)
+    })
+  }
+
+  return { api, settleIndependent }
 }
