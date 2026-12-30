@@ -225,6 +225,10 @@
   color: #ff8a7d;
   font-size: 12.5px;
   line-height: 1.4;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .compact-connect .field-hint {
@@ -232,12 +236,21 @@
   color: #8b9ab0;
   font-size: 12px;
   line-height: 1.45;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .compact-connect .alert.bad {
   margin: 0;
   border-radius: 9px;
   font-size: 12.5px;
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .compact-connect .pairing-field {
@@ -289,6 +302,7 @@
 }
 
 .compact-segment button {
+  min-width: 0;
   min-height: 38px;
   padding: 0 10px;
   background: transparent;
@@ -298,6 +312,9 @@
   font: inherit;
   font-size: 13.5px;
   font-weight: 600;
+  line-height: 1.25;
+  white-space: normal;
+  overflow-wrap: anywhere;
   cursor: pointer;
   transition: background 0.15s ease, color 0.15s ease;
 }
@@ -347,12 +364,22 @@
   font-weight: 600;
   line-height: 1.2;
   text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: normal;
   cursor: pointer;
   transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 
 .compact-pills button svg {
   flex: none;
+}
+
+/* Connect column narrower than 390px: four mode pills wrap into 2x2. */
+@container rete-connect (max-width: 389.98px) {
+  .compact-pills {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .compact-pills button:hover:not(:disabled):not(.is-selected) {
@@ -385,18 +412,28 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
 }
 
 .compact-extension .resolution-field {
   margin: 0;
+  min-width: 0;
+  max-width: 100%;
   padding: 0 12px;
   background: #101927;
   border: 1px solid #1e2b40;
   border-radius: 10px;
 }
 
+.compact-extension .resolution-field :is(select, input, button) {
+  min-width: 0;
+  max-width: 100%;
+}
+
 /* 高级设置折叠区 */
 .compact-advanced {
+  min-width: 0;
+  max-width: 100%;
   background: #101927;
   border: 1px solid #1e2b40;
   border-radius: 11px;
@@ -448,7 +485,9 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
+  min-width: 0;
   padding: 13px;
+  overflow-wrap: anywhere;
 }
 
 .compact-advanced-body .field {
@@ -456,32 +495,44 @@
   flex-direction: column;
   gap: 8px;
   margin: 0;
+  min-width: 0;
 }
 
 .compact-advanced-body .field-label {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 4px 8px;
+  min-width: 0;
   color: #a9b8cc;
   font-size: 12.5px;
   font-weight: 600;
+}
+
+.compact-advanced-body :is(select, input, textarea, button) {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .compact-advanced-body .codec-hint {
   color: #8b9ab0;
   font-size: 11.5px;
   font-weight: 500;
+  overflow-wrap: anywhere;
 }
 
 .compact-advanced-body .terminal-explainer {
   margin: 0;
+  min-width: 0;
   padding: 10px 12px;
   background: #121c2b;
   border: 1px solid #1e2b40;
   border-radius: 9px;
   color: #a9b8cc;
   font-size: 12.5px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 /* 取消、待处理与服务端提示 */
@@ -511,9 +562,11 @@
 
 .compact-connect .server-note {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
+  min-width: 0;
+  max-width: 100%;
   margin: 0;
   padding: 9px 11px;
   background: #1a1810;
@@ -522,6 +575,14 @@
   color: #ffca7a;
   font-size: 12px;
   line-height: 1.4;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.compact-connect .server-note > :not(.text-btn) {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .compact-connect .server-note .text-btn {
@@ -549,6 +610,24 @@
     width: 100%;
     padding: 18px 14px 16px;
     border-radius: 12px;
+  }
+}
+
+/* Short desktop heights: tighten vertical rhythm, never clip content. */
+@media (max-height: 620px) {
+  .connect-card.compact-connect {
+    padding-top: 16px;
+    padding-bottom: 16px;
+    gap: 10px;
+  }
+
+  .compact-connect .compact-form {
+    gap: 10px;
+  }
+
+  .compact-advanced-body {
+    gap: 10px;
+    padding: 11px;
   }
 }
 

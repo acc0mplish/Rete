@@ -870,7 +870,7 @@
   min-height: 0;
 }
 
-@media (max-width: 980px) {
+@media (max-width: 759.99px) {
   .rete-pro {
     flex-direction: column;
   }

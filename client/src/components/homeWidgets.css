@@ -76,6 +76,10 @@
 }
 .rete-main-grid.swapped .rete-col-host { order: 2; }
 .rete-main-grid.swapped .rete-col-connect { order: 1; }
+.rete-col-connect {
+  container-type: inline-size;
+  container-name: rete-connect;
+}
 .rete-history[hidden] { display: none; }
 
 /*
@@ -117,7 +121,7 @@
 .home.rete-next .rete-main-grid.rete-main-grid.single {
   grid-template-columns: minmax(0, 1fr);
 }
-.home.rete-next .rete-main-grid > .rete-col { min-width: 0; }
+.home.rete-next .rete-main-grid > .rete-col { min-width: 0; min-height: 0; }
 .home.rete-next .rete-main .card,
 .home.rete-next .rete-main .card.card {
   padding: 0;
@@ -160,9 +164,37 @@
   line-height: 1.5;
   color: var(--rh-muted, rgb(139 151 171));
 }
-@media (max-width: 860px) {
+/*
+ * Under 1240px the two columns stay side by side: the host/invitation column
+ * narrows fluidly (~220px at 780) while the connect column keeps a sufficient
+ * minimum, then both grow back to equal at 1100px. >=1240px keeps 40/40/944.
+ */
+@media (max-width: 1239.98px) {
+  .home.rete-next .rete-main.rete-main {
+    --rete-pad-x: clamp(14px, calc(6vw - 34px), 40px);
+    --rete-gap: clamp(16px, calc(7.5vw - 42.5px), 40px);
+    --rete-aside-track: min(calc(100% - var(--rete-gap) - 340px), calc((100% - var(--rete-gap)) / 2));
+    padding: 24px var(--rete-pad-x);
+  }
+}
+@media (min-width: 760px) and (max-width: 1239.98px) {
+  .home.rete-next .rete-main-grid.rete-main-grid {
+    grid-template-columns: var(--rete-aside-track) minmax(320px, 1fr);
+    gap: var(--rete-gap);
+  }
+  .home.rete-next .rete-main-grid.rete-main-grid.swapped {
+    grid-template-columns: minmax(320px, 1fr) var(--rete-aside-track);
+  }
+}
+@media (max-width: 759.98px) {
   .home.rete-next .rete-main-grid.rete-main-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-height: 620px) {
+  .home.rete-next .rete-main.rete-main {
+    padding-top: 16px;
+    padding-bottom: 16px;
   }
 }
 
@@ -192,7 +224,7 @@ html:root[data-theme="light"] .home.rete-next .rete-main.rete-main {
   background: var(--rh-bg);
   background-image: none;
 }
-@media (max-width: 860px) {
+@media (max-width: 759.98px) {
   html:root .home.rete-next .rete-pro .rete-main {
     padding: 16px 12px;
   }

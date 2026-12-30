@@ -128,19 +128,34 @@
   }
 }
 
-@media (min-width: 1024px) {
+/* Two columns from 760px: rail is 220px at 780px growing to 316px at 1060px; gap and page padding grow 20px -> 32px over the same span,
+   so >=1060px resolves to the exact 316 + 32 + 648 = 996px reference frame. The right column is the flexible, min-width: 0 track. */
+@media (min-width: 760px) {
+  .home.rete-next .simple-home {
+    --simple-pad: clamp(20px, calc(20px + (100vw - 780px) * 3 / 70), 32px);
+    --simple-gap: var(--simple-pad);
+    --simple-rail: clamp(220px, calc(220px + (100vw - 780px) * 12 / 35), 316px);
+    padding: var(--simple-pad);
+  }
   .home.rete-next .simple-home-panel {
     flex-direction: row;
-    gap: 32px;
+    max-width: 996px;
+    gap: var(--simple-gap);
   }
   .home.rete-next .simple-home-devices {
-    flex: 0 0 316px;
-    width: 316px;
-    max-height: none;
+    flex: 0 0 auto;
+    width: var(--simple-rail);
+    min-width: 0;
+    /* Bounded to the visible viewport so short windows scroll the device list inside the rail instead of growing the page. */
+    max-height: calc(100vh - var(--simple-pad) * 2);
     align-self: stretch;
   }
   .home.rete-next .simple-home-connect {
-    justify-content: center;
+    flex: 1 0 0;
+    min-width: 0;
+    /* Center only while the form fits; safe centering falls back to flex-start so tall forms never clip above the scrollport. */
+    justify-content: flex-start;
+    justify-content: safe center;
   }
 }
 
@@ -1058,10 +1073,11 @@
   font-size: 12.5px;
 }
 
-/* ---------- Small screens: stack the columns and keep both lists bounded ---------- */
-@media (max-width: 1023px) {
+/* ---------- Small screens (<760px): stack the columns, form first, and keep both lists bounded ---------- */
+@media (max-width: 759.98px) {
   .home.rete-next .simple-home-connect {
     flex: none;
+    order: -1;
   }
 }
 
@@ -1189,5 +1205,36 @@
   .home.rete-next .simple-home *::after {
     animation-duration: 0.001ms !important;
     transition-duration: 0.001ms !important;
+  }
+}
+/* Small-rail DeviceList header: stack the command palette below the title. */
+.home.rete-next .simple-home-devices {
+  container-name: simple-devices;
+  container-type: inline-size;
+}
+@container simple-devices (max-width: 299.98px) {
+  .home.rete-next .simple-home .devices .card-head:has(> .ghost-btn[aria-haspopup="dialog"]) {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 8px; height: auto; padding-block: 6px;
+  }
+  .home.rete-next .simple-home .devices .card-head:has(> .ghost-btn[aria-haspopup="dialog"]) > .card-title {
+    grid-column: 1; grid-row: 1; min-width: 0; max-width: 100%; flex-wrap: wrap; white-space: normal; text-wrap: wrap; overflow-wrap: anywhere;
+  }
+  .home.rete-next .simple-home .devices .card-head:has(> .ghost-btn[aria-haspopup="dialog"]) > .icon-btn { grid-column: 2; grid-row: 1; justify-self: end; }
+  .home.rete-next .simple-home .devices .card-head:has(> .ghost-btn[aria-haspopup="dialog"]) > .ghost-btn[aria-haspopup="dialog"] {
+    grid-column: 1 / -1; grid-row: 2; justify-self: start; max-width: 100%; min-width: 0; height: auto; margin: 0; padding-block: 4px;
+    white-space: normal; text-wrap: wrap; overflow-wrap: anywhere; text-align: left; line-height: 1.3;
+  }
+}
+@container simple-devices (min-width: 300px) and (max-width: 319.98px) {
+  .home.rete-next:lang(en) .simple-home .devices .card-head:has(> .ghost-btn[aria-haspopup="dialog"]) {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 8px; height: auto; padding-block: 6px;
+  }
+  .home.rete-next:lang(en) .simple-home .devices .card-head:has(> .ghost-btn[aria-haspopup="dialog"]) > .card-title {
+    grid-column: 1; grid-row: 1; min-width: 0; max-width: 100%; flex-wrap: wrap; white-space: normal; text-wrap: wrap; overflow-wrap: anywhere;
+  }
+  .home.rete-next:lang(en) .simple-home .devices .card-head:has(> .ghost-btn[aria-haspopup="dialog"]) > .icon-btn { grid-column: 2; grid-row: 1; justify-self: end; }
+  .home.rete-next:lang(en) .simple-home .devices .card-head:has(> .ghost-btn[aria-haspopup="dialog"]) > .ghost-btn[aria-haspopup="dialog"] {
+    grid-column: 1 / -1; grid-row: 2; justify-self: start; max-width: 100%; min-width: 0; height: auto; margin: 0; padding-block: 4px;
+    white-space: normal; text-wrap: wrap; overflow-wrap: anywhere; text-align: left; line-height: 1.3;
   }
 }
