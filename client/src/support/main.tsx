@@ -1,4 +1,4 @@
-import { StrictMode, useEffect, useId, useRef, useState } from "react";
+import { StrictMode, useEffect, useRef, useState } from "react";
 import type { FormEvent, MouseEvent } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
@@ -8,8 +8,11 @@ import { FALLBACK_PRODUCT_NAME } from "../lib/app-info";
 import "../components/reteDesign.css";
 import "./portal.css";
 import "./supportBrand.css";
+import "./referenceParity.css";
+import { FruitIllustration } from "../customer/FruitIllustrations";
 
 type Lang = "ko" | "en";
+type Theme = "dark" | "light";
 type FruitId = "apple" | "banana" | "peach" | "grape" | "pineapple";
 type PlatformId = "windows" | "macos" | "linux";
 type FieldKey = "name" | "agentCode" | "note";
@@ -20,6 +23,7 @@ const LANG_KEY = "rete.support.lang";
 const FRUITS: readonly FruitId[] = ["apple", "banana", "peach", "grape", "pineapple"];
 const PLATFORMS: readonly PlatformId[] = ["windows", "macos", "linux"];
 const LANG_OPTIONS: readonly Lang[] = ["ko", "en"];
+const THEME_OPTIONS: readonly Theme[] = ["dark", "light"];
 const FIELD_ORDER: readonly FieldKey[] = ["name", "agentCode", "note"];
 const BRAND_NAME = brandDisplayName(FALLBACK_PRODUCT_NAME);
 const MAX_NAME = 40;
@@ -46,6 +50,8 @@ interface PortalCopy {
   customerClient: string;
   languageLabel: string;
   langNames: Record<Lang, string>;
+  themeLabel: string;
+  themeNames: Record<Theme, string>;
   hero: {
     eyebrow: string;
     title: string;
@@ -106,6 +112,8 @@ const COPY: Record<Lang, PortalCopy> = {
     customerClient: "고객 클라이언트",
     languageLabel: "언어 선택",
     langNames: { ko: "한국어", en: "English" },
+    themeLabel: "화면 테마",
+    themeNames: { dark: "다크", light: "라이트" },
     hero: {
       eyebrow: `${BRAND_NAME} 고객지원 미리보기 · 접수 서버 연결 전`,
       title: "어떤 도움이 필요하신가요?",
@@ -218,6 +226,8 @@ const COPY: Record<Lang, PortalCopy> = {
     customerClient: "Customer client",
     languageLabel: "Choose language",
     langNames: { ko: "한국어", en: "English" },
+    themeLabel: "Color theme",
+    themeNames: { dark: "Dark", light: "Light" },
     hero: {
       eyebrow: `${BRAND_NAME} Support preview · intake server not connected yet`,
       title: "What can we help you with?",
@@ -416,6 +426,23 @@ function IconDownload({ className }: IconProps) {
   );
 }
 
+function IconSun({ className }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true" focusable="false">
+      <circle cx="12" cy="12" r="4.2" />
+      <path d="M12 2.8v2.2M12 19v2.2M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M2.8 12H5M19 12h2.2M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6" />
+    </svg>
+  );
+}
+
+function IconMoon({ className }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true" focusable="false">
+      <path d="M20.2 14.8A8.4 8.4 0 0 1 9.2 3.8a8.4 8.4 0 1 0 11 11Z" />
+    </svg>
+  );
+}
+
 function IconClient({ className }: IconProps) {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true" focusable="false">
@@ -455,217 +482,11 @@ function PlatformIcon({ platform, className }: IconProps & { platform: PlatformI
   );
 }
 
-function FruitArt({ fruit, className }: IconProps & { fruit: FruitId }) {
-  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
-
-  if (fruit === "apple") {
-    return (
-      <svg viewBox="0 0 96 96" className={className} aria-hidden="true" focusable="false">
-        <defs>
-          <radialGradient id={`${uid}-apple`} cx="34%" cy="28%" r="78%">
-            <stop offset="0%" stopColor="#ff9a86" />
-            <stop offset="42%" stopColor="#ee3b46" />
-            <stop offset="100%" stopColor="#9d1424" />
-          </radialGradient>
-          <linearGradient id={`${uid}-leaf`} x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#8ef0a0" />
-            <stop offset="100%" stopColor="#1a8a45" />
-          </linearGradient>
-        </defs>
-        <ellipse cx="48" cy="84" rx="23" ry="5" fill="#000000" opacity="0.28" />
-        <path d="M47 31c-3-8 0-15 7-19" fill="none" stroke="#8a5a2c" strokeWidth="4.2" strokeLinecap="round" />
-        <path d="M52 20c6-8 18-8 22 2-7 5-16 4-22-2Z" fill={`url(#${uid}-leaf)`} />
-        <path
-          d="M48 33c-9-7-25-4-28 13-3 19 10 38 24 38 2.2 0 3-2.5 4-2.5s1.8 2.5 4 2.5c14 0 27-19 24-38-3-17-19-20-28-13Z"
-          fill={`url(#${uid}-apple)`}
-        />
-        <path d="M39 34c4 2 8 3 12 1" fill="none" stroke="#7a1020" strokeWidth="2.4" strokeLinecap="round" opacity="0.45" />
-        <ellipse cx="34" cy="49" rx="6.5" ry="11" transform="rotate(-20 34 49)" fill="#ffffff" opacity="0.28" />
-        <circle cx="31" cy="63" r="2.2" fill="#ffffff" opacity="0.35" />
-        <path d="M65 47c4 8 2 19-5 26" fill="none" stroke="#ffc4bb" strokeWidth="2.2" strokeLinecap="round" opacity="0.4" />
-      </svg>
-    );
-  }
-
-  if (fruit === "banana") {
-    return (
-      <svg viewBox="0 0 96 96" className={className} aria-hidden="true" focusable="false">
-        <defs>
-          <linearGradient id={`${uid}-front`} x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#fff7b0" />
-            <stop offset="48%" stopColor="#ffd83d" />
-            <stop offset="100%" stopColor="#d99a0b" />
-          </linearGradient>
-          <linearGradient id={`${uid}-back`} x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#f2c230" />
-            <stop offset="100%" stopColor="#b97a0a" />
-          </linearGradient>
-        </defs>
-        <ellipse cx="50" cy="84" rx="27" ry="5" fill="#000000" opacity="0.26" />
-        <path
-          d="M58 24c12 18 6 42-20 52-6 2-12 2-15-1 4-6 21-13 25-31 2-8 5-15 10-20Z"
-          fill={`url(#${uid}-back)`}
-        />
-        <path
-          d="M66 16c18 18 16 50-18 64-14 5-30 4-34-3-1-3 3-5 9-4 25 4 45-15 41-45Z"
-          fill={`url(#${uid}-front)`}
-        />
-        <path d="M65 13l8 4-2 7-8-5Z" fill="#5f3d12" />
-        <path d="M68 34c2 18-8 34-31 42" fill="none" stroke="#fffbd6" strokeWidth="3.2" strokeLinecap="round" opacity="0.72" />
-        <path d="M72 40c2 17-9 33-30 41" fill="none" stroke="#b97a0a" strokeWidth="1.8" strokeLinecap="round" opacity="0.38" />
-        <circle cx="15" cy="77" r="2.8" fill="#5f3d12" />
-      </svg>
-    );
-  }
-
-  if (fruit === "peach") {
-    return (
-      <svg viewBox="0 0 96 96" className={className} aria-hidden="true" focusable="false">
-        <defs>
-          <radialGradient id={`${uid}-left`} cx="34%" cy="30%" r="76%">
-            <stop offset="0%" stopColor="#fff0cf" />
-            <stop offset="36%" stopColor="#ffb27a" />
-            <stop offset="74%" stopColor="#ff7f8f" />
-            <stop offset="100%" stopColor="#d93a5c" />
-          </radialGradient>
-          <radialGradient id={`${uid}-right`} cx="62%" cy="30%" r="74%">
-            <stop offset="0%" stopColor="#fff3d6" />
-            <stop offset="40%" stopColor="#ff9aa8" />
-            <stop offset="82%" stopColor="#ef4e6e" />
-            <stop offset="100%" stopColor="#b81f45" />
-          </radialGradient>
-          <linearGradient id={`${uid}-leaf`} x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#8ef0a0" />
-            <stop offset="100%" stopColor="#1a8a45" />
-          </linearGradient>
-        </defs>
-        <ellipse cx="48" cy="87" rx="23" ry="4.5" fill="#000000" opacity="0.26" />
-        <path d="M47 28C38 14 22 14 19 25c10 7 21 7 28 3Z" fill={`url(#${uid}-leaf)`} />
-        <path d="M49 28c9-16 26-15 29-4-9 7-22 8-29 4Z" fill={`url(#${uid}-leaf)`} />
-        <path d="M48 31V15" stroke="#7a4e23" strokeWidth="4" strokeLinecap="round" />
-        <path
-          d="M48 28C33 21 16 33 18 53c2 19 19 31 30 32 11-1 28-13 30-32 2-20-15-32-30-25Z"
-          fill={`url(#${uid}-left)`}
-        />
-        <path
-          d="M49 29c13-5 30 5 30 25 0 17-16 30-31 31 9-14 12-37 1-56Z"
-          fill={`url(#${uid}-right)`}
-          opacity="0.9"
-        />
-        <path d="M49 32c7 18 6 36 0 51" fill="none" stroke="#9c1838" strokeWidth="2" strokeLinecap="round" opacity="0.35" />
-        <ellipse cx="34" cy="47" rx="7" ry="12" transform="rotate(-16 34 47)" fill="#fff7e6" opacity="0.5" />
-        <circle cx="62" cy="45" r="4" fill="#ffffff" opacity="0.28" />
-      </svg>
-    );
-  }
-
-  if (fruit === "grape") {
-    const berries: readonly [number, number, number][] = [
-      [37, 43, 10.5],
-      [48, 43, 11],
-      [59, 43, 10.5],
-      [30, 55, 10.5],
-      [41, 55, 11],
-      [52, 55, 10.5],
-      [63, 55, 10],
-      [36, 67, 10.5],
-      [47, 67, 11],
-      [58, 67, 10.5],
-      [47, 79, 10],
-    ];
-    return (
-      <svg viewBox="0 0 96 96" className={className} aria-hidden="true" focusable="false">
-        <defs>
-          <radialGradient id={`${uid}-deep`} cx="34%" cy="28%" r="76%">
-            <stop offset="0%" stopColor="#c79bf7" />
-            <stop offset="40%" stopColor="#7c3aed" />
-            <stop offset="84%" stopColor="#4c1d95" />
-            <stop offset="100%" stopColor="#2a0a5c" />
-          </radialGradient>
-          <radialGradient id={`${uid}-berry`} cx="32%" cy="26%" r="78%">
-            <stop offset="0%" stopColor="#e2c8ff" />
-            <stop offset="38%" stopColor="#a15cf0" />
-            <stop offset="82%" stopColor="#6d28b8" />
-            <stop offset="100%" stopColor="#3b0f78" />
-          </radialGradient>
-          <linearGradient id={`${uid}-leaf`} x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#86e89a" />
-            <stop offset="100%" stopColor="#177a3c" />
-          </linearGradient>
-        </defs>
-        <ellipse cx="48" cy="89" rx="21" ry="4.5" fill="#000000" opacity="0.26" />
-        <path d="M48 29c0-8 2-14 7-18" fill="none" stroke="#7a4e23" strokeWidth="4" strokeLinecap="round" />
-        <path d="M54 16c8-4 13 3 8 8-3 3-8 0-5-4" fill="none" stroke="#2f9d55" strokeWidth="2.4" strokeLinecap="round" />
-        <path d="M47 27C36 14 20 16 16 27c9 5 20 5 31 0Z" fill={`url(#${uid}-leaf)`} />
-        <path d="M44 26c-8-2-16-2-23 0" fill="none" stroke="#14682f" strokeWidth="1.6" strokeLinecap="round" />
-        {berries.map(([cx, cy, r], index) => (
-          <g key={index}>
-            <circle cx={cx} cy={cy} r={r} fill={`url(#${uid}-${cy < 56 ? "deep" : "berry"})`} />
-            <ellipse
-              cx={cx - r * 0.34}
-              cy={cy - r * 0.36}
-              rx={r * 0.28}
-              ry={r * 0.18}
-              transform={`rotate(-30 ${cx - r * 0.34} ${cy - r * 0.36})`}
-              fill="#ffffff"
-              opacity={cy < 56 ? 0.28 : 0.44}
-            />
-          </g>
-        ))}
-      </svg>
-    );
-  }
-
-  return (
-    <svg viewBox="0 0 96 96" className={className} aria-hidden="true" focusable="false">
-      <defs>
-        <radialGradient id={`${uid}-body`} cx="38%" cy="30%" r="76%">
-          <stop offset="0%" stopColor="#fff08a" />
-          <stop offset="45%" stopColor="#f7b81e" />
-          <stop offset="100%" stopColor="#c7770a" />
-        </radialGradient>
-        <linearGradient id={`${uid}-crown`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#9bf2a8" />
-          <stop offset="55%" stopColor="#1f8a43" />
-          <stop offset="100%" stopColor="#0f5a2b" />
-        </linearGradient>
-        <clipPath id={`${uid}-clip`}>
-          <rect x="25" y="34" width="46" height="52" rx="21" />
-        </clipPath>
-      </defs>
-      <ellipse cx="48" cy="88" rx="22" ry="4.5" fill="#000000" opacity="0.26" />
-      <path d="M48 36C42 24 32 17 22 18c6 8 13 14 18 21Z" fill="#167a3a" />
-      <path d="M48 36c6-12 16-19 26-18-6 8-13 14-18 21Z" fill="#167a3a" />
-      <path d="M48 36C40 22 40 10 48 5c8 5 8 17 0 31Z" fill={`url(#${uid}-crown)`} />
-      <path d="M43 37C35 28 27 26 21 30c6 5 13 8 20 10Z" fill="#2fa457" />
-      <path d="M53 37c8-9 16-11 22-7-6 5-13 8-20 10Z" fill="#2fa457" />
-      <rect x="25" y="34" width="46" height="52" rx="21" fill={`url(#${uid}-body)`} />
-      <g clipPath={`url(#${uid}-clip)`} stroke="#8f4f08" strokeWidth="1.5" strokeLinecap="round" opacity="0.45">
-        <path d="M30 44 72 78" />
-        <path d="M43 36 78 68" />
-        <path d="M27 60 62 86" />
-        <path d="M74 44 32 78" />
-        <path d="M61 36 26 68" />
-        <path d="M77 60 42 86" />
-      </g>
-      <g fill="#fff6b8" opacity="0.65">
-        <circle cx="45" cy="50" r="2" />
-        <circle cx="57" cy="52" r="1.8" />
-        <circle cx="39" cy="61" r="1.6" />
-        <circle cx="52" cy="64" r="2" />
-        <circle cx="64" cy="62" r="1.6" />
-        <circle cx="47" cy="74" r="1.6" />
-        <circle cx="59" cy="74" r="1.5" />
-      </g>
-      <ellipse cx="38" cy="51" rx="4.5" ry="11" transform="rotate(-8 38 51)" fill="#ffffff" opacity="0.25" />
-    </svg>
-  );
-}
-
 const handoff = consumePortalHandoff();
 
 function SupportPortal() {
   const [lang, setLang] = useState<Lang>(() => handoff?.lang ?? detectInitialLanguage());
+  const [theme, setTheme] = useState<Theme>("dark");
   const [fruit, setFruit] = useState<FruitId>(handoff?.topic ?? "apple");
   const [values, setValues] = useState<FormValues>(EMPTY_VALUES);
   const [errors, setErrors] = useState<FieldErrors>({});
@@ -767,7 +588,7 @@ function SupportPortal() {
   };
 
   return (
-    <div data-testid="customer-support-portal" className="rete-public">
+    <div data-testid="customer-support-portal" className="rete-public" data-theme={theme}>
       <header className="rp-header">
         <div className="rp-header-inner">
           <a className="rp-brand" href="./" aria-label={copy.brandHomeLabel} onClick={guardInternalNavigation}>
@@ -788,6 +609,7 @@ function SupportPortal() {
                 className="rp-btn rp-btn-ghost rp-handoff"
                 href={portalLink("customer", fruit, lang)}
                 data-testid="open-customer-client"
+                aria-label={copy.customerClient}
                 onClick={guardInternalNavigation}
               >
                 <IconClient />
@@ -808,6 +630,24 @@ function SupportPortal() {
                   onClick={() => setLang(option)}
                 >
                   {copy.langNames[option]}
+                </button>
+              ))}
+            </div>
+
+            <div className="rp-lang rp-theme" role="group" aria-label={copy.themeLabel}>
+              {THEME_OPTIONS.map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  data-testid={`theme-${option}`}
+                  className="rp-lang-btn rp-theme-btn"
+                  aria-pressed={theme === option}
+                  aria-label={`${copy.themeLabel}: ${copy.themeNames[option]}`}
+                  title={copy.themeNames[option]}
+                  onClick={() => setTheme(option)}
+                >
+                  {option === "dark" ? <IconMoon /> : <IconSun />}
+                  <span className="rp-theme-label">{copy.themeNames[option]}</span>
                 </button>
               ))}
             </div>
@@ -850,7 +690,7 @@ function SupportPortal() {
                   onClick={() => selectFruit(fruitId)}
                 >
                   <span className="rp-fruit-art">
-                    <FruitArt fruit={fruitId} />
+                    <FruitIllustration fruit={fruitId} className="rp-fruit-svg" />
                     {isSelected ? (
                       <span className="rp-fruit-check" aria-hidden="true">
                         <IconCheck />
@@ -881,7 +721,7 @@ function SupportPortal() {
           <div className="rp-request-grid">
             <div className="rp-summary">
               <span className="rp-art-frame">
-                <FruitArt fruit={fruit} />
+                <FruitIllustration fruit={fruit} className="rp-art-svg" />
               </span>
               <p className="rp-kicker">
                 {copy.request.summaryKicker} · {topic.name}
