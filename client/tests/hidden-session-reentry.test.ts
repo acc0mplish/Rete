@@ -130,6 +130,7 @@ test("production store validates hidden sessions on navigation, restore and dupl
     const terminal: TerminalSession = Object.assign(Object.create(module.TerminalSession.prototype), identity, {
       id: "terminal", kind: "terminal", termState: "open", termError: null, inputRevision: 0,
       term: { blur() {}, paste() { assert.fail("hidden paste"); } }, refit() {}, dispose() {},
+      listeners: new Set<() => void>(), version: 0, tabHidden: false,
     });
     store.add(terminal); store.parkTab(terminal); terminal.paste("blocked");
     for (const change of [

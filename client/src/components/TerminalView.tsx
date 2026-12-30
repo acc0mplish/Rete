@@ -14,6 +14,7 @@ import { FONT_SIZES, termErrorText, type TerminalSession } from "../lib/terminal
 import { IconInfo, IconPlus, IconPower, IconRefresh, IconTerminal, IconTrash, IconWarn } from "./Icons";
 import { FullscreenControls, SessionToolbar } from "./SessionToolbar";
 import { SessionOverlay } from "./SessionOverlay";
+import { TerminalComparison } from "./TerminalComparison";
 
 const redesign = import.meta.env.VITE_RETE_REDESIGN === "1";
 const TerminalDraft = import.meta.env.VITE_RETE_LOCAL_SNIPPETS === "1"
@@ -205,6 +206,7 @@ export function TerminalView({ s, powerBinding, powerOwner }: {
 
       <div className="stage term-stage">
         <TermHost s={s} />
+        {redesign && !immersive && live && s.termState === "open" && <TerminalComparison current={s} />}
 
         {live && s.termState === "choosing" && (
           <div className="stage-overlay">

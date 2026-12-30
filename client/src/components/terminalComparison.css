@@ -1,0 +1,52 @@
+/* Terminal comparison toolbar and split output preview. */
+.term-compare {
+  position: absolute; inset: 0; z-index: 4; display: flex; flex-direction: column;
+  min-width: 0; color: #eef3fb; pointer-events: none;
+}
+.term-compare-bar {
+  flex: 0 0 42px; display: flex; align-items: center; gap: 8px; width: 100%;
+  min-width: 0; height: 42px; padding: 0 8px; box-sizing: border-box;
+  background: #141a27; border-bottom: 1px solid #3c4960; pointer-events: auto;
+}
+.term-compare [data-testid="terminal-compare-select"] {
+  flex: 0 1 420px; min-width: 0; max-width: 100%; height: 30px; padding: 0 8px;
+  border: 1px solid #56647f; border-radius: 6px; background: #1b2334;
+  color: #f5f8ff; font: inherit; font-size: 13px; color-scheme: dark;
+}
+.term-compare [data-testid="terminal-compare-close"] {
+  flex: none; height: 30px; margin-left: auto; padding: 0 10px;
+  border: 1px solid #6e7e9e; border-radius: 6px; background: #26334d;
+  color: #f5f8ff; font: inherit; font-size: 12px; font-weight: 600;
+  white-space: nowrap; cursor: pointer;
+}
+.term-compare [data-testid="terminal-compare-select"]:hover,
+.term-compare [data-testid="terminal-compare-close"]:hover { border-color: #a9c3ed; }
+.term-compare [data-testid="terminal-compare-close"]:hover { background: #34476b; }
+.term-compare [data-testid="terminal-compare-select"]:focus-visible,
+.term-compare [data-testid="terminal-compare-close"]:focus-visible {
+  outline: 2px solid #8fc2ff; outline-offset: 2px;
+}
+.term-compare [data-testid="terminal-compare-output"] {
+  position: absolute; top: 42px; right: 0; bottom: 0; width: 45%; min-width: 0;
+  margin: 0; padding: 8px 10px; box-sizing: border-box; overflow: auto;
+  border-left: 1px solid #3c4960; background: #0d1220; color: #edf2ff;
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  white-space: pre; tab-size: 4; pointer-events: auto; user-select: text;
+}
+/* Reserve the toolbar and split area so the terminal input is never covered. */
+.term-stage:has(> .term-compare) > .term-stage-host { top: 42px; }
+.term-stage:has(> .term-compare.is-open) > .term-stage-host {
+  top: 42px; right: 45%; bottom: 0; left: 0;
+}
+@media (max-width: 720px) {
+  .term-stage:has(> .term-compare.is-open) > .term-stage-host {
+    right: 0; bottom: 40%;
+  }
+  .term-compare [data-testid="terminal-compare-output"] {
+    top: max(42px, 60%); left: 0; width: auto;
+    border-left: 0; border-top: 1px solid #3c4960;
+  }
+  .term-compare-bar { gap: 6px; padding: 0 6px; }
+  .term-compare [data-testid="terminal-compare-select"] { flex: 1 1 auto; font-size: 12px; }
+  .term-compare [data-testid="terminal-compare-close"] { padding: 0 8px; }
+}

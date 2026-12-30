@@ -681,6 +681,7 @@ export class TerminalSession {
     this.tabHidden = hidden;
     ++this.inputRevision;
     if (hidden) this.term.blur();
+    this.emit();
   }
   private input(data: string) {
     if (this.tabHidden) return;
@@ -793,6 +794,68 @@ export class TerminalSession {
   /** 切到这个标签时重新计算终端尺寸。 */
   setForeground(foreground: boolean) {
     if (foreground) queueMicrotask(() => this.refit());
+  }
+  /** Local output preview is allowed only for a personal, live, open and visible terminal. */
+  get canPreviewOutput(): boolean {
+    if (this.assignment || this.denied || this.disposed || this.hiddenClosed || this.tabHidden) return false;
+    return this.state === "live" && this.termState === "open" && this.sid !== null;
+  }
+  /** Observe the visible viewport of the local terminal without sending anything to the host. */
+  observeOutputPreview(listener: (lines: readonly string[]) => void): () => void {
+    if (!this.canPreviewOutput) {
+      listener([]);
+      return () => {};
+    }
+    let stopped = false;
+    let writeSub: { dispose(): void } | undefined;
+    let unsubscribe: (() => void) | undefined;
+    const cleanup = () => {
+      if (stopped) return;
+      stopped = true;
+      const sub = writeSub;
+      const unsub = unsubscribe;
+      writeSub = undefined;
+      unsubscribe = undefined;
+      try { sub?.dispose(); } catch {}
+      try { unsub?.(); } catch {}
+    };
+    const read = (): readonly string[] => {
+      const buffer = this.term.buffer.active;
+      const start = Math.max(0, buffer.viewportY);
+      const count = Math.max(0, Math.min(80, this.term.rows, buffer.length - start));
+      const lines: string[] = [];
+      for (let i = 0; i < count; i++) {
+        const line = buffer.getLine(start + i);
+        if (!line) break;
+        lines.push(line.translateToString(true, 0, 300));
+      }
+      return lines;
+    };
+    const refresh = () => {
+      if (stopped) return;
+      if (!this.canPreviewOutput) {
+        cleanup();
+        listener([]);
+        return;
+      }
+      listener(read());
+    };
+    const sub = this.term.onWriteParsed(refresh);
+    if (stopped) {
+      try { sub.dispose(); } catch {}
+    } else {
+      writeSub = sub;
+    }
+    if (!stopped) {
+      const unsub = this.subscribe(refresh);
+      if (stopped) {
+        try { unsub(); } catch {}
+      } else {
+        unsubscribe = unsub;
+      }
+    }
+    refresh();
+    return cleanup;
   }
   private canSendAssigned() {
     if (!this.assignment) return true;
