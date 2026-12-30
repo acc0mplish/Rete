@@ -76,17 +76,17 @@ const normal = { state: 'normal', os: 'linux', version: '1.2.3', lastReportAt: n
 
 function endpointFixture(read, { includeReport, scopeChanges = false } = {}) {
   const session = {}
-  let reviews = 0
+  let selfCalls = 0
   const orgConsole = {
     open: () => session,
     close(actual) { assert.equal(actual, session) },
-    review(actual) {
+    self(actual) {
       assert.equal(actual, session)
       return {
         organizationId: 'synthetic-org', principalId: 'admin',
-        scopeRevision: ++reviews > 1 && scopeChanges ? 'changed' : 'initial',
+        scopeRevision: ++selfCalls > 1 && scopeChanges ? 'changed' : 'initial',
         checkedAt, directorySyncedAt: checkedAt,
-        rows: [{ id: 'admin', role: 'admin', permissions: ['device.read', 'export'] }],
+        role: 'admin', permissions: ['device.read', 'export'],
       }
     },
     list: () => [minimalRows[0]],

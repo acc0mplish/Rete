@@ -133,12 +133,23 @@ body.rete-org-workspace-page {
   outline-offset: 2px;
 }
 
+@media (max-width: 420px) {
+  .org-workspace__panels .org-teams__controls > .org-teams__actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .org-workspace__panels .org-teams__controls > .org-teams__actions > button {
+    justify-self: end;
+  }
+}
+
 @media (min-width: 68.75em) {
   .org-workspace__shell .org-workspace__jumps {
     display: none;
   }
 
-  .org-workspace__panels {
+  [data-duty="admin"] .org-workspace__panels {
     grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
   }
 }

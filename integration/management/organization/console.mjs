@@ -43,6 +43,28 @@ export function createOrganizationConsole({ organizationId, directory, authentic
     open: sessions.open,
     close: sessions.close,
 
+    async self(session) {
+      const startedAt = clock()
+      const { resolveActor, sessionRevision } = await sessions.current(session)
+      const checkedAt = clock()
+      if (!validTime(startedAt) || checkedAt < startedAt) fail(409, 'directory-stale')
+      // Resolve again after the clock sample so a directory change cannot leave stale authority.
+      const actor = resolveActor()
+      if (actor.role !== 'admin' || !actor.mfa || actor.source !== 'oidc') {
+        fail(403, 'organization-self-forbidden')
+      }
+      requireFresh(actor, checkedAt)
+      return Object.freeze({
+        organizationId,
+        principalId: actor.id,
+        scopeRevision: sessionRevision,
+        checkedAt,
+        directorySyncedAt: actor.syncedAt,
+        role: actor.role,
+        permissions: actor.permissions,
+      })
+    },
+
     async review(session) {
       const { resolveActor, sessionRevision } = await sessions.current(session)
       const actor = resolveActor()

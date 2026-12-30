@@ -4,6 +4,7 @@ import { fstatSync } from 'node:fs'
 import https from 'node:https'
 import { serveReportControl } from '../report-control/web.mjs'
 import { serveRole } from '../role-withdrawal/web.mjs'
+import { dutiesPath, serveDuties } from './duties-http.mjs'
 import { createWorkspaceFixture } from './fixture.mjs'
 import { sessionPath } from './session-headers.mjs'
 import { createWorkspaceSession } from './session-http.mjs'
@@ -40,6 +41,9 @@ function responder(fixture, assets, bootstrap, origin) {
   const workspaceSession = createWorkspaceSession(fixture, origin)
   let bootstrapState = 'pending'
   return async (req, res) => {
+    if (req.url?.split('?', 1)[0] === dutiesPath) {
+      return await serveDuties(req, res, origin, fixture.workspaceDuty)
+    }
     const hosts = req.headersDistinct.host
     if (hosts?.length !== 1 || hosts[0] !== authority) return res.writeHead(403).end()
 
@@ -90,7 +94,7 @@ function responder(fixture, assets, bootstrap, origin) {
   }
 }
 
-async function run(directory) {
+async function run(directory, duty) {
   const cleanups = []
   const t = { after: callback => cleanups.push(callback) }
   const sockets = new Set()
@@ -117,7 +121,7 @@ async function run(directory) {
   try {
     const assets = await loadAssets(directory)
     const { key, cert, pin } = await createTlsMaterial(t)
-    const fixture = await createWorkspaceFixture(t)
+    const fixture = await createWorkspaceFixture(t, { duty })
     if (stopped) return
 
     const bootstrap = Buffer.from(randomBytes(32).toString('base64url'))
@@ -138,7 +142,7 @@ async function run(directory) {
       }
     })
     const onExpectation = (req, res) => {
-      if (req.url === sessionPath) onRequest(req, res)
+      if (req.url === sessionPath || req.url?.split('?', 1)[0] === dutiesPath) onRequest(req, res)
       else req.destroy()
     }
     server.on('checkContinue', onExpectation)
@@ -177,11 +181,12 @@ async function run(directory) {
 }
 
 try {
-  if (process.argv.length !== 3 ||
+  const [, , directory, duty = 'admin'] = process.argv
+  if (!directory || process.argv.length > 4 || !['admin', 'roster', 'devices'].includes(duty) ||
       !fstatSync(0).isFIFO() || !fstatSync(1).isFIFO()) {
     throw new Error('Expected private control pipes and fixture asset directory')
   }
-  await run(process.argv[2])
+  await run(directory, duty)
 } catch {
   process.exitCode = 1
 }

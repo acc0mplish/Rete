@@ -1,13 +1,11 @@
-import { useId, useLayoutEffect, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { createDeviceTransport } from "../../../../management/scopedDevices/transport.ts";
 import { createWorkspaceAccess } from "../../../../management/workspace/access.ts";
+import { loadWorkspaceDuty, type WorkspaceDuty } from "../../../../management/workspace/duties.ts";
 import { endsWorkspace } from "../../../../management/workspace/model.ts";
 import { createTeamTransport } from "../../../../management/workspace/teamTransport.ts";
 import { OrganizationView } from "../OrganizationView.tsx";
-import { ReportProvider } from "../organizationReportControl/ReportControls.tsx";
-import { RoleProvider } from "../roleWithdrawal/RoleControls.tsx";
-import { DevicePanel, DeviceProvider } from "../scopedDevices/DevicePanel.tsx";
-import { TeamPanel, TeamProvider } from "../teams/TeamPanel.tsx";
+import { WorkspacePanels } from "./WorkspacePanels.tsx";
 import { useWorkspaceAuth } from "./useWorkspaceSession.ts";
 import { WorkspaceLogin } from "./WorkspaceLogin.tsx";
 import "./workspace.css";
@@ -26,13 +24,16 @@ function LogoutButton({ onLogout }: { onLogout: () => void }) {
   );
 }
 
+const dutyLabels = {
+  admin: "조직 관리자",
+  roster: "부서 관리자",
+  devices: "기기 조회 담당자",
+} satisfies Record<WorkspaceDuty["duty"], string>;
+
 function ReadyWorkspace({ data, onRetry, onLogout }: {
   data: WorkspaceData; onRetry: () => void; onLogout: () => void;
 }) {
-  const { session, devices, teams, end } = data;
-  const id = useId();
-  const deviceTarget = `${id}-devices`;
-  const teamTarget = `${id}-teams`;
+  const { session, duty } = data;
 
   return (
     <div className="org-workspace__shell">
@@ -47,34 +48,17 @@ function ReadyWorkspace({ data, onRetry, onLogout }: {
         </div>
         <div className="org-workspace__identity">
           <strong>{session.principal.label}</strong>
-          <span>조직 관리자</span>
+          <span>{dutyLabels[duty]}</span>
           <LogoutButton onLogout={onLogout} />
         </div>
       </header>
-      <nav className="org-workspace__jumps" aria-label="업무 바로가기">
-        <a href={`#${deviceTarget}`}>담당 기기</a>
-        <a href={`#${teamTarget}`}>팀 구성원</a>
-      </nav>
-      <div className="org-workspace__panels">
-        <div id={deviceTarget} tabIndex={-1}>
-          <DeviceProvider transport={devices}>
-            <ReportProvider session={session} onEnded={end}>
-              <DevicePanel session={session} />
-            </ReportProvider>
-          </DeviceProvider>
-        </div>
-        <div id={teamTarget} tabIndex={-1}>
-          <RoleProvider session={session} onEnded={end}>
-            <TeamProvider transport={teams}>
-              <TeamPanel session={session} />
-            </TeamProvider>
-          </RoleProvider>
-        </div>
-      </div>
-      <details className="org-workspace__session">
-        <summary>현재 세션과 관리 범위</summary>
-        <OrganizationView organization={{ kind: "ready", data: session, refreshing: false }} onRetry={onRetry} />
-      </details>
+      <WorkspacePanels data={data} />
+      {duty === "admin" && (
+        <details className="org-workspace__session">
+          <summary>현재 세션과 관리 범위</summary>
+          <OrganizationView organization={{ kind: "ready", data: session, refreshing: false }} onRetry={onRetry} />
+        </details>
+      )}
     </div>
   );
 }
@@ -90,6 +74,7 @@ function AuthenticatedWorkspace({ revision, onLogout, onEnded }: {
   }, [state.kind, onEnded]);
 
   useLayoutEffect(() => {
+    const controller = new AbortController();
     let mounted = true;
     let access: Access | undefined;
     let timer: number | undefined;
@@ -104,13 +89,19 @@ function AuthenticatedWorkspace({ revision, onLogout, onEnded }: {
 
     async function open() {
       try {
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]);
+        const duty = await loadWorkspaceDuty(revision, signal);
+        if (!mounted) return;
+        signal.throwIfAborted();
+        if (duty.scopeRevision !== revision) throw { status: 409 };
         access = createWorkspaceAccess(createTeamTransport(), createDeviceTransport(), () => {
           window.clearTimeout(timer);
           if (mounted) setState({ kind: "ended" });
-        });
+        }, duty);
         const data = await access.open();
         if (!mounted) return;
-        if (data.session.scopeRevision !== revision) {
+        if (data.duty !== duty.duty || data.session.scopeRevision !== duty.scopeRevision ||
+            data.session.organization.id !== duty.organizationId || data.session.principal.id !== duty.principalId) {
           access.end();
           return;
         }
@@ -126,11 +117,13 @@ function AuthenticatedWorkspace({ revision, onLogout, onEnded }: {
       }
     }
 
-    void open();
+    // StrictMode replays layout effects before this microtask runs.
+    queueMicrotask(() => { if (mounted) void open(); });
     window.addEventListener("focus", checkExpiry);
     document.addEventListener("visibilitychange", checkExpiry);
     return () => {
       mounted = false;
+      controller.abort();
       window.clearTimeout(timer);
       window.removeEventListener("focus", checkExpiry);
       document.removeEventListener("visibilitychange", checkExpiry);
@@ -144,7 +137,8 @@ function AuthenticatedWorkspace({ revision, onLogout, onEnded }: {
   }
 
   return (
-    <main className="rete-ms org-workspace" data-testid={state.kind === "ready" ? "workspace-ready" : undefined}>
+    <main className="rete-ms org-workspace" data-testid={state.kind === "ready" ? "workspace-ready" : undefined}
+      data-duty={state.kind === "ready" ? state.data.duty : undefined}>
       {state.kind === "ready" ? (
         <ReadyWorkspace data={state.data} onRetry={retry} onLogout={onLogout} />
       ) : (
