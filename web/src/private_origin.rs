@@ -3,8 +3,7 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 use axum::http::{HeaderMap, header};
 
 mod gate;
-#[cfg(test)]
-mod serve;
+pub(crate) mod serve;
 pub(crate) mod share;
 #[cfg(test)]
 mod tests;

@@ -12,7 +12,7 @@ use tower::ServiceExt;
 use crate::{http::Conn, identity::serve_bridge::ServeAuthority};
 
 use super::{
-    EntryEvidence, PrivateOrigin, ServePolicy,
+    EntryEvidence, PrivateOrigin, ServeConnection, ServePolicy,
     identity::{Handoff, HandoffEntry},
     share_link,
 };
@@ -37,7 +37,18 @@ impl<'a> Loopback<'a> {
     }
 
     pub(super) async fn admit(&self, evidence: EntryEvidence<'_>, request: &Request<()>) -> bool {
-        if !self.policy.accepts_entry(evidence) {
+        let connection = ServeConnection {
+            local: self.policy.backend,
+            peer: evidence.peer,
+        };
+        if ServePolicy::check(
+            Some(&self.policy),
+            Some(evidence),
+            Some(connection),
+            request,
+        )
+        .is_err()
+        {
             return false;
         }
 
@@ -47,7 +58,13 @@ impl<'a> Loopback<'a> {
         *forwarded.uri_mut() = request.uri().clone();
         *forwarded.headers_mut() = request.headers().clone();
         forwarded.extensions_mut().insert(Conn { tls: true });
-        self.ingress.clone().oneshot(forwarded).await.unwrap().status() == StatusCode::NO_CONTENT
+        self.ingress
+            .clone()
+            .oneshot(forwarded)
+            .await
+            .unwrap()
+            .status()
+            == StatusCode::NO_CONTENT
     }
 
     pub(super) async fn issue(
@@ -75,7 +92,9 @@ impl<'a> Loopback<'a> {
         if !self.admit(entry.evidence, request).await {
             return (None, peer);
         }
-        let opened = self.policy.redeem_socket(authority, handoff, entry, request, now, stream);
+        let opened = self
+            .policy
+            .redeem_socket(authority, handoff, entry, request, now, stream);
         (opened, peer)
     }
 }

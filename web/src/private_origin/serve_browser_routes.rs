@@ -9,21 +9,26 @@ use axum::{
     routing::get,
 };
 
-use super::{Fixture, PrivateOrigin};
+use super::{Fixture, Mode, PrivateOrigin};
+use crate::private_origin::serve::{ServeConnection, ServePolicy};
 
 pub(super) fn router(fixture: Fixture) -> Router {
     let origin = PrivateOrigin::parse(&fixture.origin).unwrap();
     let fixture = Arc::new(fixture);
-    origin.protect(
-        Router::new()
-            .route(
-                "/",
-                get(|| async { Html("<!doctype html><title>Private viewer fixture</title>") }),
-            )
-            .route("/ws", get(upgrade))
-            .route_layer(middleware::from_fn_with_state(fixture.clone(), admit))
-            .with_state(fixture),
-    )
+    let routes = Router::new()
+        .route(
+            "/",
+            get(|| async { Html("<!doctype html><title>Private viewer fixture</title>") }),
+        )
+        .route("/ws", get(upgrade))
+        .with_state(fixture.clone());
+    let direct = matches!(fixture.mode, Mode::Direct);
+    let admit = middleware::from_fn_with_state(fixture, admit);
+    if direct {
+        origin.protect(routes.route_layer(admit))
+    } else {
+        origin.protect(routes).route_layer(admit)
+    }
 }
 
 async fn admit(
@@ -39,8 +44,25 @@ async fn admit(
     if !authenticated {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    if !fixture.admits(peer) {
-        return StatusCode::FORBIDDEN.into_response();
+    if !matches!(fixture.mode, Mode::Direct) {
+        let origin = PrivateOrigin::parse(&fixture.origin).unwrap();
+        let policy = fixture.policy(&origin);
+        // The fixture origin is initialized from listener.local_addr().
+        let connection = fixture
+            .origin
+            .strip_prefix("https://")
+            .and_then(|bound| bound.parse().ok())
+            .map(|local| ServeConnection { local, peer });
+        if ServePolicy::check(
+            Some(&policy),
+            Some(fixture.entry(peer)),
+            connection,
+            &request,
+        )
+        .is_err()
+        {
+            return (StatusCode::FORBIDDEN, [(header::CACHE_CONTROL, "no-store")]).into_response();
+        }
     }
     next.run(request).await
 }
