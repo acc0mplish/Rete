@@ -59,7 +59,12 @@ test("PRD-660 registers exactly three synthetic GH-54 prerequisites with precise
     const id = epic + letter;
     const definition = catalog.issues[epic].parts[letter];
     const part = graph.get(id);
-    assert.deepEqual(Object.keys(definition).sort(), ["note", "scope", "title"], id);
+    const keys = ["note", "scope", "title"];
+    if (Object.hasOwn(definition, "done")) {
+      assert.equal(typeof definition.done, "boolean", id);
+      keys.unshift("done");
+    }
+    assert.deepEqual(Object.keys(definition).sort(), keys, id);
     assert.equal(part.of, epic, id);
     assert.equal(part.github, "54", id);
     assert.equal(part.title, title, id);
@@ -77,6 +82,8 @@ test("PRD-660 registers exactly three synthetic GH-54 prerequisites with precise
 test("PRD-660 local prerequisite completion keeps the epic open and preserves the M3 gate", () => {
   const catalog = structuredClone(list);
   const definitions = catalog.issues[epic].parts;
+  catalog.githubStates["54"] = "OPEN";
+  for (const [letter] of entries) definitions[letter].done = false;
   const originalGate = issues.get("CMP-24");
   assert.equal(originalGate.github, "55");
   assert.equal(originalGate.githubState, "OPEN");
@@ -86,8 +93,8 @@ test("PRD-660 local prerequisite completion keeps the epic open and preserves th
   assert.equal(issues.get("GH-115").github, "115");
   assert.deepEqual(issues.get("GH-115").hard, ["CMP-24"]);
 
-  function verifyProgress(remaining) {
-    const graph = graphFor(catalog);
+  function verifyProgress(snapshot, remaining) {
+    const graph = graphFor(snapshot);
     const parent = graph.get(epic);
     assert.equal(parent.githubState, "OPEN");
     assert.equal(parent.done, false);
@@ -106,10 +113,10 @@ test("PRD-660 local prerequisite completion keeps the epic open and preserves th
     assert.ok(lacks(graph, graph.get("GH-115")).includes("CMP-24"));
   }
 
-  verifyProgress(ids);
+  verifyProgress(catalog, ids);
   for (const [index, [letter]] of entries.entries()) {
     definitions[letter].done = true;
-    verifyProgress(ids.slice(index + 1));
+    verifyProgress(catalog, ids.slice(index + 1));
   }
   catalog.githubStates["54"] = "CLOSED";
   const closed = graphFor(catalog);
@@ -118,4 +125,16 @@ test("PRD-660 local prerequisite completion keeps the epic open and preserves th
   assert.equal(closed.get("CMP-24").done, false);
   assert.equal(closed.get("CMP-24").blocked, originalGate.blocked);
   assert.ok(lacks(closed, closed.get("GH-115")).includes("CMP-24"));
+
+  for (let mask = 0; mask < 2 ** entries.length; mask++) {
+    const snapshot = structuredClone(list);
+    snapshot.githubStates["54"] = "OPEN";
+    const remaining = [];
+    for (const [index, [letter]] of entries.entries()) {
+      const done = Boolean(mask & (1 << index));
+      snapshot.issues[epic].parts[letter].done = done;
+      if (!done) remaining.push(ids[index]);
+    }
+    verifyProgress(snapshot, remaining);
+  }
 });
