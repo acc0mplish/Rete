@@ -13,6 +13,7 @@ import { CODEC_LABEL } from "../lib/presets";
 import { SCROLL_STYLES } from "../lib/scroll-style";
 import { SCALE_MODES, ZOOM_LEVELS, type RemoteSession, type ScaleMode } from "../lib/session";
 import { store, useSession, useSessionTitle, useStore, type Session } from "../lib/store";
+import { privacyHint } from "../lib/virtual-restore";
 import {
   IconAppWindow,
   IconArrowLeft,
@@ -1193,27 +1194,6 @@ function ExtensionStatus({ s }: { s: RemoteSession }) {
 }
 function privacyUsable(s: RemoteSession): boolean {
   return s.privacyState !== "unavailable" && s.privacyState !== "notAllowed";
-}
-function privacyHint(s: RemoteSession): string {
-  if (s.inputProtectionWarning) return t("privacy.inputProtectionRequired");
-  const mac = s.hostPlatform === "mac";
-  switch (s.privacyState) {
-    case "unavailable":
-      return t(mac ? "privacy.unavailableMac" : "privacy.unavailable");
-    case "notAllowed":
-      return t("privacy.notAllowed");
-    case "starting":
-      return t(mac ? "privacy.startingMac" : "privacy.starting");
-    case "on":
-      return t("privacy.on");
-    case "screenOnly":
-      return t("privacy.screenOnly");
-    case "failed":
-      return t("privacy.failed", { detail: s.privacyDetail ?? "—" });
-    default:
-      if (s.privacyWarning) return t("privacy.notStarted");
-      return t(mac ? "privacy.offMac" : "privacy.off");
-  }
 }
 
 function syncHint(s: RemoteSession): string {

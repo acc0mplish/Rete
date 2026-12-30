@@ -18,19 +18,15 @@ impl Owner {
 /// display still active. It never authorizes a physical layout write.
 #[cfg(any(windows, test))]
 pub(super) fn can_disable_after_departure(
-    managed: bool,
-    driver_enabled: Option<bool>,
-    local_display_active: Option<bool>,
+    managed: bool, enabled: Option<bool>, local_active: Option<bool>,
 ) -> bool {
-    managed && driver_enabled == Some(true) && local_display_active == Some(true)
+    managed && enabled == Some(true) && local_active == Some(true)
 }
 
 // Unknown driver state suspends permission without surrendering ownership.
 #[cfg(any(windows, test))]
 pub(super) fn observe_owned(managed: &mut bool, enabled: Option<bool>) -> bool {
-    if enabled == Some(false) {
-        *managed = false;
-    }
+    if enabled == Some(false) { *managed = false; }
     *managed && enabled == Some(true)
 }
 
@@ -53,7 +49,12 @@ pub(super) fn revoke_isolation(w: &mut super::Wanted, usable: bool) {
     w.on = false;
     w.holders.clear();
     w.linger = None;
-    w.failed = Some("virtual display lost during privacy mode".into());
+    let detail = if usable {
+        "virtual display lost during privacy mode"
+    } else {
+        "virtual display driver unavailable during privacy mode"
+    };
+    w.failed = Some(detail.into());
 }
 
 #[cfg(any(windows, test))]
@@ -194,7 +195,6 @@ pub(super) fn restore_local<E>(
 #[cfg(test)]
 #[path = "local_restore_tests.rs"]
 mod local_restore_tests;
-
 #[cfg(test)]
 #[path = "restore_guard_tests.rs"]
 mod tests;

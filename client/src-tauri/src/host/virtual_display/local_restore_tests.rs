@@ -1,44 +1,8 @@
 use super::{LocalLayout::*, Plan, RestoreOutcome::*, restore_local};
 use std::{cell::RefCell, collections::VecDeque};
 
-#[test]
-fn lost_driver_revokes_on_and_retries_even_when_unusable() {
-    use super::{isolation_lost, recovery_pending, revoke_isolation};
-    use super::super::{PrivacyPolicy, PrivacyState, Wanted, privacy_status};
-    use std::time::Instant;
-
-    for (enabled, usable) in [(None, false), (Some(false), true), (None, true)] {
-        let mut plan = Plan::new(true);
-        let now = Instant::now();
-        let mut w = Wanted {
-            policy: PrivacyPolicy::Manual,
-            running: true,
-            usable: true,
-            on: true,
-            ..Default::default()
-        };
-        w.holders.insert(1);
-        assert!(!isolation_lost(&plan, w.privacy(now), Some(true)));
-        assert!(isolation_lost(&plan, w.privacy(now), enabled));
-        revoke_isolation(&mut w, usable);
-        assert!(!w.on && !w.privacy(now));
-        assert_eq!(w.usable, usable);
-        assert_ne!(privacy_status(&w, now).state, PrivacyState::On);
-        let mut marker = true;
-        for layout in [Uncertain, Viable] {
-            assert!(recovery_pending(&plan, w.privacy(now)));
-            assert!(marker);
-            restore_local(
-                &mut plan,
-                || Ok::<_, &str>(layout),
-                None::<fn() -> Result<(), &'static str>>,
-                || panic!("unexpected layout write"),
-                || marker = false,
-            ).unwrap();
-        }
-        assert!(!marker && !plan.isolated && !w.on);
-    }
-}
+#[path = "restore_diagnostic_tests.rs"]
+mod restore_diagnostic_tests;
 
 #[test]
 fn successful_disable_releases_ownership_before_failed_verification() {

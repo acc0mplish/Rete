@@ -7,7 +7,7 @@ import type { RemoteSession } from "../lib/session";
 import { GlassSelect } from "./LiquidGlass";
 import { ExtensionPositionPicker } from "../modules/lazy";
 import { ViewerFitControls, ViewerFitSupportNote } from "./ViewerFitControls";
-import type { VirtualRestoreReason } from "../lib/virtual-restore";
+import { currentVirtualRestoreReason, type VirtualRestoreReason } from "../lib/virtual-restore";
 import { VirtualLayoutReview, VirtualLayoutReviewStatus } from "./VirtualLayoutReview";
 import { toolbarModuleEnabled } from "./toolbarModules";
 
@@ -158,7 +158,7 @@ export function VirtualDisplayPanel({ s, restoreReason }: { s: RemoteSession; re
         requestLayoutChange("apply", () => s.configureVirtualDisplay(settings));
       }}>
       <strong>{t("virtual.title")}</strong>
-      <VirtualLayoutReviewStatus lang={lang} conflict={s.virtualLayoutConflict} restoreReason={restoreReason} />
+      <VirtualLayoutReviewStatus lang={lang} conflict={s.virtualLayoutConflict} restoreReason={restoreReason ?? currentVirtualRestoreReason(s)} />
       {layout && <div className="virtual-list">
         {list.map((d, i) => (
           <button type="button" key={i} className={`dd-item${index === i ? " active" : ""}`} aria-pressed={index === i}
