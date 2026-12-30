@@ -41,3 +41,70 @@ revision fences queued local size messages. The wire carries no independent
 selection identity on video packets or input, so a packet indistinguishable
 from current video at the receiver still depends on host sequencing. Native
 window behavior, actual decoding, and transport remain runtime checks.
+
+## PRD-828 owned Windows Graphics Capture lifecycle
+
+From the repository root, review the fixture's source contract on any platform.
+This command reads Rust source without starting the fixture.
+
+```sh
+node --test client/tests/window-share-owned-lifecycle.test.ts
+```
+
+Run the native case only in an approved isolated Windows lab with an unlocked
+interactive user desktop, supported Windows Graphics Capture (WGC), and a
+normal user process outside service and agent modes. Use a synthetic-only
+session with no other windows over the fixture area. The case must reject a
+missing or different opt-in, unsupported capture, and an unsuitable desktop
+or process role before creating any windows.
+
+On the isolated Windows workstation, use the Windows libtest executable
+already cross-built for this revision and the matching runtime DLLs. Verify
+their SHA-256 hashes against a trusted manifest obtained out of band before
+running anything. Stop if verification fails. For any authorized macOS build,
+follow the host Forge rules and require `source /Users/yong/DEV/Rete/.local/rete-forge/activate`
+to succeed in the same shell before invoking Cargo or a harness.
+
+In PowerShell, replace the placeholder with the verified executable's literal
+absolute path. Explicitly opt in only for this case. Never run the full harness.
+
+```powershell
+$exe = 'C:\REPLACE_ME\client-libtest.exe'
+$case = 'host::capture::window::tests::window_capture_owned_same_title_lifecycle'
+$previous = $env:RETE_OWNED_WGC_LAB
+try {
+    $env:RETE_OWNED_WGC_LAB = 'synthetic-v1'
+    $output = & $exe --ignored --exact $case --test-threads=1
+    if ($LASTEXITCODE -ne 0 -or -not ($output -match '^test result: ok\. 1 passed; 0 failed;')) {
+        throw 'Expected exactly 1 passed; 0 failed. Native behavior unverified.'
+    }
+    $output
+} finally {
+    $env:RETE_OWNED_WGC_LAB = $previous
+}
+```
+
+Require one executed case and a passing result. Zero executed cases, a failed
+prerequisite, and a timeout leave the native behavior unverified. A repeat uses
+the same command in a fresh test process.
+
+- Create fixed, nonactivating white and black `TestWindow` HWNDs in the same
+  process with the same title. Select white by its owned handle. WGC must return
+  a white center sample with black on top, and the overlap hit-test must refuse
+  the point on white.
+- Close white. Within a bounded wait, the old target must report closed and
+  not ready. The old subscription must deliver no new frame from black or
+  from a newly created window with the same title. Distinguish a previously
+  published frame from a new delivery.
+- Explicitly select the owned black HWND using a fresh target and subscription.
+  Require a black center sample within a bounded wait.
+- Release capture subscriptions and destroy all fixture-owned windows on exit.
+  Keep pixel comparisons in memory and record only case outcome and failure
+  stage. Keep titles, handles, and pixels out of diagnostics and artifacts.
+
+The fixture uses only its own HWNDs. It must avoid window enumeration, pointer
+movement, input injection, desktop locking, focus changes in other processes,
+and display capture. Real lock transitions, global input behavior, production
+session wiring, and transport remain outside this run. The source contract
+checks wiring and selected source patterns. Native behavior requires the
+Windows run above.

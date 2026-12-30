@@ -1,0 +1,177 @@
+#[test]
+#[ignore = "requires an isolated interactive Windows desktop, WGC and RETE_OWNED_WGC_LAB=synthetic-v1"]
+fn window_capture_owned_same_title_lifecycle() {
+    use crate::host::capture::FrameSlot;
+    use std::ffi::OsStr;
+    use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+
+    assert!(
+        std::env::var_os("RETE_OWNED_WGC_LAB").as_deref() == Some(OsStr::new("synthetic-v1")),
+        "requires RETE_OWNED_WGC_LAB=synthetic-v1"
+    );
+    let pid = std::process::id();
+    let mut session = 0;
+    assert!(
+        !crate::winsvc::is_agent()
+            && !std::env::args_os().any(|arg| arg == "--service" || arg == "--agent")
+            && unsafe { ProcessIdToSessionId(pid, &mut session) }.is_ok()
+            && session != 0,
+        "requires an interactive test process outside service and agent modes"
+    );
+    assert!(desktop::user_desktop(), "requires the unlocked user desktop");
+    assert!(supported(), "requires Windows Graphics Capture support");
+
+    const TICK: Duration = Duration::from_millis(25);
+    const FRAME_LIMIT: Duration = Duration::from_secs(5);
+    const QUIET: Duration = Duration::from_secs(1);
+
+    fn pump_owned(windows: &[&TestWindow]) {
+        for window in windows {
+            for _ in 0..32 {
+                let mut msg = MSG::default();
+                unsafe {
+                    if !PeekMessageW(&mut msg, Some(window.0), 0, 0, PM_REMOVE).as_bool() {
+                        break;
+                    }
+                    DispatchMessageW(&msg);
+                }
+            }
+        }
+    }
+
+    fn assert_color(frame: &Frame, white: bool) {
+        assert!(frame.gpu.is_some(), "expected a GPU capture frame");
+        assert_eq!((frame.width, frame.height), (320, 240));
+        let pixels = frame.pixels().expect("read owned window frame");
+        assert_eq!(pixels.len(), 320 * 240 * 4);
+        assert!(
+            pixels.chunks_exact(4).all(|pixel| {
+                pixel[..3]
+                    .iter()
+                    .all(|&value| if white { value > 230 } else { value < 25 })
+            }),
+            "unexpected owned window color (white={white})"
+        );
+    }
+
+    fn expect_color(slot: &FrameSlot, windows: &[&TestWindow], white: bool) {
+        let deadline = Instant::now() + FRAME_LIMIT;
+        while Instant::now() < deadline {
+            pump_owned(windows);
+            slot.wait_change(0, 0, TICK, false);
+            if let Some((_, frame)) = slot.try_newer(0, false) {
+                assert_color(&frame, white);
+                return;
+            }
+        }
+        panic!("no expected owned window frame (white={white})");
+    }
+
+    fn retired_baseline(target: &Target, slot: &FrameSlot, black: &TestWindow) -> u64 {
+        let deadline = Instant::now() + FRAME_LIMIT;
+        let (initial, frame) = slot.try_newer(0, false).expect("last white frame");
+        assert_color(&frame, true);
+        let mut seq = initial;
+        let mut stable_since = Instant::now();
+        while Instant::now() < deadline {
+            pump_owned(&[black]);
+            slot.wait_change(seq, 0, TICK, false);
+            // The single producer can have one committed copy pending publication.
+            if let Some((next, frame)) = slot.try_newer(seq, false) {
+                assert_eq!(next, initial + 1, "multiple frames after destruction");
+                assert_color(&frame, true);
+                seq = next;
+                stable_since = Instant::now();
+            }
+            // state() itself retires an invisible window. Observe capture retirement first.
+            if !target.frames.retired() {
+                stable_since = Instant::now();
+            } else if stable_since.elapsed() >= Duration::from_millis(250) {
+                assert!(!target.ready());
+                assert_eq!(target.state(), ApplicationState::Closed);
+                return seq;
+            }
+        }
+        panic!("capture did not retire and settle");
+    }
+
+    fn expect_quiet(slot: &FrameSlot, seq: u64, windows: &[&TestWindow]) {
+        let deadline = Instant::now() + QUIET;
+        while Instant::now() < deadline {
+            pump_owned(windows);
+            slot.wait_change(seq, 0, TICK, false);
+            assert!(
+                slot.try_newer(seq, false).is_none(),
+                "closed stream published a frame"
+            );
+        }
+    }
+
+    dpi_aware(|| {
+        let white = TestWindow::new(6);
+        let black = TestWindow::new(4);
+        let white_window = Window::identify(white.0);
+        let black_window = Window::identify(black.0);
+        assert!(white_window.pid == pid && black_window.pid == pid);
+        pump_owned(&[&white, &black]);
+        white.repaint(true);
+        black.repaint(false);
+
+        let target = Target::new(white_window, 1);
+        let top = unsafe { GetAncestor(WindowFromPoint(POINT { x: 210, y: 170 }), GA_ROOT) };
+        assert!(top == black.0, "the owned black window must occlude the center");
+        assert!(
+            target.point(0.5, 0.5).is_none(),
+            "overlap must refuse the hit"
+        );
+        let old = Source::Window(target.clone()).subscribe(30, 0, false);
+        expect_color(old.slot(), &[&white, &black], true);
+        assert!(target.ready());
+
+        drop(white);
+        let closed_seq = retired_baseline(&target, old.slot(), &black);
+        black.repaint(false);
+        expect_quiet(old.slot(), closed_seq, &[&black]);
+        assert!(
+            !target.ready(),
+            "closing the selected window must clear readiness"
+        );
+        assert_eq!(target.state(), ApplicationState::Closed);
+
+        let replacement = TestWindow::new(6);
+        assert!(Window::identify(replacement.0).pid == pid);
+        pump_owned(&[&black, &replacement]);
+        replacement.repaint(true);
+        black.repaint(false);
+        expect_quiet(old.slot(), closed_seq, &[&black, &replacement]);
+        assert_eq!(target.state(), ApplicationState::Closed);
+        assert!(!target.ready());
+
+        let fresh = Target::new(black_window, 2);
+        assert_ne!(fresh.source, target.source);
+        assert!(!fresh.ready());
+        let new = Source::Window(fresh.clone()).subscribe(30, 0, false);
+        assert!(!std::ptr::eq(old.slot(), new.slot()));
+        expect_color(new.slot(), &[&black, &replacement], false);
+        assert!(fresh.ready());
+        assert!(old.slot().try_newer(closed_seq, false).is_none());
+        assert_eq!(target.state(), ApplicationState::Closed);
+        assert!(!target.ready());
+
+        // The hub holds weak references. After unsubscribe, only capture loops can
+        // retain these slots, including while dropping their WGC streams.
+        let old_worker = Arc::downgrade(&old.shared);
+        let new_worker = Arc::downgrade(&new.shared);
+        drop(old);
+        drop(new);
+        let deadline = Instant::now() + FRAME_LIMIT;
+        while Instant::now() < deadline {
+            if old_worker.strong_count() == 0 && new_worker.strong_count() == 0 {
+                return;
+            }
+            pump_owned(&[&black, &replacement]);
+            std::thread::sleep(TICK);
+        }
+        panic!("capture workers did not release both slots");
+    });
+}

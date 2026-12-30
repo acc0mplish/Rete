@@ -530,7 +530,7 @@ mod tests {
         SWP_NOACTIVATE, SetWindowPos, WINDOW_STYLE, WS_EX_NOACTIVATE, WS_POPUP, WS_VISIBLE,
     };
     use windows::core::w;
-
+    include!("window/owned_lifecycle.rs");
     #[test]
     fn capture_dimensions_are_bounded_before_allocating() {
         let valid = |w, h| {
