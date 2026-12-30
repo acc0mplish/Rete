@@ -109,6 +109,7 @@ points outside the display or source bounds without calling `writeInput`.
 
 ```sh
 node --test client/tests/terminal-surface.test.ts \
+  client/tests/terminal-sixel-palette.test.ts \
   client/tests/terminal-viewer-access.test.ts \
   client/tests/terminal-viewer-build.test.ts
 ```
@@ -117,3 +118,19 @@ The build test uses Vite directly to assert that the excluded artifact has no
 viewer modules, no `a=T,t=d,f=24` Kitty header, no `P0;1;0q` Sixel header and
 no `encodeTerminalFrame` export, while the enabled artifact has all of them
 and no `@xterm` module.
+
+## Opt-in emulator check
+
+Use an isolated display and a direct TTY with a Sixel-confirmed WezTerm
+(reproduced on 20260117) or a Kitty-confirmed Kitty session. With the viewer
+enabled and explicitly approved, render a synthetic 192 by 96 RGB24 frame at
+1:1 scale. Fill its 96 by 48 quadrants with red, green, blue and yellow in
+reading order. Check that every quadrant is solid, including rows 0–5 and
+48–53. Compare the colors and bounds across both emulators.
+
+With a synthetic pointer source, feed the center of each quadrant through
+the viewer and verify the source coordinates at the input sink. At zero
+viewport origin and 1:1 scale, the expected points in reading order are
+`(48, 24)`, `(144, 24)`, `(48, 72)` and `(144, 72)`. Repeat after zoom
+and pan and compare against the expected source mapping. Revoke the viewer
+and confirm it produces no further graphics or pointer output.

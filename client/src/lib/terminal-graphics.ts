@@ -48,7 +48,9 @@ function encodeKitty({ width, height, pixels }: RgbFrame): string {
 // Quantize to a fixed 216-color RGB cube. Each band stores only occupied
 // columns per color, with blank runs encoded without painting over other colors.
 function encodeSixel({ width, height, pixels }: RgbFrame): string {
-  const output = [`\x1bP0;1;0q"1;1;${width};${height}`];
+  // Reserve a palette prefix so definitions cannot affect already painted bands.
+  const output = [`\x1bP0;1;0q"1;1;${width};${height}`, ""];
+  const palette: string[] = [];
   const defined = new Set<number>();
   for (let top = 0; top < height; top += 6) {
     if (top > 0) output.push("-");
@@ -70,11 +72,11 @@ function encodeSixel({ width, height, pixels }: RgbFrame): string {
     for (const [color, columns] of planes) {
       if (!firstPlane) output.push("$");
       firstPlane = false;
-      output.push(`#${color}`);
       if (!defined.has(color)) {
-        output.push(`;2;${Math.floor(color / 36) * 20};${Math.floor(color / 6) % 6 * 20};${color % 6 * 20}`);
+        palette.push(`#${color};2;${Math.floor(color / 36) * 20};${Math.floor(color / 6) % 6 * 20};${color % 6 * 20}`);
         defined.add(color);
       }
+      output.push(`#${color}`);
       let cursor = 0;
       for (const [column, mask] of columns) {
         const gap = column - cursor;
@@ -84,6 +86,7 @@ function encodeSixel({ width, height, pixels }: RgbFrame): string {
       }
     }
   }
+  output[1] = palette.join("");
   output.push("\x1b\\");
   return output.join("");
 }
