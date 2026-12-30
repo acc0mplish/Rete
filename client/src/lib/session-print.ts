@@ -7,19 +7,36 @@ export type { PrintContext, PrintGates, PrintScope } from "./session-print-polic
 export { MAX_PRINT_BYTES } from "./print-receipt.ts";
 export type { PrintReceipt } from "./print-receipt.ts";
 
+export type PrintJobToken = object;
+
 /** Test-only sink. Borrowed local bytes are cleared when this synchronous callback returns. */
-export type PrintSink = (pdf: Uint8Array) => undefined;
-type PrintSource = () => Uint8Array | null | undefined | Promise<Uint8Array | null | undefined>;
+export type PrintSink = (pdf: Uint8Array, token?: PrintJobToken) => undefined;
+type PrintSource = (token: PrintJobToken) => Uint8Array | null | undefined | Promise<Uint8Array | null | undefined>;
 type Phase = "loading" | "ready" | "releasing";
 
 type Job = {
   id: number;
+  token: PrintJobToken;
   scope: PrintScope;
   phase: Phase;
   bytes?: Uint8Array;
   settle?: (receipt: PrintReceipt) => void;
   terminal?: PrintReceipt;
 };
+
+const owners = new WeakMap<PrintJobToken, Job>();
+const claimed = new WeakSet<PrintJobToken>();
+
+export function claimPrintJob(token: PrintJobToken, scope: PrintScope): boolean {
+  const job = owners.get(token);
+  if (!job || job.phase !== "loading" || claimed.has(token) || !samePrintScope(job.scope, scope)) return false;
+  claimed.add(token);
+  return true;
+}
+
+export function releasingPrintJob(token: PrintJobToken): boolean {
+  return owners.get(token)?.phase === "releasing";
+}
 
 const MAX_PRINT_JOBS = 8;
 const typedArray = Object.getPrototypeOf(Uint8Array.prototype);
@@ -39,6 +56,7 @@ export function createPrintQueue(sink?: PrintSink) {
   const jobs = new Map<number, Job>();
 
   function remove(job: Job, receipt: PrintReceipt): PrintReceipt {
+    owners.delete(job.token);
     jobs.delete(job.id);
     if (job.bytes && readByteLength.call(job.bytes)) Uint8Array.prototype.fill.call(job.bytes, 0);
     job.bytes = undefined;
@@ -107,7 +125,8 @@ export function createPrintQueue(sink?: PrintSink) {
     }
     if (jobs.size >= MAX_PRINT_JOBS) return { status: "queue-full" };
 
-    const job: Job = { id: nextId++, scope: { ...current }, phase: "loading" };
+    const job: Job = { id: nextId++, token: Object.freeze({}), scope: { ...current }, phase: "loading" };
+    owners.set(job.token, job);
     jobs.set(job.id, job);
     return new Promise<PrintReceipt>((resolve) => {
       job.settle = resolve;
@@ -115,7 +134,7 @@ export function createPrintQueue(sink?: PrintSink) {
         if (!jobs.has(job.id)) return undefined;
         const allowed = recheck();
         if (!allowed || !samePrintScope(allowed, job.scope)) return undefined;
-        return load();
+        return load(job.token);
       }).then((source) => {
         if (!jobs.has(job.id)) return;
         const allowed = recheck();
@@ -172,7 +191,7 @@ export function createPrintQueue(sink?: PrintSink) {
     try {
       let output = false;
       try {
-        output = sink(borrowed) === undefined;
+        output = sink(borrowed, job.token) === undefined;
       } catch {
         // Only the sink can report an output failure.
       } finally {

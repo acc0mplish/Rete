@@ -13,6 +13,8 @@ const printSources = [
   "/src/lib/session-print.ts",
   "/src/lib/session-print-policy.ts",
   "/src/lib/print-receipt.ts",
+  "/src/lib/print-exchange.ts",
+  "/src/lib/print-handoff.ts",
 ];
 
 test("real Vite entry retains print implementation and CSS only in opt-in builds", async () => {
@@ -23,7 +25,7 @@ test("real Vite entry retains print implementation and CSS only in opt-in builds
         root: client, configFile: false, envFile: false, publicDir: false, cacheDir,
         logLevel: "error", css: { postcss: { plugins: [] } },
         oxc: { jsx: { runtime: "automatic" } },
-        define: { "import.meta.env.VITE_RETE_LOCAL_PRINT": JSON.stringify(enabled ? "1" : "0") },
+        define: { "import.meta.env.VITE_RETE_LOCAL_PRINT": enabled ? JSON.stringify("1") : "undefined" },
         build: {
           write: false,
           minify: false,
@@ -41,6 +43,9 @@ test("real Vite entry retains print implementation and CSS only in opt-in builds
       const css = files.filter(file => file.type === "asset" && file.fileName.endsWith(".css"));
       assert.equal(css.some(file => String(file.source).includes(".session-print")), enabled);
       assert.equal(chunks.some(chunk => chunk.code.includes("Release one copy")), enabled);
+      for (const name of ["createPrintResponder", "createPrintHandoff"]) {
+        assert.equal(chunks.some(chunk => chunk.exports.includes(name)), enabled, name);
+      }
       assert.equal(entry.dynamicImports.length > 0, enabled);
     }
   } finally {
