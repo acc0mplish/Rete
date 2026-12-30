@@ -6,8 +6,8 @@ import type {
   OrganizationViewProps,
 } from "./contracts.ts";
 import { useOrganizationNavigation } from "./OrganizationNavigation.tsx";
+import { OrganizationAccess, useOrganizationAccessEnabled } from "./OrganizationAccess.tsx";
 import "./organization.css";
-
 const KST_TIME_ZONE = "Asia/Seoul";
 
 const koreanDateTimeFormatter = new Intl.DateTimeFormat("ko-KR", {
@@ -301,6 +301,8 @@ function OrganizationContent({
   readonly assetLookup: ReactNode;
   readonly trustRollout: ReactNode;
 }) {
+  const membersPanel = useOrganizationAccessEnabled(session) && !refreshing
+    ? <>{memberScopes}<OrganizationAccess session={session} /></> : memberScopes;
   const { navigation, destination, showNavigation } = useOrganizationNavigation({
     asset: assetLookup,
     health: groupHealth,
@@ -308,7 +310,7 @@ function OrganizationContent({
     onboarding: onboardingQueue,
     retired: retiredInventory,
     enrollment: enrollmentAudit,
-    members: memberScopes,
+    members: membersPanel,
     receipts: receiptHistory,
     service: serviceAuditSummary,
   }, session.permissions.organization && session.principal.role === "admin");
@@ -322,8 +324,7 @@ function OrganizationContent({
   const siteNames = new Map(sites.map(site => [site.id, optionLabel(site, site.id)]));
   const scopeTotal = sites.length + groups.length + os.length;
   const browseClients = !refreshing && session.permissions.organization && session.permissions.clients
-    ? onBrowseClients
-    : undefined;
+    ? onBrowseClients : undefined;
 
   return (
     <div className="org-view" data-testid="organization">
@@ -363,8 +364,7 @@ function OrganizationContent({
 
       {navigation}
       {destination("asset", assetLookup)}
-      {destination("members", memberScopes)}
-
+      {destination("members", membersPanel)}
       {destination("overview", <div className="org-grid">
         <section className="org-card" aria-labelledby="org-session-heading">
           <header className="org-card__head">
