@@ -58,7 +58,7 @@ export function compareEncoderProbe(stdout: string) {
   });
 }
 
-function clientProfiles(hostCodecs: ProbeCodec[]) {
+export function clientProfiles(hostCodecs: ProbeCodec[]) {
   // Controller lists and the scoped capability report belong to this fixture.
   const scenarios: { selected: Codec; decoders: Codec[] }[] = [
     { selected: "h264", decoders: ["h265", "h264"] },
