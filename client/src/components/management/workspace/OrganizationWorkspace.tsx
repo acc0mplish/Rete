@@ -6,6 +6,8 @@ import { createTeamTransport } from "../../../../management/workspace/teamTransp
 import { OrganizationView } from "../OrganizationView.tsx";
 import { DevicePanel, DeviceProvider } from "../scopedDevices/DevicePanel.tsx";
 import { TeamPanel, TeamProvider } from "../teams/TeamPanel.tsx";
+import { useWorkspaceAuth } from "./useWorkspaceSession.ts";
+import { WorkspaceLogin } from "./WorkspaceLogin.tsx";
 import "./workspace.css";
 
 type Access = ReturnType<typeof createWorkspaceAccess>;
@@ -14,7 +16,17 @@ type WorkspaceState =
   | { kind: "loading" | "ended" | "unavailable" }
   | { kind: "ready"; data: WorkspaceData };
 
-function ReadyWorkspace({ data, onRetry }: { data: WorkspaceData; onRetry: () => void }) {
+function LogoutButton({ onLogout }: { onLogout: () => void }) {
+  return (
+    <button type="button" className="org-workspace__logout" data-testid="workspace-logout" onClick={onLogout}>
+      로그아웃
+    </button>
+  );
+}
+
+function ReadyWorkspace({ data, onRetry, onLogout }: {
+  data: WorkspaceData; onRetry: () => void; onLogout: () => void;
+}) {
   const { session, devices, teams } = data;
   const id = useId();
   const deviceTarget = `${id}-devices`;
@@ -34,6 +46,7 @@ function ReadyWorkspace({ data, onRetry }: { data: WorkspaceData; onRetry: () =>
         <div className="org-workspace__identity">
           <strong>{session.principal.label}</strong>
           <span>조직 관리자</span>
+          <LogoutButton onLogout={onLogout} />
         </div>
       </header>
       <nav className="org-workspace__jumps" aria-label="업무 바로가기">
@@ -60,9 +73,15 @@ function ReadyWorkspace({ data, onRetry }: { data: WorkspaceData; onRetry: () =>
   );
 }
 
-export function OrganizationWorkspace() {
+function AuthenticatedWorkspace({ revision, onLogout, onEnded }: {
+  revision: string; onLogout: () => void; onEnded: () => void;
+}) {
   const [state, setState] = useState<WorkspaceState>({ kind: "loading" });
   const [attempt, setAttempt] = useState(0);
+
+  useLayoutEffect(() => {
+    if (state.kind === "ended") onEnded();
+  }, [state.kind, onEnded]);
 
   useLayoutEffect(() => {
     let mounted = true;
@@ -84,7 +103,12 @@ export function OrganizationWorkspace() {
           if (mounted) setState({ kind: "ended" });
         });
         const data = await access.open();
-        if (mounted && access.checkExpiry() > 0) {
+        if (!mounted) return;
+        if (data.session.scopeRevision !== revision) {
+          access.end();
+          return;
+        }
+        if (access.checkExpiry() > 0) {
           setState({ kind: "ready", data });
           checkExpiry();
         }
@@ -106,7 +130,7 @@ export function OrganizationWorkspace() {
       document.removeEventListener("visibilitychange", checkExpiry);
       access?.close();
     };
-  }, [attempt]);
+  }, [attempt, revision]);
 
   function retry() {
     setState({ kind: "loading" });
@@ -116,19 +140,40 @@ export function OrganizationWorkspace() {
   return (
     <main className="rete-ms org-workspace" data-testid={state.kind === "ready" ? "workspace-ready" : undefined}>
       {state.kind === "ready" ? (
-        <ReadyWorkspace data={state.data} onRetry={retry} />
-      ) : state.kind === "ended" ? (
-        <div className="org-view">
-          <section className="org-state org-state--error" data-testid="workspace-ended" role="alert">
-            <h1 className="org-state__title">다시 로그인하세요</h1>
-            <p className="org-state__desc">조직 관리 세션이 종료되었습니다.</p>
-          </section>
-        </div>
+        <ReadyWorkspace data={state.data} onRetry={retry} onLogout={onLogout} />
       ) : (
-        <OrganizationView organization={state.kind === "loading" ? { kind: "loading" } : {
-          kind: "error", error: { status: 503, code: "unavailable" },
-        }} onRetry={retry} />
+        <>
+          <div className="org-workspace__shell"><LogoutButton onLogout={onLogout} /></div>
+          {state.kind === "ended" ? (
+            <div className="org-view">
+              <section className="org-state org-state--error" data-testid="workspace-ended" role="alert">
+                <h1 className="org-state__title">다시 로그인하세요</h1>
+                <p className="org-state__desc">조직 관리 세션이 종료되었습니다.</p>
+              </section>
+            </div>
+          ) : (
+            <OrganizationView organization={state.kind === "loading" ? { kind: "loading" } : {
+              kind: "error", error: { status: 503, code: "unavailable" },
+            }} onRetry={retry} />
+          )}
+        </>
       )}
     </main>
+  );
+}
+
+export function OrganizationWorkspace() {
+  const { auth, run, onEnded } = useWorkspaceAuth();
+  if (auth.kind === "authenticated") {
+    return (
+      <AuthenticatedWorkspace key={auth.revision} revision={auth.revision} onEnded={onEnded}
+        onLogout={() => void run({ action: "logout", revision: auth.revision })} />
+    );
+  }
+
+  const request = auth.kind === "signed-out" ? { action: "login" } as const : auth.request;
+  return (
+    <WorkspaceLogin action={request.action} pending={auth.kind === "pending"} failed={auth.kind === "error"}
+      onAction={() => void run(request)} />
   );
 }

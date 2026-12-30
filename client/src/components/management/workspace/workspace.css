@@ -1,3 +1,7 @@
+body.rete-org-workspace-page {
+  margin: 0;
+}
+
 .org-workspace {
   min-block-size: 100vh;
   min-inline-size: 0;

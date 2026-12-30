@@ -5,14 +5,16 @@ import { DatabaseSync } from 'node:sqlite'
 import { createRegistry } from '../../registry.mjs'
 import { createOrganizationDirectory } from '../directory.mjs'
 import { createAuthenticatedOrganizationConsole } from '../oidc-console.mjs'
-import { cookiePair } from '../oidc-fixture.mjs'
+import { cookiePair, incoming, request } from '../oidc-fixture.mjs'
 import { createScopedDeviceEndpoint } from '../scoped-devices/endpoint.mjs'
 import { signedIssuer } from '../scoped-devices/issuer-fixture.mjs'
+import { requireFresh } from '../session.mjs'
 import { createTeamEndpoint } from '../teams/endpoint.mjs'
 import { createTeamRoster } from '../teams/roster.mjs'
 import { openTeamPersistence } from '../teams/storage/database.mjs'
 
 const adminPermissions = ['member.read', 'member.assign', 'member.edit', 'device.read', 'export']
+const sessionRevision = /^[0-9a-f]{32}$/
 const devices = [
   ['alpha', '서울 업무 PC', 's1', 'group-1'],
   ['beta', '서울 지원 PC', 's1', 'group-1'],
@@ -115,7 +117,45 @@ export async function createWorkspaceFixture(t) {
     }
   }
 
+  async function workspaceCurrent(cookie) {
+    if (typeof cookie !== 'string') return null
+    try {
+      const session = await orgConsole.open(incoming('GET', '/', { cookie }))
+      let review
+      try {
+        review = await orgConsole.review(session)
+      } finally {
+        await orgConsole.close(session)
+      }
+      const { principalId, scopeRevision, directorySyncedAt, rows } = review
+      const actor = rows.find(row => row.id === principalId)
+      if (principalId !== admin.id || actor?.role !== 'admin' ||
+          !adminPermissions.every(permission => actor.permissions.includes(permission)) ||
+          !sessionRevision.test(scopeRevision)) return null
+      requireFresh({ syncedAt: directorySyncedAt }, clock())
+      return { scopeRevision }
+    } catch {
+      return null
+    }
+  }
+
   return {
+    async workspaceLogin() {
+      const cookie = await issueCookie(admin.subject)
+      const current = await workspaceCurrent(cookie)
+      if (!current) throw new Error('Synthetic workspace login failed')
+      return { cookie, scopeRevision: current.scopeRevision }
+    },
+    workspaceCurrent,
+    async workspaceLogout(cookie, scopeRevision) {
+      if (typeof scopeRevision !== 'string' || !sessionRevision.test(scopeRevision)) return false
+      const current = await workspaceCurrent(cookie)
+      if (current?.scopeRevision !== scopeRevision) return false
+      const response = await request(handle, incoming('POST', '/auth/logout', {
+        cookie, origin: config.origin, 'x-rete-session-revision': scopeRevision,
+      }))
+      return response.status === 204
+    },
     cookie: () => issueCookie(admin.subject),
     viewerCookie: () => issueCookie(viewer.subject),
     teamEndpoint: createTeamEndpoint({ origin: config.origin, orgConsole, roster }),
