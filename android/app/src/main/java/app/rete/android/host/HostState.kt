@@ -44,11 +44,26 @@ object HostState {
     internal var share = ShareReadiness()
         private set
 
+    private var shareObservation: ManagedShareObservation? = null
+
+    @Synchronized
+    internal fun observeManagedShare(observation: ManagedShareObservation?) {
+        if (shareObservation === observation) return
+        observation?.attach()
+        shareObservation?.detach()
+        shareObservation = observation
+    }
+
     @Synchronized
     internal fun changeShare(reason: String? = null, transition: (ShareReadiness) -> ShareReadiness): Boolean {
-        val next = transition(share)
-        if (next == share) return false
+        val before = share
+        val next = transition(before)
+        if (next == before) return false
         share = next
+        shareObservation?.record(
+            next.phase,
+            newRequest = next.phase == SharePhase.REQUESTING && before.token != next.token,
+        )
         _flow.value = when (next.phase) {
             SharePhase.SHARING -> HostStatus(running = true)
             null -> HostStatus(stoppedReason = reason)

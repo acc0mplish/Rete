@@ -25,8 +25,67 @@ source /Users/yong/DEV/Rete/.local/rete-forge/activate &&
     node --test integration/management/android-share-roundtrip.test.mjs
 ```
 
-The fixture covers consent phases, stop and regrant, late consent, duplicate
+The DTO fixture covers consent phases, stop and regrant, late consent, duplicate
 sequence, registration and observation changes, background and receipt age,
 unknown and disabled access, and controller projection. The test exercises
-local JVM output and the synthetic registry. Android lifecycle wiring,
-transport, and real devices are outside this verification.
+local JVM output and the synthetic registry.
+
+## HostState lifecycle fixture
+
+An explicit caller can attach a fresh `ManagedShareObservation` with an
+existing registration envelope and starting share generation. Supply the
+next unused counters for the registry's current binding. Sequence runs
+across shares, and share generation advances with each request. The clock
+must be a side-effect-free elapsed-time source in the access check's time
+domain. Supply foreground and access evidence via `updateInput` and consume
+the buffered, detached DTOs via `drain`. During sharing each input update
+immediately queues a new sequence in the same epoch and share generation.
+The caller must signal background, revocation, expiry and renewed checks.
+Resuming without a current check leaves input unknown. Outside sharing,
+input updates only supply evidence for the next phase.
+
+Attachment takes effect at the next new request. Replacing or detaching the
+observation clears its unread buffer. Cancellation and stop close the
+current share generation. A replacement request in the same observation
+closes the previous generation before opening the next one. Host consent
+tokens and stop reasons stay in HostState. This API is opt-in and in-memory.
+
+From the repository root, set `RETE_COROUTINES_JAR` to the absolute path of
+the locally available `kotlinx-coroutines-core-jvm` JAR. The extraction keeps
+the original `ServerState` variants and `Problem` constructor and omits JSON
+parsing and Android-dependent application sources.
+
+```zsh
+(
+  set -eu
+  test -r "${RETE_COROUTINES_JAR:?Set RETE_COROUTINES_JAR to the local JAR}"
+  fixture_dir=$(mktemp -d)
+  host_src=android/app/src/main/java/app/rete/android/host
+  model_src=android/app/src/main/java/app/rete/android/core/Model.kt
+  awk '
+    BEGIN { print "package app.rete.android.core" }
+    /^data class Problem\(/ { problem = 1 }
+    problem && /^\) \{/ { print ")"; problem = 0 }
+    problem { print }
+    /^sealed interface ServerState \{/ { server = 1 }
+    server && /^    companion object \{/ { print "}"; server = 0 }
+    server { print }
+  ' "$model_src" > "$fixture_dir/ServerState.kt"
+  kotlinc -classpath "$RETE_COROUTINES_JAR" \
+    "$fixture_dir/ServerState.kt" "$host_src/HostState.kt" \
+    "$host_src/ShareReadiness.kt" "$host_src/ManagedShareReport.kt" \
+    "$host_src/ManagedShareObservation.kt" \
+    android/app/src/test/java/app/rete/android/host/ManagedShareObservationTest.kt \
+    -include-runtime -d "$fixture_dir/android-lifecycle.jar"
+  java -cp "$fixture_dir/android-lifecycle.jar:$RETE_COROUTINES_JAR" \
+    app.rete.android.host.ManagedShareObservationTest > "$fixture_dir/lifecycle.jsonl"
+  RETE_ANDROID_LIFECYCLE_FIXTURE="$fixture_dir/lifecycle.jsonl" \
+    node --test integration/management/android-lifecycle-report.test.mjs
+)
+```
+
+The Node test independently reads the generated JSONL and checks strict
+payloads, registry projections, replay rejection and registration replacement.
+Default CI skips this test when the fixture environment variable is absent.
+Production transport, Android callbacks on devices, and OS permission state
+are outside the synthetic fixture.

@@ -1,6 +1,6 @@
 package app.rete.android.host
 
-private const val MAX_SAFE_INTEGER = 9_007_199_254_740_991L
+internal const val MAX_SAFE_INTEGER = 9_007_199_254_740_991L
 private val identifier = Regex("[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
 
 internal data class MobileReportEnvelope(
@@ -54,14 +54,22 @@ internal sealed class ManagedShareReport {
                 resumed: Boolean,
                 inputAccess: InputAccessCheck?,
                 nowMillis: Long,
+            ): Share = observePhase(envelope, shareGeneration, readiness.phase, resumed, inputAccess, nowMillis)
+
+            fun observePhase(
+                envelope: MobileReportEnvelope,
+                shareGeneration: Long,
+                phase: SharePhase?,
+                resumed: Boolean,
+                inputAccess: InputAccessCheck?,
+                nowMillis: Long,
             ): Share {
-                val phase = readiness.phase?.name?.lowercase() ?: "unknown"
                 val accessibility = when {
                     inputAccess == null || !inputAccess.isCurrent(resumed, nowMillis) -> "unknown"
                     inputAccess.enabled -> "enabled"
                     else -> "disabled"
                 }
-                return Share(envelope, shareGeneration, phase, resumed, accessibility)
+                return Share(envelope, shareGeneration, phase?.name?.lowercase() ?: "unknown", resumed, accessibility)
             }
 
             fun stopped(
@@ -72,8 +80,11 @@ internal sealed class ManagedShareReport {
                 resumed: Boolean,
             ): Share? {
                 if (before.phase == null || after != ShareReadiness()) return null
-                return Share(envelope, shareGeneration, "stopped", resumed, "unknown")
+                return stopped(envelope, shareGeneration, resumed)
             }
+
+            fun stopped(envelope: MobileReportEnvelope, shareGeneration: Long, resumed: Boolean): Share =
+                Share(envelope, shareGeneration, "stopped", resumed, "unknown")
         }
     }
 }
