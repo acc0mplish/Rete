@@ -1,0 +1,80 @@
+use super::{FrameDecision, FrameGuard};
+
+#[test]
+fn minimized_during_copy_skips_publication_until_a_fresh_copy() {
+    let target = FrameGuard::default();
+    assert_eq!(target.after_copy(true), FrameDecision::Pause);
+    assert!(!target.ready());
+    assert_eq!(target.after_copy(false), FrameDecision::Publish);
+    assert!(target.ready());
+    assert_eq!(target.after_copy(true), FrameDecision::Pause);
+    assert_eq!(target.after_copy(false), FrameDecision::Publish);
+}
+
+#[test]
+fn retirement_or_failure_overrides_minimize_and_restore() {
+    let retired = FrameGuard::default();
+    let failed = FrameGuard::default();
+    retired.retire();
+    failed.fail();
+    for target in [retired, failed] {
+        assert_eq!(target.after_copy(true), FrameDecision::Stop);
+        assert_eq!(target.after_copy(false), FrameDecision::Stop);
+        assert!(!target.ready());
+    }
+}
+
+#[test]
+fn closure_during_copy_rejects_a_stale_available_observation() {
+    let target = FrameGuard::default();
+    let available_before_closure = true;
+    target.retire();
+
+    assert!(target.retired());
+    assert!(!target.commit(available_before_closure));
+    assert!(!target.ready());
+}
+
+#[test]
+fn lock_during_copy_rejects_the_frame_and_retirement_survives_unlock() {
+    let target = FrameGuard::default();
+    assert!(!target.commit(false));
+    assert!(!target.ready());
+
+    // The desktop state check retires the selection when it observes a lock.
+    target.retire();
+    assert!(!target.commit(true));
+    assert!(!target.ready());
+}
+
+#[test]
+fn failure_during_copy_blocks_commit_and_failure_after_commit_masks_readiness() {
+    let during_copy = FrameGuard::default();
+    during_copy.fail();
+    assert!(during_copy.failed());
+    assert!(!during_copy.commit(true));
+    assert!(!during_copy.ready());
+
+    let after_commit = FrameGuard::default();
+    assert!(after_commit.commit(true));
+    assert!(after_commit.ready());
+    after_commit.fail();
+    assert!(!after_commit.ready());
+    assert!(!after_commit.commit(true));
+}
+
+#[test]
+fn same_title_requires_a_separate_selection_and_successful_copy() {
+    let old = ("Editor", FrameGuard::default());
+    let replacement = ("Editor", FrameGuard::default());
+    assert_eq!(old.0, replacement.0);
+    assert!(old.1.commit(true));
+    old.1.retire();
+
+    assert!(!old.1.ready());
+    assert!(!old.1.commit(true));
+    assert!(!replacement.1.ready());
+    assert!(replacement.1.commit(true));
+    assert!(replacement.1.ready());
+    assert!(!old.1.ready());
+}

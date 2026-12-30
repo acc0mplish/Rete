@@ -10,7 +10,6 @@
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::time::{Duration, Instant};
 
@@ -255,7 +254,7 @@ impl Capturer for Capture {
         match reply {
             IDLE => {}
             CLOSED => {
-                self.target.closed.store(true, Ordering::Release);
+                self.target.retire();
                 bail!("the selected window closed");
             }
             FRAME => {
@@ -271,8 +270,8 @@ impl Capturer for Capture {
                         _ => bail!("window is unavailable"),
                     }
                 })?;
-                if frame.is_some() {
-                    self.target.ready.store(true, Ordering::Release);
+                if frame.is_some() && !self.target.commit_frame()? {
+                    return Ok(CaptureUpdate::default());
                 }
                 return Ok(CaptureUpdate {
                     frame,
@@ -324,14 +323,12 @@ fn capture() -> Result<()> {
     let mut capture = WindowCapture::open(target.clone(), Some(luid))?;
     let mut shared: Option<Shared> = None;
     while let Ok(NEXT) = read_word(&mut input) {
-        match target.state() {
-            ApplicationState::Closed => {
-                send(CLOSED)?;
-                break;
-            }
-            ApplicationState::Locked => bail!("the user desktop is locked"),
-            _ => {}
+        let state = target.state();
+        if state == ApplicationState::Closed {
+            send(CLOSED)?;
+            break;
         }
+        ensure!(state != ApplicationState::Locked, "the user desktop is locked");
         let frame = capture.copy_next(Duration::from_millis(100), |src, tex, w, h| {
             if shared.as_ref().is_none_or(|s| s.size != (w, h)) {
                 send((u64::from(w) << 32) | u64::from(h))?;
@@ -343,6 +340,12 @@ fn capture() -> Result<()> {
                 Ok(())
             })
         })?;
+        if frame.is_some() && !target.commit_frame()? {
+            // IDLE skips the parent's read. Return key 1 to key 0 here.
+            shared.as_ref().context("frame before texture")?.access(1, |_| Ok(()))?;
+            send(IDLE)?;
+            continue;
+        }
         send(if frame.is_some() { FRAME } else { IDLE })?;
     }
     Ok(())

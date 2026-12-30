@@ -3,8 +3,9 @@
 
 mod frame;
 mod helper;
-
-use std::sync::atomic::{AtomicBool, Ordering};
+#[path = "../application/frame_guard.rs"]
+mod frame_guard;
+use frame_guard::{FrameDecision, FrameGuard};
 use std::sync::{Arc, LazyLock, mpsc};
 use std::time::Duration;
 
@@ -218,9 +219,7 @@ pub(crate) struct Target {
     pub(crate) source: u64,
     pub(crate) window: Window,
     pub(crate) id: u32,
-    ready: AtomicBool,
-    closed: AtomicBool,
-    failed: AtomicBool,
+    frames: FrameGuard,
 }
 
 impl Target {
@@ -229,29 +228,39 @@ impl Target {
             source: super::next_source(),
             window,
             id,
-            ready: false.into(),
-            closed: false.into(),
-            failed: false.into(),
+            frames: FrameGuard::default(),
         })
     }
 
     pub(crate) fn retire(&self) {
-        self.closed.store(true, Ordering::Release);
+        self.frames.retire();
     }
     pub(super) fn fail(&self) {
-        self.failed.store(true, Ordering::Release);
+        self.frames.fail();
     }
     pub(crate) fn ready(&self) -> bool {
-        self.ready.load(Ordering::Acquire)
+        self.frames.ready()
+    }
+    fn commit_frame(&self) -> Result<bool> {
+        let minimized = match self.state() {
+            ApplicationState::Active | ApplicationState::Inactive => false,
+            ApplicationState::Minimized => true,
+            _ => anyhow::bail!("window is unavailable"),
+        };
+        match self.frames.after_copy(minimized) {
+            FrameDecision::Publish => Ok(true),
+            FrameDecision::Pause => Ok(false),
+            FrameDecision::Stop => anyhow::bail!("window is unavailable"),
+        }
     }
     pub(crate) fn state(&self) -> ApplicationState {
         if !desktop::user_desktop() {
             self.retire();
             ApplicationState::Locked
-        } else if self.closed.load(Ordering::Acquire) || !self.window.visible() {
+        } else if self.frames.retired() || !self.window.visible() {
             self.retire();
             ApplicationState::Closed
-        } else if self.failed.load(Ordering::Acquire) {
+        } else if self.frames.failed() {
             ApplicationState::Failed
         } else {
             self.window.state()
@@ -325,7 +334,7 @@ impl WindowCapture {
         let factory = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()
             .context("IGraphicsCaptureItemInterop")?;
         ensure!(
-            !target.closed.load(Ordering::Acquire) && desktop::user_desktop() && target.window.visible(),
+            !target.frames.retired() && desktop::user_desktop() && target.window.visible(),
             "window is unavailable"
         );
         let item: GraphicsCaptureItem =
@@ -365,11 +374,7 @@ struct CaptureStream {
 }
 
 impl CaptureStream {
-    fn start(
-        device: &IDirect3DDevice,
-        item: &GraphicsCaptureItem,
-        size: SizeInt32,
-    ) -> Result<Self> {
+    fn start(device: &IDirect3DDevice, item: &GraphicsCaptureItem, size: SizeInt32) -> Result<Self> {
         let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(device, FORMAT, 2, size)?;
         let (tx, arrived) = mpsc::sync_channel(2);
         let frame_token =
@@ -483,8 +488,8 @@ fn copy_frame(
 impl Capturer for WindowCapture {
     fn next(&mut self, timeout: Duration, pool: &mut FramePool, _: bool) -> Result<CaptureUpdate> {
         let frame = self.copy_next(timeout, |src, tex, w, h| copy_frame(pool, src, tex, w, h))?;
-        if frame.is_some() {
-            self.target.ready.store(true, Ordering::Release);
+        if frame.is_some() && !self.target.commit_frame()? {
+            return Ok(CaptureUpdate::default());
         }
         Ok(CaptureUpdate {
             frame,
@@ -632,11 +637,11 @@ mod tests {
 
             target.resize([640, 400]);
             assert_eq!(window.describe(1).unwrap(), listed, "no first frame yet");
-            target.ready.store(true, Ordering::Release);
+            assert!(target.frames.commit(true));
             target.resize([640, 400]);
             let resized = window.selected(&info, target.state()).unwrap();
             assert_eq!((resized.width, resized.height), (640, 400));
-            target.closed.store(true, Ordering::Release);
+            target.retire();
             target.resize([700, 460]);
             assert_eq!(window.selected(&resized, target.state()).unwrap(), resized);
         });
