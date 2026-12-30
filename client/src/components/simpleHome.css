@@ -733,16 +733,17 @@
   color: var(--simple-text);
 }
 
-.home.rete-next .simple-home .connect-form .choices input:checked + span {
-  color: var(--simple-text);
+.home.rete-next .rete-simple .simple-home .connect-form .choices input:checked + span {
+  color: var(--rete-choice-ink, #1a1405);
   font-weight: 600;
   text-shadow: none;
-  background: color-mix(in srgb, color-mix(in srgb, var(--simple-blue) 70%, var(--simple-text)) 12%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--simple-blue) 60%, var(--simple-text));
+  background: var(--rete-choice-bg, #f5c84b);
+  box-shadow: none;
+  transition: none;
 }
 
 .home.rete-next .simple-home .connect-form .choices input:checked + span svg {
-  color: color-mix(in srgb, var(--simple-blue) 60%, var(--simple-text));
+  color: currentColor;
 }
 
 .home.rete-next .simple-home .connect-form .choices input:focus-visible {
@@ -1148,11 +1149,6 @@
   .home.rete-next .simple-home .connect-form .choices.modes label > span {
     padding: 8px 3px;
     font-size: 11px;
-  }
-  .home.rete-next .simple-home .connect-form .quality-field .choices.presets input:checked + span {
-    color: var(--simple-text);
-    background: color-mix(in srgb, color-mix(in srgb, var(--simple-blue) 70%, var(--simple-text)) 12%, transparent);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--simple-blue) 60%, var(--simple-text));
   }
 }
 

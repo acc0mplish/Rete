@@ -142,8 +142,7 @@
 
 .rete-pro .rete-side .pro-nav-mode:focus-visible,
 .rete-pro .rete-side .pro-nav-item:focus-visible,
-.rete-pro .rete-side .pro-nav-session:focus-visible,
-.rete-pro .rete-side .rete-bottombar-settings:focus-visible {
+.rete-pro .rete-side .pro-nav-session:focus-visible {
   outline: 2px solid var(--rh-focus, #8ab4ff);
   outline-offset: 1px;
 }
@@ -166,26 +165,6 @@
   margin-top: 10px;
   padding-top: 8px;
   border-top: 1px solid var(--rete-side-line);
-}
-
-/* 40px bottom bar (Pro sidebar + Simple layout). */
-.rete-bottombar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: none;
-  height: 40px;
-  min-height: 40px;
-  padding: 0 10px;
-  box-sizing: border-box;
-}
-
-.rete-pro .rete-side .rete-bottombar {
-  width: 100%;
-  margin-top: auto;
-  border-top: 1px solid var(--rete-side-line);
-  background: #171719;
-  color: var(--rete-side-text);
 }
 
 /* Pro workspace column: scrollable main with the relay strip pinned beneath it. */
@@ -278,82 +257,7 @@
   white-space: nowrap;
 }
 
-.rete-relay-action {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  font-weight: 600;
-  letter-spacing: .01em;
-  cursor: pointer;
-  transition: background .15s, color .15s;
-}
-
-.rete-relay-action:hover {
-  background: rgba(127, 127, 127, .18);
-  color: #fff;
-}
-
-.rete-relay-action:focus-visible {
-  outline: 2px solid var(--rh-focus, #8ab4ff);
-  outline-offset: 1px;
-}
-
-.rete-bottombar-settings {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  width: auto;
-  min-width: 28px;
-  height: 28px;
-  padding: 0 6px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-  transition: background .15s, color .15s;
-}
-
-.rete-bottombar-settings:hover {
-  background: rgba(127, 127, 127, .18);
-}
-
-.rete-pro .rete-side .rete-bottombar-settings:hover {
-  background: var(--rete-side-hover);
-  color: #fff;
-}
-
-.rete-bottombar-label,
-.rete-bottombar-status {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 12px;
-}
-
-.rete-bottombar-label {
-  font-weight: 600;
-  letter-spacing: .01em;
-  opacity: .85;
-}
-
-.rete-pro .rete-side .rete-bottombar .status-pill {
-  max-width: 100%;
-  border-color: rgba(255, 255, 255, .14);
-  background: rgba(255, 255, 255, .08);
-  color: var(--rete-side-text);
-}
+.rete-relay-product {flex:none; font-weight:600; letter-spacing:.01em;}
 
 /* Controller-only invite placeholder shown in place of host controls. */
 .rete-controller-invite .rete-controller-invite-title {
@@ -447,16 +351,6 @@
   display: none;
 }
 
-.rete-pro.rete-side-collapsed .rete-side .rete-bottombar {
-  width: 100%;
-  padding: 0;
-  justify-content: center;
-}
-
-.rete-pro.rete-side-collapsed .rete-side .rete-bottombar-label,
-.rete-pro.rete-side-collapsed .rete-side .rete-bottombar-status {
-  display: none;
-}
 
 /* Slimmer fluid rail on narrower desktop windows, keeping the side-by-side layout. */
 @media (min-width: 760px) and (max-width: 1139.99px) {
@@ -528,9 +422,6 @@
     padding: 0 4px;
   }
 
-  .rete-pro.rete-side-collapsed .rete-side .rete-bottombar {
-    display: none;
-  }
 
   /* Keep the page as the scroll container on narrow screens; no sticky bar. */
   .rete-pro .rete-main-col {

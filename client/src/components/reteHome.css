@@ -1050,7 +1050,7 @@
     overflow-wrap: anywhere;
   }
 
-  .home.rete-next :is(.rete-pro, .rete-simple) :is(.choices.presets, .quality-field .choices) input:checked + span {
+  .home.rete-next .rete-pro :is(.choices.presets, .quality-field .choices) input:checked + span {
     color: #fff;
     background: var(--lens);
     box-shadow: var(--edge), 0 1px 2px rgb(0 0 0 / .28);

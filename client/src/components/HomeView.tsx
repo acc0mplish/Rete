@@ -12,7 +12,7 @@ import { serverStatus, showGrid, store, tabOrder, useSessionTitle, useStore, vis
 import { ConnectCard } from "./ConnectCard";
 import { DeviceList } from "./DeviceList";
 import { HomeWidgets } from "./HomeWidgets";
-import { IconAppWindow, IconCheck, IconChevron, IconCopy, IconGlobe, IconGrid, IconLock, IconMonitor, IconRefresh, IconSettings, IconShieldCheck, IconTerminal, IconWarn } from "./Icons";
+import { IconAppWindow, IconCheck, IconChevron, IconCopy, IconGlobe, IconGrid, IconLock, IconMonitor, IconRefresh, IconShieldCheck, IconTerminal, IconWarn } from "./Icons";
 import { ServiceNotice } from "./ServiceNotice";
 import { PairingCode } from "./PairingCode";
 import { SimpleHome } from "./SimpleHome";
@@ -229,7 +229,6 @@ export function HomeView() {
               </section>
               {HomeQuickTools && homeEnabled && <Suspense fallback={null}><HomeQuickTools /></Suspense>}
             </div>
-            <SidebarFooter />
           </aside>
           <div className="rete-main-col">
             <div className="rete-main">
@@ -409,24 +408,6 @@ function ControllerInvite({ ko }: { ko: boolean }) {
   );
 }
 
-function SidebarFooter() {
-  const t = useT();
-  return (
-    <footer className="rete-bottombar" data-testid="rete-bottom-bar">
-      <button
-        type="button"
-        className="rete-bottombar-settings"
-        aria-label={t("settings.title")}
-        title={t("settings.title")}
-        onClick={() => store.openSettings()}
-      >
-        <IconSettings size={16} aria-hidden="true" />
-        <span className="rete-bottombar-label">{t("settings.title")}</span>
-      </button>
-    </footer>
-  );
-}
-
 // Real relay status shared by Pro and Simple footers. Status comes from the store, never hardcoded.
 function RelayStatusStrip({ variant }: { variant: "pro" | "simple" }) {
   const t = useT();
@@ -443,16 +424,7 @@ function RelayStatusStrip({ variant }: { variant: "pro" | "simple" }) {
         <span className={`rete-relay-dot is-${status}`} aria-hidden="true" />
         <span className="rete-relay-text">{t(`server.short.${status}`)}</span>
       </span>
-      <button
-        type="button"
-        className="rete-relay-action"
-        title={`${product} · ${t("settings.title")}`}
-        aria-label={`${product} · ${t("settings.title")}`}
-        onClick={() => store.openSettings("server")}
-      >
-        {variant === "simple" && <IconSettings size={16} aria-hidden="true" />}
-        <span>{product}</span>
-      </button>
+      <span className="rete-relay-product">{product}</span>
     </footer>
   );
 }

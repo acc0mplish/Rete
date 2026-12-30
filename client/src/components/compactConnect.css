@@ -464,10 +464,15 @@
   color: #dbe5f3;
 }
 
+.home.rete-next {
+  --rete-choice-bg: #f5c84b;
+  --rete-choice-ink: #1a1405;
+}
+
 .compact-pills button.is-selected {
-  background: #f5c84b;
-  border-color: #f5c84b;
-  color: #1a1405;
+  background: var(--rete-choice-bg, #f5c84b);
+  border-color: var(--rete-choice-bg, #f5c84b);
+  color: var(--rete-choice-ink, #1a1405);
 }
 
 .compact-pills button:focus-visible {

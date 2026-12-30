@@ -37,6 +37,43 @@ async function closeSettings(page) {
   await nextFrames(page);
 }
 
+async function pickDifferentChoice(page, choicesSelector, tag) {
+  const group = page.locator(choicesSelector).first();
+  await group.waitFor({ state: 'visible', timeout: 10000 });
+  const target = group.locator('input:enabled:not(:checked) + span').first();
+  assert.ok((await target.count()) >= 1, `${tag}: no different enabled option in ${choicesSelector}`);
+  const info = await group.evaluate(el => {
+    const inputs = Array.from(el.querySelectorAll('input'));
+    const targetSpan = el.querySelector('input:enabled:not(:checked) + span');
+    return { prevIdx: inputs.findIndex(i => i.checked), targetIdx: targetSpan ? inputs.indexOf(targetSpan.previousElementSibling) : -1 };
+  });
+  assert.ok(info.prevIdx >= 0, `${tag}: no previously selected option in ${choicesSelector}`);
+  assert.ok(info.targetIdx >= 0 && info.targetIdx !== info.prevIdx, `${tag}: invalid target option in ${choicesSelector}: ${JSON.stringify(info)}`);
+  const prevColor = await group.evaluate((el, idx) => {
+    const input = Array.from(el.querySelectorAll('input'))[idx], span = input && input.nextElementSibling;
+    return span ? { bg: getComputedStyle(span).backgroundColor, color: getComputedStyle(span).color } : null;
+  }, info.prevIdx);
+  assert.ok(prevColor, `${tag}: previous selection has no span in ${choicesSelector}`);
+  await target.locator('..').click();
+  await nextFrames(page);
+  const state = await group.evaluate((el, args) => {
+    const inputs = Array.from(el.querySelectorAll('input'));
+    const styleOf = k => {
+      const input = inputs[k], span = input && input.nextElementSibling;
+      if (!span) return null;
+      const cs = getComputedStyle(span);
+      return { bg: cs.backgroundColor, color: cs.color };
+    };
+    return {
+      checkedIdx: inputs.map((i, k) => (i.checked ? k : -1)).filter(k => k >= 0),
+      clickedChecked: !!(inputs[args.targetIdx] && inputs[args.targetIdx].checked),
+      clickedStyle: styleOf(args.targetIdx),
+      prevStyle: styleOf(args.prevIdx)
+    };
+  }, { targetIdx: info.targetIdx, prevIdx: info.prevIdx });
+  return { info, prevColor, state };
+}
+
 async function runScheme(browser, colorScheme) {
   const context = await browser.newContext({ locale: 'ko-KR', colorScheme, viewport: VIEWPORTS[0], serviceWorkers: 'block' });
   try {
@@ -44,6 +81,9 @@ async function runScheme(browser, colorScheme) {
     await context.addInitScript(mode => localStorage.setItem('rete.theme', mode), colorScheme);
     const page = await context.newPage();
     await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
+    await page.locator('.rete-pro').waitFor();
+    assert.equal(await page.locator('.rete-bottombar-settings, .rete-relay-strip button').count(), 0);
+    assert.equal(await page.locator('button.title-btn[title="설정"]:visible').count(), 1);
     await page.locator('[data-testid="app-ui-mode-simple"]').click();
     const home = page.locator('.simple-home');
     await home.waitFor({ state: 'visible', timeout: 30000 });
@@ -59,6 +99,20 @@ async function runScheme(browser, colorScheme) {
       const rh = await normalizeColor(page, '.home.rete-next', '--rh-bg');
       assert.ok(bg && rh && rh.rgb && rh.rgb !== 'rgba(0, 0, 0, 0)', `${tag}: missing --rh-bg on .home.rete-next (${JSON.stringify(rh)})`);
       assert.equal(bg.rgb, rh.rgb, `${tag}: .simple-home background ${bg.rgb} != --rh-bg ${rh.rgb}`);
+
+      assert.equal(await page.locator('.rete-relay-strip button').count(), 0, `${tag}: expected 0 .rete-relay-strip buttons in Simple mode`);
+      assert.equal(await page.locator('button.title-btn[title="설정"]:visible').count(), 1, `${tag}: expected a single visible button.title-btn[title="설정"]`);
+
+      for (const choicesSelector of ['.simple-home .choices.modes', '.simple-home .choices.presets']) {
+        const { info, prevColor, state } = await pickDifferentChoice(page, choicesSelector, tag);
+        assert.ok(state.clickedChecked, `${tag}: clicked option not checked in ${choicesSelector}: ${JSON.stringify(state)}`);
+        assert.deepEqual(state.checkedIdx, [info.targetIdx], `${tag}: checked option does not match clicked option in ${choicesSelector}: ${JSON.stringify({ info, state })}`);
+        assert.ok(state.clickedStyle, `${tag}: clicked option span missing in ${choicesSelector}`);
+        assert.equal(state.clickedStyle.bg, 'rgb(245, 200, 75)', `${tag}: clicked option span background not yellow in ${choicesSelector}: ${JSON.stringify(state.clickedStyle)}`);
+        assert.equal(state.clickedStyle.color, 'rgb(26, 20, 5)', `${tag}: clicked option span color mismatch in ${choicesSelector}: ${JSON.stringify(state.clickedStyle)}`);
+        assert.ok(state.prevStyle, `${tag}: previous option span missing in ${choicesSelector}`);
+        assert.notEqual(state.prevStyle.bg, 'rgb(245, 200, 75)', `${tag}: previous option still yellow background in ${choicesSelector}: ${JSON.stringify({ prevColor, prevStyle: state.prevStyle })}`);
+      }
 
       const before = await normalizeColor(page, '.simple-home', '--simple-blue');
       await openSettings(page);
