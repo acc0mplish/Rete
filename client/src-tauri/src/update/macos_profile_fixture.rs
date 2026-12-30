@@ -16,8 +16,7 @@ const ID: &str = crate::config::BUNDLE_ID;
 const EXECUTABLE: &str = env!("CARGO_PKG_NAME");
 const CODESIGN: &str = "/usr/bin/codesign";
 
-// Signing changes the bytes. Track the signed outputs across swap renames so a
-// different ad-hoc-signed executable cannot reach the metadata CLI.
+// Pin signed bytes across swap renames before running the metadata CLI.
 type SignedBuild = (String, String, [u8; 32]);
 static SIGNED_BUILDS: LazyLock<Mutex<HashSet<SignedBuild>>> = LazyLock::new(Default::default);
 
@@ -165,7 +164,7 @@ pub(super) fn stage(bundle: &Path, profile: &str, version: &str) {
     SIGNED_BUILDS.lock().unwrap().insert(signed_build(&executable, profile, version));
 }
 
-pub(super) fn assert_app(bundle: &Path, profile: &str, version: &str) {
+pub(super) fn assert_app(bundle: &Path, profile: &str, version: &str) -> serde_json::Value {
     scratch_parent(bundle);
     let contents = bundle.join("Contents");
     let macos = contents.join("MacOS");
@@ -197,4 +196,5 @@ pub(super) fn assert_app(bundle: &Path, profile: &str, version: &str) {
     assert_eq!(build["profile"], profile);
     assert_eq!(build["version"], version);
     assert_eq!(build["os"], "macos");
+    build
 }

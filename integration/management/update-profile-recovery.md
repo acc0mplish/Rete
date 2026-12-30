@@ -68,3 +68,71 @@ cover replay, certificate mismatch, obsolete generation and inconsistent records
 This verifies a registered build report in an offline fixture. The desktop startup,
 user login, interactive remote session, deployment signature, and production fleet
 health remain unverified.
+
+## Private macOS swap reports
+
+PRD-779 through PRD-781 cover a private synthetic swap on macOS and local
+management ingress. Use Node.js 26 with the existing locked management
+dependencies and OpenSSL already available. The normal test exercises the
+parser and real loopback mTLS with synthetic rows. It skips the external
+report case when both input variables are absent.
+
+```sh
+env -u RETE_MAC_RECOVERY_REPORT -u RETE_MAC_RECOVERY_SHA256 \
+  node --test integration/management/macos-profile-recovery.test.mjs
+```
+
+For the opt-in run, use an existing trusted fixture set at the canonical path
+`/Volumes/DEV-Cache/Rete/tmp/rete-mac-recovery.<suffix>/fixtures`. Export
+`RETE_MAC_PROFILE_ROOT` to that directory and `RETE_MAC_PROFILE_SHA256` to the
+independently pinned lowercase SHA-256 of its exact `index.json` bytes. The
+owned fixture directory and its private parent use mode 0700. The index uses
+0600 and lists each of the nine profile and version combinations. The raw
+`<profile>-<version>` executables use 0700. Fixture versions are `0.5.7`,
+`0.5.8-local.1`, and `0.5.8-local.2`. The Rust fixture checks each executable
+against the pinned index, signs the isolated bundle ad hoc, and verifies the
+bundle and signed executable identity before reading `--print-desktop-build`.
+
+From the repository root on macOS, run the following in one shell. Keep
+the Cargo log, scratch bundles, and report in the disposable private
+directory printed on success.
+
+```sh
+(
+  source /Users/yong/DEV/Rete/.local/rete-forge/activate || exit 1
+  : "${RETE_MAC_PROFILE_ROOT:?}" "${RETE_MAC_PROFILE_SHA256:?}" || exit 1
+  umask 077
+  recovery_dir=$(mktemp -d /Volumes/DEV-Cache/Rete/tmp/rete-mac-report.XXXXXXXX) || exit 1
+  mkdir -m 700 "$recovery_dir/scratch" || exit 1
+  TMPDIR="$recovery_dir/scratch" \
+    cargo test --manifest-path client/src-tauri/Cargo.toml --lib \
+      update::install::macos_swap::macos_profile_tests::macos_report_tests::reports_verified_swap_builds \
+      -- --exact --ignored --nocapture --format terse > "$recovery_dir/cargo.log" 2>&1 || exit 1
+  RETE_MAC_RECOVERY_REPORT="$recovery_dir/report.json"
+  awk '
+    /^RETE_MAC_RECOVERY / { ++markers; sub(/^RETE_MAC_RECOVERY /, ""); payload = $0 }
+    END {
+      if (markers != 1 || payload == "") exit 1
+      print payload
+    }
+  ' "$recovery_dir/cargo.log" > "$RETE_MAC_RECOVERY_REPORT" || exit 1
+  digest_line=$(shasum -a 256 < "$RETE_MAC_RECOVERY_REPORT") || exit 1
+  RETE_MAC_RECOVERY_SHA256=${digest_line%% *}
+  export RETE_MAC_RECOVERY_REPORT RETE_MAC_RECOVERY_SHA256
+  node --test integration/management/macos-profile-recovery.test.mjs || exit 1
+  printf 'Private evidence directory %s\n' "$recovery_dir"
+)
+```
+
+The collector requires a successful Rust run and exactly one marker, then
+pins the report bytes including the terminal LF. The Node loader requires
+a canonical absolute report path, an owned 0700 parent, and an owned 0600
+regular file with one link and at most 16 KiB. Supplying one input alone
+fails the opt-in case. Each profile uses an isolated registry and the
+original certificate for `pc-1`. History sequences 1, 2, and 3 represent
+baseline `0.5.7`, restored `0.5.7`, and fixed `0.5.8-local.2` at the same
+registration generation. Require all three opt-in subtests to pass.
+
+The result covers ad-hoc-signed fixture recovery and synthetic mTLS ingress.
+Production installer signing, notarization, installation, app startup, and
+fleet behavior require separate evidence.

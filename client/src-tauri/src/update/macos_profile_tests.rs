@@ -11,6 +11,9 @@ use super::{OLD, Swap};
 #[path = "macos_profile_fixture.rs"]
 mod fixture;
 
+#[path = "macos_report_tests.rs"]
+mod macos_report_tests;
+
 const PROFILES: [&str; 3] = ["agent", "controller", "full"];
 const RUNNING: &str = "0.5.7";
 const FIRST: &str = "0.5.8-local.1";
@@ -38,33 +41,39 @@ fn stage_swap(app: &Path, tag: &str, profile: &str, version: &str) -> Swap {
 #[ignore = "requires private macOS profile binaries and verified fixture index"]
 fn schedule_failure_restores_original_then_fixed_upgrade_promotes() {
     for profile in PROFILES {
-        let temp = workspace();
-        let app = temp.path().join("Rete.app");
-        fixture::stage(&app, profile, RUNNING);
-
-        let first = stage_swap(&app, "first", profile, FIRST);
-        let error = first
-            .verify(Version::parse(FIRST).unwrap())
-            .expect("verify first upgrade")
-            .install(|| Err(SCHEDULE_FAILURE.into()))
-            .expect_err("scheduling must fail");
-        assert!(error.starts_with(SCHEDULE_FAILURE), "{profile}: {error}");
-        assert!(error.contains("previous app restored"), "{profile}: {error}");
-        fixture::assert_app(&app, profile, RUNNING);
-
-        let fixed = stage_swap(&app, "fixed", profile, FIXED);
-        let mut scheduled = false;
-        fixed
-            .verify(Version::parse(FIXED).unwrap())
-            .expect("verify fixed upgrade")
-            .install(|| {
-                scheduled = true;
-                Ok(())
-            })
-            .expect("install fixed upgrade");
-        assert!(scheduled, "{profile}: fixed upgrade skipped scheduling");
-        fixture::assert_app(&app, profile, FIXED);
+        verified_recovery_builds(profile);
     }
+}
+
+fn verified_recovery_builds(profile: &str) -> [serde_json::Value; 3] {
+    let temp = workspace();
+    let app = temp.path().join("Rete.app");
+    fixture::stage(&app, profile, RUNNING);
+    let baseline = fixture::assert_app(&app, profile, RUNNING);
+
+    let first = stage_swap(&app, "first", profile, FIRST);
+    let error = first
+        .verify(Version::parse(FIRST).unwrap())
+        .expect("verify first upgrade")
+        .install(|| Err(SCHEDULE_FAILURE.into()))
+        .expect_err("scheduling must fail");
+    assert!(error.starts_with(SCHEDULE_FAILURE), "{profile}: {error}");
+    assert!(error.contains("previous app restored"), "{profile}: {error}");
+    let restored = fixture::assert_app(&app, profile, RUNNING);
+
+    let fixed = stage_swap(&app, "fixed", profile, FIXED);
+    let mut scheduled = false;
+    fixed
+        .verify(Version::parse(FIXED).unwrap())
+        .expect("verify fixed upgrade")
+        .install(|| {
+            scheduled = true;
+            Ok(())
+        })
+        .expect("install fixed upgrade");
+    assert!(scheduled, "{profile}: fixed upgrade skipped scheduling");
+    let fixed = fixture::assert_app(&app, profile, FIXED);
+    [baseline, restored, fixed]
 }
 
 #[test]
