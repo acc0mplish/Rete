@@ -3,8 +3,11 @@ import type { FormEvent, MouseEvent } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { consumePortalHandoff, portalLink } from "../lib/portalHandoff";
+import { brandDisplayName, brandIconSrc } from "../lib/branding";
+import { FALLBACK_PRODUCT_NAME } from "../lib/app-info";
 import "../components/reteDesign.css";
 import "./portal.css";
+import "./supportBrand.css";
 
 type Lang = "ko" | "en";
 type FruitId = "apple" | "banana" | "peach" | "grape" | "pineapple";
@@ -18,6 +21,7 @@ const FRUITS: readonly FruitId[] = ["apple", "banana", "peach", "grape", "pineap
 const PLATFORMS: readonly PlatformId[] = ["windows", "macos", "linux"];
 const LANG_OPTIONS: readonly Lang[] = ["ko", "en"];
 const FIELD_ORDER: readonly FieldKey[] = ["name", "agentCode", "note"];
+const BRAND_NAME = brandDisplayName(FALLBACK_PRODUCT_NAME);
 const MAX_NAME = 40;
 const MAX_NOTE = 500;
 const AGENT_CODE_PATTERN = /^\d{6}$/;
@@ -95,15 +99,15 @@ interface PortalCopy {
 
 const COPY: Record<Lang, PortalCopy> = {
   ko: {
-    htmlTitle: "Rete 고객지원",
+    htmlTitle: `${BRAND_NAME} 고객지원`,
     brandSuffix: "고객지원",
-    brandHomeLabel: "Rete 고객지원 홈",
+    brandHomeLabel: `${BRAND_NAME} 고객지원 홈`,
     headerNavLabel: "바로가기",
     customerClient: "고객 클라이언트",
     languageLabel: "언어 선택",
     langNames: { ko: "한국어", en: "English" },
     hero: {
-      eyebrow: "Rete 고객지원 미리보기 · 접수 서버 연결 전",
+      eyebrow: `${BRAND_NAME} 고객지원 미리보기 · 접수 서버 연결 전`,
       title: "어떤 도움이 필요하신가요?",
       lead: "다섯 가지 과일 중 지금 상황과 가장 가까운 항목을 고르세요. 현재는 미리보기 화면이며, 접수 서버가 아직 연결되지 않아 입력한 내용이 전송되거나 저장되지 않습니다.",
     },
@@ -173,7 +177,7 @@ const COPY: Record<Lang, PortalCopy> = {
     },
     download: {
       kicker: "고객용 앱",
-      heading: "Rete 고객용 클라이언트",
+      heading: `${BRAND_NAME} 고객용 클라이언트`,
       description:
         "상담원과 화면을 공유할 때 쓰는 데스크톱 클라이언트입니다. 설치 파일 제공 경로가 아직 연결되지 않아 지금은 내려받을 수 없습니다.",
       openClient: "고객 클라이언트 열기",
@@ -201,21 +205,21 @@ const COPY: Record<Lang, PortalCopy> = {
       },
     },
     footer: {
-      rights: "Rete 고객지원 포털",
+      rights: `${BRAND_NAME} 고객지원 포털`,
       privacy: "미리보기 화면에서는 입력한 내용이 전송·저장되지 않습니다.",
       clientLink: "고객 클라이언트",
     },
   },
   en: {
-    htmlTitle: "Rete Support",
+    htmlTitle: `${BRAND_NAME} Support`,
     brandSuffix: "Support",
-    brandHomeLabel: "Rete support home",
+    brandHomeLabel: `${BRAND_NAME} support home`,
     headerNavLabel: "Quick links",
     customerClient: "Customer client",
     languageLabel: "Choose language",
     langNames: { ko: "한국어", en: "English" },
     hero: {
-      eyebrow: "Rete Support preview · intake server not connected yet",
+      eyebrow: `${BRAND_NAME} Support preview · intake server not connected yet`,
       title: "What can we help you with?",
       lead: "Pick the fruit that best matches your situation. This is a preview: the intake server isn't connected yet, so anything you enter isn't sent or saved.",
     },
@@ -285,7 +289,7 @@ const COPY: Record<Lang, PortalCopy> = {
     },
     download: {
       kicker: "Customer app",
-      heading: "Rete customer client",
+      heading: `${BRAND_NAME} customer client`,
       description:
         "The desktop client used to share your screen with an agent. The download location isn't wired up yet, so files can't be downloaded right now.",
       openClient: "Open customer client",
@@ -313,7 +317,7 @@ const COPY: Record<Lang, PortalCopy> = {
       },
     },
     footer: {
-      rights: "Rete Support Portal",
+      rights: `${BRAND_NAME} Support Portal`,
       privacy: "In this preview, nothing you enter is sent or stored.",
       clientLink: "Customer client",
     },
@@ -373,38 +377,6 @@ function validateRequest(values: FormValues): FieldErrors {
 
 interface IconProps {
   className?: string;
-}
-
-function LogoMark({ size = 26 }: { size?: number }) {
-  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
-  return (
-    <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true" focusable="false">
-      <defs>
-        <linearGradient id={`${uid}-logo`} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stopColor="#4b8cf0" />
-          <stop offset="100%" stopColor="#1f58b8" />
-        </linearGradient>
-      </defs>
-      <rect width="32" height="32" rx="9" fill={`url(#${uid}-logo)`} />
-      <path
-        d="M10 23V11.6c0-.9.7-1.6 1.6-1.6H18"
-        fill="none"
-        stroke="#ffffff"
-        strokeWidth="2.6"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M10 17h7.5"
-        fill="none"
-        stroke="#ffffff"
-        strokeWidth="2.6"
-        strokeLinecap="round"
-        opacity="0.72"
-      />
-      <circle cx="22" cy="10.4" r="3.4" fill="#ffe344" />
-    </svg>
-  );
 }
 
 function IconArrowRight({ className }: IconProps) {
@@ -799,8 +771,14 @@ function SupportPortal() {
       <header className="rp-header">
         <div className="rp-header-inner">
           <a className="rp-brand" href="./" aria-label={copy.brandHomeLabel} onClick={guardInternalNavigation}>
-            <LogoMark size={26} />
-            <span>Rete</span>
+            <img
+              className="rp-brand-icon"
+              src={brandIconSrc("../icon.svg")}
+              alt=""
+              width={26}
+              height={26}
+            />
+            <span className="rp-brand-name">{BRAND_NAME}</span>
             <span className="rp-brand-suffix">{copy.brandSuffix}</span>
           </a>
 

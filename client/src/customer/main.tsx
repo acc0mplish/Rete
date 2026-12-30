@@ -2,7 +2,12 @@ import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "../components/reteDesign.css";
 import "./customer.css";
+import "./customerBrand.css";
 import { portalLink, consumePortalHandoff } from "../lib/portalHandoff.ts";
+import { brandDisplayName, brandIconSrc } from "../lib/branding.ts";
+import { FALLBACK_PRODUCT_NAME } from "../lib/app-info.ts";
+
+const BRAND_NAME = brandDisplayName(FALLBACK_PRODUCT_NAME);
 
 type Lang = "ko" | "en";
 type FruitId = "apple" | "banana" | "peach" | "grape" | "pineapple";
@@ -96,13 +101,13 @@ interface Copy {
 
 const COPY: Record<Lang, Copy> = {
   ko: {
-    docTitle: "Rete 고객 클라이언트",
+    docTitle: `${BRAND_NAME} 고객 클라이언트`,
     skipToContent: "본문으로 건너뛰기",
     brandSuffix: "고객",
     backToSupport: "고객지원으로 돌아가기",
     footerSupport: "고객지원 포털",
     languageLabel: "표시 언어",
-    title: "Rete 고객용 원격지원 클라이언트",
+    title: `${BRAND_NAME} 고객용 원격지원 클라이언트`,
     webChip: "웹 클라이언트",
     statusLabel: "연결되지 않음",
     statusDetail: "신뢰할 수 있는 백엔드가 아직 연결되지 않았습니다.",
@@ -186,17 +191,17 @@ const COPY: Record<Lang, Copy> = {
         shortLabel: "프라이버시 가림",
       },
     },
-    footerProduct: "Rete 고객 클라이언트 · 웹",
+    footerProduct: `${BRAND_NAME} 고객 클라이언트 · 웹`,
     footerState: "백엔드 연결 없음",
   },
   en: {
-    docTitle: "Rete Customer Client",
+    docTitle: `${BRAND_NAME} Customer Client`,
     skipToContent: "Skip to main content",
     brandSuffix: "Customer",
     backToSupport: "Back to support",
     footerSupport: "Support portal",
     languageLabel: "Display language",
-    title: "Rete customer remote-support client",
+    title: `${BRAND_NAME} customer remote-support client`,
     webChip: "Web client",
     statusLabel: "Disconnected",
     statusDetail: "No trusted backend is connected yet.",
@@ -281,7 +286,7 @@ const COPY: Record<Lang, Copy> = {
         shortLabel: "Privacy screen",
       },
     },
-    footerProduct: "Rete Customer Client · Web",
+    footerProduct: `${BRAND_NAME} Customer Client · Web`,
     footerState: "No backend connected",
   },
 };
@@ -295,7 +300,7 @@ function BrandMarkIcon() {
   return (
     <img
       className="cc-brand-svg"
-      src="../icon.svg"
+      src={brandIconSrc("../icon.svg")}
       alt=""
       width={24}
       height={24}
@@ -746,7 +751,7 @@ function CustomerClient() {
           <span className="cc-brand-mark" aria-hidden="true">
             <BrandMarkIcon />
           </span>
-          <span className="cc-brand-word">Rete</span>
+          <span className="cc-brand-word">{BRAND_NAME}</span>
           <span className="cc-brand-suffix">{copy.brandSuffix}</span>
         </div>
 

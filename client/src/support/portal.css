@@ -1133,3 +1133,99 @@ textarea.rp-input {
     transform: none;
   }
 }
+
+@media (prefers-color-scheme: light) {
+  html:has(.rete-public),
+  body:has(.rete-public) {
+    background-color: #f4f7fb;
+    color-scheme: light;
+  }
+  .rete-public {
+    --rp-bg: #f4f7fb;
+    --rp-panel: #ffffff;
+    --rp-panel-2: #eef3fa;
+    --rp-field: #ffffff;
+    --rp-line: rgba(23, 43, 77, 0.14);
+    --rp-line-strong: rgba(23, 43, 77, 0.26);
+    --rp-text: #0f1b2d;
+    --rp-text-2: #33445e;
+    --rp-muted: #56657d;
+    --rp-blue: #1f63d6;
+    --rp-blue-hover: #1854bd;
+    --rp-blue-ink: #1a56c4;
+    --rp-danger: #b42318;
+    color-scheme: light;
+  }
+  .rete-public :focus-visible { outline-color: #1f63d6; }
+  .rp-header { background: rgba(244, 247, 251, 0.9); }
+  .rp-eyebrow-dot { background: #946200; box-shadow: 0 0 0 3px rgba(148, 98, 0, 0.22); }
+  .rp-brand, .rp-hero h1, .rp-section-title h2, .rp-summary h2, .rp-form-head h3,
+  .rp-download-heading h2, .rp-platform-name, .rp-fruit-headline,
+  .rp-fruit[aria-pressed="true"] .rp-fruit-headline { color: #0f1b2d; }
+  .rp-eyebrow {
+    border-color: rgba(50, 118, 221, 0.35);
+    background: rgba(50, 118, 221, 0.09);
+    color: #1c4f9e;
+  }
+  .rp-panel {
+    background: linear-gradient(180deg, #ffffff, #f8fbff);
+    box-shadow: 0 26px 54px -44px rgba(23, 43, 77, 0.35);
+  }
+  .rp-label { color: #24344d; }
+  .rp-fruit { background: linear-gradient(180deg, #ffffff, #f2f6fb); }
+  .rp-fruit[aria-pressed="true"] {
+    background: linear-gradient(180deg, #e6efff, #f6f9ff);
+  }
+  .rp-fruit-art, .rp-art-frame {
+    background: radial-gradient(circle at 50% 30%, rgba(23, 43, 77, 0.08), rgba(23, 43, 77, 0.02) 68%);
+  }
+  .rp-fruit[aria-pressed="true"] .rp-fruit-art {
+    background: radial-gradient(circle at 50% 30%, rgba(50, 118, 221, 0.18), rgba(50, 118, 221, 0.05) 70%);
+  }
+  .rp-fruit[aria-pressed="true"] .rp-fruit-name { color: #7a5200; }
+  .rp-fruit-check { box-shadow: 0 0 0 3px #ffffff; }
+  .rete-public .rp-input { color: #0f1b2d; }
+  .rp-input::placeholder { color: #5c6b80; }
+  .rp-input:hover { border-color: rgba(23, 43, 77, 0.42); }
+  .rp-input[aria-invalid="true"]:focus { box-shadow: 0 0 0 3px rgba(180, 35, 24, 0.18); }
+  .rp-notice {
+    border-color: #e0b84a;
+    border-left-color: #c79200;
+    background: #fff8d6;
+  }
+  .rp-notice > svg, .rp-download-note svg { color: #8a5a00; }
+  .rp-notice strong { color: #5c4400; }
+  .rp-notice p { color: #5b5334; }
+  .rp-lang { background: #ffffff; }
+  .rp-lang-btn:hover { background: rgba(23, 43, 77, 0.07); }
+  .rp-btn-ghost, .rp-btn-secondary { background: #ffffff; }
+  .rp-btn-ghost:hover, .rp-btn-secondary:hover {
+    background: #eef2f8;
+    border-color: rgba(23, 43, 77, 0.36);
+  }
+  .rp-btn-ghost.rp-handoff {
+    border-color: rgba(31, 99, 214, 0.5);
+    background: rgba(31, 99, 214, 0.09);
+    color: #164a9e;
+  }
+  .rp-btn-ghost.rp-handoff:hover {
+    border-color: rgba(31, 99, 214, 0.8);
+    background: rgba(31, 99, 214, 0.16);
+  }
+  .rp-btn-pending, .rp-btn-pending:disabled { background: #edf1f6; }
+  .rp-form-status { color: #126b3a; }
+  .rp-download-icon { background: rgba(50, 118, 221, 0.1); color: #1a56c4; }
+  .rp-platform { background: #f7f9fc; }
+  .rp-platform.is-recommended {
+    border-color: rgba(31, 99, 214, 0.5);
+    background: linear-gradient(180deg, #eaf1ff, #f8fbff);
+  }
+  .rp-platform-name svg { color: #3b4d68; }
+  .rp-platform-tag {
+    border-color: rgba(31, 99, 214, 0.35);
+    background: rgba(31, 99, 214, 0.1);
+    color: #164a9e;
+  }
+  .rp-download-note strong { color: #1b2a42; }
+  .rp-footer { background: #edf2f8; }
+}

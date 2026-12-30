@@ -1,0 +1,74 @@
+/* Pro library sidebar collapse control. */
+.rete-pro .rete-side-toggle {
+  flex: none;
+  align-self: flex-end;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin: 0 10px 8px;
+  padding: 0;
+  border: 1px solid var(--rh-border);
+  border-radius: 7px;
+  color: var(--rh-text-2);
+  background: var(--rh-surface);
+  cursor: pointer;
+  transition: background .15s, border-color .15s, color .15s;
+}
+
+.rete-pro .rete-side-toggle svg {
+  flex: none;
+  transform: rotate(90deg);
+  transition: transform .15s;
+}
+
+.rete-pro .rete-side-toggle:hover {
+  color: var(--rh-text);
+  border-color: var(--rh-border-strong);
+  background: var(--rh-surface-2);
+}
+
+.rete-pro .rete-side-toggle:focus-visible {
+  outline: 2px solid var(--rh-focus);
+  outline-offset: 2px;
+}
+
+.rete-pro.rete-side-collapsed .rete-side {
+  width: 42px;
+  flex: 0 0 42px;
+  align-items: center;
+  padding: 8px 0;
+  box-sizing: border-box;
+}
+
+.rete-pro.rete-side-collapsed .rete-side-toggle {
+  align-self: center;
+  margin: 0;
+}
+
+.rete-pro.rete-side-collapsed .rete-side-toggle svg {
+  transform: rotate(-90deg);
+}
+
+.rete-pro.rete-side-collapsed .rete-side-scroll,
+.rete-pro.rete-side-collapsed .rete-side-settings {
+  display: none;
+}
+
+@media (max-width: 980px) {
+  .rete-pro .rete-side-toggle {
+    margin: 0 12px 8px;
+  }
+
+  .rete-pro.rete-side-collapsed .rete-side {
+    width: 100%;
+    flex: 0 0 38px;
+    height: 38px;
+    min-height: 38px;
+    max-height: 38px;
+    padding: 0 10px;
+    align-items: center;
+    justify-content: center;
+  }
+}

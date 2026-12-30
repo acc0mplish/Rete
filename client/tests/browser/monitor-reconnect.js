@@ -35,7 +35,30 @@ async function createSession(reversed) {
   const commands = [];
   const canvasStreams = new WeakMap();
   let deliver;
+  let disposed = false;
+  let lastShown = [main];
+  let pendingShown;
+  let deliveryScheduled = false;
   const noop = () => {};
+  const sameShown = (left, right) => left.length === right.length
+    && left.every((display, index) => display === right[index]);
+  const scheduleDisplays = (command) => {
+    if (disposed || !Array.isArray(command.streams)) return;
+    const shown = command.streams.map((stream) => stream?.display);
+    if (!shown.every((display) => Number.isInteger(display) && display >= 0 && display < displays.length)) return;
+    if (sameShown(shown, pendingShown ?? lastShown)) return;
+    pendingShown = shown;
+    if (deliveryScheduled) return;
+    deliveryScheduled = true;
+    setTimeout(() => {
+      deliveryScheduled = false;
+      const next = pendingShown;
+      pendingShown = undefined;
+      if (disposed || !deliver || !next) return;
+      lastShown = next;
+      deliver({ type: "displays", displays, current: main, shown: next });
+    }, 0);
+  };
   const link = {
     view: () => ({
       id: sid,
@@ -55,6 +78,7 @@ async function createSession(reversed) {
     },
     async command(command) {
       commands.push(command);
+      if (command.cmd === "view" && command.sid === sid) scheduleDisplays(command);
     },
   };
   const style = document.createElement("style");
@@ -71,6 +95,8 @@ async function createSession(reversed) {
 
   const session = new RemoteSession({ server, link }, code, settings);
   const dispose = () => {
+    disposed = true;
+    deliver = undefined;
     session.dispose();
     host.remove();
     style.remove();
@@ -204,6 +230,7 @@ export async function verify() {
   const view = commands.slice(0, click.start).findLast((command) => command.cmd === "view" && command.sid === sid);
   assert(target?.display === 0 && displays[target.display].name === portrait.name
     && view?.streams[stream]?.display === target.display, "View did not target the restored portrait display");
+  assert(session.shown?.[stream] === target.display, "Session did not report the restored portrait display as shown");
 
   const edges = [];
   for (const command of commands.slice(click.start)) {

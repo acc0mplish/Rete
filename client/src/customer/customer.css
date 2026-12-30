@@ -1247,3 +1247,84 @@ body {
     transform: none;
   }
 }
+
+@media (prefers-color-scheme: light) {
+  html { background: #f4f7fc; color-scheme: light; }
+  body { background: #f4f7fc; }
+  .rete-public.customer-client {
+    --cc-bg: #f4f7fc;
+    --cc-surface: #ffffff;
+    --cc-surface-3: #e6edf8;
+    --cc-line: rgba(15, 35, 66, 0.14);
+    --cc-line-strong: rgba(15, 35, 66, 0.26);
+    --cc-text: #0c1729;
+    --cc-text-2: #36465f;
+    --cc-text-3: #52627a;
+    --cc-blue: #2259b8;
+    --cc-yellow: #7a5b00;
+    background: radial-gradient(900px 420px at 50% -12%, rgba(50, 118, 221, 0.12), transparent 68%),
+      radial-gradient(760px 360px at 100% 108%, rgba(255, 227, 68, 0.14), transparent 72%), var(--cc-bg);
+  }
+  .rete-public.customer-client::before {
+    background-image: linear-gradient(rgba(15, 35, 66, 0.05) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(15, 35, 66, 0.05) 1px, transparent 1px);
+  }
+  .customer-client .cc-skip-link, .customer-client .cc-fruit-check { background: #ffe344; color: #0b111b; }
+  .customer-client .cc-lang { background: rgba(255, 255, 255, 0.8); }
+  .customer-client .cc-return { background: rgba(255, 255, 255, 0.82); }
+  .customer-client .cc-window {
+    background: linear-gradient(180deg, #ffffff, #f6f9fd);
+    box-shadow: 0 20px 55px rgba(15, 35, 66, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+  }
+  .customer-client .cc-app-icon {
+    border-color: rgba(34, 89, 184, 0.4);
+    color: #1b4a9e;
+    background: linear-gradient(160deg, #e6effc, #c9dcfa);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7), 0 8px 20px rgba(15, 35, 66, 0.12);
+  }
+  .customer-client .cc-mode-chip, .customer-client .cc-topics, .customer-client .cc-pane-right,
+  .customer-client .cc-request, .customer-client .cc-window-footer { background: rgba(15, 35, 66, 0.04); }
+  .customer-client .cc-brand-suffix, .customer-client .cc-badge, .customer-client .cc-code-unissued,
+  .customer-client .cc-icon-btn, .customer-client .cc-granted,
+  .customer-client .cc-perm-reset { background: rgba(15, 35, 66, 0.05); }
+  .customer-client .cc-badge--blue { color: #1f4d9e; }
+  .customer-client .cc-badge--yellow { border-color: rgba(122, 91, 0, 0.35); background: rgba(255, 227, 68, 0.28); }
+  .customer-client .cc-fruit { background: linear-gradient(180deg, #ffffff, #f5f8fd); }
+  .customer-client .cc-fruit:hover {
+    border-color: rgba(34, 89, 184, 0.35);
+    background: linear-gradient(180deg, #ffffff, #eef4fc);
+  }
+  .customer-client .cc-fruit[aria-pressed="true"] {
+    border-color: var(--cc-blue);
+    background: linear-gradient(180deg, rgba(34, 89, 184, 0.18), rgba(34, 89, 184, 0.07));
+    box-shadow: 0 0 0 1px rgba(34, 89, 184, 0.42), 0 10px 22px rgba(15, 35, 66, 0.12);
+  }
+  .customer-client .cc-fruit-icon {
+    border-color: rgba(15, 35, 66, 0.08);
+    background: radial-gradient(circle at 38% 26%, #ffffff, rgba(15, 35, 66, 0.045) 72%);
+  }
+  .customer-client .cc-code-panel { background: linear-gradient(180deg, #ffffff, #f7f9fd); }
+  .customer-client .cc-code-label .cc-icon, .customer-client .cc-panel-title .cc-icon,
+  .customer-client .cc-privacy-note .cc-icon { color: #2f63b8; }
+  .customer-client .cc-code-placeholder { color: #5f7189; }
+  .customer-client .cc-request-topic { border-color: rgba(34, 89, 184, 0.3); }
+  .customer-client .cc-request-btn { border-color: rgba(122, 91, 0, 0.45); background: rgba(255, 227, 68, 0.3); }
+  .customer-client .cc-request-btn:hover { border-color: rgba(122, 91, 0, 0.7); background: rgba(255, 227, 68, 0.48); }
+  .customer-client .cc-request-btn:focus-visible { outline-color: #0b111b; }
+  .customer-client .cc-request-alert {
+    border-color: rgba(122, 91, 0, 0.35);
+    background: rgba(255, 227, 68, 0.22);
+    color: #5c4500;
+  }
+  .customer-client .cc-perm { background: #ffffff; }
+  .customer-client .cc-perm:hover { border-color: rgba(34, 89, 184, 0.35); background: rgba(34, 89, 184, 0.05); }
+  .customer-client .cc-perm[aria-checked="true"] {
+    border-color: rgba(34, 89, 184, 0.62);
+    background: rgba(34, 89, 184, 0.11);
+  }
+  .customer-client .cc-perm-icon { background: rgba(15, 35, 66, 0.06); }
+  .customer-client .cc-perm[aria-checked="true"] .cc-perm-icon { background: rgba(34, 89, 184, 0.16); color: #17408f; }
+  .customer-client .cc-switch { background: rgba(15, 35, 66, 0.14); }
+  .customer-client .cc-switch::after { background: #ffffff; }
+  .customer-client .cc-perm-reset:hover { border-color: rgba(34, 89, 184, 0.4); background: rgba(15, 35, 66, 0.09); }
+}

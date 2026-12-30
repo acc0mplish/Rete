@@ -1,0 +1,11 @@
+/* Constrain very long white-label display names in the customer topbar. */
+.customer-client .cc-brand {
+  max-width: 100%;
+}
+
+.customer-client .cc-brand-word {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

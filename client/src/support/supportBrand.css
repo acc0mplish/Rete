@@ -1,0 +1,30 @@
+/* Support portal branding: real icon image replaces the CSS glyph and long
+   white-label display names stay inside narrow headers without hiding focus. */
+
+.rp-brand:has(> .rp-brand-icon)::before {
+  content: none;
+}
+
+.rp-brand > .rp-brand-icon {
+  display: block;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  object-fit: contain;
+}
+
+.rp-brand {
+  max-width: 100%;
+}
+
+.rp-brand > .rp-brand-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
+}
+
+.rp-brand:focus-visible {
+  outline: 2px solid var(--rp-yellow);
+  outline-offset: 2px;
+}

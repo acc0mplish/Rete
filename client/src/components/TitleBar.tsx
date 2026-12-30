@@ -9,6 +9,8 @@
 import { useEffect, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { api } from "../lib/api";
 import { closeTab, fmtCode } from "../lib/actions";
+import { FALLBACK_PRODUCT_NAME } from "../lib/app-info";
+import { brandDisplayName } from "../lib/branding";
 import { useLang, useT } from "../lib/i18n";
 import { sessionStateText } from "../lib/messages";
 import { NATIVE_WINDOW_BUTTONS } from "../lib/platform";
@@ -55,7 +57,8 @@ const RETE_REDESIGN = import.meta.env.VITE_RETE_REDESIGN === "1";
 /** Only the refreshed bar's own accessible label needs new copy. i18n already resolves the
  * standalone/browser locale from navigator.language and reacts to the saved language switch. */
 function titleBarLabel(lang: ReturnType<typeof useLang>): string {
-  return lang === "ko" ? "Rete 창 및 탭" : "Rete window and tabs";
+  const productName = brandDisplayName(FALLBACK_PRODUCT_NAME);
+  return lang === "ko" ? `${productName} 창 및 탭` : `${productName} window and tabs`;
 }
 
 export function TitleBar({ onOpenParkedTabs }: ParkedTabsProps) {
@@ -212,7 +215,7 @@ function TabStrip({ onOpenParkedTabs }: ParkedTabsProps) {
 
   return (
     <nav className="tabstrip" ref={strip} aria-label={t("tabs.label")}>
-      <span className="brand" title={web ? `Rete · ${t("tabs.web")}` : "Rete"}>
+      <span className="brand" title={web ? `${brandDisplayName(FALLBACK_PRODUCT_NAME)} · ${t("tabs.web")}` : brandDisplayName(FALLBACK_PRODUCT_NAME)}>
         <Logo size={24} />
       </span>
       <button

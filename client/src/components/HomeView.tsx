@@ -22,6 +22,7 @@ import { localToolPreferences } from "../lib/local-tool-preferences";
 import { localToolAvailable, localToolEnabled, useLocalToolEnabled } from "../modules/local-tools";
 import "./reteDesign.css";
 import "./reteHome.css";
+import "./reteSidebar.css";
 import "./proNavigation.css";
 const LocalTerminals = lazy(() => loadModuleEntry<TerminalEntry>("terminal").then((m) => ({ default: m.LocalView })));
 const HomeQuickTools = import.meta.env.VITE_RETE_HOME === "1"
@@ -55,6 +56,7 @@ export function HomeView() {
   const host = useStore((s) => s.host);
   const root = useRef<HTMLDivElement>(null);
   const [uiMode, setUiMode] = useState<UiMode>(() => (REDESIGN ? readUiMode() : "pro"));
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [actionTarget, setActionTarget] = useState<HTMLElement | null>(null);
   const showHost = !!api.host && (host === null || host.available);
   // The shared title bar already renders the Rete mark and Settings; host only the extra home controls there.
@@ -152,6 +154,9 @@ export function HomeView() {
       </div>
     </>
   );
+  const libraryLabel = sidebarCollapsed
+    ? (ko ? "라이브러리 펼치기" : "Expand library")
+    : (ko ? "라이브러리 접기" : "Collapse library");
   return (
     <div className="home rete-next" ref={root}>
       {actionTarget ? (
@@ -170,9 +175,21 @@ export function HomeView() {
           <div className="rete-simple-body"><SimpleHome /></div>
         </div>
       ) : (
-        <div className="rete-pro">
+        <div className={`rete-pro${sidebarCollapsed ? " rete-side-collapsed" : ""}`}>
           <aside className="rete-side" aria-label={ko ? "기기 라이브러리" : "Device library"}>
-            <div className="rete-side-scroll">
+            <button
+              type="button"
+              className="rete-side-toggle"
+              data-testid="library-toggle"
+              aria-expanded={!sidebarCollapsed}
+              aria-controls="rete-side-scroll"
+              aria-label={libraryLabel}
+              title={libraryLabel}
+              onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
+            >
+              <IconChevron size={16} aria-hidden="true" />
+            </button>
+            <div id="rete-side-scroll" className="rete-side-scroll">
               <ProNavigation />
               <DeviceList />
               {HomeQuickTools && homeEnabled && <Suspense fallback={null}><HomeQuickTools /></Suspense>}
