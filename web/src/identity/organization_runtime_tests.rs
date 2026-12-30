@@ -38,6 +38,9 @@ fn fixed_registration_and_multi_tab_replacement() {
     let now = Instant::now();
     let main = runtime.open_tab(&headers, "main").unwrap();
     let sibling = runtime.open_tab(&headers, "sibling").unwrap();
+    assert!(runtime.approved_account(&headers, &main, &main));
+    assert!(!runtime.approved_account(&headers, &sibling, &main));
+    assert!(!runtime.approved_account(&HeaderMap::new(), &main, &main));
     let pending = runtime.issue(&main, "view", now).unwrap();
     let live = runtime.issue(&sibling, "view", now).unwrap();
     assert!(runtime.redeem(&live, &main, "view", now).is_none());
@@ -49,6 +52,7 @@ fn fixed_registration_and_multi_tab_replacement() {
     let replacement = session_cookie(runtime.login(&headers, verified()));
     assert_ne!(first, replacement);
     assert!(runtime.account(&headers).is_none());
+    assert!(!runtime.approved_account(&headers, &main, &main));
     assert!(runtime.open_tab(&headers, "main").is_none());
     assert!(runtime.redeem(&pending, &main, "view", now).is_none());
     assert!(commands.is_closed());
@@ -57,6 +61,7 @@ fn fixed_registration_and_multi_tab_replacement() {
     assert!(!replay.headers().contains_key(SET_COOKIE));
 
     let current = cookie_headers(&replacement);
+    assert!(!runtime.approved_account(&current, &main, &main));
     assert_expired(runtime.logout(&current));
     assert!(runtime.account(&current).is_none());
 
@@ -76,4 +81,23 @@ fn fixed_registration_and_multi_tab_replacement() {
 fn blank_registration_is_rejected() {
     let invalid = controller("org", "issuer", " ", "desk");
     assert!(OrganizationRuntime::new(invalid, Identity::generate()).is_none());
+}
+
+#[test]
+fn disabled_registration_closes_live_and_pending_access() {
+    let device = controller("org", "issuer", "alice", "desk");
+    let mut runtime = OrganizationRuntime::new(device.clone(), Identity::generate()).unwrap();
+    let verified = || Some(PreverifiedLogin::from_authenticated_controller(device.clone()));
+    let headers = cookie_headers(&session_cookie(runtime.login(&HeaderMap::new(), verified())));
+    let tab = runtime.open_tab(&headers, "main").unwrap();
+    let other = runtime.open_tab(&headers, "other").unwrap();
+    let now = Instant::now();
+    let live = runtime.issue(&tab, "view", now).unwrap();
+    let pending = runtime.issue(&other, "view", now).unwrap();
+    let session = runtime.redeem(&live, &tab, "view", now).unwrap();
+    runtime.disable();
+    assert!(session.is_closed());
+    assert!(!runtime.approved_account(&headers, &tab, &tab));
+    assert!(runtime.redeem(&pending, &other, "view", now).is_none());
+    assert_eq!(runtime.login(&HeaderMap::new(), verified()).status(), StatusCode::FORBIDDEN);
 }

@@ -12,6 +12,17 @@ use super::{Fixture, Mode, routes, tls};
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires installed Google Chrome and Python Playwright"]
 async fn private_viewer_chrome_https_wss() {
+    run_chrome(false).await;
+}
+
+#[cfg(feature = "organization-session-preview")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires installed Google Chrome and Python Playwright"]
+async fn private_viewer_organization_chrome_https_wss() {
+    run_chrome(true).await;
+}
+
+async fn run_chrome(_organization: bool) {
     let tls = tls::generate().unwrap();
     let mut origins = std::collections::BTreeMap::new();
     let mut servers = tokio::task::JoinSet::new();
@@ -51,7 +62,32 @@ async fn private_viewer_chrome_https_wss() {
         ));
     }
 
+    #[allow(unused_mut)]
+    let mut organization = Vec::<serde_json::Value>::new();
+    #[cfg(feature = "organization-session-preview")]
+    if _organization {
+        for (name, mode, action) in [("direct", Mode::Direct), ("serve", Mode::Serve)]
+            .into_iter()
+            .flat_map(|(name, mode)| {
+                ["logout", "disabled", "offboarding"].map(|action| (name, mode, action))
+            })
+        {
+            let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+            let bound = listener.local_addr().unwrap();
+            let (router, peers) = super::organization::router(bound, mode, action);
+            organization.push(serde_json::json!({
+                "origin": format!("https://{bound}"),
+                "peers": peers,
+                "mode": name, "action": action,
+            }));
+            servers.spawn(crate::http::serve(
+                listener, router, tls.acceptor.clone(), std::future::pending(),
+            ));
+        }
+    }
     let input = serde_json::json!({
+        "organization": organization,
+        "require_organization": _organization,
         "origins": origins,
         "cert": tls.cert,
         "spki": tls.spki,

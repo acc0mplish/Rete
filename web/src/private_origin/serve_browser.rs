@@ -15,6 +15,9 @@ use super::{
 
 #[path = "serve_browser_routes.rs"]
 mod routes;
+#[cfg(feature = "organization-session-preview")]
+#[path = "serve_organization_tests.rs"]
+mod organization;
 #[path = "serve_browser_tests.rs"]
 mod tests;
 #[path = "serve_browser_tls.rs"]

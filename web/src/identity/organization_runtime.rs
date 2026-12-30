@@ -57,6 +57,11 @@ impl OrganizationRuntime {
         self.browser.logout(headers)
     }
 
+    /// A disabled registration requires fresh provisioning before another login.
+    pub(crate) fn disable(&mut self) {
+        self.revoke_role();
+    }
+
     pub(crate) fn revoke_role(&mut self) {
         self.browser.revoke(&self.controller.actor);
     }
@@ -81,6 +86,18 @@ impl OrganizationRuntime {
         now: Instant,
     ) -> Option<mpsc::Sender<()>> {
         self.browser.authority.redeem(grant, tab, target, now)
+    }
+
+    /// The host resolves tab proof separately from the browser session cookie.
+    pub(crate) fn approved_account(
+        &self,
+        headers: &HeaderMap,
+        tab: &Tab,
+        approved_tab: &Tab,
+    ) -> bool {
+        tab.same_revision(approved_tab)
+            && self.account(headers).is_some()
+            && self.browser.authority.identity(tab).is_some()
     }
 
     pub(crate) fn receive(&mut self, grant: &Grant) -> Option<()> {

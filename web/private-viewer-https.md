@@ -45,3 +45,39 @@ the repository root.
 source /Users/yong/DEV/Rete/.local/rete-forge/activate &&
   cargo test --manifest-path web/Cargo.toml 'private_origin::serve::'
 ```
+
+## Organization session preview
+
+PRD-642 adds a feature-gated handoff check. The host supplies private ingress,
+connection addresses, password verification, consent, both tab revisions and
+the pending grant. The request supplies the organization cookie, Host and
+Origin. The check requires a registered account, matching tab revision and a
+one-time grant for the selected target. A caller must stop socket traffic when
+the returned session sender closes.
+
+The ignored fixture starts separate ephemeral HTTPS loopback listeners for
+direct TLS and Serve, each covering logout, disable and offboarding. Direct
+TLS requires the verified origin from PrivateOrigin::protect. Serve also
+requires ServePolicy::check. Both share the registered login and tab guard.
+Disabling a device withdraws its registration in this single-controller
+runtime, as does offboarding. Re-entry requires provisioning again.
+Each listener hosts two synthetic registered controllers.
+Chrome uses two contexts per listener and an extra tab sharing the affected
+context's cookie. The fixture proves tab mismatch and grant replay refusal,
+closure of the existing affected WSS, stale cookie refusal and a fresh
+round trip over the existing unaffected WSS. Its POST controls exist only
+inside the test binary. The default test continues to cover the original
+direct and Serve fixture paths.
+
+```sh
+source /Users/yong/DEV/Rete/.local/rete-forge/activate &&
+  cargo test --manifest-path web/Cargo.toml --features organization-session-preview \
+    identity::organization_runtime_tests
+```
+
+```sh
+source /Users/yong/DEV/Rete/.local/rete-forge/activate &&
+  cargo test --manifest-path web/Cargo.toml --features organization-session-preview \
+    private_origin::serve::browser::tests::private_viewer_organization_chrome_https_wss \
+    -- --ignored --exact --nocapture
+```

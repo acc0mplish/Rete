@@ -15,6 +15,9 @@ mod browser;
 mod entry_tests;
 #[path = "serve_gate.rs"]
 mod gate;
+#[cfg(feature = "organization-session-preview")]
+#[path = "serve_organization.rs"]
+mod organization;
 #[path = "serve_runtime.rs"]
 mod runtime;
 
@@ -28,6 +31,8 @@ mod loopback;
 #[path = "serve_tests.rs"]
 mod tests;
 
+#[cfg(feature = "organization-session-preview")]
+pub(crate) use organization::OrganizationRoute;
 pub(crate) use runtime::{EntryError, ServeConnection};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
