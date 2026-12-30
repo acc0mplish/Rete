@@ -92,15 +92,15 @@ const parts = {
 };
 const entries = Object.entries(parts);
 const ids = entries.map(([letter]) => epic + letter);
-const optionalDone = new Set(["i", "j", "k"]);
+const optionalDone = new Set(["i", "j", "k", "l", "m"]);
 const dependencies = new Map(entries.map(([letter, { after = [] }]) =>
   [epic + letter, after.map((prerequisite) => epic + prerequisite)]));
 const localNote = "Local synthetic fixtures only. Grants no authority to users or organizations and confers no production or release approval.";
 const graphFor = (catalog) =>
   collect(paths, (path) => path === LIST ? JSON.stringify(catalog) : docs.get(path)).issues;
 
-test("PRD-786 registers exactly eleven synthetic GH-54 parts with precise scopes", () => {
-  assert.deepEqual(ids, [..."abcdefghijk"].map((letter) => epic + letter));
+test("PRD-826 registers exactly thirteen synthetic GH-54 parts with precise scopes", () => {
+  assert.deepEqual(ids, [..."abcdefghijklm"].map((letter) => epic + letter));
   const parent = issues.get(epic);
   assert.deepEqual(parent.parts, ids);
   assert.equal(parent.outside, list.outside[epic]);
@@ -138,7 +138,7 @@ test("PRD-786 registers exactly eleven synthetic GH-54 parts with precise scopes
   }
 });
 
-test("PRD-786 checks every child completion combination and preserves the M3 gate", () => {
+test("PRD-826 checks every child completion combination and preserves the M3 gate", () => {
   const originalGate = issues.get("CMP-24");
   assert.equal(originalGate.github, "55");
   assert.equal(originalGate.githubState, "OPEN");

@@ -878,6 +878,54 @@
             "f"
           ],
           "done": true
+        },
+        "l": {
+          "title": "Explicit sign-in and sign-out for the signed local organization workspace",
+          "scope": {
+            "추정": [
+              "integration/management/organization/workspace/",
+              "integration/management/organization-workspace.test.mjs",
+              "integration/management/organization-workspace-session.test.mjs",
+              "client/src/components/management/workspace/",
+              "client/management/workspace/",
+              "client/tests/management/organization-workspace.test.ts",
+              "client/tests/management/organization-workspace-session.test.ts",
+              "client/tests/browser/organization-workspace/",
+              "client/tests/browser/check_organization_workspace.py",
+              "docs/prd/PRD-831-operations.md",
+              "docs/prd/PRD-832-operations.md",
+              "docs/prd/PRD-833-operations.md",
+              "docs/prd/PRD-834-operations.md",
+              "docs/prd/PRD-835-operations.md",
+              "docs/prd/PRD-836-operations.md",
+              "docs/prd/PRD-837-operations.md"
+            ]
+          },
+          "note": "Local synthetic fixtures only. Grants no authority to users or organizations and confers no production or release approval.",
+          "after": [
+            "i"
+          ]
+        },
+        "m": {
+          "title": "Organization-scoped synthetic permission withdrawal with signed administrator checks",
+          "scope": {
+            "추정": [
+              "integration/management/organization/role-withdrawal/",
+              "integration/management/organization/oidc-console.mjs",
+              "integration/management/organization-role-withdrawal.test.mjs",
+              "integration/management/organization-role-withdrawal.md",
+              "docs/prd/PRD-838-operations.md",
+              "docs/prd/PRD-839-operations.md",
+              "docs/prd/PRD-840-operations.md",
+              "docs/prd/PRD-841-operations.md",
+              "docs/prd/PRD-842-operations.md"
+            ]
+          },
+          "note": "Local synthetic fixtures only. Grants no authority to users or organizations and confers no production or release approval.",
+          "after": [
+            "j",
+            "k"
+          ]
         }
       }
     },
