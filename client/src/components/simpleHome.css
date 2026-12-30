@@ -1,740 +1,1192 @@
-.rete-next .simple-home {
-  --simple-bg: #0b111b;
-  --simple-panel: #111b2a;
-  --simple-panel-2: #16243a;
-  --simple-field: #0c1420;
-  --simple-line: rgb(148 176 214 / 0.14);
-  --simple-line-strong: rgb(148 176 214 / 0.26);
-  --simple-blue: #3276dd;
-  --simple-blue-hover: #4a89ea;
-  --simple-blue-text: #8fbcff;
+/* Simple home: flat KLIC dark surfaces (canvas #0c121d, sidebar #0a0f19, hairline #202733, ink #f3f5fa, blue #3171db).
+   Scoped under .home.rete-next .simple-home so the Pro layout and legacy home keep their own tokens. */
+.home.rete-next .simple-home {
+  --simple-bg: #0c121d;
+  --simple-sidebar: #0a0f19;
+  --simple-subtle: #0e1522;
+  --simple-elevated: #131c2b;
+  --simple-line: #202733;
+  --simple-line-strong: #2f3948;
+  --simple-hover-line: #2b4a78;
+  --simple-text: #f3f5fa;
+  --simple-text-2: #9fb0c7;
+  --simple-text-3: #73849b;
+  --simple-blue: #3171db;
+  --simple-blue-hover: #3d7ee6;
+  --simple-blue-text: #6ea3ff;
+  --simple-ring: rgb(49 113 219 / 0.26);
+  --simple-focus: #6ea3ff;
+  --simple-good: #3ecf8e;
+  --simple-bad: #ff8f9a;
+  --simple-on-blue: #ffffff;
 
+  /* Shared console tokens used by DeviceList/ConnectCard descendants resolve to the same flat palette. */
   --bg: var(--simple-bg);
   --chrome: var(--simple-bg);
-  --surface: var(--simple-panel);
-  --surface-2: var(--simple-panel-2);
-  --sunken: var(--simple-field);
-  --hover: rgb(160 190 230 / 0.08);
-  --press: rgb(160 190 230 / 0.14);
+  --surface: var(--simple-subtle);
+  --surface-2: var(--simple-elevated);
+  --sunken: var(--simple-subtle);
+  --hover: rgb(255 255 255 / 0.05);
+  --press: rgb(255 255 255 / 0.09);
   --border: var(--simple-line);
   --border-2: var(--simple-line-strong);
-  --text: #eef3fb;
-  --text-2: #a8b8cf;
-  --text-3: #7f90a8;
+  --text: var(--simple-text);
+  --text-2: var(--simple-text-2);
+  --text-3: var(--simple-text-3);
   --primary: var(--simple-blue-text);
-  --primary-hover: #b4d4ff;
-  --on-primary: #0b111b;
-  --ring: rgb(50 118 221 / 0.32);
-  --seg-active: #24364f;
-  --good: #7fe0a8;
-  --good-dot: #4cd07d;
-  --good-soft: rgb(76 208 125 / 0.12);
+  --primary-hover: #8ab6ff;
+  --on-primary: var(--simple-bg);
+  --ring: var(--simple-ring);
+  --seg-active: var(--simple-elevated);
+  --good: #7fe0b0;
+  --good-dot: var(--simple-good);
+  --good-soft: rgb(62 207 142 / 0.12);
   --warn: #ffd57a;
   --warn-soft: rgb(255 213 122 / 0.1);
   --warn-line: rgb(255 213 122 / 0.3);
-  --bad: #ff9aa5;
+  --bad: var(--simple-bad);
   --bad-dot: #ff818a;
-  --bad-soft: rgb(255 130 145 / 0.1);
-  --bad-line: rgb(255 130 145 / 0.3);
+  --bad-soft: rgb(255 143 154 / 0.12);
+  --bad-line: rgb(255 143 154 / 0.32);
   --glass-border: var(--simple-line);
-  --glass-surface: var(--simple-panel);
-  --well: var(--simple-field);
-  --cap: var(--simple-panel-2);
-  --lens: #24364f;
-  --edge: inset 0 1px 0 rgb(255 255 255 / 0.04);
+  --glass-surface: var(--simple-subtle);
+  --well: var(--simple-subtle);
+  --cap: var(--simple-elevated);
+  --lens: var(--simple-elevated);
+  --edge: 0 0 #0000;
   --outline: 0 0 0 1px var(--simple-line);
-  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.3);
-  --shadow: 0 16px 40px rgb(0 0 0 / 0.32);
+  --shadow-sm: 0 0 #0000;
+  --shadow: 0 0 #0000;
+  --accent-soft: rgb(49 113 219 / 0.14);
+  --accent: var(--simple-blue-text);
+  --on-accent: #ffffff;
+  --surface-hover: var(--simple-elevated);
+  --focus: var(--simple-focus);
+  --rh-focus: var(--simple-focus);
 
   flex: 1 1 auto;
+  min-width: 0;
   min-height: 0;
   height: 100%;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  padding: clamp(14px, 2.4vw, 28px);
-  color: var(--text);
+  padding: 24px 20px;
+  color: var(--simple-text);
   color-scheme: dark;
   accent-color: var(--simple-blue);
   background: var(--simple-bg);
   scrollbar-color: var(--simple-line-strong) transparent;
+  scrollbar-width: thin;
 }
 
-.rete-next .simple-home-panel {
+/* ---------- Two-column workspace: 316px sidebar + 648px connect column inside 1060px ---------- */
+.home.rete-next .simple-home-panel {
+  flex: 1 0 auto;
   width: 100%;
-  max-width: 1080px;
+  /* 1060px reference frame minus its 20px side padding (1020) or 32px side padding (996) at sm+. */
+  max-width: 1020px;
+  min-width: 0;
+  min-height: 0;
   margin: 0 auto;
-  padding-bottom: 20px;
-  display: grid;
-  grid-template-columns: minmax(0, 320px) minmax(0, 1fr);
-  gap: clamp(16px, 2.4vw, 28px);
+  display: flex;
+  flex-direction: column;
   align-items: stretch;
-}
-.rete-next .simple-home-connect {
-  grid-column: 2;
-  grid-row: 1;
-  min-width: 0;
-}
-.rete-next .simple-home-devices {
-  grid-column: 1;
-  grid-row: 1;
-  min-width: 0;
-  min-height: 0;
+  gap: 24px;
 }
 
-.rete-next .simple-home .card {
-  width: 100%;
-  margin: 0;
-  padding: clamp(16px, 2vw, 24px);
-  gap: 14px;
+.home.rete-next .simple-home-devices {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  max-height: min(70vh, 640px);
+  overflow: hidden;
   border: 1px solid var(--simple-line);
-  border-radius: 14px;
-  background: linear-gradient(180deg, #131e2f 0%, #101927 100%);
-  box-shadow: 0 14px 36px rgb(0 0 0 / 0.28);
-}
-.rete-next .simple-home .card-title {
-  font-size: 15px;
-  font-weight: 650;
-  line-height: 1.3;
-  color: var(--text);
-}
-.rete-next .simple-home :is(.card-head, .card-foot, .card-actions, .server-note, .terminal-explainer) {
-  gap: 9px;
-}
-.rete-next .simple-home :is(.field-error, .field-hint, .text-btn, .card-foot) {
-  font-size: 12px;
-  line-height: 1.5;
-}
-.rete-next .simple-home .field-hint {
-  color: var(--text-3);
-}
-.rete-next .simple-home .field-error {
-  color: var(--bad);
-}
-.rete-next .simple-home .icon-btn {
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
-  color: var(--text-2);
-}
-.rete-next .simple-home .icon-btn:hover:not(:disabled) {
-  background: var(--hover);
-  color: var(--text);
+  border-radius: 12px;
+  background: var(--simple-sidebar);
+  color: var(--simple-text);
+  box-shadow: none;
 }
 
-.rete-next .simple-home .connect-card {
-  width: 100%;
-  height: auto;
-  margin: 0;
-  padding: clamp(18px, 2.6vw, 30px);
-  gap: 0;
-}
-.rete-next .simple-home .connect-card::before {
-  content: none;
-  display: none;
-}
-.rete-next .simple-home .connect-heading {
-  flex: none;
+.home.rete-next .simple-home-connect {
+  flex: 1 1 auto;
+  min-width: 0;
   min-height: 0;
-  margin-bottom: 18px;
-  padding-bottom: 14px;
-  border-bottom: 1px solid var(--simple-line);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
 }
-.rete-next .simple-home .connect-heading .card-title {
-  max-width: none;
-  font-size: clamp(1.25rem, 2vw, 1.5rem);
-  font-weight: 650;
-  letter-spacing: -0.01em;
+
+@media (min-width: 640px) {
+  .home.rete-next .simple-home {
+    padding: 32px;
+  }
+  .home.rete-next .simple-home-panel {
+    max-width: 996px;
+  }
 }
-.rete-next .simple-home .connect-heading .crystal-mark {
-  display: none;
+
+@media (min-width: 1024px) {
+  .home.rete-next .simple-home-panel {
+    flex-direction: row;
+    gap: 32px;
+  }
+  .home.rete-next .simple-home-devices {
+    flex: 0 0 316px;
+    width: 316px;
+    max-height: none;
+    align-self: stretch;
+  }
+  .home.rete-next .simple-home-connect {
+    justify-content: center;
+  }
 }
-.rete-next .simple-home .connect-card .connect-form {
-  flex: none;
-  gap: 18px;
-  padding-bottom: 0;
-}
-.rete-next .simple-home .connect-form :is(.choices, .code-entry, .glass-select, .connect-button) {
+
+/* ---------- Left column: 내 기기 ---------- */
+.home.rete-next .simple-home .devices {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  height: auto;
+  width: auto;
+  margin: 0;
+  padding: 12px;
+  gap: 12px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
-.rete-next .simple-home .connect-form :is(.choices, .code-entry, .connect-button)::after {
-  display: none;
-}
-.rete-next .simple-home .connect-form .field {
-  gap: 7px;
-}
-.rete-next .simple-home .connect-form .field-label {
-  padding-inline: 0;
-  min-height: 0;
-  font-size: 12.5px;
-  font-weight: 600;
-  line-height: 1.35;
-  color: var(--text-2);
-}
-.rete-next .simple-home .connect-form .field-known,
-.rete-next .simple-home .connect-form .codec-hint {
-  font-size: 11.5px;
-  font-weight: 450;
-  color: var(--text-3);
-}
-.rete-next .simple-home .connect-form .field-hint {
-  padding-inline: 0;
-  line-height: 1.5;
-}
-.rete-next .simple-home .connect-form .text-btn {
-  color: var(--simple-blue-text);
-  text-decoration-color: rgb(143 188 255 / 0.35);
-}
-.rete-next .simple-home .connect-form .text-btn:hover {
-  text-decoration-color: currentColor;
-}
 
-.rete-next .simple-home .connect-form .choices {
-  --pad: 4px;
-  border: 1px solid var(--simple-line);
-  border-radius: 12px;
-  background: var(--simple-field);
-  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.35);
-}
-.rete-next .simple-home .connect-form .choices .choice-lens {
-  border-radius: 9px;
-  background: #24364f;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.3);
-}
-.rete-next .simple-home .connect-form .choices .choice-lens::before {
-  display: none;
-}
-.rete-next .simple-home .connect-form .choices label > span {
-  border-radius: 9px;
-  font-size: 12.5px;
-  color: var(--text-2);
-  line-height: 1.25;
-}
-.rete-next .simple-home .connect-form .choices input:enabled:hover:not(:checked) + span {
-  color: var(--text);
-}
-.rete-next .simple-home .connect-form .choices input:checked + span {
-  color: #f2f6fc;
-  font-weight: 650;
-  text-shadow: none;
-}
-.rete-next .simple-home .connect-form .choices input:checked + span svg {
-  color: var(--simple-blue-text);
-}
-.rete-next .simple-home .connect-form .choices input:focus-visible + span {
-  outline: 2px solid var(--simple-blue-text);
-  outline-offset: -2px;
-}
-.rete-next .simple-home .connect-form .choices.modes {
-  border-radius: 12px;
-  background: var(--simple-field);
-}
-.rete-next .simple-home .connect-form .choices.modes .choice-lens {
-  border-radius: 9px;
-  background: rgb(50 118 221 / 0.12);
-  box-shadow: inset 0 0 0 1px var(--simple-blue);
-}
-.rete-next .simple-home .connect-form .modes label > span {
-  min-height: 58px;
-  gap: 5px;
-  padding: 5px 2px;
-  font-size: 11.5px;
-}
-.rete-next .simple-home .connect-form .modes svg {
-  width: 20px;
-  height: 20px;
-}
-.rete-next .simple-home .connect-form .choices.modes input:checked + span {
-  color: var(--simple-blue-text);
-  font-weight: 650;
-  text-shadow: none;
-}
-.rete-next .simple-home .connect-form .choices.modes input:checked + span svg {
-  color: var(--simple-blue-text);
-}
-.rete-next .simple-home .connect-form .choices.modes input:checked:focus-visible + span {
-  outline: 2px solid var(--simple-blue-text);
-  outline-offset: 2px;
-}
-
-.rete-next .simple-home .connect-form .code-entry {
-  min-height: 56px;
-  padding-inline: 16px 8px;
-  border: 1px solid var(--simple-line-strong);
-  border-radius: 12px;
-  background: var(--simple-field);
-  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.35);
-  transition: border-color 0.16s, box-shadow 0.16s;
-}
-.rete-next .simple-home .connect-form .code-entry:focus-within {
-  border-color: var(--simple-blue);
-  box-shadow: 0 0 0 3px rgb(50 118 221 / 0.28);
-}
-.rete-next .simple-home .connect-form .code-entry.invalid {
-  border-color: var(--bad);
-  box-shadow: 0 0 0 3px var(--bad-soft);
-}
-.rete-next .simple-home .connect-form .code-entry input {
-  font-size: 1.5rem;
-  font-weight: 650;
-  letter-spacing: 0.14em;
-  color: var(--text);
-  caret-color: var(--simple-blue-text);
-}
-.rete-next .simple-home .connect-form .code-entry input:focus,
-.rete-next .simple-home .connect-form .code-entry input:focus-visible {
-  outline: none;
-  box-shadow: none;
-}
-.rete-next .simple-home .connect-form .code-entry input:placeholder-shown {
-  font-size: 14px;
-  font-weight: 450;
-  letter-spacing: 0;
-}
-.rete-next .simple-home .connect-form .code-entry .icon-btn {
-  width: 36px;
-  height: 36px;
-}
-.rete-next .simple-home .connect-form .paste-btn {
-  min-height: 36px;
-  padding-inline: 12px;
-  gap: 6px;
-  border: 1px solid var(--simple-line);
-  border-radius: 9px;
-  background: var(--simple-panel-2);
-  color: var(--text);
-  box-shadow: none;
-  font-size: 12px;
-  font-weight: 550;
-}
-.rete-next .simple-home .connect-form .paste-btn:hover {
-  background: #1c2e49;
-}
-.rete-next .simple-home .connect-form .pairing-input {
-  min-height: 46px;
-  padding-inline: 14px;
-  border: 1px solid var(--simple-line-strong);
-  border-radius: 10px;
-  background: var(--simple-field);
-  color: var(--text);
-}
-.rete-next .simple-home .connect-form .pairing-input:focus {
-  border-color: var(--simple-blue);
-  box-shadow: 0 0 0 3px rgb(50 118 221 / 0.28);
-}
-
-.rete-next .simple-home .connect-form .resolution-field summary {
-  padding: 11px 13px;
-  border-radius: 10px;
-  background: var(--simple-field);
-  box-shadow: inset 0 0 0 1px var(--simple-line);
-}
-.rete-next .simple-home .connect-form .glass-select select {
-  min-height: 42px;
-  border-radius: 10px;
-  border-color: var(--simple-line-strong);
-  background: var(--simple-field);
-  color: var(--text);
-  box-shadow: none;
-}
-.rete-next .simple-home .connect-form .resolution-size input {
-  border-radius: 10px;
-  border-color: var(--simple-line-strong);
-  background: var(--simple-field);
-  color: var(--text);
-}
-.rete-next .simple-home .connect-form .terminal-explainer {
-  min-height: 72px;
-  padding: 14px;
-  border: 1px solid var(--simple-line);
-  border-radius: 12px;
-  background: var(--simple-field);
-  color: var(--text-2);
-  font-size: 12.5px;
-}
-.rete-next .simple-home .connect-form .quality-field .field-hint {
-  margin-top: -2px;
-}
-
-.rete-next .simple-home .connect-form .card-actions {
-  justify-content: flex-end;
-  gap: 10px;
-  padding-top: 2px;
-}
-.rete-next .simple-home .connect-form .connect-button {
-  flex: 0 0 auto;
-  width: auto;
-  min-height: 48px;
-  min-width: 0;
-  padding: 0 20px;
-  gap: 9px;
-  justify-content: center;
-  border: 1px solid transparent;
-  border-radius: 11px;
-  background: var(--simple-blue);
-  color: #ffffff;
-  font-size: 14px;
-  font-weight: 650;
-  box-shadow: 0 2px 12px rgb(50 118 221 / 0.35);
-}
-.rete-next .simple-home .connect-form .connect-button > span:not(.spinner) {
-  flex: 0 1 auto;
-}
-.rete-next .simple-home .connect-form .connect-button svg {
+/* The DeviceList header doubles as the flat sidebar header (48px, hairline divider). */
+.home.rete-next .simple-home .devices .card-head {
   flex: none;
-  width: 18px;
-  height: 18px;
-  padding: 0;
-  border-radius: 0;
-  background: none;
-  box-shadow: none;
-  color: #ffffff;
-}
-.rete-next .simple-home .connect-form .connect-button:enabled:hover {
-  border-color: transparent;
-  background: var(--simple-blue-hover);
-}
-.rete-next .simple-home .connect-form .connect-button:disabled:not([aria-busy="true"]) {
-  border-color: var(--simple-line-strong);
-  background: var(--simple-panel-2);
-  color: var(--text-2);
-  box-shadow: none;
-  opacity: 1;
-}
-.rete-next .simple-home .connect-form .connect-button:disabled svg {
-  background: none;
-  color: inherit;
-}
-.rete-next .simple-home .connect-form .connect-button .spinner {
-  border-color: rgb(255 255 255 / 0.35);
-  border-top-color: #ffffff;
-}
-.rete-next .simple-home .connect-form .card-actions .ghost-btn.large {
-  flex: none;
-  min-height: 48px;
-  border-radius: 11px;
-  font-size: 13px;
-}
-.rete-next .simple-home .connect-form .server-note {
-  margin-top: -6px;
-  font-size: 12px;
-  color: var(--text-2);
-}
-.rete-next .simple-home .connect-form .server-note button {
-  color: var(--simple-blue-text);
-}
-.rete-next .simple-home .connect-form .alert {
-  border-radius: 10px;
-  font-size: 12.5px;
-}
-
-.rete-next .simple-home .devices {
-  height: 100%;
-  gap: 12px;
-  padding: clamp(14px, 1.8vw, 20px);
-}
-.rete-next .simple-home .devices .card-head {
   flex-wrap: nowrap;
-  gap: 6px;
-  padding-bottom: 12px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 48px;
+  margin: -12px -12px 0;
+  padding: 0 12px 0 16px;
   border-bottom: 1px solid var(--simple-line);
 }
-.rete-next .simple-home .devices .card-title {
+
+.home.rete-next .simple-home .devices .card-head .card-title {
   gap: 8px;
-  font-size: 14px;
-  font-weight: 650;
+  min-width: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: 0;
+  color: var(--simple-text);
+  text-wrap: nowrap;
 }
-.rete-next .simple-home .devices .card-title svg {
-  width: 18px;
-  height: 18px;
+
+.home.rete-next .simple-home .devices .card-head .card-title svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
   color: var(--simple-blue-text);
 }
-.rete-next .simple-home .devices .count {
-  min-width: 1.7em;
-  padding: 1px 7px;
+
+.home.rete-next .simple-home .devices .count {
+  flex: none;
+  min-width: 0;
+  padding: 1px 6px;
   border-radius: 999px;
-  background: var(--simple-panel-2);
-  color: var(--text-2);
+  background: var(--simple-elevated);
+  color: var(--simple-text-2);
   font-size: 11px;
+  font-weight: 500;
+  line-height: 1.5;
 }
-.rete-next .simple-home .device-search {
-  padding-inline: 12px;
+
+.home.rete-next .simple-home .devices .card-head .icon-btn {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  color: var(--simple-text-2);
+}
+
+.home.rete-next .simple-home .devices .card-head .icon-btn svg {
+  width: 16px;
+  height: 16px;
+}
+
+.home.rete-next .simple-home .devices .card-head .icon-btn:hover:not(:disabled) {
+  background: var(--simple-elevated);
+  color: var(--simple-text);
+}
+
+.home.rete-next .simple-home .device-search {
+  flex: none;
+  gap: 7px;
+  min-width: 0;
+  min-height: 34px;
+  padding: 0 10px;
   border: 1px solid var(--simple-line);
-  border-radius: 10px;
-  background: var(--simple-field);
-  color: var(--text-3);
+  border-radius: 8px;
+  background: var(--simple-subtle);
+  color: var(--simple-text-3);
   box-shadow: none;
-  font-size: 12.5px;
   transition: border-color 0.16s, box-shadow 0.16s;
 }
-.rete-next .simple-home .device-search:focus-within {
+
+.home.rete-next .simple-home .device-search:focus-within {
   border-color: var(--simple-blue);
-  box-shadow: 0 0 0 3px rgb(50 118 221 / 0.25);
+  box-shadow: 0 0 0 3px var(--simple-ring);
 }
-.rete-next .simple-home .device-search svg {
-  width: 17px;
-  height: 17px;
+
+.home.rete-next .simple-home .device-search svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
 }
-.rete-next .simple-home .device-search input {
-  min-height: 38px;
-  font-size: 12.5px;
-  color: var(--text);
+
+.home.rete-next .simple-home .device-search input {
+  min-height: 32px;
+  font-size: 12px;
+  color: var(--simple-text);
 }
-.rete-next .simple-home .device-grid {
-  gap: 8px;
+
+.home.rete-next .simple-home .device-search input::placeholder {
+  color: var(--simple-text-3);
+  opacity: 1;
 }
-.rete-next .simple-home .device-item {
+
+/* DeviceList's optional order/filter toolbar stays usable but compact inside the sidebar. */
+.home.rete-next .simple-home .devices-redesign .dl-toolbar {
+  flex: none;
+  gap: 6px;
+  margin: 0;
+  justify-content: flex-start;
+}
+
+.home.rete-next .simple-home .devices-redesign .dl-seg {
   gap: 2px;
-  padding: 7px 7px 7px 10px;
+  padding: 2px;
   border: 1px solid var(--simple-line);
-  border-radius: 11px;
-  background: var(--simple-field);
+  border-radius: 8px;
+  background: var(--simple-subtle);
+}
+
+.home.rete-next .simple-home .devices-redesign .dl-chip {
+  min-height: 24px;
+  padding: 2px 8px;
+  gap: 5px;
+  border-radius: 6px;
+  color: var(--simple-text-2);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.2;
+}
+
+.home.rete-next .simple-home .devices-redesign .dl-chip:hover {
+  background: var(--simple-elevated);
+  color: var(--simple-text);
+}
+
+.home.rete-next .simple-home .devices-redesign .dl-chip[aria-pressed="true"] {
+  background: var(--simple-elevated);
+  color: var(--simple-text);
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px var(--simple-line-strong);
+}
+
+.home.rete-next .simple-home .devices-redesign .dl-count {
+  min-width: 0;
+  padding: 0 4px;
+  background: rgb(255 255 255 / 0.08);
+  font-size: 10px;
+}
+
+.home.rete-next .simple-home .devices-redesign .dl-chip[aria-pressed="true"] .dl-count {
+  background: rgb(255 255 255 / 0.1);
+}
+
+/* Bounded list: only the rows scroll while the header, search and footer stay put. */
+.home.rete-next .simple-home .devices .device-grid {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0;
+  padding: 0 2px 0 0;
+  gap: 6px;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--simple-line-strong) transparent;
+}
+
+.home.rete-next .simple-home .device-item {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  padding: 9px 8px 9px 12px;
+  border: 1px solid var(--simple-line);
+  border-radius: 8px;
+  background: var(--simple-subtle);
   box-shadow: none;
   font-size: 13px;
   transition: background 0.16s, border-color 0.16s;
 }
-.rete-next .simple-home .device-item:hover,
-.rete-next .simple-home .device-item:focus-within,
-.rete-next .simple-home .device-item.open {
-  border-color: rgb(110 168 255 / 0.45);
-  background: #132135;
+
+.home.rete-next .simple-home .device-item:hover,
+.home.rete-next .simple-home .device-item:focus-within,
+.home.rete-next .simple-home .device-item.open {
+  border-color: var(--simple-hover-line);
+  background: var(--simple-elevated);
+  box-shadow: none;
 }
-.rete-next .simple-home .device-main {
-  min-height: 44px;
+
+.home.rete-next .simple-home .devices .device-main {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 40px;
   gap: 10px;
   padding: 0 2px;
-  border-radius: 8px;
+  border-radius: 6px;
 }
-.rete-next .simple-home .device-item .avatar {
-  width: 34px;
-  height: 34px;
-  aspect-ratio: 1;
-  border-radius: 9px;
-  background: var(--simple-panel-2);
-  color: var(--simple-blue-text);
-  box-shadow: inset 0 0 0 1px var(--simple-line);
-}
-.rete-next .simple-home .device-item .avatar svg {
-  width: 50%;
-  height: auto;
-}
-.rete-next .simple-home .device-name {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text);
-}
-.rete-next .simple-home .device-sub {
-  gap: 5px;
-  font-size: 11px;
-  color: var(--text-3);
-}
-.rete-next .simple-home .device-item .icon-btn {
+
+.home.rete-next .simple-home .devices .device-item .avatar {
+  flex: none;
   width: 32px;
   height: 32px;
-  border-radius: 8px;
-  color: var(--text-3);
+  aspect-ratio: 1;
+  border-radius: 6px;
+  background: var(--simple-elevated);
+  color: var(--simple-text-2);
+  box-shadow: inset 0 0 0 1px var(--simple-line);
 }
-.rete-next .simple-home .device-item .icon-btn:hover:not(:disabled) {
-  background: #1c2e49;
-  color: var(--text);
+
+.home.rete-next .simple-home .devices .device-item .avatar svg {
+  width: 16px;
+  height: 16px;
 }
-.rete-next .simple-home .device-actions {
-  border-top-color: var(--simple-line);
+
+.home.rete-next .simple-home .device-meta {
+  gap: 2px;
 }
-.rete-next .simple-home .device-actions button {
-  min-height: 36px;
-  border-radius: 8px;
-  font-size: 12px;
-}
-.rete-next .simple-home .device-preferences {
-  border-color: var(--simple-line);
-}
-.rete-next .simple-home .devices-empty {
-  flex-direction: column;
-  gap: 10px;
-  padding-block: 18px;
-  color: var(--text-3);
-  font-size: 12.5px;
-  line-height: 1.5;
-}
-.rete-next .simple-home .devices-empty h3 {
+
+.home.rete-next .simple-home .device-name {
   font-size: 13px;
   font-weight: 600;
-  color: var(--text-2);
+  line-height: 1.4;
+  color: var(--simple-text);
 }
-.rete-next .simple-home .devices-empty img {
+
+.home.rete-next .simple-home .device-sub {
+  gap: 5px;
+  overflow: hidden;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--simple-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.home.rete-next .simple-home .device-sub .ellipsis {
+  min-width: 0;
+}
+
+.home.rete-next .simple-home .device-sub .dot.online {
+  background: var(--simple-good);
+}
+
+.home.rete-next .simple-home .device-sub .dot.offline {
+  background: transparent;
+  border: 2px solid var(--simple-text-3);
+}
+
+.home.rete-next .simple-home .device-item .icon-btn {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  color: var(--simple-text-3);
+}
+
+.home.rete-next .simple-home .device-item .icon-btn svg {
+  width: 15px;
+  height: 15px;
+}
+
+.home.rete-next .simple-home .device-item .icon-btn:hover:not(:disabled),
+.home.rete-next .simple-home .device-item .more[aria-expanded="true"] {
+  background: rgb(255 255 255 / 0.06);
+  color: var(--simple-text);
+}
+
+.home.rete-next .simple-home .devices-redesign .dl-fav[aria-pressed="true"] {
+  color: var(--simple-blue-text);
+}
+
+.home.rete-next .simple-home .devices .device-actions {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  padding-top: 8px;
+  margin-top: 6px;
+  border-top-color: var(--simple-line);
+}
+
+.home.rete-next .simple-home .devices .device-actions button {
+  min-height: 34px;
+  padding: 6px 8px;
+  gap: 7px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+
+.home.rete-next .simple-home .devices .device-actions > button:last-child {
+  color: var(--simple-bad);
+}
+
+.home.rete-next .simple-home .devices .device-preferences {
+  border-color: var(--simple-line);
+}
+
+.home.rete-next .simple-home .devices .saved-device-feedback {
+  flex-basis: 100%;
+  padding: 2px 2px 0;
+  font-size: 11.5px;
+}
+
+.home.rete-next .simple-home .devices .devices-empty {
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 10px;
+  padding: 20px 16px;
+  color: var(--simple-text-3);
+  font-size: 11.5px;
+  line-height: 1.6;
+  text-align: center;
+  text-wrap: pretty;
+}
+
+.home.rete-next .simple-home .devices .devices-empty h3 {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--simple-text);
+}
+
+.home.rete-next .simple-home .devices .devices-empty p {
+  color: var(--simple-text-3);
+}
+
+.home.rete-next .simple-home .devices .devices-empty img {
   width: min(62%, 150px);
   height: auto;
   opacity: 0.8;
   filter: none;
 }
-.rete-next .simple-home .devices .card-foot {
-  margin-top: auto;
-  padding-top: 10px;
-  border-top: 1px solid var(--simple-line);
-  color: var(--text-3);
-  font-size: 11px;
-}
-.rete-next .simple-home .undo-bar {
-  border-radius: 9px;
-  padding: 9px 12px;
+
+.home.rete-next .simple-home .devices .devices-empty .text-btn {
+  color: var(--simple-blue-text);
   font-size: 12px;
 }
 
-@media (min-width: 861px) {
-  .rete-next .simple-home-panel {
-    align-items: center;
-    margin-block: auto;
+.home.rete-next .simple-home .devices .card-foot {
+  flex: none;
+  margin-top: auto;
+  gap: 6px;
+  justify-content: flex-start;
+  padding-top: 10px;
+  border-top: 1px solid var(--simple-line);
+  color: var(--simple-text-3);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.home.rete-next .simple-home .devices .card-foot svg {
+  width: 14px;
+  height: 14px;
+}
+
+.home.rete-next .simple-home .devices .undo-bar {
+  flex: none;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: #dbe7fb;
+  font-size: 12px;
+}
+
+.home.rete-next .simple-home .devices .undo-bar .text-btn {
+  color: var(--simple-blue-text);
+  font-size: 12px;
+}
+
+/* Bottom switch to the Pro layout: same footprint as the reference footer button. */
+.home.rete-next .simple-home .simple-home-pro {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: auto;
+  height: 36px;
+  margin: 0 12px 12px;
+  padding: 0 12px;
+  border: 1px solid var(--simple-line);
+  border-radius: 8px;
+  background: var(--simple-subtle);
+  color: var(--simple-text-2);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.16s, border-color 0.16s, color 0.16s;
+}
+
+.home.rete-next .simple-home .simple-home-pro span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.home.rete-next .simple-home .simple-home-pro svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  opacity: 0.8;
+}
+
+.home.rete-next .simple-home .simple-home-pro:hover {
+  border-color: var(--simple-line-strong);
+  background: var(--simple-elevated);
+  color: var(--simple-text);
+}
+
+/* ---------- Right column: 다른 기기에 연결 (no card / glass / shadow) ---------- */
+.home.rete-next .simple-home .connect-card {
+  width: 100%;
+  max-width: none;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  gap: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.home.rete-next .simple-home .connect-card::before {
+  content: none;
+  display: none;
+}
+
+.home.rete-next .simple-home .connect-heading {
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: auto;
+  min-height: 0;
+  margin: 0;
+  padding: 0 0 12px;
+  border-bottom: 1px solid var(--simple-line);
+}
+
+.home.rete-next .simple-home .connect-heading .card-title {
+  max-width: none;
+  font-size: 21px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+  color: var(--simple-text);
+  text-wrap: balance;
+}
+
+.home.rete-next .simple-home .connect-heading .crystal-mark {
+  display: none;
+}
+
+.home.rete-next .simple-home .connect-form,
+.home.rete-next .simple-home .connect-form:has(.resolution-field, .pairing-field, #connect-relay),
+.home.rete-next .simple-home .connect-form:has(.resolution-field[open]) {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding-bottom: 0;
+  container: card / inline-size;
+}
+
+.home.rete-next .simple-home .connect-form .field {
+  gap: 6px;
+}
+
+.home.rete-next .simple-home .connect-form .field-label {
+  align-items: center;
+  gap: 8px;
+  min-height: 0;
+  padding-inline: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--simple-text);
+}
+
+.home.rete-next .simple-home .connect-form :is(.field-known, .codec-hint) {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--simple-text-3);
+}
+
+.home.rete-next .simple-home .connect-form .quality-field .codec-hint {
+  font-weight: 600;
+  color: var(--simple-blue-text);
+}
+
+.home.rete-next .simple-home .connect-form .field-hint {
+  padding-inline: 2px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--simple-text-3);
+}
+
+.home.rete-next .simple-home .connect-form .field-error {
+  padding-inline: 2px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--simple-bad);
+}
+
+/* Text links stay in the accent ink instead of ReteHome's yellow hover. */
+.home.rete-next .simple-home .text-btn {
+  color: var(--simple-blue-text);
+  text-decoration-color: rgb(110 163 255 / 0.4);
+}
+
+.home.rete-next .simple-home .text-btn:hover:not(:disabled) {
+  color: var(--simple-blue-text);
+  text-decoration-color: currentColor;
+}
+
+/* Segmented tracks: flat dark with an outlined elevated lens for the active choice. */
+.home.rete-next .simple-home .connect-form .choices {
+  --pad: 4px;
+  border: 1px solid var(--simple-line);
+  border-radius: 12px;
+  background: var(--simple-subtle);
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.home.rete-next .simple-home .connect-form .choices::after {
+  display: none;
+}
+
+.home.rete-next .simple-home .connect-form .choices .choice-lens,
+.home.rete-next .simple-home .connect-form .choices.modes .choice-lens {
+  border-radius: 8px;
+  background: var(--simple-elevated);
+  box-shadow: inset 0 0 0 1px var(--simple-line-strong);
+  outline: none;
+}
+
+.home.rete-next .simple-home .connect-form .choices .choice-lens::before {
+  display: none;
+}
+
+.home.rete-next .simple-home .connect-form .choices label > span {
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--simple-text-2);
+  text-shadow: none;
+  transition: color 0.16s;
+}
+
+.home.rete-next .simple-home .connect-form .choices input:enabled:hover:not(:checked) + span {
+  color: var(--simple-text);
+}
+
+.home.rete-next .simple-home .connect-form .choices input:checked + span {
+  color: var(--simple-text);
+  font-weight: 600;
+  text-shadow: none;
+}
+
+.home.rete-next .simple-home .connect-form .choices input:checked + span svg {
+  color: var(--simple-blue-text);
+}
+
+.home.rete-next .simple-home .connect-form .choices input:focus-visible {
+  outline: none;
+}
+
+.home.rete-next .simple-home .connect-form .choices input:focus-visible + span {
+  outline: 2px solid var(--simple-blue-text);
+  outline-offset: -2px;
+}
+
+/* Connection modes: 5 compact icon tiles, ~58px tall like the reference py-2.5 tiles. */
+.home.rete-next .simple-home .connect-form .choices.modes label > span {
+  flex-direction: column;
+  gap: 4px;
+  min-height: 58px;
+  padding: 10px 6px;
+  font-size: 11.5px;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.home.rete-next .simple-home .connect-form .choices.modes label > span > span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.home.rete-next .simple-home .connect-form .modes svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+/* Quality presets: 5 flat 36px segments. */
+.home.rete-next .simple-home .connect-form .choices.presets label > span {
+  height: 36px;
+  min-height: 36px;
+  padding: 0 4px;
+  font-size: 12px;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.home.rete-next .simple-home .connect-form .quality-field .field-hint {
+  margin-top: -2px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Control code field */
+.home.rete-next .simple-home .connect-form .code-entry {
+  gap: 8px;
+  height: 48px;
+  min-height: 48px;
+  padding: 0 6px 0 14px;
+  border: 1px solid var(--simple-line-strong);
+  border-radius: 8px;
+  background: var(--simple-elevated);
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  transition: border-color 0.16s, box-shadow 0.16s;
+}
+
+.home.rete-next .simple-home .connect-form .code-entry::after {
+  display: none;
+}
+
+.home.rete-next .simple-home .connect-form .code-entry:focus-within {
+  border-color: var(--simple-blue);
+  box-shadow: 0 0 0 3px var(--simple-ring);
+}
+
+.home.rete-next .simple-home .connect-form .code-entry.invalid {
+  border-color: var(--simple-bad);
+  box-shadow: 0 0 0 3px var(--bad-soft);
+}
+
+.home.rete-next .simple-home .connect-form .code-entry input {
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: 0.05em;
+  color: var(--simple-text);
+  caret-color: var(--simple-blue-text);
+}
+
+.home.rete-next .simple-home .connect-form .code-entry input:focus,
+.home.rete-next .simple-home .connect-form .code-entry input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.home.rete-next .simple-home .connect-form .code-entry input:placeholder-shown {
+  font-size: 15px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+.home.rete-next .simple-home .connect-form .code-entry input::placeholder {
+  color: var(--simple-text-3);
+  opacity: 1;
+}
+
+.home.rete-next .simple-home .connect-form .code-entry .icon-btn {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 6px;
+  color: var(--simple-text-2);
+}
+
+.home.rete-next .simple-home .connect-form .code-entry .icon-btn:hover:not(:disabled) {
+  background: var(--simple-subtle);
+  color: var(--simple-text);
+}
+
+.home.rete-next .simple-home .connect-form .paste-btn {
+  flex: none;
+  height: 36px;
+  min-height: 36px;
+  padding: 0 12px;
+  gap: 6px;
+  border: 1px solid var(--simple-line);
+  border-radius: 6px;
+  background: var(--simple-subtle);
+  color: var(--simple-text);
+  box-shadow: none;
+  font-size: 12px;
+  font-weight: 500;
+  animation: none;
+  transition: background 0.16s, border-color 0.16s;
+}
+
+.home.rete-next .simple-home .connect-form .paste-btn svg {
+  width: 14px;
+  height: 14px;
+  color: var(--simple-text-2);
+}
+
+.home.rete-next .simple-home .connect-form .paste-btn:hover {
+  border-color: var(--simple-line-strong);
+  background: var(--simple-elevated);
+}
+
+/* Optional pairing / OTP and extension inputs */
+.home.rete-next .simple-home .connect-form .pairing-input {
+  height: 40px;
+  min-height: 40px;
+  padding-inline: 12px;
+  border: 1px solid var(--simple-line-strong);
+  border-radius: 8px;
+  background: var(--simple-elevated);
+  color: var(--simple-text);
+  box-shadow: none;
+  font-size: 13px;
+  letter-spacing: 0.06em;
+}
+
+.home.rete-next .simple-home .connect-form .pairing-input::placeholder {
+  color: var(--simple-text-3);
+  opacity: 1;
+  letter-spacing: 0;
+}
+
+.home.rete-next .simple-home .connect-form .pairing-input:focus {
+  border-color: var(--simple-blue);
+  box-shadow: 0 0 0 3px var(--simple-ring);
+}
+
+.home.rete-next .simple-home .connect-form .pairing-input[aria-invalid="true"] {
+  border-color: var(--simple-bad);
+}
+
+.home.rete-next .simple-home .connect-form .resolution-field summary {
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--simple-line-strong);
+  border-radius: 8px;
+  background: var(--simple-elevated);
+  color: var(--simple-text);
+  box-shadow: none;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.home.rete-next .simple-home .connect-form .resolution-field summary .codec-hint {
+  color: var(--simple-text-3);
+}
+
+.home.rete-next .simple-home .connect-form .glass-select select {
+  min-height: 42px;
+  border: 1px solid var(--simple-line-strong);
+  border-radius: 8px;
+  background: var(--simple-elevated);
+  color: var(--simple-text);
+  box-shadow: none;
+}
+
+.home.rete-next .simple-home .connect-form .resolution-size label {
+  font-size: 11.5px;
+  color: var(--simple-text-2);
+}
+
+.home.rete-next .simple-home .connect-form .resolution-size input {
+  min-height: 40px;
+  border: 1px solid var(--simple-line-strong);
+  border-radius: 8px;
+  background: var(--simple-elevated);
+  color: var(--simple-text);
+  box-shadow: none;
+  font-size: 13px;
+}
+
+.home.rete-next .simple-home .connect-form .terminal-explainer {
+  min-height: 72px;
+  padding: 14px;
+  gap: 10px;
+  border: 1px solid var(--simple-line);
+  border-radius: 10px;
+  background: var(--simple-subtle);
+  color: var(--simple-text-2);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.home.rete-next .simple-home .connect-form .terminal-explainer svg {
+  color: var(--simple-text-3);
+}
+
+/* Primary CTA: flat solid blue, 44px, arrow inline instead of a filled circle. */
+.home.rete-next .simple-home .connect-form .card-actions {
+  justify-content: flex-end;
+  gap: 12px;
+  padding-top: 4px;
+}
+
+.home.rete-next .simple-home .connect-form .connect-button {
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 0;
+  height: 44px;
+  min-height: 44px;
+  padding: 0 24px;
+  gap: 10px;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: var(--simple-blue);
+  color: var(--simple-on-blue);
+  font-size: 13.5px;
+  font-weight: 600;
+  box-shadow: none;
+  animation: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  transition: background 0.16s, border-color 0.16s, color 0.16s;
+}
+
+.home.rete-next .simple-home .connect-form .connect-button::after {
+  display: none;
+}
+
+.home.rete-next .simple-home .connect-form .connect-button > span:not(.spinner) {
+  flex: 0 1 auto;
+}
+
+.home.rete-next .simple-home .connect-form .connect-button svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--simple-on-blue);
+}
+
+.home.rete-next .simple-home .connect-form .connect-button:enabled:hover {
+  border-color: transparent;
+  background: var(--simple-blue-hover);
+  box-shadow: none;
+}
+
+.home.rete-next .simple-home .connect-form .connect-button:enabled:hover svg,
+.home.rete-next .simple-home .connect-form .connect-button:enabled:active {
+  transform: none;
+}
+
+.home.rete-next .simple-home .connect-form .connect-button:disabled:not([aria-busy="true"]) {
+  border-color: var(--simple-line-strong);
+  background: var(--simple-elevated);
+  color: var(--simple-text-3);
+  box-shadow: none;
+  opacity: 1;
+}
+
+.home.rete-next .simple-home .connect-form .connect-button:disabled svg {
+  background: none;
+  color: inherit;
+  box-shadow: none;
+}
+
+.home.rete-next .simple-home .connect-form .connect-button .spinner {
+  border-color: rgb(255 255 255 / 0.35);
+  border-top-color: #ffffff;
+}
+
+.home.rete-next .simple-home .connect-form .card-actions .ghost-btn.large {
+  flex: none;
+  min-height: 44px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+.home.rete-next .simple-home .connect-form .server-note {
+  margin-top: -8px;
+  gap: 4px 12px;
+  font-size: 12px;
+  color: var(--simple-text-2);
+}
+
+.home.rete-next .simple-home .connect-form .server-note button {
+  color: var(--simple-blue-text);
+}
+
+.home.rete-next .simple-home .connect-form .alert {
+  border-radius: 8px;
+  font-size: 12.5px;
+}
+
+/* ---------- Small screens: stack the columns and keep both lists bounded ---------- */
+@media (max-width: 1023px) {
+  .home.rete-next .simple-home-connect {
+    flex: none;
   }
-  .rete-next .simple-home-connect {
+}
+
+@media (max-width: 560px) {
+  .home.rete-next .simple-home {
+    padding: 24px 16px;
+  }
+  .home.rete-next .simple-home-panel {
+    gap: 20px;
+  }
+  .home.rete-next .simple-home .connect-form .modes svg {
+    width: 16px;
+    height: 16px;
+  }
+  .home.rete-next .simple-home .connect-form .code-entry {
+    height: 46px;
+    min-height: 46px;
+    padding-left: 12px;
+  }
+  .home.rete-next .simple-home .connect-form .connect-button {
+    flex: 1 1 auto;
+  }
+}
+
+@media (max-width: 440px) {
+  /* ReteHome.css wraps presets into a multi-row grid here; keep the single flat track of the reference. */
+  .home.rete-next .simple-home .connect-form .quality-field .choices.presets {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-rows: none;
+    grid-auto-flow: row;
+    grid-auto-rows: auto;
+    align-items: stretch;
+    justify-items: stretch;
+    gap: 0;
+    height: auto;
+    overflow: visible;
+  }
+  .home.rete-next .simple-home .connect-form .quality-field .choices.presets > .choice-lens {
+    display: block;
+  }
+  .home.rete-next .simple-home .connect-form .quality-field .choices.presets label {
+    display: block;
+    min-width: 0;
+    min-height: 0;
+  }
+  .home.rete-next .simple-home .connect-form .quality-field .choices.presets label > span {
     display: flex;
     align-items: center;
     justify-content: center;
-    min-width: 0;
-  }
-  .rete-next .simple-home .connect-card {
-    width: 100%;
-    max-width: 640px;
-    margin: 0 auto;
-    padding: 0;
-    border: 0;
-    border-radius: 0;
-    background: transparent;
-    box-shadow: none;
-  }
-  .rete-next .simple-home .devices {
-    height: 72vh;
-    max-height: 72vh;
+    width: auto;
+    height: 100%;
+    min-height: 36px;
+    padding: 0 3px;
     overflow: hidden;
-    border: 1px solid var(--simple-line);
-    border-radius: 12px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: center;
+    line-height: 1.3;
+    font-size: 11.5px;
+    word-break: normal;
+    overflow-wrap: normal;
+  }
+  .home.rete-next .simple-home .connect-form .quality-field .choices.presets input:checked + span {
+    color: var(--simple-text);
     background: transparent;
     box-shadow: none;
   }
-  .rete-next .simple-home .devices .device-grid {
-    flex: 1 1 auto;
-    min-height: 0;
-    overflow-y: auto;
-    align-content: start;
-    padding-right: 2px;
-    scrollbar-color: var(--simple-line-strong) transparent;
+}
+
+@media (max-width: 380px) {
+  .home.rete-next .simple-home {
+    padding-inline: 12px;
   }
 }
 
-@media (max-width: 860px) {
-  .rete-next .simple-home-panel {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 14px;
-  }
-  .rete-next .simple-home-connect,
-  .rete-next .simple-home-devices {
-    grid-column: auto;
-    grid-row: auto;
-  }
-  .rete-next .simple-home .devices {
-    height: auto;
-  }
-}
-@media (max-width: 560px) {
-  .rete-next .simple-home {
-    padding: 12px 12px 22px;
-  }
-  .rete-next .simple-home-panel {
-    padding-bottom: 12px;
-  }
-  .rete-next .simple-home .card {
-    padding: 14px;
-    border-radius: 12px;
-  }
-  .rete-next .simple-home .connect-card {
-    padding: 15px 14px;
-  }
-  .rete-next .simple-home .connect-heading {
-    margin-bottom: 14px;
-    padding-bottom: 11px;
-  }
-  .rete-next .simple-home .connect-card .connect-form {
-    gap: 14px;
-  }
-  .rete-next .simple-home .connect-form .choices label > span {
-    padding-inline: 2px;
-    font-size: 11.5px;
-  }
-  .rete-next .simple-home .connect-form .modes label > span {
-    min-height: 60px;
-    font-size: 10.5px;
-  }
-  .rete-next .simple-home .connect-form .modes svg {
-    width: 18px;
-    height: 18px;
-  }
-  .rete-next .simple-home .connect-form .code-entry {
-    min-height: 52px;
-    padding-inline: 13px 6px;
-  }
-  .rete-next .simple-home .connect-form .code-entry input {
-    font-size: 1.35rem;
-  }
-  .rete-next .simple-home .connect-form .paste-btn {
-    padding-inline: 10px;
-  }
-  .rete-next .simple-home .connect-form .connect-button {
-    flex: 1 1 100%;
-    width: 100%;
-  }
-  .rete-next .simple-home .devices-empty img {
-    width: min(48%, 124px);
-  }
-}
-
-:root[data-theme="light"] .rete-next .simple-home {
-  --simple-bg: #f2f6fb; --simple-panel: #ffffff; --simple-panel-2: #e8eff8; --simple-field: #f8fafd;
-  --simple-line: rgb(24 52 92 / 0.14); --simple-line-strong: rgb(24 52 92 / 0.26);
-  --simple-blue: #2563c9; --simple-blue-hover: #1c4fa8; --simple-blue-text: #1b4f9c;
-  --bg: var(--simple-bg); --chrome: var(--simple-bg); --surface: var(--simple-panel);
-  --surface-2: var(--simple-panel-2); --sunken: var(--simple-field);
-  --hover: rgb(24 52 92 / 0.06); --press: rgb(24 52 92 / 0.10);
-  --border: var(--simple-line); --border-2: var(--simple-line-strong);
-  --text: #162133; --text-2: #465a75; --text-3: #5c6f88;
-  --primary: var(--simple-blue-text); --primary-hover: #143f80; --on-primary: #ffffff;
-  --ring: rgb(37 99 201 / 0.22); --seg-active: #dbe7f8;
-  --good: #1d7547; --good-dot: #219653; --good-soft: rgb(33 150 83 / 0.12);
-  --warn: #8a5a00; --warn-soft: rgb(196 132 0 / 0.12); --warn-line: rgb(196 132 0 / 0.3);
-  --bad: #b42337; --bad-dot: #cf3649; --bad-soft: rgb(207 54 73 / 0.1); --bad-line: rgb(207 54 73 / 0.3);
-  --glass-border: var(--simple-line); --glass-surface: var(--simple-panel);
-  --well: var(--simple-field); --cap: var(--simple-panel-2); --lens: #dbe7f8;
-  --edge: inset 0 1px 0 rgb(255 255 255 / 0.7); --outline: 0 0 0 1px var(--simple-line);
-  --shadow-sm: 0 1px 2px rgb(15 23 42 / 0.08); --shadow: 0 16px 40px rgb(15 23 42 / 0.12);
+/* ---------- Light theme keeps the same flat structure with light KLIC tokens ---------- */
+:root[data-theme="light"] .home.rete-next .simple-home {
+  --simple-bg: #f4f7fb;
+  --simple-sidebar: #ffffff;
+  --simple-subtle: #eef3fa;
+  --simple-elevated: #ffffff;
+  --simple-line: #d9e2ee;
+  --simple-line-strong: #c2cfdf;
+  --simple-hover-line: #8fb2e4;
+  --simple-text: #142033;
+  --simple-text-2: #4a5d75;
+  --simple-text-3: #66788f;
+  --simple-blue: #2563c9;
+  --simple-blue-hover: #1c4fa8;
+  --simple-blue-text: #1c56b0;
+  --simple-ring: rgb(37 99 201 / 0.22);
+  --simple-focus: #1c56b0;
+  --simple-good: #219653;
+  --simple-bad: #b42337;
+  --surface-hover: #e3ecf8;
+  --hover: rgb(24 52 92 / 0.06);
+  --press: rgb(24 52 92 / 0.1);
+  --primary-hover: #143f80;
+  --good: #1d7547;
+  --good-dot: var(--simple-good);
+  --good-soft: rgb(33 150 83 / 0.12);
+  --warn: #8a5a00;
+  --warn-soft: rgb(196 132 0 / 0.12);
+  --warn-line: rgb(196 132 0 / 0.3);
+  --bad-dot: #cf3649;
+  --bad-soft: rgb(207 54 73 / 0.1);
+  --bad-line: rgb(207 54 73 / 0.3);
+  --accent-soft: rgb(37 99 201 / 0.1);
+  --outline: 0 0 0 1px var(--simple-line);
   color-scheme: light;
 }
-:root[data-theme="light"] .rete-next .simple-home .card {
-  background: linear-gradient(180deg, #ffffff 0%, #f4f8fd 100%);
-  box-shadow: 0 14px 36px rgb(15 23 42 / 0.10);
+
+:root[data-theme="light"] .home.rete-next .simple-home .devices .undo-bar {
+  color: #1c3f73;
 }
-:root[data-theme="light"] .rete-next .simple-home .connect-form .text-btn { text-decoration-color: rgb(27 79 156 / 0.4); }
-:root[data-theme="light"] .rete-next .simple-home .connect-form :is(.choices, .code-entry) { box-shadow: inset 0 1px 2px rgb(15 23 42 / 0.08); }
-:root[data-theme="light"] .rete-next .simple-home .connect-form .choices .choice-lens { background: #dbe7f8; box-shadow: 0 1px 2px rgb(15 23 42 / 0.12); }
-:root[data-theme="light"] .rete-next .simple-home .connect-form .choices input:checked + span { color: #102a4c; }
-:root[data-theme="light"] .rete-next .simple-home .connect-form .choices.modes .choice-lens { background: rgb(37 99 201 / 0.10); box-shadow: inset 0 0 0 1px var(--simple-blue); }
-:root[data-theme="light"] .rete-next .simple-home .connect-form :is(.code-entry:focus-within, .pairing-input:focus) { box-shadow: 0 0 0 3px rgb(37 99 201 / 0.22); }
-:root[data-theme="light"] .rete-next .simple-home .connect-form .paste-btn:hover { background: #dfe9f7; }
-:root[data-theme="light"] .rete-next .simple-home .connect-form .connect-button { color: #ffffff; box-shadow: 0 2px 12px rgb(37 99 201 / 0.28); }
-:root[data-theme="light"] .rete-next .simple-home .connect-form .connect-button svg { color: #ffffff; }
-:root[data-theme="light"] .rete-next .simple-home .connect-form .connect-button .spinner { border-color: rgb(255 255 255 / 0.35); border-top-color: #ffffff; }
-:root[data-theme="light"] .rete-next .simple-home .device-search:focus-within { box-shadow: 0 0 0 3px rgb(37 99 201 / 0.2); }
-:root[data-theme="light"] .rete-next .simple-home .device-item:hover,
-:root[data-theme="light"] .rete-next .simple-home .device-item:focus-within,
-:root[data-theme="light"] .rete-next .simple-home .device-item.open { border-color: rgb(37 99 201 / 0.45); background: #eaf2fc; }
-:root[data-theme="light"] .rete-next .simple-home .device-item .icon-btn:hover:not(:disabled) { background: #dfe9f7; }
-@media (min-width: 861px) {
-  :root[data-theme="light"] .rete-next .simple-home .connect-card { border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+
+:root[data-theme="light"] .home.rete-next .simple-home .devices-redesign .dl-count {
+  background: rgb(24 52 92 / 0.08);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .rete-next .simple-home *,
-  .rete-next .simple-home *::before,
-  .rete-next .simple-home *::after {
+  .home.rete-next .simple-home *,
+  .home.rete-next .simple-home *::before,
+  .home.rete-next .simple-home *::after {
     animation-duration: 0.001ms !important;
     transition-duration: 0.001ms !important;
   }

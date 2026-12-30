@@ -12,7 +12,7 @@ import { showGrid, store, tabOrder, useSessionTitle, useStore, type Session } fr
 import { ConnectCard } from "./ConnectCard";
 import { DeviceList } from "./DeviceList";
 import { HomeWidgets } from "./HomeWidgets";
-import { IconAppWindow, IconCheck, IconChevron, IconCopy, IconExtension, IconEye, IconGlobe, IconGrid, IconLock, IconMonitor, IconRefresh, IconSettings, IconShieldCheck, IconTerminal, IconWarn } from "./Icons";
+import { IconAppWindow, IconCheck, IconChevron, IconCopy, IconGlobe, IconGrid, IconLock, IconMonitor, IconRefresh, IconSettings, IconShieldCheck, IconTerminal, IconWarn } from "./Icons";
 import { ServiceNotice } from "./ServiceNotice";
 import { PairingCode } from "./PairingCode";
 import { SimpleHome } from "./SimpleHome";
@@ -59,6 +59,7 @@ export function HomeView() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [actionTarget, setActionTarget] = useState<HTMLElement | null>(null);
   const showHost = !!api.host && (host === null || host.available);
+  const serverStatus = showHost ? hostStatus(host) : null;
   // The shared title bar already renders the Rete mark and Settings; host only the extra home controls there.
   useLayoutEffect(() => {
     if (!REDESIGN || typeof document === "undefined") return;
@@ -172,7 +173,8 @@ export function HomeView() {
       {uiMode === "simple" ? (
         <div className="rete-simple">
           {showHost && <SimpleHostBar host={host} />}
-          <div className="rete-simple-body"><SimpleHome /></div>
+          <div className="rete-simple-body"><SimpleHome onSwitchToPro={() => chooseUiMode("pro")} /></div>
+          <ReteBottomBar status={serverStatus} />
         </div>
       ) : (
         <div className={`rete-pro${sidebarCollapsed ? " rete-side-collapsed" : ""}`}>
@@ -191,16 +193,16 @@ export function HomeView() {
             </button>
             <div id="rete-side-scroll" className="rete-side-scroll">
               <ProNavigation />
-              <DeviceList />
+              <section className="rete-side-library" aria-labelledby="rete-library-label">
+                <span id="rete-library-label" className="pro-nav-label">{ko ? "장치 라이브러리" : "Device library"}</span>
+                <DeviceList />
+              </section>
               {HomeQuickTools && homeEnabled && <Suspense fallback={null}><HomeQuickTools /></Suspense>}
             </div>
-            <button type="button" className="rete-side-settings" onClick={() => store.openSettings()}>
-              <IconSettings size={17} aria-hidden="true" />
-              <span>{t("settings.title")}</span>
-            </button>
+            <ReteBottomBar status={serverStatus} />
           </aside>
           <div className="rete-main">
-            <HomeWidgets lang={lang} host={showHost ? <ThisDevice host={host} /> : null} connect={<ConnectCard />} history={LocalHistory && historyEnabled ? <Suspense fallback={null}><LocalHistory /></Suspense> : null} />
+            <HomeWidgets lang={lang} host={showHost ? <ThisDevice host={host} /> : <ControllerInvite ko={ko} />} connect={<ConnectCard compact />} history={LocalHistory && historyEnabled ? <Suspense fallback={null}><LocalHistory /></Suspense> : null} />
           </div>
         </div>
       )}
@@ -208,18 +210,14 @@ export function HomeView() {
   );
 }
 
-type ProMode = "desktop" | "viewOnly" | "extension" | "application" | "terminal";
-const PRO_MODES: readonly { id: ProMode; icon: typeof IconMonitor }[] = [
-  { id: "desktop", icon: IconMonitor },
-  { id: "viewOnly", icon: IconEye },
-  { id: "extension", icon: IconExtension },
-  { id: "application", icon: IconAppWindow },
-  { id: "terminal", icon: IconTerminal },
+type ProMode = "desktop" | "terminal";
+const PRO_MODES: readonly { id: ProMode; icon: typeof IconMonitor; label: string; en: string }[] = [
+  { id: "desktop", icon: IconMonitor, label: "원격 데스크탑", en: "Remote desktop" },
+  { id: "terminal", icon: IconTerminal, label: "원격 CLI", en: "Remote CLI" },
 ];
 
-// Left rail for the Pro layout: switches the connection mode and active session.
+// Left rail for the Pro layout: grouped actions for home, remote modes, sessions and recents.
 function ProNavigation() {
-  const t = useT();
   const ko = useLang() === "ko";
   const draftMode = useStore((s) => s.draft.mode);
   const busy = useStore((s) => s.draft.busy);
@@ -239,37 +237,72 @@ function ProNavigation() {
     store.patchDraft({ mode, resolutionError: false, ...(!requestsPairing(error?.kind) && { error: null }) });
     store.goHome();
   };
+  const scrollToSection = (id: string) => {
+    if (typeof document === "undefined") return;
+    const target = document.getElementById(id);
+    if (target && typeof target.scrollIntoView === "function") target.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
 
   return (
     <nav className="pro-nav" data-testid="pro-navigation" aria-label={ko ? "프로 탐색" : "Pro navigation"}>
-      {modes.length > 0 && (
-        <div className="pro-nav-section">
-          <span className="pro-nav-label">{ko ? "원격" : "Remote"}</span>
-          <div className="pro-nav-modes" role="group" aria-label={ko ? "연결 방식" : "Connection mode"}>
-            {modes.map((m) => {
-              const Icon = m.icon;
-              const label = t(`connect.${m.id}`);
-              const active = draftMode === m.id;
-              return (
-                <button key={m.id} type="button" className={`pro-nav-mode${active ? " active" : ""}`}
-                  aria-pressed={active} title={label} disabled={busy} onClick={() => chooseMode(m.id)}>
-                  <Icon size={17} aria-hidden="true" />
-                  <span className="pro-nav-mode-label">{label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
-      {gridAvailable && (
-        <div className="pro-nav-section">
-          <button type="button" className={`pro-nav-item${view === "grid" ? " active" : ""}`}
-            aria-pressed={view === "grid"} onClick={() => store.setView("grid")}>
-            <IconGrid size={17} aria-hidden="true" />
-            <span className="pro-nav-mode-label">{ko ? "그리드 보기" : "Grid view"}</span>
+      <div className="pro-nav-section">
+        <span className="pro-nav-label">{ko ? "연결" : "Connect"}</span>
+        <div className="pro-nav-modes" role="group" aria-label={ko ? "탐색" : "Navigate"}>
+          <button type="button" className={`pro-nav-item${view === "home" ? " active" : ""}`}
+            aria-current={view === "home" ? "page" : undefined} title={ko ? "홈" : "Home"}
+            onClick={() => {
+              if (view !== "home") {
+                store.goHome();
+                return;
+              }
+              if (typeof document === "undefined") return;
+              const main = document.querySelector<HTMLElement>(".rete-main");
+              if (!main) return;
+              if (typeof main.scrollTo === "function") main.scrollTo({ top: 0, behavior: "smooth" });
+              else main.scrollTop = 0;
+            }}>
+            <IconAppWindow size={17} aria-hidden="true" />
+            <span className="pro-nav-mode-label">{ko ? "홈" : "Home"}</span>
           </button>
+          {modes.map((m) => {
+            const Icon = m.icon;
+            const label = ko ? m.label : m.en;
+            const active = draftMode === m.id;
+            return (
+              <button key={m.id} type="button" className={`pro-nav-mode${active ? " active" : ""}`}
+                aria-pressed={active} title={label} disabled={busy} onClick={() => chooseMode(m.id)}>
+                <Icon size={17} aria-hidden="true" />
+                <span className="pro-nav-mode-label">{label}</span>
+              </button>
+            );
+          })}
         </div>
-      )}
+      </div>
+      <div className="pro-nav-section">
+        <span className="pro-nav-label">{ko ? "세션" : "Sessions"}</span>
+        <div className="pro-nav-modes" role="group" aria-label={ko ? "세션" : "Sessions"}>
+          <a className={`pro-nav-item${view === "grid" ? " active" : ""}`} href="#rete-groups"
+            aria-current={view === "grid" ? "page" : undefined} title={ko ? "그룹 세션" : "Group sessions"}
+            onClick={(e) => {
+              e.preventDefault();
+              if (gridAvailable) store.setView("grid");
+              else scrollToSection("rete-groups");
+            }}>
+            <IconGrid size={17} aria-hidden="true" />
+            <span className="pro-nav-mode-label">{ko ? "그룹 세션" : "Group sessions"}</span>
+          </a>
+          <a className="pro-nav-item" href="#rete-recent"
+            title={ko ? "최근 연결" : "Recent connections"}
+            onClick={(e) => {
+              e.preventDefault();
+              if (view !== "home") store.goHome();
+              else scrollToSection("rete-recent");
+            }}>
+            <IconRefresh size={17} aria-hidden="true" />
+            <span className="pro-nav-mode-label">{ko ? "최근 연결" : "Recent connections"}</span>
+          </a>
+        </div>
+      </div>
       {activeSessions.length > 0 && (
         <div className="pro-nav-section">
           <div className="pro-nav-heading">
@@ -298,6 +331,54 @@ function ProSessionButton({ session, active, onSelect }: { session: Session; act
       <Icon size={16} aria-hidden="true" />
       <span className="pro-nav-session-title">{title}</span>
     </button>
+  );
+}
+
+// 제어 전용 기기에서는 초대 코드를 만들 수 없으므로 가짜 코드 없이 자리와 안내만 보여 준다.
+function ControllerInvite({ ko }: { ko: boolean }) {
+  return (
+    <section className="card host-card rete-controller-invite" aria-labelledby="controller-invite-title">
+      <header className="card-head">
+        <div className="host-identity">
+          <h2 id="controller-invite-title" className="card-title rete-controller-invite-title" style={{ fontSize: 19 }}>
+            <IconMonitor size={22} aria-hidden="true" />
+            {ko ? "이 PC로 초대" : "Invite to this PC"}
+          </h2>
+          <p className="rete-controller-caption">{ko ? "6자리 제어 코드" : "6-digit control code"}</p>
+        </div>
+      </header>
+      <p className="rete-controller-dots" aria-hidden="true">••• •••</p>
+      <p className="rete-controller-note">
+        {ko
+          ? "이 기기는 제어 전용(컨트롤러)이라 초대 코드를 발급할 수 없습니다."
+          : "This device is controller-only, so it cannot issue an invite code."}
+      </p>
+    </section>
+  );
+}
+
+function ReteBottomBar({ status }: { status: { tone: Tone; label: MsgKey } | null }) {
+  const t = useT();
+  return (
+    <footer className="rete-bottombar" data-testid="rete-bottom-bar">
+      <button
+        type="button"
+        className="rete-bottombar-settings"
+        aria-label={t("settings.title")}
+        title={t("settings.title")}
+        onClick={() => store.openSettings()}
+      >
+        <IconSettings size={16} aria-hidden="true" />
+      </button>
+      {status ? (
+        <span className={`rete-bottombar-status status-pill ${status.tone}`} role="status">
+          <span className="dot" />
+          {t(status.label)}
+        </span>
+      ) : (
+        <span className="rete-bottombar-label">Rete Desktop</span>
+      )}
+    </footer>
   );
 }
 

@@ -61,6 +61,28 @@ function titleBarLabel(lang: ReturnType<typeof useLang>): string {
   return lang === "ko" ? `${productName} 창 및 탭` : `${productName} window and tabs`;
 }
 
+/** Lucide-style home glyph for the refreshed bar's home tab (kept local so no icon
+ * export has to change for the opt-in refresh). */
+function HomeGlyph() {
+  return (
+    <svg
+      width={16}
+      height={16}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      focusable="false"
+      aria-hidden="true"
+    >
+      <path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+      <path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8" />
+    </svg>
+  );
+}
+
 export function TitleBar({ onOpenParkedTabs }: ParkedTabsProps) {
   const lang = useLang();
   const redesigned = RETE_REDESIGN ? "rete-titlebar" : "";
@@ -216,7 +238,8 @@ function TabStrip({ onOpenParkedTabs }: ParkedTabsProps) {
   return (
     <nav className="tabstrip" ref={strip} aria-label={t("tabs.label")}>
       <span className="brand" title={web ? `${brandDisplayName(FALLBACK_PRODUCT_NAME)} · ${t("tabs.web")}` : brandDisplayName(FALLBACK_PRODUCT_NAME)}>
-        <Logo size={24} />
+        <Logo size={RETE_REDESIGN ? 20 : 24} />
+        {RETE_REDESIGN && <span className="brand-word">{brandDisplayName(FALLBACK_PRODUCT_NAME)}</span>}
       </span>
       <button
         type="button"
@@ -226,6 +249,11 @@ function TabStrip({ onOpenParkedTabs }: ParkedTabsProps) {
         onMouseDown={keepFocus}
         onClick={store.goHome}
       >
+        {RETE_REDESIGN && (
+          <span className="tab-icon" aria-hidden="true">
+            <HomeGlyph />
+          </span>
+        )}
         <span className="tab-title">{t("tabs.home")}</span>
       </button>
       {grid && (

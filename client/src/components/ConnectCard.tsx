@@ -27,10 +27,18 @@ import { TabCapacity } from "./TabCapacity";
 import { connectionModeAvailable } from "../modules/connectionModes";
 import { ExtensionPositionPicker } from "../modules/lazy";
 import crystal from "./crystal.svg";
+import "./compactConnect.css";
 
 const MODES = [
   ["desktop", IconMonitor], ["viewOnly", IconEye], ["extension", IconExtension], ["application", IconAppWindow], ["terminal", IconTerminal],
 ] as const;
+
+const COMPACT_PILL_LABEL = {
+  desktop: ["데스크탑", "Desktop"],
+  viewOnly: ["보기 전용", "View only"],
+  extension: ["화면 확장", "Extend screen"],
+  application: ["앱 창", "App window"],
+} as const;
 
 const REDESIGN = import.meta.env.VITE_RETE_REDESIGN === "1";
 const initialDraft = store.get().draft;
@@ -168,9 +176,9 @@ const useBelowTabLimit = import.meta.env.VITE_RETE_TABS === "1"
   ? () => useStore((s) => tabsEnabled() && !tabLimitReached(s.sessions, false))
   : () => false;
 
-export function ConnectCard() {
+export function ConnectCard({ compact = false }: { compact?: boolean } = {}) {
   const t = useT();
-  const { code, preset, mode, pairing, busy, error, resolution } = useStore((s) => s.draft);
+  const { code, preset, mode, pairing, busy, error, resolution, resolutionError } = useStore((s) => s.draft);
   const modes = REDESIGN ? MODES.filter(([value]) => connectionModeAvailable(value)) : MODES;
   const modeAvailable = !REDESIGN || connectionModeAvailable(mode);
   const terminal = mode === "terminal";
@@ -206,6 +214,8 @@ export function ConnectCard() {
   const pairingInput = useRef<HTMLInputElement>(null);
   const codeComposing = useRef(false);
   const pairingComposing = useRef(false);
+  const advancedRef = useRef<HTMLDetailsElement>(null);
+  const lastDesktopMode = useRef<"desktop" | "viewOnly" | "extension" | "application">("desktop");
   const [feedback, setFeedback] = useState<MsgKey | null>(null);
   const [pairingError, setPairingError] = useState(false);
   const [editingPairing, setEditingPairing] = useState(false);
@@ -243,6 +253,15 @@ export function ConnectCard() {
     input?.focus();
     input?.select();
   }, [homeFocus, busy]);
+
+  // 紧凑布局：记住上次使用的桌面类模式；分辨率校验失败时自动展开高级设置。
+  useEffect(() => {
+    if (mode !== "terminal") lastDesktopMode.current = mode as typeof lastDesktopMode.current;
+  }, [mode]);
+
+  useEffect(() => {
+    if (compact && resolutionError && advancedRef.current) advancedRef.current.open = true;
+  }, [compact, resolutionError]);
 
   const changeCode = (next: string, nextPairing = "") => {
     setFeedback(null);
@@ -301,6 +320,204 @@ export function ConnectCard() {
       if (next) void openSession(code, next.quality, { ...options, mode });
     } else if (codec) void openSession(code, presetSettings(preset, codec), { ...options, mode });
   };
+
+  if (compact) {
+    const lang = getLang();
+    const pick = (ko: string, en: string) => (lang === "ko" ? ko : en);
+    const pillModes = modes.filter(([value]) => value in COMPACT_PILL_LABEL);
+    const cliAvailable = modes.some(([value]) => value === "terminal");
+    const restoreDesktop = (): typeof mode => {
+      const target = lastDesktopMode.current;
+      return ((!REDESIGN || connectionModeAvailable(target)) ? target : "desktop") as typeof mode;
+    };
+    const changeMode = (value: typeof mode) => {
+      store.patchDraft({ mode: value, resolutionError: false, ...(!pairingProblem && { error: null }) });
+      if (REDESIGN) saveConnectionChoice({ mode: value, preset: store.get().draft.preset });
+    };
+    const submitDisabled = busy || saving || !online || modePending || !modeAvailable || (profiles ? !profile : !terminal && !codec);
+    return (
+      <section className="card connect-card compact-connect" aria-labelledby="connect-title">
+        <div className="compact-head">
+          <span className="compact-head-icon" aria-hidden><IconMonitor size={19} /></span>
+          <h1 className="compact-title" id="connect-title">{pick("다른 PC에 연결", "Connect to another PC")}</h1>
+        </div>
+        <form className="connect-form compact-form" method="post" noValidate onSubmit={(e) => {
+          e.preventDefault();
+          if (REDESIGN && (codeComposing.current || pairingComposing.current)) return;
+          connect();
+        }}>
+          {import.meta.env.VITE_RETE_TABS === "1" && tabsEnabled() && <TabCapacity />}
+          <div className="compact-code-row">
+            <div className={`compact-code ${invalidCode ? "invalid" : ""}`}>
+              <label className="visually-hidden" htmlFor="connect-code">{pick("6자리 제어 코드", "6-digit control code")}</label>
+              <input id="connect-code" ref={codeInput} name="code" type="text" inputMode="numeric" autoComplete="off"
+                required maxLength={6} spellCheck={false} enterKeyHint="go" value={code} disabled={busy}
+                {...imeComposition(codeComposing)}
+                placeholder={pick("6자리 제어 코드", "6-digit control code")} aria-invalid={invalidCode}
+                aria-describedby={feedback ? "code-feedback" : showError && !pairingProblem ? "connect-error" : undefined}
+                onPaste={(e) => {
+                  e.preventDefault();
+                  const { selectionStart, selectionEnd } = e.currentTarget;
+                  paste(e.clipboardData.getData("text"), selectionStart ?? 0, selectionEnd ?? code.length);
+                }}
+                onChange={(e) => {
+                  const next = codeDigits(e.currentTarget.value);
+                  if (next !== code || feedback) changeCode(next);
+                }} />
+              {code ? (
+                <button type="button" className="compact-clear" disabled={busy} title={t("connect.clear")} aria-label={t("connect.clear")}
+                  onClick={() => {
+                    setFeedback(null);
+                    setPairingError(false);
+                    setEditingPairing(false);
+                    resetDraft();
+                    codeInput.current?.focus();
+                  }}><IconClose size={16} /></button>
+              ) : (
+                <button type="button" className="compact-paste" disabled={busy} title={t("connect.paste")} aria-label={t("connect.paste")} onClick={readClipboard}>
+                  <IconClipboard size={16} />
+                </button>
+              )}
+            </div>
+            <button type="submit" className="compact-submit" aria-busy={busy} disabled={submitDisabled}
+              title={t(busy ? "connect.busy" : "connect.go")} aria-label={t(busy ? "connect.busy" : "connect.go")}>
+              {busy ? <span className="spinner" /> : <IconArrowRight size={22} strokeWidth={2.2} />}
+            </button>
+          </div>
+          {feedback && <p className="field-error" role="alert" id="code-feedback">{t(feedback)}</p>}
+
+          {showPairing && (
+            <div className="field pairing-field">
+              <label className="field-label" htmlFor="connect-pairing">{t("connect.pairing")}</label>
+              <input id="connect-pairing" name="pairing" className="pairing-input" ref={pairingInput} value={pairing}
+                required={pairingProblem} inputMode="numeric" autoComplete="off" placeholder="000 000" disabled={busy} enterKeyHint="go"
+                {...imeComposition(pairingComposing)}
+                aria-invalid={pairingError || (error?.kind === "pairingFailed" && !pairing)}
+                aria-describedby={!pairingError && showError && pairingProblem ? "connect-error" : "connect-pairing-hint"}
+                onChange={(e) => {
+                  setEditingPairing(true);
+                  setPairingError(false);
+                  store.patchDraft({ pairing: codeDigits(e.currentTarget.value).slice(0, 6) });
+                }} />
+              {pairingError ? (
+                <p className="field-error" id="connect-pairing-hint" role="alert">{t("connect.pairingLength")}</p>
+              ) : !showError || !pairingProblem ? (
+                <p className="field-hint" id="connect-pairing-hint">{t("connect.pairingHint")}</p>
+              ) : null}
+            </div>
+          )}
+          {showError && (
+            <div className="alert bad" id="connect-error" role="alert">
+              <IconWarn size={16} /><span className="alert-text">{problemText(error)}</span>
+            </div>
+          )}
+
+          <div className="compact-segment" role="group" aria-label={pick("연결 방식", "Connection type")}>
+            <button type="button" className={!terminal ? "is-active" : ""} aria-pressed={!terminal} disabled={busy}
+              onClick={() => { if (terminal) changeMode(restoreDesktop()); }}>
+              {pick("원격 데스크탑", "Remote Desktop")}
+            </button>
+            {cliAvailable && (
+              <button type="button" className={terminal ? "is-active" : ""} aria-pressed={terminal} disabled={busy}
+                onClick={() => { if (!terminal) changeMode("terminal" as typeof mode); }}>
+                {pick("원격 CLI", "Remote CLI")}
+              </button>
+            )}
+          </div>
+
+          <div className={`compact-pills ${terminal ? "is-muted" : ""}`} role="group" aria-label={t("connect.mode")}>
+            {pillModes.map(([value, Icon]) => (
+              <button key={value} type="button" className={mode === value ? "is-selected" : ""} aria-pressed={mode === value}
+                title={t(`connect.${value}`)} disabled={busy} onClick={() => { if (mode !== value) changeMode(value); }}>
+                <Icon size={15} />
+                <span>{COMPACT_PILL_LABEL[value as keyof typeof COMPACT_PILL_LABEL][lang === "ko" ? 0 : 1]}</span>
+              </button>
+            ))}
+          </div>
+
+          {mode === "extension" && (
+            <div className="compact-extension">
+              <ResolutionFields />
+              <ExtensionPositionPicker value={resolution.position} disabled={busy}
+                onChange={(position) => store.patchDraft({ resolution: { ...resolution, position } })} />
+            </div>
+          )}
+
+          <details className="compact-advanced" ref={advancedRef}>
+            <summary>
+              <span>{pick("고급 설정", "Advanced settings")}</span>
+              <IconChevron size={19} />
+            </summary>
+            <div className="compact-advanced-body">
+              {servers.length > 1 && (
+                <div className="field">
+                  <div className="field-label">
+                    <label htmlFor="connect-relay">{t("server.title")}</label>
+                    <button type="button" className="text-btn" onClick={() => store.openSettings("server")}>{t("server.manage")}</button>
+                  </div>
+                  <GlassSelect icon={IconServer} id="connect-relay" name="relay" disabled={busy || saving}
+                    value={relay.server} onChange={(e) => {
+                      store.selectServer(e.currentTarget.value);
+                      setFeedback(null);
+                      setPairingError(false);
+                      setEditingPairing(false);
+                    }}>
+                    {servers.map((r, i) => (
+                      <option key={r.server} value={r.server}>
+                        {[i === 0 ? t("server.primary") : r.name, r.server].filter(Boolean).join(" · ")}
+                      </option>
+                    ))}
+                  </GlassSelect>
+                </div>
+              )}
+              {terminal ? (
+                <div className="terminal-explainer"><IconInfo size={20} /><p>{t("connect.terminalTip")}</p></div>
+              ) : (
+                <div className="field quality-field">
+                  <div className="field-label">
+                    <span id="quality-title">{t("connect.quality")}</span>
+                    {!profiles && codec && <span className="codec-hint">{t("connect.prefer", { codec: CODEC_LABEL[codec] })}</span>}
+                  </div>
+                  {import.meta.env.VITE_RETE_PROFILES === "1" && profiles && (
+                    <ConnectionProfile profile={profile} lang={getLang()} disabled={busy || saving}
+                      canRestore={savedProfile?.source === "device"}
+                      onUseSaved={choice?.onUseSaved} />
+                  )}
+                  {(!profiles || profile?.source === "global") && <>
+                    <LiquidChoices className="presets" count={PRESETS.length} index={PRESETS.findIndex((p) => p.id === preset)}
+                      disabled={busy} aria-labelledby="quality-title">
+                      {PRESETS.map(({ id }) => (
+                        <label key={id} title={presetDesc(id)}>
+                          <input type="radio" name="quality" value={id} checked={preset === id}
+                            onChange={() => {
+                              store.patchDraft({ preset: id });
+                              if (REDESIGN) saveConnectionChoice({ mode: store.get().draft.mode, preset: id });
+                            }} />
+                          <span>{presetName(id)}</span>
+                        </label>
+                      ))}
+                    </LiquidChoices>
+                    <p className="field-hint" aria-live="polite"><span key={mode + preset}>
+                      {application ? t("connect.applicationTip") : mode === "viewOnly" ? t("connect.viewOnlyTip") : presetDesc(preset)}
+                    </span></p>
+                  </>}
+                </div>
+              )}
+            </div>
+          </details>
+
+          {busy && <button type="button" className="ghost-btn large compact-cancel" onClick={cancelConnect}>{t("connect.cancel")}</button>}
+          {modePending && <p className="field-hint" role="status">{savedDeviceReason("modePending")}</p>}
+          {!online && (
+            <div className="server-note" role="status">
+              <span>{serverProblem ? `${problemText(serverProblem)} · ${t("server.retrying")}` : t("connect.waitServer")}</span>
+              <button type="button" className="text-btn" onClick={() => store.openSettings("server")}>{t("settings.server")}</button>
+            </div>
+          )}
+        </form>
+      </section>
+    );
+  }
 
   return (
     <section className="card connect-card" aria-labelledby="connect-title">

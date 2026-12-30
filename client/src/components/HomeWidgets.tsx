@@ -12,16 +12,20 @@ const VERSION = 1;
 const DEFAULTS: Layout = { swapped: false, showHistory: true };
 const TEXT = {
   ko: {
-    settings: "레이아웃 설정", swap: "호스트와 연결 영역 바꾸기", history: "기록 표시",
+    settings: "위젯 배치", swap: "호스트와 연결 영역 바꾸기", history: "기록 표시",
     reset: "초기화", apply: "적용", cancel: "취소", retry: "다시 시도",
     preview: "미리보기 중 — 적용하거나 취소하세요",
     failed: "레이아웃이 저장되지 않음", loadFailed: "저장된 레이아웃을 읽지 못함",
+    groups: "그룹 세션", recent: "최근 연결",
+    groupsEmpty: "아직 그룹 세션이 없습니다.", recentEmpty: "아직 최근 연결이 없습니다.",
   },
   en: {
-    settings: "Layout settings", swap: "Swap host and connect", history: "Show history",
+    settings: "Widget layout", swap: "Swap host and connect", history: "Show history",
     reset: "Reset", apply: "Apply", cancel: "Cancel", retry: "Retry",
     preview: "Previewing — apply or cancel",
     failed: "Layout not saved", loadFailed: "Saved layout could not be loaded",
+    groups: "Group sessions", recent: "Recent connections",
+    groupsEmpty: "No group sessions yet.", recentEmpty: "No recent connections yet.",
   },
 } as const;
 
@@ -166,8 +170,19 @@ export function HomeWidgets({ host, connect, history, lang }: Props) {
         {hasHost ? <div className="rete-col rete-col-host" key="host">{host}</div> : null}
         {hasConnect ? <div className="rete-col rete-col-connect" key="connect">{connect}</div> : null}
       </div>
-      {hasHistory ? (
-        <div className="rete-history" hidden={!draft.showHistory} key="history">{history}</div>
+      <section className="rete-home-section" id="rete-groups" aria-labelledby="rete-groups-heading">
+        <h2 className="rete-home-section-title" id="rete-groups-heading">{text.groups}</h2>
+        <p className="rete-home-section-empty">{text.groupsEmpty}</p>
+      </section>
+      {draft.showHistory ? (
+        <section className="rete-home-section" id="rete-recent" aria-labelledby="rete-recent-heading">
+          <h2 className="rete-home-section-title" id="rete-recent-heading">{text.recent}</h2>
+          {hasHistory ? (
+            <div className="rete-history" key="history">{history}</div>
+          ) : (
+            <p className="rete-home-section-empty">{text.recentEmpty}</p>
+          )}
+        </section>
       ) : null}
     </>
   );

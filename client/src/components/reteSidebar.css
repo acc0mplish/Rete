@@ -1,3 +1,266 @@
+/* Pro sidebar: compact charcoal navigation rail (232px, 36px rows). */
+.rete-pro .rete-side {
+  --rete-side-bg: #1b1b1d;
+  --rete-side-hover: #2d2d31;
+  --rete-side-active: #3a3a3f;
+  --rete-side-text: #e8e8ec;
+  --rete-side-muted: #9a9aa3;
+  --rete-side-line: #2b2b2f;
+  width: 232px;
+  flex: 0 0 232px;
+  background: var(--rete-side-bg);
+  color: var(--rete-side-text);
+  border-right: 1px solid var(--rete-side-line);
+}
+
+.rete-pro .rete-side .rete-side-scroll {
+  padding: 6px 8px 8px;
+  box-sizing: border-box;
+}
+
+.rete-pro .rete-side .pro-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.rete-pro .rete-side .pro-nav-section,
+.rete-pro .rete-side .rete-side-library {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rete-pro .rete-side .pro-nav-modes,
+.rete-pro .rete-side .pro-nav-sessions {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rete-pro .rete-side .pro-nav-label {
+  padding: 2px 8px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .02em;
+  color: var(--rete-side-muted);
+}
+
+.rete-pro .rete-side .pro-nav-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-right: 8px;
+}
+
+.rete-pro .rete-side .pro-nav-count {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--rete-side-hover);
+  color: var(--rete-side-text);
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+}
+
+.rete-pro .rete-side .pro-nav-mode,
+.rete-pro .rete-side .pro-nav-item,
+.rete-pro .rete-side .pro-nav-session {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  height: 36px;
+  min-height: 36px;
+  padding: 0 10px;
+  box-sizing: border-box;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--rete-side-text);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background .15s, color .15s;
+}
+
+.rete-pro .rete-side .pro-nav-mode svg,
+.rete-pro .rete-side .pro-nav-item svg,
+.rete-pro .rete-side .pro-nav-session svg {
+  flex: none;
+  color: var(--rete-side-muted);
+}
+
+.rete-pro .rete-side .pro-nav-mode:hover,
+.rete-pro .rete-side .pro-nav-item:hover,
+.rete-pro .rete-side .pro-nav-session:hover {
+  background: var(--rete-side-hover);
+  color: #fff;
+}
+
+.rete-pro .rete-side .pro-nav-mode:hover svg,
+.rete-pro .rete-side .pro-nav-item:hover svg,
+.rete-pro .rete-side .pro-nav-session:hover svg {
+  color: #fff;
+}
+
+.rete-pro .rete-side .pro-nav-mode.active,
+.rete-pro .rete-side .pro-nav-item.active,
+.rete-pro .rete-side .pro-nav-session.active,
+.rete-pro .rete-side .pro-nav-item[aria-current="page"],
+.rete-pro .rete-side .pro-nav-session[aria-current="page"] {
+  background: var(--rete-side-active);
+  color: #fff;
+}
+
+.rete-pro .rete-side .pro-nav-mode.active svg,
+.rete-pro .rete-side .pro-nav-item.active svg,
+.rete-pro .rete-side .pro-nav-session.active svg,
+.rete-pro .rete-side .pro-nav-item[aria-current="page"] svg,
+.rete-pro .rete-side .pro-nav-session[aria-current="page"] svg {
+  color: #fff;
+}
+
+.rete-pro .rete-side .pro-nav-mode:focus-visible,
+.rete-pro .rete-side .pro-nav-item:focus-visible,
+.rete-pro .rete-side .pro-nav-session:focus-visible,
+.rete-pro .rete-side .rete-bottombar-settings:focus-visible {
+  outline: 2px solid var(--rh-focus, #8ab4ff);
+  outline-offset: 1px;
+}
+
+.rete-pro .rete-side .pro-nav-mode:disabled {
+  opacity: .5;
+  cursor: default;
+}
+
+.rete-pro .rete-side .pro-nav-mode-label,
+.rete-pro .rete-side .pro-nav-session-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rete-pro .rete-side .rete-side-library {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--rete-side-line);
+}
+
+/* 40px bottom bar (Pro sidebar + Simple layout). */
+.rete-bottombar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  height: 40px;
+  min-height: 40px;
+  padding: 0 10px;
+  box-sizing: border-box;
+}
+
+.rete-pro .rete-side .rete-bottombar {
+  width: 100%;
+  margin-top: auto;
+  border-top: 1px solid var(--rete-side-line);
+  background: #171719;
+  color: var(--rete-side-text);
+}
+
+.rete-simple .rete-bottombar {
+  width: 100%;
+  margin-top: auto;
+  border-top: 1px solid var(--rh-border, rgba(0, 0, 0, .1));
+  color: var(--rh-text-2, #555);
+}
+
+.rete-bottombar-settings {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  transition: background .15s, color .15s;
+}
+
+.rete-bottombar-settings:hover {
+  background: rgba(127, 127, 127, .18);
+}
+
+.rete-pro .rete-side .rete-bottombar-settings:hover {
+  background: var(--rete-side-hover);
+  color: #fff;
+}
+
+.rete-bottombar-label,
+.rete-bottombar-status {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+.rete-bottombar-label {
+  font-weight: 600;
+  letter-spacing: .01em;
+  opacity: .85;
+}
+
+.rete-pro .rete-side .rete-bottombar .status-pill {
+  max-width: 100%;
+  border-color: rgba(255, 255, 255, .14);
+  background: rgba(255, 255, 255, .08);
+  color: var(--rete-side-text);
+}
+
+/* Controller-only invite placeholder shown in place of host controls. */
+.rete-controller-invite .rete-controller-invite-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 19px;
+  line-height: 1.25;
+}
+
+.rete-controller-invite .rete-controller-caption {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--rh-text-2, #6b6b70);
+}
+
+.rete-controller-invite .rete-controller-dots {
+  margin: 0;
+  font-size: 22px;
+  letter-spacing: .12em;
+  color: var(--rh-text-2, #6b6b70);
+  user-select: none;
+}
+
+.rete-controller-invite .rete-controller-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--rh-text-2, #6b6b70);
+}
+
 /* Pro library sidebar collapse control. */
 .rete-pro .rete-side-toggle {
   flex: none;
@@ -56,7 +319,24 @@
   display: none;
 }
 
+.rete-pro.rete-side-collapsed .rete-side .rete-bottombar {
+  width: 100%;
+  padding: 0;
+  justify-content: center;
+}
+
+.rete-pro.rete-side-collapsed .rete-side .rete-bottombar-label,
+.rete-pro.rete-side-collapsed .rete-side .rete-bottombar-status {
+  display: none;
+}
+
 @media (max-width: 980px) {
+  .rete-pro .rete-side {
+    width: 100%;
+    flex: 0 0 auto;
+    border-right: 0;
+  }
+
   .rete-pro .rete-side-toggle {
     margin: 0 12px 8px;
   }
@@ -70,5 +350,9 @@
     padding: 0 10px;
     align-items: center;
     justify-content: center;
+  }
+
+  .rete-pro.rete-side-collapsed .rete-side .rete-bottombar {
+    display: none;
   }
 }

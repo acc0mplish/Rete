@@ -77,3 +77,129 @@
 .rete-main-grid.swapped .rete-col-host { order: 2; }
 .rete-main-grid.swapped .rete-col-connect { order: 1; }
 .rete-history[hidden] { display: none; }
+
+/*
+ * Pro home: flat #0c121d canvas, 944px centered content column.
+ * Top geometry: 48px header + 24px main padding + 28px summary row + 24px gap
+ * places the .rete-main-grid at y=124.
+ */
+.home.rete-next .rete-main.rete-main {
+  box-sizing: border-box;
+  padding: 24px 40px;
+  background: #0c121d;
+  background-image: none;
+}
+.home.rete-next .rete-layout-tools.rete-layout-tools {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 944px;
+  min-height: 28px;
+  margin: 0 auto 24px;
+  justify-content: flex-end;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.home.rete-next .rete-layout-tools .rete-layout-settings summary {
+  font-size: 12px;
+  line-height: 1.4;
+  padding: 3px 9px;
+}
+.home.rete-next .rete-main-grid.rete-main-grid {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 40px;
+  align-items: start;
+  width: 100%;
+  max-width: 944px;
+  margin: 0 auto;
+}
+.home.rete-next .rete-main-grid.rete-main-grid.single {
+  grid-template-columns: minmax(0, 1fr);
+}
+.home.rete-next .rete-main-grid > .rete-col { min-width: 0; }
+.home.rete-next .rete-main .card,
+.home.rete-next .rete-main .card.card {
+  padding: 0;
+  background: transparent;
+  background-image: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+.home.rete-next .rete-main .rete-col-host :is(h1, h2, h3, .card-title, .card__title, .widget-title, .title),
+.home.rete-next .rete-main .rete-col-connect :is(h1, h2, h3, .card-title, .card__title, .widget-title, .title) {
+  font-size: 19px;
+  line-height: 1.35;
+}
+.home.rete-next .rete-home-section {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 944px;
+  margin: 32px auto 0;
+  padding: 0;
+  background: transparent;
+  background-image: none;
+  border: 0;
+  box-shadow: none;
+}
+.home.rete-next .rete-home-section-title {
+  margin: 0;
+  padding: 0 0 8px;
+  border-bottom: 1px solid var(--rh-border, rgb(148 163 184 / .22));
+  font-size: 17px;
+  line-height: 1.4;
+  font-weight: 600;
+  color: inherit;
+}
+.home.rete-next .rete-home-section-empty {
+  margin: 0;
+  padding: 10px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--rh-muted, rgb(139 151 171));
+}
+@media (max-width: 860px) {
+  .home.rete-next .rete-main-grid.rete-main-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Solid-glass surface: strip default appearancePicker card chrome. */
+html:root[data-surface="solid-glass"] .home.rete-next .rete-pro .rete-main .card,
+html:root[data-surface="solid-glass"] .home.rete-next .rete-simple .simple-home .connect-card {
+  background: transparent;
+  background-image: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+html:root[data-surface="solid-glass"] .home.rete-next .rete-pro .rete-side {
+  background: #090f19;
+  box-shadow: none;
+}
+html:root .home.rete-next .rete-pro .rete-side .pro-nav .pro-nav-item.active,
+html:root .home.rete-next .rete-pro .rete-side .pro-nav-mode.active {
+  background: #222731;
+  color: inherit;
+}
+html:root .home.rete-next .rete-pro .rete-side .pro-nav:has(.pro-nav-item.active) .pro-nav-mode.active {
+  background: transparent;
+  color: inherit;
+  box-shadow: none;
+}
+html:root[data-theme="light"] .home.rete-next .rete-main.rete-main {
+  background: var(--rh-bg);
+  background-image: none;
+}
+@media (max-width: 860px) {
+  html:root .home.rete-next .rete-pro .rete-main {
+    padding: 16px 12px;
+  }
+}
+@media (max-width: 479.98px) {
+  html:root .home.rete-next .compact-pills {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

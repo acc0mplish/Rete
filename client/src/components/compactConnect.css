@@ -1,0 +1,564 @@
+/* 紧凑连接卡片：扁平深色 452px 单列，仅作用于 compact=true 的 ConnectCard。 */
+.connect-card.compact-connect {
+  box-sizing: border-box;
+  width: 452px;
+  max-width: 100%;
+  margin: 0 auto;
+  padding: 22px 20px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  background: #0c121d;
+  color: #e8edf5;
+  border: 0;
+  border-radius: 14px;
+  box-shadow: none;
+}
+
+.compact-connect *,
+.compact-connect *::before,
+.compact-connect *::after {
+  box-sizing: border-box;
+}
+
+.compact-connect .visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* 标题：19px 图标 + 다른 PC에 연결 */
+.compact-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+  color: #f2f6fc;
+}
+
+.compact-head-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 19px;
+  height: 19px;
+  color: #7fb0ff;
+}
+
+.compact-head-icon svg {
+  display: block;
+  width: 19px;
+  height: 19px;
+}
+
+.compact-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 650;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  color: #f2f6fc;
+}
+
+/* 表单主体 */
+.compact-connect .compact-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+}
+
+/* 6 位控制码输入 + 48px 蓝色方形提交箭头 */
+.compact-connect .compact-code-row {
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.compact-code {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  height: 48px;
+  background: #101927;
+  border: 1px solid #223047;
+  border-radius: 10px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.compact-code:focus-within {
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.22);
+}
+
+.compact-code.invalid {
+  border-color: #f0564a;
+}
+
+.compact-code input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0 44px 0 14px;
+  background: transparent;
+  border: 0;
+  outline: 0;
+  color: #f2f6fc;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  font-variant-numeric: tabular-nums;
+}
+
+.compact-code input::placeholder {
+  color: #7d8ca3;
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+
+.compact-code input:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.compact-clear,
+.compact-paste {
+  position: absolute;
+  top: 50%;
+  right: 7px;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  color: #8b9ab0;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.compact-clear:hover:not(:disabled),
+.compact-paste:hover:not(:disabled) {
+  background: #1a2537;
+  color: #eef3fa;
+}
+
+.compact-clear:focus-visible,
+.compact-paste:focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: 1px;
+}
+
+.compact-clear:disabled,
+.compact-paste:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.compact-submit {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  background: #2563eb;
+  color: #ffffff;
+  border: 0;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: background 0.15s ease, transform 0.1s ease;
+}
+
+.compact-submit:hover:not(:disabled) {
+  background: #3b82f6;
+}
+
+.compact-submit:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.compact-submit:focus-visible {
+  outline: 2px solid #9ec1ff;
+  outline-offset: 2px;
+}
+
+.compact-submit:disabled {
+  background: #1d355f;
+  color: #9fb6d8;
+  cursor: not-allowed;
+}
+
+.compact-connect .compact-submit .spinner {
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-top-color: #ffffff;
+  border-radius: 50%;
+  animation: compact-spin 0.7s linear infinite;
+}
+
+@keyframes compact-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* 校验、提示与配对 */
+.compact-connect .field-error {
+  margin: 0;
+  color: #ff8a7d;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.compact-connect .field-hint {
+  margin: 0;
+  color: #8b9ab0;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.compact-connect .alert.bad {
+  margin: 0;
+  border-radius: 9px;
+  font-size: 12.5px;
+}
+
+.compact-connect .pairing-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+}
+
+.compact-connect .pairing-field .field-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #a9b8cc;
+}
+
+.compact-connect .pairing-input {
+  height: 44px;
+  padding: 0 12px;
+  background: #101927;
+  border: 1px solid #223047;
+  border-radius: 10px;
+  outline: 0;
+  color: #f2f6fc;
+  font: inherit;
+  font-size: 15px;
+  letter-spacing: 0.18em;
+  font-variant-numeric: tabular-nums;
+}
+
+.compact-connect .pairing-input:focus {
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.22);
+}
+
+.compact-connect .pairing-input[aria-invalid="true"] {
+  border-color: #f0564a;
+}
+
+/* 两段式：원격 데스크탑 / 원격 CLI */
+.compact-segment {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 4px;
+  padding: 4px;
+  background: #101927;
+  border: 1px solid #1e2b40;
+  border-radius: 11px;
+}
+
+.compact-segment button {
+  min-height: 38px;
+  padding: 0 10px;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  color: #93a3ba;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.compact-segment button:hover:not(:disabled):not(.is-active) {
+  background: #172234;
+  color: #dbe5f3;
+}
+
+.compact-segment button.is-active {
+  background: #23344f;
+  color: #f4f7fc;
+  box-shadow: inset 0 0 0 1px #35496b;
+}
+
+.compact-segment button:focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: 1px;
+}
+
+.compact-segment button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* 四个紧凑胶囊：选中为黄色 */
+.compact-pills {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.compact-pills button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 40px;
+  padding: 6px 6px;
+  background: #121c2b;
+  border: 1px solid #1f2d44;
+  border-radius: 9px;
+  color: #93a3ba;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  text-align: center;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.compact-pills button svg {
+  flex: none;
+}
+
+.compact-pills button:hover:not(:disabled):not(.is-selected) {
+  border-color: #2c3f5e;
+  color: #dbe5f3;
+}
+
+.compact-pills button.is-selected {
+  background: #f5c84b;
+  border-color: #f5c84b;
+  color: #1a1405;
+}
+
+.compact-pills button:focus-visible {
+  outline: 2px solid #f5c84b;
+  outline-offset: 2px;
+}
+
+.compact-pills button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.compact-pills.is-muted button:not(.is-selected) {
+  opacity: 0.82;
+}
+
+/* 扩展屏幕的尺寸与位置设置 */
+.compact-extension {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.compact-extension .resolution-field {
+  margin: 0;
+  padding: 0 12px;
+  background: #101927;
+  border: 1px solid #1e2b40;
+  border-radius: 10px;
+}
+
+/* 高级设置折叠区 */
+.compact-advanced {
+  background: #101927;
+  border: 1px solid #1e2b40;
+  border-radius: 11px;
+}
+
+.compact-advanced > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 11px 13px;
+  border-radius: 11px;
+  color: #a9b8cc;
+  font-size: 13px;
+  font-weight: 600;
+  list-style: none;
+  cursor: pointer;
+}
+
+.compact-advanced > summary::-webkit-details-marker {
+  display: none;
+}
+
+.compact-advanced > summary:hover {
+  color: #eef3fa;
+}
+
+.compact-advanced > summary:focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: -2px;
+}
+
+.compact-advanced > summary svg {
+  flex: none;
+  color: #7f90a8;
+  transition: transform 0.15s ease;
+}
+
+.compact-advanced[open] > summary {
+  border-bottom: 1px solid #1e2b40;
+  border-radius: 11px 11px 0 0;
+}
+
+.compact-advanced[open] > summary svg {
+  transform: rotate(180deg);
+}
+
+.compact-advanced-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 13px;
+}
+
+.compact-advanced-body .field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+}
+
+.compact-advanced-body .field-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: #a9b8cc;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.compact-advanced-body .codec-hint {
+  color: #8b9ab0;
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.compact-advanced-body .terminal-explainer {
+  margin: 0;
+  padding: 10px 12px;
+  background: #121c2b;
+  border: 1px solid #1e2b40;
+  border-radius: 9px;
+  color: #a9b8cc;
+  font-size: 12.5px;
+}
+
+/* 取消、待处理与服务端提示 */
+.compact-connect .compact-cancel {
+  align-self: center;
+  padding: 8px 18px;
+  background: transparent;
+  border: 1px solid #2a3a55;
+  border-radius: 9px;
+  color: #b8c6da;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.compact-connect .compact-cancel:hover {
+  background: #172234;
+  color: #eef3fa;
+}
+
+.compact-connect .compact-cancel:focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: 2px;
+}
+
+.compact-connect .server-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0;
+  padding: 9px 11px;
+  background: #1a1810;
+  border: 1px solid #3a3118;
+  border-radius: 9px;
+  color: #ffca7a;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.compact-connect .server-note .text-btn {
+  flex: none;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: #8fb4ff;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.compact-connect .server-note .text-btn:hover {
+  text-decoration: underline;
+}
+
+.compact-connect .text-btn:focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: 2px;
+}
+
+@media (max-width: 480px) {
+  .connect-card.compact-connect {
+    width: 100%;
+    padding: 18px 14px 16px;
+    border-radius: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .compact-connect button,
+  .compact-advanced > summary svg {
+    transition: none;
+  }
+
+  .compact-connect .compact-submit .spinner {
+    animation-duration: 1.6s;
+  }
+}
