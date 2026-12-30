@@ -144,6 +144,71 @@
   outline-color: currentColor;
 }
 
+/* Tailscale 快捷入口：仅新版主题启用；紧凑（Pro）与普通（Simple）标题共用，位于配对切换按钮之前。 */
+.home.rete-next .connect-card .tailscale-link {
+  flex: none;
+  order: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  box-sizing: border-box;
+  height: 28px;
+  max-width: 100%;
+  padding: 0 8px;
+  margin: 0;
+  overflow: hidden;
+  background: transparent;
+  border: 1px solid var(--rh-border-strong);
+  border-radius: 6px;
+  color: var(--rh-text-2);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  word-break: keep-all;
+  cursor: pointer;
+  transition: color 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+}
+
+.home.rete-next .connect-card .tailscale-link:hover:not(:disabled):not([aria-disabled="true"]) {
+  background: var(--rh-hover);
+}
+
+.home.rete-next .connect-card .tailscale-link:focus-visible {
+  outline: 2px solid var(--rh-focus);
+  outline-offset: 2px;
+}
+
+.home.rete-next .connect-card .tailscale-link:disabled,
+.home.rete-next .connect-card .tailscale-link[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* 标题含快捷入口时允许换行；韩文/中文按词保留，不强行拆字，避免标题区域溢出。 */
+.home.rete-next .connect-card .compact-head:has(.tailscale-link),
+.home.rete-next .connect-card .connect-heading:has(.tailscale-link) {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+
+.home.rete-next .connect-card .compact-head:has(.tailscale-link) .pairing-toggle,
+.home.rete-next .connect-card .connect-heading:has(.tailscale-link) .pairing-toggle {
+  order: 2;
+}
+
+.home.rete-next .connect-card .compact-head:has(.tailscale-link) .compact-title,
+.home.rete-next .connect-card .connect-heading:has(.tailscale-link) .card-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
 /* 表单主体 */
 .compact-connect .compact-form {
   display: flex;

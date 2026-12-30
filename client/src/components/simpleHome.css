@@ -1086,6 +1086,15 @@
   }
 }
 
+@media (min-width: 760px) and (max-height: 620px) {
+  .home.rete-next .simple-home .connect-form:has(.quality-field [role="status"]) {
+    gap: 12px;
+  }
+  .home.rete-next .simple-home:has(.quality-field [role="status"]) {
+    padding-block: 10px;
+  }
+}
+
 @media (max-width: 560px) {
   .home.rete-next .simple-home {
     padding: 24px 16px;

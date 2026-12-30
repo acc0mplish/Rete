@@ -5,7 +5,7 @@ type Lang = "ko" | "en";
 type Layout = { swapped: boolean; showHistory: boolean };
 type View = { layout: Layout; failed: boolean };
 type State = { saved: Layout; draft: Layout; loadFailed: boolean; saveFailed: boolean };
-type Props = { host: ReactNode; connect: ReactNode; history: ReactNode; lang: Lang };
+type Props = { host: ReactNode; connect: ReactNode; history: ReactNode; lang: Lang; groups?: ReactNode };
 
 const KEY = "rete.home-layout.v1";
 const VERSION = 1;
@@ -65,7 +65,7 @@ function writeLayout(layout: Layout): boolean {
   }
 }
 
-export function HomeWidgets({ host, connect, history, lang }: Props) {
+export function HomeWidgets({ host, connect, history, lang, groups }: Props) {
   const [state, setState] = useState<State>(() => {
     const initial = readLayout();
     return { saved: initial.layout, draft: initial.layout, loadFailed: initial.failed, saveFailed: false };
@@ -206,7 +206,7 @@ export function HomeWidgets({ host, connect, history, lang }: Props) {
       </div>
       <section className="rete-home-section" id="rete-groups" aria-labelledby="rete-groups-heading" tabIndex={-1}>
         <h2 className="rete-home-section-title" id="rete-groups-heading">{text.groups}</h2>
-        <p className="rete-home-section-empty">{text.groupsEmpty}</p>
+        {groups ?? <p className="rete-home-section-empty">{text.groupsEmpty}</p>}
       </section>
       <section className="rete-home-section" id="rete-recent" aria-labelledby="rete-recent-heading" tabIndex={-1}>
         <h2 className="rete-home-section-title" id="rete-recent-heading">{text.recent}</h2>

@@ -352,6 +352,12 @@ export function ConnectCard({ compact = false }: { compact?: boolean } = {}) {
       {showPairing ? pick("- 페어링", "- Pairing") : pick("+ 페어링", "+ Pairing")}
     </button>
   ) : null;
+  const tailscaleLink = REDESIGN && api.kind === "desktop" && api.serverSettings?.tailscalePeers ? (
+    <button type="button" className="tailscale-link" data-testid="tailscale-link" disabled={busy || saving}
+      title={pick("Tailscale 중계 서버 추가", "Add a Tailscale relay")} onClick={() => store.openSettings("tailscale")}>
+      Tailscale
+    </button>
+  ) : null;
 
   if (compact) {
     const pillModes = modes.filter(([value]) => value in COMPACT_PILL_LABEL);
@@ -370,6 +376,7 @@ export function ConnectCard({ compact = false }: { compact?: boolean } = {}) {
         <div className={`compact-head${REDESIGN ? " with-pairing" : ""}`}>
           <span className="compact-head-icon" aria-hidden><IconMonitor size={19} /></span>
           <h1 className="compact-title" id="connect-title">{pick("다른 PC에 연결", "Connect to another PC")}</h1>
+          {tailscaleLink}
           {pairingToggle}
         </div>
         <form className="connect-form compact-form" method="post" noValidate onSubmit={(e) => {
@@ -554,6 +561,7 @@ export function ConnectCard({ compact = false }: { compact?: boolean } = {}) {
     <section className="card connect-card" aria-labelledby="connect-title">
       <div className={`connect-heading${REDESIGN ? " with-pairing" : ""}`}>
         <h1 className="card-title" id="connect-title">{t("connect.title")}</h1>
+        {tailscaleLink}
         {pairingToggle}
         <div className={`crystal-mark ${busy ? "busy" : ""}`} aria-hidden>
           <img src={crystal} alt="" draggable={false} />

@@ -58,6 +58,7 @@ export function HomeView() {
   const homeEnabled = useLocalToolEnabled("ui.home");
   const historyEnabled = useLocalToolEnabled("ui.history");
   const host = useStore((s) => s.host);
+  const gridAvailable = useStore(showGrid);
   const root = useRef<HTMLDivElement>(null);
   const [uiMode, setUiMode] = useState<UiMode>(() => (REDESIGN ? readUiMode() : "pro"));
   // Desktop and narrow-screen collapse choices stay independent so resizing preserves each.
@@ -232,7 +233,15 @@ export function HomeView() {
           </aside>
           <div className="rete-main-col">
             <div className="rete-main">
-              <HomeWidgets lang={lang} host={showHost ? <ThisDevice host={host} /> : <ControllerInvite ko={ko} />} connect={<ConnectCard compact />} history={LocalHistory && historyEnabled ? <Suspense fallback={null}><LocalHistory /></Suspense> : null} />
+              <HomeWidgets lang={lang} host={showHost ? <ThisDevice host={host} /> : <ControllerInvite ko={ko} />} connect={<ConnectCard compact />} history={LocalHistory && historyEnabled ? <Suspense fallback={null}><LocalHistory /></Suspense> : null}
+                {...(gridAvailable ? {
+                  groups: (
+                    <button type="button" className="ghost-btn small" data-testid="open-grid" onClick={() => store.setView("grid")}>
+                      <IconGrid size={17} aria-hidden="true" />
+                      {t("tabs.grid")}
+                    </button>
+                  ),
+                } : {})} />
             </div>
             <RelayStatusStrip variant="pro" />
           </div>
@@ -328,15 +337,21 @@ function ProNavigation({ onNavigate }: { onNavigate?: () => void }) {
             onClick={(e) => {
               e.preventDefault();
               onNavigate?.();
-              if (gridAvailable) {
-                store.setView("grid");
-              } else {
-                focusSection("rete-groups");
-              }
+              focusSection("rete-groups");
             }}>
             <IconGrid size={17} aria-hidden="true" />
             <span className="pro-nav-mode-label">{ko ? "그룹 세션" : "Group sessions"}</span>
           </a>
+          {gridAvailable && (
+            <button type="button" className="pro-nav-item" title={ko ? "분할 데스크탑" : "Split desktops"}
+              onClick={() => {
+                onNavigate?.();
+                store.setView("grid");
+              }}>
+              <IconGrid size={17} aria-hidden="true" />
+              <span className="pro-nav-mode-label">{ko ? "분할 데스크탑" : "Split desktops"}</span>
+            </button>
+          )}
           <a className="pro-nav-item" href="#rete-recent"
             title={ko ? "최근 연결" : "Recent connections"}
             onClick={(e) => {
@@ -352,6 +367,23 @@ function ProNavigation({ onNavigate }: { onNavigate?: () => void }) {
             <IconRefresh size={17} aria-hidden="true" />
             <span className="pro-nav-mode-label">{ko ? "최근 연결" : "Recent connections"}</span>
           </a>
+          <button type="button" className="pro-nav-item" data-testid="pro-modules" title={ko ? "모듈" : "Modules"}
+            onClick={() => {
+              onNavigate?.();
+              store.openSettings("general");
+              const focusSearch = () => {
+                if (typeof document === "undefined") return;
+                const search = document.querySelector<HTMLElement>('[data-testid="build-modules"] .bm-search');
+                if (!search) return;
+                search.focus();
+                if (typeof search.scrollIntoView === "function") search.scrollIntoView({ block: "center" });
+              };
+              if (typeof requestAnimationFrame === "function") requestAnimationFrame(focusSearch);
+              else setTimeout(focusSearch, 0);
+            }}>
+            <IconGrid size={17} aria-hidden="true" />
+            <span className="pro-nav-mode-label">{ko ? "모듈" : "Modules"}</span>
+          </button>
         </div>
       </div>
       {activeSessions.length > 0 && (
@@ -437,17 +469,14 @@ function SimpleHostBar({ host }: { host: HostState | null }) {
       <div className="rete-simple-host-head">
         <span className="rete-simple-host-label"><IconMonitor size={16} aria-hidden="true" />{t("host.title")}</span>
         <span className={`status-pill ${status.tone}`}><span className="dot" />{t(status.label)}</span>
+        {host?.runtime === "running" && host.viewOnly != null && (
+          <button type="button" className="text-btn simple-host-access" onClick={() => store.openSettings("host")}>
+            {t("settings.remote")}
+          </button>
+        )}
       </div>
       {host && host.controllers.length > 0 && <Controllers host={host} />}
-      {host?.pairingLocked && (
-        <div className="alert warn" role="alert">
-          <IconWarn size={16} />
-          <span className="alert-text">{t("host.pairingLocked")}</span>
-          <button className="ghost-btn small" onClick={() => hostAction({ cmd: "newPairing" })}>
-            {t("host.pairingLockedAction")}
-          </button>
-        </div>
-      )}
+      {host?.runtime === "running" && <Codes host={host} />}
       {host && <HostAlerts host={host} />}
     </section>
   );
@@ -492,8 +521,9 @@ function ThisDevice({ host }: { host: HostState | null }) {
           </Suspense>}
         </>
       )}
+      {REDESIGN && running && <Codes host={host} />}
       {host && <HostAlerts host={host} />}
-      {running && <Codes host={host} />}
+      {!REDESIGN && running && <Codes host={host} />}
       {running && host.viewOnly != null && (
         <details className="host-access">
           <summary>
@@ -509,33 +539,50 @@ function ThisDevice({ host }: { host: HostState | null }) {
 }
 function HostAlerts({ host }: { host: HostState }) {
   const t = useT();
+  const perms = host.permissions;
+  const showPerms = perms && (!host.viewOnly || perms.screen);
+  const permTitle = t(host.viewOnly ? "host.perm.view" : "host.perm.title");
+  const permRows = perms && (
+    <>
+      {perms.screen && (
+        <div className="alert-row">
+          <span>{t("host.perm.screen")}</span>
+          <button className="ghost-btn small" onClick={() => hostAction({ cmd: "openPermission", pane: "screen" })}>
+            {t("host.perm.open")}
+          </button>
+        </div>
+      )}
+      {perms.input && !host.viewOnly && (
+        <div className="alert-row">
+          <span>{t("host.perm.input")}</span>
+          <button className="ghost-btn small" onClick={() => hostAction({ cmd: "openPermission", pane: "input" })}>
+            {t("host.perm.open")}
+          </button>
+        </div>
+      )}
+    </>
+  );
   return (
     <>
       <ServiceNotice runtime={host.runtime} onStart={() => hostAction({ cmd: "startService" })} />
-      {host.permissions && (!host.viewOnly || host.permissions.screen) && (
+      {showPerms && (REDESIGN && host.runtime === "running" ? (
+        <details className="alert warn stack">
+          <summary className="alert-title">
+            <IconWarn size={16} />
+            {permTitle}
+            <IconChevron size={16} aria-hidden="true" />
+          </summary>
+          {permRows}
+        </details>
+      ) : (
         <div className="alert warn stack" role="alert">
           <div className="alert-title">
             <IconWarn size={16} />
-            {t(host.viewOnly ? "host.perm.view" : "host.perm.title")}
+            {permTitle}
           </div>
-          {host.permissions.screen && (
-            <div className="alert-row">
-              <span>{t("host.perm.screen")}</span>
-              <button className="ghost-btn small" onClick={() => hostAction({ cmd: "openPermission", pane: "screen" })}>
-                {t("host.perm.open")}
-              </button>
-            </div>
-          )}
-          {host.permissions.input && !host.viewOnly && (
-            <div className="alert-row">
-              <span>{t("host.perm.input")}</span>
-              <button className="ghost-btn small" onClick={() => hostAction({ cmd: "openPermission", pane: "input" })}>
-                {t("host.perm.open")}
-              </button>
-            </div>
-          )}
+          {permRows}
         </div>
-      )}
+      ))}
       {host.windowsToGo && (
         <div className="alert warn">
           <IconWarn size={16} />
@@ -547,6 +594,8 @@ function HostAlerts({ host }: { host: HostState }) {
 }
 function Codes({ host }: { host: HostState }) {
   const t = useT();
+  const ko = useLang() === "ko";
+  const [hidden, setHidden] = useState(false);
   const primary = useStore((st) => st.servers.length > 1 ? st.servers[0].server : null);
   const { code, pairing } = host;
   const [copied, setCopied] = useState<"code" | "pairing" | "failed" | null>(null);
@@ -573,9 +622,16 @@ function Codes({ host }: { host: HostState }) {
           {primary && <span className="field-hint ellipsis" title={primary}>{primary}</span>}
           <button className="icon-btn" title={t("host.newCode")} aria-label={t("host.newCode")} disabled={!code}
             onClick={() => store.setConfirm({ kind: "newCode" })}><IconRefresh size={20} /></button>
+          {REDESIGN && (
+            <button type="button" className="text-btn" data-testid="toggle-invite-code" disabled={!code}
+              aria-label={hidden ? (ko ? "제어 코드 표시" : "Show control code") : (ko ? "제어 코드 숨기기" : "Hide control code")}
+              onClick={() => setHidden((value) => !value)}>
+              {hidden ? (ko ? "표시" : "Show") : (ko ? "숨김" : "Hide")}
+            </button>
+          )}
         </div>
         <button className="big-code" title={t("host.clickToCopy")} disabled={!code} onClick={() => copy("code")}>
-          <span>{code ? fmtCode(code) : "––– –––"}</span>
+          <span>{code ? (hidden ? "••• •••" : fmtCode(code)) : "––– –––"}</span>
           <span className={`copy-action ${copied === "code" ? "done" : ""}`}>
             {copied === "code" ? <IconCheck size={20} /> : <IconCopy size={20} />}
             <span className="visually-hidden">{t(copied === "code" ? "common.copied" : "host.copyCode")}</span>

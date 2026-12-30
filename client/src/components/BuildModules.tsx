@@ -96,7 +96,7 @@ export function BuildModules({ lang }: { lang: Language }) {
   const rows = MODULE_ROUTE_CATALOG.map((spec) => ({
     spec,
     manifest: moduleUiRegistration(spec.module)?.manifest,
-    excluded: EXCLUDED_MODULE_IDS.some((id) => id === spec.module),
+    excluded: EXCLUDED_MODULE_IDS.some((id) => id === spec.module) || !isModuleRouteActive(spec.module),
     routeActive: isModuleRouteActive(spec.module),
   }));
   const visible = rows.filter(({ spec, manifest, excluded, routeActive }) => {

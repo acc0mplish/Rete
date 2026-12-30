@@ -74,10 +74,11 @@ const OtpPolicyStatus = import.meta.env.RETE_DESKTOP && otpPolicy ? lazy(() => i
 const PrivateViewerEntry = import.meta.env.RETE_DESKTOP
   ? null
   : lazy(() => import("./PrivateViewerEntry").then(({ PrivateViewerEntry }) => ({ default: PrivateViewerEntry })));
-const SECTIONS: { id: SettingsSection; label: MsgKey; icon: typeof IconSettings }[] = [
+const SECTIONS: { id: SettingsSection; label: MsgKey | "Tailscale"; icon: typeof IconSettings }[] = [
   { id: "general", label: "settings.general", icon: IconSettings },
   { id: "host", label: "settings.host", icon: IconMonitor },
   { id: "server", label: "settings.server", icon: IconServer },
+  { id: "tailscale", label: "Tailscale", icon: IconServer },
   { id: "updates", label: "settings.updates", icon: IconDownload },
   { id: "about", label: "settings.about", icon: IconInfo },
 ];
@@ -89,7 +90,15 @@ export function SettingsView() {
   const update = useStore((s) => s.update);
   const hasHost = !!api.host && !!host?.available;
   const hasUpdates = !!api.updates && !!update?.enabled;
-  const shown = SECTIONS.filter((s) => (s.id === "host" ? hasHost : s.id === "updates" ? hasUpdates : true));
+  const shown = SECTIONS.filter((s) =>
+    s.id === "host"
+      ? hasHost
+      : s.id === "updates"
+        ? hasUpdates
+        : s.id === "tailscale"
+          ? RETE_SETTINGS_REDESIGN && api.kind === "desktop" && !!api.serverSettings?.tailscalePeers
+          : true,
+  );
   // 这一部分没有了（例如网页版没有本机）：显示第一部分
   const section = shown.some((s) => s.id === current) ? current : "general";
   const nav = useGlassNav(section);
@@ -128,7 +137,7 @@ export function SettingsView() {
             onClick={() => store.setSettingsSection(s.id)}
           >
             <s.icon size={19} />
-            <span>{t(s.label)}</span>
+            <span>{s.label === "Tailscale" ? "Tailscale" : t(s.label)}</span>
             {s.id === "updates" && update?.state === "available" && <span className="nav-dot" />}
           </button>
         ))}
@@ -138,6 +147,7 @@ export function SettingsView() {
           {section === "general" && <GeneralPage />}
           {section === "host" && host && <HostPage host={host} />}
           {section === "server" && <ServerPage />}
+          {section === "tailscale" && <TailscalePage />}
           {section === "updates" && update && <UpdatesPage u={update} />}
           {section === "about" && <AboutPage />}
         </div>
@@ -895,6 +905,39 @@ function VirtualDisplayGpuRow({ value }: { value: string }) {
 }
 
 // ───────────────────────── 服务器 ─────────────────────────
+
+function TailscalePage() {
+  const lang = useLang();
+  const app = useStore((s) => s.app);
+  const draftBusy = useStore((s) => s.draft.busy);
+  const serverCount = useStore((s) => s.servers.length);
+  const ko = lang === "ko";
+  const tailscaleAvailable = !!app && !!api.serverSettings?.tailscalePeers;
+  return (
+    <>
+      <h1 className="page-title">Tailscale</h1>
+      <p className="row-desc">{ko
+        ? "‘Tailscale 기기 찾기’에서 Rete 중계 서버가 실행 중인 기기를 선택하세요. 주소를 검토한 후 저장하세요."
+        : "In ‘Find Tailscale devices’, choose a machine running the Rete relay server. Review the address, then save."}</p>
+      <Group>
+        {app && api.serverSettings?.tailscalePeers && !draftBusy && serverCount <= 16 ? (
+          <div className="row stack">
+            <ServerForm original="" onCancel={() => store.setSettingsSection("server")} onSaved={(cfg, select) => {
+              store.configureServers(app, cfg, select);
+              store.setSettingsSection("server");
+            }} />
+          </div>
+        ) : (
+          <p className="hint">{draftBusy
+            ? (ko ? "연결 시도가 끝나면 다시 시도하세요." : "Wait for the connection attempt to finish.")
+            : !tailscaleAvailable
+              ? (ko ? "Tailscale 연동을 사용할 수 없습니다." : "Tailscale integration is unavailable.")
+              : (ko ? "서버를 최대 16개까지 추가할 수 있습니다. 계속하려면 서버를 삭제하세요." : "You can add up to 16 servers. Remove a server to continue.")}</p>
+        )}
+      </Group>
+    </>
+  );
+}
 
 function ServerPage() {
   const t = useT();
