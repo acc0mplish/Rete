@@ -5,6 +5,7 @@ import { watchLocalScreen } from "../lib/local-screen";
 import { ORIENTATIONS } from "../lib/connection-form";
 import { api, MOUSE_MODES, type MouseMode, type Platform } from "../lib/api";
 import { type MsgKey, t, useT } from "../lib/i18n";
+import { INPUT_PROTECTION_REQUIRED_DETAIL } from "../lib/input-protection";
 import { loadModuleEntry, type ClipboardFilesEntry } from "../modules/runtime";
 import { gamepads } from "../lib/gamepad";
 import { OS } from "../lib/platform";
@@ -772,9 +773,8 @@ export function SessionView({ s, minimapApproval, regionCapture, children }: Ses
                       <span className="muted small block">{micHint(s)}</span>
                     </span>
                     <input
-                      type="checkbox"
-                      className="switch"
-                      checked={s.micEnabled}
+                      type="checkbox" className="switch" data-testid="protected-mic-toggle"
+                      checked={s.micEnabled} disabled={s.inputProtectionWarning}
                       onChange={(e) => s.setMicEnabled(e.target.checked)}
                     />
                   </label>
@@ -1150,8 +1150,10 @@ function cameraHint(s: RemoteSession, output: boolean): string {
 function micProblem(s: RemoteSession): boolean {
   return s.micError !== null || (s.micEnabled && s.micState !== "ready");
 }
-
 function micHint(s: RemoteSession): string {
+  if (s.inputProtectionWarning) return t("privacy.inputProtectionRequired");
+  if (s.micDetail === INPUT_PROTECTION_REQUIRED_DETAIL)
+    return t(s.privacyState === "on" ? "mic.resumeAfterProtection" : "privacy.inputProtectionRequired");
   if (s.micError !== null) return t(`mic.local.${s.micError}` as const);
   const device = "Rete Microphone";
   switch (s.micState) {
@@ -1159,7 +1161,6 @@ function micHint(s: RemoteSession): string {
       return t("mic.noDriver");
     case "preparing":
       return t("mic.preparing");
-    // 旧版本的 Windows 被控端（用 Steam Streaming Microphone）才会说的
     case "noDevice":
       return t("mic.noDevice");
     case "steamMissing":
@@ -1176,7 +1177,6 @@ function micHint(s: RemoteSession): string {
     }
   }
 }
-
 function ExtensionStatus({ s }: { s: RemoteSession }) {
   const state = s.extensionState;
   const waiting = state === null || state === "starting";

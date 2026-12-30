@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rete_link::enforcement::{mic_state_refusal_reason, module_extension_id};
+use rete_link::host::session::MicProtection;
 use rete_link::host::{
     Acks, Admitted, Either, Flows, Incoming, MicSink, Outbox, Platform, Request, Senders, Start,
     resolve_view, serve,
@@ -48,6 +49,8 @@ use crate::config;
 
 #[path = "clipboard_protection.rs"]
 mod clipboard_protection;
+#[path = "mic_protection.rs"]
+mod mic_protection;
 #[path = "protection_guard.rs"]
 mod protection_guard;
 
@@ -413,6 +416,9 @@ struct Mic {
     input: Arc<MicInput>,
     /// 控制端想开着麦克风：开不了（别的会话占着、没有设备）的话，等能开了自动打开
     wanted: bool,
+    protection: Option<mic_protection::ProtectedMic>,
+    ready: Arc<std::sync::atomic::AtomicBool>,
+    revoked: bool,
     /// 控制端打开了麦克风、而且轮到了这个会话
     lease: Option<MicLease>,
     /// 告诉过控制端的状态（一样的不再发）
@@ -428,7 +434,7 @@ struct Mic {
 impl Mic {
     /// 没在用、现在也用不了：要等别的会话放开、设备出现
     fn waiting(&self) -> bool {
-        mic::supported() && self.lease.is_none()
+        self.control_ready() && mic::supported() && self.lease.is_none()
     }
 
     /// 现在用不了是因为设备（缺驱动、打不开）：定时再找
@@ -512,6 +518,9 @@ impl Desktop {
             mic: Mic {
                 input: Arc::default(),
                 wanted: false,
+                protection: None,
+                ready: Arc::default(),
+                revoked: false,
                 lease: None,
                 sent: None,
                 owner: mic::owner_changed(),
@@ -652,33 +661,13 @@ impl Desktop {
         Ok(())
     }
 
-    /// 控制端要开着麦克风：轮到这个会话了就打开，不然告诉它为什么开不了
-    fn open_mic(&mut self, requested: bool) -> Result<()> {
-        let (status, busy) = match mic::open(self.session_id, &self.mic.input) {
-            Ok(lease) => {
-                let s = lease.status();
-                self.mic.lease = Some(lease);
-                (s, None)
-            }
-            Err(state) => (
-                (state, None),
-                requested
-                    .then(|| mic_state_refusal_reason(state))
-                    .flatten(),
-            ),
-        };
-        self.send_mic(status)?;
-        if let Some(reason) = busy {
-            self.send_mic_refusal(reason)
-        } else {
-            Ok(())
-        }
-    }
-
     /// Surface an Exclusive microphone conflict as a module refusal without
     /// suppressing the existing `HostMsg::Mic` state notifications.
-    fn send_mic_refusal(&mut self, reason: rete_module::reason::ReasonCode) -> Result<()> {
-        if let Some(extension_id) = module_extension_id("media.mic") {
+    fn report_mic_open_failure(&mut self, state: MicState, requested: bool) -> Result<()> {
+        self.send_mic((state, None))?;
+        if let Some((extension_id, reason)) = module_extension_id("media.mic")
+            .zip(requested.then(|| mic_state_refusal_reason(state)).flatten())
+        {
             self.out
                 .send(&HostMsg::ModuleRefusal(ModuleRefusal {
                     extension_id,
@@ -794,6 +783,7 @@ impl Desktop {
 
     fn enable_input(&mut self, injector: InjectorThread) {
         self.injector = Some(injector);
+        self.mic.set_control(!self.view_only);
         self.reconcile_clipboard();
     }
 
@@ -802,14 +792,19 @@ impl Desktop {
         (screen, input && !self.view_only)
     }
 
+    #[cfg(any(test, target_os = "linux"))]
+    fn wayland_control(view_only: bool, devices: u32) -> bool {
+        !view_only && devices != 0
+    }
+
     #[cfg(target_os = "linux")]
     async fn shared(&mut self, session: wayland::Share) -> Result<()> {
         let input_missing =
             !self.view_only && session.devices() != (wayland::KEYBOARD | wayland::POINTER);
         self.displays = session.displays();
-        let controls_desktop = !self.view_only && self.extension.is_none() && session.devices() != 0;
-        self.presence.confirmed(self.session_id, controls_desktop);
-        if !self.view_only && session.devices() != 0 {
+        let control = Self::wayland_control(self.view_only, session.devices());
+        self.presence.confirmed(self.session_id, control && self.extension.is_none());
+        if control {
             self.enable_input(InjectorThread::wayland(session.clone()));
             self.gamepads.confirmed();
         }
@@ -826,7 +821,7 @@ impl Desktop {
         }
         self.offer_camera()?;
         self.offer_host_mute()?;
-        Ok(())
+        self.probe_mic().await
     }
 
     /// 每一路画面对应的显示器（鼠标坐标按它换算）；列不出显示器时是一个占位的
@@ -903,8 +898,7 @@ impl Desktop {
     async fn offer_control(&mut self) -> Result<()> {
         self.offer_host_mute()?;
         self.offer_camera()?;
-        let status = mic::probe(self.session_id).await;
-        self.send_mic(status)?;
+        self.probe_mic().await?;
         if self.extension.is_none() {
             self.send_display_status(self.screens.extension(false))?;
         }
@@ -915,13 +909,12 @@ impl Desktop {
     }
 
     async fn change_mode(&mut self, on: bool) -> Result<()> {
+        if on {
+            self.mic.set_control(false);
+        }
         self.view_only = on;
         if let Some((_, _, a)) = &mut self.identity {
-            a.mode = if on {
-                SessionMode::ViewOnly
-            } else {
-                SessionMode::Desktop
-            };
+            a.mode = if on { SessionMode::ViewOnly } else { SessionMode::Desktop };
         }
         if let Some(gate) = &self.gate {
             gate.mode_changed(self.session_id, on);
@@ -933,9 +926,7 @@ impl Desktop {
             self.screens.release_control();
             self.clear_clipboard();
             self.host_mute = None;
-            self.mic.wanted = false;
             self.camera = None;
-            self.mic.lease = None;
             self.mic.sent = None;
             self.gamepads = Gamepads::new(self.controller, self.session_id, self.out.clone());
             gamepad::ended(self.session_id, true);
@@ -1011,14 +1002,25 @@ impl Platform for Desktop {
 
     /// 控制端麦克风的声音（读任务里调用）：打开了麦克风才交给播放线程
     fn mic(&self) -> Option<Arc<dyn MicSink>> {
-        if mic::supported() {
-            Some(self.mic.input.clone())
-        } else {
-            None
-        }
+        mic::supported().then(|| self.mic.input.clone() as Arc<dyn MicSink>)
+    }
+
+    fn mic_protection(&self) -> MicProtection {
+        self.mic_admission().0
+    }
+
+    fn mic_protection_reader(&self) -> Option<Arc<dyn Fn() -> MicProtection + Send + Sync>> {
+        let required = self.extension.is_none() && config::settings().require_input_protection;
+        Some(mic_protection::reader(&self.mic.ready, required, &self.privacy_changes))
+    }
+
+    async fn start_mic(&mut self, expected: MicProtection) -> Result<bool> {
+        self.enable_mic(expected)
     }
 
     fn revoke_input(&mut self) {
+        self.mic.revoked = true;
+        self.mic.set_control(false);
         if let Some(injector) = &mut self.injector {
             injector.cancel();
         }
@@ -1163,6 +1165,7 @@ impl Platform for Desktop {
         #[cfg(target_os = "linux")]
         if let Some(sharing) = &mut self.sharing {
             sharing.confirmed(self.view_only, controller);
+            self.privacy_changes.mark_changed();
             return;
         }
         if self.view_only || self.extension.is_some() {
@@ -1203,7 +1206,7 @@ impl Platform for Desktop {
 
     async fn request(&mut self, req: Request) -> Result<()> {
         #[cfg(target_os = "linux")]
-        if !matches!(req, Request::ViewOnly(_))
+        if !matches!(req, Request::ViewOnly(_) | Request::Mic(false))
             && let Some(sharing) = &mut self.sharing
             && sharing.session.is_none()
         {
@@ -1227,7 +1230,7 @@ impl Platform for Desktop {
             Request::View(_) | Request::Extend(_) if self.extension.is_some() => {}
             Request::Input(_) if self.extension.is_some() && self.view.is_empty() => {}
             // 只有 ScreenCast 的会话只能看，手柄和麦克风也不能用来操作本机。
-            Request::Input(_) | Request::Mic(_) if self.injector.is_none() => {}
+            Request::Input(_) if self.injector.is_none() => {}
             Request::Camera(_) | Request::CameraFrame { .. }
                 if self.injector.is_none() || self.view_only || self.extension.is_some() => {}
             Request::Camera(0) => self.camera = None,
@@ -1352,15 +1355,13 @@ impl Platform for Desktop {
             Request::Terminal(_) | Request::Application(_) | Request::ResizeApplication { .. } => {}
             #[cfg(feature = "test-no-terminal")]
             Request::Application(_) | Request::ResizeApplication { .. } => {}
-            Request::Mic(enabled) => {
-                self.mic.wanted = enabled;
-                if enabled && self.mic.lease.is_none() {
-                    self.open_mic(true)?;
-                } else if !enabled {
-                    // 放开设备，别的会话就能用了
-                    self.mic.lease = None;
-                    let status = mic::probe(self.session_id).await;
-                    self.send_mic(status)?;
+            Request::Mic(true) => {
+                self.enable_mic(self.mic_protection())?;
+            }
+            Request::Mic(false) => {
+                self.mic.release();
+                if matches!(self.mic_protection(), MicProtection::Plain | MicProtection::Protected(_)) {
+                    self.probe_mic().await?;
                 }
             }
         }
@@ -1368,6 +1369,7 @@ impl Platform for Desktop {
     }
 
     async fn next_event(&mut self) -> Tick {
+        let watch_privacy = self.watch_privacy();
         let sharing = async {
             #[cfg(target_os = "linux")]
             if let Some(sharing) = &mut self.sharing {
@@ -1386,9 +1388,9 @@ impl Platform for Desktop {
             status = mic_changed(&mut self.mic.lease) => Tick::Mic(status),
             state = camera::changed(&mut self.camera) => Tick::Camera(state),
             // 只关心别的会话放开了麦克风：自己打开、放开的时候不在等
-            _ = self.mic.owner.changed(), if !self.view_only && self.mic.waiting() => Tick::MicCheck,
+            _ = self.mic.owner.changed(), if self.mic.waiting() => Tick::MicCheck,
             _ = self.mic.tick.tick(), if self.mic.missing() => Tick::MicCheck,
-            Ok(()) = self.privacy_changes.changed(), if self.identity.is_none() && !self.view_only && self.extension.is_none() => Tick::Privacy,
+            _ = self.privacy_changes.changed(), if watch_privacy => Tick::Privacy,
             // 虚拟显示器改了显示设置：马上重新列出显示器，不等定时检查
             _ = self.display_changes.changed() => Tick::Displays,
             () = awdl_due(&mut self.awdl_tick) => Tick::Awdl,
@@ -1419,7 +1421,10 @@ impl Platform for Desktop {
                     self.out.send(&self.displays_msg())?;
                 }
                 // 取消或撤销授权算本机断开；即使控制端不回应，也要停止整个会话。
-                wayland::Event::Closed => return Ok(Some(ByeReason::Kicked)),
+                wayland::Event::Closed => {
+                    self.revoke_input();
+                    return Ok(Some(ByeReason::Kicked));
+                }
                 wayland::Event::Failed => {
                     self._awake = None;
                     self.out.send(&notice(permission_notice((false, false))))?;
@@ -1471,7 +1476,13 @@ impl Platform for Desktop {
                 }
                 self.refresh_displays().await?;
             }
-            Tick::Mic(status) => self.send_mic(status)?,
+            Tick::Mic(status) => {
+                if self.mic_admission_lost() {
+                    self.refresh_input_protection()?;
+                } else {
+                    self.send_mic(status)?;
+                }
+            }
             Tick::Camera(state) => {
                 if let Some(camera) = &self.camera {
                     self.out.send(&HostMsg::Camera {
@@ -1507,14 +1518,12 @@ impl Platform for Desktop {
                 }
             }
             // 能用了的话：控制端一直想开着就打开，不然告诉它现在能开了
-            Tick::MicCheck => {
-                if self.mic.wanted {
-                    self.open_mic(false)?;
-                } else {
-                    let status = mic::probe(self.session_id).await;
-                    self.send_mic(status)?;
-                }
+            Tick::MicCheck if self.mic_admission_lost() => self.refresh_input_protection()?,
+            Tick::MicCheck if self.mic.wanted
+                && matches!(self.mic_protection(), MicProtection::Plain | MicProtection::Protected(_)) => {
+                self.open_mic(false)?;
             }
+            Tick::MicCheck => self.probe_mic().await?,
         }
         Ok(None)
     }
@@ -1545,7 +1554,6 @@ impl Platform for Desktop {
             p.stop().await;
         }
         self.sound = None;
-        self.mic.lease = None;
     }
 }
 
@@ -1580,13 +1588,8 @@ mod tests {
             audio: mpsc::channel(1).0,
             files: None,
         };
-        let mut desktop = Desktop::new(
-            77,
-            senders,
-            ending::Slot::default(),
-            [0; 32],
-            SessionMode::Desktop,
-        );
+        let mut desktop =
+            Desktop::new(77, senders, ending::Slot::default(), [0; 32], SessionMode::Desktop);
         let admitted = Admitted {
             key: [0; 32],
             name: "ctl".into(),
@@ -1688,14 +1691,15 @@ mod tests {
             audio: mpsc::channel(1).0,
             files: None,
         };
-        let mut desktop = Desktop::new(
-            42,
-            senders,
-            ending::Slot::default(),
-            [0; 32],
-            SessionMode::Desktop,
-        );
+        let mut desktop =
+            Desktop::new(42, senders, ending::Slot::default(), [0; 32], SessionMode::Desktop);
         desktop.sharing = Some(wayland::Sharing::new(Vec::new(), false));
+        assert_eq!(desktop.mic_protection(), MicProtection::NoControl);
+        desktop.probe_mic().await.unwrap();
+        assert!(!desktop.start_mic(MicProtection::Plain).await.unwrap());
+        desktop.mic.wanted = true;
+        desktop.request(Request::Mic(false)).await.unwrap();
+        assert!(!desktop.mic.wanted && !desktop.mic.waiting());
         for request in [
             Request::View(view(&[1])),
             Request::Audio(true),

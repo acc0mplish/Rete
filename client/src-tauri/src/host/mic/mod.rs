@@ -25,9 +25,14 @@ mod usb;
 #[cfg(windows)]
 pub(crate) mod wasapi;
 
+mod protection;
+#[cfg(test)]
+mod protection_tests;
+
+use protection::{Guard, PacketQueue};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -90,86 +95,6 @@ impl MicSink for MicInput {
         if let Some(queue) = queue {
             queue.push(packet);
         }
-    }
-}
-
-/// Bounded packet queue shared between the session's `MicSink` and the
-/// playback thread. Releasing it clears packets that arrived before the lease
-/// ended, so queued audio cannot leak past a lease transition.
-struct PacketQueue {
-    inner: Mutex<QueueInner>,
-    ready: Condvar,
-}
-
-struct QueueInner {
-    packets: VecDeque<Vec<u8>>,
-    capacity: usize,
-    closed: bool,
-}
-
-impl PacketQueue {
-    fn new(capacity: usize) -> Self {
-        Self {
-            inner: Mutex::new(QueueInner {
-                packets: VecDeque::with_capacity(capacity),
-                capacity,
-                closed: false,
-            }),
-            ready: Condvar::new(),
-        }
-    }
-
-    fn push(&self, packet: Vec<u8>) {
-        let mut inner = self.inner.lock().unwrap();
-        if inner.closed || inner.packets.len() >= inner.capacity {
-            return;
-        }
-        inner.packets.push_back(packet);
-        drop(inner);
-        self.ready.notify_one();
-    }
-
-    fn release(&self) {
-        let mut inner = self.inner.lock().unwrap();
-        inner.closed = true;
-        inner.packets.clear();
-        drop(inner);
-        self.ready.notify_all();
-    }
-
-    fn is_closed(&self) -> bool {
-        self.inner.lock().unwrap().closed
-    }
-
-    fn recv_timeout(&self, timeout: Duration) -> Option<Vec<u8>> {
-        let deadline = Instant::now() + timeout;
-        let mut inner = self.inner.lock().unwrap();
-        loop {
-            if let Some(packet) = inner.packets.pop_front() {
-                return Some(packet);
-            }
-            if inner.closed {
-                return None;
-            }
-            let now = Instant::now();
-            if now >= deadline {
-                return None;
-            }
-            let (next, wait) = self.ready.wait_timeout(inner, deadline - now).unwrap();
-            inner = next;
-            if wait.timed_out() && inner.packets.is_empty() && !inner.closed {
-                return None;
-            }
-        }
-    }
-
-    fn try_recv(&self) -> Option<Vec<u8>> {
-        self.inner.lock().unwrap().packets.pop_front()
-    }
-
-    #[cfg(test)]
-    fn queued(&self) -> usize {
-        self.inner.lock().unwrap().packets.len()
     }
 }
 
@@ -267,12 +192,22 @@ pub async fn probe(session_id: u64) -> Status {
 /// 控制端打开了麦克风：占用麦克风，开始播放线程。别的会话占着时为 `Err(Busy)`，这个平台不支持时为
 /// `Err(Unsupported)`。打开设备在播放线程里做（先是 `Preparing`），结果从 [`MicLease::changed`] 来
 pub fn open(session_id: u64, input: &Arc<MicInput>) -> Result<MicLease, MicState> {
+    open_guarded(session_id, input, None)
+}
+
+/// The guard must authorize this lease's exact ticket and stay false after revocation.
+pub fn open_guarded(
+    session_id: u64,
+    input: &Arc<MicInput>,
+    guard: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
+) -> Result<MicLease, MicState> {
     if !supported() {
         return Err(MicState::Unsupported);
     }
-    let lease = open_with(
+    let lease = open_with_guard(
         session_id,
         input,
+        guard,
         (MicState::Preparing, None),
         |queue, stop, status| {
             #[cfg(windows)]
@@ -320,6 +255,7 @@ pub fn ended(session_id: u64, normal: bool) {
     }
 }
 
+#[cfg(test)]
 fn open_with<F>(
     session_id: u64,
     input: &Arc<MicInput>,
@@ -329,6 +265,23 @@ fn open_with<F>(
 where
     F: FnOnce(Arc<PacketQueue>, &AtomicBool, &watch::Sender<Status>) + Send + 'static,
 {
+    open_with_guard(session_id, input, None, initial, play)
+}
+
+fn open_with_guard<F>(
+    session_id: u64,
+    input: &Arc<MicInput>,
+    guard: Option<Guard>,
+    initial: Status,
+    play: F,
+) -> Result<MicLease, MicState>
+where
+    F: FnOnce(Arc<PacketQueue>, &AtomicBool, &watch::Sender<Status>) + Send + 'static,
+{
+    let queue = Arc::new(PacketQueue::with_guard(QUEUE, guard));
+    if !queue.protection_valid() {
+        return Err(MicState::Failed);
+    }
     let mut workers = WORKERS.lock().unwrap();
     if workers.stopping {
         return Err(MicState::Unsupported);
@@ -345,7 +298,6 @@ where
     if !mine {
         return Err(MicState::Busy);
     }
-    let queue = Arc::new(PacketQueue::new(QUEUE));
     input.attach(queue.clone());
     let stop = Arc::new(AtomicBool::new(false));
     let (status_tx, status) = watch::channel(initial);
@@ -355,7 +307,7 @@ where
         .name("rete-mic".into())
         .spawn(move || {
             drop(previous);
-            if !thread_stop.load(Ordering::Acquire) {
+            if !thread_stop.load(Ordering::Acquire) && queue.protection_valid() {
                 play(queue, &thread_stop, &status_tx);
             }
         });
@@ -609,6 +561,9 @@ fn render(
     status: &watch::Sender<Status>,
     open: Opener,
 ) {
+    if !queue.protection_valid() {
+        return;
+    }
     let set = |s: Status| {
         status.send_if_modified(|now| {
             let changed = *now != s;
@@ -651,8 +606,14 @@ fn render(
             break;
         }
         if out.is_none() && Instant::now() >= retry {
+            if !queue.protection_valid() {
+                break;
+            }
             match open() {
                 Ok(Ok(o)) => {
+                    if !queue.protection_valid() {
+                        break;
+                    }
                     let fmt = o.format();
                     info!(?fmt, "the virtual microphone is open");
                     failures = 0;
@@ -679,7 +640,7 @@ fn render(
             }
         }
         if let Some((o, resampler)) = &mut out
-            && let Err(e) = feed(o.as_mut(), resampler, &mut playout)
+            && let Err(e) = feed(queue, o.as_mut(), resampler, &mut playout)
         {
             // 设备没了、被拔掉了（驱动卸载）：重新找
             info!("the virtual microphone stopped, reopening: {e:#}");
@@ -691,18 +652,33 @@ fn render(
 }
 
 /// 把设备里排着的补到 [`AHEAD_MS`]（没有声音的时候是静音）
-fn feed(o: &mut dyn Output, resampler: &mut Resampler, playout: &mut Playout) -> Result<()> {
+fn feed(
+    queue: &PacketQueue,
+    o: &mut dyn Output,
+    resampler: &mut Resampler,
+    playout: &mut Playout,
+) -> Result<()> {
+    if !queue.protection_valid() {
+        return Ok(());
+    }
     let fmt = o.format();
     let (queued, size) = o.buffered()?;
     let ahead = (fmt.rate as usize * AHEAD_MS / 1000).min(size);
-    if queued >= ahead {
+    if queued >= ahead || !queue.protection_valid() {
         return Ok(());
     }
     let frames = ahead - queued;
     o.write(frames, &mut |buf| {
+        if !queue.protection_valid() {
+            buf.fill(0);
+            return;
+        }
         for frame in buf.chunks_exact_mut(fmt.block_align) {
             let v = resampler.next(&mut || playout.next());
             fmt.write(frame, v);
+        }
+        if !queue.protection_valid() {
+            buf.fill(0);
         }
     })
 }

@@ -14,6 +14,9 @@
 //! （控制通道每一帧、Pong 也从直连发一份），直连上控制端发来的控制通道和中转上的合并（[`crate::merge`]），
 //! 画面、声音走哪条路由它按两条路上的探测决定（控制端的回声在读任务里转给它）。
 
+#[path = "mic_ingress.rs"]
+mod mic_ingress;
+pub(crate) use mic_ingress::MicArrival;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -111,10 +114,8 @@ impl ControllerReceiver {
         self.recv_sequenced().await.map(|(request, _)| request)
     }
 
-    /// Returns the next request together with the host receive arrival
-    /// sequence for an Exclusive-module request (`media.mic` enable), when the
-    /// reader registered one at the host receive point.
-    pub(crate) async fn recv_sequenced(&mut self) -> Option<(Request, Option<u64>)> {
+    /// Mic enables carry their receive-time proof and optional exclusive ticket.
+    pub(crate) async fn recv_sequenced(&mut self) -> Option<(Request, Option<mic_ingress::MicReceipt>)> {
         loop {
             tokio::select! {
                 biased;
@@ -198,11 +199,7 @@ pub(crate) struct Express {
     heard: Arc<Mutex<tokio::time::Instant>>,
     /// 每一路在途的帧流
     frames: Vec<Arc<FrameStreams>>,
-    /// Host-wide Exclusive arbiter used to register receive-order arrivals.
-    exclusive: Arc<Mutex<Option<Arc<ExclusiveModuleArbiter>>>>,
-    /// Host receive arrival sequences for queued `Request::Mic(true)` items,
-    /// in the same FIFO order as the control mailbox.
-    mic_arrivals: Arc<Mutex<VecDeque<u64>>>,
+    mic_ingress: Arc<Mutex<mic_ingress::MicIngress>>,
 }
 
 impl Express {
@@ -216,40 +213,10 @@ impl Express {
             confirmed: watch::Sender::new(false),
             heard: Arc::new(Mutex::new(tokio::time::Instant::now())),
             frames: Vec::new(),
-            exclusive: Arc::new(Mutex::new(None)),
-            mic_arrivals: Arc::new(Mutex::new(VecDeque::new())),
+            mic_ingress: Arc::default(),
         }
     }
 
-    /// Connects the session's receive point to the host-wide Exclusive arbiter.
-    pub(crate) fn set_exclusive_arbiter(&self, arbiter: Arc<ExclusiveModuleArbiter>) {
-        *self.exclusive.lock().unwrap() = Some(arbiter);
-    }
-
-    /// Registers one incoming `media.mic` enable request at the host receive
-    /// point and returns its host-wide receive sequence.
-    pub(crate) fn note_mic_arrival(&self, session_id: u64) -> Option<u64> {
-        let arbiter = self.exclusive.lock().unwrap().clone()?;
-        let arrival_seq = arbiter.note_arrival("media.mic", session_id);
-        self.mic_arrivals.lock().unwrap().push_back(arrival_seq);
-        Some(arrival_seq)
-    }
-
-    fn take_mic_arrival(&self) -> Option<u64> {
-        self.mic_arrivals.lock().unwrap().pop_front()
-    }
-
-    fn resolve_pending_mic_arrivals(&self) {
-        let arbiter = self.exclusive.lock().unwrap().clone();
-        let pending: Vec<u64> = self.mic_arrivals.lock().unwrap().drain(..).collect();
-        if let Some(arbiter) = arbiter {
-            for arrival_seq in pending {
-                arbiter.resolve_arrival(arrival_seq);
-            }
-        }
-    }
-
-    /// 画面用帧流（每一路一个）：确认了的帧流不用管了，等不到的帧放弃
     fn with_frames(mut self, frames: Vec<Arc<FrameStreams>>) -> Self {
         self.frames = frames;
         self
@@ -876,7 +843,7 @@ async fn read_all(r: Readers) -> Result<()> {
         // 这一串过时的输入已经换成了一个"释放所有按键"
         let mut released = false;
         while let Some(m) = next_msg::<ControllerMsg>(&mut control, SessionLane::Control).await? {
-            express.heard();
+            express.received_control(session_id, &m);
             let m = match m {
                 // 直连任务的事（没有直连时没人收，丢掉就是了）
                 ControllerMsg::Direct(offer) => {
@@ -900,9 +867,6 @@ async fn read_all(r: Readers) -> Result<()> {
                 }
                 m => m,
             };
-            if matches!(&m, ControllerMsg::Mic { enabled: true }) {
-                express.note_mic_arrival(session_id);
-            }
             let r = match files_msg(&m) {
                 Some(r) => r,
                 None => request(m),

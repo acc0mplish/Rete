@@ -338,7 +338,6 @@ export class RemoteSession implements GamepadTarget {
   avSync = false;
   /** 对方能不能接本机的麦克风（hello 之后对方会说）；对方的版本旧、还没说时为 null：不显示麦克风 */
   micState: MicState | null = null;
-  /** 对方打不开虚拟麦克风的原因（英文技术信息） */
   micDetail: string | null = null;
   /** 把本机麦克风发给对方（用户开关，默认关；实际只在当前查看的会话上发） */
   micEnabled = false;
@@ -481,10 +480,9 @@ export class RemoteSession implements GamepadTarget {
   private foreground = false;
   /** 当前是否已让被控端发送声音 */
   private audioOn = false;
-  /** 当前是否已让被控端打开麦克风 */
   private micOn = false;
-  /** 在采集本机的麦克风（打开中也算） */
   private micCapturing = false;
+  private micCaptureAttempt?: symbol;
   /** 本机的手柄现在交给这个会话（GamepadHub 认它） */
   private gamepadClaimed = false;
   /** 这次连接里已经提示过对方接不了手柄 */
@@ -1161,6 +1159,10 @@ export class RemoteSession implements GamepadTarget {
         if (this.viewOnly) return;
         this.micState = ev.state;
         this.micDetail = ev.detail;
+        if (ev.detail === INPUT_PROTECTION_REQUIRED_DETAIL) {
+          this.micEnabled = false;
+          this.inputProtectionWarning ||= this.privacyState !== "on";
+        }
         this.syncMic();
         break;
       case "camera":
@@ -1182,8 +1184,12 @@ export class RemoteSession implements GamepadTarget {
         const requested = this.privacyState === null && this.privacyWanted;
         this.privacyState = ev.state;
         this.privacyDetail = ev.detail === INPUT_PROTECTION_REQUIRED_DETAIL ? null : ev.detail;
-        this.inputProtectionWarning = reportsInputProtectionRequired(ev.state, ev.detail);
-        // 开关跟着对方说的变：别的控制端打开 / 关掉了、没能打开，都以对方的为准
+        this.inputProtectionWarning = reportsInputProtectionRequired(ev.state, ev.detail)
+          || (ev.state !== "on" && this.micDetail === INPUT_PROTECTION_REQUIRED_DETAIL);
+        if (this.inputProtectionWarning && (this.micEnabled || this.micCapturing || this.micOn)) {
+          this.micEnabled = false;
+          this.syncMic();
+        }
         this.privacyWanted = ev.state === "on" || ev.state === "screenOnly" || ev.state === "starting";
         this.privacyWarning = !this.inputProtectionWarning && ((requested && !this.privacyWanted)
           || ev.state === "screenOnly" || ev.state === "failed" || (ev.state === "unavailable" && !!this.privacyDetail));
@@ -2066,9 +2072,8 @@ export class RemoteSession implements GamepadTarget {
     }
   }
 
-  /** 把本机麦克风发给对方（第一次打开时浏览器会问能不能用麦克风） */
   setMicEnabled(v: boolean) {
-    if (this.viewOnly) return;
+    if (this.viewOnly || (v && this.inputProtectionWarning)) return;
     this.micEnabled = v;
     if (v) this.micError = null;
     this.syncMic();
@@ -2302,18 +2307,12 @@ export class RemoteSession implements GamepadTarget {
     }
     this.emit();
   }
-  /** 正在把本机麦克风发给对方 */
   get micLive(): boolean {
     return this.micCapturing && this.micState === "ready";
   }
 
-  /**
-   * 麦克风：开关打开、正在查看这个会话、对方能接（不是 unsupported）时告诉对方打开（对方没有设备、别人占着的时候
-   * 它会一直等着，能用了自动接上）；对方说 ready 时才采集本机的麦克风。不满足了就停止采集、告诉对方关掉（放开设备）
-   */
   private syncMic() {
-    const want =
-      this.micEnabled && this.foreground && this.sid !== null && !this.disposed
+    const want = this.micEnabled && !this.inputProtectionWarning && this.foreground && this.sid !== null && !this.disposed
       && this.micState !== null && this.micState !== "unsupported";
     if (want !== this.micOn && this.sid !== null) this.command({ cmd: "mic", sid: this.sid, enabled: want });
     this.micOn = want;
@@ -2324,21 +2323,22 @@ export class RemoteSession implements GamepadTarget {
       this.mic?.stop();
       return;
     }
+    const attempt = this.micCaptureAttempt = Symbol();
+    const current = () => this.micCapturing && !this.disposed && this.micCaptureAttempt === attempt;
     const start = (mic: MicCapture) => {
-      if (!this.micCapturing || this.disposed) return;
+      if (!current()) return;
       mic.start().catch((e: unknown) => {
-        if (this.micCapturing) this.micFailed(typeof e === "string" ? (e as MicError) : "failed");
+        if (current()) this.micFailed(typeof e === "string" ? (e as MicError) : "failed");
       });
     };
     if (this.mic) start(this.mic);
     else void this.micEntryPromise().then(() => {
       if (this.mic) start(this.mic);
     }).catch(() => {
-      if (this.micCapturing) this.micFailed("unsupported");
+      if (current()) this.micFailed("unsupported");
     });
   }
 
-  /** 本机采集不了麦克风：关掉开关（原因显示在麦克风的菜单里），用户再打开时重试 */
   private micFailed(e: MicError) {
     this.micCapturing = false;
     this.mic?.stop();

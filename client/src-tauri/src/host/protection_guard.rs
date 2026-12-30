@@ -62,7 +62,7 @@ pub(super) fn clipboard_guard(
     std::sync::Arc::new(move || generation.strong_count() != 0 && ticket.is_current())
 }
 
-const REQUIRED_DETAIL: &str = "input-protection-required";
+pub(super) const REQUIRED_DETAIL: &str = "input-protection-required";
 
 fn input_report(mut status: Privacy, required: bool) -> Privacy {
     status.state = reportable(status.state);
@@ -81,7 +81,7 @@ impl Desktop {
         )
     }
 
-    fn send_privacy(&mut self, raw: Privacy, required: bool) -> Result<()> {
+    pub(super) fn send_privacy(&mut self, raw: Privacy, required: bool) -> Result<()> {
         let status = input_report(raw, required);
         if self.privacy_sent.as_ref().is_some_and(|previous| {
             previous.state == status.state && previous.detail == status.detail
@@ -120,6 +120,7 @@ impl Desktop {
     }
 
     pub(super) fn refresh_input_protection(&mut self) -> Result<()> {
+        self.refresh_mic_protection()?;
         self.reconcile_clipboard();
         if self.requires_input_protection() {
             let mut status = self.privacy_changes.borrow().clone();

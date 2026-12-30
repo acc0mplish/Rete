@@ -106,3 +106,17 @@ input revocation leaves the queue closed and does not repeat gamepad release.
 An adapter call already in flight can finish. The host does not wait for the
 input worker to release held keys and buttons, and OS-side release timing is
 not guaranteed.
+
+The session reader returns NoControl until input is enabled. Pending and
+screen-only Wayland shares skip microphone probes, retries and protection
+warnings. Control enables a fresh probe. Off always releases the microphone.
+When privacy is required, explicit enable binds the lease and retries to
+the current epoch. Loss, watch closure or revocation retires the packet
+input and lease. Recovery requires a fresh user toggle.
+
+The link reads the current protection epoch from the desktop watch. If
+loss and recovery coalesce into a single On report, a failed microphone
+report with `input-protection-required` still turns forwarding off. Returning
+to the foreground cannot restart it. For a pending protected request, an
+Allow that is not bound to that request grants module access only. The
+user must explicitly turn forwarding on again under current protection.

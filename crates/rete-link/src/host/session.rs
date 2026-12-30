@@ -288,6 +288,27 @@ pub trait Platform: Send {
         None
     }
 
+    /// Current microphone authority. Protected tickets must change after revocation.
+    fn mic_protection(&self) -> MicProtection {
+        MicProtection::Plain
+    }
+
+    /// Read the current epoch from the control reader before enqueueing an enable.
+    fn mic_protection_reader(&self) -> Option<Arc<dyn Fn() -> MicProtection + Send + Sync>> {
+        None
+    }
+
+    /// Open only under the exact authority captured when the request was admitted.
+    fn start_mic(&mut self, expected: MicProtection) -> impl Future<Output = Result<bool>> + Send {
+        async move {
+            if !expected.permits(self.mic_protection()) {
+                return Ok(false);
+            }
+            self.request(Request::Mic(true)).await?;
+            Ok(true)
+        }
+    }
+
     /// Session start (called only after handshake confirmation): send [`HostMsg::Hello`] and startup notices, start capture, setup, and audio
     fn start(&mut self, start: Start) -> impl Future<Output = Result<()>> + Send;
 
@@ -382,6 +403,27 @@ impl<A: Platform, B: Platform> Platform for Either<A, B> {
         match self {
             Either::Left(a) => a.mic(),
             Either::Right(b) => b.mic(),
+        }
+    }
+
+    fn mic_protection(&self) -> MicProtection {
+        match self {
+            Either::Left(a) => a.mic_protection(),
+            Either::Right(b) => b.mic_protection(),
+        }
+    }
+
+    fn mic_protection_reader(&self) -> Option<Arc<dyn Fn() -> MicProtection + Send + Sync>> {
+        match self {
+            Either::Left(a) => a.mic_protection_reader(),
+            Either::Right(b) => b.mic_protection_reader(),
+        }
+    }
+
+    async fn start_mic(&mut self, expected: MicProtection) -> Result<bool> {
+        match self {
+            Either::Left(a) => a.start_mic(expected).await,
+            Either::Right(b) => b.start_mic(expected).await,
         }
     }
 
@@ -576,6 +618,7 @@ where
     .map(|host| host.session(admitted.key, session_id, out.clone()));
     let module_decision = |sid: u64, module: &str| gate.module_decision(sid, module);
     let enforcement = gate.enforcement();
+    io.incoming.set_mic_protection_reader(platform.mic_protection_reader());
     let result = drive(
         session_id,
         &admitted,
@@ -655,10 +698,9 @@ async fn drive<P: Platform>(
         .map(|hub| hub.exclusive_arbiter())
         .unwrap_or_else(|| Arc::new(ExclusiveModuleArbiter::new()));
     let mut deadline_at = next_deadline_instant(&snapshots);
-    let mut mic_active = false;
-    let mut mic_lease: Option<ExclusiveLease> = None;
+    let mut mic = MicSession::default();
+    let mut waiting_mic: Option<(MicProtection, Option<MicArrival>)> = None;
     let mut pending_terminals: Vec<PendingTerminal> = Vec::new();
-    let mut pending_mic: Option<PendingMic> = None;
     let mut pending_files: Option<PendingFiles> = None;
 
     let result: Result<()> = async {
@@ -680,22 +722,39 @@ async fn drive<P: Platform>(
                 if let Some(files) = files {
                     files.set_paused(on);
                 }
-                incoming.set_mic(if on { None } else { platform.mic() });
+                incoming.set_mic(if on { None } else { plain_mic_sink(platform) });
             }
             // 先确认模式，再重新公布控制能力，控制端不会把它们当作仅观看期间的过期消息。
             out.send(&HostMsg::ViewOnly { on, locked })?;
             if on != view_only {
                 view_only = on;
-                if on && mic_active {
+                if on && mic.active {
                     snapshots.release("media.mic", 0);
                 }
                 platform.request(Request::ViewOnly(on)).await?;
                 if on {
-                    mic_active = false;
-                    // The platform ViewOnly handler drops its MicLease above;
-                    // release the Exclusive arbiter lease only afterwards.
-                    mic_lease = None;
+                    mic.active = false;
+                    mic.lease = None;
+                    if matches!(mic.authority, Some(MicProtection::Protected(_))) {
+                        mic.cancel_pending(out);
+                        snapshots.release("media.mic", 0);
+                        mic.authority = None;
+                    }
                 }
+            }
+        }
+        if confirmed && (waiting_mic.is_some() || mic.authority.is_some()) {
+            let current = platform.mic_protection();
+            if view_only && waiting_mic.take().is_some() {
+                send_module_refusal(out, "media.mic", 0, 0, ReasonCode::SessionModeForbidden);
+            } else if let Some((expected, _)) = &waiting_mic
+                && !expected.permits(current)
+            {
+                let (expected, _) = waiting_mic.take().unwrap();
+                deny_mic_protection(out, expected, current)?;
+            }
+            if mic.retire_stale(current, platform, incoming, out, &mut snapshots).await? {
+                deadline_at = next_deadline_instant(&snapshots);
             }
         }
         tokio::select! {
@@ -731,7 +790,7 @@ async fn drive<P: Platform>(
                 // Only after the mode state is settled do post-confirm tasks (files, camera, etc.) start.
                 incoming.confirmed();
                 if !view_only {
-                    incoming.set_mic(platform.mic());
+                    incoming.set_mic(plain_mic_sink(platform));
                 }
                 incoming.set_acks(platform.acks());
                 // Fail closed for a new risky terminal session when audit storage
@@ -795,10 +854,8 @@ async fn drive<P: Platform>(
                             out,
                             #[cfg(not(feature = "test-no-terminal"))]
                             terms,
-                            &mut mic_active,
-                            &mut mic_lease,
+                            &mut mic,
                             &mut pending_terminals,
-                            &mut pending_mic,
                             files,
                             &mut pending_files,
                         )
@@ -835,7 +892,22 @@ async fn drive<P: Platform>(
             () = tokio::time::sleep_until(confirm_by), if !confirmed => {
                 bail!("the controller didn't confirm the handshake");
             }
-            req = incoming.recv_sequenced(), if confirmed => {
+            () = wait_mic_turn(&waiting_mic), if waiting_mic.is_some() => {
+                let (expected, arrival) = waiting_mic.take().unwrap();
+                let current = platform.mic_protection();
+                let restricted = view_only || *policy.borrow();
+                let effective = if restricted { SessionMode::ViewOnly } else { admitted.mode };
+                if !enforcer.module_allowed("media.mic", effective, None) {
+                    send_module_refusal(out, "media.mic", 0, 0, ReasonCode::SessionModeForbidden);
+                } else if expected.permits(current) {
+                    mic.admit(session_id, expected, arrival, &exclusive, module_decision,
+                        &mut snapshots, platform, incoming, out).await?;
+                    deadline_at = next_deadline_instant(&snapshots);
+                } else {
+                    deny_mic_protection(out, expected, current)?;
+                }
+            }
+            req = incoming.recv_sequenced(), if confirmed && waiting_mic.is_none() => {
                 let Some((req, mic_arrival)) = req else { return Ok(()); };
                 match req {
                     Request::ViewOnly(on) => requested = desktop.then_some(on),
@@ -937,149 +1009,36 @@ async fn drive<P: Platform>(
                         }
                     }
                     Request::Mic(on) => {
-                        // `mic_arrival` is the host receive sequence registered by the
-                        // read task; earlier arrivals wait for their turn so per-session
-                        // task scheduling cannot reorder Exclusive occupancy.
-                        let mut arrival = mic_arrival.map(|arrival_seq| MicArrival {
-                            arbiter: exclusive.clone(),
-                            session_id,
-                            arrival_seq,
-                            resolved: false,
-                        });
-                        let effective = if view_only { SessionMode::ViewOnly } else { admitted.mode };
-                        if !enforcer.module_allowed("media.mic", effective, None) {
-                            if on {
-                                send_module_refusal(
-                                    out,
-                                    "media.mic",
-                                    0,
-                                    0,
-                                    ReasonCode::SessionModeForbidden,
-                                );
-                            }
-                        } else if let Some(reason) = snapshots.blocked_reason("media.mic") {
-                            if on {
-                                send_module_refusal(out, "media.mic", 0, 0, reason);
-                            }
-                        } else if !on {
+                        let (expected, arrival) = mic_arrival.unwrap_or((MicProtection::Plain, None));
+                        if !on {
+                            mic.cancel_pending(out);
                             snapshots.release("media.mic", 0);
-                            pending_mic = None;
+                            mic.stop(platform, incoming).await?;
                             deadline_at = next_deadline_instant(&snapshots);
-                            // Stop handover and discard already-queued audio before asking the
-                            // platform to drop its lease; release the Exclusive arbiter lease
-                            // only after the platform microphone is released.
-                            incoming.set_mic(None);
-                            if mic_active {
-                                platform.request(Request::Mic(false)).await?;
-                                mic_active = false;
-                            }
-                            mic_lease = None;
-                        } else {
-                            if let Some(arrival) = arrival.as_ref() {
-                                arrival.wait_turn(&exclusive).await;
-                            }
-                            if snapshots.check_new_session("media.mic").is_err() {
-                                if let Some(arrival) = arrival.take() {
-                                    arrival.resolve();
-                                }
-                                send_module_refusal(
-                                    out,
-                                    "media.mic",
-                                    0,
-                                    0,
-                                    ReasonCode::AuditUnavailable,
-                                );
-                            } else {
-                                let decision = module_decision(session_id, "media.mic");
-                                match decision {
-                                    Decision::Allow { constraints } => {
-                                        pending_mic = None;
-                                        let mut granted = true;
-                                        if !constraints.read_only {
-                                            if mic_lease.is_none() {
-                                                let acquired = match arrival
-                                                    .as_ref()
-                                                    .map(|arrival| arrival.arrival_seq)
-                                                {
-                                                    Some(arrival_seq) => exclusive.acquire_at(
-                                                        "media.mic",
-                                                        session_id,
-                                                        arrival_seq,
-                                                    ),
-                                                    None => {
-                                                        exclusive.acquire("media.mic", session_id)
-                                                    }
-                                                };
-                                                match acquired {
-                                                    Ok(lease) => {
-                                                        mic_lease = Some(lease);
-                                                        if let Some(arrival) = arrival.take() {
-                                                            arrival.resolve();
-                                                        }
-                                                    }
-                                                    Err(reason) => {
-                                                        if let Some(arrival) = arrival.take() {
-                                                            arrival.resolve();
-                                                        }
-                                                        // Exclusive conflict: refuse without preempting
-                                                        // the current holder or starting the platform.
-                                                        send_module_refusal(
-                                                            out, "media.mic", 0, 0, reason,
-                                                        );
-                                                        granted = false;
-                                                    }
-                                                }
-                                            }
-                                            if granted && !mic_active {
-                                                incoming.set_mic(platform.mic());
-                                                platform.request(Request::Mic(true)).await?;
-                                                mic_active = true;
-                                            }
-                                        } else if let Some(arrival) = arrival.take() {
-                                            arrival.resolve();
-                                        }
-                                        if granted {
-                                            let now = unix_now();
-                                            snapshots.capture(
-                                                ModuleKey::module("media.mic"),
-                                                Decision::Allow { constraints },
-                                                now,
-                                            );
-                                            deadline_at = next_deadline_instant(&snapshots);
-                                        }
-                                    }
-                                    Decision::Deny { reason } => {
-                                        if let Some(arrival) = arrival.take() {
-                                            arrival.resolve();
-                                        }
-                                        send_module_refusal(out, "media.mic", 0, 0, reason);
-                                    }
-                                    Decision::Pending { .. } => {
-                                        if let Some(arrival) = arrival.take() {
-                                            arrival.resolve();
-                                        }
-                                        // Approval pending: capture the pending snapshot so
-                                        // expiry is tracked and notify the controller once.
-                                        let now = unix_now();
-                                        snapshots.capture(
-                                            ModuleKey::module("media.mic"),
-                                            decision,
-                                            now,
-                                        );
-                                        deadline_at = next_deadline_instant(&snapshots);
-                                        if pending_mic.is_none() {
-                                            let request_id = fresh_request_id();
-                                            pending_mic = Some(PendingMic { request_id });
-                                            send_approval_notice(
-                                                out, "media.mic", 0, 0, request_id, 1, 0,
-                                            );
-                                        }
-                                    }
-                                }
-                            }
+                            continue;
                         }
-                        if let Some(arrival) = arrival.take() {
-                            arrival.resolve();
+                        let current = platform.mic_protection();
+                        let effective = if view_only { SessionMode::ViewOnly } else { admitted.mode };
+                        if !expected.permits(current) {
+                            // A receipt can witness loss even if control has already returned.
+                            let loss = match (expected, current) {
+                                (MicProtection::Blocked, _) => MicProtection::Blocked,
+                                (_, MicProtection::Blocked) => MicProtection::Blocked,
+                                (MicProtection::NoControl, _) => MicProtection::NoControl,
+                                _ => current,
+                            };
+                            if mic.retire_stale(loss, platform, incoming, out, &mut snapshots).await? {
+                                deadline_at = next_deadline_instant(&snapshots);
+                            } else {
+                                deny_mic_protection(out, expected, current)?;
+                            }
+                        } else if !enforcer.module_allowed("media.mic", effective, None) {
+                            send_module_refusal(out, "media.mic", 0, 0, ReasonCode::SessionModeForbidden);
+                        } else if let Some(reason) = snapshots.blocked_reason("media.mic") {
+                            send_module_refusal(out, "media.mic", 0, 0, reason);
+                        } else {
+                            // Retain the ticket while the event loop waits for receive order.
+                            waiting_mic = Some((expected, arrival));
                         }
                     }
                     Request::ClipboardFiles(offer) => {
@@ -1229,7 +1188,11 @@ async fn drive<P: Platform>(
                         {
                             match module.as_str() {
                                 "terminal" => start_terminal = true,
-                                "media.mic" => start_mic = true,
+                                "media.mic" => {
+                                    start_mic = !mic.reject_unbound_allow(
+                                        platform, incoming, out, &mut snapshots,
+                                    ).await?;
+                                }
                                 "clipboard.files" => start_files = true,
                                 _ => {}
                             }
@@ -1255,10 +1218,8 @@ async fn drive<P: Platform>(
                     out,
                     #[cfg(not(feature = "test-no-terminal"))]
                     terms,
-                    &mut mic_active,
-                    &mut mic_lease,
+                    &mut mic,
                     &mut pending_terminals,
-                    &mut pending_mic,
                     files,
                     &mut pending_files,
                 )
@@ -1279,19 +1240,18 @@ async fn drive<P: Platform>(
                 #[cfg(feature = "test-no-terminal")]
                 let _ = start_terminal;
                 if start_mic {
+                    let restricted = view_only || *policy.borrow();
                     start_pending_mic_after_approval(
                         session_id,
                         admitted,
-                        view_only,
+                        restricted,
                         &enforcer,
                         &exclusive,
                         &mut snapshots,
                         platform,
                         incoming,
                         out,
-                        &mut mic_active,
-                        &mut mic_lease,
-                        &mut pending_mic,
+                        &mut mic,
                     )
                     .await?;
                 }
@@ -1332,10 +1292,8 @@ async fn drive<P: Platform>(
                             out,
                             #[cfg(not(feature = "test-no-terminal"))]
                             terms,
-                            &mut mic_active,
-                            &mut mic_lease,
+                            &mut mic,
                             &mut pending_terminals,
-                            &mut pending_mic,
                             files,
                             &mut pending_files,
                         )
@@ -1364,10 +1322,8 @@ async fn drive<P: Platform>(
                     out,
                     #[cfg(not(feature = "test-no-terminal"))]
                     terms,
-                    &mut mic_active,
-                    &mut mic_lease,
+                    &mut mic,
                     &mut pending_terminals,
-                    &mut pending_mic,
                     files,
                     &mut pending_files,
                 )
@@ -1406,16 +1362,12 @@ async fn drive<P: Platform>(
         }
     }
     }.await;
+    drop(waiting_mic);
     platform.revoke_input();
     platform.revoke_clipboard();
-    // Release the platform microphone before the arbiter lease to avoid stale BUSY.
-    incoming.set_mic(None);
-    if mic_active || mic_lease.is_some() {
-        if let Err(e) = platform.request(Request::Mic(false)).await {
-            warn!(session_id, "can't release microphone at session end: {e:#}");
-        }
+    if let Err(e) = mic.stop(platform, incoming).await {
+        warn!(session_id, "can't release microphone at session end: {e:#}");
     }
-    drop(mic_lease.take());
     result
 }
 
@@ -1488,61 +1440,12 @@ async fn start_pending_terminal_requests(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn start_pending_mic_after_approval<P: Platform>(
-    session_id: u64,
-    admitted: &Admitted,
-    view_only: bool,
-    enforcer: &SessionModeEnforcer,
-    exclusive: &Arc<ExclusiveModuleArbiter>,
-    snapshots: &mut SnapshotSupervisor,
-    platform: &mut P,
-    incoming: &ControllerReceiver,
-    out: &Outbox,
-    mic_active: &mut bool,
-    mic_lease: &mut Option<ExclusiveLease>,
-    pending_mic: &mut Option<PendingMic>,
-) -> Result<()> {
-    let Some(pending) = pending_mic.take() else {
-        return Ok(());
-    };
-    let Some(Decision::Allow { constraints }) = snapshots.decision("media.mic").cloned() else {
-        return Ok(());
-    };
-    send_approval_notice(out, "media.mic", 0, 0, pending.request_id, 2, 1);
-    let effective = if view_only {
-        SessionMode::ViewOnly
-    } else {
-        admitted.mode
-    };
-    if !enforcer.module_allowed("media.mic", effective, None) {
-        send_module_refusal(out, "media.mic", 0, 0, ReasonCode::SessionModeForbidden);
-        snapshots.release("media.mic", 0);
-        return Ok(());
-    }
-    if let Some(reason) = snapshots.blocked_reason("media.mic") {
-        send_module_refusal(out, "media.mic", 0, 0, reason);
-        return Ok(());
-    }
-    if !constraints.read_only {
-        if mic_lease.is_none() {
-            match exclusive.acquire("media.mic", session_id) {
-                Ok(lease) => *mic_lease = Some(lease),
-                Err(reason) => {
-                    send_module_refusal(out, "media.mic", 0, 0, reason);
-                    snapshots.release("media.mic", 0);
-                    return Ok(());
-                }
-            }
-        }
-        if !*mic_active {
-            incoming.set_mic(platform.mic());
-            platform.request(Request::Mic(true)).await?;
-            *mic_active = true;
-        }
-    }
-    Ok(())
-}
+mod mic_grant;
+use mic_grant::{deny_mic_protection, start_pending_mic_after_approval};
+use super::streams::MicArrival;
+mod mic_protection;
+pub use mic_protection::MicProtection;
+use mic_protection::{MicSession, plain_mic_sink, wait_mic_turn};
 
 mod clipboard_authority;
 pub use clipboard_authority::ClipboardAuthority;
@@ -1577,11 +1480,6 @@ struct PendingTerminal {
     terminal_id: u32,
     #[cfg(not(feature = "test-no-terminal"))]
     open: TermRequest,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct PendingMic {
-    request_id: [u8; 16],
 }
 
 /// A controller file offer waiting for M1 approval before it is placed on the
@@ -1717,38 +1615,6 @@ fn random_session_audit_id() -> [u8; 16] {
     }
 }
 
-/// Guard for one receive-ordered Exclusive-module request.
-///
-/// Resolving the arrival lets later-received requests proceed; dropping the
-/// guard also resolves it so every early return releases waiters.
-struct MicArrival {
-    arbiter: Arc<ExclusiveModuleArbiter>,
-    session_id: u64,
-    arrival_seq: u64,
-    resolved: bool,
-}
-
-impl MicArrival {
-    async fn wait_turn(&self, _arbiter: &Arc<ExclusiveModuleArbiter>) {
-        self.arbiter
-            .wait_turn("media.mic", self.session_id, self.arrival_seq)
-            .await;
-    }
-
-    fn resolve(mut self) {
-        self.resolved = true;
-        self.arbiter.resolve_arrival(self.arrival_seq);
-    }
-}
-
-impl Drop for MicArrival {
-    fn drop(&mut self) {
-        if !self.resolved {
-            self.arbiter.resolve_arrival(self.arrival_seq);
-        }
-    }
-}
-
 async fn apply_terminations<P: Platform>(
     terminations: Vec<SubsessionTermination>,
     session_id: u64,
@@ -1756,10 +1622,8 @@ async fn apply_terminations<P: Platform>(
     incoming: &ControllerReceiver,
     out: &Outbox,
     #[cfg(not(feature = "test-no-terminal"))] terms: &mut Option<SessionTerms>,
-    mic_active: &mut bool,
-    mic_lease: &mut Option<ExclusiveLease>,
+    mic: &mut MicSession,
     pending_terminals: &mut Vec<PendingTerminal>,
-    pending_mic: &mut Option<PendingMic>,
     files: Option<&crate::files::Files>,
     pending_files: &mut Option<PendingFiles>,
 ) -> Result<()> {
@@ -1821,7 +1685,7 @@ async fn apply_terminations<P: Platform>(
             }
         } else {
             if module == "media.mic" {
-                if let Some(pending) = pending_mic.take() {
+                if let Some(request_id) = mic.pending.take() {
                     let notice_state =
                         if termination.exception == SnapshotExceptionKind::ApprovalExpired {
                             3
@@ -1833,7 +1697,7 @@ async fn apply_terminations<P: Platform>(
                         "media.mic",
                         termination.key.subsession_id,
                         0,
-                        pending.request_id,
+                        request_id,
                         2,
                         notice_state,
                     );
@@ -1865,21 +1729,10 @@ async fn apply_terminations<P: Platform>(
             }
             send_module_refusal(out, module, termination.key.subsession_id, 0, reason);
         }
-        if module == "media.mic" {
-            // Stop handover and discard queued audio, release the platform
-            // microphone, then release the Exclusive arbiter lease so the next
-            // session never observes a stale process-global `BUSY`.
-            incoming.set_mic(None);
-            if *mic_active {
-                *mic_active = false;
-                if let Err(e) = platform.request(Request::Mic(false)).await {
-                    warn!(
-                        session_id,
-                        "can't release microphone after snapshot exception: {e:#}"
-                    );
-                }
-            }
-            *mic_lease = None;
+        if module == "media.mic"
+            && let Err(e) = mic.stop(platform, incoming).await
+        {
+            warn!(session_id, "can't release microphone after snapshot exception: {e:#}");
         }
         if let Err(e) = platform.module_terminated(module, reason).await {
             warn!(
@@ -1934,6 +1787,8 @@ mod tests {
 
     include!("session/clipboard_authority_tests.rs");
     include!("session/input_shutdown_tests.rs");
+    include!("session/mic_protection_tests.rs");
+    include!("session/mic_receive_tests.rs");
 
     impl Log {
         fn push(&self, c: Call) {
@@ -1954,6 +1809,8 @@ mod tests {
         fail_module_terminated: bool,
         arbiter: Option<Arc<ExclusiveModuleArbiter>>,
         mic_release_observed: Arc<Mutex<Vec<bool>>>,
+        mic_protection: Arc<Mutex<MicProtection>>,
+        protection_during_open: Arc<Mutex<Option<MicProtection>>>,
     }
 
     impl Acks for Log {
@@ -1986,6 +1843,13 @@ mod tests {
         fn acks(&self) -> Arc<dyn Acks> {
             Arc::new(self.log.clone())
         }
+        fn mic_protection(&self) -> MicProtection {
+            *self.mic_protection.lock().unwrap()
+        }
+        fn mic_protection_reader(&self) -> Option<Arc<dyn Fn() -> MicProtection + Send + Sync>> {
+            let state = self.mic_protection.clone();
+            Some(Arc::new(move || *state.lock().unwrap()))
+        }
         fn mic(&self) -> Option<Arc<dyn MicSink>> {
             Some(Arc::new(self.log.clone()))
         }
@@ -2012,6 +1876,13 @@ mod tests {
             }
             if matches!(req, Request::Mic(false)) {
                 self.log.delay_release().await?;
+            }
+            if matches!(req, Request::Mic(true)) {
+                let replacement = self.protection_during_open.lock().unwrap().take();
+                if let Some(replacement) = replacement {
+                    tokio::task::yield_now().await;
+                    *self.mic_protection.lock().unwrap() = replacement;
+                }
             }
             self.log.push(Call::Request(req));
             Ok(())
@@ -2053,6 +1924,8 @@ mod tests {
         policy: watch::Sender<bool>,
         control: LaneReceiver,
         mic_release_observed: Arc<Mutex<Vec<bool>>>,
+        mic_protection: Arc<Mutex<MicProtection>>,
+        protection_during_open: Arc<Mutex<Option<MicProtection>>>,
         task: tokio::task::JoinHandle<Result<()>>,
     }
 
@@ -2166,6 +2039,8 @@ mod tests {
             express.set_exclusive_arbiter(arbiter.clone());
         }
         let mic_release_observed = Arc::new(Mutex::new(Vec::new()));
+        let mic_protection = Arc::new(Mutex::new(MicProtection::Plain));
+        let protection_during_open = Arc::new(Mutex::new(None));
         let mut incoming =
             ControllerReceiver::new(control_in, mpsc::channel(1).1, confirm_rx, express.clone());
         let mut platform = Fake {
@@ -2175,7 +2050,10 @@ mod tests {
             fail_module_terminated,
             arbiter,
             mic_release_observed: mic_release_observed.clone(),
+            mic_protection: mic_protection.clone(),
+            protection_during_open: protection_during_open.clone(),
         };
+        incoming.set_mic_protection_reader(platform.mic_protection_reader());
         let started_log = log.clone();
         let started = move || started_log.push(Call::Started);
         let task = tokio::spawn(async move {
@@ -2217,6 +2095,8 @@ mod tests {
             policy,
             control,
             mic_release_observed,
+            mic_protection,
+            protection_during_open,
             task,
         }
     }
@@ -2229,10 +2109,7 @@ mod tests {
 
         /// 和真的读任务一样：控制通道上的消息换成请求交给会话
         async fn send(&self, m: ControllerMsg) {
-            self.express.heard();
-            if matches!(&m, ControllerMsg::Mic { enabled: true }) {
-                self.express.note_mic_arrival(self.session_id);
-            }
+            self.express.received_control(self.session_id, &m);
             if let Some(r) = request(m) {
                 self.to_host.send(r).await.unwrap();
             }

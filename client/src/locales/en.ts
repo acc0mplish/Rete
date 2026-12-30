@@ -725,7 +725,7 @@ const en = {
   "mic.macPermission": "macOS may ask you to allow the app using this device to record system audio.",
   "mic.noDriver": "The remote computer needs the driver usbip-win2 (the one gamepads use too): run the Rete installer there again and choose to install it (or get it from github.com/vadimgrn/usbip-win2/releases). No need to restart Rete",
   "mic.preparing": "Creating Rete Microphone on the remote computer. Forwarding will start when it’s ready",
-  // Older Windows hosts, which use Steam Streaming Microphone
+  "mic.resumeAfterProtection": "Turn microphone forwarding back on to resume.",
   "mic.noDevice": "Turn on forwarding to install the virtual microphone driver included with Steam on the remote computer",
   "mic.steamMissing": "Install Steam on the remote computer so Rete can use its microphone driver",
   "mic.setupFailed": "The Steam virtual microphone on the remote computer isn’t ready ({detail}). Turn forwarding off and on to retry after addressing the issue",
@@ -795,7 +795,7 @@ const en = {
   "privacy.unavailable": "The selected privacy method is unavailable. Isolation requires the virtual display driver. On Windows 10 2004 or later, choose Privacy screen in Settings → This device on the host",
   "privacy.notAllowed": "Privacy mode is disabled on the remote computer",
   "privacy.notStarted": "Privacy mode is off. The remote screen may still be visible.",
-  "privacy.inputProtectionRequired": "The host blocks remote input until screen and local input protection are both active.",
+  "privacy.inputProtectionRequired": "The host blocks remote input and microphone forwarding until screen and local input protection are both active.",
   "privacy.note": "Someone at the remote computer can end privacy mode by disconnecting it from the network or restarting it",
   // The remote computer is a Mac: its displays are blanked and covered, no virtual display (see client/src-tauri/src/host/virtual_display/curtain.rs)
   "privacy.offMac": "Blanks all of the remote Mac's displays and disables its keyboard, mouse and trackpad, so only you can see and control it. Turns off by itself after you disconnect",

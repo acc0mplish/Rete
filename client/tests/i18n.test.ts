@@ -173,9 +173,9 @@ test("monitor layout and display controls have explicit English and Korean copy"
 test("Korean base keys match English and new dictionaries have no overlap", () => {
   assert.deepEqual(Object.keys(ko).sort(), Object.keys(en).sort());
   const seen = new Set<string>();
-  for (const [dictionary, count] of [
-    [koSession, 63], [koControls, 63], [koMedia, 73], [koDisplay, 72],
-  ] as const) {
+  assert.equal(koDisplay["mic.resumeAfterProtection"], "다시 보내려면 마이크 전달을 직접 켜세요.");
+  assert.equal(en["mic.resumeAfterProtection"], "Turn microphone forwarding back on to resume.");
+  for (const [dictionary, count] of [[koSession, 63], [koControls, 63], [koMedia, 73], [koDisplay, 73]] as const) {
     assert.equal(Object.keys(dictionary).length, count);
     for (const [key, message] of Object.entries(dictionary)) {
       assert.ok(!seen.has(key), `duplicate Korean key: ${key}`);
