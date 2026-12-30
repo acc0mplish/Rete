@@ -1937,6 +1937,30 @@
           "client/src/components/CollaborationRoom.tsx"
         ]
       },
+      "parts": {
+        "a": {
+          "title": "Host membership and control timeline acceptance and combined opt-in client room module closure proof",
+          "size": "M",
+          "scope": {
+            "추정": [
+              "client/src/components/RoomControlTimeline.tsx",
+              "client/src/lib/room-events.ts",
+              "client/src/modules/room-collaboration-entry.ts",
+              "client/tests/room-timeline.test.ts",
+              "client/tests/room-collaboration-build.test.ts",
+              "client/tests/browser/check_room_timeline.py",
+              "client/tests/browser/room-timeline.js",
+              "integration/management/registry/room-control-timeline.mjs",
+              "integration/management/registry/room-control.mjs",
+              "integration/management/registry/room-host-history.mjs",
+              "integration/management/registry/room-local-input.mjs",
+              "integration/management/room-host-history.md",
+              "integration/management/room-host-history.test.mjs",
+              "docs/prd/PRD-639-operations.md"
+            ]
+          }
+        }
+      },
       "note": "S2 선행 의존. 선행 CMP-02, CMP-16, CMP-22. GH-119~GH-125를 묶는 상위 이슈. 구현은 하위 이슈에서만 진행한다."
     },
     "GH-108": {

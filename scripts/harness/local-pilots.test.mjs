@@ -48,9 +48,12 @@ const entries = Object.entries(pilots);
 const sorted = (ids) => [...ids].sort();
 const canonical = (id) => issues.has(id) ? id : byNumber.get(id.slice(3)) ?? id;
 const displayed = (graph, id) => graph.get(id).outside ? `${id}(${graph.get(id).outside})` : id;
+const roomAggregate = "GH-105";
+const roomPart = "GH-105a";
 
 function openPilots() {
   const catalog = structuredClone(list);
+  catalog.issues[roomAggregate].parts.a.done = false;
   const openIds = new Set(entries.flatMap(([id, [hard, partial = []]]) => [id, ...hard, ...partial]));
   for (const raw of openIds) {
     const id = canonical(raw);
@@ -84,6 +87,22 @@ test("PRD-461 changes exactly the selected prerequisite sets and preserves evide
   for (const [id, [hard, partial = [], soft = []]] of entries) {
     const old = original.get(id);
     const pilot = local.get(id);
+    if (id === roomAggregate) {
+      const required = hard.map(canonical);
+      assert.deepEqual(old.hard, [...required, roomPart], id);
+      assert.deepEqual(pilot.hard, old.hard, id);
+      assert.deepEqual(old.partial, [], id);
+      assert.deepEqual(pilot.partial, [], id);
+      assert.deepEqual(old.soft, [], id);
+      assert.deepEqual(pilot.soft, old.soft, id);
+      assert.deepEqual(lacks(local, pilot), [...required, roomPart].map((edge) => displayed(local, edge)), id);
+      assert.deepEqual(original.get(roomPart).hard, required, roomPart);
+      assert.deepEqual(local.get(roomPart).hard, [], roomPart);
+      assert.deepEqual(local.get(roomPart).soft, required, roomPart);
+      assert.deepEqual(lacks(local, local.get(roomPart)), [], roomPart);
+      assert.equal(pilot.done, false, id);
+      continue;
+    }
     assert.deepEqual(old.hard, hard.map(canonical), id);
     assert.deepEqual(old.partial, partial.map(canonical), id);
     assert.deepEqual(pilot.hard, [], id);
@@ -104,6 +123,7 @@ test("PRD-461 GitHub closure cannot bypass any original hard or partial prerequi
     const graph = withCatalog(catalog);
     const pilot = graph.get(id);
     const required = [...hard, ...partial].map(canonical);
+    if (id === roomAggregate) required.push(roomPart);
     assert.equal(pilot.githubState, "CLOSED", id);
     assert.equal(pilot.closedPending, true, id);
     assert.equal(pilot.done, false, id);
