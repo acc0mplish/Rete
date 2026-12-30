@@ -41,9 +41,26 @@ node --test --test-concurrency=4 integration/management/{audit-lifecycle,audit-s
 ```bash
 node --test integration/management/organization-*.test.mjs integration/management/organization/*.test.mjs
 node --test client/tests/management/organization-access.test.ts
-source /Users/yong/DEV/Rete/.local/rete-forge/activate && node --test scripts/harness/{management-prerequisites,explicit-scope,part-scope}.test.mjs
+source ./.local/rete-forge/activate && node --test scripts/harness/{management-prerequisites,explicit-scope,part-scope}.test.mjs
 python3 client/tests/browser/check_organization_access.py
 python3 client/tests/browser/organization_access_transport.py
 ```
 
-프로세스 메모리의 합성 조직만 검증했다. 운영 권한 부여와 실사용자 데이터는 범위 밖이다. 운영 LDAP 동기화, 실제 관리자 복구, 팀 구성원 배정·편집, 원격 변경, 보호된 자격 증명 연결은 미검증이다. #55의 권한 부여, #115의 금고 접속, [M2 출시 판정](M2-gate-report.md), M5 진입 조건은 유지한다.
+당시 검증은 프로세스 메모리의 합성 조직에 한정했다. 아래 후속 검증은 이 시점의 기록과 구분한다.
+
+## 2026-12-30 · GH-54e~k와 PRD-820의 로컬 재시작 검증
+
+- `c88040cc`·`b583b876`에서 팀 구성원 배정·편집과 SQLite 재시작을 확인했다. `8e23f698`에서 복구 검토자별로 서명된 관리자 세션을 확인했다. 복구 검토 결과만으로 계정을 바꾸지 않는다.
+- `fbe47d16`·`5dc5a772`에서 부여된 범위의 기기 목록·상세·내보내기와 팀 관리 화면을 연결했다. 로컬 OIDC MFA 세션으로 팀과 기기를 함께 조회한다. 기기 보고의 운영체제, 버전, 마지막 수신 시각을 표시한다.
+- `4bc78ef9`·`5c93ed9b`에서 요청자와 승인자의 현재 세션, 역할, 기기 범위를 예약 실행 직전에 다시 확인했다. SQLite에는 합성 OIDC·LDAP 디렉터리의 역할·동기화 상태를 보존한다. 호출자가 공급자별로 동기화를 실행한다. 5분을 넘긴 자료로 권한을 인정하지 않는다. 저장소 세대의 하한은 호출자가 관리한다.
+- PRD-820은 서명된 두 관리자 세션과 같은 등록부·디렉터리로 작업을 승인한 뒤 권한을 회수했다. 저장소를 다시 열어도 기존 쿠키, 이전 배정 요청과 승인된 작업을 재사용할 수 없었다. 동기화·재로그인한 뒤 새 배정과 별도 승인자의 검토 기록만 성공했다. 설치 ID와 세대는 유지됐다. 이 검토는 기기에서 명령을 실행하지 않는다.
+
+통합된 소스의 루트에서 실행한다. `client`와 `integration/management`의 Node 의존성, OpenSSL, Python Playwright와 Chromium이 필요하다. 로컬 HTTPS와 임시 프로필에서만 합성 조직을 연다. `--open`을 생략하면 화면 검증 후 종료한다. 대화형 창은 탭을 닫거나 5분이 지나면 종료한다.
+
+```bash
+node --test --test-concurrency=4 integration/management/organization-*.test.mjs integration/management/organization/*.test.mjs
+node --test client/tests/management/organization*.test.ts
+python3 -B client/tests/browser/check_organization_workspace.py --open
+```
+
+외부 IdP·LDAP 운영 동기화, 실제 관리자 복구와 권한 부여, 원격 변경, 실사용자 데이터와 금고 자격 증명 접속은 검증하지 않았다. PRD-3 §16의 기존 판정, [M2 출시 판정](M2-gate-report.md), M5 진입 조건, #55 운영 권한과 #115 금고 접속의 선행 조건은 그대로 유지한다.
