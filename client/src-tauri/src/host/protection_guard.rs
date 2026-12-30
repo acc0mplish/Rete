@@ -1,4 +1,11 @@
-use rete_proto::session::PrivacyState;
+use rete_proto::session::{InputEvent, PrivacyState};
+use tokio::sync::watch;
+
+use super::{Desktop, HostMsg, Privacy, Result, config, gamepad, virtual_display::ProtectedInput};
+
+#[path = "protection_cleanup.rs"]
+mod protection_cleanup;
+use protection_cleanup::Action;
 
 pub(super) fn may_request(
     confirmed: bool,
@@ -8,12 +15,13 @@ pub(super) fn may_request(
 ) -> bool {
     confirmed
         && !view_only
-        && state.is_some_and(|state| {
-            !on || !matches!(
-                reportable(state),
-                PrivacyState::Unavailable | PrivacyState::NotAllowed
-            )
-        })
+        && (!on
+            || state.is_some_and(|state| {
+                !matches!(
+                    reportable(state),
+                    PrivacyState::Unavailable | PrivacyState::NotAllowed
+                )
+            }))
 }
 
 pub(super) fn reportable(state: PrivacyState) -> PrivacyState {
@@ -33,3 +41,141 @@ pub(super) fn needs_off(state: PrivacyState) -> bool {
 #[cfg(test)]
 #[path = "protection_guard_tests.rs"]
 mod tests;
+
+fn required_for_desktop(enabled: bool, view_only: bool, extension: bool) -> bool {
+    enabled && !view_only && !extension
+}
+
+fn admit_input(changes: &watch::Receiver<Privacy>, snapshot: &Privacy) -> Option<ProtectedInput> {
+    let ticket = ProtectedInput::new(changes, snapshot.input_epoch);
+    (snapshot.state == PrivacyState::On && ticket.is_current()).then_some(ticket)
+}
+
+const REQUIRED_DETAIL: &str = "input-protection-required";
+
+fn input_report(mut status: Privacy, required: bool) -> Privacy {
+    status.state = reportable(status.state);
+    if required && status.state != PrivacyState::On {
+        status.detail = Some(REQUIRED_DETAIL.into());
+    }
+    status
+}
+
+impl Desktop {
+    pub(super) fn requires_input_protection(&self) -> bool {
+        required_for_desktop(
+            config::settings().require_input_protection,
+            self.view_only,
+            self.extension.is_some(),
+        )
+    }
+
+    fn send_privacy(&mut self, raw: Privacy, required: bool) -> Result<()> {
+        let status = input_report(raw, required);
+        if self.privacy_sent.as_ref().is_some_and(|previous| {
+            previous.state == status.state && previous.detail == status.detail
+        }) {
+            return Ok(());
+        }
+        self.out.send(&HostMsg::Privacy {
+            state: status.state,
+            detail: status.detail.clone(),
+        })?;
+        self.privacy_sent = Some(status);
+        Ok(())
+    }
+
+    fn observe_input_epoch(&mut self, epoch: u64) {
+        if self
+            .input_epoch
+            .replace(epoch)
+            .is_some_and(|previous| previous != epoch)
+        {
+            self.release_protected_input();
+        }
+    }
+
+    pub(super) fn release_protected_gamepads(&mut self) {
+        if std::mem::take(&mut self.protected_gamepad_active) {
+            self.gamepads.handle(&[InputEvent::ReleaseAll]);
+        }
+    }
+
+    fn release_protected_input(&mut self) {
+        self.release_protected_gamepads();
+        if let Some(injector) = &mut self.injector {
+            injector.release_all();
+        }
+    }
+
+    pub(super) fn refresh_input_protection(&mut self) -> Result<()> {
+        if self.requires_input_protection() {
+            let status = self.privacy_changes.borrow().clone();
+            self.observe_input_epoch(status.input_epoch);
+            self.send_privacy(status, true)?;
+        } else if let Some(status) = self.screens.privacy() {
+            self.send_privacy(status, false)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn deliver_input(&mut self, mut events: Vec<InputEvent>) -> Result<()> {
+        let protection = if self.requires_input_protection() {
+            let status = self.privacy_changes.borrow().clone();
+            self.observe_input_epoch(status.input_epoch);
+            let ticket = admit_input(&self.privacy_changes, &status);
+            if ticket.is_none()
+                && (self.protected_gamepad_active
+                    || status.state == PrivacyState::On
+                    || events.contains(&InputEvent::ReleaseAll))
+            {
+                self.release_protected_input();
+            }
+            let admitted = protection_cleanup::dispatch(&events, ticket.as_ref(), |action| {
+                let Action::Gamepad(event) = action else {
+                    return self.release_protected_input();
+                };
+                self.gamepads.handle(std::slice::from_ref(event));
+                match event {
+                    InputEvent::Gamepad { .. } => self.protected_gamepad_active = true,
+                    InputEvent::ReleaseAll => self.protected_gamepad_active = false,
+                    _ => {}
+                }
+            });
+            if !admitted {
+                return self.refresh_input_protection();
+            }
+            ticket
+        } else {
+            if gamepad::involves_gamepads(&events) {
+                self.gamepads.handle(&events);
+            }
+            None
+        };
+
+        events.retain(|event| {
+            !matches!(
+                event,
+                InputEvent::Gamepad { .. } | InputEvent::GamepadRemoved { .. }
+            )
+        });
+        if !events.is_empty() {
+            let displays = self.stream_displays();
+            if let Some(injector) = &mut self.injector {
+                if protection.is_some()
+                    && displays.is_empty()
+                    && events.contains(&InputEvent::ReleaseAll)
+                {
+                    injector.release_all();
+                } else {
+                    injector.handle_protected(events, &displays, protection);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+#[path = "input_protection_tests.rs"]
+mod input_protection_tests;

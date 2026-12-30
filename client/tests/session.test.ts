@@ -3,6 +3,7 @@ import { test } from "node:test";
 import fs from "node:fs";
 import vm from "node:vm";
 import { stripTypeScriptTypes } from "node:module";
+import { INPUT_PROTECTION_REQUIRED_DETAIL, reportsInputProtectionRequired } from "../src/lib/input-protection.ts";
 import { ConnectionAttempt } from "../src/lib/connection-attempt.ts";
 import { bestCodec, codecUsable, decoderSupport } from "../src/lib/codec.ts";
 import { rivVideoMask } from "../src/lib/riv.ts";
@@ -22,10 +23,9 @@ import { registerViewerFitSessionTests, viewerFitSessionSource } from "./viewer-
 import { registerViewerFitDecoderTests } from "./viewer-fit-decoder.ts";
 import { registerViewerFitRestoreTests } from "./viewer-fit-restore.ts";
 import { registerViewerFitOwnershipTests } from "./viewer-fit-ownership.ts";
-
 import { registerApplicationOwnerSessionTests } from "./fixtures/application-owner.session.ts";
+import { registerInputProtectionSessionTests } from "./input-protection.test.ts";
 const plain = (v: unknown) => JSON.parse(JSON.stringify(v));
-
 /** 假的 canvas：记下样式，位置从样式里读（设备像素比例是 1） */
 function fakeCanvas() {
   const style: any = {};
@@ -55,7 +55,7 @@ function fakePopout(w: number, h: number) {
   return p;
 }
 
-function sessionHarness(connect?: (code: string, resume: any, opts: any, clipboard: boolean) => Promise<any>) {
+export function sessionHarness(connect?: (code: string, resume: any, opts: any, clipboard: boolean) => Promise<any>) {
   const js = viewerFitSessionSource() + "\nglobalThis.RemoteSession = RemoteSession;";
   let sink: any;
   let screenChanged: ((size: { width: number; height: number }) => void) | undefined;
@@ -64,7 +64,7 @@ function sessionHarness(connect?: (code: string, resume: any, opts: any, clipboa
   const timers: (() => void)[] = [];
   const storeState: any = { enhance: "off", ...decoderSupport(["h264", "h265"], []), softwareCursor: false, playRemoteSound: true };
   const sandbox: any = { console, performance, clearTimeout, setTimeout, queueMicrotask, ConnectionAttempt, ApplicationWindow, oriented, extensionResolution,
-    validVirtualLayout, toolbarModuleEnabled: () => true,
+    validVirtualLayout, INPUT_PROTECTION_REQUIRED_DETAIL, reportsInputProtectionRequired, toolbarModuleEnabled: () => true,
     applyWindowPlacement, captureWindowPlacement, monitorLayoutKey, readMonitorLayout, resolveMonitorLayout, resolveMonitorSelection,
     t: (key: string) => key,
     watchLocalScreen(cb: typeof screenChanged) {
@@ -160,7 +160,7 @@ function sessionHarness(connect?: (code: string, resume: any, opts: any, clipboa
     created.appWindowClass = ApplicationWindow;
     return created;
   };
-  return { session, create, calls, timers, store: storeState, sandbox, get screenChanged() { return screenChanged; },
+  return { session, create, calls, timers, store: storeState, sandbox, get screenChanged() { return screenChanged; }, get eventSink() { return sink; },
     event: (ev: any) => sink(ev), resolve: () => resolve({ sid: 7, resume: [], hostName: "host", hostOs: "Android" }) };
 }
 
@@ -1093,7 +1093,7 @@ test("本地缩放的倍率限制在最小和最大一档之间，不是数的�
 });
 
 const granted = { sid: 7, resume: [9], hostName: "host", hostOs: "Windows", hostKey: "ab".repeat(32), safety: "123-456" };
-
+registerInputProtectionSessionTests(sessionHarness, granted);
 test("选路偏好随握手发送，下一次重连才生效并清空上次的诊断", async () => {
   const attempts: string[] = [];
   const h = sessionHarness(async (_code, _resume, opts) => {

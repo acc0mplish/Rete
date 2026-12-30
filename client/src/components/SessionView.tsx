@@ -57,6 +57,7 @@ import { useLocalToolEnabled } from "../modules/local-tools";
 import type { MinimapApprovalProvider } from "../lib/minimap-session";
 import type { RegionCaptureProvider } from "../lib/region-capture-session";
 import { loadSessionRegionCapture } from "../modules/region-capture-entry";
+import "./management/klic.css";
 const Capture = loadSessionRegionCapture && lazy(loadSessionRegionCapture);
 type SessionSurfaceProps = { s: RemoteSession; minimapApproval?: MinimapApprovalProvider; regionCapture?: RegionCaptureProvider };
 const ViewportMinimap = import.meta.env.VITE_RETE_MINIMAP === "1" ? lazy(async () => {
@@ -269,7 +270,6 @@ export function SessionView({ s, minimapApproval, regionCapture, children }: Ses
   const showingAll = s.allDisplays && s.shown.length > 1;
   const rtt = st.rttMs != null ? Math.round(st.rttMs) : null;
   const rttClass = rtt == null ? "" : rtt < 60 ? "good" : rtt < 150 ? "ok" : "bad";
-
   return (
     <div className={`session-view ${immersive ? "immersive" : ""}`}>
       <SessionToolbar fullscreen={immersive}>
@@ -781,7 +781,7 @@ export function SessionView({ s, minimapApproval, regionCapture, children }: Ses
               )}
             </div>
           )}
-          {privacy && s.privacyState !== null && (
+          {privacy && s.privacyState !== null && (!s.inputProtectionWarning || privacyUsable(s)) && (
             // 防窥模式：对方说了它的状态才显示（Windows、macOS 被控端）；开不了的也显示，在菜单里说明为什么
             <div className="menu-anchor">
               <button
@@ -902,7 +902,7 @@ export function SessionView({ s, minimapApproval, regionCapture, children }: Ses
           {!mic && (s.micLive || s.micEnabled || s.micError !== null || s.micState === "failed" || s.micState === "setupFailed") && (
             <span className="badge" role="status">{t(s.micLive ? "session.micOn" : "session.mic")} · {micHint(s)}</span>
           )}
-          {!privacy && (s.privacyWanted || s.privacyState === "on" || s.privacyState === "screenOnly" || s.privacyState === "failed") && (
+          {!privacy && !s.inputProtectionWarning && (s.privacyWanted || s.privacyState === "on" || s.privacyState === "screenOnly" || s.privacyState === "failed") && (
             <span className="badge" role="status">{privacyHint(s)}</span>
           )}
           {!audio && s.audioEnabled && s.audioError !== null && (
@@ -963,10 +963,13 @@ export function SessionView({ s, minimapApproval, regionCapture, children }: Ses
         )}
         {live && s.annotating && <AnnotationPanel s={s} screen={s.screen} />}
         {dropping && <div className="drop-hint">{t("session.dropFiles")}</div>}
-
         {!live && <SessionOverlay key={s.state} s={s} />}
-
-        {notice && (
+        {s.inputProtectionWarning ? (
+          <div className="notice rete-ms" role="alert" style={{ pointerEvents: "none",
+            color: "var(--klic-component-block-color-warning)", background: "var(--klic-component-block-color-warning-surface)" }}>
+            <IconWarn size={16} />{privacyHint(s)}
+          </div>
+        ) : notice && (
           <button className="notice" onClick={() => { s.dismissNotice(); s.focus(); }}>
             <IconWarn size={16} />
             <span role={s.privacyWarning ? "alert" : undefined}>{notice}</span>
@@ -1188,14 +1191,11 @@ function ExtensionStatus({ s }: { s: RemoteSession }) {
     </div>
   );
 }
-
-/** 对方能用选定的防窥方式，设置也允许 */
 function privacyUsable(s: RemoteSession): boolean {
   return s.privacyState !== "unavailable" && s.privacyState !== "notAllowed";
 }
-
-/** 防窥模式现在怎么样。对方是 Mac 时不换虚拟显示器，开不了的原因也不一样 */
 function privacyHint(s: RemoteSession): string {
+  if (s.inputProtectionWarning) return t("privacy.inputProtectionRequired");
   const mac = s.hostPlatform === "mac";
   switch (s.privacyState) {
     case "unavailable":

@@ -2,7 +2,6 @@
 import type { Msg, Params } from "../lib/i18n.ts";
 
 const plural = (n: Params[string], one: string, many: string) => (Number(n) === 1 ? one : many);
-
 const en = {
   "app.title": "Rete",
 
@@ -792,6 +791,7 @@ const en = {
   "privacy.unavailable": "The selected privacy method is unavailable. Isolation requires the virtual display driver. On Windows 10 2004 or later, choose Privacy screen in Settings → This device on the host",
   "privacy.notAllowed": "Privacy mode is disabled on the remote computer",
   "privacy.notStarted": "Privacy mode is off. The remote screen may still be visible.",
+  "privacy.inputProtectionRequired": "The host blocks remote input until screen and local input protection are both active.",
   "privacy.note": "Someone at the remote computer can end privacy mode by disconnecting it from the network or restarting it",
   // The remote computer is a Mac: its displays are blanked and covered, no virtual display (see client/src-tauri/src/host/virtual_display/curtain.rs)
   "privacy.offMac": "Blanks all of the remote Mac's displays and disables its keyboard, mouse and trackpad, so only you can see and control it. Turns off by itself after you disconnect",

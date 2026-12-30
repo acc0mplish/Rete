@@ -65,6 +65,7 @@ import type { MicCapture, MicError } from "./mic";
 import type { CameraCapture, CameraError } from "./camera";
 import { disconnectParked, type PendingOpen } from "./hidden-close";
 import { ConnectionAttempt } from "./connection-attempt";
+import { INPUT_PROTECTION_REQUIRED_DETAIL, reportsInputProtectionRequired } from "./input-protection";
 import { extensionResolution, oriented, validVirtualLayout, type ExtensionChoice, type Orientation } from "./connection-form";
 import { watchLocalScreen } from "./local-screen";
 import { RemoteInput, type Locate } from "./input";
@@ -356,10 +357,10 @@ export class RemoteSession implements GamepadTarget {
   private appWindowClass: typeof ApplicationWindow | null = null;
   /** 对方的防窥模式（hello 之后对方会说）；对方不支持、还没说时为 null：不显示这个开关 */
   privacyState: PrivacyState | null = null;
-  /** 没能打开防窥的原因（英文技术信息） */
   privacyDetail: string | null = null;
   /** 提示防窥失败或只遮挡画面，用户无需打开菜单。单独提示，不覆盖其他问题。 */
   privacyWarning = false;
+  inputProtectionWarning = false;
   /** 要防窥模式（开关）：重连时在连接选项里带上，对方就一直保持防窥。跟着对方说的状态变 */
   privacyWanted = false;
   virtualDisplay: VirtualDisplayStatus | null = null;
@@ -793,9 +794,8 @@ export class RemoteSession implements GamepadTarget {
     this.micDetail = null;
     this.micOn = false;
     this.cameraState = this.cameraError = this.screenState = null;
-    this.privacyState = null;
-    this.privacyDetail = null;
-    this.privacyWarning = false;
+    this.privacyState = this.privacyDetail = null;
+    this.privacyWarning = this.inputProtectionWarning = false;
     this.extensionState = null;
     this.resetVirtualDisplays();
     this.extensionRotatable = this.extensionShared = false;
@@ -1053,6 +1053,7 @@ export class RemoteSession implements GamepadTarget {
     clearTimeout(this.viewTimer);
     if (this.sid !== null) this.command({ cmd: "disconnect", sid: this.sid });
     this.sid = null;
+    this.inputProtectionWarning = false;
     this.state = "closed";
     this.audio.disable();
     this.syncMic();
@@ -1063,7 +1064,6 @@ export class RemoteSession implements GamepadTarget {
     this.opening.clear();
     this.emit();
   }
-
   private onEvent(ev: SessionEvent) {
     switch (ev.type) {
       case "hello": {
@@ -1181,11 +1181,12 @@ export class RemoteSession implements GamepadTarget {
         if (this.mode !== "desktop") return;
         const requested = this.privacyState === null && this.privacyWanted;
         this.privacyState = ev.state;
-        this.privacyDetail = ev.detail;
+        this.privacyDetail = ev.detail === INPUT_PROTECTION_REQUIRED_DETAIL ? null : ev.detail;
+        this.inputProtectionWarning = reportsInputProtectionRequired(ev.state, ev.detail);
         // 开关跟着对方说的变：别的控制端打开 / 关掉了、没能打开，都以对方的为准
         this.privacyWanted = ev.state === "on" || ev.state === "screenOnly" || ev.state === "starting";
-        this.privacyWarning = (requested && !this.privacyWanted) || ev.state === "screenOnly"
-          || ev.state === "failed" || (ev.state === "unavailable" && !!ev.detail);
+        this.privacyWarning = !this.inputProtectionWarning && ((requested && !this.privacyWanted)
+          || ev.state === "screenOnly" || ev.state === "failed" || (ev.state === "unavailable" && !!this.privacyDetail));
         if (this.privacyWanted) this.setAnnotating(false);
         break;
       }
@@ -1270,6 +1271,7 @@ export class RemoteSession implements GamepadTarget {
       }
       case "closed":
         if (this.disposed) return;
+        this.inputProtectionWarning = false;
         this.clearQualityConnection();
         this.qualityReports = null;
         this.stopNative({ restoreCodec: false });
@@ -2300,7 +2302,6 @@ export class RemoteSession implements GamepadTarget {
     }
     this.emit();
   }
-
   /** 正在把本机麦克风发给对方 */
   get micLive(): boolean {
     return this.micCapturing && this.micState === "ready";
@@ -3099,7 +3100,6 @@ export class RemoteSession implements GamepadTarget {
     this.command({ cmd: "viewOnly", sid: this.sid, on });
     this.emit();
   }
-
   private applyViewOnly(on: boolean, newConnection = false) {
     if (on === this.viewOnly) return;
     this.invalidateFrameRates(!newConnection);
@@ -3117,9 +3117,9 @@ export class RemoteSession implements GamepadTarget {
       this.resumeClipboard = this.clipboardSync;
       this.clipboardSync = false;
       this.micEnabled = this.privacyWanted = this.hostMuteWanted = false;
-      this.micState = this.gamepadState = this.privacyState = this.hostMute = null;
+      this.micState = this.gamepadState = this.privacyState = this.privacyDetail = this.hostMute = null;
       this.resetVirtualDisplays(false);
-      this.hostMuteFailed = this.privacyWarning = false;
+      this.hostMuteFailed = this.privacyWarning = this.inputProtectionWarning = false;
       this.syncMic();
       if (this.notice?.kind === "androidNoInput" || this.notice?.kind === "gamepadUnavailable"
         || (this.notice?.kind === "missingPermissions" && !this.notice.screen)) this.notice = null;

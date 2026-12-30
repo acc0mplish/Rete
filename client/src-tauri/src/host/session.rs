@@ -25,8 +25,8 @@ use rete_link::host::{
 use rete_proto::MAX_STREAMS;
 use rete_proto::handshake::{ExtensionPosition, ExtensionResolution, SessionMode};
 use rete_proto::session::{
-    ByeReason, CameraState, DisplayInfo, ExtensionState, HostHello, HostMsg, InputEvent, MicState,
-    ModuleRefusal, Notice, PrivacyState, QualitySettings, StreamView, stricter_short,
+    ByeReason, CameraState, DisplayInfo, ExtensionState, HostHello, HostMsg, MicState, ModuleRefusal,
+    Notice, PrivacyState, QualitySettings, StreamView, stricter_short,
 };
 use anyhow::Result;
 use bytes::Bytes;
@@ -366,6 +366,8 @@ struct Desktop {
     display_changes: watch::Receiver<u64>,
     /// 告诉过控制端的防窥状态（一样的不再发）
     privacy_sent: Option<Privacy>,
+    input_epoch: Option<u64>,
+    protected_gamepad_active: bool,
     extension_sent: Option<(
         ExtensionState,
         Option<bool>,
@@ -521,6 +523,8 @@ impl Desktop {
             display_changes: screens.display_changes(),
             screens,
             privacy_sent: None,
+            input_epoch: None,
+            protected_gamepad_active: false,
             extension_sent: None,
             #[cfg(windows)]
             virtual_sent: None,
@@ -541,22 +545,6 @@ impl Desktop {
             awdl_told: false,
             presence,
         }
-    }
-
-    fn send_privacy(&mut self) -> Result<()> {
-        let Some(mut p) = self.screens.privacy() else {
-            return Ok(());
-        };
-        p.state = protection_guard::reportable(p.state);
-        if self.privacy_sent.as_ref() == Some(&p) {
-            return Ok(());
-        }
-        self.out.send(&HostMsg::Privacy {
-            state: p.state,
-            detail: p.detail.clone(),
-        })?;
-        self.privacy_sent = Some(p);
-        Ok(())
     }
 
     fn send_display_status(&mut self, state: Option<ExtensionState>) -> Result<()> {
@@ -945,6 +933,7 @@ impl Desktop {
         }
         if on {
             self.injector = None;
+            self.release_protected_gamepads();
             self.presence.deactivate();
             self.screens.release_control();
             self.clip = None;
@@ -1247,26 +1236,7 @@ impl Platform for Desktop {
                     device.push(jpeg);
                 }
             }
-            // 晚到太久的输入已经换成了"释放所有按键"。交给注入线程就返回：在这里等它注入完的话，
-            // 这期间 Pong、画面的确认、本机用户的断开都处理不了（见 input::thread）
-            Request::Input(mut events) => {
-                // 手柄不经过注入线程（那里可能正慢慢地输入一长段文字），直接交给虚拟手柄；"释放所有按键"两边都要
-                if gamepad::involves_gamepads(&events) {
-                    self.gamepads.handle(&events);
-                    events.retain(|e| {
-                        !matches!(
-                            e,
-                            InputEvent::Gamepad { .. } | InputEvent::GamepadRemoved { .. }
-                        )
-                    });
-                }
-                if !events.is_empty() {
-                    let displays = self.stream_displays();
-                    if let Some(injector) = &mut self.injector {
-                        injector.handle(events, &displays);
-                    }
-                }
-            }
+            Request::Input(events) => self.deliver_input(events)?,
             Request::Settings(s) => {
                 self.settings = s;
                 self.sync_video().await;
@@ -1536,7 +1506,7 @@ impl Platform for Desktop {
                 }
             }
             Tick::Privacy => {
-                self.send_privacy()?;
+                self.refresh_input_protection()?;
                 self.sync_annotations(false)?;
             }
             Tick::Gamepad => {
@@ -1590,6 +1560,7 @@ impl Platform for Desktop {
         if let Some(injector) = &mut self.injector {
             injector.cancel();
         }
+        self.release_protected_gamepads();
         #[cfg(target_os = "linux")]
         {
             self.sharing = None;
@@ -1755,7 +1726,7 @@ mod tests {
             Request::Audio(true),
             Request::Mic(true),
             Request::Camera(1),
-            Request::Input(vec![InputEvent::ReleaseAll]),
+            Request::Input(vec![rete_proto::session::InputEvent::ReleaseAll]),
         ] {
             desktop.request(request).await.unwrap();
         }

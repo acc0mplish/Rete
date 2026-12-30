@@ -28,6 +28,7 @@
 //!   密钥和配对码加密保存（见 [`secret`]）。
 
 pub(crate) mod env_compat;
+mod input_protection;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
@@ -205,6 +206,8 @@ pub struct Settings {
     pub usb_keyboard_mouse: bool,
     /// 防窥权限和连接时的默认行为，运行中以 `host::virtual_display` 为准。
     pub privacy_policy: PrivacyPolicy,
+    /// Local host requirement for verified input protection.
+    pub require_input_protection: bool,
     /// Windows：用屏保遮住原桌面，不切换到虚拟显示器。和是否允许防窥是两件事。
     #[cfg(windows)]
     pub privacy_saver: bool,
@@ -264,6 +267,7 @@ impl Default for Settings {
             #[cfg(windows)]
             usb_keyboard_mouse: true,
             privacy_policy: PrivacyPolicy::Manual,
+            require_input_protection: false,
             #[cfg(windows)]
             privacy_saver: crate::host::virtual_display::saver::supported(),
             #[cfg(windows)]
@@ -420,17 +424,7 @@ pub fn settings() -> &'static Settings {
         let Some(path) = path() else {
             return Settings::default();
         };
-        match std::fs::read_to_string(&path) {
-            Ok(text) => parse(&text).unwrap_or_else(|e| {
-                error!("{}: {e:#}; using the defaults", path.display());
-                Settings::default()
-            }),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Settings::default(),
-            Err(e) => {
-                error!("can't read {}: {e}; using the defaults", path.display());
-                Settings::default()
-            }
-        }
+        input_protection::load(&path, std::fs::read_to_string(&path))
     });
     &SETTINGS
 }
@@ -447,6 +441,7 @@ fn parse(text: &str) -> Result<Settings> {
     let doc: DocumentMut = text.parse()?;
     let mut s = Settings {
         server: configured_server(&doc).to_owned(),
+        require_input_protection: input_protection::required(&doc),
         ..Settings::default()
     };
     if let Some(v) = doc.get("server_fp").and_then(|v| v.as_str()) {
@@ -970,6 +965,7 @@ fn regenerate(before: Option<&str>) -> Result<DocumentMut> {
     let Some(old) = before.and_then(|t| t.parse::<DocumentMut>().ok()) else {
         return Ok(doc);
     };
+    input_protection::preserve(&old, &mut doc);
     // 服务器设置：丢了的话本机就连不上原来的服务器了
     if let Some(v) = old
         .get("server")

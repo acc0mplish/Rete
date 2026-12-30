@@ -136,6 +136,7 @@ impl Default for Mode {
 pub struct Privacy {
     pub state: PrivacyState,
     pub detail: Option<String>,
+    pub(super) input_epoch: u64,
 }
 
 struct Hub {
@@ -192,6 +193,7 @@ struct Wanted {
     failed: Option<String>,
     /// 防窥开着（已经隔离或盖住了，由管理线程设置）
     on: bool,
+    privacy_cycle: u64,
     /// 能用虚拟显示器（每个会话加入时重新看一次：可能刚装上驱动）
     usable: bool,
     /// Windows 设置里选了隐私屏保，下次打开防窥时生效。
@@ -280,6 +282,9 @@ impl Wanted {
                     Some("disconnect the wireless display before using the privacy screen".into());
                 return;
             }
+        }
+        if on && !self.privacy(now) {
+            self.begin_privacy_cycle();
         }
         self.failed = None;
         self.linger = None;
@@ -610,43 +615,21 @@ static HUB: LazyLock<Hub> = LazyLock::new(|| Hub {
     privacy: watch::Sender::new(Privacy {
         state: PrivacyState::Unavailable,
         detail: None,
+        input_epoch: 0,
     }),
     displays: watch::Sender::new(0),
 });
 
-fn privacy_status(w: &Wanted, now: Instant) -> Privacy {
-    let (state, detail) = if w.policy == PrivacyPolicy::Disabled {
-        (PrivacyState::NotAllowed, None)
-    } else if !w.privacy_possible(now) {
-        (PrivacyState::Unavailable, w.failed.clone())
-    } else if w.privacy(now) {
-        let state = match w.on {
-            false => PrivacyState::Starting,
-            #[cfg(windows)]
-            true if w.active_saver && w.screen_only => PrivacyState::ScreenOnly,
-            true => PrivacyState::On,
-        };
-        (state, None)
-    } else if let Some(d) = &w.failed {
-        (PrivacyState::Failed, Some(d.clone()))
-    } else {
-        (PrivacyState::Off, None)
-    };
-    Privacy { state, detail }
-}
+mod input_protection;
+mod teardown;
+use input_protection::privacy_status;
+pub(super) use input_protection::ProtectedInput;
+#[cfg(test)]
+pub(super) use input_protection::update as update_input_protection;
 
-/// 按现在想要的、管理线程报告的，更新发给控制端的状态
+/// Publish the privacy state before notifying display consumers.
 fn publish(w: &Wanted) {
-    let p = privacy_status(w, Instant::now());
-    let changed = HUB.privacy.send_if_modified(|old| {
-        let changed = *old != p;
-        *old = p;
-        changed
-    });
-    if changed {
-        // 防窥也会改变扩展屏的可用性
-        displays_changed();
-    }
+    HUB.publish_privacy(w);
 }
 
 fn displays_changed() {
@@ -663,19 +646,17 @@ fn fail_extension() {
 
 /// 防窥没能打开（由管理线程调用）：不再要它，告诉控制端为什么
 #[cfg(any(windows, target_os = "macos"))]
-fn fail(detail: String) {
+fn fail(cycle: u64, detail: String) {
     let mut w = HUB.wants.lock().unwrap();
-    failed(&mut w, detail);
-}
-
-#[cfg(any(windows, target_os = "macos"))]
-fn failed(w: &mut Wanted, detail: String) {
+    if !w.current_privacy(cycle) {
+        return;
+    }
     tracing::warn!("privacy mode failed: {detail}");
     w.holders.clear();
     w.linger = None;
     w.on = false;
     w.failed = Some(detail);
-    publish(w);
+    publish(&w);
 }
 
 /// 一个会话对虚拟显示器的需要（见模块说明）。丢掉时离开
@@ -709,7 +690,7 @@ pub fn join(session_id: u64) -> Lease {
     }
     #[cfg(target_os = "macos")]
     {
-        w.curtain = privacy;
+        w.set_curtain_available(privacy);
     }
     #[cfg(windows)]
     if (usable || saver::supported()) && !w.running {
@@ -1003,7 +984,7 @@ pub fn shutdown() {
     if !w.running {
         return;
     }
-    w.stopping = true;
+    HUB.stop_privacy(&mut w);
     w.poke();
     let _ = HUB
         .wake

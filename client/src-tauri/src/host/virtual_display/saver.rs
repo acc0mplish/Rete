@@ -6,7 +6,7 @@ mod cover;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use rete_proto::files::MAX_CLIPBOARD_PNG;
 use anyhow::{Context, Result, ensure};
@@ -14,6 +14,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 
 use super::{HUB, block::Blocker, manager, publish};
+use super::input_protection::protection_transition::SaverProtection;
 use crate::host::{desktop, input, power};
 use crate::{clipboard, config};
 
@@ -75,7 +76,7 @@ fn load_image(path: &Path) -> Option<arboard::ImageData<'static>> {
 
 /// 管理线程在这里运行窗口的消息循环，期间不走 VDD 的计划，不改显示设置。
 /// 退出本函数（包括中途出错）就销毁所有窗口、卸下键鼠钩子；进程异常退出时由 Windows 回收。
-pub(super) fn run() -> Result<()> {
+pub(super) fn run(cycle: u64) -> Result<()> {
     ensure!(
         supported(),
         "the privacy screen requires Windows 10 2004 or later"
@@ -89,12 +90,21 @@ pub(super) fn run() -> Result<()> {
         "unlock Windows before using the privacy screen"
     );
     let mut cover = cover::Cover::new(image)?;
-    let mut blocker: Option<Blocker> = None;
+    let mut protection = SaverProtection::new(|active, screen_only| {
+        let mut w = HUB.wants.lock().unwrap();
+        let on = active && w.active_saver && w.current_privacy(cycle);
+        let screen_only = on && screen_only;
+        if w.on != on || w.screen_only != screen_only {
+            w.on = on;
+            w.screen_only = screen_only;
+            publish(&w);
+        }
+    });
     let mut wake = true;
     loop {
         let connected = {
             let w = HUB.wants.lock().unwrap();
-            if !w.wants_saver(Instant::now()) {
+            if !w.active_saver || !w.current_privacy(cycle) {
                 break;
             }
             !w.holders.is_empty()
@@ -105,31 +115,25 @@ pub(super) fn run() -> Result<()> {
         // 低级钩子拿不到 HID 设备身份。只有本机同意、普通桌面有控制端且设备就绪时才撤钩子。
         // 设备掉线、等待重连或切换到安全桌面时恢复拦截。探测和装卸钩子都不能持有 HUB 锁。
         let screen_only = prefer_usb && connected && active && input::usb_ready();
-        if screen_only {
-            blocker = None;
-        } else if let Some(b) = &blocker {
-            ensure!(b.running(), "the local input hooks stopped");
-        } else {
-            blocker = Some(Blocker::start()?);
-        }
-        if active {
-            cover.refresh()?;
-            if wake {
-                // 先盖住再唤醒：重连时也要采集原来的桌面。
-                power::wake_display();
-                wake = false;
-            }
-        }
-        {
-            let mut w = HUB.wants.lock().unwrap();
-            if !w.wants_saver(Instant::now()) {
-                break;
-            }
-            if w.on != active || w.screen_only != screen_only {
-                w.on = active;
-                w.screen_only = screen_only;
-                publish(&w);
-            }
+        protection.transition(
+            active,
+            screen_only,
+            Blocker::start,
+            |b| {
+                ensure!(b.running(), "the local input hooks stopped");
+                Ok(())
+            },
+            || {
+                cover.refresh()?;
+                if wake {
+                    power::wake_display();
+                    wake = false;
+                }
+                Ok(())
+            },
+        )?;
+        if !HUB.wants.lock().unwrap().current_privacy(cycle) {
+            break;
         }
         manager::wait(Duration::from_millis(100));
     }

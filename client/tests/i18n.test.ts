@@ -174,7 +174,7 @@ test("Korean base keys match English and new dictionaries have no overlap", () =
   assert.deepEqual(Object.keys(ko).sort(), Object.keys(en).sort());
   const seen = new Set<string>();
   for (const [dictionary, count] of [
-    [koSession, 63], [koControls, 63], [koMedia, 73], [koDisplay, 71],
+    [koSession, 63], [koControls, 63], [koMedia, 73], [koDisplay, 72],
   ] as const) {
     assert.equal(Object.keys(dictionary).length, count);
     for (const [key, message] of Object.entries(dictionary)) {

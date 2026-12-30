@@ -20,6 +20,10 @@ use rete_proto::session::{DisplayInfo, InputEvent};
 use tracing::warn;
 
 use super::Injector;
+use crate::host::virtual_display::ProtectedInput;
+
+#[path = "protected_delivery.rs"]
+mod protected_delivery;
 
 /// 排着还没注入完的输入最多占这么多字节（见 [`cost`]）。平时线程跟得上，排着的不到一批；
 /// 只有文字输得慢的时候才会排起来
@@ -61,6 +65,7 @@ enum Job {
         displays: Vec<DisplayInfo>,
         /// 这一批的 [`cost`]
         cost: usize,
+        protection: Option<ProtectedInput>,
     },
     ReleaseAll,
 }
@@ -130,7 +135,17 @@ impl InjectorThread {
 
     /// 把一批输入排给注入线程，不等它注入。`displays`：现在每一路画面对应的显示器（第 `i` 项是第 `i` 路，
     /// 坐标换算用，见 [`display_for`]），不能是空的
+    #[cfg(any(test, windows))]
     pub fn handle(&mut self, events: Vec<InputEvent>, displays: &[DisplayInfo]) {
+        self.handle_protected(events, displays, None);
+    }
+
+    pub(in crate::host) fn handle_protected(
+        &mut self,
+        events: Vec<InputEvent>,
+        displays: &[DisplayInfo],
+        protection: Option<ProtectedInput>,
+    ) {
         if self.tx.is_none() || displays.is_empty() {
             return;
         }
@@ -156,6 +171,7 @@ impl InjectorThread {
             events,
             displays: displays.to_vec(),
             cost,
+            protection,
         });
     }
 
@@ -221,8 +237,11 @@ fn run<I: Inject>(mut injector: I, jobs: mpsc::Receiver<Job>, shared: &Shared) {
                 events,
                 displays,
                 cost,
+                protection,
             } => {
-                inject(&mut injector, &events, &displays, shared);
+                protected_delivery::inject(
+                    &mut injector, &events, &displays, shared, protection.as_ref(),
+                );
                 shared.queued.fetch_sub(cost, Ordering::AcqRel);
             }
             Job::ReleaseAll => injector.release_all(),
@@ -241,41 +260,9 @@ fn display_for<'a>(event: &InputEvent, displays: &'a [DisplayInfo]) -> &'a Displ
     displays.get(stream).unwrap_or(&displays[0])
 }
 
-/// 注入一批输入。太长的文字（见 [`TEXT_PIECE`]）分成小段，会话结束了就不再往下输
-fn inject<I: Inject>(
-    injector: &mut I,
-    events: &[InputEvent],
-    displays: &[DisplayInfo],
-    shared: &Shared,
-) {
-    for event in events {
-        if shared.closed.load(Ordering::Acquire) {
-            return;
-        }
-        let display = display_for(event, displays);
-        let InputEvent::Text { text } = event else {
-            injector.handle(std::slice::from_ref(event), display);
-            continue;
-        };
-        let mut rest = text.as_str();
-        while !rest.is_empty() {
-            if shared.closed.load(Ordering::Acquire) {
-                return;
-            }
-            let end = rest
-                .char_indices()
-                .nth(TEXT_PIECE)
-                .map_or(rest.len(), |(at, _)| at);
-            let (piece, tail) = rest.split_at(end);
-            if piece.len() == text.len() {
-                injector.handle(std::slice::from_ref(event), display);
-            } else {
-                injector.handle(&[InputEvent::Text { text: piece.into() }], display);
-            }
-            rest = tail;
-        }
-    }
-}
+#[cfg(test)]
+#[path = "protected_delivery_tests.rs"]
+mod protected_delivery_tests;
 
 #[cfg(test)]
 mod tests {
@@ -284,7 +271,7 @@ mod tests {
     use super::*;
 
     #[derive(Debug, PartialEq)]
-    enum Call {
+    pub(super) enum Call {
         Input(Vec<InputEvent>),
         ReleaseAll,
     }
@@ -307,14 +294,14 @@ mod tests {
     }
 
     /// 注入器那边发生了什么，什么时候让它注入完一批
-    struct Probe {
+    pub(super) struct Probe {
         calls: mpsc::Receiver<Call>,
         permits: mpsc::Sender<()>,
     }
 
     impl Probe {
         /// 注入器接下来做的事
-        fn next(&self) -> Call {
+        pub(super) fn next(&self) -> Call {
             self.calls
                 .recv_timeout(Duration::from_secs(5))
                 .expect("the injector wasn't called")
@@ -326,14 +313,14 @@ mod tests {
         }
 
         /// 让注入器注入完 `n` 批
-        fn permit(&self, n: usize) {
+        pub(super) fn permit(&self, n: usize) {
             for _ in 0..n {
                 self.permits.send(()).unwrap();
             }
         }
 
         /// 注入线程结束了（注入器被丢掉了）
-        fn ended(&self) -> bool {
+        pub(super) fn ended(&self) -> bool {
             matches!(
                 self.calls.recv_timeout(Duration::from_secs(5)),
                 Err(mpsc::RecvTimeoutError::Disconnected)
@@ -341,7 +328,7 @@ mod tests {
         }
     }
 
-    fn start() -> (InjectorThread, Probe) {
+    pub(super) fn start() -> (InjectorThread, Probe) {
         let (calls_tx, calls) = mpsc::channel();
         let (permits, permits_rx) = mpsc::channel();
         let thread = InjectorThread::spawn(move || Slow {
@@ -351,7 +338,7 @@ mod tests {
         (thread, Probe { calls, permits })
     }
 
-    fn display() -> DisplayInfo {
+    pub(super) fn display() -> DisplayInfo {
         DisplayInfo {
             index: 0,
             name: "test".into(),
@@ -363,11 +350,11 @@ mod tests {
         }
     }
 
-    fn text(s: &str) -> InputEvent {
+    pub(super) fn text(s: &str) -> InputEvent {
         InputEvent::Text { text: s.into() }
     }
 
-    fn key(code: &str, down: bool) -> InputEvent {
+    pub(super) fn key(code: &str, down: bool) -> InputEvent {
         InputEvent::Key {
             code: code.into(),
             down,

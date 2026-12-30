@@ -58,6 +58,7 @@ export const koDisplay = {
   "privacy.unavailable": "선택한 프라이버시 방식을 사용할 수 없습니다. 격리에는 가상 디스플레이 드라이버가 필요합니다. Windows 10 버전 2004 이상에서는 호스트의 설정 → 이 기기에서 프라이버시 화면을 선택하세요.",
   "privacy.notAllowed": "원격 컴퓨터에서 프라이버시 모드가 비활성화되어 있습니다.",
   "privacy.notStarted": "프라이버시 모드가 꺼져 있습니다. 원격 화면이 계속 보일 수 있습니다.",
+  "privacy.inputProtectionRequired": "호스트의 화면과 로컬 입력이 모두 보호될 때까지 원격 입력이 차단됩니다.",
   "privacy.note": "원격 컴퓨터 앞에 있는 사람이 네트워크 연결을 끊거나 컴퓨터를 다시 시작하면 프라이버시 모드를 종료할 수 있습니다.",
   "privacy.offMac": "원격 Mac의 모든 디스플레이를 가리고 키보드, 마우스, 트랙패드를 비활성화해 나만 화면을 보고 제어할 수 있게 합니다. 연결을 종료하면 자동으로 꺼집니다.",
   "privacy.startingMac": "켜는 중",

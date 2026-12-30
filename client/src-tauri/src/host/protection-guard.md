@@ -34,3 +34,20 @@ display lock. A protected reconnect that drops again keeps its own linger
 through the new wait. A view-only session or a manual desktop that declines
 privacy vetoes the previous lock without inheriting its linger, even if the
 new session disconnects before cleanup.
+
+## Required desktop input protection
+
+Set `require_input_protection = true` to require confirmed privacy for ordinary
+desktop input. The default is false. The requirement neither enables privacy
+nor grants access. View-only, application and dedicated extension sessions
+retain their own input rules. Only `On` confirms protection. Denials use
+`HostMsg::Privacy` with the known state and detail `input-protection-required`.
+An unsupported or unknown state is reported as unavailable. A disabled
+privacy policy remains `NotAllowed`.
+
+The privacy watch carries a loss epoch. A session observes loss before handling
+fresh input, neutralizes gamepads and queues key release. The input worker
+rechecks the epoch and state before each adapter call and each text piece.
+An in-flight synchronous adapter call can finish. Reacquiring protection only
+authorizes fresh requests. Release commands and disconnect cleanup bypass the
+requirement.

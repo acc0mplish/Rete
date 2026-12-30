@@ -752,30 +752,29 @@ fn usable_displays(
 }
 
 /// 防窥（见 [`super::curtain`]）：要开着就打开，不要了就关掉（恢复原样）；黑窗口盖上了才算开着
-fn follow_privacy(curtain: &mut Option<(Curtain, Instant)>, wanted: bool, now: Instant) {
-    if !wanted {
-        *curtain = None;
-    } else if curtain.is_none() {
+fn follow_privacy(curtain: &mut Option<(Curtain, Instant)>, request: Option<u64>, now: Instant) {
+    let Some(cycle) = request else {
+        HUB.release_protection(curtain);
+        return;
+    };
+    if curtain.is_none() {
         match Curtain::start() {
             Ok(c) => *curtain = Some((c, now)),
-            Err(e) => super::fail(crate::host::capture::wire_detail(&e)),
+            Err(e) => super::fail(cycle, crate::host::capture::wire_detail(&e)),
         }
     }
     if let Some((c, since)) = curtain
         && !c.ready()
         && now.duration_since(*since) > COVER_WAIT
     {
-        *curtain = None;
-        super::fail("the black windows over the local displays didn't show up".into());
+        super::fail(cycle, "the black windows over the local displays didn't show up".into());
+        HUB.release_protection(curtain);
+        return;
     }
     let on = curtain.as_ref().is_some_and(|(c, _)| c.ready());
     let mut w = HUB.wants.lock().unwrap();
-    if w.on != on {
-        w.on = on;
-        if on {
-            info!("privacy mode is on");
-        }
-    }
+    let ready = on && w.curtain;
+    w.confirm_protection(cycle, ready);
     super::publish(&w);
 }
 
@@ -806,7 +805,7 @@ fn run() {
             let mut w = HUB.wants.lock().unwrap();
             // "辅助功能"权限可能在会话中途给了、收回了
             if w.curtain != can {
-                w.curtain = can;
+                w.set_curtain_available(can);
                 super::publish(&w);
             }
             let privacy = w.privacy(now) && !w.stopping;
@@ -815,7 +814,7 @@ fn run() {
                 !w.sessions.is_empty(),
                 w.ready,
                 w.stopping,
-                privacy,
+                privacy.then_some(w.privacy_cycle),
                 w.extending() && !w.stopping && !privacy,
                 w.extension_layout,
                 w.placement_pending,

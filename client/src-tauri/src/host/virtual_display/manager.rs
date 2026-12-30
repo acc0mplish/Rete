@@ -16,7 +16,7 @@ use super::block::Blocker;
 use super::restore_guard::{Purpose, isolation_lost, recovery_pending, revoke_isolation};
 use super::plan::{Capture, Plan, Step, Wants};
 use super::{
-    ExtensionLayout, ExtensionResolution, HUB, Mode, device, displays_changed as bump, fail, gpu,
+    ExtensionLayout, ExtensionResolution, HUB, Mode, device, displays_changed as bump, gpu,
     saver, topology,
 };
 use crate::host::{capture, desktop, dpi_aware};
@@ -64,7 +64,7 @@ fn run() {
         let now = Instant::now();
         let (
             wants,
-            generation,
+            (generation, cycle),
             authority,
             stopping,
             layout,
@@ -104,7 +104,7 @@ fn run() {
             });
             (
                 wants,
-                w.restore_generation,
+                (w.restore_generation, w.privacy_cycle),
                 w.desktop_authority(&w.controls.desktops, now),
                 w.stopping,
                 w.extension_layout,
@@ -128,20 +128,14 @@ fn run() {
         if requested.is_none() || !live {
             layout_wait = None;
         }
-        if !wants.privacy || !usable {
-            blocker = None;
+        if (!wants.privacy || !usable) && blocker.is_some() {
+            HUB.release_protection(&mut blocker);
+            continue;
         }
+        let fail = |detail| super::fail(cycle, detail);
         if screen && !plan.isolated {
-            let result = dpi_aware(saver::run);
-            let mut w = HUB.wants.lock().unwrap();
-            w.on = false;
-            w.screen_only = false;
-            if let Err(e) = result
-                && w.wants_saver(Instant::now())
-            {
-                super::failed(&mut w, capture::wire_detail(&e));
-            } else {
-                super::publish(&w);
+            if let Err(e) = dpi_aware(|| saver::run(cycle)) {
+                fail(capture::wire_detail(&e));
             }
             continue;
         }
@@ -164,6 +158,7 @@ fn run() {
         }
         if blocker.as_ref().is_some_and(|b| !b.running()) {
             fail("the local input hooks stopped".into());
+            HUB.release_protection(&mut blocker);
             continue;
         }
         desktop::follow();
@@ -176,7 +171,7 @@ fn run() {
         if isolation_lost(&plan, wants.privacy, enabled) {
             let available = device::usable();
             let mut w = HUB.wants.lock().unwrap();
-            if w.restore_generation == generation && !w.active_saver {
+            if w.restore_generation == generation && w.privacy_cycle == cycle && !w.active_saver {
                 revoke_isolation(&mut w, available);
                 super::publish(&w);
             }
@@ -643,13 +638,8 @@ fn run() {
                 bump();
             }
             let on = wants.privacy && plan.isolated && step == Step::Idle
-                && w.privacy(now) && !w.active_saver;
-            if w.on != on {
-                w.on = on;
-                if on {
-                    info!("privacy mode is on");
-                }
-            }
+                && !w.active_saver && blocker.as_ref().is_some_and(Blocker::running);
+            w.confirm_protection(cycle, on);
             super::publish(&w);
             if stopping && step == Step::Idle {
                 break;
@@ -664,11 +654,11 @@ fn run() {
         };
         wait(period);
     }
-    drop(blocker);
+    HUB.release_protection(&mut blocker);
+    let usable = device::usable();
     let mut w = HUB.wants.lock().unwrap();
     w.running = false;
-    w.on = false;
-    w.set_usable(device::usable());
+    w.set_usable(usable);
     super::publish(&w);
     HUB.wake.notify_all();
     info!("virtual display manager stopped");
