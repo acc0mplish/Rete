@@ -47,6 +47,7 @@ import { RetiredInventory } from "./RetiredInventory.tsx";
 import { SelectedVersions } from "./SelectedVersions.tsx";
 import { TeamBook, teamBookTarget } from "./TeamBook.tsx";
 import { invalidateTeamBooks } from "./teamBookInvalidation.ts";
+import { WorkspaceLanguage } from "./workspaceLanguage.ts";
 import {
   FEATURE_UNAVAILABLE, REPORT_MODE_UNAVAILABLE, matchesFeaturePage, matchesReportModePage,
   policyFilterBlocked, shouldClearAssignmentSelection, shouldClearPolicySelection, shouldClearVersionSourceSelection, validatePolicyPage,
@@ -678,12 +679,13 @@ function ConsoleSession({
   </>;
 
   const concealed = !!liveSession && (!!blocked || (liveSession.kind === "ready" && liveSession.refreshing));
-  return <>
+  return <WorkspaceLanguage.Provider value={workspaceAccount ? workspaceLang : null}>
     {concealed && <div className="rete-ms">
       <main className="rete-ms-main" style={{ gridColumn: "1 / -1" }}>{login(loginState)}</main>
     </div>}
     <div className={workspaceAccount ? "rete-ms rete-ms--role-workspace" : "rete-ms"} hidden={concealed}
-      inert={concealed} style={concealed ? { display: "none" } : undefined}>
+      inert={concealed} lang={workspaceAccount ? workspaceLang : undefined}
+      style={concealed ? { display: "none" } : undefined}>
       {workspaceAccount ? (
         <RoleWorkspaceSidebar account={workspaceAccount} route={route} labels={workspaceLabels} onNavigate={go} />
       ) : (
@@ -857,7 +859,7 @@ function ConsoleSession({
         </main>
       </div>
     </div>
-  </>;
+  </WorkspaceLanguage.Provider>;
 }
 
 type PendingReceipt = ReceiptOperation & { responseLost: boolean };

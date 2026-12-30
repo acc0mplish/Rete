@@ -1,6 +1,7 @@
 import { Children, useId, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import "./organizationNavigation.css";
+import { useWorkspaceLanguage } from "./workspaceLanguage.ts";
 
 const labels = {
   asset: "설치본 찾기",
@@ -17,11 +18,30 @@ const labels = {
 
 type Destination = keyof typeof labels;
 
+const englishLabels: Record<Destination, string> = {
+  asset: "Find installations",
+  health: "Worksite & group status",
+  review: "Worksite review",
+  onboarding: "Awaiting first report",
+  retired: "Retired devices",
+  enrollment: "Enrollment audit",
+  members: "Member visibility scope",
+  receipts: "Classification results",
+  service: "Service audit",
+  overview: "Session & management scope",
+};
+
 const groups = [
   { label: "기기 관리", destinations: ["asset", "health", "review"] },
   { label: "등록 관리", destinations: ["onboarding", "retired", "enrollment"] },
   { label: "권한과 이력", destinations: ["members", "receipts", "service", "overview"] },
 ] as const;
+
+const englishGroupLabels: Record<(typeof groups)[number]["label"], string> = {
+  "기기 관리": "Device management",
+  "등록 관리": "Registration management",
+  "권한과 이력": "Permissions & history",
+};
 
 function focusAndScroll(element: HTMLElement) {
   const controls = element.closest(".rete-ms-body")?.querySelector(".rete-ms-controls");
@@ -37,6 +57,10 @@ export function useOrganizationNavigation(
   panels: Readonly<Record<Exclude<Destination, "overview">, ReactNode>>,
   allowed: boolean,
 ) {
+  const language = useWorkspaceLanguage();
+  const english = language === "en";
+  const destinationLabel = (key: Destination) => (english ? englishLabels[key] : labels[key]);
+  const groupLabel = (label: (typeof groups)[number]["label"]) => (english ? englishGroupLabels[label] : label);
   const id = useId();
   const [active, setActive] = useState<Destination | null>(null);
   const available = new Set(
@@ -63,19 +87,19 @@ export function useOrganizationNavigation(
   }
 
   const navigation = showNavigation && (
-    <nav className="org-jumps" aria-label="조직 업무 바로가기" data-testid="org-jumps">
+    <nav className="org-jumps" aria-label={english ? "Organization task shortcuts" : "조직 업무 바로가기"} data-testid="org-jumps">
       {groups.map(group => {
         const destinations = group.destinations.filter(canJump);
         if (destinations.length === 0) return null;
         return (
           <div key={group.label} className="org-jumps__group">
-            <h2>{group.label}</h2>
+            <h2>{groupLabel(group.label)}</h2>
             <div className="org-jumps__links">
               {destinations.map(key => (
                 <button key={key} id={jumpId(key)} type="button" className="org-jumps__link"
                   data-testid={`org-jump-${key}`} aria-controls={targetId(key)}
                   aria-current={active === key ? "location" : undefined} onClick={() => jump(key)}>
-                  {labels[key]}
+                  {destinationLabel(key)}
                 </button>
               ))}
             </div>
@@ -89,12 +113,12 @@ export function useOrganizationNavigation(
     if (key !== "overview" && !available.has(key)) return null;
     return (
       <div key={key} id={targetId(key)} className="org-destination" data-testid={`org-target-${key}`}
-        tabIndex={-1} role="group" aria-label={labels[key]}>
+        tabIndex={-1} role="group" aria-label={destinationLabel(key)}>
         {active === key && canJump(key) && (
           <div className="org-destination__bar">
             <button type="button" className="org-jumps__return" data-testid="org-return"
               onClick={() => returnToJump(key)}>
-              업무 목록으로
+              {english ? "Back to task list" : "업무 목록으로"}
             </button>
           </div>
         )}

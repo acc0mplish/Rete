@@ -4,6 +4,7 @@ import { useOrganizationNavigation } from "./OrganizationNavigation.tsx";
 import { OrganizationAccess, useOrganizationAccessEnabled } from "./OrganizationAccess.tsx";
 import { TeamPanel, useTeamPanelEnabled } from "./teams/TeamPanel.tsx";
 import { DevicePanel, useDevicePanelEnabled } from "./scopedDevices/DevicePanel.tsx";
+import { useWorkspaceLanguage } from "./workspaceLanguage.ts";
 import "./organization.css";
 const KST_TIME_ZONE = "Asia/Seoul";
 
@@ -30,6 +31,29 @@ function formatKoreanDateTime(iso: string): string | null {
   return `${part("year")}년 ${part("month")}월 ${part("day")}일 (${part("weekday")}) ${hour}:${minute} KST`;
 }
 
+const englishDateTimeFormatter = new Intl.DateTimeFormat("en-US", {
+  timeZone: KST_TIME_ZONE,
+  year: "numeric",
+  month: "short",
+  day: "numeric",
+  weekday: "short",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+
+function formatEnglishDateTime(iso: string): string | null {
+  const parsed = Date.parse(iso);
+  if (!Number.isFinite(parsed)) return null;
+  const parts = englishDateTimeFormatter.formatToParts(new Date(parsed));
+  const part = (type: Intl.DateTimeFormatPartTypes): string =>
+    parts.find(entry => entry.type === type)?.value ?? "";
+  const hour = part("hour");
+  const minute = part("minute");
+  if (!hour || !minute) return null;
+  return `${part("month")} ${part("day")}, ${part("year")} (${part("weekday")}) ${hour}:${minute} KST`;
+}
+
 const ROLE_LABELS: Readonly<Record<string, string>> = {
   owner: "조직 관리자",
   admin: "조직 관리자",
@@ -38,10 +62,19 @@ const ROLE_LABELS: Readonly<Record<string, string>> = {
   viewer: "기기 조회자",
 };
 
-function roleLabel(role: string): string {
+const ENGLISH_ROLE_LABELS: Readonly<Record<string, string>> = {
+  owner: "Organization admin",
+  admin: "Organization admin",
+  manager: "Organization admin",
+  member: "Organization member",
+  viewer: "Device viewer",
+};
+
+function roleLabel(role: string, english: boolean): string {
   const trimmed = role.trim();
-  if (!trimmed) return "역할 미지정";
-  return ROLE_LABELS[trimmed.toLowerCase()] ?? trimmed;
+  if (!trimmed) return english ? "Unassigned role" : "역할 미지정";
+  const labels = english ? ENGLISH_ROLE_LABELS : ROLE_LABELS;
+  return labels[trimmed.toLowerCase()] ?? trimmed;
 }
 
 function roleTone(role: string): string {
@@ -66,9 +99,23 @@ const PERMISSIONS: readonly {
   readonly key: keyof ManagementSession["permissions"];
   readonly label: string;
   readonly description: string;
+  readonly englishLabel: string;
+  readonly englishDescription: string;
 }[] = [
-  { key: "clients", label: "설치본 조회", description: "허용 범위 안의 설치본 목록과 상세를 조회합니다." },
-  { key: "organization", label: "조직 정보 조회", description: "조직명, 현재 세션, 관리 범위를 조회합니다." },
+  {
+    key: "clients",
+    label: "설치본 조회",
+    description: "허용 범위 안의 설치본 목록과 상세를 조회합니다.",
+    englishLabel: "View installs",
+    englishDescription: "View the list and details of installs within the allowed scope.",
+  },
+  {
+    key: "organization",
+    label: "조직 정보 조회",
+    description: "조직명, 현재 세션, 관리 범위를 조회합니다.",
+    englishLabel: "View organization information",
+    englishDescription: "View the organization name, current session, and management scope.",
+  },
 ];
 
 interface ErrorCopy {
@@ -254,12 +301,13 @@ function OrganizationError({ error, onRetry }: { readonly error: InventoryError;
 }
 
 function ScopeList({
-  heading, icon, count, emptyText, children,
+  heading, icon, count, emptyText, english, children,
 }: {
   readonly heading: string;
   readonly icon: IconName;
   readonly count: number;
   readonly emptyText: string;
+  readonly english: boolean;
   readonly children: ReactNode;
 }) {
   return (
@@ -269,7 +317,7 @@ function ScopeList({
           <span className="org-subhead__icon"><Icon name={icon} /></span>
           {heading}
         </h3>
-        <span className="org-count" aria-label={`${count}개`}>{count}</span>
+        <span className="org-count" aria-label={english ? `${count} items` : `${count}개`}>{count}</span>
       </div>
       {count === 0 ? (
         <p className="org-empty">{emptyText}</p>
@@ -298,6 +346,8 @@ function OrganizationContent({
   readonly assetLookup: ReactNode;
   readonly trustRollout: ReactNode;
 }) {
+  const language = useWorkspaceLanguage();
+  const english = language === "en";
   const showAccess = useOrganizationAccessEnabled(session) && !refreshing;
   const showTeams = useTeamPanelEnabled() && session.permissions.organization && !refreshing;
   const showDevices = useDevicePanelEnabled() && !refreshing && session.permissions.organization &&
@@ -314,11 +364,11 @@ function OrganizationContent({
     enrollment: enrollmentAudit, members: membersPanel,
     receipts: receiptHistory, service: serviceAuditSummary,
   }, session.permissions.organization && session.principal.role === "admin");
-  const organizationName = session.organization.label.trim() || "이름 없는 조직";
+  const organizationName = session.organization.label.trim() || (english ? "Unnamed organization" : "이름 없는 조직");
   const organizationId = session.organization.id.trim() || "—";
-  const principalName = session.principal.label.trim() || "이름 없는 계정";
+  const principalName = session.principal.label.trim() || (english ? "Unnamed account" : "이름 없는 계정");
   const principalId = session.principal.id.trim() || "—";
-  const syncedAt = formatKoreanDateTime(session.syncedAt);
+  const syncedAt = english ? formatEnglishDateTime(session.syncedAt) : formatKoreanDateTime(session.syncedAt);
   const scopeRevision = session.scopeRevision || "—";
   const { sites, groups, os } = session.scope;
   const siteNames = new Map(sites.map(site => [site.id, optionLabel(site, site.id)]));
@@ -332,13 +382,15 @@ function OrganizationContent({
         <div className="org-hero__main">
           <span className="org-hero__icon"><Icon name="building" /></span>
           <div className="org-hero__text">
-            <p className="org-eyebrow">조직 정보</p>
+            <p className="org-eyebrow">{english ? "Organization" : "조직 정보"}</p>
             <h1 className="org-hero__title">{organizationName}</h1>
-            <p className="org-hero__id">조직 ID <span className="org-mono">{organizationId}</span></p>
+            <p className="org-hero__id">{english ? "Organization ID" : "조직 ID"} <span className="org-mono">{organizationId}</span></p>
           </div>
         </div>
         <span className="org-badge">
-          <Icon name="lock" size={16} />{showNavigation ? "조직 기본 정보 조회" : "조회 전용"}
+          <Icon name="lock" size={16} />{english
+            ? (showNavigation ? "Organization details" : "Read-only")
+            : (showNavigation ? "조직 기본 정보 조회" : "조회 전용")}
         </span>
       </header>
 
@@ -346,8 +398,10 @@ function OrganizationContent({
         <div className="org-notice org-notice--sync" role="status" aria-live="polite">
           <span className="org-notice__icon org-spin"><Icon name="refresh" size={16} /></span>
           <p className="org-notice__text">
-            <strong>동기화 중</strong>
-            <span> 최신 조직 정보를 다시 확인하고 있습니다. 아래 내용은 마지막으로 확인된 값입니다.</span>
+            <strong>{english ? "Syncing" : "동기화 중"}</strong>
+            <span>{english
+              ? " Re-checking the latest organization information. The content below shows the last confirmed values."
+              : " 최신 조직 정보를 다시 확인하고 있습니다. 아래 내용은 마지막으로 확인된 값입니다."}</span>
           </p>
         </div>
       )}
@@ -356,8 +410,10 @@ function OrganizationContent({
         <div className="org-notice org-notice--warn" role="status">
           <span className="org-notice__icon"><Icon name="alert" size={16} /></span>
           <p className="org-notice__text">
-            <strong>조직 정보 조회 권한 없음</strong>
-            <span> 현재 표시된 내용은 마지막으로 확인된 값이며, 권한이 회수되면 지워집니다.</span>
+            <strong>{english ? "No permission to view organization information" : "조직 정보 조회 권한 없음"}</strong>
+            <span>{english
+              ? " The content shown is the last confirmed value and will be cleared if permission is revoked."
+              : " 현재 표시된 내용은 마지막으로 확인된 값이며, 권한이 회수되면 지워집니다."}</span>
           </p>
         </div>
       )}
@@ -370,50 +426,56 @@ function OrganizationContent({
           <header className="org-card__head">
             <h2 id="org-session-heading" className="org-card__title">
               <span className="org-card__title-icon"><Icon name="user" /></span>
-              현재 세션
+              {english ? "Current session" : "현재 세션"}
             </h2>
           </header>
 
           <dl className="org-facts">
             <div className="org-fact">
-              <dt>계정</dt>
+              <dt>{english ? "Account" : "계정"}</dt>
               <dd>
                 <span className="org-fact__strong">{principalName}</span>
-                <span className="org-fact__sub">계정 ID <span className="org-mono">{principalId}</span></span>
+                <span className="org-fact__sub">{english ? "Account ID" : "계정 ID"} <span className="org-mono">{principalId}</span></span>
               </dd>
             </div>
             <div className="org-fact">
-              <dt>역할</dt>
+              <dt>{english ? "Role" : "역할"}</dt>
               <dd>
-                <span className={`org-role ${roleTone(session.principal.role)}`}>{roleLabel(session.principal.role)}</span>
-                <span className="org-fact__sub">서버가 확인한 조직 내 역할입니다.</span>
+                <span className={`org-role ${roleTone(session.principal.role)}`}>{roleLabel(session.principal.role, english)}</span>
+                <span className="org-fact__sub">{english
+                  ? "Role within the organization as verified by the server."
+                  : "서버가 확인한 조직 내 역할입니다."}</span>
               </dd>
             </div>
             <div className="org-fact">
               <dt>
                 <span className="org-fact__dt-icon"><Icon name="clock" size={14} /></span>
-                동기화 시각
+                {english ? "Last synced" : "동기화 시각"}
               </dt>
               <dd>
                 {syncedAt === null ? (
-                  <span className="org-fact__strong org-fact__strong--warn">동기화 시각을 확인할 수 없습니다</span>
+                  <span className="org-fact__strong org-fact__strong--warn">{english
+                    ? "Sync time unavailable"
+                    : "동기화 시각을 확인할 수 없습니다"}</span>
                 ) : (
-                  <time className="org-fact__strong" dateTime={session.syncedAt} title="한국 표준시 (KST)">
+                  <time className="org-fact__strong" dateTime={session.syncedAt} title={english ? "Korea Standard Time (KST)" : "한국 표준시 (KST)"}>
                     {syncedAt}
                   </time>
                 )}
                 <span className="org-fact__sub">
                   {session.syncedAt}
                   <span aria-hidden="true"> · </span>
-                  시간대: 한국 표준시 (KST)
+                  {english ? "Time zone: Korea Standard Time (KST)" : "시간대: 한국 표준시 (KST)"}
                 </span>
               </dd>
             </div>
             <div className="org-fact">
-              <dt>범위 버전</dt>
+              <dt>{english ? "Scope version" : "범위 버전"}</dt>
               <dd>
                 <span className="org-mono org-fact__strong">{scopeRevision}</span>
-                <span className="org-fact__sub">권한 범위가 바뀌면 새 버전으로 다시 확인합니다.</span>
+                <span className="org-fact__sub">{english
+                  ? "A new version is issued whenever the permission scope changes."
+                  : "권한 범위가 바뀌면 새 버전으로 다시 확인합니다."}</span>
               </dd>
             </div>
           </dl>
@@ -421,7 +483,7 @@ function OrganizationContent({
           <div className="org-permissions">
             <h3 className="org-subhead">
               <span className="org-subhead__icon"><Icon name="shield" /></span>
-              기능 권한
+              {english ? "Feature permissions" : "기능 권한"}
             </h3>
             <ul className="org-perm-list">
               {PERMISSIONS.map(permission => {
@@ -430,10 +492,12 @@ function OrganizationContent({
                   <li key={permission.key} className={`org-perm ${granted ? "org-perm--granted" : "org-perm--absent"}`}>
                     <span className="org-perm__icon"><Icon name={granted ? "check" : "minus"} size={16} /></span>
                     <span className="org-perm__body">
-                      <span className="org-perm__label">{permission.label}</span>
-                      <span className="org-perm__desc">{permission.description}</span>
+                      <span className="org-perm__label">{english ? permission.englishLabel : permission.label}</span>
+                      <span className="org-perm__desc">{english ? permission.englishDescription : permission.description}</span>
                     </span>
-                    <span className="org-perm__state">{granted ? "허용" : "권한 없음"}</span>
+                    <span className="org-perm__state">{granted
+                      ? (english ? "Granted" : "허용")
+                      : (english ? "Not granted" : "권한 없음")}</span>
                   </li>
                 );
               })}
@@ -445,59 +509,71 @@ function OrganizationContent({
           <header className="org-card__head">
             <h2 id="org-scope-heading" className="org-card__title">
               <span className="org-card__title-icon"><Icon name="scope" /></span>
-              관리 범위
+              {english ? "Management scope" : "관리 범위"}
             </h2>
-            <span className="org-badge">접근 범위 {scopeTotal}개 항목</span>
+            <span className="org-badge">{english
+              ? `Access scope: ${scopeTotal} items`
+              : `접근 범위 ${scopeTotal}개 항목`}</span>
           </header>
           <p className="org-card__lead">
-            이 계정이 접근할 수 있는 사업장, 그룹, 운영체제만 표시합니다. 범위 밖 조직 정보는 표시되지 않습니다.
+            {english
+              ? "Only the sites, groups, and operating systems this account can access are shown. Organization information outside this scope is hidden."
+              : "이 계정이 접근할 수 있는 사업장, 그룹, 운영체제만 표시합니다. 범위 밖 조직 정보는 표시되지 않습니다."}
           </p>
 
           <div className="org-scope-groups">
-            <ScopeList heading="사업장" icon="building" count={sites.length}
-              emptyText="허용된 사업장이 없습니다. 조직 관리자에게 범위 배정을 문의하세요.">
+            <ScopeList heading={english ? "Sites" : "사업장"} icon="building" count={sites.length} english={english}
+              emptyText={english
+                ? "No sites are allowed. Ask your organization admin about scope assignment."
+                : "허용된 사업장이 없습니다. 조직 관리자에게 범위 배정을 문의하세요."}>
               {sites.map(site => (
                 <li key={site.id} className="org-scope-item">
                   <span className="org-scope-item__label">{optionLabel(site, site.id)}</span>
                   <span className="org-scope-item__meta">
-                    <span className="org-scope-item__tag">사업장</span>
+                    <span className="org-scope-item__tag">{english ? "Site" : "사업장"}</span>
                     <span className="org-mono">{site.id}</span>
                   </span>
                   {browseClients && site.id.trim() && (
                     <button type="button" className="org-button org-scope-item__browse"
                       data-testid="browse-site" data-scope-id={site.id}
-                      aria-label={`${optionLabel(site, site.id)} 사업장 기기 목록 열기`}
+                      aria-label={english
+                        ? `Open device list for ${optionLabel(site, site.id)} site`
+                        : `${optionLabel(site, site.id)} 사업장 기기 목록 열기`}
                       onClick={() => browseClients(site.id, null)}>
-                      기기 목록 열기
+                      {english ? "Open device list" : "기기 목록 열기"}
                     </button>
                   )}
                 </li>
               ))}
             </ScopeList>
 
-            <ScopeList heading="그룹" icon="user" count={groups.length}
-              emptyText="허용된 그룹이 없습니다. 그룹 배정은 조직 관리자에게 문의하세요.">
+            <ScopeList heading={english ? "Groups" : "그룹"} icon="user" count={groups.length} english={english}
+              emptyText={english
+                ? "No groups are allowed. Ask your organization admin about group assignment."
+                : "허용된 그룹이 없습니다. 그룹 배정은 조직 관리자에게 문의하세요."}>
               {groups.map(group => (
                 <li key={group.id} className="org-scope-item">
                   <span className="org-scope-item__label">{optionLabel(group, group.id)}</span>
                   <span className="org-scope-item__meta">
-                    <span className="org-scope-item__tag">소속 사업장</span>
+                    <span className="org-scope-item__tag">{english ? "Assigned site" : "소속 사업장"}</span>
                     <span>{siteNames.get(group.siteId) ?? group.siteId}</span>
                   </span>
                   {browseClients && group.id.trim() && group.siteId.trim() && siteNames.has(group.siteId) && (
                     <button type="button" className="org-button org-scope-item__browse"
                       data-testid="browse-group" data-scope-id={group.id}
-                      aria-label={`${optionLabel(group, group.id)} 그룹 기기 목록 열기 (${siteNames.get(group.siteId)} 사업장)`}
+                      aria-label={english
+                        ? `Open device list for ${optionLabel(group, group.id)} group (${siteNames.get(group.siteId)} site)`
+                        : `${optionLabel(group, group.id)} 그룹 기기 목록 열기 (${siteNames.get(group.siteId)} 사업장)`}
                       onClick={() => browseClients(group.siteId, group.id)}>
-                      기기 목록 열기
+                      {english ? "Open device list" : "기기 목록 열기"}
                     </button>
                   )}
                 </li>
               ))}
             </ScopeList>
 
-            <ScopeList heading="운영체제" icon="shield" count={os.length}
-              emptyText="허용된 운영체제가 없습니다.">
+            <ScopeList heading={english ? "Operating systems" : "운영체제"} icon="shield" count={os.length} english={english}
+              emptyText={english ? "No operating systems are allowed." : "허용된 운영체제가 없습니다."}>
               {os.map(option => (
                 <li key={option.id} className="org-scope-item">
                   <span className="org-scope-item__label">
@@ -525,9 +601,15 @@ function OrganizationContent({
       <p className="org-footnote">
         <span className="org-footnote__icon"><Icon name="info" size={16} /></span>
         <span>
-          {showNavigation ? "조직 기본 정보는 조회만 제공합니다." : "현재 조직 정보는 조회만 제공합니다."}
-          {" "}조직명 변경, 구성원 초대, 역할 편집은 추후 제공됩니다.
-          범위 변경이나 권한 회수는 다음 동기화 때 반영됩니다.
+          {english
+            ? (showNavigation
+              ? "Organization details are read-only. Organization name changes, member invitations, and role editing will be available in a future release. Scope changes and permission revocations take effect on the next sync."
+              : "Current organization information is read-only. Organization name changes, member invitations, and role editing will be available in a future release. Scope changes and permission revocations take effect on the next sync.")
+            : <>
+              {showNavigation ? "조직 기본 정보는 조회만 제공합니다." : "현재 조직 정보는 조회만 제공합니다."}
+              {" "}조직명 변경, 구성원 초대, 역할 편집은 추후 제공됩니다.
+              범위 변경이나 권한 회수는 다음 동기화 때 반영됩니다.
+            </>}
         </span>
       </p>
     </div>

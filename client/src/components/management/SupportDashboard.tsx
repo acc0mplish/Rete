@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createSupportApi, SupportAccessError, type SupportPreviewRow } from "../../../management/supportApi.ts";
 import { SupportTermination } from "./SupportTermination.tsx";
+import { useWorkspaceLanguage } from "./workspaceLanguage.ts";
 import "./supportDashboardFilter.css";
 
 type Filter = "all" | "active" | "waiting" | "terminated";
@@ -55,6 +56,7 @@ export function SupportDashboard({ scopeRevision, sessionRevision }: {
   scopeRevision: string;
   sessionRevision: string;
 }) {
+  const workspaceLanguage = useWorkspaceLanguage();
   const api = useMemo(() => createSupportApi(scopeRevision, sessionRevision), [scopeRevision, sessionRevision]);
   const request = useRef<AbortController | null>(null);
   const [rows, setRows] = useState<SupportPreviewRow[] | null>(null);
@@ -99,7 +101,8 @@ export function SupportDashboard({ scopeRevision, sessionRevision }: {
   }
 
   const redesign = import.meta.env?.VITE_RETE_REDESIGN === "1";
-  const labels = copy[language];
+  const activeLanguage: Language = workspaceLanguage ?? language;
+  const labels = copy[activeLanguage];
   const counts: Record<Filter, number> = { all: 0, active: 0, waiting: 0, terminated: 0 };
   for (const item of rows ?? []) {
     if (item.state === "active") counts.active += 1;
@@ -114,9 +117,9 @@ export function SupportDashboard({ scopeRevision, sessionRevision }: {
   const noMatch = redesign && rows !== null && rows.length > 0 && visible?.length === 0;
 
   return <section className="mgmt-support-termination" aria-label={labels.synthetic} data-testid="support-dashboard">
-    {redesign && <div className="mgmt-support-dashboard__toolbar" role="group" aria-label={labels.language}>
+    {redesign && workspaceLanguage === null && <div className="mgmt-support-dashboard__toolbar" role="group" aria-label={labels.language}>
       {(Object.keys(labels.languages) as Language[]).map(code => <button type="button" key={code}
-        aria-pressed={language === code} lang={code} onClick={() => setLanguage(code)}>
+        aria-pressed={activeLanguage === code} lang={code} onClick={() => setLanguage(code)}>
         {labels.languages[code]}
       </button>)}
     </div>}
@@ -144,7 +147,7 @@ export function SupportDashboard({ scopeRevision, sessionRevision }: {
     {busy && <p role="status">{labels.busy}</p>}
     {error && <p role="alert">{error === "access" ? labels.access : labels.unavailable}</p>}
     {noMatch && <p role="status">{labels.noMatch}</p>}
-    <SupportTermination rows={noMatch ? null : visible} language={redesign ? language : "ko"} renderAction={row => {
+    <SupportTermination rows={noMatch ? null : visible} language={redesign ? activeLanguage : "ko"} renderAction={row => {
       const item = rows?.find(candidate => candidate.id === row.id);
       if (!item?.canStop) return null;
       return target === item ? <div className="mgmt-support-termination__actions">
