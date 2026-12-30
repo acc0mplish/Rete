@@ -98,6 +98,7 @@ interfaces, route devices, and port floor through process APIs and `/proc`.
 
 The harness must deny the fixture's UDP socket setup/bind or the fixed UDP
 send with `EACCES` or `EPERM` while permitting TCP loopback on port 443.
+Enter the existing restricted socket policy before running either command below.
 An offline namespace alone can allow loopback UDP. The probe binds on
 loopback and attempts one fixed 16 KiB synthetic screen frame to
 `127.0.0.1:443` over UDP if bind succeeds. The report records the actual
@@ -128,3 +129,66 @@ execution, including the configured TLS response delay.
 ```sh
 node integration/management/tests/relay-carrier-comparison.mjs /tmp/rete-carrier-quic.json /tmp/rete-carrier-tls.json /tmp/rete-carrier-restricted.json
 ```
+
+## Offline Linux GTK comparison
+
+Build and run from the repository root in the dedicated offline Linux VM.
+Use the existing restricted socket policy above for native acceptance and the
+GTK lab. It must also allow local X11 Unix sockets. Reserve display `:97`
+for this fixture and keep unrelated X clients and servers out of the guest.
+Use preinstalled GTK3 development files, a C compiler, pkg-config, Xvfb,
+xauth, Node.js, and OpenSSL.
+
+Without opt-in, the standalone test reports an explicit skip.
+
+```sh
+env -i PATH=/usr/bin:/bin LC_ALL=C node --test integration/management/tests/relay-display/native.test.mjs
+```
+
+Run the following in a POSIX shell inside the isolated guest. The fresh home
+and temporary directories stay inside the guest. `xvfb-run` supplies
+`DISPLAY=:97` and its private `XAUTHORITY` to each command.
+
+```sh
+(
+  set -eu
+  export PATH=/usr/bin:/bin
+  fixture_root=$(mktemp -d /tmp/rete-gtk.XXXXXXXX) || exit 1
+  trap 'rm -rf -- "$fixture_root"' EXIT
+  mkdir "$fixture_root/home" "$fixture_root/tmp"
+  env -i PATH=/usr/bin:/bin LC_ALL=C /bin/sh -ec '
+    gtk_flags=$(pkg-config --cflags --libs gtk+-3.0) || exit 1
+    cc -std=c11 -Werror -Wall -Wextra integration/management/tests/relay-display/display.c -o integration/management/tests/relay-display/display-gtk $gtk_flags
+  '
+  env -i PATH=/usr/bin:/bin LC_ALL=C HOME="$fixture_root/home" TMPDIR="$fixture_root/tmp" RETE_GTK_FIXTURE=1 \
+    xvfb-run -n 97 -s '-screen 0 800x600x24 -nolisten tcp' \
+    node --test integration/management/tests/relay-display/native.test.mjs
+  env -i PATH=/usr/bin:/bin LC_ALL=C HOME="$fixture_root/home" TMPDIR="$fixture_root/tmp" RETE_GTK_FIXTURE=1 \
+    xvfb-run -n 97 -s '-screen 0 800x600x24 -nolisten tcp' \
+    node integration/management/tests/relay-display/lab.mjs --restricted-display > /tmp/rete-carrier-gtk.json
+)
+```
+
+Capture the Rust QUIC baseline on the same Linux VM in a separately
+provisioned run with loopback UDP available, using the DEV-Cache commands
+above. Keep both raw JSON files for offline comparison.
+
+```sh
+node --test integration/management/relay-display.test.mjs
+node integration/management/tests/relay-display/summarize.mjs /tmp/rete-carrier-quic.json /tmp/rete-carrier-gtk.json
+```
+
+The final command reads the two reports offline. It reports milliseconds
+for connection, accepted round-trip, and reconnect intervals. Each carrier
+must account for 1,114,112 screen bytes and 1,114,112 input bytes. Per-size
+and overall payload bytes per second divide accepted bytes by the sum of
+accepted round-trip intervals in seconds. The bidirectional rate uses both
+payload directions. Connection setup, stale refusals, and protocol overhead
+are outside the rate calculation.
+
+GTK round trips include rendering and input processing. QUIC uses its Rust
+fixture and records zero configured synthetic response delay. Compare in the
+context of VM scheduling, the restricted socket policy, and distinct
+generation sequences (QUIC 1/2/2/2, TLS GTK 1/2/3/4). These figures describe
+synthetic fixture performance in the VM. Production restricted networks
+and equivalent-work transport performance require separate evidence.
