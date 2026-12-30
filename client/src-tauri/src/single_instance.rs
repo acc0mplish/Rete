@@ -168,11 +168,12 @@ impl Guard {
 #[cfg(target_os = "macos")]
 pub fn acquire(_activate: bool) -> Option<Guard> {
     use objc2_core_foundation::{CFMessagePort, CFString};
-
     // 每个用户一个实例（不同用户的 bootstrap 命名空间本来就是分开的，带上 uid 更保险）
-    let name = CFString::from_str(&format!("app.rete.single-instance.{}", unsafe {
-        libc::getuid()
-    }));
+    let uid = unsafe { libc::getuid() };
+    #[cfg(not(test))]
+    let name = CFString::from_str(&format!("app.rete.single-instance.{uid}"));
+    #[cfg(test)]
+    let name = CFString::from_str(&format!("app.rete.test.{uid}.{}", std::process::id()));
     let running = || CFMessagePort::new_remote(None, Some(&name)).is_some();
     if running() {
         return None;
@@ -204,7 +205,6 @@ pub fn acquire(_activate: bool) -> Option<Guard> {
     }
     Some(Guard { _port: port })
 }
-
 #[cfg(target_os = "macos")]
 impl Guard {
     /// macOS：系统把"再打开一次"交给运行着的这一个（`RunEvent::Reopen`），这里什么也不用做
