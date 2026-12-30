@@ -433,7 +433,7 @@ protocol_variants 공동 선언(ModuleStandalone)은 항목 수에 포함되고 
 매니페스트 `role_code_paths` 합집합 128개와 INVENTORY 2절 정규화 경로 128개의 양방향 차집합은 0건이다.
 exact 경로 127개는 git 추적 파일 기준으로 실재한다. glob·`...` 패턴 1개는 각각 1건 이상 매칭한다.
 공유 허용 목록 항목은 13건이며 썩은 예외는 0건이다.
-접두 겹침은 컨테이너 선언 12개에서 198쌍이고, 구체 선언을 뺀 잔여 파일 소유 실측은 1276개 파일이다(전체 피복 파일 1388개, 모두 git 추적 파일 기준).
+접두 겹침은 컨테이너 선언 12개에서 198쌍이고, 구체 선언을 뺀 잔여 파일 소유 실측은 1277개 파일이다(전체 피복 파일 1389개, 모두 git 추적 파일 기준).
 
 | 잔여 소유 컨테이너 경로 | 소유 모듈 | 잔여 파일 수 | 예시 파일 |
 |---|---|---|---|
@@ -462,7 +462,7 @@ exact 경로 127개는 git 추적 파일 기준으로 실재한다. glob·`...` 
 | crates/rete-link/src/controller/ | core.controller | 7 | crates/rete-link/src/controller/confirmation_tests.rs |
 | crates/rete-link/src/direct/ | session.direct | 7 | crates/rete-link/src/direct/controller.rs |
 | crates/rete-link/src/files/ | clipboard.files | 12 | crates/rete-link/src/files/fetch.rs |
-| crates/rete-link/src/host/ | core.host | 12 | crates/rete-link/src/host/clock.rs |
+| crates/rete-link/src/host/ | core.host | 13 | crates/rete-link/src/host/clock.rs |
 | server/src/ | server.relay | 3 | server/src/db_migrate.rs |
 | server/src/broker/ | server.limits, server.relay | 16 | server/src/broker/lock.rs |
 | web/src/ | server.web-console | 57 | web/src/auth.rs |

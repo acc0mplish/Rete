@@ -291,6 +291,9 @@ pub trait Platform: Send {
     /// Session start (called only after handshake confirmation): send [`HostMsg::Hello`] and startup notices, start capture, setup, and audio
     fn start(&mut self, start: Start) -> impl Future<Output = Result<()>> + Send;
 
+    /// Discard pending session input synchronously before asynchronous cleanup.
+    fn revoke_input(&mut self) {}
+
     /// Permanently revoke session clipboard work before any asynchronous cleanup.
     fn revoke_clipboard(&mut self) {}
 
@@ -393,6 +396,13 @@ impl<A: Platform, B: Platform> Platform for Either<A, B> {
         match self {
             Either::Left(a) => a.clipboard_authority(),
             Either::Right(b) => b.clipboard_authority(),
+        }
+    }
+
+    fn revoke_input(&mut self) {
+        match self {
+            Either::Left(a) => a.revoke_input(),
+            Either::Right(b) => b.revoke_input(),
         }
     }
 
@@ -611,6 +621,7 @@ async fn drive<P: Platform>(
 ) -> Result<()> {
     // 本机用户可能在端到端握手期间已经点了断开，不能先开始采集再处理这个通知。
     if kick.has_changed().unwrap_or(false) {
+        platform.revoke_input();
         platform.revoke_clipboard();
         out.send(&HostMsg::Bye(*kick.borrow_and_update()))?;
         return Ok(());
@@ -1395,6 +1406,7 @@ async fn drive<P: Platform>(
         }
     }
     }.await;
+    platform.revoke_input();
     platform.revoke_clipboard();
     // Release the platform microphone before the arbiter lease to avoid stale BUSY.
     incoming.set_mic(None);
@@ -1921,6 +1933,7 @@ mod tests {
     }
 
     include!("session/clipboard_authority_tests.rs");
+    include!("session/input_shutdown_tests.rs");
 
     impl Log {
         fn push(&self, c: Call) {
@@ -1959,6 +1972,10 @@ mod tests {
     impl Platform for Fake {
         fn clipboard_authority(&mut self) -> ClipboardAuthority {
             self.log.clipboard_authority()
+        }
+
+        fn revoke_input(&mut self) {
+            self.log.revoke_input();
         }
 
         fn revoke_clipboard(&mut self) {
@@ -2530,21 +2547,6 @@ mod tests {
         let extra = start(&host_me, &intro, &gate, &kick, 10, &me10).await;
         assert_eq!(limits.unconfirmed(), MAX_UNCONFIRMED_HANDSHAKES);
         drop((held, extra, established, first.io));
-    }
-
-    #[tokio::test]
-    async fn a_kick_during_the_handshake_prevents_start() {
-        // current-thread runtime: send before yielding, so drive first sees the pending kick.
-        for admission in [Admission::Known, Admission::Paired] {
-            let mut h = session(admission);
-            h.kick.send_replace(ByeReason::Kicked);
-            assert!(matches!(
-                h.received().await[..],
-                [HostMsg::Bye(ByeReason::Kicked)]
-            ));
-            assert!(h.log.take().is_empty());
-            assert!(h.task.await.unwrap().is_ok());
-        }
     }
 
     fn audit_sink() -> (
@@ -5857,42 +5859,6 @@ mod tests {
         drop(h.confirm.take());
         assert!((&mut h.task).await.unwrap().is_ok());
         assert!(!h.log.take().contains(&Call::Confirmed));
-    }
-
-    #[tokio::test]
-    async fn stopping_sharing_ends_the_session_without_waiting_for_the_controller() {
-        let mut h = session(Admission::Known);
-        h.received().await;
-        // 模拟平台从系统收到停止共享通知，控制端仍连着。
-        drop(h.events);
-        assert!(h.task.await.unwrap().is_ok());
-        let frame = h.control.try_recv().unwrap();
-        assert!(matches!(
-            framing::decode_known(&frame[framing::PREFIX..]).unwrap(),
-            HostMsg::Bye(ByeReason::Kicked)
-        ));
-    }
-
-    #[tokio::test]
-    async fn kicked() {
-        for admission in [Admission::Known, Admission::Paired] {
-            let mut h = session(admission);
-            h.settle().await;
-            h.kick.send_replace(ByeReason::CodeChanged);
-            assert!((&mut h.task).await.unwrap().is_ok());
-            let got = h.received().await;
-            assert!(
-                matches!(got.last(), Some(HostMsg::Bye(ByeReason::CodeChanged))),
-                "{got:?}"
-            );
-        }
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_silent_controller_times_out() {
-        let h = session(Admission::Known);
-        let err = h.task.await.unwrap().unwrap_err();
-        assert!(err.to_string().contains("stopped responding"), "{err}");
     }
 
     /// 控制端要看的显示器：不存在的、重复的去掉，最多能发几路就几路；一个都不剩（或者没说）就看主显示器

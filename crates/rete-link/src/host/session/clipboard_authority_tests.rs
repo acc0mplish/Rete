@@ -118,9 +118,18 @@ struct Log(
     ClipboardWatch,
     Arc<Mutex<Option<ClipboardSource>>>,
     Arc<Mutex<Option<ReleaseGate>>>,
+    Arc<Mutex<usize>>,
 );
 
 impl Log {
+    fn revoke_input(&self) {
+        *self.4.lock().unwrap() += 1;
+    }
+
+    fn input_revocations(&self) -> usize {
+        *self.4.lock().unwrap()
+    }
+
     fn revoke_clipboard(&self) {
         if let Some(source) = self.2.lock().unwrap().as_ref() {
             source.send_replace(None);
@@ -156,16 +165,19 @@ async fn driver_revokes_clipboard_before_active_mic_release_can_suspend() {
         let (entered, waiting) = oneshot::channel();
         let (resume, gate) = oneshot::channel();
         *h.log.3.lock().unwrap() = Some((entered, gate));
+        assert_eq!(h.log.input_revocations(), 0);
         drop(h.to_host);
         tokio::select! {
             result = waiting => result.unwrap(),
             _ = &mut h.task => panic!("active mic release skipped"),
         }
+        assert_eq!(h.log.input_revocations(), 1);
         assert_eq!(generation.strong_count(), 0);
         assert!(matches!(h.log.clipboard_authority(), ClipboardAuthority::Disabled));
         assert!(hub.exclusive_arbiter().holder("media.mic").is_some());
         resume.send(fail).unwrap();
         assert!(h.task.await.unwrap().is_ok());
+        assert_eq!(h.log.input_revocations(), 1);
         assert_eq!(hub.exclusive_arbiter().holder("media.mic"), None);
         assert_eq!(h.mic_release_observed.lock().unwrap().as_slice(), &[true]);
         assert!(matches!(h.log.clipboard_authority(), ClipboardAuthority::Disabled));

@@ -1018,24 +1018,28 @@ impl Platform for Desktop {
         }
     }
 
+    fn revoke_input(&mut self) {
+        if let Some(injector) = &mut self.injector {
+            injector.cancel();
+        }
+        self.release_protected_gamepads();
+    }
+
     fn revoke_clipboard(&mut self) {
         if !self.clipboard_stopped {
             self.clipboard_stopped = true;
             self.clear_clipboard();
         }
     }
-
     fn clipboard_authority(&mut self) -> rete_link::host::session::ClipboardAuthority {
         self.file_authority()
     }
-
     /// Pre-warm only the process-cached, resource-free host identity before Confirm (PRD-1 P7).
     /// Display enumeration, codec/environment probing, encoder contexts, capture devices, curtain,
     /// audio/mic/files/direct/camera, and controller requests remain in `start` after Confirm.
     async fn prewarm(&mut self, _admitted: &Admitted) {
         prewarm_cached_values();
     }
-
     async fn start(&mut self, start: Start) -> Result<()> {
         // 不熄屏。屏幕已经熄了的话叫醒它（不然没有新画面）。Windows 要防窥的先不叫：隔离会撤屏，屏保盖好后自己叫；
         // macOS 的防窥采集的还是本机的显示器（调黑了，见 virtual_display），睡着的采集不了，照样叫
@@ -1527,15 +1531,11 @@ impl Platform for Desktop {
                     .is_some_and(|f| f.ack_stalled())
             })
     }
-
     async fn stop(mut self) {
         self.revoke_clipboard();
         self.annotations = Annotations::default();
         self.camera = None;
-        if let Some(injector) = &mut self.injector {
-            injector.cancel();
-        }
-        self.release_protected_gamepads();
+        self.revoke_input();
         #[cfg(target_os = "linux")]
         {
             self.sharing = None;

@@ -94,3 +94,15 @@ the driver loop exits, before microphone release or pipeline cleanup can
 suspend. Cleanup requests cannot recreate the clipboard. A delayed or failed
 microphone release leaves the clipboard revoked. The platform microphone
 release attempt still precedes release of the exclusive arbiter lease.
+
+On both terminal paths, the host cancels the existing desktop or selected
+window input queue before revoking clipboard and awaiting microphone
+deactivation. Queued events and remaining text pieces are discarded when
+the input worker observes cancellation. Desktop also requests neutral state
+for active protected gamepads. Cleanup creates no devices before confirmation.
+Desktop keeps the cancelled injector handle so it can still process
+microphone deactivation. Stop retains its cleanup fallback, and repeating
+input revocation leaves the queue closed and does not repeat gamepad release.
+An adapter call already in flight can finish. The host does not wait for the
+input worker to release held keys and buttons, and OS-side release timing is
+not guaranteed.

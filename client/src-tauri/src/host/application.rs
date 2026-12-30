@@ -218,11 +218,9 @@ impl Application {
 
 impl Platform for Application {
     type Event = ();
-
     fn acks(&self) -> Arc<dyn Acks> {
         self.flows.clone()
     }
-
     async fn start(&mut self, start: Start) -> Result<()> {
         self.settings = start.settings;
         let (hostname, os) = crate::sysinfo::host_identity();
@@ -242,7 +240,6 @@ impl Platform for Application {
         }))?;
         Ok(())
     }
-
     fn confirmed(&mut self) {
         if let Some((gate, ip, admitted)) = self.identity.take() {
             gate.admitted(self.session_id, ip, &admitted);
@@ -251,7 +248,6 @@ impl Platform for Application {
             self.tick.reset_immediately();
         }
     }
-
     async fn request(&mut self, req: Request) -> Result<()> {
         let owner = RequestOwner::new(self.identity.is_none(), self.selection.owner());
         if let Some(state) = self.selection.active().map(|s| s.target.state())
@@ -308,7 +304,6 @@ impl Platform for Application {
     async fn next_event(&mut self) {
         self.tick.tick().await;
     }
-
     async fn event(&mut self, (): ()) -> Result<Option<ByeReason>> {
         if self.identity.is_none() {
             self.refresh().await?;
@@ -320,6 +315,11 @@ impl Platform for Application {
         self.selection.active().is_some() && self.flows.get(0).unwrap().ack_stalled()
     }
 
+    fn revoke_input(&mut self) {
+        if let Some(s) = self.selection.active_mut() {
+            s.input.cancel();
+        }
+    }
     async fn stop(mut self) {
         self.clear().await;
     }
