@@ -62,6 +62,21 @@ static int addItem(const unsigned char *profile, const unsigned char *secret, si
     }
 }
 
+static BOOL isNonSynchronizable(id value) {
+    if (value == nil) return NO;
+    CFTypeRef attribute = (__bridge CFTypeRef)value;
+    CFTypeID type = CFGetTypeID(attribute);
+    if (type == CFBooleanGetTypeID()) return attribute == kCFBooleanFalse;
+    if (type != CFNumberGetTypeID()) return NO;
+
+    // Keychain can return an integral zero for a query scoped to @NO.
+    CFNumberRef number = (__bridge CFNumberRef)value;
+    int64_t integer = 0;
+    return !CFNumberIsFloatType(number) &&
+           CFNumberGetValue(number, kCFNumberSInt64Type, &integer) && integer == 0 &&
+           CFNumberCompare(number, (__bridge CFNumberRef)@0, NULL) == kCFCompareEqualTo;
+}
+
 static int readItem(const unsigned char *profile, unsigned char *out, size_t capacity) {
     @autoreleasepool {
         NSString *account = otpAccount(profile);
@@ -99,7 +114,7 @@ static int readItem(const unsigned char *profile, unsigned char *out, size_t cap
         if (![account isEqual:attributes[(__bridge NSString *)kSecAttrAccount]] ||
             ![otpService isEqual:attributes[(__bridge NSString *)kSecAttrService]] ||
             ![accessibility isEqual:attributes[(__bridge NSString *)kSecAttrAccessible]] ||
-            attributes[(__bridge NSString *)kSecAttrSynchronizable] != (__bridge id)kCFBooleanFalse) {
+            !isNonSynchronizable(attributes[(__bridge NSString *)kSecAttrSynchronizable])) {
             return 0;
         }
 

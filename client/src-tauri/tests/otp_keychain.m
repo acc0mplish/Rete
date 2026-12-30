@@ -32,7 +32,6 @@ static void checkScope(NSDictionary *query) {
     CHECK([query[SEC(kSecAttrService)] isEqual:@"app.rete.managed.otp.v1"]);
     CHECK([query[SEC(kSecAttrAccount)] isEqual:@"ab0100000000000000000000000000fe"]);
     CHECK(query[SEC(kSecUseDataProtectionKeychain)] == (__bridge id)kCFBooleanTrue);
-    CHECK(query[SEC(kSecAttrSynchronizable)] == (__bridge id)kCFBooleanFalse);
 
     LAContext *context = query[SEC(kSecUseAuthenticationContext)];
     CHECK([context isKindOfClass:[LAContext class]] && context.interactionNotAllowed);
@@ -42,6 +41,9 @@ static OSStatus fixtureCopyMatching(CFDictionaryRef attributes, CFTypeRef *resul
     readCalls++;
     NSDictionary *query = (__bridge NSDictionary *)attributes;
     checkScope(query);
+    CHECK(query[SEC(kSecAttrSynchronizable)] == (__bridge id)kCFBooleanFalse);
+    CHECK([query[SEC(kSecAttrAccessible)]
+        isEqual:SEC(kSecAttrAccessibleWhenUnlockedThisDeviceOnly)]);
     maybeThrow();
     CHECK([query[SEC(kSecMatchLimit)] isEqual:SEC(kSecMatchLimitOne)]);
     CHECK(query[SEC(kSecReturnAttributes)] == (__bridge id)kCFBooleanTrue);
@@ -56,6 +58,7 @@ static OSStatus fixtureAdd(CFDictionaryRef attributes, CFTypeRef *result) {
     addCalls++;
     NSDictionary *query = (__bridge NSDictionary *)attributes;
     checkScope(query);
+    CHECK(query[SEC(kSecAttrSynchronizable)] == (__bridge id)kCFBooleanFalse);
     maybeThrow();
     CHECK([query[SEC(kSecAttrAccessible)]
         isEqual:SEC(kSecAttrAccessibleWhenUnlockedThisDeviceOnly)]);
@@ -81,12 +84,16 @@ static NSDictionary *validReply(size_t length) {
     };
 }
 
-static void checkRead(const unsigned char *input, unsigned expectedCalls, int length) {
+static void checkReadAt(const unsigned char *input, unsigned expectedCalls, int length, int line) {
     unsigned char output[64];
     unsigned previousReads = readCalls;
     unsigned previousAdds = addCalls;
     memset(output, 0xcc, sizeof(output));
-    CHECK(rete_otp_read(input, output, sizeof(output)) == length);
+    int actual = rete_otp_read(input, output, sizeof(output));
+    if (actual != length) {
+        fprintf(stderr, "OTP read at line %d expected %d bytes, got %d\n", line, length, actual);
+        exit(EXIT_FAILURE);
+    }
     CHECK(readCalls == previousReads + expectedCalls);
     CHECK(addCalls == previousAdds);
     for (size_t i = 0; i < sizeof(output); i++) {
@@ -94,12 +101,13 @@ static void checkRead(const unsigned char *input, unsigned expectedCalls, int le
     }
 }
 
+#define checkRead(input, calls, length) checkReadAt((input), (calls), (length), __LINE__)
+
 static void checkInvalidAttributes(void) {
     NSDictionary *mismatches = @{
         SEC(kSecAttrService): @"fixture.wrong.service",
         SEC(kSecAttrAccount): @"00000000000000000000000000000000",
         SEC(kSecAttrAccessible): SEC(kSecAttrAccessibleAfterFirstUnlock),
-        SEC(kSecAttrSynchronizable): @YES,
         SEC(kSecValueData): @"fixture wrong data type",
     };
     for (NSString *key in mismatches) {
@@ -111,6 +119,31 @@ static void checkInvalidAttributes(void) {
         [changed removeObjectForKey:key];
         checkRead(profile, 1, 0);
     }
+}
+
+static void checkSynchronizableReplies(void) {
+    NSString *key = SEC(kSecAttrSynchronizable);
+    NSMutableDictionary *item = [validReply(20) mutableCopy];
+    reply = item;
+    CHECK(item[key] == (__bridge id)kCFBooleanFalse);
+    checkRead(profile, 1, 20);
+    [item removeObjectForKey:key];
+    checkRead(profile, 1, 0);
+    for (id invalid in @[@YES, @0.0f, @0.0, @0.5, [NSDecimalNumber zero],
+                         [NSDecimalNumber decimalNumberWithString:@"0.1"],
+                         @"0", @"false", [NSNull null], @1, @2, @(-1), @(1LL << 32)]) {
+        item[key] = invalid;
+        checkRead(profile, 1, 0);
+    }
+
+    item[key] = @0;
+    CHECK(CFGetTypeID((__bridge CFTypeRef)item[key]) == CFNumberGetTypeID());
+    CFNumberRef number = (__bridge CFNumberRef)item[key];
+    CHECK(!CFNumberIsFloatType(number));
+    CHECK(CFNumberCompare(number, (__bridge CFNumberRef)@0, NULL) == kCFCompareEqualTo);
+    SInt64 value = -1;
+    CHECK(CFNumberGetValue(number, kCFNumberSInt64Type, &value) && value == 0);
+    checkRead(profile, 1, 20);
 }
 
 static void checkInvalidArguments(void) {
@@ -163,6 +196,7 @@ int main(void) {
         CHECK(addCalls == 2);
         injectException = NO;
         checkRead(profile, 1, 20);
+        checkSynchronizableReplies();
     }
     return EXIT_SUCCESS;
 }
