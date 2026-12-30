@@ -2,10 +2,11 @@ import { open, realpath, stat } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { validEnrollmentCandidates } from '../registry/enrollment-review.mjs';
 import { validMemberTeams } from '../registry/member-teams.mjs';
+import { validOrganizationInput } from '../registry/organization-input.mjs';
 import { validateOutages } from '../registry/outages.mjs';
 import { validRelayPool } from '../registry/relay-observation-input.mjs';
 import { parseTrustRollout } from '../registry/trust-rollout-config.mjs';
-import { validPlannedAssets, validVersionTargets } from '../registry/validation.mjs';
+import { hasDuplicateJsonKeys, validPlannedAssets, validVersionTargets } from '../registry/validation.mjs';
 import { validateServiceReaders } from './service-readers.mjs';
 
 export const validId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(value);
@@ -76,8 +77,7 @@ export function validateConfig(config) {
   requireField(nonempty(config.oidc.clientId) && nonempty(config.oidc.clientSecret), 'oidc credentials');
   pathField(config.oidc.ca, 'oidc.ca');
 
-  requireField(object(config.organization) && nonempty(config.organization.id) &&
-    nonempty(config.organization.label), 'organization');
+  requireField(validOrganizationInput(config) && nonempty(config.organization.label), 'organization');
   const trustRollout = parseTrustRollout(config);
 
   requireField(Array.isArray(config.sites), 'sites');
@@ -131,10 +131,17 @@ export async function readConfig(path) {
     const info = await file.stat();
     requireField(info.isFile() && (info.mode & 0o077) === 0 &&
       info.uid === process.getuid(), 'config file permissions');
-    requireField(info.size <= 1024 * 1024, 'config file size');
+    const maxBytes = 1024 * 1024;
+    requireField(info.size <= maxBytes, 'config file size');
+    const bytes = await file.readFile().catch(() => {
+      throw new Error('Invalid configuration: JSON');
+    });
+    requireField(bytes.length <= maxBytes, 'config file size');
     let config;
     try {
-      config = JSON.parse(await file.readFile('utf8'));
+      const source = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+      config = JSON.parse(source);
+      requireField(!hasDuplicateJsonKeys(source), 'JSON');
     } catch {
       throw new Error('Invalid configuration: JSON');
     }
