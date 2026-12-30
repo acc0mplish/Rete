@@ -216,6 +216,11 @@ pub fn link(
     save: impl Fn(&str, [u8; 32]) + Send + Sync + 'static,
 ) -> Option<Arc<LinkConfig>> {
     let r = list.iter().find(|r| r.server == server)?;
+    let pinned = parse_fingerprint(&r.fingerprint).ok()?;
+    // A manually loaded tcp443:// entry with no fingerprint must not select TOFU.
+    if super::is_tcp443(server) && pinned.is_none() {
+        return None;
+    }
     let (name, os) = crate::sysinfo::host_identity();
     let link = LinkConfig::new(server, &r.fingerprint, name, os).ok()?;
     let remembered = parse_fingerprint(r.remembered.as_deref().unwrap_or("")).ok()?;
@@ -249,6 +254,67 @@ server = "extra:4433"
         let list = read(&doc);
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].server, "extra:4433");
+    }
+
+    #[test]
+    fn tcp443_relays_require_pins_and_roundtrip_through_toml() {
+        let fp = "ab".repeat(32);
+        let text = format!(
+            r#"
+server = "tcp443://primary.example.com:443"
+[[relay]]
+name = "Tcp"
+server = "tcp443://relay.example.com:443"
+fingerprint = "{fp}"
+[[relay]]
+name = "NoPin"
+server = "tcp443://nopin.example.com:443"
+[[relay]]
+name = "BadHost"
+server = "tcp443://relay..example.com:443"
+fingerprint = "{fp}"
+[[relay]]
+name = "BadPort"
+server = "tcp443://badport.example.com:0443"
+fingerprint = "{fp}"
+[[relay]]
+name = "Udp"
+server = "udp.example.com:4433"
+"#
+        );
+        let doc: DocumentMut = text.parse().unwrap();
+        let mut list = read(&doc);
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].server, "tcp443://relay.example.com:443");
+        assert_eq!(list[0].fingerprint, fp);
+        assert_eq!(list[1].server, "udp.example.com:4433");
+        assert_eq!(list[1].fingerprint, "");
+
+        validate(&mut list, "tcp443://primary.example.com:443").unwrap();
+        let mut saved_doc = DocumentMut::new();
+        put(&mut saved_doc, &list);
+        let reloaded: DocumentMut = saved_doc.to_string().parse().unwrap();
+        assert_eq!(read(&reloaded), list);
+
+        let tcp = link(&list, "tcp443://relay.example.com:443", |_, _| {}).unwrap();
+        assert_eq!(tcp.server, "tcp443://relay.example.com:443");
+        assert!(tcp.pinned());
+        let udp = link(&list, "udp.example.com:4433", |_, _| {}).unwrap();
+        let rete_link::net::Trust::FirstUse(store) = &udp.trust else {
+            panic!("legacy UDP relay must keep first-use trust");
+        };
+        assert_eq!(store.load("udp.example.com:4433"), None);
+
+        // A manually loaded TCP entry with no pin never selects TOFU.
+        let manual = vec![Relay {
+            name: "Manual".into(),
+            server: "tcp443://manual.example.com:443".into(),
+            fingerprint: String::new(),
+            remembered: Some(fp.clone()),
+        }];
+        assert!(link(&manual, "tcp443://manual.example.com:443", |_, _| {}).is_none());
+        let mut bad = manual;
+        assert!(validate(&mut bad, "tcp443://primary.example.com:443").is_err());
     }
 
     #[test]

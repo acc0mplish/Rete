@@ -23,23 +23,39 @@ use crate::paths::{DatagramSender, Paths};
 use crate::tasks::OwnedTask;
 
 /// Punching handle (inert in the agent profile: direct paths are disabled).
-#[derive(Clone, Default)]
-pub struct Punch;
+/// The explicit flag records a relay-only transport such as TCP 443 relay.
+#[derive(Clone, Debug, Default)]
+pub struct Punch {
+    relay_only: bool,
+}
 
 impl Punch {
+    pub fn is_relay_only(&self) -> bool {
+        self.relay_only
+    }
+
     pub(crate) fn set_observer(&self, _observer: crate::net::Observer) {}
 }
 
+/// Socket, punching handle and runtime, matching `direct::bind`'s triple.
+pub(crate) type Bound = (Arc<dyn AsyncUdpSocket>, Punch, Arc<dyn Runtime>);
+
 /// UDP socket binding for relay QUIC. Uses the plain enlarged socket without
 /// the punch-packet wrapper.
-pub(crate) fn bind(
-    peer: SocketAddr,
-) -> std::io::Result<(Arc<dyn AsyncUdpSocket>, Punch, Arc<dyn Runtime>)> {
+pub(crate) fn bind(peer: SocketAddr) -> std::io::Result<Bound> {
     let runtime =
         quinn::default_runtime().ok_or_else(|| std::io::Error::other("no async runtime found"))?;
     let socket = crate::udp::bind(peer, false)?;
     let socket = runtime.wrap_udp_socket(socket)?;
-    Ok((socket, Punch, runtime))
+    Ok((socket, Punch { relay_only: false }, runtime))
+}
+
+/// Wrap an already supplied quinn socket (for example a TCP 443 relay
+/// transport) without binding UDP, and mark the punch handle relay-only.
+pub(crate) fn relay_only(socket: Arc<dyn AsyncUdpSocket>) -> std::io::Result<Bound> {
+    let runtime =
+        quinn::default_runtime().ok_or_else(|| std::io::Error::other("no async runtime found"))?;
+    Ok((socket, Punch { relay_only: true }, runtime))
 }
 
 /// Canonicalize a socket address for IP family comparison.
@@ -112,5 +128,24 @@ pub mod host {
     pub(crate) async fn run(s: Session) {
         s.started.notified().await;
         std::future::pending::<()>().await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn relay_only_marks_punch_and_keeps_bind_normal() {
+        let runtime = quinn::default_runtime().unwrap();
+        let raw = crate::udp::bind(SocketAddr::from(([127, 0, 0, 1], 0)), false).unwrap();
+        let supplied = raw.local_addr().unwrap();
+        let wrapped = runtime.wrap_udp_socket(raw).unwrap();
+        let (socket, punch, _runtime) = relay_only(wrapped).unwrap();
+        assert!(punch.is_relay_only());
+        assert_eq!(socket.local_addr().unwrap(), supplied);
+
+        let (_, normal, _) = bind(SocketAddr::from(([127, 0, 0, 1], 0))).unwrap();
+        assert!(!normal.is_relay_only());
     }
 }

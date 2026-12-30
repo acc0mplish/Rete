@@ -29,6 +29,7 @@ mod relay_bench;
 mod relay_session_check;
 #[cfg(feature = "test-room-replication")]
 mod room_replication;
+mod tcp443;
 /// 认得所有控制端的被控端（测试用：省掉配对）
 struct KnownGate(Identity);
 

@@ -146,17 +146,31 @@ impl AsyncUdpSocket for PunchSocket {
     }
 }
 
-/// 从连中转的那个 socket 发打洞包
+/// Send hole-punch packets from the socket connected to the relay. When `relay_only` is explicitly true (relay-only transports such as TCP 443 relay):
+/// no candidate discovery, no address observation, no hole punching, and no extra UDP or peer traffic.
 #[derive(Clone, Debug)]
-pub struct Punch(Arc<PunchSocket>);
+pub struct Punch {
+    socket: Arc<PunchSocket>,
+    relay_only: bool,
+}
 
 impl Punch {
+    /// Whether provided by a relay-only transport (see [`relay_only`]).
+    pub fn is_relay_only(&self) -> bool {
+        self.relay_only
+    }
+
     pub(crate) fn set_observer(&self, observer: crate::net::Observer) {
-        let _ = self.0.observer.set(observer);
+        if !self.relay_only {
+            let _ = self.socket.observer.set(observer);
+        }
     }
 
     pub(super) async fn mapped(&self, endpoint: &quinn::Endpoint) -> Option<SocketAddr> {
-        self.0.observer.get()?.mapped(endpoint).await
+        if self.relay_only {
+            return None;
+        }
+        self.socket.observer.get()?.mapped(endpoint).await
     }
 
     /// 先登记再回答候选，以免错过比握手更早到达的打洞包。
@@ -167,7 +181,7 @@ impl Punch {
     /// 被控端先把随机标记放进提议。收到加密回答后才知道哪些来源 IP 可以接受。
     pub(super) fn listen_with(&self, token: Token, addrs: &[SocketAddr]) -> Listening<'_> {
         let (tx, learned) = mpsc::channel(MAX_LEARNED);
-        self.0.listeners.lock().unwrap().insert(
+        self.socket.listeners.lock().unwrap().insert(
             token,
             Listener {
                 known: addrs.to_vec(),
@@ -177,7 +191,7 @@ impl Punch {
             },
         );
         Listening {
-            socket: &self.0,
+            socket: &self.socket,
             token,
             learned,
         }
@@ -197,8 +211,12 @@ impl Punch {
 
     /// 往 `to` 发一个打洞包（打开本端 NAT 上通往它的映射）。发不出去就算了：过一会儿还会再发
     pub(super) fn send(&self, to: SocketAddr, token: Option<Token>) {
+        // Relay-only transport has no hole-punching step: not a single packet is sent.
+        if self.relay_only {
+            return;
+        }
         // 双栈的 socket 只认 IPv6 的地址（IPv4 写成映射地址），quinn 自己发的包也是这样
-        let to = match (to, self.0.local_addr()) {
+        let to = match (to, self.socket.local_addr()) {
             (SocketAddr::V4(v4), Ok(SocketAddr::V6(_))) => {
                 SocketAddr::new(v4.ip().to_ipv6_mapped().into(), v4.port())
             }
@@ -212,7 +230,7 @@ impl Punch {
         } else {
             &PUNCH[..]
         };
-        let _ = self.0.try_send(&Transmit {
+        let _ = self.socket.try_send(&Transmit {
             destination: to,
             ecn: None,
             contents,
@@ -225,7 +243,7 @@ impl Punch {
     /// 让被控端只能和中转说话，就模拟出直连突然断了
     #[cfg(feature = "test-hooks")]
     pub fn only_to(&self, addr: Option<SocketAddr>) {
-        *self.0.only_to.lock().unwrap() = addr;
+        *self.socket.only_to.lock().unwrap() = addr;
     }
 }
 
@@ -282,23 +300,169 @@ pub(crate) fn bind(peer: SocketAddr) -> io::Result<Bound> {
         #[cfg(feature = "test-hooks")]
         only_to: Default::default(),
     });
-    Ok((socket.clone(), Punch(socket), runtime))
+    Ok((
+        socket.clone(),
+        Punch {
+            socket,
+            relay_only: false,
+        },
+        runtime,
+    ))
+}
+
+/// Build the same triplet as [`bind`] from an existing quinn socket (e.g. provided by the TCP 443 relay transport):
+/// **no UDP bind**. The returned [`Punch`] carries the relay-only flag ([`Punch::is_relay_only`]): on both controller and controlled sides,
+/// direct negotiation skips candidate discovery, address observation, direct paths and hole punching, keeping only the relay's own service.
+pub(crate) fn relay_only(socket: Arc<dyn AsyncUdpSocket>) -> io::Result<Bound> {
+    let runtime =
+        quinn::default_runtime().ok_or_else(|| io::Error::other("no async runtime found"))?;
+    let socket = Arc::new(PunchSocket {
+        inner: socket,
+        listeners: Mutex::default(),
+        observer: OnceLock::new(),
+        #[cfg(feature = "test-hooks")]
+        only_to: Default::default(),
+    });
+    Ok((
+        socket.clone(),
+        Punch {
+            socket,
+            relay_only: true,
+        },
+        runtime,
+    ))
+}
+
+#[cfg(test)]
+pub(crate) mod test_support {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// The real loopback UDP socket recorded from each `try_send`: used to confirm no hole-punch packet is sent in relay-only mode.
+    #[derive(Debug)]
+    struct Counting {
+        inner: Arc<dyn AsyncUdpSocket>,
+        sends: Arc<AtomicUsize>,
+    }
+
+    impl AsyncUdpSocket for Counting {
+        fn create_io_poller(self: Arc<Self>) -> Pin<Box<dyn UdpPoller>> {
+            self.inner.clone().create_io_poller()
+        }
+
+        fn try_send(&self, transmit: &Transmit) -> io::Result<()> {
+            self.sends.fetch_add(1, Ordering::SeqCst);
+            self.inner.try_send(transmit)
+        }
+
+        fn poll_recv(
+            &self,
+            cx: &mut Context,
+            bufs: &mut [IoSliceMut<'_>],
+            meta: &mut [RecvMeta],
+        ) -> Poll<io::Result<usize>> {
+            self.inner.poll_recv(cx, bufs, meta)
+        }
+
+        fn local_addr(&self) -> io::Result<SocketAddr> {
+            self.inner.local_addr()
+        }
+
+        fn max_transmit_segments(&self) -> usize {
+            self.inner.max_transmit_segments()
+        }
+
+        fn max_receive_segments(&self) -> usize {
+            self.inner.max_receive_segments()
+        }
+
+        fn may_fragment(&self) -> bool {
+            self.inner.may_fragment()
+        }
+    }
+
+    /// (relay-only triplet, send counter, local address of the supplied socket)
+    pub(crate) fn relay_only_bound() -> (Bound, Arc<AtomicUsize>, SocketAddr) {
+        let runtime = quinn::default_runtime().unwrap();
+        let raw = crate::udp::bind(SocketAddr::from(([127, 0, 0, 1], 0)), false).unwrap();
+        let supplied = raw.local_addr().unwrap();
+        let inner = runtime.wrap_udp_socket(raw).unwrap();
+        let sends = Arc::new(AtomicUsize::new(0));
+        let socket = Arc::new(Counting {
+            inner,
+            sends: sends.clone(),
+        });
+        let bound = relay_only(socket).unwrap();
+        (bound, sends, supplied)
+    }
+
+    pub(crate) fn sends(counter: &AtomicUsize) -> usize {
+        counter.load(Ordering::SeqCst)
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::test_support::sends;
     use super::*;
+
+    #[tokio::test]
+    async fn relay_only_uses_the_supplied_socket_without_binding_or_punching() {
+        let ((socket, punch, _runtime), counter, supplied) = test_support::relay_only_bound();
+        assert!(punch.is_relay_only());
+        // Returns the supplied socket's address; no extra UDP bind.
+        assert_eq!(socket.local_addr().unwrap(), supplied);
+        punch.send("127.0.0.1:9".parse().unwrap(), None);
+        punch.send(supplied, Some([7; 16]));
+        assert_eq!(sends(&counter), 0, "relay-only punch must not send any packet");
+
+        let (_, normal, _) = bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        assert!(!normal.is_relay_only());
+        assert_ne!(normal.socket.local_addr().unwrap().port(), 0);
+    }
+
+    #[tokio::test]
+    async fn relay_only_socket_still_carries_quinn_traffic() {
+        use crate::direct::tls;
+        let ((socket, _punch, runtime), counter, _) = test_support::relay_only_bound();
+        let endpoint = quinn::Endpoint::new_with_abstract_socket(
+            quinn::EndpointConfig::default(),
+            None,
+            socket,
+            runtime,
+        )
+        .unwrap();
+        let server_cert = tls::Cert::generate().unwrap();
+        let server = quinn::Endpoint::server(
+            tls::server_config(&server_cert).unwrap(),
+            "127.0.0.1:0".parse().unwrap(),
+        )
+        .unwrap();
+        let client_cert = tls::Cert::generate().unwrap();
+        let cfg = tls::client_config(&client_cert, server_cert.fingerprint).unwrap();
+        let connecting = endpoint
+            .connect_with(cfg, server.local_addr().unwrap(), tls::SERVER_NAME)
+            .unwrap();
+        let (client, server_conn) =
+            tokio::time::timeout(Duration::from_secs(5), async {
+                tokio::join!(connecting, async { server.accept().await.unwrap().await })
+            })
+            .await
+            .expect("relay-only socket must carry the relay QUIC connection");
+        let _ = (client.unwrap(), server_conn.unwrap());
+        assert!(sends(&counter) > 0);
+    }
 
     #[tokio::test]
     async fn only_this_rounds_tag_and_offered_ips_can_add_bounded_candidates() {
         let addr = |port| SocketAddr::from(([192, 0, 2, 1], port));
         let (_, punch, _) = bind(addr(5000)).unwrap();
         let expired = punch.listen(&[addr(5000)]).token;
-        assert!(punch.0.listeners.lock().unwrap().is_empty());
+        assert!(punch.socket.listeners.lock().unwrap().is_empty());
         let mut round = punch.listen(&[addr(5000)]);
         let other = punch.listen(&[addr(5000)]);
         let inspect = |from, buf: &[u8]| {
-            punch.0.inspect(
+            punch.socket.inspect(
                 buf,
                 &RecvMeta {
                     addr: from,

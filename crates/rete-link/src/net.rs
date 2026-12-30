@@ -15,6 +15,12 @@
 //!
 //! 连中转的 UDP socket 也是打洞、直连用的那一个（服务器看到的就是它在 NAT 上的映射，见 [`crate::direct`]）：
 //! [`Signal`] 带着它的 [`Endpoint`] 和 [`Punch`]。被控端在它上面接受控制端连过来的直连（[`crate::direct::DirectHub`]）。
+//!
+//! # Dedicated TCP 443 relay
+//!
+//! With an address written as `tcp443://host:443`, connect to the relay only over TCP 443 (quinn runs on the
+//! socket provided by `crate::tcp443`), never falling back to UDP, with no observation of the other address family. [`Trust::Pinned`] must be configured explicitly;
+//! the first-seen certificate is not recorded (no TOFU).
 
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -72,10 +78,53 @@ pub fn valid_stored_relay_address(server: &str) -> bool {
         })
 }
 
+const TCP443_PREFIX: &str = "tcp443://";
+const TCP443_PORT: &str = "443";
+const TCP443_ADDRESS_GUIDANCE: &str = "TCP 443 전용 중계 주소는 tcp443://호스트:443 형식이어야 합니다(IPv6 리터럴은 대괄호로 묶습니다). 예: tcp443://relay.example.com:443 또는 tcp443://[2001:db8::1]:443.";
+const TCP443_PIN_REQUIRED: &str = "TCP 443 전용(tcp443://) 중계는 서버 인증서 지문(fingerprint)을 명시적으로 고정(Trust::Pinned)해야 합니다. 빈 지문(TOFU)으로는 연결할 수 없으며 UDP로 대체하지 않습니다.";
+const UNSUPPORTED_SCHEME_GUIDANCE: &str = "전송 방식이 포함된 중계 주소는 지원하지 않습니다. TCP 443 전용 모드는 tcp443://호스트:443 형식으로 입력하세요. UDP가 허용된 환경에서 중계 주소를 호스트:포트 형식으로 입력하세요.";
+
+/// Transport mode of the relay connection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Transport {
+    /// Default UDP (address `host:port`)
+    Udp,
+    /// Explicit `tcp443://host:443`: TCP 443 only
+    Tcp443,
+}
+
+impl Transport {
+    /// Parse the explicit transport mode. `tcp443://host:443` is the only supported prefix;
+    /// other `scheme://` forms remain unsupported, and unprefixed addresses keep the original UDP default.
+    fn parse(server: &str) -> std::result::Result<Self, String> {
+        if let Some(rest) = server.strip_prefix(TCP443_PREFIX) {
+            let port_ok = rest
+                .rsplit_once(':')
+                .is_some_and(|(_, port)| port == TCP443_PORT);
+            if !port_ok || !valid_stored_relay_address(rest) {
+                return Err(TCP443_ADDRESS_GUIDANCE.to_string());
+            }
+            return Ok(Self::Tcp443);
+        }
+        if server.contains("://") {
+            return Err(UNSUPPORTED_SCHEME_GUIDANCE.to_string());
+        }
+        Ok(Self::Udp)
+    }
+
+    /// The `host:port` after stripping the transport prefix, for parsing and logging.
+    fn address<'a>(self, server: &'a str) -> &'a str {
+        match self {
+            Self::Udp => server,
+            Self::Tcp443 => server.strip_prefix(TCP443_PREFIX).unwrap_or(server),
+        }
+    }
+}
+
 /// 连接中转服务器所需的配置：桌面客户端编译进程序，网页控制台从环境变量读取。
 #[derive(Clone)]
 pub struct LinkConfig {
-    /// 中转服务器地址 `host:port`（UDP）
+    /// Relay server address: `host:port` (UDP), or `tcp443://host:443` (TCP only, pinned fingerprint required)
     pub server: String,
     /// 怎样校验服务器的证书（见模块说明）
     pub trust: Trust,
@@ -291,6 +340,12 @@ fn client_config(expected: Option<[u8; 32]>, seen: Arc<Seen>) -> Result<ClientCo
 
 /// 解析服务器地址，返回 (全部地址，按连接的先后排好, SNI)。
 async fn resolve(addr: &str) -> Result<(Vec<SocketAddr>, String)> {
+    let transport = if addr.starts_with(TCP443_PREFIX) {
+        Transport::Tcp443
+    } else {
+        Transport::Udp
+    };
+    let addr = transport.address(addr);
     let host = addr
         .rsplit_once(':')
         .map(|(h, _)| h)
@@ -351,10 +406,20 @@ async fn attempt(
     sni: Arc<str>,
     expected: Option<[u8; 32]>,
     mismatch: Arc<AtomicBool>,
+    transport: Transport,
 ) -> Result<Attempt> {
     let seen = Arc::new(Seen::default());
-    let (socket, punch, runtime) =
-        crate::direct::bind(addr).context("can't create a UDP socket")?;
+    let (socket, punch, runtime) = match transport {
+        Transport::Udp => crate::direct::bind(addr).context("can't create a UDP socket")?,
+        Transport::Tcp443 => {
+            let relay = crate::tcp443::connect(addr).await.with_context(|| {
+                format!(
+                    "중계 TCP 443 연결을 열지 못했습니다 ({addr}). 중계 주소와 TCP 443 방화벽을 확인하세요."
+                )
+            })?;
+            crate::direct::relay_only(relay).context("can't create a TCP 443 relay socket")?
+        }
+    };
     let mut endpoint =
         Endpoint::new_with_abstract_socket(EndpointConfig::default(), None, socket, runtime)
             .context("can't create a QUIC endpoint")?;
@@ -364,7 +429,13 @@ async fn attempt(
         mismatch.store(true, Ordering::Relaxed);
     }
     let conn = result.with_context(|| {
-        format!("중계 QUIC 연결을 확인하지 못했습니다 ({addr}). 중계 주소와 서버 실행 상태를 확인하세요.")
+        let transport = match transport {
+            Transport::Udp => "QUIC",
+            Transport::Tcp443 => "TCP/QUIC",
+        };
+        format!(
+            "중계 {transport} 연결을 확인하지 못했습니다 ({addr}). 중계 주소와 서버 실행 상태를 확인하세요."
+        )
     })?;
     let fp = seen.fp.lock().unwrap().ok_or_else(|| {
         anyhow!(
@@ -382,6 +453,7 @@ async fn connect_any(
     sni: String,
     expected: Option<[u8; 32]>,
     mismatch: Arc<AtomicBool>,
+    transport: Transport,
 ) -> Result<Attempt> {
     const STAGGER: Duration = Duration::from_millis(250);
     type Attempts = JoinSet<Result<Attempt>>;
@@ -390,7 +462,13 @@ async fn connect_any(
     let mut tasks: Attempts = JoinSet::new();
     let mut last_err: Option<anyhow::Error> = None;
     let spawn = |tasks: &mut Attempts, addr: SocketAddr| {
-        tasks.spawn(attempt(addr, sni.clone(), expected, mismatch.clone()));
+        tasks.spawn(attempt(
+            addr,
+            sni.clone(),
+            expected,
+            mismatch.clone(),
+            transport,
+        ));
     };
     if let Some(addr) = next.next() {
         spawn(&mut tasks, addr);
@@ -401,7 +479,7 @@ async fn connect_any(
         let stagger = tokio::time::sleep(STAGGER);
         tokio::select! {
             _ = &mut deadline => {
-                let problem = relay_timeout(server);
+                let problem = relay_timeout(server, transport);
                 return Err(match last_err {
                     Some(e) if is_tls_failure(&e) => e,
                     Some(e) => anyhow!("{problem} 이전 연결 시도 오류: {e:#}"),
@@ -435,10 +513,15 @@ async fn connect_any(
 /// 连上服务器（QUIC + TLS，所有地址一起算）最多等这么久
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
 
-fn relay_timeout(server: &str) -> String {
-    format!(
-        "중계 UDP/QUIC 연결 시간 초과 ({server}). UDP 차단 여부는 확인되지 않았습니다. 중계 서버 실행 상태와 해당 UDP 포트의 방화벽·NAT 규칙을 확인하세요."
-    )
+fn relay_timeout(server: &str, transport: Transport) -> String {
+    match transport {
+        Transport::Udp => format!(
+            "중계 UDP/QUIC 연결 시간 초과 ({server}). UDP 차단 여부는 확인되지 않았습니다. 중계 서버 실행 상태와 해당 UDP 포트의 방화벽·NAT 규칙을 확인하세요."
+        ),
+        Transport::Tcp443 => format!(
+            "중계 TCP/QUIC 연결 시간 초과 ({server}). TCP 443 차단 여부는 확인되지 않았습니다. 중계 서버 실행 상태와 해당 TCP 443 포트의 방화벽·NAT 규칙을 확인하세요."
+        ),
+    }
 }
 
 fn is_tls_failure(error: &anyhow::Error) -> bool {
@@ -463,13 +546,17 @@ pub async fn connect_signal(
     role: Role,
     first: Option<&ClientMsg>,
 ) -> std::result::Result<Signal, Problem> {
-    if cfg.server.contains("://") {
+    let transport = match Transport::parse(&cfg.server) {
+        Ok(transport) => transport,
+        Err(detail) => return Err(Problem::Failed { detail }),
+    };
+    if transport == Transport::Tcp443 && !cfg.pinned() {
         return Err(Problem::Failed {
-            detail: "전송 방식이 포함된 중계 주소는 지원하지 않습니다. TCP 443 전용 모드는 호환성 검토 전까지 사용할 수 없습니다. UDP가 허용된 환경에서 중계 주소를 호스트:포트 형식으로 입력하세요.".into(),
+            detail: TCP443_PIN_REQUIRED.into(),
         });
     }
     let mismatch = Arc::new(AtomicBool::new(false));
-    handshake(cfg, role, first, mismatch.clone())
+    handshake(cfg, role, first, mismatch.clone(), transport)
         .await
         .map_err(|e| {
             if mismatch.load(Ordering::Relaxed) {
@@ -477,10 +564,17 @@ pub async fn connect_signal(
                 Problem::CertMismatch
             } else {
                 let e = match e.downcast_ref::<quinn::ConnectionError>() {
-                    Some(quinn::ConnectionError::TimedOut) => e.context(relay_timeout(&cfg.server)),
-                    _ if is_tls_failure(&e) => e.context(
-                        "중계 QUIC/TLS 보안 연결 실패. 관리자에게 중계 인증서와 지문, Rete 버전 간 호환성을 확인하세요.",
-                    ),
+                    Some(quinn::ConnectionError::TimedOut) => {
+                        e.context(relay_timeout(&cfg.server, transport))
+                    }
+                    _ if is_tls_failure(&e) => e.context(match transport {
+                        Transport::Udp => {
+                            "중계 QUIC/TLS 보안 연결 실패. 관리자에게 중계 인증서와 지문, Rete 버전 간 호환성을 확인하세요."
+                        }
+                        Transport::Tcp443 => {
+                            "중계 TCP/QUIC/TLS 보안 연결 실패. 관리자에게 중계 인증서와 지문, Rete 버전 간 호환성을 확인하세요."
+                        }
+                    }),
                     _ => e,
                 };
                 Problem::from_error(e, |detail| Problem::ServerUnreachable { detail })
@@ -493,13 +587,21 @@ async fn handshake(
     role: Role,
     first: Option<&ClientMsg>,
     mismatch: Arc<AtomicBool>,
+    transport: Transport,
 ) -> Result<Signal> {
     let expected = cfg.expected().map_err(|_| {
         anyhow!("중계 인증서를 확인할 수 없습니다 (신뢰 저장소 오류). 관리자에게 중계 인증서 설정을 확인하세요.")
     })?;
     let (addrs, sni) = resolve(&cfg.server).await?;
-    let (endpoint, punch, conn, fp) =
-        connect_any(&cfg.server, addrs.clone(), sni.clone(), expected, mismatch).await?;
+    let (endpoint, punch, conn, fp) = connect_any(
+        &cfg.server,
+        addrs.clone(),
+        sni.clone(),
+        expected,
+        mismatch,
+        transport,
+    )
+    .await?;
     let (mut send, mut recv) = conn.open_bi().await?;
     let hello = ClientHello::new(role, cfg.name.clone(), cfg.os.clone());
     let mut out = framing::encode(&hello);
@@ -514,7 +616,13 @@ async fn handshake(
     )
     .await
     .map_err(|_| {
-        anyhow!("중계 QUIC 연결 후 Rete 응답 시간 초과. 중계 서버 상태와 Rete 버전을 확인하세요.")
+        let transport = match transport {
+            Transport::Udp => "QUIC",
+            Transport::Tcp443 => "TCP/QUIC",
+        };
+        anyhow!(
+            "중계 {transport} 연결 후 Rete 응답 시간 초과. 중계 서버 상태와 Rete 버전을 확인하세요."
+        )
     })??;
     if !got {
         bail!("the server closed the connection during the handshake");
@@ -533,20 +641,23 @@ async fn handshake(
         }
         .into());
     }
-    let family = crate::direct::canonical(conn.remote_address()).is_ipv4();
-    let other: Vec<_> = addrs
-        .into_iter()
-        .map(crate::direct::canonical)
-        .filter(|a| a.is_ipv4() != family)
-        .take(2)
-        .collect();
-    if !other.is_empty() && endpoint.local_addr().is_ok_and(|a| a.is_ipv6()) {
-        punch.set_observer(Observer {
-            other,
-            sni,
-            fp,
-            last: Default::default(),
-        });
+    // Dedicated TCP 443 relay does no UDP observation of the other address family (no UDP touched).
+    if transport == Transport::Udp {
+        let family = crate::direct::canonical(conn.remote_address()).is_ipv4();
+        let other: Vec<_> = addrs
+            .into_iter()
+            .map(crate::direct::canonical)
+            .filter(|a| a.is_ipv4() != family)
+            .take(2)
+            .collect();
+        if !other.is_empty() && endpoint.local_addr().is_ok_and(|a| a.is_ipv6()) {
+            punch.set_observer(Observer {
+                other,
+                sni,
+                fp,
+                last: Default::default(),
+            });
+        }
     }
     Ok(Signal {
         conn,
@@ -1101,6 +1212,140 @@ mod tests {
             connect_signal(&cfg, Role::Controller, None).await,
             Err(Problem::Failed { detail }) if detail.contains("TCP 443 전용 모드")
         ));
+    }
+
+    #[test]
+    fn tcp443_address_requires_explicit_scheme_host_and_port_443() {
+        for server in [
+            "tcp443://relay.example.com:443",
+            "tcp443://Relay-2.example.com.:443",
+            "tcp443://192.0.2.1:443",
+            "tcp443://[2001:db8::1]:443",
+            "tcp443://[fe80::1%en0]:443",
+        ] {
+            assert_eq!(
+                Transport::parse(server),
+                Ok(Transport::Tcp443),
+                "{server}"
+            );
+            assert_eq!(
+                Transport::Tcp443.address(server),
+                server.strip_prefix("tcp443://").unwrap()
+            );
+        }
+        for server in [
+            "tcp443://",
+            "tcp443://:443",
+            "tcp443://relay.example.com",
+            "tcp443://relay.example.com:80",
+            "tcp443://relay.example.com:4430",
+            "tcp443://relay.example.com:0443",
+            "tcp443://2001:db8::1:443",
+            "tcp443://[2001:db8::1]",
+            "tcp443://[2001:db8::1]:443:443",
+            "tcp443://user@relay.example.com:443",
+            "tcp443://relay.example.com:443/path",
+            "tcp443://relay.example.com:443?q=1",
+            "tcp443://relay.example.com:443#frag",
+            "tcp443://relay..example.com:443",
+            "tcp443://-relay.example.com:443",
+            "TCP443://relay.example.com:443",
+        ] {
+            let error = Transport::parse(server).expect_err(server);
+            assert!(
+                error.contains("tcp443://") && error.contains(":443"),
+                "{server}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn udp_remains_default_and_other_schemes_remain_unsupported() {
+        let server = "relay.example.com:7383";
+        assert_eq!(Transport::parse(server), Ok(Transport::Udp));
+        assert_eq!(Transport::Udp.address(server), server);
+        for server in [
+            "tcp://relay.example.com:443",
+            "udp://relay.example.com:7383",
+            "quic://relay.example.com:7383",
+        ] {
+            let error = Transport::parse(server).expect_err(server);
+            assert!(error.contains("TCP 443 전용 모드"), "{server}: {error}");
+        }
+    }
+
+    #[tokio::test]
+    async fn tcp443_requires_explicit_pinned_trust_before_resolving_for_both_roles() {
+        struct PanicTrust;
+        impl TrustStore for PanicTrust {
+            fn load(&self, _: &str) -> Option<[u8; 32]> {
+                panic!("tcp443 must not use TOFU load");
+            }
+            fn load_checked(&self, _: &str) -> Result<Option<[u8; 32]>> {
+                panic!("tcp443 must not consult a trust store");
+            }
+            fn save(&self, _: &str, _: [u8; 32]) {
+                panic!("tcp443 must not save a TOFU fingerprint");
+            }
+        }
+        for role in [Role::Controller, Role::Host] {
+            let cfg = LinkConfig::new("tcp443://relay.invalid:443", "", "", "")
+                .unwrap()
+                .with_store(Arc::new(PanicTrust));
+            let problem = connect_signal(&cfg, role, None)
+                .await
+                .err()
+                .expect("tcp443 without a pin must be rejected");
+            assert!(matches!(
+                problem,
+                Problem::Failed { detail }
+                    if detail.contains("Trust::Pinned") && detail.contains("TOFU")
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn tcp443_rejects_bad_host_before_resolving_for_host_role() {
+        let cfg = LinkConfig::new(
+            "tcp443://relay..example.com:443",
+            &format_fingerprint(&[7; 32]),
+            "",
+            "",
+        )
+        .unwrap();
+        let problem = connect_signal(&cfg, Role::Host, None)
+            .await
+            .err()
+            .expect("malformed tcp443 address must be rejected");
+        assert!(matches!(
+            problem,
+            Problem::Failed { detail }
+                if detail.contains("tcp443://호스트:443") && detail.contains("대괄호")
+        ));
+    }
+
+    #[tokio::test]
+    async fn tcp443_resolve_strips_scheme_and_uses_ip_sni() {
+        let (addrs, sni) = resolve("tcp443://127.0.0.1:443").await.unwrap();
+        assert_eq!(addrs, vec!["127.0.0.1:443".parse::<SocketAddr>().unwrap()]);
+        assert_eq!(sni, "rete");
+        let (addrs, sni) = resolve("tcp443://[2001:db8::1]:443").await.unwrap();
+        assert_eq!(
+            addrs,
+            vec!["[2001:db8::1]:443".parse::<SocketAddr>().unwrap()]
+        );
+        assert_eq!(sni, "rete");
+    }
+
+    #[test]
+    fn timeout_diagnostics_match_the_selected_transport() {
+        let tcp = relay_timeout("tcp443://relay.example.com:443", Transport::Tcp443);
+        assert!(tcp.contains("TCP/QUIC 연결 시간 초과"));
+        assert!(tcp.contains("TCP 443 차단 여부는 확인되지 않았습니다"));
+        assert!(!tcp.contains("UDP"));
+        let udp = relay_timeout("relay.example.com:7383", Transport::Udp);
+        assert!(udp.contains("UDP/QUIC 연결 시간 초과"));
+        assert!(udp.contains("UDP 차단 여부는 확인되지 않았습니다"));
     }
 
     #[test]

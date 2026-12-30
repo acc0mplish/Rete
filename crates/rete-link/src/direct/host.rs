@@ -172,8 +172,11 @@ impl DirectHub {
         punch: &Punch,
         relay: &Connection,
     ) -> Result<(Arc<Self>, OwnedTask<()>)> {
+        let relay_only = punch.is_relay_only();
         let cert = Cert::generate()?;
-        endpoint.set_server_config(Some(tls::server_config(&cert)?));
+        if !relay_only {
+            endpoint.set_server_config(Some(tls::server_config(&cert)?));
+        }
         let hub = Arc::new(Self {
             endpoint: endpoint.clone(),
             punch: punch.clone(),
@@ -183,7 +186,12 @@ impl DirectHub {
             sources: Mutex::default(),
             expected: Notify::new(),
         });
-        let task = OwnedTask(tokio::spawn(hub.clone().accept()));
+        // Relay-only transport accepts no direct connection and waits for no peer: the task is only a placeholder and generates no traffic.
+        let task = if relay_only {
+            OwnedTask(tokio::spawn(std::future::pending()))
+        } else {
+            OwnedTask(tokio::spawn(hub.clone().accept()))
+        };
         Ok((hub, task))
     }
 
@@ -306,6 +314,10 @@ pub(crate) struct Session {
 
 /// 会话的直连任务（见模块说明）。会话结束时被丢掉
 pub(crate) async fn run(mut s: Session) {
+    // Relay only (e.g. TCP 443 relay): no candidate addresses, no hole punching, no waiting for answers, no direct path touched.
+    if s.policy == RoutePolicy::RelayOnly || s.link.hub.punch.is_relay_only() {
+        return;
+    }
     s.started.notified().await;
     let mut round = 0;
     let mut failures = 0;
@@ -585,6 +597,7 @@ fn apply(s: &Session, sw: Switch) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::direct::socket::test_support;
     use crate::tests::quic_pair;
     use std::net::Ipv4Addr;
 
@@ -846,5 +859,70 @@ mod tests {
         let (tx, mut arrived) = mpsc::channel::<Connection>(1);
         drop(tx);
         assert!(chosen(&mut arrived).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn relay_only_host_skips_candidates_offers_and_punching() {
+        let ((socket, punch, runtime), sends, _) = test_support::relay_only_bound();
+        let endpoint = Endpoint::new_with_abstract_socket(
+            quinn::EndpointConfig::default(),
+            None,
+            socket,
+            runtime,
+        )
+        .unwrap();
+        let (relay, _relay_peer) = quic_pair().await;
+        let (hub, mut hub_task) = DirectHub::start(&endpoint, &punch, &relay).unwrap();
+        assert!(hub.punch.is_relay_only());
+        let paths = Paths::new(relay);
+        let (out, _control, _bulk) = crate::host::queue::channel();
+        let (answers_tx, answers) = mpsc::channel(1);
+        let (_echoes_tx, echoes) = mpsc::channel(1);
+        let (keyframe_tx, _keyframe_rx) = mpsc::channel::<Request>(1);
+        let session = run(Session {
+            policy: RoutePolicy::Auto,
+            link: HostLink {
+                hub,
+                observed: "192.0.2.1:5000".parse().unwrap(),
+            },
+            session_id: 1,
+            paths: paths.clone(),
+            datagrams: DatagramSender::new(1, paths.clone(), crate::secure::test_lane(true).0),
+            echoes,
+            feed: crate::lanes::Inbox::new().feed,
+            out,
+            answers,
+            acks: Arc::new(OnceLock::new()),
+            keyframe: keyframe_tx.downgrade(),
+            started: Arc::new(Notify::new()),
+        });
+        tokio::time::timeout(Duration::from_secs(1), session)
+            .await
+            .expect("relay-only host task returns without waiting for started");
+        assert!(paths.direct().is_none());
+        assert!(paths.media().is_none());
+        assert_eq!(
+            test_support::sends(&sends),
+            0,
+            "relay-only host must not discover candidates, send punch packets, or open a path"
+        );
+        // No answers are awaited: the receiver was dropped when the task returned.
+        assert!(
+            answers_tx
+                .try_send(DirectOffer {
+                    round: 1,
+                    addrs: vec!["192.0.2.1:5000".parse().unwrap()],
+                    cert: [1; 32],
+                    punch: Some([2; 16]),
+                    observed: Some(1),
+                })
+                .is_err()
+        );
+        // The hub's accept loop is idle in relay-only mode.
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), &mut hub_task.0)
+                .await
+                .is_err()
+        );
     }
 }

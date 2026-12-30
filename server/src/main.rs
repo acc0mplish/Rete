@@ -22,6 +22,7 @@
 mod broker;
 mod codes;
 mod db_migrate;
+mod tcp443;
 mod tls;
 
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
@@ -124,14 +125,6 @@ fn bind_relay(configured: &str, default_port: u16) -> Result<UdpSocket> {
         .with_context(|| format!("can't listen on UDP port {default_port}"))
 }
 
-fn check_relay_transport(mode: Option<&std::ffi::OsStr>) -> Result<()> {
-    anyhow::ensure!(
-        mode.is_none_or(|mode| mode == "udp"),
-        "RETE_RELAY_TRANSPORT에는 udp만 사용할 수 있습니다. TCP 443 전용 중계는 호환성 검토 전까지 지원하지 않습니다."
-    );
-    Ok(())
-}
-
 #[tokio::main]
 async fn main() -> Result<()> {
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
@@ -141,7 +134,12 @@ async fn main() -> Result<()> {
         return Ok(());
     }
 
-    check_relay_transport(std::env::var_os("RETE_RELAY_TRANSPORT").as_deref())?;
+    let transport =
+        tcp443::parse_transport(std::env::var_os(tcp443::TRANSPORT_ENV).as_deref())?;
+    let tcp443_listen = tcp443::parse_listen(
+        transport,
+        rete_proto::env_compat::var("RETE_LISTEN").as_deref(),
+    )?;
 
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -207,18 +205,41 @@ async fn main() -> Result<()> {
         "(to enable certificate pinning, set RETE_SERVER_FP to this fingerprint when building the clients and when starting the web console; installed desktop clients can also set it in the console's server panel or as server_fp in config.toml, and Android in Settings)"
     );
 
-    // 收发缓冲区调大了的 socket（见 rete_link::udp；Linux 上还要在宿主机上调大 net.core.rmem_max / wmem_max）
-    let socket = bind_relay(&env_or("RETE_LISTEN", ""), DEFAULT_RELAY_PORT)?;
-    let listen = socket.local_addr()?;
-    let runtime = quinn::default_runtime().context("no async runtime")?;
-    let endpoint = Endpoint::new(
-        EndpointConfig::default(),
-        Some(server_config(cert.chain, cert.key)?),
-        socket,
-        runtime,
-    )
-    .with_context(|| format!("can't listen on {listen}"))?;
-    info!("Rete server started on udp://{listen}, up to {max_sessions} sessions per host");
+    let server_config = server_config(cert.chain, cert.key)?;
+    let (endpoint, dedicated_tcp) = match transport {
+        tcp443::Transport::Udp => {
+            // Socket with enlarged send/receive buffers (see rete_link::udp; on Linux also raise net.core.rmem_max / wmem_max on the host)
+            let socket = bind_relay(&env_or("RETE_LISTEN", ""), DEFAULT_RELAY_PORT)?;
+            let listen = socket.local_addr()?;
+            let runtime = quinn::default_runtime().context("no async runtime")?;
+            let endpoint = Endpoint::new(
+                EndpointConfig::default(),
+                Some(server_config),
+                socket,
+                runtime,
+            )
+            .with_context(|| format!("can't listen on {listen}"))?;
+            info!("Rete server started on udp://{listen}, up to {max_sessions} sessions per host");
+            (endpoint, false)
+        }
+        tcp443::Transport::Tcp443 => {
+            let addr = tcp443_listen.expect("tcp443 listen address was validated above");
+            let socket = rete_link::tcp443::listen(addr, max_conns_per_ip)
+                .await
+                .with_context(|| format!("can't listen on tcp://{addr}"))?;
+            let listen = quinn::AsyncUdpSocket::local_addr(&*socket).unwrap_or(addr);
+            let runtime = quinn::default_runtime().context("no async runtime")?;
+            let endpoint = Endpoint::new_with_abstract_socket(
+                EndpointConfig::default(),
+                Some(server_config),
+                socket,
+                runtime,
+            )
+            .with_context(|| format!("can't listen on tcp://{listen}"))?;
+            info!("Rete server started on tcp://{listen}, up to {max_sessions} sessions per host");
+            (endpoint, true)
+        }
+    };
     match file_limit {
         None => info!("clipboard files: no limit on what the relay carries"),
         Some(0) => info!("clipboard files: not relayed (direct connections only)"),
@@ -261,10 +282,16 @@ async fn main() -> Result<()> {
 
     let shutdown = shutdown_signal();
     tokio::pin!(shutdown);
+    let mut accept_stopped_unexpectedly = false;
     loop {
         tokio::select! {
             incoming = endpoint.accept() => {
-                let Some(incoming) = incoming else { break };
+                let Some(incoming) = incoming else {
+                    // UDP closes via the shutdown branch; the dedicated TCP
+                    // listener failing its socket must surface as an error.
+                    accept_stopped_unexpectedly = dedicated_tcp;
+                    break;
+                };
                 tokio::spawn(broker.clone().handle_incoming(incoming));
             }
             _ = &mut shutdown => {
@@ -276,6 +303,9 @@ async fn main() -> Result<()> {
     endpoint.close(VarInt::from_u32(0), b"server shutdown");
     let _ = tokio::time::timeout(Duration::from_secs(3), endpoint.wait_idle()).await;
     broker.flush_bindings().await;
+    if accept_stopped_unexpectedly {
+        anyhow::bail!("dedicated tcp443 listener stopped unexpectedly");
+    }
     Ok(())
 }
 
@@ -346,10 +376,11 @@ mod tests {
     fn unsupported_relay_transport_is_rejected() {
         use std::ffi::OsStr;
 
-        assert!(check_relay_transport(None).is_ok());
-        assert!(check_relay_transport(Some(OsStr::new("udp"))).is_ok());
+        assert!(tcp443::parse_transport(None).is_ok());
+        assert!(tcp443::parse_transport(Some(OsStr::new("udp"))).is_ok());
+        assert!(tcp443::parse_transport(Some(OsStr::new("tcp443"))).is_ok());
         for mode in ["tcp-443", "tcp", ""] {
-            assert!(check_relay_transport(Some(OsStr::new(mode))).is_err());
+            assert!(tcp443::parse_transport(Some(OsStr::new(mode))).is_err());
         }
     }
 

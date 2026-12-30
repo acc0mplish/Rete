@@ -71,6 +71,21 @@ impl Diagnostics {
         }
     }
 
+    /// The transport itself uses relay only (e.g. TCP 443 relay): both the effective routing policy and state are RelayOnly,
+    /// and no later direct report may show it as measuring or directly connected.
+    pub fn relay_only(&self) {
+        *self.current.lock().unwrap() = RouteStats {
+            policy: RoutePolicy::RelayOnly,
+            state: PathState::RelayOnly,
+            round: 0,
+            local_observed: None,
+            peer_observed: None,
+            family: None,
+            relay_ms: None,
+            direct_ms: None,
+        };
+    }
+
     fn begin(&self, offer: &DirectOffer, local: u8) {
         *self.current.lock().unwrap() = RouteStats {
             policy: self.policy,
@@ -86,6 +101,9 @@ impl Diagnostics {
 
     fn failed(&self, state: PathState) {
         let mut s = self.current.lock().unwrap();
+        if s.policy == RoutePolicy::RelayOnly {
+            return;
+        }
         // 任一方向有带本轮标记的包到达，就不能报成两边都没收到。
         if state != PathState::PunchFailed
             || !matches!(
@@ -135,7 +153,12 @@ impl Diagnostics {
     pub fn snapshot(&self, direct: bool) -> RouteStats {
         let mut s = *self.current.lock().unwrap();
         // 诊断可能比媒体选路通知先到或后到，不能把它当作已经换路的依据。
-        if direct {
+        if s.policy == RoutePolicy::RelayOnly {
+            s.state = PathState::RelayOnly;
+            s.family = None;
+            s.relay_ms = None;
+            s.direct_ms = None;
+        } else if direct {
             s.state = PathState::Direct;
         } else if s.state == PathState::Direct {
             s.state = PathState::Standby;
@@ -178,6 +201,12 @@ pub(crate) async fn run(s: Session) {
         mut offers,
         answer,
     } = s;
+    // Relay-only transport (TCP 443 relay): no certificates, no address observation, no proposal answers, no direct connection,
+    // and no packets sent to the peer. The UI shows RelayOnly, not endless waiting or a false direct connection.
+    if punch.is_relay_only() {
+        diagnostics.relay_only();
+        return;
+    }
     // 即使旧被控端仍发来提议，也不枚举地址、不回答、不打洞。
     if diagnostics.policy == RoutePolicy::RelayOnly {
         return;
@@ -332,6 +361,7 @@ async fn connect(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::direct::socket::test_support;
     use crate::direct::{bind, canonical, tls};
     use quinn::EndpointConfig;
 
@@ -546,5 +576,75 @@ mod tests {
                 .expect("the learned port was not tried");
         assert_eq!(canonical(conn.unwrap().remote_address()), actual);
         assert_eq!(tls::peer_fingerprint(&peer), Some(cert.fingerprint));
+    }
+
+    #[tokio::test]
+    async fn relay_only_punch_skips_negotiation_and_reports_relay_only() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let ((socket, punch, runtime), sends, _) = test_support::relay_only_bound();
+        let endpoint = Endpoint::new_with_abstract_socket(
+            EndpointConfig::default(),
+            None,
+            socket,
+            runtime,
+        )
+        .unwrap();
+        let (relay, _peer) = crate::tests::quic_pair().await;
+        let paths = Paths::new(relay);
+        let diagnostics = Diagnostics::new(RoutePolicy::Auto);
+        let (offers_tx, offers) = mpsc::channel(1);
+        offers_tx
+            .try_send(DirectOffer {
+                round: 1,
+                addrs: vec!["192.0.2.1:5000".parse().unwrap()],
+                cert: [9; 32],
+                punch: Some([1; 16]),
+                observed: Some(1),
+            })
+            .unwrap();
+        let answered = Arc::new(AtomicBool::new(false));
+        let answered_flag = answered.clone();
+        let task = run(Session {
+            diagnostics: diagnostics.clone(),
+            endpoint,
+            punch,
+            session_id: 1,
+            observed: "192.0.2.1:5000".parse().unwrap(),
+            paths: paths.clone(),
+            feed: crate::lanes::Inbox::new().feed,
+            offers,
+            answer: Box::new(move |_| answered_flag.store(true, Ordering::SeqCst)),
+        });
+        tokio::time::timeout(Duration::from_secs(1), task)
+            .await
+            .expect("relay-only negotiation returns immediately");
+        let snapshot = diagnostics.snapshot(false);
+        assert_eq!(snapshot.policy, RoutePolicy::RelayOnly);
+        assert_eq!(snapshot.state, PathState::RelayOnly);
+        assert_eq!(snapshot.family, None);
+        assert_eq!(snapshot.round, 0);
+        assert!(!answered.load(Ordering::SeqCst), "no answer is sent to the host");
+        assert!(paths.direct().is_none());
+        assert!(paths.media().is_none());
+        assert_eq!(
+            test_support::sends(&sends),
+            0,
+            "relay-only mode must not emit punch or peer traffic"
+        );
+        // Late reports and failures cannot resurrect a direct or measuring state.
+        diagnostics.report(PathReport {
+            round: 0,
+            state: PathState::Direct,
+            relay_us: Some(1_000),
+            direct_us: Some(500),
+        });
+        diagnostics.failed(PathState::PunchFailed);
+        let after = diagnostics.snapshot(true);
+        assert_eq!(after.policy, RoutePolicy::RelayOnly);
+        assert_eq!(after.state, PathState::RelayOnly);
+        assert_eq!(after.relay_ms, None);
+        assert_eq!(after.direct_ms, None);
+        drop(offers_tx);
     }
 }
