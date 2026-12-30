@@ -25,6 +25,7 @@ import {
   serviceInventoryRoute, servicePolicyRoute, serviceWatchesRoute,
 } from './server/service-readers.mjs';
 import { authorizedMember, TRUST_ROLLOUT_PATH, trustRolloutRoute } from './server/trust-rollout-route.mjs';
+import { createOrganizationRecovery, mountOrganizationRecovery, parseOrganizationRecovery } from './server/organization-recovery.mjs';
 
 const API = '/api/management';
 const REPORT_COMMANDS = new Map([
@@ -632,9 +633,11 @@ export async function startServer(config, dependencies = {}) {
   const registryDependencies = Object.hasOwn(dependencies, 'trustCheckpointProvider')
     ? { trustCheckpointProvider: dependencies.trustCheckpointProvider } : {};
   const { browserPort, browserHost, reportHost, trustRollout } = validateConfig(config);
+  const organizationRecovery = parseOrganizationRecovery(config, dependencies);
   config = {
     ...config,
-    ...(trustRollout === undefined ? {} : { trustRollout, organization: { ...config.organization } }),
+    ...(trustRollout === undefined && organizationRecovery === null
+      ? {} : { ...(trustRollout === undefined ? {} : { trustRollout }), organization: { ...config.organization } }),
     oidc: {
       ...config.oidc,
       ...(Object.hasOwn(config.oidc, 'requireAdminMfa') ? { requireAdminMfa: config.oidc.requireAdminMfa } : {}),
@@ -654,10 +657,14 @@ export async function startServer(config, dependencies = {}) {
   }
   if (!new X509Certificate(ca).ca) throw new Error('Invalid device CA');
 
-  const createAuth = dependencies.createAuth ?? (await import('./auth.mjs')).createAuth;
   const createRegistry = dependencies.createRegistry ?? (await import('./registry.mjs')).createRegistry;
-  const auth = await createAuth(config);
+  let auth;
+  if (organizationRecovery === null) {
+    const createAuth = dependencies.createAuth ?? (await import('./auth.mjs')).createAuth;
+    auth = await createAuth(config);
+  }
   let registry;
+  let handleRecovery;
   let enrollmentLimit;
   let ready = false;
   let browser;
@@ -696,14 +703,20 @@ export async function startServer(config, dependencies = {}) {
     registry = await createRegistry({
       ...registryConfig, syntheticDeviceAudits, serviceReaders, ...(memberTeams === undefined ? {} : { memberTeams }),
     }, registryDependencies);
+    if (organizationRecovery !== null) {
+      const recovery = await createOrganizationRecovery({ config, registry, ...organizationRecovery });
+      auth = recovery.auth;
+      handleRecovery = recovery.handleRecovery;
+    }
     if (config.developmentEnrollmentCodes === true) enrollmentLimit = createEnrollmentCodeLimiter(config.db);
     const serviceRoutes = new Map([
       [SERVICE_INVENTORY_PATH, serviceInventoryRoute(registry, serviceReaders)],
       [SERVICE_WATCHES_PATH, serviceWatchesRoute(registry, serviceReaders)],
       [SERVICE_POLICY_PATH, servicePolicyRoute(registry, serviceReaders)],
     ]);
-    browser.on('request', listener(browserHost, browserRoutes(auth, registry, ui, config.origin, serviceRoutes, enrollmentLimit, createSoftwareReader(dependencies),
-      createPolicyFreshnessDetailRoute(auth, registry, dependencies.policyFreshness))));
+    browser.on('request', listener(browserHost, mountOrganizationRecovery(handleRecovery,
+      browserRoutes(auth, registry, ui, config.origin, serviceRoutes, enrollmentLimit, createSoftwareReader(dependencies),
+        createPolicyFreshnessDetailRoute(auth, registry, dependencies.policyFreshness)))));
     report.on('request', listener(reportHost, reportRoutes(registry, syntheticDeviceAudits)));
     ready = true;
   } catch (error) {

@@ -99,6 +99,7 @@ async function authority(t) {
     const input = encode({ alg: 'RS256', kid: jwk.kid }) + '.' + encode({
       iss: issuer, sub: grant.subject, aud: clientId,
       iat: now, exp: now + 120, nonce: grant.nonce, amr: grant.amr,
+      ...(grant.authTime !== undefined && { auth_time: grant.authTime }),
     })
     const signature = sign('sha256', Buffer.from(input), privateKey).toString('base64url')
     reply(200, { access_token: 'synthetic-access-token', token_type: 'Bearer', id_token: input + '.' + signature })
@@ -109,7 +110,7 @@ async function authority(t) {
   issuer = `https://localhost:${server.address().port}`
 
   let sequence = 0
-  async function login(handle, subject, amr, query = {}) {
+  async function login(handle, subject, amr, query = {}, authTime) {
     const start = await request(handle, incoming('GET', '/auth/login'))
     assert.equal(start.status, 302)
     const authorization = new URL(start.headers.location)
@@ -120,7 +121,10 @@ async function authority(t) {
     assert.equal(params.get('redirect_uri'), redirectUri)
     const browser = cookiePair(start.headers['set-cookie'], '__Host-rete-flow')
     const code = `synthetic-code-${++sequence}`
-    const grant = { subject, amr, nonce: params.get('nonce'), challenge: params.get('code_challenge') }
+    const grant = {
+      subject, amr, nonce: params.get('nonce'), challenge: params.get('code_challenge'),
+      ...(authTime !== undefined && { authTime }),
+    }
     codes.set(code, grant)
     const callback = '/auth/callback?' + new URLSearchParams({ ...query, state: params.get('state'), code })
     const response = await request(handle, incoming('GET', callback, { cookie: browser }))

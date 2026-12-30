@@ -129,7 +129,7 @@ export async function createAuth(config) {
       removeSession(key);
       return null;
     }
-    return { key, member, revision: session.revision, remainingMs };
+    return { key, member, revision: session.revision, remainingMs, authTimeMs: session.authTimeMs };
   }
 
   function currentSession(req, now = Date.now(), nowMonotonic = performance.now()) {
@@ -199,7 +199,11 @@ export async function createAuth(config) {
     return currentSession(req)?.remainingMs ?? null;
   }
 
-  async function login(req, res) {
+  function sessionAuthTimeMs(req) {
+    return currentSession(req)?.authTimeMs;
+  }
+
+  async function login(req, res, fresh = false) {
     const revision = currentSession(req)?.revision;
     const browserKey = randomBytes(32).toString('base64url');
     const state = oidc.randomState();
@@ -213,6 +217,7 @@ export async function createAuth(config) {
       nonce,
       code_challenge: await oidc.calculatePKCECodeChallenge(verifier),
       code_challenge_method: 'S256',
+      ...(fresh ? { prompt: 'login', max_age: 0 } : {}),
     });
     flows.delete(readCookie(req, FLOW_COOKIE));
     const deadline = createLoginDeadline(Date.now(), performance.now(), FLOW_SECONDS * 1000);
@@ -221,6 +226,22 @@ export async function createAuth(config) {
     }, 1024, undefined, (flow, now) => !flow.active(now, performance.now()));
     res.setHeader('Set-Cookie', cookie(FLOW_COOKIE, browserKey, FLOW_SECONDS));
     redirect(res, destination.href);
+    return true;
+  }
+
+  async function loginFresh(req, res) {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    if (!req?.socket?.encrypted) {
+      deny(res);
+      return false;
+    }
+    try {
+      return await login(req, res, true);
+    } catch {
+      if (!res.headersSent) deny(res);
+      return false;
+    }
   }
 
   async function callback(req, res, url) {
@@ -269,12 +290,16 @@ export async function createAuth(config) {
       const revision = randomBytes(16).toString('hex');
       const now = Date.now();
       const nowMonotonic = performance.now();
+      const authTime = claims.auth_time;
+      const authTimeMs = Number.isSafeInteger(authTime) && authTime > 0 &&
+        authTime <= Math.floor(now / 1000) ? authTime * 1000 : undefined;
       if (!active(now, nowMonotonic) || !matchesSession(now, nowMonotonic)) return deny(res);
       removeSession(readCookie(req, SESSION_COOKIE));
       remember(sessions, sessionKey, {
         subject,
         memberId: member.id,
         mfaSatisfied,
+        authTimeMs,
         revision,
         startedAt: new Date(now).toISOString(),
         expires: now + SESSION_MS,
@@ -333,5 +358,8 @@ export async function createAuth(config) {
     return true;
   }
 
-  return { handle, member, sessionRevision, sessionRemainingMs, myLogins, observeLogin };
+  return {
+    handle, member, sessionRevision, sessionRemainingMs, sessionAuthTimeMs, loginFresh,
+    myLogins, observeLogin,
+  };
 }
