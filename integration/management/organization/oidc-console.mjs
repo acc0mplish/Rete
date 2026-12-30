@@ -4,8 +4,12 @@ import { validPrincipal, validTime } from './session.mjs'
 import { createAuth } from '../auth.mjs'
 import { fail, isDeviceId } from '../registry/validation.mjs'
 import { createOrganizationConsole } from './console.mjs'
+import { createSessionRecovery } from './recovery-session/adapter.mjs'
 
-export async function createAuthenticatedOrganizationConsole({ config, directory, registry, inventory, clock }) {
+export async function createAuthenticatedOrganizationConsole({
+  config, directory, registry, inventory, clock, recoveryAudit,
+}) {
+  if (recoveryAudit !== undefined && typeof recoveryAudit !== 'function') fail(400, 'invalid-recovery-audit')
   const oidc = { ...config.oidc }
   if (oidc.requireAdminMfa !== true) fail(400, 'organization-admin-mfa-required')
   const organizationId = config.organization?.id
@@ -117,5 +121,7 @@ export async function createAuthenticatedOrganizationConsole({ config, directory
       return session
     },
   })
-  return Object.freeze({ handle, console: orgConsole })
+  if (recoveryAudit === undefined) return Object.freeze({ handle, console: orgConsole })
+  const recovery = createSessionRecovery({ directory: boundDirectory, clock, authenticate, recoveryAudit })
+  return Object.freeze({ handle, console: orgConsole, recovery })
 }
