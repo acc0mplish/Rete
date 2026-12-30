@@ -24,6 +24,7 @@ pub(crate) mod cbor;
 mod evaluate;
 mod exception_review;
 mod fixture;
+mod managed_lifecycle;
 mod store;
 mod verify;
 
@@ -43,6 +44,9 @@ pub use fixture::{
     BundleCase, FIXTURE_INFO_DEVICE, FIXTURE_INFO_ORG, FIXTURE_INFO_SERVER, FixtureCaseResult,
     FixtureError, FixtureKeyDerivation, KeyMaterial, PolicyFixtureCrypto, fixture_issuer,
     load_key_material, parse_bundle_corpus, run_bundle_cases, run_bundle_corpus, sign_bundle,
+};
+pub use managed_lifecycle::{
+    ManagedPolicyLifecycle, ManagedPolicySnapshot, ManagedRunningInstance,
 };
 pub use store::{
     PolicyEnforcementRequest, PolicyStore, ReceiveOutcome, enforce_directives, running_module_ids,
