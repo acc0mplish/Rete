@@ -2,6 +2,12 @@
 
 **판정 보류.** 2026-12-27 M2-11(#52) 및 M2 Epic(#40)의 선행 증거는 `8143dd4` 스냅샷에 근거한다. 당시 진입 근거, 단계 값, 로컬 이슈 상태를 확인했다. PRD-697/704 로컬 산출물 증거를 아래에 기록했다. 최종 원격 CI·설치·실기기·Apple 서명과 제품 결정이 남았다. 판정 기준은 [PRD-3 §16](PRD-3-policy-entitlement.md), [M2-11 수용 기준 및 §2 체크리스트](M2-issues.md)다.
 
+## 2026-12-30 KST · PRD-713·714·723 웹 호환성과 등록 계약 검증
+
+- `04ec2e01` 제품 코드에서 모듈·링크 계약 12+8건, 훅 4+6건을 재검증했다. 단일 출처 검사기 28건·개명 준비 검사기 31건도 통과했다.
+- [등록과 권한 판정](M2-04-capability-contract-traceability.md#310-m2-02-등록-결과와-권한-판정)에서 기존 Optional 20종과 프로필 19셀의 역할·플랫폼 조합 2,400개를 분류하고 세션 거부, 광고 및 코어 연속성을 검사했다. 신규 계약은 기본·터미널 제외 구성 모두 통과했다.
+- 실제 Chrome의 제어 측 호환성 안내 및 재접속 6건과 P9의 제어 경로 5개를 확인했다. [브라우저 검증과 한계](M2-04-capability-contract-traceability.md#39-controller-web-브라우저-검증)를 결정 기록 §7.3에 반영했다. 상대와 장치는 합성이며 실제 원격 연결 및 출시 판정은 보류한다.
+
 ## 2026-12-30 KST · PRD-697/704 로컬 패키지 검증
 
 - 검증 커밋 `78c19d4abb85c10439623fa6af29d033b0ad97ec`, 트리 `9c597f33af8597044aea36c482f48f39942bf87e`. 이 SHA의 원격 실행 0건. GitHub #41–#51 `CLOSED`, #40·#52 `OPEN`. DEV-Cache `verified-profiles.json` SHA256 `1d45c01ed20e5ddef4e819e5a3957c1e0e340f6e777ead90f0935b42e5507b9a`.
@@ -80,7 +86,7 @@ M2 판정은 보류한다. 최종 SHA의 원격 CI, 실제 패키징·실기기�
 | 게이트 | 판정 및 증거 | 최종 확인 조건 |
 |---|---|---|
 | ① controller·agent·테스트 빌드 산출물 검사 0건 | **로컬 스테이징 통과.** 필수 12셀·유예 full 3셀에서 필수 포함 확인·제외 위반 0건. 유예 4셀은 시드 증거. 과거 `b5f1e5d` 패키징, `54d6a14` 테스트 빌드 게이트 안정화, `73c1a12` 크로스플랫폼 매니페스트 조정. 로컬 계약 검사 19셀, 게이트 12셀, 유예 7셀. [CI 워크플로](../../.github/workflows/ci.yml) | 최종 원격 CI의 실제 번들·패키징 매니페스트를 확보한다. Windows 네이티브 실행과 모바일 실기기 증거는 미확보다. `m0-17-final-matrix.json`에 12셀의 제외 검사 0건과 차단 결과, 전체 19셀의 실제 상태를 기록한다. 설치·제거·프로필 교체 후 제외 자산·서비스 잔존 0건을 플랫폼별 확인한다. |
-| ② capability 계약 | **로컬 통과.** 계약 12+8, 두 seed 훅 스위트 및 모듈 기본·test-no-terminal 각 276건 통과. 과거 `e844a50`의 신규 계약 테스트는 모듈 12개·링크 8개 통과 기록이 있다. 당시 모듈 전체 스위트는 lifecycle·entitlement seed 기대값 2건 실패했다. [계약 추적표 §3–5](M2-04-capability-contract-traceability.md) | 최종 SHA의 원격 계약·전체 스위트 증거를 확보한다. PRD-2 §8 전 셀과 Optional 20종의 광고·거부·세션을 통합 런타임 등록 입구에서도 확인하고, Controller Web의 업그레이드 안내를 실제 런타임에서 확인한다. |
+| ② capability 계약 | **로컬 통과.** 계약 12+8, 두 seed 훅 스위트 및 모듈 기본·test-no-terminal 각 276건 통과. 과거 `e844a50`의 신규 계약 테스트는 모듈 12개·링크 8개 통과 기록이 있다. 당시 모듈 전체 스위트는 lifecycle·entitlement seed 기대값 2건 실패했다. [계약 추적표 §3–5](M2-04-capability-contract-traceability.md) | 최종 SHA의 원격 계약·전체 스위트 증거를 확보한다. 로컬 등록·광고·거부·세션 판정과 Chrome에서 확인한 안내를 실제 원격 상대와의 연결에서도 대조한다. |
 | ③ 리브랜딩 데이터 이주 | **로컬 부분 통과.** 감사 이주·서버 CLI 각 15건 통과. 과거 `6050afe`의 DB·감사 경로, 백업·충돌·롤백 및 fail-closed, 환경변수·도메인 검증 기록이 있다. 이후 `3926be3`에 모듈 소비자 구현이 들어갔다. [이주 보고서 §4·6](M2-07-data-migration-report.md) · [이주 설계](M2-migration-design.md) | 최종 SHA에서 설정·데이터 버전 상승/실패 복원·감사·비활성 모듈·다운그레이드, Windows ACL/서비스 계정, 실제 Docker 볼륨 `--migrate-db`, 설치·업그레이드 후 Rete 경로와 플랫폼 식별자를 확인한다. |
 | ④ macOS 공증·iOS 서명 | **외부 차단·미실행.** `87ae122`로 릴리스 경로를 연결했다. 서명된 패키지와 Apple 검증 결과는 미확보다. [서명 증거 §6–8](M2-10-evidence-report.md) | 승인된 릴리스에서 Developer ID/Hardened Runtime 서명, `codesign --verify --deep --strict`, `spctl --assess --type execute`, 앱·DMG `xcrun stapler validate` 및 깨끗한 Mac 설치·실행을 기록한다. iOS는 서명 IPA, 앱/확장 `codesign -dv`, 양쪽 프로비저닝 `security cms -D`, App Group, export·기기 설치/실행 및 게시 증거를 기록한다. 자격 증명 누락 시 unsigned 게시 차단 결과와 키 자료 비커밋 확인을 남긴다. |
 | ⑤ 식별자 단일 출처 | **로컬 통과, 최종 CI 미확인.** 14/14, unexpected 0, 부록 E 미해결 0. 과거 `1b205b4`로 차단 게이트 등록. `client/build-identity.json` 기준 로컬 8개 검사 실패 0, unexpected 0, 게이트 목록 14개를 확인했다. [빌드 식별자](../../client/build-identity.json) · [검사기](../../scripts/ci/check_identity_single_source.py) | 최종 SHA의 원격 14개 게이트와 단일 출처 음성 테스트, 빌드 소비 지점 및 실제 산출물의 ID 대조를 기록한다. `80272ea`에 개명 잔여 0건 기록이 있다. |

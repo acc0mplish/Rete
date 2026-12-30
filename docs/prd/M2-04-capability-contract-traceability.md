@@ -195,11 +195,47 @@ M0-17 19셀(독립 oracle)과 신규 테스트의 관계:
 | relay-server | `relay-server` | 신규 A(Relay×Server), `profile_matrix.rs::relay_and_web_console_seeds_are_frozen` |
 | web-console | `web-console-web-server` | 신규 A(Web+Server), `profile_matrix.rs::relay_and_web_console_seeds_are_frozen`, `clipboard_files_bulk::...test_build_classification` |
 
+### 3.9 Controller Web 브라우저 검증
+
+2026-12-30 KST, `04ec2e01` 제품 코드와 PRD-713·714 시험 파일을 사용했다. 외부 접속을 차단한 Chrome에서 실제 웹 워커·WebBackend·세션 화면과 오류 안내를 실행했다. 상대의 응답과 장치 제공 여부는 고정 입력이다. 워커가 메모리 소켓으로 보낸 JSON과 화면을 함께 확인했다.
+
+- 호환 오류 4건에서 한국어·영어 각각 상대 버전이 높으면 현재 제어 측을, 상대 버전이 낮으면 상대 측을 업데이트하라고 안내했다. 오류 화면에서 자동 재접속하지 않았다. 일시 오류 2건은 재접속을 시도했다.
+- 제어 경로 5개의 관찰 결과는 다음과 같다. 바이너리 미디어 전송과 실제 기기 수신은 이번 시험에서 확인하지 않았다. PRD-1 7장의 61종 표는 유지한다.
+
+| 기능 | 화면 및 요청에서 확인한 동작 | 남은 검증 |
+|---|---|---|
+| `media.mic` | 미지원 시 숨김. 준비 상태에서 켜고 권한 거절 시 끄기 전송 | 물리 마이크, 인코딩 및 상대 재생 |
+| `media.camera` | 미지원 시 숨김. 오래된 응답과 준비 상태에서는 카메라를 열지 않음. 스트리밍 상태에서만 요청하고 거절 시 끄기 전송 | 물리 카메라, 영상 인코딩과 수신 |
+| `input.gamepad` | 미지원 시 입력 차단. 준비 후 가상 패드 A 입력 전송. 해제 시 제거하고 후속 입력 중지 | 실제 호스트 드라이버와 앱 수신 |
+| `app.remote` | 첫 접속 거부 후 재시도. 창 17 선택과 목록 갱신 전송. 실패와 잠금에서 선택 차단 | 실제 창 캡처·입력·잠금 |
+| `session.direct` | 직접 연결 선호 요청, 미지원·직접 연결·경로 소실 보고에 따라 경로 안내 변경 | 실제 경로 협상과 패킷 전달 |
+
+저장소 루트에서 다음 명령을 실행한다. 첫 명령은 Chrome 실행 파일의 경로를 받는다. 두 번째는 설치된 Chrome을 선택한다.
+
+```sh
+python3 -B client/tests/browser/check_control_web_runtime.py --chrome "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+python3 -B client/tests/browser/check_web_capabilities.py --chrome
+```
+
+### 3.10 M2-02 등록 결과와 권한 판정
+
+PRD-723의 `registered_optional_capabilities_follow_all_m2_cells`는 실제 등록부와 `compute_seed` 결과를 PRD-1 기준표와 대조한다. 19개 셀에서 기존 Optional 20종을 역할·플랫폼별로 펼친 2,400개 조합을 모두 분류했다. 미선언 역할 1,700개, 미지원 플랫폼 186개, 시드 제외 190개, 포함 324개다. 포함된 조합 중 Agent 3개와 Local 27개도 별도로 확인했다.
+
+기본 설정, 키 설정 해제, 런타임 비활성, 정책 거부를 구분했다. 광고 항목 200개와 코어 연속성 159개를 각각 네 조건에서 검사하고, 세션 스냅샷 297개 및 대표 조합 11개를 확인했다. 비광고 대상은 항목이 없고, 광고하는 모듈을 비활성화하면 동작 비트가 0이며, 프로필에서 제외한 모듈은 광고에 없다. 세션 모드별 거부 사유를 대조했다. 이는 로컬 계약 시험이며 실제 네트워크 전송은 다루지 않는다.
+
+```sh
+cargo test --locked -p rete-module --test registered_capabilities --test optional_registration --test profile_matrix
+cargo test --locked -p rete-module --test registered_capabilities --features test-no-terminal
+python3 -B scripts/ci/run_profile_matrix.py --validate-contract --root .
+```
+
+2026-12-30 KST에 신규 1건·기존 등록 6건·기존 프로필 10건과 터미널 제외 구성의 신규 1건이 통과했다. 실패·건너뜀은 0건이다. 실행기 배정 19개와 게이트 12개·유예 7개의 구분도 일치했다.
+
 ## 4. 커버리지 한계·미확인 항목
 
-1. **Controller Web 표기(P9, PRD-rest 20장)**: 신규 테스트는 `Problem::PeerIncompatible` 표시와 `client/src/locales/en.ts`·`ko.ts`의 업그레이드 안내 문자열을 확인했지만, 실제 웹 콘솔 런타임에서의 Controller Web 표기 확인·`M2-E01` 결정 기록 갱신은 이 작업에서 수행하지 않았다. PRD-1 7장 61종 표도 변경하지 않았다.
-2. **M2-02 런타임 등록 경계**: 기준 스냅샷 `0be098d`에는 M2-02가 만드는 별도 런타임 등록 어댑터가 없다. 본 계약 테스트는 현존 컴파일타임 시드/레지스트리와 `manifest::catalog` 등록면을 기준으로 기존 Optional 20종을 고정했으며, M2-02 런타임 등록 진입점이 추가되면 동일 입력으로 어댑터 경로 테스트를 한 층 더 추가해야 한다.
-3. **전체 `cargo test -p rete-module` 실패 2건(기존)**: 신규 파일과 무관하게 `entitlement_hooks::ui_branding_seed_declares_entitlement_expire_hook_for_expired_verdicts`와 `lifecycle_hooks::frozen_seed_manifests_declare_no_m1_lifecycle_hooks`가 seed `ui.branding.lifecycle_hooks`의 `OnEntitlementExpire` 기대에서 실패한다(`left: []`, `right: [OnEntitlementExpire]`). 신규 capability_contract 12개 및 관련 계약 테스트는 모두 통과한다.
+1. **Controller Web 표기(P9, PRD-rest 20장)**. §3.9와 M2 결정 기록 §7.3에 로컬 실행 결과를 반영했다. 실제 배포 지원 판정은 보류한다.
+2. **M2-02 런타임 등록 경계**. §3.10은 기존 스냅샷 이후 추가된 실제 등록 함수로 순수 계약을 검사한다. 두 기기에서 실제 세션을 열어 동작을 확인하는 시험은 별도다.
+3. **초기 스냅샷의 훅 실패 2건**. 아래 §5는 당시 기록이다. 2026-12-30 `04ec2e01`에서 `entitlement_hooks` 4건과 `lifecycle_hooks` 6건을 다시 실행해 모두 통과했다. 모듈·링크 계약 12건과 8건도 실패 및 건너뜀 없이 통과했다.
 4. **전체 workspace·client·CI 스크립트**: 이번 검증은 `cargo test -p rete-module --test capability_contract`, `cargo test -p rete-link --test capability_contract`, `cargo test -p rete-link --no-fail-fast`, `cargo test -p rete-module --no-fail-fast`만 실행했다. `cargo test --workspace`, `cd client && npm test`, `python3 scripts/ci/run_profile_matrix.py --validate-contract --root .`는 미실행이다.
 5. **원격 승인 프로덕션 서버(#35 A안)**: Pending 계약은 기존 fixture 경계(`ApproverEnvironment`, `ApprovalTransport` fixture)를 따르며 프로덕션 승인 서버/HTTP binding은 검증하지 않는다.
 6. **4KiB 송신 예산의 구조적 도달 불가**: 64모듈×6필드 고정 형식에서 최대 인코딩은 4 KiB 미만이어야 하므로 송신 측 바이트 예산에 의한 추가 생략은 실측 불가다. 신규 테스트는 64모듈 상한에 의한 `advertise_priority` 생략 순서와 수신 측 4097바이트 `TooLarge`·65모듈 `TooManyModules` 거부를 양쪽에서 고정했다.
