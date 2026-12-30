@@ -57,3 +57,78 @@ release and is validated separately from the 64 contact InkPoints.
 The probe uses only the in-process stroke API. Validation needs no OS input
 injection, system events, external windows, external commands from the probe,
 network access, personal data, or physical devices.
+
+## PRD-829 and PRD-830 offline Windows probe kit
+
+The offline kit packages the probe binary and its fixed trace for operators. It
+is an unsigned offline test only. It does not touch user files, integrate with
+applications, generate keys, download tools, change execution policy, use the
+network, or require a physical pen. Checksums protect integrity and are not
+proof of authenticity.
+
+A finished bundle directory contains exactly four normal files and nothing
+else:
+
+- `rete-pen-ink.exe`, a PE32+ AMD64 binary of at most 32 MiB
+- `trace.txt`, the `exactTrace(inspectWindowsStroke())` output in LF endings
+  without a leading byte order mark
+- `verify-package.ps1`
+- `SHA256SUMS.txt`, ASCII lowercase hex digests, two spaces, then the file name
+  with LF newlines including the final one, in the order `rete-pen-ink.exe`,
+  `trace.txt`, `verify-package.ps1`
+
+Use trusted, private local storage for the checkout, source, output and
+extracted kit. Keep paths stable throughout verification. No links, junctions,
+reparse points, remote mounts or automounts. On macOS and other POSIX hosts,
+the operator must establish mount locality. Absolute syntax alone cannot
+distinguish a mounted share. On Windows use canonical drive paths with
+backslashes. UNC, device, drive-relative and alternate stream paths are
+rejected. Both tools require a fixed, removable or RAM drive. The builder
+uses the trusted host's SystemRoot and built-in Windows PowerShell with a
+fixed command to query DriveInfo. Only drive letters go through stdin.
+
+PowerShell loads the verifier before its path checks can run. Start only a
+trusted local copy in a clean host environment. The checks cover local file
+integrity, AMD64 PE32+ headers, 1 through 96 section records and in-file
+raw data ranges. They cannot establish publisher identity, guarantee that
+Windows can load the image, or replace signing and release approval.
+
+### Build a bundle
+
+From the repository root, pass absolute source and output paths:
+
+```sh
+node client/tests/fixtures/pen-ink/offline-bundle.mjs --exe /abs/path/rete-pen-ink.exe --out /abs/path/bundle
+```
+
+The module also exports `buildBundle(exe, out)`. It returns normally on
+success and throws or rejects on failure, and it may be asynchronous. Source
+and output paths must be absolute.
+
+### Transfer and verify
+
+Before opening or running anything from a transfer, verify the bundle archive
+SHA-256 against a digest received by a trusted, separate channel. Confirm the
+digest source out of band, then extract into a fresh directory.
+
+Run `verify-package.ps1` with local PowerShell under the existing execution
+policy. Do not relax the execution policy or disable security protections.
+Without arguments it checks the package offline on any platform and does not
+run the executable. Use the bundle's absolute path:
+
+```powershell
+pwsh -NoProfile -File C:\abs\path\bundle\verify-package.ps1
+```
+
+Require stdout `RETE_INK_PACKAGE_V1 verified=3` and exit status zero.
+
+On Windows only, `-RunSynthetic` may execute the binary for the synthetic
+stroke check:
+
+```powershell
+pwsh -NoProfile -File C:\abs\path\bundle\verify-package.ps1 -RunSynthetic
+```
+
+Require the exact one-line marker `RETE_INK_V1 contacts=64 released=1` and exit
+status zero. This is a local synthetic test and does not record real Windows or
+physical pen evidence.
