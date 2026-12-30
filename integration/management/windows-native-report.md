@@ -54,3 +54,59 @@ source /Users/yong/DEV/Rete/.local/rete-forge/activate &&
 Native state remains in memory. Abrupt termination and Windows logoff paths
 that bypass the app exit callback rely on process teardown. Real SCM and
 tray delivery of lifecycle notifications requires Windows verification.
+
+## Windows full-build readiness
+
+`--print-windows-readiness ID GENERATION` emits one LF-terminated UTF-8 JSON
+record from a Windows full build. The diagnostic uses Windows installation
+metadata and a read-only Service Control Manager (SCM) service status query.
+Tray and login session fields are always `unknown`. The diagnostic does not
+inspect names, windows, credentials, user IDs, processes, interactive logins,
+or tray state. It does not read app configuration or use the network.
+Unsupported platforms and builds fail the flag with empty stdout and exit
+before app startup.
+
+Only the selected durable reporter owner can attach the optional
+`readiness` Buffer. The sample binds to the report ID, generation, version,
+and approved installation scope. Unknown installation evidence cannot
+establish scope. A valid Windows preflight is required before merging.
+The sample can supply install and service fields without displacing
+conflicting known fields. The merged report retains measured architecture,
+space, and required MiB. Dispatch checks sample freshness and clock
+rollback while holding the existing owner fence. The mTLS transport and
+registry remain responsible for authenticating and accepting the report.
+
+From the repository root, run the synthetic cases with:
+
+```sh
+node --test integration/management/windows-readiness.test.mjs
+```
+
+To compare a Rust CLI specimen with the parser, set
+`RETE_WINDOWS_READINESS_FIXTURE` to an explicitly provided local synthetic
+fixture. It must contain exactly one JSON line and a final LF, with no
+marker. Required specimen values are `pc1`, generation `1`, sample time
+`1800000000000`, the version from `client/package.json`, and system scope
+with service `running`. The parser comparison uses that fixed sample time.
+The Rust unit test runs the CLI dispatcher with synthetic metadata and a fixed
+clock. Extract its specimen from the test output after successful DEV-Cache
+activation and Cargo execution.
+
+```sh
+fixture_dir="$(mktemp -d)" &&
+  source /Users/yong/DEV/Rete/.local/rete-forge/activate &&
+  cargo test --manifest-path client/src-tauri/Cargo.toml --locked --bin rete \
+    windows_readiness::tests::emits_synthetic_windows_readiness -- --exact --nocapture \
+    > "$fixture_dir/rust-output" &&
+  sed -n 's/^SYNTHETIC //p' "$fixture_dir/rust-output" > "$fixture_dir/readiness.jsonl" &&
+  RETE_WINDOWS_READINESS_FIXTURE="$fixture_dir/readiness.jsonl" node --test integration/management/windows-readiness.test.mjs
+```
+
+```sh
+RETE_WINDOWS_READINESS_FIXTURE=/absolute/path/to/synthetic-specimen.jsonl node --test integration/management/windows-readiness.test.mjs
+```
+
+The temporary loopback registry uses test certificates and SQLite.
+The synthetic cases do not establish the behavior of a real Windows
+installation, SCM access permissions, service transitions, login, or tray
+state.

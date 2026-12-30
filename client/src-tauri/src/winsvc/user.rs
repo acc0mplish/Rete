@@ -48,7 +48,7 @@ pub fn installed_here() -> bool {
 }
 
 /// 记下的仅为当前用户安装的 rete.exe 的位置
-fn recorded() -> Result<Option<std::path::PathBuf>> {
+pub(super) fn recorded() -> Result<Option<std::path::PathBuf>> {
     let value = RegKey::predef(HKEY_CURRENT_USER)
         .open_subkey(KEY)
         .and_then(|k| k.get_value::<String, _>(VALUE));

@@ -165,7 +165,6 @@ mod winsvc;
 #[cfg(all(windows, feature = "profile-agent"))]
 #[path = "host/module_gate/agent_winsvc.rs"]
 mod winsvc;
-
 #[cfg(not(feature = "profile-agent"))]
 use std::path::PathBuf;
 #[cfg(not(feature = "profile-agent"))]
@@ -174,7 +173,6 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(not(feature = "profile-agent"))]
 use std::time::Duration;
-
 #[cfg(not(feature = "profile-agent"))]
 use rete_link::Problem;
 #[cfg(not(feature = "profile-agent"))]
@@ -190,25 +188,20 @@ use tauri::webview::{PermissionKind, PermissionResponse};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 #[cfg(not(feature = "profile-agent"))]
 use tracing::{info, warn};
-
 #[cfg(not(feature = "profile-agent"))]
 use host::{HostCmd, HostCode, HostService};
 #[cfg(not(feature = "profile-agent"))]
 use i18n::Lang;
 #[cfg(not(feature = "profile-agent"))]
 use status::StatusHub;
-
 #[cfg(not(feature = "profile-agent"))]
 const CONSOLE: &str = "main";
-
 #[cfg(not(feature = "profile-agent"))]
 /// 登录时自动启动用的命令行参数：只在托盘里运行，不打开主窗口（Windows 的 Run 项带着它，见 `winsvc`）
 pub(crate) const BACKGROUND_ARG: &str = "--background";
-
 #[cfg(not(feature = "profile-agent"))]
 /// 正在退出（或卸载）：不再弹提示（见 `clipfiles::macos`）
 static EXITING: AtomicBool = AtomicBool::new(false);
-
 #[cfg(not(feature = "profile-agent"))]
 pub struct AppState {
     hub: StatusHub,
@@ -228,7 +221,6 @@ pub struct AppState {
     /// 控制台关闭再打开时沿用上次的控制端偏好。
     play_remote_sound: AtomicBool,
 }
-
 #[cfg(not(feature = "profile-agent"))]
 #[cfg(windows)]
 impl AppState {
@@ -251,7 +243,6 @@ impl AppState {
         }
     }
 }
-
 #[cfg(not(feature = "profile-agent"))]
 #[derive(Default)]
 struct Services {
@@ -259,7 +250,6 @@ struct Services {
     /// 控制台开着时：控制台的身份（端到端加密）。控制端服务每个控制台连接一个，在 [`console`] 里
     controller: Option<Identity>,
 }
-
 #[cfg(not(feature = "profile-agent"))]
 /// 被控端在哪里运行
 enum Hosting {
@@ -269,7 +259,6 @@ enum Hosting {
     #[cfg(windows)]
     Service(winsvc::ipc::AgentLink),
 }
-
 #[cfg(not(feature = "profile-agent"))]
 /// 对配对的操作（主窗口）
 #[derive(Debug, Clone, Copy)]
@@ -279,7 +268,6 @@ enum PairingCmd {
     /// 忘掉所有配对过的控制端
     Forget,
 }
-
 #[cfg(not(feature = "profile-agent"))]
 impl Hosting {
     fn send(&self, cmd: HostCmd) {
@@ -354,7 +342,6 @@ impl Hosting {
 }
 
 // ───────────────────────────── 控制台 ─────────────────────────────
-
 #[cfg(not(feature = "profile-agent"))]
 /// 控制台按登录用户保存的文件。Windows 为所有用户安装时，config.toml 由服务维护，且所有账户共用。
 fn user_file(_app: &AppHandle, name: &str) -> Result<PathBuf, Problem> {
@@ -368,7 +355,6 @@ fn user_file(_app: &AppHandle, name: &str) -> Result<PathBuf, Problem> {
         .map(|p| p.with_file_name(name))
         .ok_or_else(|| Problem::failed("no configuration directory"))
 }
-
 #[cfg(not(feature = "profile-agent"))]
 /// 启停控制端服务（不涉及窗口）。被控端不受影响：它一直运行（本进程里，或者 Windows 安装版的系统服务里），
 /// 控制台开着时本机照样能被控制——以前 macOS / Linux 上打开控制台时被控端停下，忘了关控制台本机就连不上了
@@ -392,7 +378,6 @@ fn set_console_service(app: &AppHandle, on: bool) {
     }
     state.hub.send_modify(|s| s.console = on);
 }
-
 #[cfg(not(feature = "profile-agent"))]
 /// 记下控制台新生成的身份。Windows 安装版：配置文件由服务里的被控端维护，经命名管道交给它写
 #[cfg_attr(not(windows), allow(unused_variables))]
@@ -408,7 +393,6 @@ fn save_controller_key(sv: &Services, key: String) {
         }
     });
 }
-
 #[cfg(not(feature = "profile-agent"))]
 /// 打开控制台（已经开着的话带到前台）。关掉控制台就是关掉它的窗口（见 [`on_console_destroyed`]）
 pub(crate) fn open_console(app: &AppHandle) {
@@ -1765,6 +1749,22 @@ fn update_set_auto_check(state: tauri::State<'_, AppState>, on: bool) {
 }
 
 // ───────────────────────────── 入口 ─────────────────────────────
+
+/// Read installation and service readiness for the Windows full desktop build.
+pub fn windows_install_readiness() -> Option<(&'static str, &'static str)> {
+    #[cfg(all(
+        windows,
+        feature = "profile-full",
+        not(any(feature = "profile-agent", feature = "profile-controller"))
+    ))]
+    return Some(winsvc::readiness::read());
+    #[cfg(not(all(
+        windows,
+        feature = "profile-full",
+        not(any(feature = "profile-agent", feature = "profile-controller"))
+    )))]
+    None
+}
 
 #[cfg(not(feature = "profile-agent"))]
 pub fn run() {

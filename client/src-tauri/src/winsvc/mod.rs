@@ -38,6 +38,8 @@
 mod agent;
 pub mod clip;
 pub mod ipc;
+#[cfg(feature = "profile-full")]
+pub(super) mod readiness;
 pub(crate) mod reporter;
 mod service;
 pub mod user;
@@ -48,7 +50,6 @@ static AGENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new
 pub fn is_agent() -> bool {
     AGENT.load(std::sync::atomic::Ordering::Relaxed)
 }
-
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -91,7 +92,6 @@ use windows::Win32::System::Threading::{
     SetEvent, WaitForSingleObject,
 };
 use windows::core::{HSTRING, PCWSTR, PWSTR, w};
-
 use crate::status::ServiceObservation as State;
 
 /// 系统服务的名称
