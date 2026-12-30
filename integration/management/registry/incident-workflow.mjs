@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { createMonitorState } from './incident-monitor-state.mjs'
 import { createOutbox } from './incident-outbox.mjs'
 import { covers, currentGrant, recovered, recoveryFor, safeId } from './incident-proof.mjs'
+import { createRecoveryProof } from './incident-recovery-proof.mjs'
 
 const sources = new Set(['api', 'database', 'worker', 'collector', 'relay', 'device'])
 const messages = new Set([
@@ -43,6 +44,7 @@ export const createIncidentWorkflow = guard(function createIncidentWorkflow({
 function workflow(db, { clock, resolve, deliver, readRecovery, monitor }) {
   db.exec('PRAGMA busy_timeout = 1000')
   const outbox = createOutbox(db)
+  const recovery = createRecoveryProof(db)
   const find = db.prepare('SELECT * FROM workflow_incidents WHERE organization = ? AND id = ?')
   const candidates = db.prepare(`
     SELECT * FROM workflow_incidents WHERE organization = ? ORDER BY openedAt, id
@@ -59,10 +61,6 @@ function workflow(db, { clock, resolve, deliver, readRecovery, monitor }) {
   `)
   const assign = db.prepare(`
     UPDATE workflow_incidents SET assignee = ?
-    WHERE organization = ? AND id = ? AND state != 'resolved'
-  `)
-  const finish = db.prepare(`
-    UPDATE workflow_incidents SET state = 'resolved'
     WHERE organization = ? AND id = ? AND state != 'resolved'
   `)
   let lastObservation
@@ -94,16 +92,15 @@ function workflow(db, { clock, resolve, deliver, readRecovery, monitor }) {
         current.deviceId !== incident.deviceId || current.openedAt !== incident.openedAt) throw forbidden()
     return current
   }
-  function read(ref, id) {
-    return view(scoped(ref, id))
-  }
+  const read = (ref, id) => view(scoped(ref, id))
   function view({ organization, id, source, state, assignee, openedAt }) {
     outbox.expire(organization, id, now())
     return { id, source, state, assignee, openedAt, attempts: outbox.history(organization, id) }
   }
   function currentObservation(incident, evidence) {
     return lastObservation && evidence.at === lastObservation.at &&
-      evidence.generation === lastObservation.generation && monitor.isCurrent(lastObservation) &&
+      evidence.generation === lastObservation.generation &&
+      evidence.continuity === lastObservation.continuity && monitor.isCurrent(lastObservation) &&
       monitorScope.organization === incident.organization && monitorScope.site === incident.site
   }
   async function sample(ref) {
@@ -124,7 +121,6 @@ function workflow(db, { clock, resolve, deliver, readRecovery, monitor }) {
       throw sanitized(error)
     }
   }
-
   async function tick(ref) {
     try {
       const initial = grant(ref)
@@ -215,22 +211,26 @@ function workflow(db, { clock, resolve, deliver, readRecovery, monitor }) {
         const healthy = evidence
           ? evidence.recovered && currentObservation(incident, evidence)
           : recovered(incident, snapshot, at)
-        if (at < incident.openedAt || !healthy) {
-          throw new Error('incident-unrecovered')
-        }
-        revalidate(ref, initial, incident)
-        const checkedAt = now()
-        const latest = monitored.evidence(incident, checkedAt)
-        const stillHealthy = evidence
-          ? latest?.recovered && latest.at === evidence.at && latest.generation === evidence.generation &&
-            currentObservation(incident, latest)
-          : !latest && recovered(incident, snapshot, checkedAt)
-        if (checkedAt < incident.openedAt || !stillHealthy) throw new Error('incident-unrecovered')
-        finish.run(incident.organization, id)
+        if (at < incident.openedAt || !healthy) throw new Error('incident-unrecovered')
+        recovery.finish(incident, Boolean(evidence), () => {
+          revalidate(ref, initial, incident)
+          const checkedAt = now()
+          const latest = monitored.evidence(incident, checkedAt)
+          const stillHealthy = evidence
+            ? latest?.recovered && latest.at === evidence.at && latest.generation === evidence.generation &&
+              latest.continuity === evidence.continuity && currentObservation(incident, latest)
+            : !latest && recovered(incident, snapshot, checkedAt)
+          if (!stillHealthy) throw new Error('incident-unrecovered')
+          return checkedAt
+        })
       }
       return view(revalidate(ref, initial, incident))
     }),
-    read: guard(read),
+    read: guard((ref, id) => {
+      const incident = scoped(ref, id)
+      const outcome = recovery.read(incident)
+      return outcome ? { ...view(incident), recovery: outcome } : view(incident)
+    }),
     sample,
     tick,
     close: guard(() => {

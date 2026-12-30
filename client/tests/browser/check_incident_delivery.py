@@ -46,6 +46,9 @@ COPY = {
         "sources": ("관리 API 장애", "데이터베이스 장애", "작업 처리기 장애", "수집기 장애",
                     "중계 장애", "기기 보고 장애"),
         "zone": "(KST)",
+        "recovery_clock": "9:02:00",
+        "recovery": ("기기 정상 보고 연속 확인", "운영 점검 연속 성공", "복구 확인"),
+        "no_recovery": "복구 근거 기록 없음",
     },
     "en": {
         "title": "Incident delivery", "open": "Open", "ack": "Acknowledged", "assigned": "Assigned",
@@ -55,6 +58,10 @@ COPY = {
         "sources": ("Management API outage", "Database outage", "Worker outage", "Collector outage",
                     "Relay outage", "Device reporting incident"),
         "zone": "(UTC)",
+        "recovery_clock": "12:02:00",
+        "recovery": ("Consecutive healthy device reports",
+                     "Consecutive successful operational checks", "Recovery confirmed"),
+        "no_recovery": "No recovery evidence recorded",
     },
 }
 
@@ -72,6 +79,7 @@ def check_panel(page, lang):
     expect(field("state")).to_have_text(copy["open"])
     expect(field("owner")).to_have_text(copy["assigned"])
     expect(field("current")).to_have_text(copy["current"])
+    expect(field("recovery")).to_have_count(0)
     for route in ("primary", "fallback"):
         attempts = field(route).get_by_role("listitem")
         expect(attempts).to_have_count(2)
@@ -88,6 +96,17 @@ def check_panel(page, lang):
     expect(panel.locator(
         "button, a, input, select, textarea, form, [role=button], [contenteditable], [tabindex]"
     )).to_have_count(0)
+    for kind, label in zip(("device-streak", "monitor-streak", "confirmed"), copy["recovery"], strict=True):
+        page.evaluate("(kind) => window.incidentDeliveryFixture.resolved(kind)", kind)
+        evidence = field("recovery")
+        expect(evidence).to_contain_text(label)
+        expect(evidence.locator("time")).to_have_attribute("datetime", "2026-12-30T00:02:00.000Z")
+        expect(evidence.locator("time")).to_contain_text(copy["zone"])
+        expect(evidence.locator("time")).to_contain_text(copy["recovery_clock"])
+        expect(field("owner")).to_have_text(copy["assigned"])
+        expect(field("current")).to_have_text(copy["current"])
+        expect(field("primary").get_by_role("listitem").first).to_contain_text(copy["primary"][0])
+    page.evaluate("() => window.incidentDeliveryFixture.resolved('monitor-streak')")
     if "private-" in panel.evaluate("(element) => element.outerHTML"):
         raise AssertionError("Private identifiers appeared in the incident panel")
     if not panel.evaluate("""(element) => {
@@ -99,9 +118,12 @@ def check_panel(page, lang):
     }"""):
         raise AssertionError(f"Invalid {lang} panel layout at 320px")
 
-    for transition in ("deny", "switchIdentity"):
-        page.evaluate("() => window.incidentDeliveryFixture.source('collector')")
-        expect(panel).to_be_visible()
+    page.evaluate("() => window.incidentDeliveryFixture.legacy()")
+    expect(field("recovery")).to_have_text(copy["no_recovery"])
+    expect(field("recovery").locator("time")).to_have_count(0)
+    for transition in ("deny", "switchIdentity", "switchIncident", "mixed", "stale", "unresolvedProof"):
+        page.evaluate("() => window.incidentDeliveryFixture.resolved('confirmed')")
+        expect(field("recovery")).to_be_visible()
         page.evaluate("(action) => window.incidentDeliveryFixture[action]()", transition)
         expect(panel).to_have_count(0)
         if "private-" in page.locator("#root").inner_html():
@@ -111,6 +133,7 @@ def check_panel(page, lang):
     expect(field("state")).to_have_text(copy["ack"])
     expect(field("owner")).to_have_text(copy["unassigned"])
     expect(field("current")).to_have_text(copy["empty"])
+    expect(field("recovery")).to_have_count(0)
     for route in ("primary", "fallback"):
         expect(field(route)).to_contain_text(copy["empty"])
         expect(field(route).locator("li")).to_have_count(0)

@@ -20,6 +20,14 @@ healthy reports. The latest report must be fresh and at or after workflow
 opening. For other sources return positive recovery evidence matching the
 source, organization, and site.
 
+Authorized `read(ref, id)` can include `recovery: { kind, checkedAt }` on
+resolved incidents. The resolution transaction stores the final validated
+outcome with the state change. The kinds are `device-streak` for device
+reports and indicator recovery, `monitor-streak` for the current monitor's
+healthy streak, and `confirmed` for an independent positive recovery check.
+`checkedAt` is the UTC epoch millisecond of the final check. Resolutions
+without a valid stored outcome omit the field, including legacy rows.
+
 Drive `tick(ref)` from the caller. The first eligible tick claims primary
 delivery immediately. A reported primary failure permits one primary retry
 30 seconds after the first attempt. Fallback is available 60 seconds after
@@ -44,4 +52,5 @@ Run from the repository root with Node providing `node:sqlite`.
 
 ```sh
 node --test integration/management/incident-workflow.test.mjs integration/management/incident-retry.test.mjs
+node --test integration/management/incident-recovery-proof.test.mjs
 ```

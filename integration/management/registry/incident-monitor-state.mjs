@@ -76,6 +76,7 @@ export function createMonitorState(db, insert, find) {
     return {
       at: row.at,
       generation: row.generation,
+      continuity: row.continuity,
       dispatch: current && row.health !== 'unknown' && !recovered,
       recovered,
     }
