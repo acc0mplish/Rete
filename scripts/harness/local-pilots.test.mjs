@@ -137,13 +137,23 @@ test("PRD-461 preserves unselected dependencies, exclusions, and release gates",
   const catalog = structuredClone(list);
   const management = catalog.issues["GH-54"];
   const letters = ["a", "b", "c", "d"];
-  assert.deepEqual(Object.keys(management.parts), [...letters, "e"]);
+  const addedDependencies = { f: "e", g: "d", h: "d" };
+  assert.deepEqual(Object.keys(management.parts), [...letters, "e", ...Object.keys(addedDependencies)]);
+  for (const [letter, prerequisite] of Object.entries(addedDependencies)) {
+    const id = `GH-54${letter}`;
+    const part = management.parts[letter];
+    assert.deepEqual(part.after, [prerequisite], id);
+    assert.deepEqual(issues.get(id).hard, [`GH-54${prerequisite}`], id);
+    if (Object.hasOwn(part, "done")) assert.equal(part.done, true, id);
+    delete management.parts[letter];
+  }
   assert.deepEqual(Object.keys(management.parts.e).sort(), ["after", "done", "note", "scope", "title"]);
   assert.equal(management.parts.e.done, true);
   assert.deepEqual(management.parts.e.after, ["d"]);
   assert.deepEqual(issues.get("GH-54e").hard, ["GH-54d"]);
   delete management.parts.e;
   for (const letter of letters) {
+    assert.equal(management.parts[letter].done, true, `GH-54${letter}`);
     assert.equal(Object.hasOwn(management.parts[letter], "after"), false, `GH-54${letter}`);
     delete management.parts[letter];
   }

@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { collect, ISSUE_DOC, lacks, LIST, MAP_DOC, parse } from "./issues.mjs";
+import { followups } from "./management-followups.mjs";
 
 const root = new URL("../../", import.meta.url);
 const { issues, list } = parse(fileURLToPath(root));
@@ -67,6 +68,7 @@ const parts = {
     ],
   },
   e: {
+    after: ["d"],
     title: "Synthetic department roster, team assignment and audit checks",
     scope: [
       "integration/management/organization/teams/",
@@ -86,13 +88,17 @@ const parts = {
       "docs/prd/PRD-703-operations.md",
     ],
   },
+  ...followups,
 };
 const entries = Object.entries(parts);
 const ids = entries.map(([letter]) => epic + letter);
+const dependencies = new Map(entries.map(([letter, { after = [] }]) =>
+  [epic + letter, after.map((prerequisite) => epic + prerequisite)]));
+const localNote = "Local synthetic fixtures only. Grants no authority to users or organizations and confers no production or release approval.";
 const graphFor = (catalog) =>
   collect(paths, (path) => path === LIST ? JSON.stringify(catalog) : docs.get(path)).issues;
 
-test("PRD-676 and PRD-696 register exactly five synthetic GH-54 parts with precise scopes", () => {
+test("PRD-744 registers exactly eight synthetic GH-54 parts with precise scopes", () => {
   const catalog = structuredClone(list);
   const graph = graphFor(catalog);
   const parent = graph.get(epic);
@@ -101,37 +107,38 @@ test("PRD-676 and PRD-696 register exactly five synthetic GH-54 parts with preci
   assert.ok(parent.outside);
   assert.deepEqual(parent.scope, ["docs/prd/remote-features/README.md"]);
   assert.deepEqual(parent.hard, ids);
-  for (const [letter, { title, scope }] of entries) {
+  for (const [letter, { title, scope, after }] of entries) {
     const id = epic + letter;
     const definition = catalog.issues[epic].parts[letter];
     const part = graph.get(id);
-    const keys = ["done", "note", "scope", "title"];
-    assert.equal(definition.done, true, id);
-    if (letter === "e") {
+    const keys = ["note", "scope", "title"];
+    if (!Object.hasOwn(followups, letter) || Object.hasOwn(definition, "done")) {
+      keys.unshift("done");
+      assert.equal(definition.done, true, id);
+    }
+    if (after) {
       keys.unshift("after");
-      assert.deepEqual(definition.after, ["d"], id);
+      assert.deepEqual(definition.after, after, id);
     }
     assert.deepEqual(Object.keys(definition).sort(), keys, id);
     assert.equal(part.of, epic, id);
     assert.equal(part.github, "54", id);
+    assert.equal(definition.title, title, id);
     assert.equal(part.title, title, id);
     assert.deepEqual(part.scope, scope, id);
     assert.deepEqual(definition.scope, { ["\ucd94\uc815"]: scope }, id);
-    assert.deepEqual(part.hard, letter === "e" ? ["GH-54d"] : [], id);
+    assert.deepEqual(part.hard, dependencies.get(id), id);
     assert.deepEqual(part.partial, [], id);
     assert.deepEqual(part.soft, [], id);
-    assert.equal(part.note, "Local synthetic fixtures only. Grants no authority to users or organizations and confers no production or release approval.", id);
+    assert.equal(definition.note, localNote, id);
+    assert.equal(part.note, localNote, id);
     assert.equal(part.outside, undefined, id);
     assert.equal(Object.hasOwn(catalog.issues, id), false, id);
     assert.equal(Object.hasOwn(catalog.outside, id), false, id);
   }
 });
 
-test("PRD-676 local prerequisite completion keeps the epic open and preserves the M3 gate", () => {
-  const catalog = structuredClone(list);
-  const definitions = catalog.issues[epic].parts;
-  catalog.githubStates["54"] = "OPEN";
-  for (const [letter] of entries) definitions[letter].done = false;
+test("PRD-744 checks every child completion combination and preserves the M3 gate", () => {
   const originalGate = issues.get("CMP-24");
   assert.equal(originalGate.github, "55");
   assert.equal(originalGate.githubState, "OPEN");
@@ -142,17 +149,18 @@ test("PRD-676 local prerequisite completion keeps the epic open and preserves th
   assert.equal(issues.get("GH-115").github, "115");
   assert.deepEqual(issues.get("GH-115").hard, ["CMP-24"]);
 
-  function verifyProgress(snapshot, remaining) {
+  function verifyProgress(snapshot, state, remaining) {
     const graph = graphFor(snapshot);
     const parent = graph.get(epic);
-    assert.equal(parent.githubState, "OPEN");
-    assert.equal(parent.done, false);
+    const closed = state === "CLOSED";
+    assert.equal(parent.githubState, state);
+    assert.equal(parent.done, closed);
     assert.deepEqual(lacks(graph, parent), remaining);
     for (const id of ids) {
       const part = graph.get(id);
-      assert.equal(part.githubState, "OPEN", id);
+      assert.equal(part.githubState, state, id);
       assert.equal(part.done, !remaining.includes(id), id);
-      assert.deepEqual(lacks(graph, part), id === "GH-54e" && remaining.includes("GH-54d") ? ["GH-54d"] : [], id);
+      assert.deepEqual(lacks(graph, part), dependencies.get(id).filter((dependency) => remaining.includes(dependency)), id);
     }
     const gate = graph.get("CMP-24");
     assert.equal(gate.githubState, "OPEN");
@@ -163,37 +171,19 @@ test("PRD-676 local prerequisite completion keeps the epic open and preserves th
     assert.ok(lacks(graph, graph.get("GH-115")).includes("CMP-24"));
   }
 
-  verifyProgress(catalog, ids);
-  for (const [index, [letter]] of entries.entries()) {
-    definitions[letter].done = true;
-    verifyProgress(catalog, ids.slice(index + 1));
-  }
-  catalog.githubStates["54"] = "CLOSED";
-  const closed = graphFor(catalog);
-  assert.equal(closed.get(epic).githubState, "CLOSED");
-  assert.equal(closed.get(epic).done, true);
-  assert.equal(closed.get("CMP-24").done, false);
-  assert.equal(closed.get("CMP-24").blocked, originalGate.blocked);
-  assert.ok(lacks(closed, closed.get("GH-115")).includes("CMP-24"));
-
   for (let mask = 0; mask < 2 ** entries.length; mask++) {
     const snapshot = structuredClone(list);
     snapshot.githubStates["54"] = "OPEN";
     const remaining = [];
     for (const [index, [letter]] of entries.entries()) {
       const done = Boolean(mask & (1 << index));
-      snapshot.issues[epic].parts[letter].done = done;
+      const definition = snapshot.issues[epic].parts[letter];
+      if (done || !Object.hasOwn(followups, letter)) definition.done = done;
+      else delete definition.done;
       if (!done) remaining.push(ids[index]);
     }
-    verifyProgress(snapshot, remaining);
+    verifyProgress(snapshot, "OPEN", remaining);
     snapshot.githubStates["54"] = "CLOSED";
-    const graph = graphFor(snapshot);
-    const next = graph.get("GH-54e");
-    assert.equal(graph.get(epic).done, true);
-    assert.equal(next.done, true);
-    assert.deepEqual(lacks(graph, next), []);
-    assert.equal(graph.get("CMP-24").blocked, originalGate.blocked);
-    assert.equal(graph.get("CMP-24").done, false);
-    assert.ok(lacks(graph, graph.get("GH-115")).includes("CMP-24"));
+    verifyProgress(snapshot, "CLOSED", []);
   }
 });

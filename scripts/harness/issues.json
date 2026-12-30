@@ -749,6 +749,69 @@
             "d"
           ],
           "done": true
+        },
+        "f": {
+          "title": "Durable synthetic team directory with generation-scoped recovery",
+          "scope": {
+            "추정": [
+              "integration/management/organization/teams/roster.mjs",
+              "integration/management/organization/teams/storage/",
+              "integration/management/organization-team-storage.test.mjs",
+              "integration/management/organization-team-console.md",
+              "docs/prd/PRD-745-operations.md",
+              "docs/prd/PRD-746-operations.md",
+              "docs/prd/PRD-747-operations.md",
+              "docs/prd/PRD-748-operations.md"
+            ]
+          },
+          "note": "Local synthetic fixtures only. Grants no authority to users or organizations and confers no production or release approval.",
+          "after": [
+            "e"
+          ]
+        },
+        "g": {
+          "title": "Signed synthetic administrator recovery review and expiry",
+          "scope": {
+            "추정": [
+              "integration/management/organization/recovery-session/",
+              "integration/management/organization-recovery-session.test.mjs",
+              "integration/management/organization/oidc-console.mjs",
+              "integration/management/organization/console.mjs",
+              "integration/management/organization-recovery-session.md",
+              "docs/prd/PRD-749-operations.md",
+              "docs/prd/PRD-750-operations.md",
+              "docs/prd/PRD-751-operations.md",
+              "docs/prd/PRD-752-operations.md"
+            ]
+          },
+          "note": "Local synthetic fixtures only. Grants no authority to users or organizations and confers no production or release approval.",
+          "after": [
+            "d"
+          ]
+        },
+        "h": {
+          "title": "Scoped synthetic installation directory and KLIC device review",
+          "scope": {
+            "추정": [
+              "integration/management/organization/scoped-devices/",
+              "integration/management/organization-devices.test.mjs",
+              "integration/management/organization-devices.md",
+              "client/management/scopedDevices/",
+              "client/src/components/management/scopedDevices/",
+              "client/src/components/management/OrganizationView.tsx",
+              "client/tests/management/organization-scoped-devices.test.ts",
+              "client/tests/browser/scoped-devices/",
+              "client/tests/browser/check_organization_devices.py",
+              "docs/prd/PRD-753-operations.md",
+              "docs/prd/PRD-754-operations.md",
+              "docs/prd/PRD-755-operations.md",
+              "docs/prd/PRD-756-operations.md"
+            ]
+          },
+          "note": "Local synthetic fixtures only. Grants no authority to users or organizations and confers no production or release approval.",
+          "after": [
+            "d"
+          ]
         }
       }
     },
