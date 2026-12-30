@@ -64,3 +64,28 @@ The browser command requires Playwright and local Chrome. It bundles the actual
 store with stubbed tab and API dependencies, fulfills fixture requests locally
 and rejects unexpected HTTP and WebSocket requests. The Node and browser paths
 share the controlled receipt scenario.
+
+## PRD-655 independent support host
+
+From the repository root with Node.js 24:
+
+```sh
+node --test client/tests/session-support-host.test.ts
+```
+
+The production synthetic client bridge imports directly in Node. Its callbacks
+use the management host fixture, which forks a local IPC recipient. A separate
+read-only SQLite connection checks the server's persisted evidence. The client
+endpoint uses the controller channel cleanup receipt after both channels have
+closed. The host endpoint uses the accepted child attempt receipt. Grant cleanup
+uses its own stored effect receipt. The client's hold is bound to the original
+host owner and clears only after that owner acknowledges release and exits.
+
+The test checks a missing receipt after timeout, rejects the obsolete attempt
+and another session's stop, and verifies hide, blocked input and consent,
+no reconnect, and exactly-once settlement of two independent sessions. The
+existing update preflight checks one synthetic target per session, with busy
+derived from that session's original host claim and its persisted release.
+This covers per-session synthetic update eligibility. Host-wide scheduling,
+physical power inhibition, native transport teardown, and actual update
+application require separate validation.
