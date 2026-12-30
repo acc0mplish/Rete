@@ -8,7 +8,7 @@ export function createJobAuthority(options, deviceId, clock) {
 
   function principal(ref) {
     const login = liveLogin(ref)
-    if (!login?.mfa || login.organizationId !== organizationId || login.sessionRevision !== ref) {
+    if (login?.mfa !== true || login.organizationId !== organizationId || login.sessionRevision !== ref) {
       fail(401, 'organization_job_login_required')
     }
     const { issuer, subject } = login

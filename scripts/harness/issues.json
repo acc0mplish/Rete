@@ -1051,7 +1051,8 @@
           "note": "Local synthetic fixtures only. Grants no authority to users or organizations and confers no production or release approval.",
           "after": [
             "q"
-          ]
+          ],
+          "done": true
         },
         "s": {
           "title": "Check test-only typed vault references under the existing identity gate",

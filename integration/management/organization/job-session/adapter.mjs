@@ -51,7 +51,7 @@ export function createSessionJobs(options) {
 
   function loginRef(req) {
     const login = authenticate(jobLoginRequest(req))
-    if (!login?.mfa || login.organizationId !== organizationId || !login.sessionRevision) {
+    if (login?.mfa !== true || login.organizationId !== organizationId || !login.sessionRevision) {
       fail(401, 'organization_job_login_required')
     }
     return login.sessionRevision
