@@ -164,3 +164,126 @@ html:root[data-radius="sharp"] .rete-appearance-sample { border-radius: 2px; }
 html:root[data-radius="rounded"] .home.rete-next :is(.rete-main .card, .card:not(.devices), .rete-history, .rete-simple-host, .simple-home-devices),
 html:root[data-radius="rounded"] .settings.rete-settings-redesign :is(.rows, .theme-option, select, .ghost-btn),
 html:root[data-radius="rounded"] .rete-appearance-sample { border-radius: 18px; }
+
+/* Redesign appearance preview: flat brand palette and a larger live sample. */
+html:root .settings.rete-settings-redesign .rete-appearance-preview {
+  container: rete-appearance / inline-size;
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--rn-text, #e8eef7);
+  font-family: var(--rete-font-sans, "Pretendard Variable", Pretendard, system-ui, -apple-system, "Segoe UI", Roboto, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif);
+  font-size: var(--rete-font-size, 14px);
+}
+html:root .settings.rete-settings-redesign .rete-appearance-preview .appearance-palette {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+html:root .settings.rete-settings-redesign .rete-appearance-preview .appearance-palette button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  min-width: 0;
+  min-height: 32px;
+  max-width: 100%;
+  padding: 6px 10px;
+  border: 1px solid var(--rn-line, rgb(255 255 255 / .16));
+  border-radius: 8px;
+  color: var(--rn-text, #e8eef7);
+  background: var(--rn-panel-2, rgb(255 255 255 / .06));
+  box-shadow: none;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  transition: border-color .15s ease, background-color .15s ease, color .15s ease;
+}
+html:root .settings.rete-settings-redesign .rete-appearance-preview .appearance-palette button > .appearance-palette-dot {
+  display: inline-block;
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  min-width: 14px;
+  border-radius: 50%;
+  border: 1px solid rgb(255 255 255 / .45);
+  box-shadow: 0 0 0 1px rgb(0 0 0 / .25);
+  background-clip: padding-box;
+}
+html:root .settings.rete-settings-redesign .rete-appearance-preview .appearance-palette button > span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+html:root .settings.rete-settings-redesign .rete-appearance-preview .appearance-palette button:not([aria-pressed="true"]):not(:disabled):hover {
+  border-color: color-mix(in srgb, var(--rete-accent, #f5c84b) 55%, var(--rn-line, transparent));
+  background: color-mix(in srgb, var(--rete-accent, #f5c84b) 8%, var(--rn-panel-2, rgb(255 255 255 / .06)));
+}
+html:root .settings.rete-settings-redesign .rete-appearance-preview .appearance-palette button:focus-visible {
+  outline: 2px solid var(--rete-accent, #7fb0ff);
+  outline-offset: 2px;
+}
+html:root .settings.rete-settings-redesign .rete-appearance-preview .appearance-palette button[aria-pressed="true"] {
+  border-color: #f5c84b;
+  color: #1a1405;
+  background: #f5c84b;
+  font-weight: 700;
+}
+html:root .settings.rete-settings-redesign .rete-appearance-preview .appearance-palette button[aria-pressed="true"]:not(:disabled):hover {
+  border-color: #f5c84b;
+  background: #f5c84b;
+  color: #1a1405;
+}
+html:root .settings.rete-settings-redesign .rete-appearance-preview .appearance-palette button[aria-pressed="true"] > .appearance-palette-dot {
+  border-color: rgb(26 20 5 / .4);
+  box-shadow: none;
+}
+html:root .settings.rete-settings-redesign .rete-appearance-preview .appearance-palette button:disabled {
+  opacity: .55;
+  cursor: not-allowed;
+}
+html:root .settings.rete-settings-redesign .rete-appearance-preview .rete-appearance-sample {
+  --rete-preview-bg: var(--rn-panel, #111b2a);
+  --rete-preview-line: var(--rn-line, rgb(255 255 255 / .16));
+  min-height: 128px;
+  padding: 16px 18px;
+  gap: 10px 14px;
+  border: 1px solid color-mix(in srgb, var(--rete-accent, #2b6fd6) 35%, var(--rn-line, #334155));
+  border-inline-start: 4px solid var(--rete-accent, #2b6fd6);
+  color: var(--rn-text, #e8eef7);
+  background: color-mix(in srgb, var(--rete-accent, #2b6fd6) 10%, var(--rn-panel, #111b2a));
+  font-family: var(--rete-font-sans, "Pretendard Variable", Pretendard, system-ui, -apple-system, "Segoe UI", Roboto, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif);
+  font-size: var(--rete-font-size, 14px);
+  line-height: 1.5;
+  box-shadow: 0 1px 0 rgb(255 255 255 / .05), 0 8px 20px rgb(0 0 0 / .16);
+  accent-color: var(--rete-accent, #2b6fd6);
+}
+html:root .settings.rete-settings-redesign .rete-appearance-preview .rete-appearance-sample :is(button, input, select, textarea) {
+  font-family: inherit;
+  font-size: inherit;
+}
+html:root .settings.rete-settings-redesign .rete-appearance-preview .rete-appearance-sample :is(button, .rete-appearance-sample-button):not(:disabled) {
+  color: var(--rete-on-accent, #fff);
+  border-color: transparent;
+  background: var(--rete-accent, #2b6fd6);
+}
+
+@container rete-appearance (max-width: 420px) {
+  html:root .settings.rete-settings-redesign .rete-appearance-preview .appearance-palette {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@supports not (container-type: inline-size) {
+  @media (max-width: 720px) {
+    html:root .settings.rete-settings-redesign .rete-appearance-preview .appearance-palette {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+}

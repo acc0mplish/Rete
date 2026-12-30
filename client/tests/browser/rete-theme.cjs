@@ -129,6 +129,28 @@ async function runScheme(browser, colorScheme) {
       const tops = await opts.evaluateAll(els => els.map(e => Math.round(e.getBoundingClientRect().top)));
       assert.ok(Math.max(...tops) - Math.min(...tops) <= 2, `${tag}: theme-options not on one row: ${tops}`);
 
+      for (const sel of [
+        '.theme-option.active',
+        '.settings-page:has(.theme-picker) .segmented button[aria-checked=true]',
+        '.appearance-palette button[aria-pressed=true]'
+      ]) {
+        const deadline = Date.now() + 3000;
+        let lastStyles = null;
+        for (;;) {
+          lastStyles = await page.evaluate(s => Array.from(document.querySelectorAll(s)).map(el => {
+            const cs = getComputedStyle(el);
+            return { bg: cs.backgroundColor, color: cs.color };
+          }), sel);
+          if (lastStyles.length > 0 && lastStyles.every(st => st.bg === 'rgb(245, 200, 75)' && st.color === 'rgb(26, 20, 5)')) break;
+          if (Date.now() >= deadline) {
+            assert.fail(`${tag}: ${sel} not yellow text within 3s: ${JSON.stringify(lastStyles)}`);
+          }
+          await page.waitForTimeout(50);
+        }
+      }
+      assert.equal(await page.locator('.appearance-palette button').count(), 6, `${tag}: expected 6 .appearance-palette button swatches`);
+      assert.equal(await page.locator('[data-testid="tailscale-accounts"]').count(), 0, `${tag}: unexpected tailscale-accounts on web`);
+
       const scrolled = await page.evaluate(() => {
         const body = document.querySelector('.settings-body');
         if (!body) return null;

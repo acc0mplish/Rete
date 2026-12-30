@@ -1,0 +1,384 @@
+/* Tailscale account list + confirmation UI (dark/light via --rn-* tokens). */
+
+.settings.rete-settings-redesign .ts-accounts {
+  --ts-accent: #f5c84b;
+  --ts-accent-hover: #f8d468;
+  --ts-accent-active: #e9ba36;
+  --ts-ink: #1a1405;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  box-sizing: border-box;
+  inline-size: 100%;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  padding: 16px;
+  border: 1px solid var(--rn-line, #2c3440);
+  border-radius: 14px;
+  background: var(--rn-panel, #161b22);
+  color: var(--rn-text, #e6edf3);
+}
+
+.settings.rete-settings-redesign .ts-accounts *,
+.settings.rete-settings-redesign .ts-accounts *::before,
+.settings.rete-settings-redesign .ts-accounts *::after {
+  box-sizing: border-box;
+}
+
+/* Header: heading + actions */
+.settings.rete-settings-redesign .ts-accounts > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  min-inline-size: 0;
+}
+
+.settings.rete-settings-redesign .ts-accounts > header > :is(h2, h3, h4, .ts-accounts-heading) {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 650;
+  line-height: 1.3;
+  letter-spacing: 0.01em;
+  color: var(--rn-text, #e6edf3);
+  overflow-wrap: anywhere;
+}
+
+.settings.rete-settings-redesign .ts-accounts > header > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-inline-start: auto;
+  min-inline-size: 0;
+}
+
+.settings.rete-settings-redesign .ts-accounts > header > :is(button, [role="button"]) {
+  margin-inline-start: 0;
+}
+
+.settings.rete-settings-redesign .ts-accounts > header > :is(button, [role="button"]):first-of-type {
+  margin-inline-start: auto;
+}
+
+/* Buttons */
+.settings.rete-settings-redesign .ts-accounts :is(button, [role="button"]) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  min-height: 34px;
+  padding: 6px 12px;
+  border: 1px solid var(--rn-line, #2c3440);
+  border-radius: 9px;
+  background: var(--rn-panel-2, #1e252e);
+  color: var(--rn-text, #e6edf3);
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 550;
+  line-height: 1.25;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  appearance: none;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease,
+    opacity 0.15s ease;
+}
+
+.settings.rete-settings-redesign .ts-accounts :is(button, [role="button"]):hover:not(:disabled):not([aria-disabled="true"]) {
+  background: var(--rn-panel-2, #1e252e);
+  background: color-mix(in srgb, var(--rn-panel-2, #1e252e) 84%, var(--rn-text, #e6edf3));
+  border-color: color-mix(in srgb, var(--rn-line, #2c3440) 70%, var(--rn-text, #e6edf3));
+}
+
+.settings.rete-settings-redesign .ts-accounts :is(button, [role="button"]):active:not(:disabled):not([aria-disabled="true"]) {
+  background: var(--rn-panel-2, #1e252e);
+  background: color-mix(in srgb, var(--rn-panel-2, #1e252e) 74%, var(--rn-text, #e6edf3));
+}
+
+.settings.rete-settings-redesign .ts-accounts :is(button, [role="button"]):focus {
+  outline: none;
+}
+
+.settings.rete-settings-redesign .ts-accounts :is(button, [role="button"]):focus-visible {
+  outline: 2px solid var(--rn-focus, #6ea8ff);
+  outline-offset: 2px;
+}
+
+.settings.rete-settings-redesign .ts-accounts :is(button, [role="button"]):is(:disabled, [aria-disabled="true"]) {
+  opacity: 0.5;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+/* Primary actions: Add account, confirm button, standalone .ts-confirm button */
+.settings.rete-settings-redesign .ts-accounts :is(
+    .ts-add,
+    button.ts-confirm,
+    .ts-confirm:not(div, section, aside, form, fieldset, p):not(:has(*)),
+    .ts-confirm :is(.ts-confirm-ok, .ts-primary, [data-primary], [data-variant="primary"], button[type="submit"])
+  ) {
+  border-color: var(--ts-accent);
+  background: var(--ts-accent);
+  color: var(--ts-ink);
+  font-weight: 650;
+}
+
+.settings.rete-settings-redesign .ts-accounts :is(
+    .ts-add,
+    button.ts-confirm,
+    .ts-confirm:not(div, section, aside, form, fieldset, p):not(:has(*)),
+    .ts-confirm :is(.ts-confirm-ok, .ts-primary, [data-primary], [data-variant="primary"], button[type="submit"])
+  ):hover:not(:disabled):not([aria-disabled="true"]) {
+  border-color: var(--ts-accent-hover);
+  background: var(--ts-accent-hover);
+  color: var(--ts-ink);
+}
+
+.settings.rete-settings-redesign .ts-accounts :is(
+    .ts-add,
+    button.ts-confirm,
+    .ts-confirm:not(div, section, aside, form, fieldset, p):not(:has(*)),
+    .ts-confirm :is(.ts-confirm-ok, .ts-primary, [data-primary], [data-variant="primary"], button[type="submit"])
+  ):active:not(:disabled):not([aria-disabled="true"]) {
+  border-color: var(--ts-accent-active);
+  background: var(--ts-accent-active);
+  color: var(--ts-ink);
+}
+
+/* Account list */
+.settings.rete-settings-redesign .ts-accounts ul {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.settings.rete-settings-redesign .ts-accounts li {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  min-inline-size: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--rn-line, #2c3440);
+  border-radius: 10px;
+  background: var(--rn-panel-2, #1e252e);
+  color: var(--rn-text, #e6edf3);
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.settings.rete-settings-redesign .ts-accounts li > div {
+  display: grid;
+  flex: 1 1 160px;
+  gap: 2px;
+  justify-items: start;
+  min-inline-size: 0;
+}
+
+.settings.rete-settings-redesign .ts-accounts li > div:has(> :is(button, [role="button"])) {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-inline-size: 0;
+}
+
+.settings.rete-settings-redesign .ts-accounts li > div > strong {
+  display: block;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  color: var(--rn-text, #e6edf3);
+  font-size: 0.9rem;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.settings.rete-settings-redesign .ts-accounts li > div > :is(small, span, p) {
+  display: block;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  margin: 0;
+  color: var(--rn-muted, #8b98a9);
+  font-size: 0.78rem;
+  line-height: 1.35;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.settings.rete-settings-redesign .ts-accounts li :is(button, [role="button"]) {
+  flex: 0 0 auto;
+  min-height: 30px;
+  padding: 5px 10px;
+  font-size: 0.78rem;
+}
+
+/* Current account: subtle yellow rail + badge */
+.settings.rete-settings-redesign .ts-accounts li[aria-current="true"] {
+  padding-inline-start: 16px;
+  border-color: var(--rn-line, #2c3440);
+  border-color: color-mix(in srgb, var(--ts-accent) 40%, var(--rn-line, #2c3440));
+  background: var(--rn-panel-2, #1e252e);
+  background: color-mix(in srgb, var(--ts-accent) 8%, var(--rn-panel-2, #1e252e));
+}
+
+.settings.rete-settings-redesign .ts-accounts li[aria-current="true"]::before {
+  content: "";
+  position: absolute;
+  inset-block: 9px;
+  inset-inline-start: 5px;
+  inline-size: 3px;
+  border-radius: 999px;
+  background: var(--ts-accent);
+  opacity: 0.9;
+  pointer-events: none;
+}
+
+.settings.rete-settings-redesign .ts-accounts li[aria-current="true"] > .ts-badge {
+  display: inline-block;
+  margin-inline-start: 6px;
+  padding: 1px 6px;
+  border: 1px solid rgba(245, 200, 75, 0.45);
+  border-radius: 999px;
+  background: rgba(245, 200, 75, 0.16);
+  background: color-mix(in srgb, var(--ts-accent) 18%, transparent);
+  color: var(--rn-text, #e6edf3);
+  font-size: 0.78rem;
+  font-weight: 650;
+  line-height: 1.5;
+  letter-spacing: 0.05em;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+/* Confirmation panel: warning text + buttons */
+.settings.rete-settings-redesign .ts-accounts .ts-confirm:has(button, [role="button"]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  min-inline-size: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--rn-line, #2c3440);
+  border: 1px solid color-mix(in srgb, var(--ts-accent) 40%, var(--rn-line, #2c3440));
+  border-inline-start: 3px solid var(--ts-accent);
+  border-radius: 10px;
+  background: var(--rn-panel-2, #1e252e);
+  background: color-mix(in srgb, var(--ts-accent) 7%, var(--rn-panel-2, #1e252e));
+  color: var(--rn-text, #e6edf3);
+  overflow-wrap: anywhere;
+}
+
+.settings.rete-settings-redesign .ts-accounts .ts-confirm:has(button, [role="button"]) > :is(p, span, small, .ts-warning, [role="alert"]) {
+  flex: 1 1 180px;
+  min-inline-size: 0;
+  margin: 0;
+  color: var(--rn-text, #e6edf3);
+  font-size: 0.82rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.settings.rete-settings-redesign .ts-accounts :is(.ts-warning, [role="alert"]) {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.settings.rete-settings-redesign .ts-accounts .ts-confirm:has(button, [role="button"]) > :is(button, [role="button"]) {
+  flex: 0 1 auto;
+}
+
+/* Narrow layouts: 320px and small phones */
+@media (max-width: 400px) {
+  .settings.rete-settings-redesign .ts-accounts {
+    gap: 10px;
+    padding: 12px;
+    border-radius: 12px;
+  }
+
+  .settings.rete-settings-redesign .ts-accounts > header {
+    align-items: stretch;
+  }
+
+  .settings.rete-settings-redesign .ts-accounts > header > :is(h2, h3, h4, .ts-accounts-heading) {
+    flex: 1 1 100%;
+  }
+
+  .settings.rete-settings-redesign .ts-accounts > header > div {
+    flex: 1 1 100%;
+    justify-content: stretch;
+    margin-inline-start: 0;
+  }
+
+  .settings.rete-settings-redesign .ts-accounts > header > :is(button, [role="button"]),
+  .settings.rete-settings-redesign .ts-accounts > header > div > :is(button, [role="button"]) {
+    flex: 1 1 120px;
+    margin-inline-start: 0;
+  }
+
+  .settings.rete-settings-redesign .ts-accounts li {
+    padding: 9px 10px;
+  }
+
+  .settings.rete-settings-redesign .ts-accounts li[aria-current="true"] {
+    padding-inline-start: 14px;
+  }
+
+  .settings.rete-settings-redesign .ts-accounts li > div {
+    flex: 1 1 100%;
+  }
+
+  .settings.rete-settings-redesign .ts-accounts li > div:has(> :is(button, [role="button"])) {
+    flex: 1 1 100%;
+    justify-content: stretch;
+  }
+
+  .settings.rete-settings-redesign .ts-accounts li > button,
+  .settings.rete-settings-redesign .ts-accounts li > div:has(> :is(button, [role="button"])) > :is(button, [role="button"]) {
+    flex: 1 1 auto;
+    inline-size: 100%;
+  }
+
+  .settings.rete-settings-redesign .ts-accounts .ts-confirm:has(button, [role="button"]) > :is(p, span, small, .ts-warning, [role="alert"]) {
+    flex-basis: 100%;
+  }
+
+  .settings.rete-settings-redesign .ts-accounts .ts-confirm:has(button, [role="button"]) > :is(button, [role="button"]) {
+    flex: 1 1 110px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings.rete-settings-redesign .ts-accounts :is(button, [role="button"]),
+  .settings.rete-settings-redesign .ts-accounts li {
+    transition: none;
+  }
+}
+
+/* Relay editor inside the settings page that hosts the account list */
+.settings.rete-settings-redesign .settings-page:has(.ts-accounts) .row.stack > form.form {
+  width: 100%;
+}

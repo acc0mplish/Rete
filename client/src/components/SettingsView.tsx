@@ -53,6 +53,7 @@ import { RelayDiagnostics, RelayDraftHint } from "./RelayDiagnostics";
 import { RelayTrustReview } from "./RelayTrustReview";
 import { ToolbarPositionPicker } from "./SessionToolbar";
 import { TailAddressDraft } from "./TailAddressDraft";
+import { TailscaleAccounts } from "./TailscaleAccounts";
 import { TailscalePicker } from "./TailscalePicker";
 import { ToolbarPreferencesRows, toolbarPositionHint, toolbarPreferencesAvailable } from "./ToolbarPreferences";
 import { RoutePreference } from "./Route";
@@ -935,16 +936,19 @@ function TailscalePage() {
   const serverCount = useStore((s) => s.servers.length);
   const ko = lang === "ko";
   const tailscaleAvailable = !!app && !!api.serverSettings?.tailscalePeers;
+  const [accountEpoch, setAccountEpoch] = useState(0);
   return (
     <>
       <h1 className="page-title">Tailscale</h1>
+      {import.meta.env.RETE_DESKTOP && api.kind === "desktop" && /Mac/.test(navigator.platform) && <TailscaleAccounts lang={lang} onChanged={() => setAccountEpoch((n) => n + 1)} />}
+      <h2 className="settings-heading">{ko ? "중계 서버 추가" : "Add relay"}</h2>
       <p className="row-desc">{ko
         ? "‘Tailscale 기기 찾기’에서 Rete 중계 서버가 실행 중인 기기를 선택하세요. 주소를 검토한 후 저장하세요."
         : "In ‘Find Tailscale devices’, choose a machine running the Rete relay server. Review the address, then save."}</p>
       <Group>
         {app && api.serverSettings?.tailscalePeers && !draftBusy && serverCount <= 16 ? (
           <div className="row stack">
-            <ServerForm original="" onCancel={() => store.setSettingsSection("server")} onSaved={(cfg, select) => {
+            <ServerForm original="" accountEpoch={accountEpoch} onCancel={() => store.setSettingsSection("server")} onSaved={(cfg, select) => {
               store.configureServers(app, cfg, select);
               store.setSettingsSection("server");
             }} />
@@ -1102,8 +1106,8 @@ function ManagementTrustStatus() {
 }
 
 /** 主服务器和附加服务器共用校验与证书编辑。打开时重新读取首次信任的指纹。 */
-function ServerForm({ original, onCancel, onSaved }: {
-  original: string; onCancel: () => void; onSaved: (cfg: ServerConfig, select?: string) => void;
+function ServerForm({ original, onCancel, onSaved, accountEpoch = 0 }: {
+  original: string; onCancel: () => void; onSaved: (cfg: ServerConfig, select?: string) => void; accountEpoch?: number;
 }) {
   const t = useT();
   const lang = useLang();
@@ -1253,7 +1257,7 @@ function ServerForm({ original, onCancel, onSaved }: {
           onApply={changeAddress}
         />}
         {!removing && !busy && tailscalePeers && <TailscalePicker
-          key={address}
+          key={`${accountEpoch}:${address}`}
           address={address}
           lang={lang}
           lookup={() => tailscalePeers.call(settings)}

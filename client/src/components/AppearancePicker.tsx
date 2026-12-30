@@ -96,6 +96,17 @@ const FIELDS: readonly FieldSpec[] = [
   },
 ];
 
+const BRAND_SWATCHES: Record<string, string> = {
+  klic: '#0f766e',
+  'royal-blue': '#1d4ed8',
+  navy: '#1e3a8a',
+  emerald: '#047857',
+  violet: '#6d28d9',
+  ocean: '#2b6fd6',
+};
+
+const BRAND_THEME_OPTIONS = FIELDS.find((spec) => spec.field === 'brandTheme')?.options ?? [];
+
 const TEXT: Record<
   Lang,
   {
@@ -103,6 +114,7 @@ const TEXT: Record<
     fontNotice: string;
     previewLabel: string;
     previewSample: string;
+    paletteLabel: string;
   }
 > = {
   ko: {
@@ -112,6 +124,7 @@ const TEXT: Record<
       '글꼴은 기기에 설치된 로컬 글꼴만 사용하며, 설치되지 않은 경우 시스템 글꼴로 대체됩니다.',
     previewLabel: '미리보기',
     previewSample: '다람쥐 헌 쳇바퀴에 타고파 123',
+    paletteLabel: '브랜드 테마 팔레트',
   },
   en: {
     managedBrand:
@@ -120,6 +133,7 @@ const TEXT: Record<
       'Fonts use only local fonts installed on this device and fall back to system fonts when unavailable.',
     previewLabel: 'Preview',
     previewSample: 'The quick brown fox jumps over the lazy dog 123',
+    paletteLabel: 'Brand theme palette',
   },
 };
 
@@ -214,6 +228,24 @@ export function AppearancePicker({ value, onChange, lang }: AppearancePickerProp
 
       <div className="rete-appearance-preview">
         <span>{text.previewLabel}</span>
+        <div className="appearance-palette" role="group" aria-label={text.paletteLabel}>
+          {BRAND_THEME_OPTIONS.map((option) => (
+            <button
+              key={option.value}
+              type="button"
+              aria-pressed={value.brandTheme === option.value}
+              disabled={managedBrand}
+              onClick={() => update('brandTheme', option.value)}
+            >
+              <span
+                className="appearance-palette-dot"
+                aria-hidden="true"
+                style={{ backgroundColor: BRAND_SWATCHES[option.value] }}
+              />
+              <span>{option.label[lang]}</span>
+            </button>
+          ))}
+        </div>
         <p className="rete-appearance-sample" lang={lang}>
           {text.previewSample}
         </p>

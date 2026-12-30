@@ -1,8 +1,14 @@
 use serde::Serialize;
 use tokio::sync::Semaphore;
 
+#[cfg(target_os = "macos")]
+#[path = "tailscale_accounts.rs"]
+pub(crate) mod accounts;
 #[path = "tailscale_process.rs"]
 mod process;
+#[cfg(target_os = "macos")]
+#[path = "tailscale_profiles.rs"]
+mod profiles;
 #[path = "tailscale_status.rs"]
 mod status;
 #[cfg(test)]

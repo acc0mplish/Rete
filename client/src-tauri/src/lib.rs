@@ -1893,6 +1893,12 @@ pub fn run() {
             tailscale::tailscale_peers,
             #[cfg(target_os = "macos")]
             tailscale::tailscale_login,
+            #[cfg(target_os = "macos")]
+            tailscale::accounts::tailscale_accounts,
+            #[cfg(target_os = "macos")]
+            tailscale::accounts::tailscale_switch_account,
+            #[cfg(target_os = "macos")]
+            tailscale::accounts::tailscale_add_account,
             set_language,
             set_theme,
             wallpaper::wallpaper_load,
