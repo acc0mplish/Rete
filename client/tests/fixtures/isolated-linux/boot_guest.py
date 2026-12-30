@@ -8,7 +8,7 @@ import time
 
 READY = b"RETE_USB_READY"
 SUCCESS = b"RETE_FIXTURE_SUCCESS"
-VOLTAGE = b'{"milliunits":1234,"unit":"volt"}\n{"milliunits":2345,"unit":"volt"}\n'
+APPROVED_RECORDS = b'{"milliunits":1234,"unit":"volt"}\n{"milliunits":2345,"unit":"volt"}\n'
 PANIC = b"kernel panic"
 PEN_PASS = b"RETE_PRD664_PEN_V1_PASS_65_FRAMES"
 USB_PASS = b"RETE_USB_PASS"
@@ -20,7 +20,15 @@ FAILURE_MARKERS = {
 }
 
 
-def read_console(process, endpoint, deadline):
+def validate_payload(mode, payload):
+    if mode == "pen" and payload is None:
+        return
+    if mode != "usb" or type(payload) is not bytes or payload != APPROVED_RECORDS:
+        raise ValueError("unexpected fixture transport payload")
+
+
+def read_console(process, endpoint, deadline, payload):
+    validate_payload("pen" if endpoint is None else "usb", payload)
     console = bytearray()
     pending = bytearray()
     ready = passed = success = 0
@@ -43,11 +51,14 @@ def read_console(process, endpoint, deadline):
                 line = bytes(pending[:newline]).rstrip(b"\r")
                 del pending[:newline + 1]
                 if line == READY:
-                    if endpoint is None or ready or success:
+                    if endpoint is None or ready or success or failures or PANIC in console.lower():
                         raise RuntimeError("unexpected USB readiness")
                     ready += 1
-                    endpoint.settimeout(max(0, deadline - time.monotonic()))
-                    endpoint.sendall(VOLTAGE)
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise RuntimeError("guest boot timed out before USB send")
+                    endpoint.settimeout(remaining)
+                    endpoint.sendall(payload)
                 elif line in (PEN_PASS, USB_PASS):
                     if line != expected_pass or passed or success or (endpoint is not None and not ready):
                         raise RuntimeError("unexpected verifier success marker")
@@ -67,9 +78,10 @@ def read_console(process, endpoint, deadline):
         )
 
 
-def boot_guest(root, mode, env):
+def boot_guest(root, mode, env, payload):
     if mode not in ("pen", "usb"):
         raise ValueError("invalid fixture mode")
+    validate_payload(mode, payload)
     args = [
         "qemu-system-aarch64", "-machine", "virt", "-accel", "tcg",
         "-cpu", "cortex-a72", "-m", "512M", "-nodefaults", "-no-user-config",
@@ -78,7 +90,7 @@ def boot_guest(root, mode, env):
         "-append", f"console=ttyAMA0 panic=-1 quiet rete_fixture={mode}-v1",
     ]
     if mode == "pen":
-        run_qemu(args, root, env, None, None)
+        run_qemu(args, root, env, None, None, payload)
         return
     host, guest = socket.socketpair()
     with host, guest:
@@ -86,10 +98,10 @@ def boot_guest(root, mode, env):
             "-device", "qemu-xhci", "-chardev", f"socket,id=inst,fd={guest.fileno()}",
             "-device", "usb-serial,chardev=inst,serial=RETE-FIXTURE-665",
         ])
-        run_qemu(args, root, env, host, guest)
+        run_qemu(args, root, env, host, guest, payload)
 
 
-def run_qemu(args, root, env, host, guest):
+def run_qemu(args, root, env, host, guest, payload):
     fds = () if guest is None else (guest.fileno(),)
     with subprocess.Popen(
         args, cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -98,7 +110,7 @@ def run_qemu(args, root, env, host, guest):
         if guest is not None:
             guest.close()
         try:
-            read_console(process, host, time.monotonic() + 120)
+            read_console(process, host, time.monotonic() + 120, payload)
         finally:
             if process.poll() is None:
                 process.kill()

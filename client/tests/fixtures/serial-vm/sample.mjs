@@ -21,10 +21,11 @@ const encoder = new TextEncoder();
 const samples = [];
 for (const milliunits of [1234, 2345]) {
   const expected = { milliunits, unit: "volt" };
-  session.ingest(generation, encoder.encode(JSON.stringify(expected) + "\n"));
+  const frame = encoder.encode(JSON.stringify(expected) + "\n");
+  session.ingest(generation, frame);
   const status = session.status();
   assert.equal(status.state, "active");
   assert.deepEqual(status.measurement, expected);
-  samples.push(JSON.stringify({ milliunits: status.measurement.milliunits, unit: status.measurement.unit }));
+  samples.push(frame);
 }
-process.stdout.write(samples.join("\n") + "\n");
+process.stdout.write(Buffer.concat(samples));

@@ -12,7 +12,7 @@ import tarfile
 import tempfile
 
 sys.dont_write_bytecode = True
-from boot_guest import VOLTAGE, boot_guest
+from boot_guest import boot_guest, validate_payload
 
 HERE = Path(os.path.abspath(__file__)).parent
 CLIENT = HERE.parents[2]
@@ -26,10 +26,8 @@ USB_LIBS = (
     "serial-instrument-session", "usb-passthrough", "usb-preview-policy",
 )
 
-
 def digest(data):
     return hashlib.sha256(data).hexdigest()
-
 
 def input_bytes(path, limit, root=None):
     for parent in reversed(path.parents):
@@ -50,14 +48,12 @@ def input_bytes(path, limit, root=None):
             raise ValueError(f"invalid fixture size: {path}")
     return data
 
-
 def put(root, path, data):
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as stream:
         stream.write(data)
     if digest(input_bytes(path, len(data), root)) != digest(data):
         raise ValueError(f"snapshot hash mismatch: {path.name}")
-
 
 def fixture_inputs(root, mode, env):
     fixture, generator, sources, libs = (
@@ -84,15 +80,13 @@ def fixture_inputs(root, mode, env):
         if samples != b"\n".join(rows) + b"\n":
             raise ValueError("unexpected synthetic pen trace")
         inputs["pen.trace"] = samples
-    elif samples != VOLTAGE:
-        raise ValueError("unexpected synthetic voltage records")
+    payload = samples if mode == "usb" else None
+    validate_payload(mode, payload)
     inputs["build-initramfs.sh"] = input_bytes(HERE / "build-initramfs.sh", 32 << 10)
-    return inputs
-
+    return inputs, payload
 
 def checksum_list(inputs):
     return "".join(f"{digest(data)}  {name}\n" for name, data in inputs.items()).encode("ascii")
-
 
 def docker_environment(env):
     endpoint = os.environ.get("DOCKER_HOST")
@@ -111,7 +105,6 @@ def docker_environment(env):
     if not stat.S_ISSOCK(info.st_mode) or info.st_uid != os.getuid():
         raise ValueError("Docker socket must be owned by the current user")
     return {**env, "DOCKER_HOST": endpoint}
-
 
 def build_guest(root, mode, inputs, env):
     docker_config = root / "docker-config"
@@ -150,7 +143,6 @@ def build_guest(root, mode, inputs, env):
             raise ValueError("guest build archive exceeds its limit")
         output.seek(0)
         unpack_guest(output, root)
-
 
 def unpack_guest(output, root):
     artifacts = {}
@@ -192,8 +184,9 @@ def main():
             if not stat.S_ISDIR(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o700 or info.st_uid != os.getuid():
                 raise ValueError("invalid private workspace")
             env = {"PATH": os.environ["PATH"], "HOME": path, "TMPDIR": path, "LC_ALL": "C"}
-            build_guest(root, mode, fixture_inputs(root, mode, env), env)
-            boot_guest(root, mode, env)
+            inputs, payload = fixture_inputs(root, mode, env)
+            build_guest(root, mode, inputs, env)
+            boot_guest(root, mode, env, payload)
         print(f"{mode} guest passed")
         return 0
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, tarfile.TarError) as error:

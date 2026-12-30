@@ -46,6 +46,26 @@ two LF-terminated records and `serial-vm/serial-guest.c` to flush
 {"milliunits":2345,"unit":"volt"}
 ```
 
+The generator emits the same frames admitted by the approved session.
+The runner validates stdout before building and passes those original bytes
+to the private socket after the complete READY line. Failed generation,
+including empty output from a revoked session, stops before boot. The
+guest independently checks FTDI identity and both received records.
+
+## Opt-in transport tests
+
+From the repository root:
+
+```sh
+python3 -B -m unittest discover -s client/tests/fixtures/isolated-linux -p test_guest_transport.py
+node --experimental-strip-types --test client/tests/serial-vm.test.ts
+```
+
+The Python tests use an anonymous console pipe, a fake send endpoint,
+and stubbed generator results. The Node tests exercise the real synthetic
+generator and session approval, revocation, and replacement. These commands
+need no Docker, QEMU, network, or devices.
+
 ## Rebuild the local image
 
 Use the prepared tag for normal runs. Only rebuild when repository
