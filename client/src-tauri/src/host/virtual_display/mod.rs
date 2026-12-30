@@ -877,7 +877,7 @@ impl Lease {
 impl Drop for Lease {
     fn drop(&mut self) {
         let mut w = HUB.wants.lock().unwrap();
-        let Some(notify) = w.depart(self.owner, Instant::now()) else {
+        let Some(notify) = w.depart_lease(self.owner, Instant::now(), ending::begin_linger) else {
             return;
         };
         if notify {
@@ -888,23 +888,8 @@ impl Drop for Lease {
     }
 }
 
-/// 远程控制结束了（或者打开防窥的控制端走了、不会回来了，见 `host::ending`）：打开防窥的会话都不在的话，
-/// 防窥马上关掉。还有会话开着它（例如断线的控制端带着它重连上了）时什么也不做
-pub fn release_privacy() {
-    let mut w = HUB.wants.lock().unwrap();
-    #[cfg(windows)]
-    if w.controls.desktops.is_empty() {
-        w.controls.reset_desktop();
-        w.poke();
-    }
-    if !w.holders.is_empty() || w.linger.is_none() {
-        return;
-    }
-    w.linger = None;
-    tracing::info!("privacy mode ends with the remote control");
-    publish(&w);
-    w.poke();
-}
+pub(super) mod ending_release;
+pub(super) use ending_release::release_privacy;
 
 /// 被控端在运行、开着"不自动睡眠"（macOS，见 `power`）：没有会话时也预备着镜像的虚拟显示器，合上盖子之后
 /// 连上来也有画面（虚拟显示器得在合盖之前就建好，见 [`mac`]）。笔记本才需要，台式机什么也不做

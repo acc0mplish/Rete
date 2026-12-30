@@ -8,10 +8,11 @@ use std::time::{Duration, Instant};
 
 use tracing::info;
 
-use super::virtual_display;
-
 #[path = "ending_guard.rs"]
 mod ending_guard;
+#[path = "ending_recovery.rs"]
+mod ending_recovery;
+pub(super) use ending_recovery::{Release, begin_linger};
 
 /// 断线的控制端：等它重连这么久
 pub const RECONNECT: Duration = Duration::from_secs(30);
@@ -19,7 +20,7 @@ pub const RECONNECT: Duration = Duration::from_secs(30);
 /// 中转大约 10 秒后（QUIC 的空闲超时）才发现它不在了，这之前按的也算
 const PRESENT: Duration = Duration::from_secs(30);
 
-/// 远程控制在不在、断线的在不在等（见模块说明）。纯逻辑，执行在 [`run`]
+/// Tracks active remote sessions and pending reconnects. [`ending_recovery::run`] applies the resulting actions.
 #[derive(Debug, Default)]
 struct State {
     /// 确认了握手、还没结束的会话。值为 true 的是普通远程桌面，只有它们触发自动防窥。
@@ -30,6 +31,10 @@ struct State {
     waiting_desktop: bool,
     /// 每次开始等、不再等都加一：过时的等待到期时什么也不做
     epoch: u64,
+    release_floor: u64,
+    // Local activity vetoes the lock for this ending without cancelling privacy cleanup.
+    lock_cancelled: bool,
+    cleanup_runtime: Option<tokio::runtime::Handle>,
     /// 被控端要停下来了（[`shutdown`] 之后什么也不做）
     stopping: bool,
     /// 本机的人上一次按键、点鼠标（防窥挡着的时候，见 [`local_input`]）；用过一次就清掉
@@ -113,9 +118,7 @@ impl State {
         if self.waiting {
             return self.stop_waiting(false);
         }
-        if self.live.is_empty() {
-            self.epoch += 1;
-        }
+        self.lock_cancelled = true;
         Action::Nothing
     }
 
@@ -131,6 +134,7 @@ impl State {
         self.waiting = false;
         self.waiting_desktop = false;
         if desktop && self.live.is_empty() {
+            self.lock_cancelled = false;
             Action::End(self.epoch)
         } else {
             Action::Release
@@ -139,7 +143,11 @@ impl State {
 
     /// 被控端要停下来了：返回是否还有远程控制
     fn may_dispatch(&self, epoch: u64, now: Instant) -> bool {
-        !self.stopping && self.epoch == epoch && self.live.is_empty() && !self.someone_here(now)
+        !self.stopping
+            && !self.lock_cancelled
+            && self.epoch == epoch
+            && self.live.is_empty()
+            && !self.someone_here(now)
     }
 
     fn stop(&mut self) -> bool {
@@ -188,12 +196,16 @@ impl Slot {
     /// 控制端确认了握手。只有新一轮的第一个普通桌面返回 true，重复调用不会再次触发。
     pub fn confirmed(&self, session_id: u64, desktop: bool) -> bool {
         let mut p = self.0.lock().unwrap();
+        let mut state = state();
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            state.cleanup_runtime = Some(runtime);
+        }
         if let Some(existing) = p.as_ref() {
             // 同一个连接可以在控制和仅观看之间切换，不经过 leave（不能因此锁屏）。
             debug_assert_eq!(existing.session_id, session_id);
-            return state().join(session_id, desktop);
+            return state.join(session_id, desktop);
         }
-        let first = state().join(session_id, desktop);
+        let first = state.join(session_id, desktop);
         *p = Some(Presence {
             session_id,
             ended: false,
@@ -217,48 +229,14 @@ impl Slot {
 }
 
 fn leave(session_id: u64, clean: bool) {
-    let action = state().leave(session_id, clean);
-    run(action);
+    ending_recovery::run(|s| s.leave(session_id, clean));
 }
 
 /// 防窥模式挡住了本机的人按键、点鼠标、滚滚轮（Windows 的低级钩子、macOS 的事件监听在自己的线程上调用，
 /// 见 `virtual_display`）：本机有人要用电脑。断线了在等重连的控制端不再等：一个会话都不剩了就结束
 /// 远程控制；还连着的控制端不管（见模块说明）
 pub fn local_input() {
-    let action = state().local_input(Instant::now());
-    if action != Action::Nothing {
-        info!(
-            "someone at the computer wants to use it, not waiting for the controller to reconnect"
-        );
-        // 挡输入的线程要马上回到它的消息循环 / run loop：退出防窥要拿别的锁，放在自己的线程上
-        spawn(move || run(action));
-    }
-}
-
-/// 做 `action`：要等的、要锁屏的（锁屏之后要等锁屏界面出来）放在自己的线程上，不挡会话的任务
-fn run(action: Action) {
-    match action {
-        Action::Nothing => {}
-        Action::Release => virtual_display::release_privacy(),
-        Action::Wait(epoch) => spawn(move || {
-            std::thread::sleep(RECONNECT);
-            let action = state().expire(epoch);
-            run(action);
-        }),
-        Action::End(epoch) => spawn(move || {
-            lock(|| state().may_dispatch(epoch, Instant::now()));
-            virtual_display::release_privacy();
-        }),
-    }
-}
-
-fn spawn(f: impl FnOnce() + Send + 'static) {
-    if let Err(e) = std::thread::Builder::new()
-        .name("rete-session-end".into())
-        .spawn(f)
-    {
-        tracing::warn!("can't handle the end of the remote control: {e}");
-    }
+    ending_recovery::local_input();
 }
 
 /// 结束远程后锁屏：启动时按 config.toml 的 `lock_on_end`，设置里切换的马上生效（[`set_lock_on_end`]）
