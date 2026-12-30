@@ -26,3 +26,18 @@ invalidation, plus encoder shutdown before taking the new first-sequence boundar
 and reporting it before capture starts. Windows input cancellation, capture
 shutdown, and receiver-side filtering still need runtime verification. The input
 request carries no selection ID, so these checks cover host-owned pending work.
+
+Run the synthetic client regressions from the repository root.
+
+```sh
+node --test --test-name-pattern='RemoteSession' client/tests/session.test.ts
+node --test client/tests/session.test.ts client/tests/console.test.ts
+```
+
+The client tests instantiate RemoteSession and use ConsoleLink's size dispatch
+with a fake worker. They cover reused titles, IDs, first sequences and popout
+labels, deferred binding, and decoder revisions across remounts. The worker
+revision fences queued local size messages. The wire carries no independent
+selection identity on video packets or input, so a packet indistinguishable
+from current video at the receiver still depends on host sequencing. Native
+window behavior, actual decoding, and transport remain runtime checks.

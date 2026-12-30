@@ -23,7 +23,7 @@ import { registerViewerFitDecoderTests } from "./viewer-fit-decoder.ts";
 import { registerViewerFitRestoreTests } from "./viewer-fit-restore.ts";
 import { registerViewerFitOwnershipTests } from "./viewer-fit-ownership.ts";
 
-/** 沙箱里建的对象原型不同，按 JSON 比较 */
+import { registerApplicationOwnerSessionTests } from "./fixtures/application-owner.session.ts";
 const plain = (v: unknown) => JSON.parse(JSON.stringify(v));
 
 /** 假的 canvas：记下样式，位置从样式里读（设备像素比例是 1） */
@@ -144,7 +144,6 @@ function sessionHarness(connect?: (code: string, resume: any, opts: any, clipboa
     emit() {}, syncAudio() {}, syncMic() {}, applySyncState() {}, onConnected() { calls.push("connected"); },
   });
   session.input.cursor = new LocalCursor(session.screen);
-  // 也可以走真正的构造函数和输入队列。
   const create = (mode: string, target = { server: "a:4433", link: sandbox.api }, saved: any = { mouse: "game" }, extension?: any) => {
     sandbox.document = { createElement: () => Object.assign(new EventTarget(), fakeCanvas(), { appendChild() {}, focus() {} }) };
     sandbox.ViewScroll = class { detach() {} };
@@ -169,6 +168,7 @@ registerViewerFitSessionTests(sessionHarness);
 registerViewerFitDecoderTests(sessionHarness);
 registerViewerFitRestoreTests(sessionHarness);
 registerViewerFitOwnershipTests(sessionHarness);
+registerApplicationOwnerSessionTests(sessionHarness, fakePopout);
 
 function metalHarness() {
   const h = sessionHarness();
