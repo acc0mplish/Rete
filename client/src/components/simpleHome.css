@@ -547,16 +547,16 @@
   justify-content: space-between;
   gap: 8px;
   width: auto;
-  height: 36px;
+  min-height: 36px;
   margin: 0 12px 12px;
-  padding: 0 12px;
+  padding: 8px 12px;
   border: 1px solid var(--simple-line);
   border-radius: 8px;
   background: var(--simple-subtle);
   color: var(--simple-text-2);
   font-size: 12px;
   font-weight: 500;
-  line-height: 1.2;
+  line-height: 1.25;
   text-align: left;
   cursor: pointer;
   transition: background 0.16s, border-color 0.16s, color 0.16s;
@@ -564,9 +564,10 @@
 
 .home.rete-next .simple-home .simple-home-pro span {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: break-word;
+  word-break: normal;
+  text-wrap: balance;
 }
 
 .home.rete-next .simple-home .simple-home-pro svg {
@@ -758,15 +759,16 @@
   min-height: 58px;
   padding: 10px 6px;
   font-size: 11.5px;
-  line-height: 1.3;
-  white-space: nowrap;
+  line-height: 1.25;
+  white-space: normal;
 }
 
 .home.rete-next .simple-home .connect-form .choices.modes label > span > span {
   max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  word-break: normal;
+  overflow-wrap: break-word;
+  text-align: center;
 }
 
 .home.rete-next .simple-home .connect-form .modes svg {
@@ -1129,17 +1131,21 @@
     align-items: center;
     justify-content: center;
     width: auto;
-    height: 100%;
+    height: auto;
     min-height: 36px;
-    padding: 0 3px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    padding: 4px 3px;
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
     text-align: center;
-    line-height: 1.3;
+    line-height: 1.25;
     font-size: 11.5px;
-    word-break: normal;
-    overflow-wrap: normal;
+    word-break: keep-all;
+    overflow-wrap: break-word;
+  }
+  .home.rete-next .simple-home .connect-form .choices.modes label > span {
+    padding: 8px 3px;
+    font-size: 11px;
   }
   .home.rete-next .simple-home .connect-form .quality-field .choices.presets input:checked + span {
     color: var(--simple-text);

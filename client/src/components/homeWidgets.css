@@ -37,7 +37,8 @@
   gap: 6px;
 }
 .rete-layout-panel button,
-.rete-layout-retry {
+.rete-layout-retry,
+.rete-layout-reveal {
   padding: 2px 9px;
   border: 1px solid var(--rh-border, rgb(127 127 127 / .35));
   border-radius: 6px;
@@ -58,10 +59,25 @@
 .rete-layout-settings summary:focus-visible,
 .rete-layout-panel input:focus-visible,
 .rete-layout-panel button:focus-visible,
-.rete-layout-retry:focus-visible {
+.rete-layout-retry:focus-visible,
+.rete-layout-reveal:focus-visible {
   outline: 2px solid currentColor;
   outline-offset: 2px;
 }
+.rete-recent-hidden {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding-top: 10px;
+}
+.rete-recent-hidden .rete-home-section-empty.rete-home-section-empty {
+  margin: 0;
+  padding: 0;
+}
+.rete-layout-reveal { font-size: 12px; }
+.rete-home-section:focus { outline: none; }
+.rete-home-section:focus-visible { outline: 2px solid currentColor; outline-offset: 4px; }
 .rete-layout-error {
   display: inline-flex;
   flex-wrap: wrap;
@@ -163,6 +179,10 @@
   font-size: 13px;
   line-height: 1.5;
   color: var(--rh-muted, rgb(139 151 171));
+}
+.home.rete-next .rete-recent-hidden .rete-home-section-empty.rete-home-section-empty {
+  margin: 0;
+  padding: 0;
 }
 /*
  * Under 1240px the two columns stay side by side: the host/invitation column

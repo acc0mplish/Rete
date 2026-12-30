@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent, type ReactNode, type SyntheticEvent } from "react";
+import { useRef, useState, type KeyboardEvent, type ReactNode, type SyntheticEvent } from "react";
 import "./homeWidgets.css";
 
 type Lang = "ko" | "en";
@@ -17,7 +17,9 @@ const TEXT = {
     preview: "미리보기 중 — 적용하거나 취소하세요",
     failed: "레이아웃이 저장되지 않음", loadFailed: "저장된 레이아웃을 읽지 못함",
     groups: "그룹 세션", recent: "최근 연결",
-    groupsEmpty: "아직 그룹 세션이 없습니다.", recentEmpty: "아직 최근 연결이 없습니다.",
+    groupsEmpty: "아직 그룹 세션이 없습니다.",
+    recentHidden: "최근 연결 숨김", revealRecent: "최근 연결 표시",
+    recentOff: "로컬 기록이 꺼져 있습니다.",
   },
   en: {
     settings: "Widget layout", swap: "Swap host and connect", history: "Show history",
@@ -25,7 +27,9 @@ const TEXT = {
     preview: "Previewing — apply or cancel",
     failed: "Layout not saved", loadFailed: "Saved layout could not be loaded",
     groups: "Group sessions", recent: "Recent connections",
-    groupsEmpty: "No group sessions yet.", recentEmpty: "No recent connections yet.",
+    groupsEmpty: "No group sessions yet.",
+    recentHidden: "Recent connections hidden", revealRecent: "Show recent connections",
+    recentOff: "Local history is off",
   },
 } as const;
 
@@ -75,6 +79,9 @@ export function HomeWidgets({ host, connect, history, lang }: Props) {
   const { saved, draft } = state;
   const dirty = !sameLayout(draft, saved);
   const hasPendingWork = dirty || state.saveFailed;
+  const detailsRef = useRef<HTMLDetailsElement>(null);
+  const summaryRef = useRef<HTMLElement>(null);
+  const failedWrite = useRef<"apply" | "reveal" | null>(null);
 
   function preview(next: Layout) {
     setState((current) => ({ ...current, draft: next }));
@@ -92,28 +99,53 @@ export function HomeWidgets({ host, connect, history, lang }: Props) {
     cancel();
   }
 
-  function apply() {
-    if (writeLayout(draft)) {
-      setState({ saved: draft, draft, loadFailed: false, saveFailed: false });
-    } else {
-      setState((current) => ({ ...current, saveFailed: true }));
+  function closeSettings() {
+    const details = detailsRef.current;
+    if (!details?.open) return;
+    details.open = false;
+    summaryRef.current?.focus();
+  }
+
+  function persist(layout: Layout, draftAfter: Layout): boolean {
+    if (writeLayout(layout)) {
+      setState({ saved: layout, draft: draftAfter, loadFailed: false, saveFailed: false });
+      return true;
     }
+    setState((current) => ({ ...current, saveFailed: true }));
+    return false;
+  }
+
+  function apply() {
+    failedWrite.current = "apply";
+    if (persist(draft, draft)) closeSettings();
+  }
+
+  function revealHistory() {
+    failedWrite.current = "reveal";
+    const next: Layout = { swapped: saved.swapped, showHistory: true };
+    persist(next, { swapped: draft.swapped, showHistory: true });
+  }
+
+  function cancelSettings() {
+    cancel();
+    closeSettings();
   }
 
   function retry() {
     if (state.saveFailed) {
-      apply();
+      if (failedWrite.current === "reveal") revealHistory();
+      else apply();
       return;
     }
     const next = readLayout();
     setState({ saved: next.layout, draft: next.layout, loadFailed: next.failed, saveFailed: false });
   }
 
-  function handlePanelKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.key === "Escape" && hasPendingWork) {
-      event.preventDefault();
-      cancel();
-    }
+  function handleKeyDown(event: KeyboardEvent<HTMLDetailsElement>) {
+    if (event.key !== "Escape" || !event.currentTarget.open) return;
+    event.preventDefault();
+    cancel();
+    closeSettings();
   }
 
   const errorMessage = state.saveFailed ? text.failed : state.loadFailed ? text.loadFailed : null;
@@ -124,12 +156,14 @@ export function HomeWidgets({ host, connect, history, lang }: Props) {
         <div className="rete-layout-tools">
           <details
             className="rete-layout-settings"
+            ref={detailsRef}
             onToggle={(event: SyntheticEvent<HTMLDetailsElement>) => {
               if (!event.currentTarget.open) collapse();
             }}
+            onKeyDown={handleKeyDown}
           >
-            <summary>{text.settings}</summary>
-            <div className="rete-layout-panel" role="group" aria-label={text.settings} onKeyDown={handlePanelKeyDown}>
+            <summary ref={summaryRef}>{text.settings}</summary>
+            <div className="rete-layout-panel" role="group" aria-label={text.settings}>
               {canSwap ? (
                 <label>
                   <input
@@ -152,7 +186,7 @@ export function HomeWidgets({ host, connect, history, lang }: Props) {
               ) : null}
               <div className="rete-layout-actions">
                 <button type="button" onClick={() => preview(DEFAULTS)}>{text.reset}</button>
-                <button type="button" onClick={cancel} disabled={!hasPendingWork}>{text.cancel}</button>
+                <button type="button" onClick={cancelSettings} disabled={!hasPendingWork}>{text.cancel}</button>
                 <button type="button" onClick={apply} disabled={!hasPendingWork}>{text.apply}</button>
               </div>
               {dirty ? <span className="rete-layout-hint">{text.preview}</span> : null}
@@ -170,20 +204,23 @@ export function HomeWidgets({ host, connect, history, lang }: Props) {
         {hasHost ? <div className="rete-col rete-col-host" key="host">{host}</div> : null}
         {hasConnect ? <div className="rete-col rete-col-connect" key="connect">{connect}</div> : null}
       </div>
-      <section className="rete-home-section" id="rete-groups" aria-labelledby="rete-groups-heading">
+      <section className="rete-home-section" id="rete-groups" aria-labelledby="rete-groups-heading" tabIndex={-1}>
         <h2 className="rete-home-section-title" id="rete-groups-heading">{text.groups}</h2>
         <p className="rete-home-section-empty">{text.groupsEmpty}</p>
       </section>
-      {draft.showHistory ? (
-        <section className="rete-home-section" id="rete-recent" aria-labelledby="rete-recent-heading">
-          <h2 className="rete-home-section-title" id="rete-recent-heading">{text.recent}</h2>
-          {hasHistory ? (
-            <div className="rete-history" key="history">{history}</div>
-          ) : (
-            <p className="rete-home-section-empty">{text.recentEmpty}</p>
-          )}
-        </section>
-      ) : null}
+      <section className="rete-home-section" id="rete-recent" aria-labelledby="rete-recent-heading" tabIndex={-1}>
+        <h2 className="rete-home-section-title" id="rete-recent-heading">{text.recent}</h2>
+        {!hasHistory ? (
+          <p className="rete-home-section-empty">{text.recentOff}</p>
+        ) : draft.showHistory ? (
+          <div className="rete-history" key="history">{history}</div>
+        ) : (
+          <div className="rete-recent-hidden">
+            <p className="rete-home-section-empty">{text.recentHidden}</p>
+            <button type="button" className="rete-layout-reveal" onClick={revealHistory}>{text.revealRecent}</button>
+          </div>
+        )}
+      </section>
     </>
   );
 }

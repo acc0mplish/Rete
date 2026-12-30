@@ -178,6 +178,8 @@ const useBelowTabLimit = import.meta.env.VITE_RETE_TABS === "1"
 
 export function ConnectCard({ compact = false }: { compact?: boolean } = {}) {
   const t = useT();
+  const lang = getLang();
+  const pick = (ko: string, en: string) => (lang === "ko" ? ko : en);
   const { code, preset, mode, pairing, busy, error, resolution, resolutionError } = useStore((s) => s.draft);
   const modes = REDESIGN ? MODES.filter(([value]) => connectionModeAvailable(value)) : MODES;
   const modeAvailable = !REDESIGN || connectionModeAvailable(mode);
@@ -215,12 +217,15 @@ export function ConnectCard({ compact = false }: { compact?: boolean } = {}) {
   const codeComposing = useRef(false);
   const pairingComposing = useRef(false);
   const advancedRef = useRef<HTMLDetailsElement>(null);
+  const pairingToggleRef = useRef<HTMLButtonElement>(null);
+  const focusPairingOnOpen = useRef(false);
   const lastDesktopMode = useRef<"desktop" | "viewOnly" | "extension" | "application">("desktop");
   const [feedback, setFeedback] = useState<MsgKey | null>(null);
   const [pairingError, setPairingError] = useState(false);
   const [editingPairing, setEditingPairing] = useState(false);
+  const [pairingOpen, setPairingOpen] = useState(false);
   const pairingProblem = requestsPairing(error?.kind);
-  const showPairing = pairingProblem || !!pairing || editingPairing;
+  const showPairing = pairingProblem || !!pairing || editingPairing || pairingOpen;
   const invalidCode = feedback === "connect.invalid" || error?.kind === "invalidCode";
   const belowTabLimit = useBelowTabLimit();
   const showError = error && error.kind !== "pairingRequired" && !(error.kind === "pairingFailed" && pairing)
@@ -253,6 +258,13 @@ export function ConnectCard({ compact = false }: { compact?: boolean } = {}) {
     input?.focus();
     input?.select();
   }, [homeFocus, busy]);
+
+  // 手动展开配对栏后聚焦输入框；关闭时焦点交还给标题旁的切换按钮。
+  useEffect(() => {
+    if (!showPairing || !focusPairingOnOpen.current) return;
+    focusPairingOnOpen.current = false;
+    pairingInput.current?.focus();
+  }, [showPairing, busy]);
 
   // 紧凑布局：记住上次使用的桌面类模式；分辨率校验失败时自动展开高级设置。
   useEffect(() => {
@@ -321,9 +333,27 @@ export function ConnectCard({ compact = false }: { compact?: boolean } = {}) {
     } else if (codec) void openSession(code, presetSettings(preset, codec), { ...options, mode });
   };
 
+  const togglePairing = () => {
+    if (busy || pairingProblem) return;
+    if (showPairing) {
+      setEditingPairing(false);
+      setPairingOpen(false);
+      setPairingError(false);
+      store.patchDraft({ pairing: "" });
+      pairingToggleRef.current?.focus();
+    } else {
+      focusPairingOnOpen.current = true;
+      setPairingOpen(true);
+    }
+  };
+  const pairingToggle = REDESIGN ? (
+    <button type="button" ref={pairingToggleRef} className="pairing-toggle" aria-expanded={showPairing}
+      aria-controls="connect-pairing-field" disabled={busy || pairingProblem} onClick={togglePairing}>
+      {showPairing ? pick("- 페어링", "- Pairing") : pick("+ 페어링", "+ Pairing")}
+    </button>
+  ) : null;
+
   if (compact) {
-    const lang = getLang();
-    const pick = (ko: string, en: string) => (lang === "ko" ? ko : en);
     const pillModes = modes.filter(([value]) => value in COMPACT_PILL_LABEL);
     const cliAvailable = modes.some(([value]) => value === "terminal");
     const restoreDesktop = (): typeof mode => {
@@ -337,9 +367,10 @@ export function ConnectCard({ compact = false }: { compact?: boolean } = {}) {
     const submitDisabled = busy || saving || !online || modePending || !modeAvailable || (profiles ? !profile : !terminal && !codec);
     return (
       <section className="card connect-card compact-connect" aria-labelledby="connect-title">
-        <div className="compact-head">
+        <div className={`compact-head${REDESIGN ? " with-pairing" : ""}`}>
           <span className="compact-head-icon" aria-hidden><IconMonitor size={19} /></span>
           <h1 className="compact-title" id="connect-title">{pick("다른 PC에 연결", "Connect to another PC")}</h1>
+          {pairingToggle}
         </div>
         <form className="connect-form compact-form" method="post" noValidate onSubmit={(e) => {
           e.preventDefault();
@@ -387,7 +418,7 @@ export function ConnectCard({ compact = false }: { compact?: boolean } = {}) {
           {feedback && <p className="field-error" role="alert" id="code-feedback">{t(feedback)}</p>}
 
           {showPairing && (
-            <div className="field pairing-field">
+            <div className="field pairing-field" id="connect-pairing-field">
               <label className="field-label" htmlFor="connect-pairing">{t("connect.pairing")}</label>
               <input id="connect-pairing" name="pairing" className="pairing-input" ref={pairingInput} value={pairing}
                 required={pairingProblem} inputMode="numeric" autoComplete="off" placeholder="000 000" disabled={busy} enterKeyHint="go"
@@ -521,8 +552,9 @@ export function ConnectCard({ compact = false }: { compact?: boolean } = {}) {
 
   return (
     <section className="card connect-card" aria-labelledby="connect-title">
-      <div className="connect-heading">
+      <div className={`connect-heading${REDESIGN ? " with-pairing" : ""}`}>
         <h1 className="card-title" id="connect-title">{t("connect.title")}</h1>
+        {pairingToggle}
         <div className={`crystal-mark ${busy ? "busy" : ""}`} aria-hidden>
           <img src={crystal} alt="" draggable={false} />
           <img src={crystal} alt="" draggable={false} />
@@ -609,7 +641,7 @@ export function ConnectCard({ compact = false }: { compact?: boolean } = {}) {
         </div>
 
         {showPairing && (
-          <div className="field pairing-field">
+          <div className="field pairing-field" id="connect-pairing-field">
             <label className="field-label" htmlFor="connect-pairing">{t("connect.pairing")}</label>
             <input id="connect-pairing" name="pairing" className="pairing-input" ref={pairingInput} value={pairing}
               required={pairingProblem} inputMode="numeric" autoComplete="off" placeholder="000 000" disabled={busy} enterKeyHint="go"

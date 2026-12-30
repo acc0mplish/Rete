@@ -39,6 +39,10 @@ if (loadHistory && typeof window !== "undefined" && localToolAvailable("ui.histo
 const REDESIGN = import.meta.env.VITE_RETE_REDESIGN === "1";
 type UiMode = "simple" | "pro";
 const UI_MODE_KEY = "rete.ui.mode.v1";
+const NARROW_QUERY = "(max-width: 759.99px)";
+function matchesNarrow(): boolean {
+  return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(NARROW_QUERY).matches;
+}
 
 function readUiMode(): UiMode {
   try {
@@ -56,7 +60,33 @@ export function HomeView() {
   const host = useStore((s) => s.host);
   const root = useRef<HTMLDivElement>(null);
   const [uiMode, setUiMode] = useState<UiMode>(() => (REDESIGN ? readUiMode() : "pro"));
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  // Desktop and narrow-screen collapse choices stay independent so resizing preserves each.
+  const [desktopCollapsed, setDesktopCollapsed] = useState(false);
+  const [narrowCollapsed, setNarrowCollapsed] = useState(true);
+  const [narrow, setNarrow] = useState(matchesNarrow);
+  const sidebarCollapsed = narrow ? narrowCollapsed : desktopCollapsed;
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const query = window.matchMedia(NARROW_QUERY);
+    const sync = () => {
+      setNarrow(query.matches);
+      if (query.matches) setNarrowCollapsed(true);
+    };
+    sync();
+    if (typeof query.addEventListener === "function") {
+      query.addEventListener("change", sync);
+      return () => query.removeEventListener("change", sync);
+    }
+    query.addListener?.(sync);
+    return () => query.removeListener?.(sync);
+  }, []);
+  const toggleSidebar = () => {
+    if (narrow) setNarrowCollapsed((collapsed) => !collapsed);
+    else setDesktopCollapsed((collapsed) => !collapsed);
+  };
+  const collapseNarrowSidebar = () => {
+    if (narrow) setNarrowCollapsed(true);
+  };
   const [actionTarget, setActionTarget] = useState<HTMLElement | null>(null);
   const showHost = !!api.host && (host === null || host.available);
   // The shared title bar already renders the Rete mark and Settings; host only the extra home controls there.
@@ -186,12 +216,13 @@ export function HomeView() {
               aria-controls="rete-side-scroll"
               aria-label={libraryLabel}
               title={libraryLabel}
-              onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
+              onClick={toggleSidebar}
             >
+              <span className="rete-side-toggle-label">{ko ? "장치 라이브러리" : "Device library"}</span>
               <IconChevron size={16} aria-hidden="true" />
             </button>
             <div id="rete-side-scroll" className="rete-side-scroll">
-              <ProNavigation />
+              <ProNavigation onNavigate={collapseNarrowSidebar} />
               <section className="rete-side-library" aria-labelledby="rete-library-label">
                 <span id="rete-library-label" className="pro-nav-label">{ko ? "장치 라이브러리" : "Device library"}</span>
                 <DeviceList />
@@ -219,7 +250,7 @@ const PRO_MODES: readonly { id: ProMode; icon: typeof IconMonitor; label: string
 ];
 
 // Left rail for the Pro layout: grouped actions for home, remote modes, sessions and recents.
-function ProNavigation() {
+function ProNavigation({ onNavigate }: { onNavigate?: () => void }) {
   const ko = useLang() === "ko";
   const draftMode = useStore((s) => s.draft.mode);
   const busy = useStore((s) => s.draft.busy);
@@ -235,14 +266,23 @@ function ProNavigation() {
     return session ? [session] : [];
   });
   const chooseMode = (mode: ProMode) => {
+    onNavigate?.();
     saveConnectionChoice({ mode, preset: store.get().draft.preset });
     store.patchDraft({ mode, resolutionError: false, ...(!requestsPairing(error?.kind) && { error: null }) });
     store.goHome();
   };
-  const scrollToSection = (id: string) => {
+  const focusSection = (id: string) => {
     if (typeof document === "undefined") return;
     const target = document.getElementById(id);
-    if (target && typeof target.scrollIntoView === "function") target.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (!target) return;
+    if (!target.matches("a[href], button, input, select, textarea, [tabindex]")) target.setAttribute("tabindex", "-1");
+    target.focus({ preventScroll: true });
+    if (typeof target.scrollIntoView === "function") target.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+  const deferFocusSection = (id: string) => {
+    const run = () => focusSection(id);
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(run);
+    else setTimeout(run, 0);
   };
 
   return (
@@ -253,6 +293,7 @@ function ProNavigation() {
           <button type="button" className={`pro-nav-item${view === "home" ? " active" : ""}`}
             aria-current={view === "home" ? "page" : undefined} title={ko ? "홈" : "Home"}
             onClick={() => {
+              onNavigate?.();
               if (view !== "home") {
                 store.goHome();
                 return;
@@ -287,8 +328,12 @@ function ProNavigation() {
             aria-current={view === "grid" ? "page" : undefined} title={ko ? "그룹 세션" : "Group sessions"}
             onClick={(e) => {
               e.preventDefault();
-              if (gridAvailable) store.setView("grid");
-              else scrollToSection("rete-groups");
+              onNavigate?.();
+              if (gridAvailable) {
+                store.setView("grid");
+              } else {
+                focusSection("rete-groups");
+              }
             }}>
             <IconGrid size={17} aria-hidden="true" />
             <span className="pro-nav-mode-label">{ko ? "그룹 세션" : "Group sessions"}</span>
@@ -297,8 +342,13 @@ function ProNavigation() {
             title={ko ? "최근 연결" : "Recent connections"}
             onClick={(e) => {
               e.preventDefault();
-              if (view !== "home") store.goHome();
-              else scrollToSection("rete-recent");
+              onNavigate?.();
+              if (view !== "home") {
+                store.goHome();
+                deferFocusSection("rete-recent");
+              } else {
+                focusSection("rete-recent");
+              }
             }}>
             <IconRefresh size={17} aria-hidden="true" />
             <span className="pro-nav-mode-label">{ko ? "최근 연결" : "Recent connections"}</span>
@@ -314,7 +364,7 @@ function ProNavigation() {
           <ul className="pro-nav-sessions">
             {activeSessions.map((session) => (
               <li key={session.id}>
-                <ProSessionButton session={session} active={view === session.id} onSelect={() => store.setView(session.id)} />
+                <ProSessionButton session={session} active={view === session.id} onSelect={() => { onNavigate?.(); store.setView(session.id); }} />
               </li>
             ))}
           </ul>

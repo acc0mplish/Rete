@@ -9,7 +9,7 @@
   --rete-ws-blue: #3276dd;
   --rete-ws-blue-soft: rgba(50, 118, 221, 0.18);
   --rete-ws-yellow: #ffe344;
-  grid-template-columns: 238px minmax(0, 1fr);
+  grid-template-columns: 224px minmax(0, 1fr);
 }
 
 .rete-ms--role-workspace .rete-ws-sidebar,
@@ -29,9 +29,7 @@
   gap: 12px;
   min-height: 100dvh;
   padding: 18px 14px 16px;
-  background:
-    radial-gradient(130% 55% at 0% 0%, rgba(50, 118, 221, 0.2), transparent 62%),
-    var(--rete-ws-navy);
+  background: #090f19;
   border-right: 1px solid var(--rete-ws-line);
   color: var(--rete-ws-text);
 }
@@ -133,7 +131,7 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 38px;
+  min-height: 36px;
   padding: 8px 10px;
   border: 1px solid transparent;
   border-radius: 7px;
@@ -157,8 +155,8 @@
 }
 .rete-ms--role-workspace .rete-ws-nav a:hover svg { color: var(--rete-ws-yellow); }
 .rete-ms--role-workspace .rete-ws-nav a[aria-current="page"] {
-  border-color: rgba(50, 118, 221, 0.48);
-  background: linear-gradient(90deg, rgba(50, 118, 221, 0.3), rgba(50, 118, 221, 0.1));
+  border-color: transparent;
+  background: #222a35;
   color: #ffffff;
   font-weight: 600;
 }

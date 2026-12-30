@@ -404,6 +404,10 @@
   transition: background .15s, border-color .15s, color .15s;
 }
 
+.rete-pro .rete-side-toggle-label {
+  display: none;
+}
+
 .rete-pro .rete-side-toggle svg {
   flex: none;
   transform: rotate(90deg);
@@ -469,8 +473,39 @@
     border-right: 0;
   }
 
+  /* Full-width 38px library row carrying its label and chevron. */
   .rete-pro .rete-side-toggle {
+    align-self: stretch;
+    justify-content: space-between;
+    gap: 8px;
+    width: auto;
+    height: 38px;
     margin: 0 12px 8px;
+    padding: 0 10px;
+    box-sizing: border-box;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--rete-side-text);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .rete-pro .rete-side-toggle:hover {
+    background: var(--rete-side-hover);
+    border-color: transparent;
+    color: #fff;
+  }
+
+  .rete-pro .rete-side-toggle-label {
+    display: block;
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: left;
   }
 
   .rete-pro.rete-side-collapsed .rete-side {
@@ -480,8 +515,17 @@
     min-height: 38px;
     max-height: 38px;
     padding: 0 10px;
+    box-sizing: border-box;
     align-items: center;
     justify-content: center;
+  }
+
+  .rete-pro.rete-side-collapsed .rete-side-toggle {
+    align-self: stretch;
+    width: 100%;
+    height: 38px;
+    margin: 0;
+    padding: 0 4px;
   }
 
   .rete-pro.rete-side-collapsed .rete-side .rete-bottombar {

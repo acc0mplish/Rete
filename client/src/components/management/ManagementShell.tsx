@@ -353,13 +353,15 @@ function RoleWorkspaceSidebar({ account, route, labels, onNavigate }: {
   return (
     <aside className="rete-ws-sidebar" aria-label={labels.navAside} data-testid="workspace-sidebar">
       <div className="rete-ws-brand">
-        <svg className="rete-ws-logo" viewBox="0 0 40 40" width="34" height="34" aria-hidden="true">
-          <rect className="rete-ws-logo-bg" width="40" height="40" rx="9" />
-          <path className="rete-ws-logo-ink" d="M12 28V12h13l4 6-8 4 7 6M12 12l9 10-9 6"
-            strokeWidth="1.6" fill="none" strokeLinejoin="round" />
-          <path className="rete-ws-logo-nodes" d="M12 12h.01M25 12h.01M29 18h.01M21 22h.01M12 28h.01M28 28h.01"
-            strokeWidth="4.5" strokeLinecap="round" />
-        </svg>
+        <img
+          className="rete-ws-logo"
+          src={new URL("../../../public/icon.svg", import.meta.url).href}
+          width="32"
+          height="32"
+          draggable={false}
+          alt=""
+          aria-hidden="true"
+        />
         <div><strong>Rete</strong><span>{labels.console}</span></div>
       </div>
       <div className="rete-ws-org">
