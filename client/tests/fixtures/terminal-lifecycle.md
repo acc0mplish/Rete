@@ -23,3 +23,21 @@ From the repository root, run the assignment tests and offline browser fixture:
 node --test client/tests/terminal-assignment.test.ts client/tests/terminal-lifecycle.test.ts client/tests/terminal-resume-roundtrip.test.ts
 python3 client/tests/browser/check_terminal_ownership.py
 ```
+
+## Managed action fixture
+
+The internal `openManagedTerminal` entry shares the personal action's lazy
+loader. Its caller supplies the assignment and a current login and target check,
+then owns disposal of the returned session. The fixture exercises the real
+action, store, lazy entry and TerminalSession against a synthetic transport.
+It holds module and connection promises to control ordering and checks that
+missing, expired or changed evidence cannot reach the transport or continue
+opening. It also checks transport-side failure, cancellation and disconnect,
+managed isolation from personal credentials and history, and personal saving.
+
+From the repository root with local client dependencies, Playwright and Chrome:
+
+```sh
+node --test client/tests/terminal-assignment.test.ts
+python3 client/tests/browser/check_terminal_open.py
+```

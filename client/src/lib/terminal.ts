@@ -1,6 +1,4 @@
 // 远程终端（终端会话，见 Rust 的 rete_proto::terminal）：不传画面，在对方电脑上开一个终端，用 xterm.js 显示。
-// 只想在对方电脑上跑命令行程序（pi、claude、codex、编译……）时不用传整个桌面。
-//
 // * 连接、断线重连和桌面会话一样（重连凭证、配对码、等对方上线），只是连接选项里带着 terminal：对方不采集画面；
 // * 一个标签一个终端，关标签只断开。新标签从被控端列出的终端里接回；断线重连时屏幕还在，只要补上缺少的输出；
 // * 流量控制：xterm 处理完一段输出才确认（terminalAck）。对方发出去、没确认的输出有上限，`cat` 大文件时输出不会在中间
@@ -24,7 +22,7 @@ import {
   type TermError,
 } from "./api";
 import { disconnectParked, type PendingOpen } from "./hidden-close";
-import { createTerminalAssignment, type TerminalAssignmentRegistration } from "./terminal-assignment";
+import { createTerminalAssignment, type PreparedTerminalAssignment, type TerminalAssignmentRegistration } from "./terminal-assignment";
 import { ConnectionAttempt } from "./connection-attempt";
 import { chunks, cut } from "./term-text";
 import { t } from "./i18n";
@@ -138,7 +136,7 @@ export function createTerminal(fontSize: number, readOnly = false) {
 
 export class TerminalSession {
   readonly kind = "terminal" as const;
-  readonly id = `t${nextId++}`;
+  readonly id: string;
   readonly code: string;
   readonly server: string;
   private readonly link: SessionTarget["link"];
@@ -199,25 +197,21 @@ export class TerminalSession {
   private ackTimer: number | undefined;
   private openTimer: number | undefined;
 
-  constructor(target: SessionTarget, code: string, saved?: Pick<SavedDevice, "resume" | "name" | "os" | "hostKey">, pairing?: string | null, assignment?: TerminalAssignmentRegistration) {
-    this.assignment = assignment === undefined ? null : createTerminalAssignment(this.id, assignment);
-    if (assignment) {
-      const { controller, window: owner, binding } = assignment;
-      this.unsubscribeAssignment = controller.subscribe(() => {
-        if (!controller.permitsAssignment(owner, binding)) this.denyAssignment();
-      });
-    }
+  constructor(target: SessionTarget, code: string, saved?: Pick<SavedDevice, "resume" | "name" | "os" | "hostKey">, pairing?: string | null, assignment?: TerminalAssignmentRegistration | PreparedTerminalAssignment) {
+    const prepared = assignment && "scope" in assignment ? assignment : null;
+    this.id = prepared?.scope.sessionId ?? `t${nextId++}`;
+    this.assignment = prepared ?? (assignment && !("scope" in assignment) ? createTerminalAssignment(this.id, assignment) : null);
     this.server = target.server;
     this.link = target.link;
     this.code = code;
     this.codeNum = Number(code.replace(/\D/g, ""));
-    if (saved) {
+    if (saved && !this.assignment) {
       this.resume = saved.resume;
       this.hostName = saved.name;
       this.hostOs = saved.os;
       this.hostKey = saved.hostKey ?? null;
     }
-    this.pairing = pairing ?? null;
+    this.pairing = this.assignment ? null : pairing ?? null;
     this.element = document.createElement("div");
     this.element.className = "term-host";
     this.term = createTerminal(this.fontSize);
@@ -231,6 +225,12 @@ export class TerminalSession {
       if (this.term.hasSelection()) void this.copySelection();
       else void this.pasteClipboard();
     });
+    if (this.assignment) {
+      const { scope: { controller, window: owner }, binding } = this.assignment;
+      this.unsubscribeAssignment = controller.subscribe(() => {
+        if (!controller.permitsAssignment(owner, binding)) this.denyAssignment();
+      });
+    }
   }
 
   subscribe = (fn: () => void) => {
@@ -364,7 +364,7 @@ export class TerminalSession {
       await this.connect();
     } catch (e) {
       const p = toProblem(e);
-      if (this.disposed || (p.kind !== "hostOffline" && !NO_SERVER.has(p.kind))) throw e;
+      if (this.assignment || this.disposed || (p.kind !== "hostOffline" && !NO_SERVER.has(p.kind))) throw e;
       this.scheduleRetry(p);
     }
   }

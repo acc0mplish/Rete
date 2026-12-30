@@ -33,6 +33,7 @@ export function createTerminalAssignment(sessionId: string, registration: Termin
   const binding = freezeBinding(registration.binding);
   const revision = controller.getSnapshot().ownership.revision;
   let lastTime = -Infinity;
+  let deadline: number | undefined;
   let denied = false;
   let opening: { term: number; sid: number; transport: number | undefined } | null = null;
   let opened = false;
@@ -43,11 +44,13 @@ export function createTerminalAssignment(sessionId: string, registration: Termin
       const assignment = current(scope);
       const ownership = controller.getSnapshot().ownership;
       const time = now();
-      if (assignment?.scope === scope && sameBinding(assignment.binding, binding)
+      if (!denied && assignment?.scope === scope && sameBinding(assignment.binding, binding)
         && assignment.ownerId === binding.assigneeId && ownership.revision === revision
         && controller.permitsAssignment(window, binding) && assignment.policyAllows === true
-        && assignment.grantAllows === true && terminalToken && Number.isFinite(assignment.expiresAt)
+        && assignment.grantAllows === true && typeof terminalToken === "string" && terminalToken.length > 0
+        && Number.isFinite(assignment.expiresAt) && (deadline === undefined || deadline === assignment.expiresAt)
         && Number.isFinite(time) && time >= lastTime) {
+        deadline = assignment.expiresAt;
         lastTime = time;
         remaining = assignment.expiresAt - time;
         if (remaining > 0) return true;
@@ -66,7 +69,7 @@ export function createTerminalAssignment(sessionId: string, registration: Termin
   }
 
   return {
-    permits,
+    scope, binding, permits,
     remaining: () => remaining,
     end() {
       denied = true;
@@ -100,3 +103,5 @@ export function createTerminalAssignment(sessionId: string, registration: Termin
     },
   };
 }
+
+export type PreparedTerminalAssignment = ReturnType<typeof createTerminalAssignment>;

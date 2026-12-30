@@ -84,3 +84,13 @@ test("a delayed response rechecks the current grant and registered controller re
   assert.equal(changed.controller.assign("owner-b", 2), true);
   assert.equal(changed.gate.accept(1, 1, 1, true, "token-a"), false);
 });
+
+test("renewed evidence cannot extend an already checked managed opening", () => {
+  let expiresAt = 20;
+  const { gate } = fixture((d) => ({ ...d, expiresAt }));
+  assert.equal(gate.permits(), true);
+  expiresAt = 30;
+  assert.equal(gate.begin(1, 1, 1), false);
+  expiresAt = 20;
+  assert.equal(gate.begin(1, 1, 1), false);
+});

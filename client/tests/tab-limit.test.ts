@@ -92,9 +92,9 @@ async function setup(t: TestContext, flag: "0" | "1", excluded: string[] = []) {
       resolveId(id, importer) {
         if (id === "virtual:rete-module-routes") return "\0tab-limit-routes";
         if (id === "./api" && importer?.includes("/src/lib/")) return "\0tab-limit-api";
-        if (importer?.endsWith("/src/lib/actions.ts")) {
-          if (id === "./session") return "\0tab-limit-session";
-          if (id === "../modules/runtime") return "\0tab-limit-runtime";
+        if (id === "./session" && importer?.endsWith("/src/lib/actions.ts")) return "\0tab-limit-session";
+        if (id === "../modules/runtime" && importer?.endsWith("/src/lib/terminal-open.ts")) {
+          return "\0tab-limit-runtime";
         }
       },
       load(id) {

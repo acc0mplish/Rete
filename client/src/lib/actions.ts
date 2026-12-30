@@ -13,12 +13,12 @@ import { emptyDraft, selectedRelay, store, type Session } from "./store";
 import { tabsEnabled } from "./tab-close";
 import { tabLimitProblem, tabLimitReached } from "./tab-limit";
 import type { TerminalSession } from "./terminal";
-import { loadModuleEntry, type TerminalEntry } from "../modules/runtime";
+import { openLoadedTerminal, prepareManagedTerminal, rememberPersonalTerminal, unavailableTerminal, watchManagedOpen, type ManagedTerminalOpen } from "./terminal-open";
 
 export { fmtCode } from "./devices";
 
 /** 终端模块还在加载时也允许取消。每次尝试有独立标识，旧结果不能覆盖新草稿。 */
-type Pending = { session?: Session };
+type Pending = { session?: Session; abandon?: () => void; managed?: boolean };
 let pending: Pending | null = null;
 
 /**
@@ -150,60 +150,74 @@ export async function openSession(code: string, settings: QualitySettings, opts:
   s.onDisplaySettingsChange = (patch) => setDevices(devices.patchDevice(store.get().devices, s, patch));
 }
 
-/**
- * 在控制码为 `code` 的电脑上开一个远程终端（不传画面，见 terminal.ts），在主页上显示进度和错误，连上后打开一个终端标签。
- * 同一台电脑可以开好几个终端（每个标签一个）
- */
 export async function openTerminal(code: string, opts: OpenOptions = {}, stillCurrent?: () => boolean): Promise<void> {
-  if (import.meta.env.VITE_RETE_TABS === "1" && tabsEnabled() && !allowTabOpen(store.get(), code, opts)) return;
-  const target = targetFor(opts);
-  if (!target) return;
-  const st = store.get();
-  if (st.draft.busy) return;
-  if (st.view !== "home") store.setView("home");
-  store.patchDraft({ code, pairing: opts.pairing ?? "", busy: true, error: null, mode: "terminal" });
-  // 和桌面会话一样：我的设备里有的带着上次的重连凭证、只认记着的对方公钥
-  const saved = st.devices.find((d) => devices.sameDevice(d, { server: target.server, code }));
-  // 终端（xterm.js）用到时才加载：不开终端的不用多下载它
-  const attempt: Pending = {};
-  pending = attempt;
-  let s: TerminalSession;
-  try {
-    const { Session: TerminalSession } = await loadModuleEntry<TerminalEntry>("terminal");
-    if (pending !== attempt) return;
-    if (stillCurrent && !stillCurrent()) {
-      cancelConnect();
-      return;
-    }
-    s = new TerminalSession(target, code, saved, opts.pairing);
-    attempt.session = s;
-    await s.open();
-  } catch (e) {
-    if (pending === attempt) failConnect(e);
-    return;
-  }
-  if (pending !== attempt) return;
-  pending = null;
-  store.add(s);
-  if (s.sid !== null) rememberTerminal(s);
-  s.onConnected = rememberTerminal;
+  await connectTerminal(code, opts, stillCurrent);
 }
-
-function failConnect(e: unknown) {
-  const error = toProblem(e);
-  pending?.session?.dispose();
+// The internal owner receives a disposable session outside personal tab history.
+export function openManagedTerminal(request: ManagedTerminalOpen): Promise<TerminalSession | undefined> {
+  return connectTerminal(request.code, { server: request.server }, undefined, request);
+}
+async function connectTerminal(code: string, opts: OpenOptions, stillCurrent?: () => boolean, request?: ManagedTerminalOpen): Promise<TerminalSession | undefined> {
+  const st = store.get();
+  if (st.draft.busy || pending) return;
+  if (import.meta.env.VITE_RETE_TABS === "1" && tabsEnabled() && !allowTabOpen(st, code, opts)) return;
+  const target = request ? selectedRelay(st) : targetFor(opts);
+  if (!target?.link || !target.server || (request && target.server !== opts.server)) return;
+  const { server, link } = target;
+  const attempt: Pending = { managed: !!request };
+  const current = () => pending === attempt && (stillCurrent?.() ?? true);
+  pending = attempt;
+  if (!request && st.view !== "home") store.setView("home");
+  store.patchDraft(request ? { busy: true, error: null } :
+    { code, pairing: opts.pairing ?? "", busy: true, error: null, mode: "terminal" });
+  const watch = request && watchManagedOpen({ server, link }, () => {
+    if (pending === attempt) failConnect(unavailableTerminal);
+  });
+  try {
+    if (pending !== attempt) return;
+    if (request && (!request.assignment || typeof request.stillCurrent !== "function")) throw unavailableTerminal;
+    const callerCurrent = request?.stillCurrent;
+    const managed = request && watch && prepareManagedTerminal(request.assignment,
+      () => callerCurrent?.() === true && watch.current());
+    if (managed) attempt.abandon = managed.end;
+    const saved = request ? undefined : st.devices.find((d) => devices.sameDevice(d, { server, code }));
+    const s = await openLoadedTerminal({ server, link }, code, {
+      saved, pairing: request ? undefined : opts.pairing, stillCurrent: current,
+    }, (session) => { attempt.session = session; }, managed);
+    if (pending !== attempt) return;
+    if (!s) {
+      cancelConnect();
+      return undefined;
+    }
+    if (managed && (!managed.permits() || s.termState !== "open" || s.state !== "live")) throw unavailableTerminal;
+    if (pending !== attempt) return;
+    watch?.finish();
+    pending = null;
+    if (request) store.patchDraft({ busy: false });
+    else {
+      store.add(s);
+      rememberPersonalTerminal(s, setDevices);
+    }
+    return s;
+  } catch (e) {
+    if (pending === attempt) failConnect(request ? unavailableTerminal : e);
+    return undefined;
+  } finally {
+    watch?.stop();
+  }
+}
+function failConnect(e: unknown) { clearConnect(toProblem(e)); }
+function clearConnect(error: ReturnType<typeof toProblem> | null) {
+  const attempt = pending;
+  if (!attempt) return;
   pending = null;
-  store.patchDraft({ busy: false, error, pairing: "" });
+  if (attempt.session) attempt.session.dispose();
+  else attempt.abandon?.();
+  store.patchDraft(attempt.managed ? { busy: false, error } : { busy: false, error, pairing: "" });
 }
 
 /** 放弃主页上正在进行的连接 */
-export function cancelConnect() {
-  if (!pending) return;
-  const { session } = pending;
-  pending = null;
-  session?.dispose();
-  store.patchDraft({ busy: false, error: null, pairing: "" });
-}
+export function cancelConnect() { clearConnect(null); }
 
 /** 关闭标签：会话标签 = 断开连接（主页、多屏总览不能关） */
 export function closeTab(view: string) {
@@ -285,20 +299,6 @@ export function rememberSession(s: RemoteSession) {
     hostKey: s.hostKey,
     mouse: s.mode === "desktop" ? s.mouseMode : undefined,
     swapCtrlCommand: s.swapCtrlCommand,
-  };
-  setDevices(devices.remember(store.get().devices, seen, Date.now()));
-}
-
-/** 终端连上了：同样记下这台电脑（画质、鼠标模式这些桌面的偏好不动） */
-function rememberTerminal(s: TerminalSession) {
-  const seen = {
-    server: s.server,
-    code: s.code,
-    name: s.hostName,
-    os: s.hostOs,
-    resume: s.resumeToken,
-    quality: null,
-    hostKey: s.hostKey,
   };
   setDevices(devices.remember(store.get().devices, seen, Date.now()));
 }
