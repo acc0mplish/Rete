@@ -32,7 +32,9 @@ function fixture(t) {
       frames.push({ generation, side, sha256: sha256(payload), bytes: payload.length });
       return { side, screenBytes: payload.length + 52, inputBytes: 46, elapsedUs: 2000 };
     });
-    generations.push({ generation, connectUs: 1000, rounds });
+    generations.push({
+      generation, connectUs: 1000, handshakeUs: 3000, handshakeBytes: [101, 200, 52], rounds,
+    });
   }
   const index = join(corpus, 'index.json');
   const indexText = JSON.stringify({ schemaVersion: 1, frames });
@@ -43,7 +45,7 @@ function fixture(t) {
   function writeReports(change = () => {}) {
     for (const [position, carrier] of ['quic', 'tls443'].entries()) {
       const report = {
-        carrier, schemaVersion: 1, onlyLoopback: true, corpusSha256: digest,
+        carrier, schemaVersion: 2, onlyLoopback: true, corpusSha256: digest,
         udp: carrier === 'quic' ? 'available' : 'blocked',
         generations: structuredClone(generations),
       };
@@ -88,11 +90,25 @@ test('relay evidence CLI accepts a private synthetic corpus', { skip: SKIP }, (t
   const metrics = {
     connections: 4, reconnects: 3, roundTrips: 8,
     screenBytes: 440, inputBytes: 368,
+    meanHandshakeMs: 3, handshakeBytes: 1412,
     meanConnectMs: 1, meanRoundTripMs: 2, goodputMBps: 808 / 16000,
   };
   assert.deepEqual(JSON.parse(result.stdout), {
     corpusSha256: evidence.digest, quic: metrics, tls443: metrics,
   });
+});
+
+test('relay evidence CLI rejects mixed V1 and V2 reports', { skip: SKIP }, (t) => {
+  const evidence = fixture(t);
+  evidence.writeReports((report) => {
+    if (report.carrier !== 'tls443') return;
+    report.schemaVersion = 1;
+    for (const generation of report.generations) {
+      delete generation.handshakeUs;
+      delete generation.handshakeBytes;
+    }
+  });
+  assertRejected(evidence.run(), 'tls443 report: unexpected schema version');
 });
 
 test('relay evidence CLI rejects a different environment digest', { skip: SKIP }, (t) => {

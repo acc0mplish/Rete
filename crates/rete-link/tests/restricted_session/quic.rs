@@ -1,5 +1,4 @@
 use std::net::Ipv4Addr;
-use std::sync::Arc;
 use std::time::Duration;
 
 use quinn::{Connection, Endpoint, RecvStream, SendStream};
@@ -7,9 +6,11 @@ use rete_link::net::{LinkConfig, Signal, Trust, connect_signal};
 use rete_link::wire::{read_frame, write_frame, write_msg};
 use rete_proto::framing;
 use rete_proto::signal::{ClientHello, ServerHello};
-use rete_proto::{ALPN, Role};
-use sha2::{Digest, Sha256};
+use rete_proto::Role;
 use tokio::time::timeout;
+
+#[path = "quic/fixture.rs"]
+mod fixture;
 
 const DEADLINE: Duration = Duration::from_secs(10);
 const MAX_PACKET: usize = 32 * 1024;
@@ -33,7 +34,7 @@ impl Quic {
     pub(crate) async fn connect(generation: u8) -> Self {
         assert!((1..=4).contains(&generation), "unexpected QUIC generation");
         timeout(DEADLINE, async {
-            let (endpoint, fingerprint) = fixture();
+            let (endpoint, fingerprint) = fixture::endpoint();
             let mut config = LinkConfig {
                 server: endpoint.local_addr().expect("read fixture address").to_string(),
                 trust: Trust::Pinned(fingerprint),
@@ -56,36 +57,55 @@ impl Quic {
         .expect("QUIC admission exceeded deadline")
     }
 
+    pub(crate) async fn handshake(&mut self, index: u8, packet: &[u8]) -> Vec<u8> {
+        assert!(index <= 2 && index == self.step, "unexpected QUIC handshake step");
+        let received = if index == 1 {
+            self.host_to_controller(packet).await
+        } else {
+            self.controller_to_host(packet).await
+        };
+        self.step += 1;
+        received
+    }
+
     pub(crate) async fn video(&mut self, packet: &[u8]) -> Vec<u8> {
-        assert!(matches!(self.step, 0 | 2), "unexpected QUIC video step");
-        let received = transfer(
+        assert!(matches!(self.step, 3 | 5), "unexpected QUIC video step");
+        let received = self.host_to_controller(packet).await;
+        self.step += 1;
+        received
+    }
+
+    pub(crate) async fn input(&mut self, packet: &[u8]) -> Vec<u8> {
+        assert!(matches!(self.step, 4 | 6), "unexpected QUIC input step");
+        let received = self.controller_to_host(packet).await;
+        self.step += 1;
+        received
+    }
+
+    async fn host_to_controller(&mut self, packet: &[u8]) -> Vec<u8> {
+        transfer(
             &mut self.host.send,
             &mut self.relay_host.recv,
             &mut self.relay_controller.send,
             &mut self.controller.recv,
             packet,
         )
-        .await;
-        self.step += 1;
-        received
+        .await
     }
 
-    pub(crate) async fn input(&mut self, packet: &[u8]) -> Vec<u8> {
-        assert!(matches!(self.step, 1 | 3), "unexpected QUIC input step");
-        let received = transfer(
+    async fn controller_to_host(&mut self, packet: &[u8]) -> Vec<u8> {
+        transfer(
             &mut self.controller.send,
             &mut self.relay_controller.recv,
             &mut self.relay_host.send,
             &mut self.host.recv,
             packet,
         )
-        .await;
-        self.step += 1;
-        received
+        .await
     }
 
     pub(crate) async fn close(mut self) {
-        assert_eq!(self.step, 4, "incomplete QUIC generation");
+        assert_eq!(self.step, 7, "incomplete QUIC generation");
         timeout(DEADLINE, async {
             for send in [
                 &mut self.host.send,
@@ -119,34 +139,6 @@ impl Quic {
         .await
         .expect("QUIC shutdown exceeded deadline");
     }
-}
-
-fn fixture() -> (Endpoint, [u8; 32]) {
-    let certificate = rcgen::generate_simple_self_signed(vec!["rete".into()])
-        .unwrap_or_else(|_| panic!("generate fixture certificate"));
-    let fingerprint = Sha256::digest(certificate.cert.der()).into();
-    let key = rustls::pki_types::PrivatePkcs8KeyDer::from(certificate.signing_key.serialize_der());
-    let mut tls = rustls::ServerConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_protocol_versions(&[&rustls::version::TLS13])
-    .expect("configure TLS 1.3")
-    .with_no_client_auth()
-    .with_single_cert(vec![certificate.cert.der().clone()], key.into())
-    .unwrap_or_else(|_| panic!("configure fixture certificate"));
-    tls.alpn_protocols = vec![ALPN.to_vec()];
-    let crypto = quinn::crypto::rustls::QuicServerConfig::try_from(tls)
-        .expect("configure fixture QUIC");
-    let mut server = quinn::ServerConfig::with_crypto(Arc::new(crypto));
-    let mut transport = quinn::TransportConfig::default();
-    transport.max_concurrent_bidi_streams(1u32.into());
-    transport.max_concurrent_uni_streams(0u32.into());
-    transport.datagram_receive_buffer_size(None);
-    server.transport_config(Arc::new(transport));
-    server.migration(false);
-    let endpoint = Endpoint::server(server, (Ipv4Addr::LOCALHOST, 0).into())
-        .expect("bind ephemeral IPv4 loopback fixture");
-    (endpoint, fingerprint)
 }
 
 async fn admit(endpoint: &Endpoint, config: &LinkConfig, role: Role) -> (Signal, RelaySide) {

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { summarize } from './tests/relay-session/summarize.mjs';
 import './tests/relay-session/evidence.test.mjs';
+import './tests/relay-session/handshake.test.mjs';
 
 const HASH = '0123456789abcdef'.repeat(4);
 const OTHER_HASH = 'fedcba9876543210'.repeat(4);
@@ -21,12 +22,14 @@ function report(carrier) {
   const connect = quic ? QUIC_CONNECT_US : TLS_CONNECT_US;
   const elapsed = quic ? QUIC_ELAPSED_US : TLS_ELAPSED_US;
   return {
-    carrier, schemaVersion: 1, onlyLoopback: true,
+    carrier, schemaVersion: 2, onlyLoopback: true,
     udp: quic ? 'available' : 'blocked',
     corpusSha256: HASH,
     generations: SAMPLE_BYTES.map((rounds, generation) => ({
       generation: generation + 1,
       connectUs: connect[generation],
+      handshakeUs: (generation + 1) * (quic ? 1000 : 2000),
+      handshakeBytes: [101 + generation, quic ? 200 : 201, 52],
       rounds: rounds.map(([screenBytes, inputBytes], round) => ({
         side: SIDES[round],
         screenBytes,
@@ -64,9 +67,11 @@ test('nominal synthetic reports produce exact sums and rates', () => {
   assert.deepEqual(summarize(quic, tls), {
     corpusSha256: HASH,
     quic: { connections: 4, reconnects: 3, roundTrips: 8, screenBytes: 156000, inputBytes: 84000,
-      meanConnectMs: 25, meanRoundTripMs: 80, goodputMBps: 0.375 },
+      meanConnectMs: 25, meanHandshakeMs: 2.5, handshakeBytes: 1418,
+      meanRoundTripMs: 80, goodputMBps: 0.375 },
     tls443: { connections: 4, reconnects: 3, roundTrips: 8, screenBytes: 156000, inputBytes: 84000,
-      meanConnectMs: 50, meanRoundTripMs: 160, goodputMBps: 0.1875 },
+      meanConnectMs: 50, meanHandshakeMs: 5, handshakeBytes: 1422,
+      meanRoundTripMs: 160, goodputMBps: 0.1875 },
   });
 });
 test('accepts inclusive lower and upper time and byte limits', () => {
@@ -78,8 +83,8 @@ test('accepts inclusive lower and upper time and byte limits', () => {
       meanConnectMs: 4 * us / 4000, meanRoundTripMs: 8 * us / 8000,
       goodputMBps: (8 * bytes + 8 * bytes) / (8 * us),
     };
-    assert.deepEqual(result.quic, expected);
-    assert.deepEqual(result.tls443, expected);
+    assert.deepEqual(result.quic, { ...expected, meanHandshakeMs: 2.5, handshakeBytes: 1418 });
+    assert.deepEqual(result.tls443, { ...expected, meanHandshakeMs: 5, handshakeBytes: 1422 });
     assert.equal(result.corpusSha256, HASH);
   }
 });
@@ -122,8 +127,8 @@ test('rejects wrong transport roles, UDP modes, isolation, or version', async (t
     ['unknown UDP mode', (q, s) => { q.udp = 'unknown'; }],
     ['loopback not verified', (q, s) => { q.onlyLoopback = false; }],
     ['loopback numeric', (q, s) => { s.onlyLoopback = 1; }],
-    ['schema version two', (q, s) => { q.schemaVersion = 2; }],
-    ['schema version string', (q, s) => { s.schemaVersion = '1'; }],
+    ['schema version one', (q, s) => { q.schemaVersion = 1; }],
+    ['schema version string', (q, s) => { s.schemaVersion = '2'; }],
   ];
   for (const [label, change] of cases) await t.test(label, () => rejects(change));
   assert.throws(() => summarize(report('tls443'), report('quic')), Error, 'swapped report arguments');

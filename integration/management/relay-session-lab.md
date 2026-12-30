@@ -1,13 +1,12 @@
-# Restricted-network session lab (PRD-731 to PRD-736)
+# Restricted-network session lab (PRD-731 to PRD-736, PRD-775 to PRD-778)
 
 Local synthetic evidence only, from an already-isolated Linux loopback guest. Not production support,
 real-device, user-screen, OS-input, clipboard, or product-performance evidence.
 
-## What is verified
+## Experiment scope
 
-- PRD-731: synthetic host and controller complete real Rete Known handshakes and Confirm in memory
-  over tokio duplex before transport timing; signing and crypto are not replaced. Real VideoHeader,
-  video channel, and controller input channel run with fresh synthetic IDs per connection; no OS input.
+- PRD-731: real VideoHeader, video channel, and controller input channel run with fresh synthetic
+  IDs per connection and fixed synthetic input.
 - PRD-732: TLS 1.3 localhost:443 with fixed test certificate trust; host and controller use separate
   TLS connections through a fixed relay. Guest has loopback only and UDP blocked. Relay forwards only
   fixed count, size, and order and never parses encrypted content; no external addresses/tunneling.
@@ -24,6 +23,11 @@ real-device, user-screen, OS-input, clipboard, or product-performance evidence.
   a private temp folder only; no external files, addresses, or capture devices.
 - PRD-736: compare only with matching corpus, generations, counts, order, and measured bytes; reject
   bad fields, extra keys, wrong roles/order or UDP mode, unverified isolation, and byte mismatches.
+- PRD-775 to PRD-778: admit the carrier before sending the three opaque Rete Known handshake packets.
+  The controller sends init, the host sends reply, and the controller sends sealed Confirm. Then
+  send two video/input rounds. The fixed stream uses handshake indices 0..2, video/input indices
+  3..6, and EOF at 7. Each packet is 1..32768 bytes. Measure transport setup, session approval,
+  and delivery separately. Report V2 records handshake time and lengths only.
 
 ## Prerequisites (already-isolated guest prepared by operator)
 
@@ -54,7 +58,12 @@ with generation 1..4, side 64|256, 64-lowercase-hex sha256, and bytes 1..30000. 
 
 ## Commands (offline, from repository root)
 
-Compile check: `cargo test --offline --locked -p rete-link --test restricted_session --no-run`.
+Compile check (requires DEV-Cache):
+
+```sh
+source /Users/yong/DEV/Rete/.local/rete-forge/activate &&
+  cargo test --offline --locked -p rete-link --test restricted_session --no-run
+```
 
 TLS guest (loopback only, UDP blocked):
 
@@ -62,6 +71,7 @@ TLS guest (loopback only, UDP blocked):
 (
   set -eu
   set -o pipefail
+  source /Users/yong/DEV/Rete/.local/rete-forge/activate || exit 1
   umask 077
   lab_root=$(mktemp -d "$(pwd -P)/rete-session-lab.XXXXXXXX")
   corpus="$lab_root/corpus"
@@ -80,23 +90,27 @@ QUIC guest (separate execution, loopback UDP available): run the same block with
 opt-in, corpus path/hash, expected UDP mode); without matching opt-in or passing isolation it is
 blocked. On success stdout has exactly one `RETE_SESSION_LAB_REPORT ` line then JSON; state,
 admission, order, or byte failures fail the test. Output has no raw packets, secrets, or private
-paths. Each connection handles exactly video, input, video, input then closes; relay never parses
-encrypted payloads.
+paths. Each connection carries exactly init, reply, sealed Confirm, video, input, video, input
+then closes. The relay treats payloads as opaque.
 
 ## Staged evidence and summary
 
 Keep one private 0700 folder with 0600 files: `tls443.json` (carrier `tls443`, udp `blocked`),
 `quic.json` (carrier `quic`, udp `available`), and `summary.json`. Report keys are exactly `carrier`,
-`schemaVersion` 1, `onlyLoopback` true, `udp`, `corpusSha256`, and `generations`: four ordered
-entries 1..4, each with `connectUs` and two `rounds` (side 64 then 256) holding `screenBytes`,
-`inputBytes`, `elapsedUs`. Times are positive safe integers <= 120000000 microseconds; bytes are
-positive integers <= 32768; corpus hash is 64 lowercase hex; no secret fields.
+`schemaVersion` 2, `onlyLoopback` true, `udp`, `corpusSha256`, and `generations`. Each of the four
+ordered entries has exactly `generation` (1..4), `connectUs`, `handshakeUs`, `handshakeBytes`
+(three lengths in init, reply, Confirm order), and `rounds` (side 64 then 256). Each round has
+exactly `side`, `screenBytes`, `inputBytes`, and `elapsedUs`. Time fields are safe integers in
+1..120000000 microseconds. Byte counts are integers in 1..32768. The corpus hash is 64 lowercase hex.
+Report V1, including mixed V1/V2 pairs, is rejected. The corpus index uses schema version 1.
 
 `summarize.mjs` exports synchronous `summarize(quicReport,tlsReport)` returning exactly
 `{corpusSha256,quic:{...},tls443:{...}}`; each carrier has `connections:4`, `reconnects:3`,
-`roundTrips:8`, `screenBytes`, `inputBytes`, `meanConnectMs`, `meanRoundTripMs`, `goodputMBps`.
-Exact, unrounded: `meanConnectMs=sum(connectUs)/4000`, `meanRoundTripMs=sum(elapsedUs)/8000`,
-`goodputMBps=(sum(screenBytes)+sum(inputBytes))/sum(elapsedUs)` decimal MB/s. Bad fields, extra
+`roundTrips:8`, `screenBytes`, `inputBytes`, `meanConnectMs`, `meanHandshakeMs`, `handshakeBytes`,
+`meanRoundTripMs`, and `goodputMBps`. Mean times use `sum(connectUs)/4000`, `sum(handshakeUs)/4000`,
+and `sum(elapsedUs)/8000` respectively. The aggregate `handshakeBytes` sums all 12 packet lengths
+per carrier. Lengths may vary by generation and carrier. Round goodput uses only
+`(sum(screenBytes)+sum(inputBytes))/sum(elapsedUs)` in decimal MB/s. Bad fields, extra
 keys, wrong types/bounds, duplicate/unsorted generations, wrong roles/order or UDP mode, unverified
 isolation, corpus mismatch, or differing sample screenBytes/inputBytes throw `Error` without raw
 reports, paths, or secrets.
@@ -124,10 +138,10 @@ node integration/management/tests/relay-session/summarize.mjs \
 
 ## Measurement limits
 
-- `connectUs` measures local carrier setup (localhost TLS 443 or loopback QUIC link) after the real
-  session handshake and Confirm already ran in memory. `elapsedUs` measures the hot-path in-process
-  delivery round trip, including sealing/opening, relay forwarding, and verification on the same
-  guest.
+- `connectUs` measures carrier setup (localhost TLS 443 or loopback QUIC). `handshakeUs` measures
+  session setup around `Session::new`, including the three handshake packets carried after admission.
+  `elapsedUs` measures one delivery round trip after Confirm, including sealing/opening, relay
+  forwarding, and verification on the same guest.
 - Four connections (initial plus three reconnects), eight round trips, two sizes, and fixed ordered
   generation/sample fixtures only; both carriers carry identical payloads and one fixed coordinate.
   Arbitrary hosts, routing, or general-purpose tunnels are out of scope.

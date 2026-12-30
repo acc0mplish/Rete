@@ -35,6 +35,8 @@ struct Report {
 pub(crate) struct Generation {
     pub(crate) generation: u8,
     pub(crate) connect_us: u64,
+    pub(crate) handshake_us: u64,
+    pub(crate) handshake_bytes: [usize; 3],
     pub(crate) rounds: [Round; 2],
 }
 
@@ -62,7 +64,7 @@ pub(crate) fn emit(
 ) {
     let report = Report {
         carrier: carrier.name(),
-        schema_version: 1,
+        schema_version: 2,
         only_loopback: true,
         udp,
         corpus_sha256,

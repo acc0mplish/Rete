@@ -1,35 +1,12 @@
-use std::time::Duration;
-
-use rete_link::secure::{
-    self, Admission, Gate, Identity, InitiatorParams, Opener, ResponderParams, Sealer,
-};
-use rete_link::{transport, wire};
+use rete_link::secure::{Opener, Sealer};
+use rete_link::transport;
 use rete_proto::framing;
-use rete_proto::handshake::{Confirm, PublicKey};
 use rete_proto::media::{self, VideoHeader};
 use rete_proto::session::{Codec, ControllerMsg, InputEvent, QualitySettings};
 
-use crate::Picture;
+use crate::{Picture, Transport, handshake, report::MAX_PACKET};
 
-const PAIR_CODE: u32 = 123_456;
-const MAX_PACKET: usize = 32 * 1024;
-const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const SIDES: [u16; 2] = [64, 256];
-
-struct KnownController {
-    host: Identity,
-    controller_key: PublicKey,
-}
-
-impl Gate for KnownController {
-    fn identity(&self) -> Identity {
-        self.host.clone()
-    }
-
-    fn is_known(&self, key: &PublicKey) -> bool {
-        key == &self.controller_key
-    }
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
@@ -51,53 +28,10 @@ pub(crate) struct Session {
 }
 
 impl Session {
-    pub(crate) async fn new(generation: u8) -> Self {
+    pub(crate) async fn new(generation: u8, link: &mut Transport) -> (Self, [usize; 3]) {
         assert!((1..=4).contains(&generation), "invalid generation");
-        let controller = Identity::generate();
-        let gate = KnownController {
-            host: Identity::generate(),
-            controller_key: *controller.public(),
-        };
-        let intro = secure::controller_intro(
-            "synthetic controller", "synthetic", QualitySettings::default(), false, vec![], false,
-        );
-        let (initiator, init) = secure::initiate(InitiatorParams {
-            code: PAIR_CODE,
-            me: &controller,
-            host_key: Some(*gate.host.public()),
-            pairing: None,
-            intro: &intro,
-        })
-        .unwrap_or_else(|_| panic!("could not initialize Known handshake"));
-
-        let (controller_pipe, host_pipe) = tokio::io::duplex(MAX_PACKET);
-        let (mut cr, mut cw) = tokio::io::split(controller_pipe);
-        let (mut hr, mut hw) = tokio::io::split(host_pipe);
-        let controller_handshake = async move { initiator.finish(&mut cr, &mut cw).await };
-        let host_handshake = async {
-            let params = ResponderParams { code: PAIR_CODE, gate: &gate };
-            let (mut host, reader) =
-                secure::respond(&init, &mut hw, async { Ok(&mut hr) }, params).await?;
-            assert!(reader.is_none(), "Known handshake used pairing reader");
-            assert!(host.admission == Admission::Known, "expected Known admission");
-            let mut confirm = Vec::new();
-            let received = wire::read_frame(&mut hr, MAX_PACKET - framing::PREFIX, &mut confirm).await?;
-            assert!(received, "missing Confirm");
-            host.opener.open(&mut confirm)?;
-            let _: Confirm = framing::decode_known(&confirm)?;
-            Ok(host)
-        };
-        let (mut controller, mut host) = tokio::time::timeout(HANDSHAKE_TIMEOUT, async {
-            tokio::try_join!(controller_handshake, host_handshake)
-        })
-        .await
-        .unwrap_or_else(|_| panic!("Known handshake timed out"))
-        .unwrap_or_else(|_| panic!("Known handshake or Confirm failed"));
-
-        assert!(controller.secured.peer == *gate.host.public(), "unexpected host identity");
-        assert!(host.secured.peer == gate.controller_key, "unexpected controller identity");
-        assert!(controller.session_version == host.session_version, "session version mismatch");
-        Self {
+        let (mut controller, mut host, handshake_bytes) = handshake::known(link).await;
+        let session = Self {
             generation,
             round: 0,
             phase: Phase::Video,
@@ -106,7 +40,8 @@ impl Session {
             input_sealer: controller.sealer,
             input_opener: host.opener,
             pending: Vec::new(),
-        }
+        };
+        (session, handshake_bytes)
     }
 
     pub(crate) fn video(&mut self, picture: &Picture) -> Vec<u8> {

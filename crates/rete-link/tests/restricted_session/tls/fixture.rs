@@ -10,6 +10,7 @@ use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
 use rustls::server::WebPkiClientVerifier;
 use rustls::{ClientConfig, ClientConnection, RootCertStore, ServerConfig, ServerConnection, StreamOwned};
 
+use super::deadline::{DeadlineStream, remaining};
 use super::{ADDRESS, CONTROLLER, HOST};
 
 const ALPN: &[u8] = b"rete-restricted-session/1";
@@ -155,41 +156,5 @@ pub(super) fn accept(listener: &TcpListener, deadline: Instant) -> DeadlineStrea
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
             Err(_) => panic!("accept fixture TLS connection"),
         }
-    }
-}
-
-pub(super) struct DeadlineStream {
-    socket: TcpStream,
-    deadline: Instant,
-}
-
-impl DeadlineStream {
-    fn new(socket: TcpStream, deadline: Instant) -> Self {
-        socket.set_nodelay(true).expect("configure fixture TCP latency");
-        Self { socket, deadline }
-    }
-}
-
-fn remaining(deadline: Instant) -> io::Result<Duration> {
-    deadline.checked_duration_since(Instant::now())
-        .filter(|duration| !duration.is_zero())
-        .ok_or_else(|| io::ErrorKind::TimedOut.into())
-}
-
-impl Read for DeadlineStream {
-    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        self.socket.set_read_timeout(Some(remaining(self.deadline)?))?;
-        self.socket.read(buffer)
-    }
-}
-
-impl Write for DeadlineStream {
-    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
-        self.socket.set_write_timeout(Some(remaining(self.deadline)?))?;
-        self.socket.write(buffer)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.socket.flush()
     }
 }

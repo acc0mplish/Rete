@@ -4,6 +4,8 @@
 mod corpus;
 #[path = "restricted_session/environment.rs"]
 mod environment;
+#[path = "restricted_session/handshake.rs"]
+mod handshake;
 #[path = "restricted_session/quic.rs"]
 mod quic;
 #[path = "restricted_session/report.rs"]
@@ -45,6 +47,15 @@ impl Transport {
         match carrier {
             Carrier::Tls443 => Self::Tls443(tls::Tls::connect(generation).await),
             Carrier::Quic => Self::Quic(quic::Quic::connect(generation).await),
+        }
+    }
+
+    pub(crate) async fn handshake(&mut self, index: u8, packet: &[u8]) -> Vec<u8> {
+        assert!(index <= 2, "invalid handshake packet index");
+        assert!((1..=MAX_PACKET).contains(&packet.len()), "invalid handshake packet length");
+        match self {
+            Self::Tls443(link) => link.handshake(index, packet).await,
+            Self::Quic(link) => link.handshake(index, packet).await,
         }
     }
 
@@ -112,10 +123,12 @@ async fn run(carrier: Carrier, pictures: [[Picture; 2]; 4]) -> [Generation; 4] {
     let mut seen = HashSet::with_capacity(16);
     for ([(generation, small), (_, large)], [first, second]) in ORDER.into_iter().zip(pictures) {
         assert!((first.side, second.side) == (small, large), "invalid round order");
-        let mut session = bounded("local session handshake", Session::new(generation)).await;
         let start = Instant::now();
         let mut link = bounded("carrier admission", Transport::connect(carrier, generation)).await;
         let connect_us = elapsed_us(start);
+        let start = Instant::now();
+        let (mut session, handshake_bytes) = Session::new(generation, &mut link).await;
+        let handshake_us = elapsed_us(start);
         let small_round = bounded(
             "64px round trip",
             round(&mut link, &mut session, &first, &mut seen),
@@ -130,6 +143,8 @@ async fn run(carrier: Carrier, pictures: [[Picture; 2]; 4]) -> [Generation; 4] {
         generations.push(Generation {
             generation,
             connect_us,
+            handshake_us,
+            handshake_bytes,
             rounds: [small_round, large_round],
         });
     }
