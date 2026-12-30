@@ -1,0 +1,140 @@
+.org-workspace {
+  min-block-size: 100vh;
+  min-inline-size: 0;
+  background: var(--klic-component-block-color-surface);
+}
+
+.org-workspace__shell {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--klic-component-block-section-gap);
+  box-sizing: border-box;
+  max-inline-size: var(--klic-component-block-content-max-width);
+  margin-inline: auto;
+  padding: var(--klic-component-block-container-padding);
+  color: var(--klic-component-block-color-text);
+  font-family: var(--klic-component-text-body-font-family);
+  font-size: var(--klic-component-text-body-font-size);
+  overflow-wrap: anywhere;
+}
+
+.org-workspace__shell :is(.org-workspace__header, .org-workspace__brand, .org-workspace__jumps) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--klic-component-field-spacing-internal);
+}
+
+.org-workspace__shell :is(.org-workspace__header, .org-workspace__session) {
+  border: 1px solid var(--klic-component-block-color-border);
+  border-radius: var(--klic-component-block-surface-radius);
+  background: var(--klic-component-block-color-panel);
+}
+
+.org-workspace__header {
+  justify-content: space-between;
+  padding: var(--klic-component-card-spacing-default);
+}
+
+.org-workspace__shell :is(.org-workspace__heading, .org-workspace__identity) {
+  display: grid;
+  gap: calc(var(--klic-component-field-spacing-internal) / 2);
+  min-inline-size: 0;
+}
+
+.org-workspace__heading :is(h1, p) {
+  margin: 0;
+}
+
+.org-workspace__heading h1 {
+  font-family: var(--klic-component-heading-font-family);
+  font-size: var(--klic-component-heading-title-font-size);
+  font-weight: var(--klic-component-heading-font-weight);
+}
+
+.org-workspace__brand strong {
+  color: var(--klic-component-block-color-accent);
+}
+
+.org-workspace__marker {
+  padding: calc(var(--klic-component-field-spacing-internal) / 2) var(--klic-component-field-spacing-internal);
+  border-radius: var(--klic-component-block-surface-radius);
+  background: var(--klic-component-block-color-warning-surface);
+  color: var(--klic-component-block-color-warning);
+}
+
+.org-workspace__shell :is(.org-workspace__marker, .org-workspace__identity span) {
+  font-size: var(--klic-component-block-typography-label-font-size);
+}
+
+.org-workspace__identity span {
+  color: var(--klic-component-block-color-muted);
+}
+
+.org-workspace__jumps a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--klic-component-block-control-height);
+  padding-inline: var(--klic-component-field-spacing-internal);
+  color: var(--klic-component-block-color-accent);
+}
+
+.org-workspace__panels {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: var(--klic-component-block-section-gap);
+}
+
+.org-workspace__panels > div,
+.org-workspace__session,
+.org-workspace__session .org-destination {
+  min-inline-size: 0;
+}
+
+.org-workspace__panels :is(.org-devices__list, .org-teams__rows) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.org-workspace__panels .org-teams__rows {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.org-workspace__panels .org-teams__controls {
+  display: grid;
+}
+
+.org-workspace__panels .org-teams__controls > .org-teams__actions {
+  align-items: end;
+}
+
+.org-workspace__panels .org-teams__actions > .org-teams__field {
+  flex: 1 1 min-content;
+}
+
+.org-workspace__panels :is(.org-teams__field, .org-devices__field) {
+  font-size: var(--klic-component-text-body-font-size);
+}
+
+.org-workspace__session > summary {
+  padding: var(--klic-component-card-spacing-default);
+  font-weight: var(--klic-component-heading-font-weight);
+  cursor: pointer;
+}
+
+.org-workspace__shell :is(.org-workspace__jumps a, .org-workspace__panels > div, summary):focus-visible {
+  outline: 2px solid var(--klic-component-interaction-focus-color);
+  outline-offset: 2px;
+}
+
+@media (min-width: 68.75em) {
+  .org-workspace__shell .org-workspace__jumps {
+    display: none;
+  }
+
+  .org-workspace__panels {
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  }
+}

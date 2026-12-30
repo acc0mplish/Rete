@@ -1,5 +1,6 @@
 import { fail, isDeviceId, isSiteId } from '../registry/validation.mjs'
 import { can, validActor } from './access.mjs'
+import { registryReport } from './scoped-devices/report.mjs'
 
 function trusted(read) {
   try {
@@ -58,7 +59,7 @@ export function createRegistryAccess({ registry, organizationId, resolveActor, i
     return { actor, now, key: actorKey(actor) }
   }
 
-  function read(actor, target) {
+  function read({ actor, now }, target, includeReport) {
     // Never depend on the legacy configured role to elevate the directory actor.
     if (actor.role !== 'admin') return null
     const { id, generation, siteId, groupId } = target
@@ -76,14 +77,17 @@ export function createRegistryAccess({ registry, organizationId, resolveActor, i
         device.reportControl?.id !== id || device.reportControl.generation !== generation ||
         typeof device.editVersion !== 'string' || typeof detail.scopeRevision !== 'string' ||
         typeof device.name !== 'string') return null
+    const row = { id, name: device.name, siteId, groupId }
+    if (includeReport) row.report = registryReport(device, now)
     return {
       revision: detail.scopeRevision,
       editVersion: device.editVersion,
-      row: { id, name: device.name, siteId, groupId },
+      controlRevision: includeReport ? device.reportControl.revision : undefined,
+      row,
     }
   }
 
-  function collect(ref, action, id) {
+  function collect(ref, action, id, includeReport = false) {
     const initial = context(ref, action)
     const allowed = ({ actor, now }, target) => {
       const scope = { organizationId, siteId: target.siteId, groupId: target.groupId }
@@ -95,7 +99,7 @@ export function createRegistryAccess({ registry, organizationId, resolveActor, i
     const reads = []
     for (const target of candidates) {
       if (!target || !allowed(initial, target)) continue
-      const found = read(initial.actor, target)
+      const found = read(initial, target, includeReport)
       if (found) reads.push({ target, found })
     }
     const refreshedTargets = readInventory(inventory)
@@ -104,8 +108,12 @@ export function createRegistryAccess({ registry, organizationId, resolveActor, i
     const results = []
     for (const { target, found } of reads) {
       if (!sameTarget(target, refreshedTargets.get(target.id)) || !allowed(refreshed, target)) continue
-      const current = read(refreshed.actor, target)
+      const current = read(refreshed, target, includeReport)
       if (current && current.revision === found.revision && current.editVersion === found.editVersion) {
+        if (includeReport && (current.controlRevision !== found.controlRevision ||
+            JSON.stringify(current.row.report) !== JSON.stringify(found.row.report))) {
+          fail(409, 'organization-scope-changed')
+        }
         results.push({ target, row: current.row })
       }
     }
@@ -116,19 +124,25 @@ export function createRegistryAccess({ registry, organizationId, resolveActor, i
       allowed(final, target)).map(({ row }) => Object.freeze(row))
   }
 
+  function list(ref, query = '', includeReport = false) {
+    if (typeof query !== 'string' || query.length > 200) fail(400, 'invalid-query')
+    const term = query.trim().toLowerCase()
+    return Object.freeze(collect(ref, 'device.read', undefined, includeReport).filter(({ id, name }) =>
+      id.toLowerCase().includes(term) || name.toLowerCase().includes(term)))
+  }
+
+  function detail(ref, id, includeReport = false) {
+    if (!isDeviceId(id)) fail(404, 'not-found')
+    const [row] = collect(ref, 'device.read', id, includeReport)
+    if (!row) fail(404, 'not-found')
+    return row
+  }
+
   return Object.freeze({
-    list(ref, query = '') {
-      if (typeof query !== 'string' || query.length > 200) fail(400, 'invalid-query')
-      const term = query.trim().toLowerCase()
-      return Object.freeze(collect(ref, 'device.read').filter(({ id, name }) =>
-        id.toLowerCase().includes(term) || name.toLowerCase().includes(term)))
-    },
-    detail(ref, id) {
-      if (!isDeviceId(id)) fail(404, 'not-found')
-      const [row] = collect(ref, 'device.read', id)
-      if (!row) fail(404, 'not-found')
-      return row
-    },
+    list: (ref, query) => list(ref, query),
+    detail: (ref, id) => detail(ref, id),
+    reportedList: (ref, query) => list(ref, query, true),
+    reportedDetail: (ref, id) => detail(ref, id, true),
     exportRows(ref) {
       return Object.freeze(collect(ref, 'export'))
     },

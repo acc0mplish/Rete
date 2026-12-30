@@ -1,5 +1,6 @@
 import { fail, isDeviceId, isSiteId } from '../../registry/validation.mjs'
 import { nonempty, validTime } from '../session.mjs'
+import { exactDataFields, projectReport } from './report.mjs'
 
 export const deviceErrors = Object.freeze({
   400: 'invalid-device-command',
@@ -42,25 +43,35 @@ async function binding(orgConsole, session, action) {
   return { organizationId, principalId, scopeRevision, checkedAt, directorySyncedAt, canExport }
 }
 
-async function readRows(orgConsole, session, command) {
+async function readRows(orgConsole, session, command, includeReport) {
+  if (includeReport) {
+    if (command.action === 'list') return orgConsole.reportedList(session, command.query)
+    return [await orgConsole.reportedDetail(session, command.id)]
+  }
   if (command.action === 'list') return orgConsole.list(session, command.query)
   if (command.action === 'detail') return [await orgConsole.detail(session, command.id)]
   return orgConsole.exportRows(session)
 }
 
-function projectRows(rows) {
+function projectRows(rows, command, includeReport) {
   if (!Array.isArray(rows) || rows.length > 200) fail(409, errors[409])
   const ids = new Set()
   return Array.from(rows, row => {
+    if (includeReport && !exactDataFields(row, 'id', 'name', 'siteId', 'groupId', 'report')) {
+      fail(409, errors[409])
+    }
     const { id, name, siteId, groupId } = row ?? {}
     if (!isDeviceId(id) || !nonempty(name) || !isSiteId(siteId) ||
         !isDeviceId(groupId) || ids.has(id)) fail(409, errors[409])
+    if (includeReport && command.action === 'detail' && id !== command.id) fail(409, errors[409])
     ids.add(id)
-    return { id, name, siteId, groupId }
+    const projected = { id, name, siteId, groupId }
+    if (includeReport) projected.report = projectReport(row.report, Infinity)
+    return projected
   })
 }
 
-export function createScopedDeviceEndpoint({ orgConsole }) {
+export function createScopedDeviceEndpoint({ orgConsole, includeReport = false }) {
   return async function scopedDeviceEndpoint(req, input) {
     try {
       const command = validateDeviceCommand(input)
@@ -69,10 +80,19 @@ export function createScopedDeviceEndpoint({ orgConsole }) {
       let completed = false
       try {
         const initial = await binding(orgConsole, session, command.action)
-        const rows = projectRows(await readRows(orgConsole, session, command))
+        const reported = includeReport === true && command.action !== 'export'
+        const rows = projectRows(await readRows(orgConsole, session, command, reported), command, reported)
         const current = await binding(orgConsole, session, command.action)
         if (current.organizationId !== initial.organizationId || current.principalId !== initial.principalId ||
             current.scopeRevision !== initial.scopeRevision) fail(409, errors[409])
+        if (reported) {
+          if (current.checkedAt < initial.checkedAt ||
+              rows.some(({ report }) => report.lastReportAt !== null &&
+                Date.parse(report.lastReportAt) > current.checkedAt)) fail(409, errors[409])
+          // The final review can yield while a report changes independently of directory scope.
+          const latest = projectRows(await readRows(orgConsole, session, command, true), command, true)
+          if (JSON.stringify(latest) !== JSON.stringify(rows)) fail(409, errors[409])
+        }
         completed = true
         return { status: 200, body: { ...current, rows } }
       } finally {

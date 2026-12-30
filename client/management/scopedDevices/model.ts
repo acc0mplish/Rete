@@ -1,5 +1,6 @@
 import type { ManagementSession } from "../../src/components/management/contracts.ts";
 import { organizationAccessMaxAge } from "../organizationAccess.ts";
+import { readReportFields, reportKeys, type DeviceReport } from "./report.ts";
 
 export type DeviceCommand =
   | { action: "list"; query: string }
@@ -10,7 +11,13 @@ export type DeviceTransport = {
   request(command: DeviceCommand, signal: AbortSignal): Promise<unknown>;
 };
 
-export type ScopedDeviceRow = Readonly<{ id: string; name: string; siteId: string; groupId: string }>;
+export type ScopedDeviceRow = Readonly<{
+  id: string;
+  name: string;
+  siteId: string;
+  groupId: string;
+  report?: DeviceReport;
+}>;
 
 export type DeviceSnapshot = Readonly<{
   organizationId: string;
@@ -25,6 +32,7 @@ export type DeviceSnapshot = Readonly<{
 const snapshotKeys = ["organizationId", "principalId", "scopeRevision", "checkedAt",
   "directorySyncedAt", "canExport", "rows"];
 const rowKeys = ["id", "name", "siteId", "groupId"];
+const reportedRowKeys = [...rowKeys, "report"];
 
 export function canViewScopedDevices(session: ManagementSession): boolean {
   return session.permissions.organization && session.permissions.clients &&
@@ -62,7 +70,9 @@ export function deviceSnapshotDeadline(snapshot: DeviceSnapshot): number {
   return snapshot.directorySyncedAt + organizationAccessMaxAge + 1;
 }
 
-function readRows(value: unknown, session: ManagementSession, command: DeviceCommand): readonly ScopedDeviceRow[] | null {
+function readRows(
+  value: unknown, session: ManagementSession, command: DeviceCommand, checkedAt: number,
+): readonly ScopedDeviceRow[] | null {
   if (!Array.isArray(value) || Object.getPrototypeOf(value) !== Array.prototype) return null;
   const length: unknown = Object.getOwnPropertyDescriptor(value, "length")?.value;
   if (typeof length !== "number" || !Number.isInteger(length) || length < 0 || length > 200 ||
@@ -72,9 +82,15 @@ function readRows(value: unknown, session: ManagementSession, command: DeviceCom
   const sites = new Set(session.scope.sites.map(site => site.id));
   const groups = new Map(session.scope.groups.map(group => [group.id, group.siteId]));
   const rows: ScopedDeviceRow[] = [];
+  let includesReports: boolean | undefined;
   for (let index = 0; index < length; index++) {
-    const entry = ownData(value, index);
-    const row = entry && record(entry.value, rowKeys);
+    const entry: unknown = ownData(value, index)?.value;
+    if (!entry || typeof entry !== "object") return null;
+    const hasReport = Object.hasOwn(entry, "report");
+    if ((hasReport && command.action === "export") ||
+        (includesReports !== undefined && includesReports !== hasReport)) return null;
+    includesReports = hasReport;
+    const row = record(entry, hasReport ? reportedRowKeys : rowKeys);
     if (!row) return null;
     const { id, name, siteId, groupId } = row;
     if (!nonblank(id) || !nonblank(name) || !nonblank(siteId) || !nonblank(groupId) ||
@@ -82,7 +98,15 @@ function readRows(value: unknown, session: ManagementSession, command: DeviceCom
         (command.action === "detail" && id !== command.id) ||
         (!id.toLowerCase().includes(query) && !name.toLowerCase().includes(query))) return null;
     ids.add(id);
-    rows.push(Object.freeze({ id, name, siteId, groupId }));
+    const minimal = { id, name, siteId, groupId };
+    if (hasReport) {
+      const fields = record(row.report, reportKeys);
+      const report = fields && readReportFields(fields, checkedAt);
+      if (!report) return null;
+      rows.push(Object.freeze({ ...minimal, report }));
+    } else {
+      rows.push(Object.freeze(minimal));
+    }
   }
   return Object.freeze(rows);
 }
@@ -101,7 +125,7 @@ export function inspectDeviceSnapshot(value: unknown, session: ManagementSession
         checkedAt > now || typeof canExport !== "boolean" || (command.action === "export" && !canExport)) {
       return { status: "invalid" };
     }
-    const rows = readRows(data.rows, session, command);
+    const rows = readRows(data.rows, session, command, checkedAt);
     if (!rows) return { status: "invalid" };
     const snapshot = Object.freeze({ organizationId, principalId, scopeRevision, checkedAt, directorySyncedAt, canExport, rows });
     return now < deviceSnapshotDeadline(snapshot) ? { status: "ready", snapshot } : { status: "expired" };

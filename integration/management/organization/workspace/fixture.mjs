@@ -1,0 +1,135 @@
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { createRegistry } from '../../registry.mjs'
+import { createOrganizationDirectory } from '../directory.mjs'
+import { createAuthenticatedOrganizationConsole } from '../oidc-console.mjs'
+import { cookiePair } from '../oidc-fixture.mjs'
+import { createScopedDeviceEndpoint } from '../scoped-devices/endpoint.mjs'
+import { signedIssuer } from '../scoped-devices/issuer-fixture.mjs'
+import { createTeamEndpoint } from '../teams/endpoint.mjs'
+import { createTeamRoster } from '../teams/roster.mjs'
+import { openTeamPersistence } from '../teams/storage/database.mjs'
+
+const adminPermissions = ['member.read', 'member.assign', 'member.edit', 'device.read', 'export']
+const devices = [
+  ['alpha', '서울 업무 PC', 's1', 'group-1'],
+  ['beta', '서울 지원 PC', 's1', 'group-1'],
+  ['outside', 'Outside device', 's2', 'group-2'],
+  ['unassigned-group', 'Other group device', 's1', 'group-3'],
+]
+const teams = [
+  { id: 'inside', label: '운영팀', siteId: 's1', groupId: 'group-1' },
+  { id: 'second', label: '기술지원팀', siteId: 's1', groupId: 'group-1' },
+  { id: 'outside', label: 'Outside team', siteId: 's2', groupId: 'group-2' },
+  { id: 'other-group', label: 'Other group team', siteId: 's1', groupId: 'group-3' },
+]
+
+export async function createWorkspaceFixture(t) {
+  const { version } = JSON.parse(await readFile(new URL('../../../../client/package.json', import.meta.url), 'utf8'))
+  const { options, login } = await signedIssuer(t)
+  const { config: original } = options
+  const [admin, viewer] = original.members
+  const directoryAccounts = original.members.map(member => ({
+    ...member, organizationId: original.organization.id, enabled: true, source: 'oidc',
+    label: member === admin ? '조직 관리자' : member === viewer ? '현장 지원 담당자' : member.label,
+    permissions: member === admin ? adminPermissions : ['member.read', 'device.read', 'export'],
+    groups: member.id === 'hidden' ? ['group-2'] : ['group-1'],
+  }))
+  const folder = await mkdtemp(join(tmpdir(), 'rete-organization-workspace-'))
+  let registry
+  let teamDb
+  t.after(async () => {
+    try {
+      try {
+        teamDb?.close()
+      } finally {
+        registry?.close()
+      }
+    } finally {
+      await rm(folder, { recursive: true, force: true })
+    }
+  })
+
+  const config = {
+    ...original,
+    db: join(folder, 'registry.sqlite'),
+    devices: devices.map(([id, name, site], index) => ({
+      id, name, site, generation: 1, fingerprint: String(index + 1).repeat(64),
+    })),
+  }
+  registry = createRegistry(config)
+  const groups = new Map()
+  for (const [id, , , groupId] of devices) {
+    const { editVersion } = registry.detail(admin, id).device
+    registry.assign(admin, { targets: [{ id, editVersion }], changes: { group: groupId } })
+    groups.set(registry.detail(admin, id).device.group.id, groupId)
+  }
+  for (const id of ['alpha', 'outside']) {
+    const { generation, fingerprint } = config.devices.find(device => device.id === id)
+    registry.report(fingerprint, { id, generation, sequence: 1, os: 'linux', version })
+  }
+  const alphaReport = {
+    state: 'normal', os: 'linux', version,
+    lastReportAt: registry.detail(admin, 'alpha').device.lastReportAt,
+  }
+  const scopedRegistry = {
+    detail(actor, id) {
+      const detail = registry.detail(actor, id)
+      const { group } = detail.device
+      // Translate registry-generated group IDs to the synthetic directory's stable IDs.
+      return { ...detail, device: { ...detail.device, group: group && { ...group, id: groups.get(group.id) } } }
+    },
+  }
+  const inventory = devices.map(([id, , siteId, groupId]) => ({ id, siteId, groupId, generation: 1 }))
+  const organizationId = config.organization.id
+  let syncedAt = 0
+  const clock = () => Math.max(Date.now(), syncedAt)
+  const directory = createOrganizationDirectory({ organizationId, accounts: directoryAccounts, clock })
+  function syncDirectory(adminActive) {
+    syncedAt = Math.max(Date.now(), syncedAt + 1)
+    directory.syncOidc({
+      organizationId, issuer: config.oidc.issuer, at: syncedAt,
+      records: directoryAccounts.map(({ id, subject }) => ({ subject, active: id !== admin.id || adminActive })),
+    })
+  }
+  syncDirectory(true)
+
+  const { handle, console: orgConsole } = await createAuthenticatedOrganizationConsole({
+    config, directory, registry: scopedRegistry, inventory: () => inventory, clock,
+  })
+  teamDb = new DatabaseSync(join(folder, 'teams.sqlite'))
+  const persistence = openTeamPersistence(teamDb, organizationId)
+  const roster = createTeamRoster({ organizationId, orgConsole, directory, teams, clock, persistence })
+
+  async function issueCookie(subject) {
+    try {
+      const result = await login(handle, subject, ['pwd', 'mfa'])
+      if (result.status !== 302 || result.headers.location !== '/' || !result.tokenIssued) {
+        throw new Error('Invalid synthetic login response')
+      }
+      return cookiePair(result.headers['set-cookie'], '__Host-rete-session')
+    } catch {
+      throw new Error('Synthetic workspace login failed')
+    }
+  }
+
+  return {
+    cookie: () => issueCookie(admin.subject),
+    viewerCookie: () => issueCookie(viewer.subject),
+    teamEndpoint: createTeamEndpoint({ origin: config.origin, orgConsole, roster }),
+    deviceEndpoint: createScopedDeviceEndpoint({ orgConsole, includeReport: true }),
+    alphaReport,
+    suspendAlpha() {
+      const { revision } = registry.detail(admin, 'alpha').device.reportControl
+      registry.controlReport(admin, 'alpha', { action: 'suspend', revision })
+    },
+    startCollectionOutage() {
+      registry.close()
+      registry = undefined
+      registry = createRegistry({ ...config, collectionOutages: [{ site: 's1', lastConfirmedAt: null }] })
+    },
+    revokeDirectory: () => syncDirectory(false),
+  }
+}

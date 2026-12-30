@@ -4,6 +4,7 @@ import {
 } from "../../../../management/scopedDevices/model.ts";
 import type { ManagementSession } from "../contracts.ts";
 import { useImeForm } from "../useImeForm.ts";
+import { DeviceReportStatus } from "./DeviceReport.tsx";
 import { useDeviceSnapshot } from "./useDeviceSnapshot.ts";
 import "./devices.css";
 
@@ -42,21 +43,24 @@ const labels = {
   },
 } as const;
 
-type Copy = typeof labels[keyof typeof labels];
+type Language = keyof typeof labels;
 
-function DeviceList({ rows, copy, open }: {
+function DeviceList({ rows, language, action, open }: {
   rows: readonly ScopedDeviceRow[];
-  copy: Copy;
+  language: Language;
+  action: DeviceCommand["action"];
   open?: (id: string) => void;
 }) {
   if (rows.length === 0) return null;
+  const copy = labels[language];
   return <ul className="org-devices__list" role="list">
-    {rows.map(({ id, name, siteId, groupId }) => <li key={id} className="org-devices__row"
+    {rows.map(({ id, name, siteId, groupId, report }) => <li key={id} className="org-devices__row"
       data-testid={open ? `scoped-row-${id}` : undefined}>
       <div className="org-devices__identity"><strong>{name}</strong><span>ID {id}</span></div>
       <div className="org-devices__scope"><span>{copy.site} {siteId}</span><span>{copy.group} {groupId}</span></div>
       {open && <button type="button" className="org-button" data-testid={`scoped-open-${id}`}
         aria-label={`${copy.open} · ${name} (${id})`} onClick={() => open(id)}>{copy.open}</button>}
+      {action !== "export" && report && <DeviceReportStatus id={id} report={report} language={language} />}
     </li>)}
   </ul>;
 }
@@ -122,13 +126,13 @@ function ConnectedPanel({ session, transport }: { session: ManagementSession; tr
       <span>{copy.synced} <time dateTime={new Date(ready.snapshot.directorySyncedAt).toISOString()}>
         {new Date(ready.snapshot.directorySyncedAt).toLocaleString(language)}</time></span>
     </p>}
-    {ready?.action === "list" && <DeviceList rows={ready.snapshot.rows} copy={copy}
+    {ready?.action === "list" && <DeviceList rows={ready.snapshot.rows} language={language} action={ready.action}
       open={id => openResult({ action: "detail", id })} />}
     {ready && ready.action !== "list" && <section
       className={ready.action === "detail" ? "org-devices__detail" : "org-devices__preview"}
       data-testid={ready.action === "detail" ? "scoped-detail" : "scoped-preview"} aria-labelledby={resultHeading}>
       <h3 ref={resultTarget} id={resultHeading} tabIndex={-1}>{ready.action === "detail" ? copy.detail : copy.preview}</h3>
-      <DeviceList rows={ready.snapshot.rows} copy={copy} />
+      <DeviceList rows={ready.snapshot.rows} language={language} action={ready.action} />
     </section>}
   </section>;
 }

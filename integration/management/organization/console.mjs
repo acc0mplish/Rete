@@ -96,6 +96,14 @@ export function createOrganizationConsole({ organizationId, directory, authentic
       return checkedRegistryRead(session, resolveActor => access.detail(resolveActor, id), 'device.read')
     },
 
+    reportedList(session, query) {
+      return checkedRegistryRead(session, resolveActor => access.reportedList(resolveActor, query), 'device.read')
+    },
+
+    reportedDetail(session, id) {
+      return checkedRegistryRead(session, resolveActor => access.reportedDetail(resolveActor, id), 'device.read')
+    },
+
     exportRows(session) {
       return checkedRegistryRead(session, resolveActor => access.exportRows(resolveActor), 'export')
     },
