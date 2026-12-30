@@ -3,12 +3,8 @@
 //! * **Windows**：以被动模式运行安装包（`/P`：有进度条、不问问题）。为所有用户安装的那一份要管理员权限：
 //!   以管理员身份运行（用户账户控制的确认）。安装包先停下这一份 Rete（旧版本的 `--stop`，托盘也退出），
 //!   装完再以登录的用户的身份打开托盘（见 `windows/hooks.nsh`）。所以托盘只管启动安装包，之后被它关掉；
-//! * **macOS**：挂载下载的 dmg，把里面的 Rete.app 复制到现在这个 App 的旁边，两个换一下名字，
-//!   退出之后由一个小脚本删掉旧的、打开新的。在普通用户写不了的地方（例如标准账户的"应用程序"文件夹）换不了：
-//!   提示用管理员账户更新，或者手动下载。下载的文件没有"隔离"标记（不是浏览器下载的），新的 App 不会被
-//!   门禁（Gatekeeper）拦下；不过它是 ad-hoc 签名的，换了版本系统就不认之前给的"屏幕与系统录音""辅助功能"权限了，
-//!   要重新允许一次（和手动更新一样）。旧的权限记录在系统设置里还显示为打开、其实不管用，不删掉的话新版本加不进去，
-//!   所以退出之后、打开新的之前清除它们（`tccutil reset All <bundle ID>`，和卸载一样），新版本像第一次安装那样请求权限；
+//! * **macOS**: stage a verified bundle beside the installed app and preserve the previous version
+//!   if the swap or restart handoff cannot be recovered. Reset stale permissions after exit.
 //! * **Linux**：`pkexec apt-get install <deb>`（系统弹出输入管理员密码的对话框），装好后由小脚本等本进程退出再打开新的。
 //!   只在用 deb 装的（`/usr/bin/rete`）上这样做。
 
@@ -399,33 +395,19 @@ pub(super) fn download(
     })
 }
 
-/// 删掉之前下载的文件（装完了就没用了），macOS 上还有换 App 时没删掉的旧 App
-pub(super) fn sweep(target: &Target) {
-    let remove = |dir: &Path, prefixes: &[&str]| {
-        let Ok(rd) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for entry in rd.flatten() {
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            if prefixes.iter().any(|p| name.starts_with(p)) {
-                let path = entry.path();
-                match std::fs::remove_dir_all(&path) {
-                    Ok(()) => debug!("removed {}", path.display()),
-                    Err(e) => debug!("can't remove {}: {e}", path.display()),
-                }
+/// Remove stale downloads. App recovery directories require explicit ownership.
+pub(super) fn sweep(_target: &Target) {
+    let Ok(entries) = std::fs::read_dir(download_root()) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if entry.file_name().to_string_lossy().starts_with(DIR_PREFIX) {
+            let path = entry.path();
+            if let Err(e) = std::fs::remove_dir_all(&path) {
+                debug!("can't remove {}: {e}", path.display());
             }
         }
-    };
-    remove(&download_root(), &[DIR_PREFIX]);
-    #[cfg(target_os = "macos")]
-    if let Target::App(app) = target
-        && let Some(parent) = app.parent()
-    {
-        remove(parent, &[macos::STAGED, macos::OLD]);
     }
-    #[cfg(not(target_os = "macos"))]
-    let _ = target;
 }
 
 // ───────────────────────────── 安装 ─────────────────────────────
@@ -597,6 +579,10 @@ mod windows {
 }
 
 #[cfg(target_os = "macos")]
+#[path = "macos_swap.rs"]
+mod macos_swap;
+
+#[cfg(target_os = "macos")]
 mod macos {
     use std::ffi::OsStr;
     use std::path::{Path, PathBuf};
@@ -604,12 +590,10 @@ mod macos {
 
     use tracing::info;
 
+    use super::macos_swap::{Swap, Verified};
     use super::{Done, UpdateProblem, after_exit};
-
-    /// 复制过来的新 App、换下来的旧 App（藏起来的名字，在现在的 App 旁边）。没删掉的之后启动时删（见 [`super::sweep`]）
     pub(super) const STAGED: &str = ".Rete-update-";
     pub(super) const OLD: &str = ".Rete-old-";
-
     fn failed(what: &str, e: impl std::fmt::Display) -> UpdateProblem {
         UpdateProblem::Install {
             detail: format!("{what}: {e}"),
@@ -639,27 +623,34 @@ mod macos {
         unsafe { libc::access(c.as_ptr(), libc::W_OK) == 0 }
     }
 
-    /// 磁盘映像里的 App，而且确实是 Rete（bundle ID 对得上）
+    fn plist(app: &Path, key: &str) -> Result<String, UpdateProblem> {
+        let out = Command::new("/usr/bin/plutil")
+            .args(["-extract", key, "raw", "-o", "-"])
+            .arg(app.join("Contents/Info.plist"))
+            .output()
+            .map_err(|e| failed("plutil", e))?;
+        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+            .ok_or_else(|| failed("can't read app metadata", format!("{}: {key}", app.display())))
+    }
+
+    fn version(app: &Path) -> Result<semver::Version, UpdateProblem> {
+        if !app.symlink_metadata().is_ok_and(|meta| meta.is_dir())
+            || plist(app, "CFBundleIdentifier")? != crate::config::BUNDLE_ID
+        {
+            return Err(failed("unexpected app", app.display()));
+        }
+        plist(app, "CFBundleShortVersionString")?
+            .parse()
+            .map_err(|e| failed("invalid app version", e))
+    }
+
     fn find_app(mnt: &Path) -> Result<PathBuf, UpdateProblem> {
-        let app = std::fs::read_dir(mnt)
+        std::fs::read_dir(mnt)
             .map_err(|e| failed("can't read the disk image", e))?
             .flatten()
             .map(|e| e.path())
             .find(|p| p.extension() == Some(OsStr::new("app")))
-            .ok_or_else(|| failed("the disk image", "no app inside"))?;
-        let out = Command::new("/usr/bin/plutil")
-            .args(["-extract", "CFBundleIdentifier", "raw", "-o", "-"])
-            .arg(app.join("Contents/Info.plist"))
-            .output()
-            .map_err(|e| failed("plutil", e))?;
-        let id = String::from_utf8_lossy(&out.stdout);
-        if id.trim() != crate::config::BUNDLE_ID {
-            return Err(failed(
-                "the disk image",
-                format!("unexpected app {}", id.trim()),
-            ));
-        }
-        Ok(app)
+            .ok_or_else(|| failed("the disk image", "no app inside"))
     }
 
     /// 用 `dmg` 里的新版本换掉 `app`，退出之后打开新的
@@ -668,6 +659,50 @@ mod macos {
         // 换名字要能写 App 所在的文件夹（换到别处的目录还要能写它自己）
         if !writable(parent) || !writable(app) {
             return Err(UpdateProblem::NoPermission);
+        }
+        let tag = format!("{:016x}", rand::random::<u64>());
+        let swap = Swap::new(app, &tag).map_err(|e| failed("prepare app swap", e))?;
+        let (verified, stale) = prepare(app, dmg, &swap).inspect_err(|_| swap.remove_empty_work())?;
+        let reset = if stale { crate::config::BUNDLE_ID } else { "" };
+        verified.install(
+            || {
+                after_exit(
+                    r#"while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; [ -z "$3" ] || /usr/bin/tccutil reset All "$3"; exec /usr/bin/open "$2""#,
+                    &[app.as_os_str(), OsStr::new(reset)],
+                )
+                .map_err(|problem| match problem {
+                    UpdateProblem::Install { detail } => detail,
+                    other => format!("{other:?}"),
+                })
+            },
+        )
+        .map_err(|e| failed("app update", e))?;
+        info!(stale, "replaced {}", app.display());
+        Ok(Done::Restart)
+    }
+
+    pub(super) fn verify_bundle(path: &Path, expected: &semver::Version) -> Result<(), String> {
+        let check = || {
+            if version(path)? != *expected {
+                return Err(failed("update version changed", path.display()));
+            }
+            run(Command::new("/usr/bin/codesign").args(["--verify", "--deep"]).arg(path))
+        };
+        check().map_err(|problem| match problem {
+            UpdateProblem::Install { detail } => detail,
+            other => format!("{other:?}"),
+        })
+    }
+
+    fn prepare<'a>(
+        app: &Path,
+        dmg: &Path,
+        swap: &'a Swap,
+    ) -> Result<(Verified<'a>, bool), UpdateProblem> {
+        let running: semver::Version = crate::config::VERSION.parse()
+            .map_err(|e| failed("invalid running version", e))?;
+        if version(app)? != running {
+            return Err(failed("installed app changed", app.display()));
         }
         let work = dmg
             .parent()
@@ -685,47 +720,23 @@ mod macos {
             ])
             .arg(&mnt)
             .arg(dmg))?;
-        let tag = format!("{:016x}", rand::random::<u64>());
-        let staged = parent.join(format!("{STAGED}{tag}.app"));
-        let copied = find_app(&mnt)
-            .and_then(|src| run(Command::new("/usr/bin/ditto").arg(src).arg(&staged)));
+        let copied = find_app(&mnt).and_then(|src| {
+            let incoming = version(&src)?;
+            if incoming.cmp_precedence(&running).is_le() {
+                return Err(failed("update version must be newer", incoming));
+            }
+            run(Command::new("/usr/bin/ditto").arg(src).arg(swap.staged()))?;
+            swap.verify(incoming).map_err(|e| failed("verify staged app", e))
+        });
         let _ = Command::new("/usr/bin/hdiutil")
             .args(["detach", "-quiet", "-force"])
             .arg(&mnt)
             .status();
-        if let Err(e) = copied {
-            let _ = std::fs::remove_dir_all(&staged);
-            return Err(e);
+        let verified = copied?;
+        if version(app)? != running {
+            return Err(failed("installed app changed", app.display()));
         }
-        // 换名字之前看：换好之后旧的就不在原来的位置了
-        let stale = permissions_go_stale(app, &staged);
-        let old = parent.join(format!("{OLD}{tag}.app"));
-        if let Err(e) = std::fs::rename(app, &old) {
-            let _ = std::fs::remove_dir_all(&staged);
-            return Err(if e.kind() == std::io::ErrorKind::PermissionDenied {
-                UpdateProblem::NoPermission
-            } else {
-                failed("can't move the old version aside", e)
-            });
-        }
-        if let Err(e) = std::fs::rename(&staged, app) {
-            let _ = std::fs::rename(&old, app);
-            let _ = std::fs::remove_dir_all(&staged);
-            return Err(failed("can't put the new version in place", e));
-        }
-        info!(stale, "replaced {}", app.display());
-        // 权限记录在本进程退出之后清：还在运行时清的话，正在录屏的被控端会被系统拦下、可能弹出请求权限的对话框。
-        // 这时新的 App 已经在原来的位置，系统按 bundle ID 找得到它（找不到就清不了，见 uninstall.rs）
-        let reset = if stale {
-            OsStr::new(crate::config::BUNDLE_ID)
-        } else {
-            OsStr::new("")
-        };
-        after_exit(
-            r#"while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; [ -z "$4" ] || /usr/bin/tccutil reset All "$4"; rm -rf "$2"; exec /usr/bin/open "$3""#,
-            &[old.as_os_str(), app.as_os_str(), reset],
-        )?;
-        Ok(Done::Restart)
+        Ok((verified, permissions_go_stale(app, &swap.staged())))
     }
 
     /// 换成 `new` 之后，之前给 `app` 的权限是不是就不管用了。系统记下权限时连同 App 的指定要求（designated requirement）
