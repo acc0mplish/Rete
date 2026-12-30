@@ -311,7 +311,7 @@ fn build_menu(app: &AppHandle, st: &AppStatus, lang: Lang) -> tauri::Result<Menu
     Ok(menu)
 }
 
-/// 菜单显示和点击都以已生效的设置为准。没有 action 的项暂时不能切换。
+/// Checkmarks reflect actual settings. A missing action disables the menu item.
 struct Toggle {
     id: &'static str,
     text: String,
@@ -324,6 +324,7 @@ fn toggles(st: &AppStatus, awdl: Option<&AwdlView>, lang: Lang) -> Vec<Toggle> {
     if host_known(st)
         && let Some(on) = st.host.lock_on_end
     {
+        let editable = st.host.lock_on_end_rule.is_none();
         items.push(Toggle {
             id: "lock_on_end",
             text: tray_text!(
@@ -332,7 +333,7 @@ fn toggles(st: &AppStatus, awdl: Option<&AwdlView>, lang: Lang) -> Vec<Toggle> {
                 "원격 제어가 끝나면 화면 잠금"
             ),
             checked: on,
-            action: Some(Action::SetLockOnEnd { on: !on }),
+            action: editable.then_some(Action::SetLockOnEnd { on: !on }),
         });
     }
     #[cfg(target_os = "macos")]
@@ -649,7 +650,6 @@ mod tests {
                 Some(Action::SetLockOnEnd { on }) if on != checked
             ));
         }
-        // 没连上 Windows 服务时，即使还保留着上次的状态也不能切换。
         st.service = Some(crate::status::ServiceStatus {
             connected: false,
             phase: ServicePhase::Starting,

@@ -42,6 +42,7 @@ import {
   IconWarn,
 } from "./Icons";
 import { LocalToolSettings } from "./LocalToolSettings";
+import { LockOnEndSetting } from "./LockOnEndSetting";
 import { useLocalToolEnabled } from "../modules/local-tools";
 import { Logo } from "./Logo";
 import { MacPermissionCheck } from "./MacPermissionCheck";
@@ -443,6 +444,7 @@ export function AccessToggle({ viewOnly }: { viewOnly: boolean }) {
 
 function HostPage({ host }: { host: HostState }) {
   const t = useT();
+  const lang = useLang();
   const awdl = host.pauseAwdl;
   const autostart = host.autostart;
   const waylandHint = useId();
@@ -476,7 +478,6 @@ function HostPage({ host }: { host: HostState }) {
           <span className="alert-text">{t("settings.userInstall")}</span>
         </div>
       )}
-
       {autostart && (
         <Group title={t("settings.startup")}>
           <ToggleRow
@@ -488,15 +489,14 @@ function HostPage({ host }: { host: HostState }) {
           />
         </Group>
       )}
-
       {(host.viewOnly != null || host.lockOnEnd !== null || host.remoteTerminal !== null || host.waylandMode || host.usbKeyboardMouse != null || host.virtualDisplayGpu != null || host.preventSleep !== null || awdl) && (
         <Group title={t("settings.remote")}>
           {host.viewOnly != null && <AccessToggle viewOnly={host.viewOnly} />}
           {host.lockOnEnd !== null && (
-            <ToggleRow
-              title={t("lockOnEnd.title")}
-              desc={t("lockOnEnd.hint")}
+            <LockOnEndSetting
               checked={host.lockOnEnd}
+              rule={host.lockOnEndRule}
+              lang={lang}
               onChange={(on) => hostAction({ cmd: "setLockOnEnd", on })}
             />
           )}

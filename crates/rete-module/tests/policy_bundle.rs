@@ -919,70 +919,63 @@ fn multi_audience_composition_and_tags_use_frozen_action_table() {
 #[test]
 fn fixed_settings_are_deduped_and_conflicts_force_deny_without_applying() {
     let rev = RevocationInput::default();
-    let now = NOW;
-    let bundle = |aud: [u8; 16], value: &str, reason: &str| {
-        let mut b = PolicyBundle::new(
-            org_a(),
-            aud,
-            1,
-            now - 10,
-            now + 1_000,
-            issuer(),
-            ApplyPhase::Immediate,
-        );
-        b.set_module_action("terminal", BundleAction::Allow);
-        b.set_fixed_setting("remote_terminal", value, reason);
-        signed_bytes(b)
-    };
-
-    // Identical fixed setting across bundles is applied once.
-    let groups = group_ids(&[[0xa1; 16], [0xb2; 16]]);
+    let audiences = [[0xa1; 16], [0xb2; 16]];
+    let groups = group_ids(&audiences);
+    let key = "lock_on_end";
+    let reason = "synthetic lock reason";
+    let req = request(NOW, "core.host", &rev);
     let mut store = PolicyStore::new();
-    receive_with_groups(
-        &mut store,
-        &bundle([0xa1; 16], "true", "locked"),
-        now,
-        &rev,
-        &groups,
-    );
-    receive_with_groups(
-        &mut store,
-        &bundle([0xb2; 16], "true", "locked"),
-        now,
-        &rev,
-        &groups,
-    );
-    let result = store.evaluate(&request(now, "terminal", &rev)).unwrap();
-    assert!(matches!(result.evaluation.decision, Decision::Allow { .. }));
-    assert_eq!(
-        result
-            .applied_fixed_settings
-            .get("remote_terminal")
-            .map(String::as_str),
-        Some("true")
-    );
-    assert_eq!(result.applied_fixed_settings.len(), 1);
+    let absent = store.evaluate(&req).unwrap();
+    assert_eq!(absent.fixed_setting_reason(key), None);
+    assert!(!absent.fixed_setting_conflicted(key));
 
-    // Different value or lock reason forces deny and applies neither value.
-    for (value, reason) in [("false", "locked"), ("true", "other-reason")] {
+    for (second_value, second_reason, conflicted) in [
+        ("true", reason, false),
+        ("false", reason, true),
+        ("true", "other synthetic reason", true),
+    ] {
         let mut store = PolicyStore::new();
-        receive_with_groups(
-            &mut store,
-            &bundle([0xa1; 16], "true", "locked"),
-            now,
-            &rev,
-            &groups,
-        );
-        receive_with_groups(
-            &mut store,
-            &bundle([0xb2; 16], value, reason),
-            now,
-            &rev,
-            &groups,
-        );
-        let result = store.evaluate(&request(now, "terminal", &rev)).unwrap();
-        assert_eq!(deny_reason(&result.evaluation), ReasonCode::PolicyDenied);
-        assert!(result.applied_fixed_settings.is_empty());
+        for (audience, value, reason) in [
+            (audiences[0], "true", reason),
+            (audiences[1], second_value, second_reason),
+        ] {
+            let mut bundle = PolicyBundle::new(
+                org_a(),
+                audience,
+                1,
+                NOW - 10,
+                NOW + 1_000,
+                issuer(),
+                ApplyPhase::Immediate,
+            );
+            bundle.set_fixed_setting(key, value, reason);
+            assert!(
+                receive_with_groups(&mut store, &signed_bytes(bundle), NOW, &rev, &groups)
+                    .is_accepted()
+            );
+        }
+        let result = store.evaluate(&req).unwrap();
+        assert_eq!(result.fixed_setting_conflicted(key), conflicted);
+        assert_eq!(result.fixed_setting_reason("unknown"), None);
+        assert!(!result.fixed_setting_conflicted("unknown"));
+        if conflicted {
+            assert_eq!(deny_reason(&result.evaluation), ReasonCode::PolicyDenied);
+            assert!(result.applied_fixed_settings.is_empty());
+            assert_eq!(result.fixed_setting_reason(key), None);
+        } else {
+            assert!(result.evaluation.decision.is_allow());
+            assert_eq!(result.applied_fixed_settings.len(), 1);
+            assert_eq!(
+                result.applied_fixed_settings.get(key).map(String::as_str),
+                Some("true")
+            );
+            assert_eq!(result.fixed_setting_reason(key), Some(reason));
+        }
+        assert!(!format!("{result:?}").contains(reason));
+        assert!(!format!("{result:?}").contains(second_reason));
+        let unrelated = store.evaluate(&request(NOW, "terminal", &rev)).unwrap();
+        assert_eq!(unrelated.fixed_setting_reason(key), None);
+        assert!(!unrelated.fixed_setting_conflicted(key));
     }
 }
 
@@ -1531,12 +1524,15 @@ fn running_session_fixed_setting_conflict_kills_immediately_and_defers_values() 
     req.phase = EvaluationPhase::DuringSession;
     let during = store.evaluate(&req).unwrap();
     assert_eq!(deny_reason(&during.evaluation), ReasonCode::PolicyDenied);
-    // Neither conflicting value is applied, even for the pre-existing key.
+    assert!(during.fixed_setting_conflicted("remote_terminal"));
     assert!(during.applied_fixed_settings.is_empty());
+    assert_eq!(during.fixed_setting_reason("remote_terminal"), None);
     req.phase = EvaluationPhase::NextSession;
     let next = store.evaluate(&req).unwrap();
     assert_eq!(deny_reason(&next.evaluation), ReasonCode::PolicyDenied);
     assert!(next.applied_fixed_settings.is_empty());
+    assert!(next.fixed_setting_conflicted("remote_terminal"));
+    assert_eq!(next.fixed_setting_reason("remote_terminal"), None);
 
     // Non-conflicting fixed setting from a received-now bundle: no kill, no
     // value applied during the running session, value applied next session.
@@ -1568,10 +1564,14 @@ fn running_session_fixed_setting_conflict_kills_immediately_and_defers_values() 
     req.phase = EvaluationPhase::DuringSession;
     let during = store.evaluate(&req).unwrap();
     assert!(during.evaluation.decision.is_allow());
+    assert!(!during.fixed_setting_conflicted("remote_terminal"));
     assert!(during.applied_fixed_settings.is_empty());
+    assert_eq!(during.fixed_setting_reason("remote_terminal"), None);
     req.phase = EvaluationPhase::NextSession;
     let next = store.evaluate(&req).unwrap();
     assert!(next.evaluation.decision.is_allow());
+    assert!(!next.fixed_setting_conflicted("remote_terminal"));
+    assert_eq!(next.fixed_setting_reason("remote_terminal"), Some("locked"));
     assert_eq!(
         next.applied_fixed_settings
             .get("remote_terminal")

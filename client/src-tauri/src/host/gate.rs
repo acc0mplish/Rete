@@ -31,6 +31,7 @@ use rete_proto::handshake::PublicKey;
 use tracing::{info, warn};
 
 use super::lifecycle::{self, LifecycleDispatcher};
+use super::lock_on_end_policy::LOCK_ON_END_POLICY;
 use super::m1::{
     ApprovalOutcomeIntake, GrantExpiryReport, HostM1, HostM1Error, PolicyBundleIntake,
     PolicyBundleReceipt, SessionCleanupReport,
@@ -124,11 +125,7 @@ impl DesktopGate {
         }
     }
 
-    /// Builds the gate with an injected enforcement hub and opens the
-    /// default persistent host grant ledger beside the host audit log.
-    ///
-    /// Ledger open/restore failures are retained by [`HostM1`] so approval
-    /// and grant operations fail closed instead of silently allowing.
+    /// Opens the default grant ledger. HostM1 fails closed on ledger errors.
     #[cfg_attr(test, allow(dead_code))]
     pub(crate) fn load_with_enforcement(
         hub: StatusHub,
@@ -138,9 +135,7 @@ impl DesktopGate {
         Arc::new(Self::build(hub, enforcement, lifecycle::host(), ledger))
     }
 
-    /// Builds the gate with an injected enforcement hub and a lifecycle
-    /// dispatcher (tests) using an unavailable ledger unless explicitly
-    /// injected.
+    /// Injects a dispatcher. Tests use an unavailable ledger.
     pub(crate) fn load_with_lifecycle(
         hub: StatusHub,
         enforcement: Arc<EnforcementHub>,
@@ -155,8 +150,7 @@ impl DesktopGate {
         Arc::new(Self::build(hub, enforcement, lifecycle, ledger))
     }
 
-    /// Builds the gate with an injected enforcement hub and an explicit audit
-    /// log path; the persistent grant ledger is opened beside that path.
+    /// Opens the grant ledger beside the injected audit log.
     #[cfg(test)]
     pub(crate) fn load_with_enforcement_and_audit_path(
         hub: StatusHub,
@@ -220,15 +214,14 @@ impl DesktopGate {
             lifecycle.clone(),
             enforcement.audit_sink(),
         ));
+        let m1 =
+            HostM1::with_ledger_result_and_lifecycle(enforcement.clone(), ledger, lifecycle.clone());
+        LOCK_ON_END_POLICY.register(&hub);
         Self {
             identity,
             pairing,
             hub,
-            m1: Arc::new(HostM1::with_ledger_result_and_lifecycle(
-                enforcement.clone(),
-                ledger,
-                lifecycle.clone(),
-            )),
+            m1: Arc::new(m1),
             lifecycle,
             enforcement,
             optional_runtime,
@@ -243,8 +236,7 @@ impl DesktopGate {
         &self.m1
     }
 
-    /// Toggles one existing Optional module at runtime and records the
-    /// enable/disable audit event. Returns whether the state changed.
+    /// Toggles an Optional module, audits it, and returns whether it changed.
     pub fn set_module_enabled(&self, module: &str, on: bool) -> bool {
         match self
             .optional_runtime
@@ -267,20 +259,27 @@ impl DesktopGate {
         enforcement: &PolicyEnforcementRequest<'_>,
         session_id: Option<u64>,
     ) -> ReceiveOutcome {
-        self.m1
-            .receive_policy_bundle(crypto, context, payload, enforcement, session_id)
+        LOCK_ON_END_POLICY.receive(
+            &self.m1,
+            &self.hub,
+            || self.m1.receive_policy_bundle(crypto, context, payload, enforcement, session_id),
+            || self.m1.lock_on_end_rule(),
+        )
     }
 
-    /// Host intake hook: receives one policy bundle from serializable intake
-    /// fields (fixture-boundary verification context until onboarding exists).
+    /// Receives a bundle through the existing serializable fixture boundary.
     pub fn receive_policy_bundle_intake(
         &self,
         intake: &PolicyBundleIntake,
     ) -> Result<PolicyBundleReceipt, HostM1Error> {
-        self.m1.receive_policy_bundle_intake(intake)
+        LOCK_ON_END_POLICY.receive(
+            &self.m1,
+            &self.hub,
+            || self.m1.receive_policy_bundle_intake(intake),
+            || self.m1.lock_on_end_rule(),
+        )
     }
 
-    /// Host hook: evaluates one module against stored verified bundles.
     pub fn evaluate_policy_decision(
         &self,
         session_id: Option<u64>,
