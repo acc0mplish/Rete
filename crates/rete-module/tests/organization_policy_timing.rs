@@ -1,6 +1,10 @@
 //! Client-side organization policy timing across a mixed update and restore.
 
 mod common;
+#[path = "organization_policy_timing/exception_review.rs"]
+mod exception_review;
+#[path = "organization_policy_timing/exception_scope.rs"]
+mod exception_scope;
 #[path = "organization_policy_timing/fixture.rs"]
 mod fixture;
 

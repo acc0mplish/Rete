@@ -22,6 +22,7 @@
 mod bundle;
 pub(crate) mod cbor;
 mod evaluate;
+mod exception_review;
 mod fixture;
 mod store;
 mod verify;
@@ -37,6 +38,7 @@ pub use evaluate::{
     PolicyEvaluationRequest, PolicyKillDirective, PolicyModuleEvaluation, PolicyVerdict,
     bundle_read_only_kind,
 };
+pub use exception_review::{PolicyExceptionReview, PolicyExceptionReviewContext};
 pub use fixture::{
     BundleCase, FIXTURE_INFO_DEVICE, FIXTURE_INFO_ORG, FIXTURE_INFO_SERVER, FixtureCaseResult,
     FixtureError, FixtureKeyDerivation, KeyMaterial, PolicyFixtureCrypto, fixture_issuer,
