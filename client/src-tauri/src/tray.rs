@@ -12,7 +12,7 @@ use tauri::{AppHandle, Wry};
 
 use crate::Action;
 use crate::i18n::{self, Lang};
-use crate::status::{AppStatus, AwdlView};
+use crate::status::{AppStatus, AwdlView, ServicePhase};
 use crate::update::{UpdateProblem, UpdateState, UpdateStatus};
 use rete_link::ServerState;
 
@@ -153,19 +153,31 @@ fn host_known(st: &AppStatus) -> bool {
 
 /// 菜单第一行：控制码，或者现在为什么没有
 fn headline(st: &AppStatus, lang: Lang) -> String {
-    if !host_known(st) {
-        return match st.service {
-            Some(s) if !s.running => tray_text!(
+    if let Some(service) = st.service.filter(|s| !s.connected) {
+        return match service.phase {
+            ServicePhase::Stopped => tray_text!(
                 lang,
                 "Host service isn't running",
                 "호스트 서비스가 실행 중이 아닙니다"
             ),
-            Some(s) if s.elsewhere => tray_text!(
+            ServicePhase::Starting => {
+                tray_text!(lang, "Host service is starting…", "호스트 서비스 시작 중…")
+            }
+            ServicePhase::Elsewhere => tray_text!(
                 lang,
-                "The host runs for the other user at the screen",
-                "현재 화면을 사용 중인 다른 사용자의 호스트가 실행 중입니다"
+                "A different console session is active. Check Rete in that session.",
+                "다른 콘솔 세션이 활성 상태입니다. 해당 세션에서 Rete를 확인하세요."
             ),
-            _ => tray_text!(lang, "Host service is starting…", "호스트 서비스 시작 중…"),
+            ServicePhase::Unknown => tray_text!(
+                lang,
+                "Checking host service status…",
+                "호스트 서비스 상태 확인 중…"
+            ),
+            ServicePhase::NoConsole => tray_text!(
+                lang,
+                "Checking for an attached console session…",
+                "연결된 콘솔 세션 확인 중…"
+            ),
         };
     }
     match (&st.host.server, st.host.code) {
@@ -184,7 +196,10 @@ fn headline(st: &AppStatus, lang: Lang) -> String {
 
 /// 有要用户处理的事：菜单里提示，点一下打开主窗口（主窗口的主页上说明了怎么办）
 fn attention_label(st: &AppStatus, lang: Lang) -> Option<String> {
-    if st.service.is_some_and(|s| !s.connected && !s.running) {
+    if st
+        .service
+        .is_some_and(|s| !s.connected && s.phase == ServicePhase::Stopped)
+    {
         return Some(tray_text!(
             lang,
             "⚠ Host service is stopped. Open Rete",
@@ -559,45 +574,6 @@ mod tests {
     }
 
     #[test]
-    fn stopped_service_takes_priority_and_disconnection_hides_stale_pairing() {
-        let mut st = AppStatus::default();
-        st.host.pairing_locked = true;
-        st.service = Some(crate::status::ServiceStatus {
-            connected: false,
-            running: false,
-            elsewhere: false,
-            autostart: true,
-        });
-        st.missing_permissions = Some(crate::status::Permissions {
-            screen: true,
-            input: true,
-        });
-        assert_eq!(
-            attention_label(&st, Lang::En).as_deref(),
-            Some("⚠ Host service is stopped. Open Rete")
-        );
-        assert_eq!(
-            attention_label(&st, Lang::Ko).as_deref(),
-            Some("⚠ 호스트 서비스가 중지되었습니다. Rete 열기")
-        );
-
-        st.missing_permissions = None;
-        st.service.as_mut().unwrap().running = true;
-        assert_eq!(attention_label(&st, Lang::En), None);
-        assert_eq!(attention_label(&st, Lang::Ko), None);
-
-        st.service.as_mut().unwrap().connected = true;
-        assert_eq!(
-            attention_label(&st, Lang::En).as_deref(),
-            Some("⚠ Pairing is paused. Open Rete")
-        );
-        assert_eq!(
-            attention_label(&st, Lang::Ko).as_deref(),
-            Some("⚠ 페어링이 일시 중지되었습니다. Rete 열기")
-        );
-    }
-
-    #[test]
     fn missing_permission_labels_take_priority_over_paused_pairing() {
         let mut st = AppStatus::default();
         st.host.pairing_locked = true;
@@ -676,8 +652,7 @@ mod tests {
         // 没连上 Windows 服务时，即使还保留着上次的状态也不能切换。
         st.service = Some(crate::status::ServiceStatus {
             connected: false,
-            running: true,
-            elsewhere: false,
+            phase: ServicePhase::Starting,
             autostart: true,
         });
         assert!(toggles(&st, None, Lang::En).is_empty());
@@ -719,3 +694,7 @@ mod tests {
         assert!(toggles(&st, Some(&v), Lang::En)[0].action.is_none());
     }
 }
+
+#[cfg(test)]
+#[path = "tray_service_tests.rs"]
+mod service_tests;

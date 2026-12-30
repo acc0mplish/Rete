@@ -281,8 +281,8 @@ export interface TerminalChunk {
 export interface HostState {
   /** 本机有被控端（调试构建只当控制端时没有） */
   available: boolean;
-  /** Windows 安装版：系统服务里的被控端没在运行 / 正在启动 / 在屏幕前的另一个用户那里运行（这时下面的状态没有意义） */
-  runtime: "running" | "stopped" | "starting" | "elsewhere";
+  /** Host runtime in this session. Connection details apply when running. */
+  runtime: "running" | "stopped" | "starting" | "elsewhere" | "unknown" | "no-console";
   server: ServerState;
   /** 控制码（6 位数字，连上服务器时才有） */
   code: string | null;

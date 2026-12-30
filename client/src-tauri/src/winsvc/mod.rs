@@ -92,6 +92,8 @@ use windows::Win32::System::Threading::{
 };
 use windows::core::{HSTRING, PCWSTR, PWSTR, w};
 
+use crate::status::ServiceObservation as State;
+
 /// 系统服务的名称
 pub const SERVICE_NAME: &str = crate::build_info::SERVICE_IDENTIFIER;
 /// 开机启动托盘的注册表位置（为所有用户安装时在 HKLM 下，仅为当前用户安装时在 HKCU 下）
@@ -254,13 +256,15 @@ fn open_scm(access: u32) -> Result<Sc> {
 }
 
 /// 打开 Rete 服务；不存在时返回 `Ok(None)`
+/// Status polling treats pending deletion as unknown.
 fn open_service(access: u32) -> Result<Option<Sc>> {
     let scm = open_scm(SC_MANAGER_CONNECT)?;
     match unsafe { OpenServiceW(scm.0, &HSTRING::from(SERVICE_NAME), access) } {
         Ok(h) => Ok(Some(Sc(h))),
         Err(e)
             if e.code() == ERROR_SERVICE_DOES_NOT_EXIST.to_hresult()
-                || e.code() == ERROR_SERVICE_MARKED_FOR_DELETE.to_hresult() =>
+                || (access != SERVICE_QUERY_STATUS
+                    && e.code() == ERROR_SERVICE_MARKED_FOR_DELETE.to_hresult()) =>
         {
             Ok(None)
         }
@@ -268,20 +272,7 @@ fn open_service(access: u32) -> Result<Option<Sc>> {
     }
 }
 
-/// 服务的状态
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum State {
-    /// 没有安装（或者已经被卸载）
-    Missing,
-    /// 查询失败不能当作服务已停止，让托盘自行退出
-    Unknown,
-    Stopped,
-    Starting,
-    Running,
-    Stopping,
-}
-
-pub fn state() -> State {
+fn state() -> State {
     let svc = match open_service(SERVICE_QUERY_STATUS) {
         Ok(Some(svc)) => svc,
         Ok(None) => return State::Missing,
@@ -297,7 +288,7 @@ pub fn state() -> State {
         SERVICE_STOP_PENDING => State::Stopping,
         SERVICE_STOPPED => State::Stopped,
         // 暂停（不支持）等
-        _ => State::Running,
+        _ => State::Unknown,
     }
 }
 

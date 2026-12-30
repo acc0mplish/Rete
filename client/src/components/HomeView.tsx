@@ -7,7 +7,8 @@ import { problemText } from "../lib/messages";
 import { store, useStore } from "../lib/store";
 import { ConnectCard } from "./ConnectCard";
 import { DeviceList } from "./DeviceList";
-import { IconCheck, IconChevron, IconCopy, IconInfo, IconLock, IconMonitor, IconRefresh, IconShieldCheck, IconTerminal, IconWarn } from "./Icons";
+import { IconCheck, IconChevron, IconCopy, IconLock, IconMonitor, IconRefresh, IconShieldCheck, IconTerminal, IconWarn } from "./Icons";
+import { ServiceNotice } from "./ServiceNotice";
 import { PairingCode } from "./PairingCode";
 import { AccessToggle } from "./SettingsView";
 import { loadModuleEntry, type TerminalEntry } from "../modules/runtime";
@@ -91,6 +92,8 @@ function hostStatus(h: HostState | null): { tone: Tone; label: MsgKey } {
   if (!h) return { tone: "muted", label: "host.status.starting" };
   if (h.runtime === "stopped") return { tone: "bad", label: "host.status.stopped" };
   if (h.runtime === "starting") return { tone: "warn", label: "host.status.starting" };
+  if (h.runtime === "unknown") return { tone: "warn", label: "host.status.unknown" };
+  if (h.runtime === "no-console") return { tone: "warn", label: "host.status.noConsole" };
   if (h.runtime === "elsewhere") return { tone: "muted", label: "host.status.elsewhere" };
   if (h.server.state === "connected" && h.code) return { tone: "good", label: "host.status.online" };
   if (h.server.state === "disconnected") return { tone: "bad", label: "host.status.offline" };
@@ -139,32 +142,11 @@ function ThisDevice({ host }: { host: HostState | null }) {
     </section>
   );
 }
-/** 要本机的用户处理的问题：服务没运行、在别的用户那里、macOS 没给权限、Windows To Go */
 function HostAlerts({ host }: { host: HostState }) {
   const t = useT();
   return (
     <>
-      {host.runtime === "stopped" && (
-        <div className="alert bad" role="alert">
-          <IconWarn size={16} />
-          <span className="alert-text">{t("host.stopped")}</span>
-          <button className="primary-btn small" onClick={() => hostAction({ cmd: "startService" })}>
-            {t("host.startService")}
-          </button>
-        </div>
-      )}
-      {host.runtime === "starting" && (
-        <div className="alert" role="status">
-          <span className="spinner tiny" />
-          <span className="alert-text">{t("host.starting")}</span>
-        </div>
-      )}
-      {host.runtime === "elsewhere" && (
-        <div className="alert" role="status">
-          <IconInfo size={16} />
-          <span className="alert-text">{t("host.elsewhere")}</span>
-        </div>
-      )}
+      <ServiceNotice runtime={host.runtime} onStart={() => hostAction({ cmd: "startService" })} />
       {host.permissions && (!host.viewOnly || host.permissions.screen) && (
         <div className="alert warn stack" role="alert">
           <div className="alert-title">

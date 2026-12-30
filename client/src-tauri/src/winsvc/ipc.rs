@@ -45,7 +45,7 @@ use crate::host::HostCmd;
 use crate::host::gate::DesktopGate;
 #[cfg(not(feature = "test-no-terminal"))]
 use crate::host::terminal::{self, TerminalChunk};
-use crate::status::{HostStatus, ServiceStatus, StatusHub};
+use crate::status::{HostStatus, ServicePhase, ServiceStatus, StatusHub};
 
 /// 管道的访问权限：SYSTEM、管理员和创建者（OW，所有者）完全控制；交互登录的用户（IU）可以读写，
 /// 但没有 `FILE_CREATE_PIPE_INSTANCE`（0x12019b = 读 + 写数据，不含 FILE_APPEND_DATA），不能再开一个同名的
@@ -632,7 +632,8 @@ async fn run(
     #[cfg(not(feature = "test-no-terminal"))] mut reads: mpsc::Receiver<TerminalRead>,
     on_stopped: impl FnOnce() + Send + 'static,
 ) {
-    let name = pipe_name(my_session());
+    let local = my_session();
+    let name = pipe_name(local);
     let mut seen_running = false;
     // 断开期间选的界面和更新偏好：连上之后先发，不然就没记进配置文件
     let mut lang = None;
@@ -659,6 +660,7 @@ async fn run(
                     s.host = HostStatus::default();
                     if let Some(svc) = &mut s.service {
                         svc.connected = false;
+                        svc.phase = ServicePhase::Unknown;
                     }
                 });
             }
@@ -682,7 +684,7 @@ async fn run(
             (super::state(), unsafe { WTSGetActiveConsoleSessionId() })
         })
         .await
-        .unwrap_or((super::State::Running, my_session()));
+        .unwrap_or((super::State::Unknown, 0));
         if seen_running
             && matches!(state, super::State::Missing | super::State::Stopped)
             && !super::QUITTING.load(std::sync::atomic::Ordering::Acquire)
@@ -691,18 +693,14 @@ async fn run(
             on_stopped();
             return;
         }
-        let running = matches!(state, super::State::Running | super::State::Starting);
+        let phase = state.phase(local, console);
         hub.send_if_modified(|s| {
             let Some(svc) = &mut s.service else {
                 return false;
             };
-            let before = *svc;
-            if state != super::State::Unknown {
-                svc.running = running;
-            }
-            // 被控端只在控制台会话（物理屏幕前的那个）里运行
-            svc.elsewhere = console != my_session();
-            *svc != before
+            let changed = svc.phase != phase;
+            svc.phase = phase;
+            changed
         });
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
@@ -814,8 +812,7 @@ async fn talk(
                     s.host = st.host;
                     s.service = Some(ServiceStatus {
                         connected: true,
-                        running: true,
-                        elsewhere: false,
+                        phase: ServicePhase::Unknown,
                         autostart: st.autostart,
                     });
                 });

@@ -121,6 +121,8 @@ mod single_instance;
 #[cfg(not(feature = "profile-agent"))]
 pub mod module_gate;
 pub mod status;
+#[cfg(test)]
+mod status_service_tests;
 #[cfg_attr(
     all(feature = "profile-controller", not(feature = "profile-agent")),
     path = "module_gate/controller_sysinfo.rs"
@@ -2140,8 +2142,7 @@ fn start_service_link(app: &AppHandle, hub: &StatusHub) -> Hosting {
     hub.send_modify(|s| {
         s.service = Some(status::ServiceStatus {
             connected: false,
-            running: false,
-            elsewhere: false,
+            phase: status::ServicePhase::Unknown,
             autostart: config::settings().autostart,
         })
     });

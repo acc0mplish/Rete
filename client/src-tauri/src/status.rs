@@ -117,15 +117,50 @@ impl Default for HostStatus {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServiceObservation {
+    /// 没有安装（或者已经被卸载）
+    Missing,
+    /// 查询失败不能当作服务已停止，让托盘自行退出
+    Unknown,
+    Stopped,
+    Starting,
+    Running,
+    Stopping,
+}
+
+impl ServiceObservation {
+    pub fn phase(self, local: u32, console: u32) -> ServicePhase {
+        use ServicePhase::*;
+        match self {
+            _ if matches!(local, 0 | u32::MAX) || console == 0 => Unknown,
+            Self::Unknown | Self::Stopping => Unknown,
+            Self::Missing | Self::Stopped => Stopped,
+            Self::Starting => Starting,
+            Self::Running if console == u32::MAX => NoConsole,
+            Self::Running if console != local => Elsewhere,
+            Self::Running => Starting,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServicePhase {
+    Unknown,
+    Stopped,
+    Starting,
+    /// A different console is active. Its host state is unknown.
+    Elsewhere,
+    NoConsole,
+}
+
 /// Windows 安装版：系统服务里的被控端
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ServiceStatus {
     /// 托盘连上了服务里的被控端（没连上时 [`AppStatus::host`] 没有意义）
     pub connected: bool,
-    /// 服务在运行（没连上的话：被控端正在启动，或者在另一个用户的会话里）
-    pub running: bool,
-    /// 本会话不是控制台会话：被控端在屏幕前的另一个用户那里运行（快速切换用户、远程桌面）
-    pub elsewhere: bool,
+    /// Used only while disconnected from the local agent.
+    pub phase: ServicePhase,
     /// 开机自动启动
     pub autostart: bool,
 }
@@ -164,8 +199,7 @@ pub fn new_hub() -> StatusHub {
 pub struct HostView {
     /// 本机有被控端（调试构建只当控制端时没有：主窗口里不显示"本机"）
     pub available: bool,
-    /// 被控端在不在运行：`running`；Windows 安装版的服务没在运行 `stopped`、正在启动 `starting`、
-    /// 在屏幕前的另一个用户那里运行 `elsewhere`（这三种时下面的状态没有意义）
+    /// Local host runtime or disconnected service phase. Only "running" has host data.
     pub runtime: &'static str,
     pub server: ServerState,
     /// 控制码（6 位数字，连上服务器时才有）
@@ -245,13 +279,19 @@ pub struct Permissions {
 impl HostView {
     /// `hosting`：本机有被控端（本进程里的，或者 Windows 安装版服务里的）
     pub fn of(st: &AppStatus, hosting: bool) -> Self {
-        let h = &st.host;
-        let runtime = match st.service {
-            Some(s) if s.connected => "running",
-            Some(s) if !s.running => "stopped",
-            Some(s) if s.elsewhere => "elsewhere",
-            Some(_) => "starting",
+        let disconnected = st.service.filter(|s| !s.connected);
+        let runtime = match disconnected.map(|s| s.phase) {
             None => "running",
+            Some(ServicePhase::Unknown) => "unknown",
+            Some(ServicePhase::Stopped) => "stopped",
+            Some(ServicePhase::Starting) => "starting",
+            Some(ServicePhase::Elsewhere) => "elsewhere",
+            Some(ServicePhase::NoConsole) => "no-console",
+        };
+        let h = if disconnected.is_some() {
+            &HostStatus::default()
+        } else {
+            &st.host
         };
         let code = match (&h.server, h.code) {
             (ServerState::Connected, Some(c)) => Some(format!("{c:06}")),
