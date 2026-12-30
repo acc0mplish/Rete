@@ -4,9 +4,7 @@ import { createRoomControlTimeline } from "./room-control-timeline.mjs";
 import { createRoomReceipts } from "./room-receipts.mjs";
 
 // Keep the synthetic registry aligned with the five room gates in #119.
-const GATE_KEYS = Object.freeze([
-  "includedInBuild", "enabled", "organizationAllows", "entitled", "supportsViewOnly",
-]);
+const GATE_KEYS = Object.freeze(["includedInBuild", "enabled", "organizationAllows", "entitled", "supportsViewOnly"]);
 function gatesAllow(gates) {
   try {
     const snapshot = GATE_KEYS.map(key => gates?.[key]);
@@ -28,8 +26,7 @@ export function openSyntheticRoomControl({ hostOptIn, gates, hostApprovalKey, cl
   const retired = new WeakSet();
   const receipts = createRoomReceipts();
   const timeline = createRoomControlTimeline();
-  let generation = 0, lastTime = 0;
-  let owner;
+  let generation = 0, lastTime = 0, owner;
   let closed = false, refreshing = false, sampling = false;
   function advance(event) {
     generation += 1;
@@ -42,9 +39,7 @@ export function openSyntheticRoomControl({ hostOptIn, gates, hostApprovalKey, cl
   }
   function close(event) {
     if (closed) return;
-    closed = true;
-    transition(undefined, event);
-    members.clear();
+    closed = true; transition(undefined, event); members.clear();
     receipts.record(event, generation);
   }
   function currentReader(viewer) {
@@ -125,9 +120,11 @@ export function openSyntheticRoomControl({ hostOptIn, gates, hostApprovalKey, cl
     if (owner && owner.expiresAt <= at) return expireOwner();
     return snapshot.accepted ? at : undefined;
   }
-  function expireOwner() {
-    transition(undefined, "expired");
-    advance("expired");
+  function expireOwner() { transition(undefined, "expired"); advance("expired"); }
+  function demoteAll() {
+    if (refresh() === undefined) return false;
+    transition(undefined, "revoked"); advance("revoked");
+    return !closed;
   }
   function authoritySnapshot(candidate, slot) {
     try {
@@ -191,6 +188,8 @@ export function openSyntheticRoomControl({ hostOptIn, gates, hostApprovalKey, cl
       if (!gatesAllow(nextGates)) closeNow("gate-denied");
       else refresh();
     },
+    demoteAll,
+    demote: demoteAll,
     close: () => closeNow("host-closed"),
     admitTestAction(membership, sequence) {
       if (refreshing) {
@@ -202,13 +201,7 @@ export function openSyntheticRoomControl({ hostOptIn, gates, hostApprovalKey, cl
       const allowed = now !== undefined && owner !== undefined && owner.membership === membership;
       return timeline.admit(membership, sequence, lastTime, allowed);
     },
-    timeline(membership) {
-      refresh();
-      return timeline.read(membership);
-    },
-    history() {
-      refresh();
-      return receipts.read();
-    },
+    timeline(membership) { refresh(); return timeline.read(membership); },
+    history() { refresh(); return receipts.read(); },
   });
 }
