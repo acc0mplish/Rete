@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { createSupportChannel } from './support-channel.mjs'
 import { createSupportConsent } from './support-consent.mjs'
 import { createSupportEvidence } from './support-evidence.mjs'
+import { createSessionQualityRead } from './support-quality.mjs'
 import { createSupportHostLifecycle } from './support-host-lifecycle.mjs'
 import { createSupportScope } from './support-scope.mjs'
 import { createSupportTermination } from './support-termination.mjs'
@@ -20,7 +21,7 @@ function validTime(value) {
 }
 
 export function createSyntheticSupport({
-  db, organizationId, generation, sessions, independentHost = false, now = Date.now, monotonicNow = monotonicMilliseconds,
+  db, organizationId, generation, sessions, independentHost = false, now = Date.now, monotonicNow = monotonicMilliseconds, readQuality,
 }) {
   const scope = createSupportScope({ organizationId, generation, sessions })
   const evidence = createSupportEvidence(db, organizationId, generation, scope.sessions)
@@ -85,6 +86,7 @@ export function createSyntheticSupport({
     ? createSupportHostLifecycle({ api, settleIndependent, channel, scope, evidence, read, generation, organizationId })
     : {}
   return {
+    readSessionQuality: createSessionQualityRead({ scope, evidence, clock, read, readQuality }),
     ...consent,
     ...channel.api,
     ...api,

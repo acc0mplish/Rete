@@ -8,7 +8,7 @@ import {
 } from './support-authorization.mjs'
 
 export function createSupportAssignment({
-  db, registry, organizationId, synthetic, verifyContext, resolveTarget, now, monotonicNow,
+  db, registry, organizationId, synthetic, verifyContext, resolveTarget, now, monotonicNow, readQuality,
 }) {
   if (synthetic !== true || typeof verifyContext !== 'function' || typeof resolveTarget !== 'function') forbidden()
   let command, review
@@ -45,7 +45,6 @@ export function createSupportAssignment({
   const byClaim = db.prepare('SELECT * FROM support_assignment_claim WHERE binding = ? AND revision = ?')
   const add = db.prepare('INSERT INTO support_assignment_claim (id, binding, device_id, revision, pin) VALUES (?, ?, ?, ?, ?)')
   const released = db.prepare('UPDATE support_assignment_claim SET stopped = 1 WHERE id = ? AND stopped = 0')
-
   function checkStopCommand(pin, input) {
     const row = auth.row.get(pin.binding)
     if (!row || supportRevision(row) !== input.revision || !row.revoked || row.host_stop ||
@@ -118,7 +117,6 @@ export function createSupportAssignment({
       command = undefined
     }
   }
-
   function reviewed(operation, begin) {
     if (review || command) stale()
     return supportTransaction(db, () => {
@@ -148,8 +146,7 @@ export function createSupportAssignment({
       if (stopCommand) checkStopCommand(pin, stopCommand)
     })
     const support = createSyntheticSupport({
-      db: guarded,
-      organizationId, generation, now, monotonicNow,
+      db: guarded, organizationId, generation, now, monotonicNow, readQuality,
       sessions: [{
         id, siteId: pin.site, operatorId: pin.operatorId, hostId: target.hostId,
         userId: target.userId, transport: target.transport,
@@ -172,7 +169,10 @@ export function createSupportAssignment({
     mutate: (principal, input) => mutate(principal, input),
     listReviewed: (principal, site) => reviewed(() => queue.listReviewed(principal, site), 'BEGIN'),
     mutateReviewed: (principal, input) => reviewed(() => mutate(principal, input, undefined, undefined, true)),
-
+    async readSessionQuality(principal, id) {
+      const { support, operator } = evidence(principal, id, 'operator')
+      return support.readSessionQuality(operator, id)
+    },
     requestConsent(principal, id, action) {
       return consent(principal, id, 'operator', (support, actor) => support.requestConsent(actor, id, action))
     },
