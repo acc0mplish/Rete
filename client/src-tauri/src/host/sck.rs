@@ -22,7 +22,8 @@ use objc2_screen_capture_kit::{
     SCStreamDelegate, SCStreamOutput, SCStreamOutputType, SCWindow,
 };
 
-/// ScreenCaptureKit 的异步调用最多等这么久
+use super::macos::operation::{Observer, SckFailure, error_code, wait_for_sck};
+
 const TIMEOUT: Duration = Duration::from_secs(5);
 
 /// 让系统登记屏幕录制请求。只查询可共享内容，不读取结果，也不启动采集流。
@@ -63,19 +64,13 @@ impl Sample {
     }
 }
 
-/// 错误的英文说明：只有错误域和错误码，不含操作系统按本机语言给出的文字（会发给控制端，见 `wire_detail`）。
-/// 本地化的说明只写进日志。
-pub fn error_code(e: &NSError) -> String {
-    tracing::debug!("ScreenCaptureKit error: {}", e.localizedDescription());
-    format!("{} {}", e.domain(), e.code())
-}
-
 type OnSample = Box<dyn Fn(&CMSampleBuffer, SCStreamOutputType) + Send + Sync>;
 type OnStop = Box<dyn Fn(String) + Send + Sync>;
 
 pub struct Handlers {
     on_sample: OnSample,
     on_stop: OnStop,
+    observer: Option<Observer<'static>>,
 }
 
 define_class!(
@@ -102,7 +97,9 @@ define_class!(
     unsafe impl SCStreamDelegate for StreamOutput {
         #[unsafe(method(stream:didStopWithError:))]
         fn stream_did_stop(&self, _stream: &SCStream, error: &NSError) {
-            (self.ivars().on_stop)(error_code(error));
+            let handlers = self.ivars();
+            let failure = SckFailure::from_error(error, handlers.observer.is_some());
+            (handlers.on_stop)(failure.report_stop(handlers.observer));
         }
     }
 );
@@ -118,20 +115,29 @@ impl StreamOutput {
 pub struct Target {
     display: Retained<SCDisplay>,
     excluded: Retained<NSArray<SCWindow>>,
+    observer: Option<Observer<'static>>,
 }
 
 /// ScreenCaptureKit 里与某个 CoreGraphics 显示器对应的对象。`exclude`：采集时要去掉的窗口（窗口编号，
 /// 防窥模式的黑窗口），都得在 ScreenCaptureKit 列出的窗口里（这时连不在屏幕上的窗口也列出来：睡着的显示器上的
 /// 也要找得到）；还没列出来就报错，过一会儿再来
 pub fn shareable_display(id: u32, exclude: &[u32]) -> Result<Target> {
-    let (tx, rx) = mpsc::channel::<Result<Handoff<Retained<SCShareableContent>>, String>>();
+    find_display(id, exclude, None)
+}
+pub(super) fn find_display(
+    id: u32,
+    exclude: &[u32],
+    observer: Option<Observer<'static>>,
+) -> Result<Target> {
+    let observe = observer.is_some();
+    let (tx, rx) = mpsc::channel();
     let block = RcBlock::new(
         move |content: *mut SCShareableContent, error: *mut NSError| {
             let r = match unsafe { Retained::retain(content) } {
                 Some(c) => Ok(Handoff(c)),
                 None => Err(unsafe { error.as_ref() }
-                    .map(error_code)
-                    .unwrap_or_else(|| "unknown error".into())),
+                    .map(|e| SckFailure::from_error(e, observe))
+                    .unwrap_or_else(|| SckFailure::other("unknown error"))),
             };
             let _ = tx.send(r);
         },
@@ -146,7 +152,10 @@ pub fn shareable_display(id: u32, exclude: &[u32]) -> Result<Target> {
     let content = rx
         .recv_timeout(TIMEOUT)
         .map_err(|_| anyhow!("ScreenCaptureKit didn't respond in time"))?
-        .map_err(|e| anyhow!("can't list the screens (SCShareableContent: {e})"))?
+        .map_err(|e| {
+            let detail = e.report(observer);
+            anyhow!("can't list the screens (SCShareableContent: {detail})")
+        })?
         .0;
     let displays = unsafe { content.displays() };
     let display = (0..displays.count())
@@ -170,6 +179,7 @@ pub fn shareable_display(id: u32, exclude: &[u32]) -> Result<Target> {
     Ok(Target {
         display,
         excluded: NSArray::from_retained_slice(&excluded),
+        observer,
     })
 }
 
@@ -195,6 +205,7 @@ impl Stream {
         let output = StreamOutput::new(Handlers {
             on_sample: Box::new(on_sample),
             on_stop: Box::new(on_stop),
+            observer: target.observer,
         });
         let queue = DispatchQueue::new(label, None);
         let stream = unsafe {
@@ -220,8 +231,10 @@ impl Stream {
             }
             .map_err(|e| anyhow!("SCStream addStreamOutput failed: {}", error_code(&e)))?;
         }
-        wait(|done| unsafe { stream.startCaptureWithCompletionHandler(Some(done)) })
-            .map_err(|e| anyhow!("can't start ScreenCaptureKit capture ({e})"))?;
+        wait_for_sck(TIMEOUT, target.observer, |done| unsafe {
+            stream.startCaptureWithCompletionHandler(Some(done))
+        })
+        .map_err(|e| anyhow!("can't start ScreenCaptureKit capture ({e})"))?;
         Ok(Self {
             stream,
             _output: output,
@@ -241,24 +254,11 @@ impl Stream {
 impl Drop for Stream {
     fn drop(&mut self) {
         let stream = &self.stream;
-        if let Err(e) = wait(|done| unsafe { stream.stopCaptureWithCompletionHandler(Some(done)) })
-        {
+        if let Err(e) = wait_for_sck(TIMEOUT, None, |done| unsafe {
+            stream.stopCaptureWithCompletionHandler(Some(done))
+        }) {
             tracing::debug!("stopping ScreenCaptureKit capture: {e}");
         }
-    }
-}
-
-/// 调用一个带完成回调的异步方法并等待结果。
-fn wait(call: impl FnOnce(&block2::DynBlock<dyn Fn(*mut NSError)>)) -> Result<(), String> {
-    let (tx, rx) = mpsc::channel::<Option<String>>();
-    let block = RcBlock::new(move |e: *mut NSError| {
-        let _ = tx.send(unsafe { e.as_ref() }.map(error_code));
-    });
-    call(&block);
-    match rx.recv_timeout(TIMEOUT) {
-        Ok(None) => Ok(()),
-        Ok(Some(e)) => Err(e),
-        Err(_) => Err("timed out".into()),
     }
 }
 

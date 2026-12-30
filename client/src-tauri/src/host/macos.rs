@@ -60,6 +60,7 @@ pub struct Permissions {
 
 #[path = "macos_access.rs"]
 mod access;
+pub(crate) use access::operation;
 pub use access::permissions;
 
 /// 能否采集屏幕和系统声音
@@ -178,7 +179,6 @@ impl std::fmt::Display for PermissionDenied {
 }
 
 impl std::error::Error for PermissionDenied {}
-
 pub fn check_screen_permission() -> Result<()> {
     if !screen_allowed() {
         return Err(PermissionDenied.into());

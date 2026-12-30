@@ -16,7 +16,6 @@
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
-
 use rete_proto::session::CursorShape;
 use anyhow::{Context, Result, anyhow, bail};
 use objc2::rc::{Retained, autoreleasepool};
@@ -38,6 +37,7 @@ use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_screen_capture_kit::{SCFrameStatus, SCStreamConfiguration, SCStreamOutputType};
 
 use super::{CaptureUpdate, Capturer, Frame, FramePool};
+use crate::host::macos::operation::{Attempt, Evidence, SCREEN_CAPTURE};
 use crate::host::macos::{self, Display};
 use crate::host::sck::{self, Sample};
 use crate::host::{power, virtual_display};
@@ -51,7 +51,6 @@ const CURSOR_POLL: Duration = Duration::from_millis(50);
 /// 编码线程会拿着几帧（上一帧要留着补画质、重发关键帧，几个会话各拿各的），
 /// 拿着的画面系统不能复用：多留几个空位（最多 8）
 const QUEUE_DEPTH: isize = 7;
-
 /// GPU 上的一帧：系统缩放好的 NV12（BT.709 有限范围，IOSurface），尺寸就是编码尺寸，原样交给 VideoToolbox。
 ///
 /// 画面属于系统的缓冲池，拿着它系统就不能复用（见 [`QUEUE_DEPTH`]）：所以这种帧不放进帧缓冲池。
@@ -123,6 +122,7 @@ struct InboxState {
 }
 
 pub struct SckCapturer {
+    attempt: Attempt<'static>,
     index: u8,
     display: Display,
     /// 见 [`super::next_source`]
@@ -145,7 +145,6 @@ pub struct SckCapturer {
     /// 重建采集器（打开着的流停在旧的缩放比例上，换回了 HiDPI 也还是 1x 的糊画面）
     vd_mode: Option<u64>,
 }
-
 fn frame_interval(fps: u8) -> CMTime {
     unsafe { CMTime::new(1, fps.max(1) as i32) }
 }
@@ -171,7 +170,9 @@ impl SckCapturer {
         let covers = virtual_display::cover_generation();
         let vd_mode =
             virtual_display::pixels(display.id).map(|_| virtual_display::mode_generation());
-        let target = sck::shareable_display(display.id, &virtual_display::cover_windows())?;
+        let attempt = SCREEN_CAPTURE.begin();
+        let covers_to_exclude = virtual_display::cover_windows();
+        let target = sck::find_display(display.id, &covers_to_exclude, Some(attempt.observer()))?;
         let (w, h) = crate::host::encoder::target_size(display.width, display.height, max_short);
         let config = unsafe {
             let c = SCStreamConfiguration::new();
@@ -213,20 +214,20 @@ impl SckCapturer {
                 stop.cv.notify_all();
             },
         )?;
-        // 注意：tracing 的宏里 `display` 是它自己的函数名，变量换个名字
-        let d = &display;
+        let captured_display = &display;
         tracing::info!(
             screen = index,
-            id = d.id,
-            w = d.width,
-            h = d.height,
-            scale = d.scale(),
+            id = captured_display.id,
+            w = captured_display.width,
+            h = captured_display.height,
+            scale = captured_display.scale(),
             output_w = w,
             output_h = h,
             ?locked,
             "ScreenCaptureKit capture opened"
         );
         Ok(Self {
+            attempt,
             index,
             display,
             source: super::next_source(),
@@ -244,7 +245,6 @@ impl SckCapturer {
             vd_mode,
         })
     }
-
     fn frame(&self, sb: &CMSampleBuffer) -> Result<Arc<Frame>> {
         let pb = unsafe { sb.image_buffer() }.ok_or_else(|| anyhow!("the frame has no image"))?;
         if CVPixelBufferGetPixelFormatType(&pb) != kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange {
@@ -334,11 +334,12 @@ impl Capturer for SckCapturer {
                 update.drawn = Some(frame.clone());
             }
             update.frame = Some(frame);
-            self.first = false;
+            if std::mem::take(&mut self.first) {
+                self.attempt.record(Evidence::Confirmed);
+            }
         }
         Ok(update)
     }
-
     fn set_fps(&mut self, fps: u8) {
         if fps != self.fps {
             self.fps = fps;
@@ -438,7 +439,6 @@ fn unpremultiply(rgba: &mut [u8]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
     fn unpremultiplies() {
         let mut px = [255, 0, 0, 255, 0x80, 0x80, 0x80, 0x80, 0, 0, 0, 0];

@@ -241,7 +241,7 @@ objc2-core-video = { version = "0.3", default-features = false, features = [
   "std", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVPixelBufferPool", "CVReturn",
 ] }
 objc2-screen-capture-kit = { version = "0.3", default-features = false, features = [
-  "std", "SCShareableContent", "SCStream", "block2", "dispatch2", "objc2-core-foundation",
+  "std", "SCError", "SCShareableContent", "SCStream", "block2", "dispatch2", "objc2-core-foundation",
   "objc2-core-graphics", "objc2-core-media",
 ] }
 # 登录时自动启动（SMAppService，见 src/login_item.rs）

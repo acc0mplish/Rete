@@ -1,5 +1,8 @@
 use super::{Permissions, input_allowed, screen_allowed};
 
+#[path = "macos_operation.rs"]
+pub(crate) mod operation;
+
 #[path = "macos_readiness.rs"]
 pub(crate) mod readiness;
 
@@ -11,7 +14,15 @@ mod fixture;
 mod tests;
 
 pub fn permissions() -> Permissions {
-    sample(screen_allowed, input_allowed)
+    operation_permissions(&operation::SCREEN_CAPTURE, screen_allowed, input_allowed)
+}
+
+fn operation_permissions(
+    capture: &operation::ScreenCapture,
+    screen: impl FnOnce() -> bool,
+    input: impl FnOnce() -> bool,
+) -> Permissions {
+    sample(|| capture.allowed(screen()), input)
 }
 
 fn sample(screen: impl FnOnce() -> bool, input: impl FnOnce() -> bool) -> Permissions {
