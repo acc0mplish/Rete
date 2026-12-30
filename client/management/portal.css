@@ -1922,3 +1922,782 @@ html[data-rete-portal-theme="light"] body {
     animation-iteration-count: 1 !important;
   }
 }
+
+/* --------------------------------------------------------------------------
+   Admin console parity (AdminView · AdminSidebar · AdminInspector)
+   Overrides only; every rule stays scoped to the opt-in .rete-portal root.
+   Geometry and density follow reference/src/components/AdminSidebar.tsx:
+   224px rail (56–64px collapsed), 36px nav rows, compact hairline tables,
+   56px toolbar, 560px inspector with sticky header/footer.
+   -------------------------------------------------------------------------- */
+
+.rete-portal .rete-ms {
+  grid-template-columns: 224px minmax(0, 1fr);
+}
+
+.rete-portal .rete-ms:is([data-collapsed="true"], [data-expanded="false"], .is-collapsed, .rete-ms--collapsed) {
+  grid-template-columns: 64px minmax(0, 1fr);
+}
+
+.rete-portal .rete-ms-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 12px 0;
+  overflow: visible;
+  background: var(--rp-sidebar);
+  border-right: 1px solid var(--rp-line);
+  box-shadow: inset -1px 0 0 var(--rp-hairline);
+}
+
+/* Sidebar brand + workspace card */
+.rete-portal .rete-ms-brand {
+  margin: 2px 0 6px;
+  padding: 0 4px;
+  min-height: 40px;
+  align-items: center;
+  gap: 10px;
+}
+
+.rete-portal .rete-ms-brand svg {
+  width: 32px;
+  height: 32px;
+}
+
+.rete-portal .rete-ms-brand strong {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+
+.rete-portal .rete-ms-workspace {
+  margin-bottom: 2px;
+  padding: 8px 10px;
+  border-radius: 9px;
+}
+
+/* Sidebar grouped navigation: compact 36px rows, 12px radius, subtle states */
+.rete-portal .rete-ms-nav {
+  gap: 3px;
+  width: 100%;
+}
+
+.rete-portal .rete-ms-nav a {
+  min-height: 36px;
+  padding: 6px 10px;
+  gap: 12px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--rp-text-2);
+  font-size: 13.5px;
+  font-weight: 500;
+  letter-spacing: -0.005em;
+  line-height: 1.35;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.rete-portal .rete-ms-nav a svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  color: var(--rp-muted);
+  transition: color 140ms ease;
+}
+
+.rete-portal .rete-ms-nav a:hover {
+  background: color-mix(in srgb, var(--rp-text) 5%, transparent);
+  border-color: transparent;
+  color: var(--rp-text);
+}
+
+.rete-portal .rete-ms-nav a:hover svg {
+  color: var(--rp-text);
+}
+
+.rete-portal .rete-ms-nav a[aria-current="page"] {
+  background: color-mix(in srgb, var(--rp-text) 9%, transparent);
+  border-color: transparent;
+  color: var(--rp-text);
+  font-weight: 600;
+  box-shadow: var(--rp-inset);
+}
+
+.rete-portal .rete-ms-nav a[aria-current="page"] svg {
+  color: var(--rp-text);
+}
+
+/* Yellow edge indicator rendered outside the rounded row, as in AdminSidebar */
+.rete-portal .rete-ms-nav a[aria-current="page"]::before {
+  left: -12px;
+  top: 50%;
+  bottom: auto;
+  width: 3.5px;
+  height: 24px;
+  border-radius: 2px;
+  background: var(--rp-yellow);
+  box-shadow: 0 0 10px var(--rp-yellow-line);
+  transform: translateY(-50%);
+}
+
+.rete-portal .rete-ms-nav a[aria-current="page"]:hover {
+  background: color-mix(in srgb, var(--rp-text) 11%, transparent);
+}
+
+.rete-portal :is(.rete-ms-nav-group-label, .rete-ms-nav__label, .rete-ms-nav-label, .admin-nav__group-label, .admin-nav-group-label, .admin-nav-label) {
+  padding: 2px 10px 4px;
+  color: var(--rp-faint);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  line-height: 1.4;
+}
+
+.rete-portal :is(.rete-ms-nav-group, .rete-ms-nav__group, .admin-nav-group, .admin-nav__group) + :is(.rete-ms-nav-group, .rete-ms-nav__group, .admin-nav-group, .admin-nav__group) {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--rp-line);
+}
+
+/* Sidebar quick launchers + bottom settings bar */
+.rete-portal :is(.rete-ms-sidebar__links, .rete-ms-sidebar-links, .rete-ms-quick, .admin-sidebar__links, .admin-sidebar-links) {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--rp-line);
+}
+
+.rete-portal :is(.rete-ms-sidebar__links, .rete-ms-sidebar-links, .rete-ms-quick, .admin-sidebar__links, .admin-sidebar-links) :is(a, button) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--rp-line);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--rp-panel) 55%, transparent);
+  color: var(--rp-text-2);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.rete-portal :is(.rete-ms-sidebar__links, .rete-ms-sidebar-links, .rete-ms-quick, .admin-sidebar__links, .admin-sidebar-links) :is(a, button):hover {
+  background: var(--rp-panel-hover);
+  border-color: var(--rp-yellow-line);
+  color: var(--rp-text);
+}
+
+.rete-portal :is(.rete-ms-sidebar__footer, .rete-ms-sidebar-footer, .rete-ms-sidebar__foot, .admin-sidebar__footer, .admin-sidebar-footer) {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  margin: auto -12px 0;
+  padding: 0 12px;
+  border-top: 1px solid var(--rp-line);
+  background: color-mix(in srgb, var(--rp-panel) 55%, transparent);
+}
+
+.rete-portal :is(.rete-ms-sidebar__footer, .rete-ms-sidebar-footer, .rete-ms-sidebar__foot, .admin-sidebar__footer, .admin-sidebar-footer) :is(a, button) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--rp-text-2);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.rete-portal :is(.rete-ms-sidebar__footer, .rete-ms-sidebar-footer, .rete-ms-sidebar__foot, .admin-sidebar__footer, .admin-sidebar-footer) :is(a, button):is(:hover, [aria-current="page"]) {
+  background: color-mix(in srgb, var(--rp-text) 9%, transparent);
+  color: var(--rp-text);
+  font-weight: 600;
+}
+
+/* Collapsed icon rail (56–64px) */
+.rete-portal .rete-ms-sidebar:is([data-collapsed="true"], [data-expanded="false"], .is-collapsed, .rete-ms-sidebar--collapsed),
+.rete-portal .rete-ms:is([data-collapsed="true"], [data-expanded="false"], .is-collapsed, .rete-ms--collapsed) .rete-ms-sidebar {
+  align-items: center;
+  padding-inline: 8px;
+}
+
+.rete-portal .rete-ms-sidebar:is([data-collapsed="true"], [data-expanded="false"], .is-collapsed, .rete-ms-sidebar--collapsed) :is(.rete-ms-workspace, .rete-ms-brand span),
+.rete-portal .rete-ms:is([data-collapsed="true"], [data-expanded="false"], .is-collapsed, .rete-ms--collapsed) .rete-ms-sidebar :is(.rete-ms-workspace, .rete-ms-brand span) {
+  display: none;
+}
+
+.rete-portal .rete-ms-sidebar:is([data-collapsed="true"], [data-expanded="false"], .is-collapsed, .rete-ms-sidebar--collapsed) :is(.rete-ms-brand, .rete-ms-nav a, .rete-ms-sidebar__links :is(a, button)),
+.rete-portal .rete-ms:is([data-collapsed="true"], [data-expanded="false"], .is-collapsed, .rete-ms--collapsed) .rete-ms-sidebar :is(.rete-ms-brand, .rete-ms-nav a, .rete-ms-sidebar__links :is(a, button)) {
+  justify-content: center;
+  padding-inline: 0;
+}
+
+.rete-portal .rete-ms-sidebar:is([data-collapsed="true"], [data-expanded="false"], .is-collapsed, .rete-ms-sidebar--collapsed) .rete-ms-nav a,
+.rete-portal .rete-ms:is([data-collapsed="true"], [data-expanded="false"], .is-collapsed, .rete-ms--collapsed) .rete-ms-nav a {
+  gap: 0;
+  font-size: 0;
+}
+
+.rete-portal .rete-ms-sidebar:is([data-collapsed="true"], [data-expanded="false"], .is-collapsed, .rete-ms-sidebar--collapsed) .rete-ms-nav a::before,
+.rete-portal .rete-ms:is([data-collapsed="true"], [data-expanded="false"], .is-collapsed, .rete-ms--collapsed) .rete-ms-nav a::before {
+  left: -8px;
+}
+
+/* Admin toolbar: 56px, hairline bottom border, compact controls */
+.rete-portal .rete-ms-toolbar {
+  min-height: 56px;
+  padding: 8px 20px;
+  gap: 8px 14px;
+  border-bottom: 1px solid var(--rp-line);
+  background: color-mix(in srgb, var(--rp-canvas) 86%, transparent);
+  backdrop-filter: blur(16px) saturate(140%);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  box-shadow: 0 1px 0 var(--rp-hairline);
+}
+
+.rete-portal .rete-ms-actions button,
+.rete-portal :is(.admin-toolbar, .admin-toolbar__actions) :is(button, a) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--rp-line);
+  border-radius: 7px;
+  background: var(--rp-panel-raised);
+  color: var(--rp-text-2);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+  text-decoration: none;
+  white-space: nowrap;
+  box-shadow: var(--rp-inset);
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.rete-portal .rete-ms-actions button:hover,
+.rete-portal :is(.admin-toolbar, .admin-toolbar__actions) :is(button, a):hover {
+  background: var(--rp-panel-hover);
+  border-color: var(--rp-line-strong);
+  color: var(--rp-text);
+}
+
+.rete-portal :is(.admin-toolbar, .admin-toolbar__title, .admin-view__header, .admin-header) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  min-height: 56px;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--rp-line);
+  color: var(--rp-text);
+}
+
+.rete-portal :is(.admin-toolbar, .admin-view__header, .admin-header) h1,
+.rete-portal :is(.admin-toolbar__title, .admin-view__title) strong {
+  margin: 0;
+  color: var(--rp-text);
+  font-family: var(--rp-font);
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  line-height: 1.3;
+}
+
+/* Tables & rows (admin aliases mirror the existing rm-list table scale) */
+.rete-portal :is(.admin-table-wrap, .admin-table-scroll, .rm-list-table-wrap) {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.rete-portal :is(.admin-table, .rete-admin-table, .admin-list-table, .admin-section__table) {
+  width: 100%;
+  border-collapse: collapse;
+  color: var(--rp-text);
+  font-family: var(--rp-font);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.rete-portal :is(.admin-table, .rete-admin-table, .admin-list-table, .admin-section__table) th {
+  height: 38px;
+  padding: 8px 12px;
+  background: var(--rp-panel-raised);
+  border-bottom: 1px solid var(--rp-line);
+  color: var(--rp-muted);
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.025em;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.rete-portal :is(.admin-table, .rete-admin-table, .admin-list-table, .admin-section__table) td {
+  padding: 10px 12px;
+  border-top: 1px solid var(--rp-line);
+  vertical-align: middle;
+}
+
+.rete-portal :is(.admin-table, .rete-admin-table, .admin-list-table, .admin-section__table) tbody tr {
+  transition: background-color 110ms ease;
+}
+
+.rete-portal :is(.admin-table, .rete-admin-table, .admin-list-table, .admin-section__table) tbody tr:hover {
+  background: var(--rp-panel-raised);
+}
+
+.rete-portal :is(.admin-table, .rete-admin-table, .admin-list-table, .admin-section__table) tbody tr:is([aria-selected="true"], .is-selected),
+.rete-portal .rm-list-table tbody tr[aria-selected="true"] {
+  background: var(--rp-blue-soft);
+  box-shadow: inset 2px 0 0 var(--rp-yellow);
+}
+
+.rete-portal :is(.admin-table, .rete-admin-table, .admin-list-table, .admin-section__table) :is(.admin-cell__secondary, .admin-row__secondary, small) {
+  display: block;
+  margin-top: 1px;
+  color: var(--rp-muted);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+/* Admin cards, stat tiles and badges */
+.rete-portal :is(.admin-view, .rete-admin-view, .admin-shell, .admin-console) {
+  color: var(--rp-text);
+  font-family: var(--rp-font);
+  font-size: 13px;
+}
+
+.rete-portal :is(.admin-view, .rete-admin-view) :is(.admin-card, .admin-panel, .admin-surface) {
+  padding: 16px 18px;
+  border: 1px solid var(--rp-line);
+  border-radius: var(--rp-radius);
+  background: var(--rp-panel);
+  box-shadow: var(--rp-inset);
+}
+
+.rete-portal :is(.admin-stats, .admin-summary, .admin-kpis) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.rete-portal :is(.admin-stat, .admin-kpi) {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 132px;
+  padding: 10px 12px;
+  border: 1px solid var(--rp-line);
+  border-radius: 8px;
+  background: var(--rp-panel-raised);
+  box-shadow: var(--rp-inset);
+}
+
+.rete-portal :is(.admin-stat, .admin-kpi) span {
+  color: var(--rp-muted);
+  font-size: 11px;
+}
+
+.rete-portal :is(.admin-stat, .admin-kpi) strong {
+  color: var(--rp-text);
+  font-size: 20px;
+  font-weight: 680;
+  letter-spacing: -0.025em;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.rete-portal :is(.admin-badge, .admin-pill, .admin-tag) {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border: 1px solid var(--rp-line);
+  border-radius: var(--rp-radius-xs);
+  background: var(--rp-panel-raised);
+  color: var(--rp-text-2);
+  font-size: 10.5px;
+  font-weight: 620;
+  line-height: 1.55;
+  white-space: nowrap;
+}
+
+.rete-portal :is(.admin-badge, .admin-pill, .admin-tag):is(.is-success, .admin-badge--success) {
+  border-color: color-mix(in srgb, var(--rp-green) 24%, transparent);
+  background: var(--rp-green-soft);
+  color: var(--rp-green);
+}
+
+.rete-portal :is(.admin-badge, .admin-pill, .admin-tag):is(.is-warning, .admin-badge--warning) {
+  border-color: var(--rp-yellow-line);
+  background: var(--rp-yellow-soft);
+  color: var(--rp-yellow-ink);
+}
+
+.rete-portal :is(.admin-badge, .admin-pill, .admin-tag):is(.is-danger, .admin-badge--danger) {
+  border-color: color-mix(in srgb, var(--rp-red) 28%, transparent);
+  background: var(--rp-red-soft);
+  color: var(--rp-red);
+}
+
+.rete-portal :is(.admin-empty, .admin-state) {
+  padding: 36px 20px;
+  color: var(--rp-muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+/* Admin buttons & compact form fields */
+.rete-portal :is(.admin-button, .admin-btn) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  height: 32px;
+  padding: 0 11px;
+  border: 1px solid var(--rp-line-strong);
+  border-radius: 7px;
+  background: var(--rp-panel-raised);
+  color: var(--rp-text-2);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  box-shadow: var(--rp-inset);
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.rete-portal :is(.admin-button, .admin-btn):hover {
+  background: var(--rp-panel-hover);
+  border-color: var(--rp-blue-line);
+  color: var(--rp-text);
+}
+
+.rete-portal :is(.admin-button, .admin-btn):disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.rete-portal :is(.admin-button--primary, .admin-btn--primary) {
+  border-color: var(--rp-blue);
+  background: var(--rp-blue);
+  color: #ffffff;
+}
+
+.rete-portal :is(.admin-button--primary, .admin-btn--primary):hover {
+  border-color: var(--rp-blue-hover);
+  background: var(--rp-blue-hover);
+  color: #ffffff;
+}
+
+.rete-portal :is(.admin-button--danger, .admin-btn--danger) {
+  border-color: color-mix(in srgb, var(--rp-red) 32%, transparent);
+  background: var(--rp-red-soft);
+  color: var(--rp-red);
+}
+
+.rete-portal :is(.admin-view, .rete-admin-view, .admin-inspector, .rete-admin-inspector) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, textarea) {
+  min-height: 32px;
+  padding: 6px 9px;
+  border: 1px solid var(--rp-line-strong);
+  border-radius: 7px;
+  background: var(--rp-input);
+  color: var(--rp-text);
+  font: inherit;
+  font-size: 12px;
+}
+
+.rete-portal :is(.admin-view, .rete-admin-view, .admin-inspector, .rete-admin-inspector) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, textarea):focus {
+  outline: none;
+  border-color: var(--rp-blue);
+  box-shadow: 0 0 0 3px var(--rp-blue-soft);
+}
+
+/* AdminInspector: 560px right panel, sticky header/footer, hairline sections */
+.rete-portal .rete-ms .rete-ms-detail,
+.rete-portal :is(.admin-inspector, .rete-admin-inspector, .admin-detail-panel) {
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 560px);
+  max-height: 100%;
+  border-left: 1px solid var(--rp-line-strong);
+  background: var(--rp-panel);
+  color: var(--rp-text);
+  font-family: var(--rp-font);
+  font-size: 13px;
+  box-shadow: -26px 0 64px -34px rgba(0, 0, 0, 0.7), inset 1px 0 0 var(--rp-hairline);
+}
+
+.rete-portal .rete-ms-detail :is(.mgmt-detail__header, .admin-inspector__header, header),
+.rete-portal :is(.admin-inspector__header, .admin-inspector-header, .rete-admin-inspector__header) {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 54px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--rp-line);
+  background: color-mix(in srgb, var(--rp-panel) 92%, transparent);
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+}
+
+.rete-portal .rete-ms-detail :is(h1, h2, h3, .mgmt-detail__title, .admin-inspector__title),
+.rete-portal :is(.admin-inspector__title, .admin-inspector-title) {
+  margin: 0;
+  color: var(--rp-text);
+  font-family: var(--rp-font);
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  line-height: 1.35;
+}
+
+.rete-portal .rete-ms-detail :is(.mgmt-detail__body, .admin-inspector__body, .admin-inspector-body),
+.rete-portal :is(.admin-inspector__body, .admin-inspector-body) {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 16px 18px;
+}
+
+.rete-portal :is(.mgmt-detail__section, .admin-inspector__section, .admin-inspector-section) {
+  padding: 12px 0;
+  border-top: 1px solid var(--rp-line);
+}
+
+.rete-portal :is(.mgmt-detail__section, .admin-inspector__section, .admin-inspector-section):first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.rete-portal :is(.mgmt-detail__section, .admin-inspector__section, .admin-inspector-section) > :is(h2, h3, h4, .admin-inspector__section-title) {
+  margin: 0 0 8px;
+  color: var(--rp-muted);
+  font-family: var(--rp-font);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.05em;
+  line-height: 1.4;
+}
+
+.rete-portal :is(.mgmt-detail__row, .admin-inspector__row, .admin-inspector-row, .admin-inspector__field) {
+  display: grid;
+  grid-template-columns: minmax(96px, 132px) minmax(0, 1fr);
+  gap: 4px 12px;
+  align-items: start;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--rp-hairline);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.rete-portal :is(.mgmt-detail__row, .admin-inspector__row, .admin-inspector-row, .admin-inspector__field):last-child {
+  border-bottom: 0;
+}
+
+.rete-portal :is(.mgmt-detail__row, .admin-inspector__row, .admin-inspector-row, .admin-inspector__field) > :is(dt, .admin-inspector__label, .admin-inspector-label) {
+  margin: 0;
+  padding-top: 1px;
+  color: var(--rp-muted);
+  font-size: 11px;
+  font-weight: 550;
+  line-height: 1.5;
+}
+
+.rete-portal :is(.mgmt-detail__row, .admin-inspector__row, .admin-inspector-row, .admin-inspector__field) > :is(dd, .admin-inspector__value, .admin-inspector-value) {
+  margin: 0;
+  min-width: 0;
+  color: var(--rp-text);
+  overflow-wrap: anywhere;
+}
+
+.rete-portal :is(.admin-inspector__row, .admin-inspector-row, .mgmt-detail__row) .admin-inspector__hint {
+  color: var(--rp-muted);
+  font-size: 11px;
+}
+
+.rete-portal :is(.mgmt-detail__footer, .admin-inspector__footer, .admin-inspector-footer) {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--rp-line);
+  background: color-mix(in srgb, var(--rp-panel) 94%, transparent);
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+}
+
+.rete-portal .rete-ms-detail :is(.mgmt-detail__close, .admin-inspector__close, [data-testid*="close"]),
+.rete-portal :is(.admin-inspector__close, .admin-inspector-close) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--rp-muted);
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.rete-portal .rete-ms-detail :is(.mgmt-detail__close, .admin-inspector__close, [data-testid*="close"]):hover,
+.rete-portal :is(.admin-inspector__close, .admin-inspector-close):hover {
+  border-color: var(--rp-line);
+  background: var(--rp-panel-hover);
+  color: var(--rp-text);
+}
+
+.rete-portal :is(.mgmt-detail__empty, .admin-inspector__empty, .admin-inspector-empty) {
+  padding: 32px 16px;
+  color: var(--rp-muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+/* Admin-specific responsive adjustments (mobile resets follow earlier media rules) */
+@media (max-width: 1080px) {
+  .rete-portal .rete-ms {
+    grid-template-columns: 208px minmax(0, 1fr);
+  }
+
+  .rete-portal .rete-ms:is([data-collapsed="true"], [data-expanded="false"], .is-collapsed, .rete-ms--collapsed) {
+    grid-template-columns: 64px minmax(0, 1fr);
+  }
+
+  .rete-portal .rete-ms-toolbar {
+    padding-inline: 18px;
+  }
+}
+
+@media (max-width: 760px) {
+  .rete-portal .rete-ms-sidebar {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    padding: 10px 14px;
+    overflow: visible;
+  }
+
+  .rete-portal .rete-ms-brand {
+    margin: 0;
+    padding: 0;
+  }
+
+  .rete-portal .rete-ms-nav a {
+    min-height: 32px;
+    padding: 5px 9px;
+    gap: 6px;
+    border-radius: 8px;
+    font-size: 11.5px;
+  }
+
+  .rete-portal .rete-ms-nav a[aria-current="page"]::before {
+    left: 8px;
+    right: 8px;
+    top: auto;
+    bottom: 0;
+    width: auto;
+    height: 2px;
+    border-radius: 2px;
+    transform: none;
+  }
+
+  .rete-portal :is(.rete-ms-sidebar__footer, .rete-ms-sidebar-footer, .rete-ms-sidebar__foot, .admin-sidebar__footer, .admin-sidebar-footer) {
+    margin: 0;
+    min-height: 34px;
+    padding: 0;
+    border-top: 0;
+    background: transparent;
+  }
+
+  .rete-portal :is(.rete-ms-sidebar__links, .rete-ms-sidebar-links, .rete-ms-quick, .admin-sidebar__links, .admin-sidebar-links) {
+    margin-top: 0;
+    padding-top: 0;
+    border-top: 0;
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+
+  .rete-portal .rete-ms-toolbar {
+    min-height: 0;
+    padding: 9px 12px;
+  }
+
+  .rete-portal .rete-ms .rete-ms-detail,
+  .rete-portal :is(.admin-inspector, .rete-admin-inspector, .admin-detail-panel) {
+    width: 100%;
+    max-height: none;
+    border-left: 0;
+  }
+
+  .rete-portal .rete-ms-detail :is(.mgmt-detail__header, .admin-inspector__header, header),
+  .rete-portal :is(.admin-inspector__header, .admin-inspector-header, .rete-admin-inspector__header) {
+    min-height: 48px;
+    padding: 10px 12px;
+  }
+
+  .rete-portal .rete-ms-detail :is(.mgmt-detail__body, .admin-inspector__body, .admin-inspector-body),
+  .rete-portal :is(.admin-inspector__body, .admin-inspector-body) {
+    padding: 12px;
+  }
+
+  .rete-portal :is(.mgmt-detail__footer, .admin-inspector__footer, .admin-inspector-footer) {
+    padding: 8px 12px;
+  }
+
+  .rete-portal :is(.mgmt-detail__row, .admin-inspector__row, .admin-inspector-row, .admin-inspector__field) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+
+  .rete-portal :is(.admin-toolbar, .admin-toolbar__title, .admin-view__header, .admin-header) {
+    min-height: 0;
+    padding: 10px 12px;
+  }
+
+  .rete-portal :is(.admin-table, .rete-admin-table, .admin-list-table, .admin-section__table) th,
+  .rete-portal :is(.admin-table, .rete-admin-table, .admin-list-table, .admin-section__table) td {
+    padding-inline: 8px;
+  }
+
+  .rete-portal :is(.admin-view, .rete-admin-view) :is(.admin-card, .admin-panel, .admin-surface) {
+    padding: 14px 12px;
+  }
+}

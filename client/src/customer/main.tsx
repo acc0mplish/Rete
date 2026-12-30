@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import "../components/reteDesign.css";
 import "./customer.css";
 import "./customerBrand.css";
+import { FruitIllustration } from "./FruitIllustrations.tsx";
 import { portalLink, consumePortalHandoff } from "../lib/portalHandoff.ts";
 import { brandDisplayName, brandIconSrc } from "../lib/branding.ts";
 import { FALLBACK_PRODUCT_NAME } from "../lib/app-info.ts";
@@ -519,167 +520,6 @@ function PermissionIcon({ id }: { id: PermissionKey }) {
   }
 }
 
-function FruitGlyph({ fruit }: { fruit: FruitId }) {
-  if (fruit === "apple") {
-    return (
-      <svg className="cc-fruit-svg" viewBox="0 0 48 48" fill="none" aria-hidden="true" focusable="false">
-        <path
-          d="M24 16.2c-3.1-2.7-8-2.4-10.8.9-2.8 3.3-2.2 8.8.6 13.2 2.3 3.6 5.5 6.4 8.2 6.4 1 0 1.4-.6 2-.6s1 .6 2 .6c2.7 0 5.9-2.8 8.2-6.4 2.8-4.4 3.4-9.9.6-13.2-2.8-3.3-7.7-3.6-10.8-.9Z"
-          fill="#ef5350"
-        />
-        <path
-          d="M24 16.6c.4-3.6 1.4-6.1 3.2-7.8"
-          stroke="#9b6337"
-          strokeWidth="2.2"
-          strokeLinecap="round"
-        />
-        <path
-          d="M26.8 12.4c2.4-3.2 6.4-3.4 8.9-2.1-1.2 2.9-4.6 4.7-8.9 2.1Z"
-          fill="#4cbb6a"
-        />
-        <path
-          d="M17.5 21.3c.6-2.1 2-3.5 3.8-4.1"
-          stroke="#fff"
-          strokeOpacity="0.55"
-          strokeWidth="2"
-          strokeLinecap="round"
-        />
-        <path
-          d="M24 17.8c-1.2 1.7-1.7 3.3-1.6 4.8"
-          stroke="#9b1c1c"
-          strokeOpacity="0.45"
-          strokeWidth="1.5"
-          strokeLinecap="round"
-        />
-      </svg>
-    );
-  }
-
-  if (fruit === "banana") {
-    return (
-      <svg className="cc-fruit-svg" viewBox="0 0 48 48" fill="none" aria-hidden="true" focusable="false">
-        <path
-          d="M8.8 23.8c1.6 8.9 11.7 15.4 23.1 11.5 3.9-1.3 7.2-3.7 9-6.9-6.8 3.6-15.3 2.6-21.5-2.4-3.2-2.5-5.4-5.6-6.6-8.7-1.7 1.8-3.2 4-4 6.5Z"
-          fill="#f6cd3f"
-        />
-        <path
-          d="M12.4 26.4c4.2 4.5 10.1 7.3 16.5 7.6-5.6 1.4-11.6.2-16.5-7.6Z"
-          fill="#fff1a8"
-          fillOpacity="0.7"
-        />
-        <path
-          d="M8.6 24.6c-.4-1.5.2-2.8 1.6-3.6"
-          stroke="#8a5a33"
-          strokeWidth="2.1"
-          strokeLinecap="round"
-        />
-        <path
-          d="M40.2 29.1c1.2-.7 2.2-1.6 2.9-2.8"
-          stroke="#8a5a33"
-          strokeWidth="2.1"
-          strokeLinecap="round"
-        />
-        <path
-          d="M13 13.8c1.6 1.5 2.8 3 3.7 4.3"
-          stroke="#f6cd3f"
-          strokeOpacity="0.55"
-          strokeWidth="2.2"
-          strokeLinecap="round"
-        />
-      </svg>
-    );
-  }
-
-  if (fruit === "peach") {
-    return (
-      <svg className="cc-fruit-svg" viewBox="0 0 48 48" fill="none" aria-hidden="true" focusable="false">
-        <path
-          d="M24 15.4c-1.5-3.1-4-5.2-7.2-5.9.5 3.2 2.7 5.5 7.2 5.9Z"
-          fill="#54b96e"
-        />
-        <path
-          d="M24 14.6v4.8"
-          stroke="#8a5a36"
-          strokeWidth="2.1"
-          strokeLinecap="round"
-        />
-        <path
-          d="M24 15.5c-4-2.3-10-.8-12.2 4.4-2.1 5.2.2 11.7 4.9 15.4 2.2 1.8 4.6 2.6 7.3 2.6V15.5Z"
-          fill="#ffb29e"
-        />
-        <path
-          d="M24 15.5c4-2.3 10-.8 12.2 4.4 2.1 5.2-.2 11.7-4.9 15.4-2.2 1.8-4.6 2.6-7.3 2.6V15.5Z"
-          fill="#ff8d8b"
-        />
-        <path
-          d="M24 18.6c1.7 4 1.6 9.6-.2 14.1"
-          stroke="#b93f58"
-          strokeOpacity="0.45"
-          strokeWidth="1.6"
-          strokeLinecap="round"
-        />
-        <ellipse cx="16.4" cy="23.2" rx="2.2" ry="4.2" transform="rotate(-18 16.4 23.2)" fill="#fff" fillOpacity="0.36" />
-      </svg>
-    );
-  }
-
-  if (fruit === "grape") {
-    return (
-      <svg className="cc-fruit-svg" viewBox="0 0 48 48" fill="none" aria-hidden="true" focusable="false">
-        <path
-          d="M25.2 13.4c.2-3 1.8-5.1 4.4-6.4"
-          stroke="#7c5531"
-          strokeWidth="2.1"
-          strokeLinecap="round"
-        />
-        <path
-          d="M27.2 11c2.4-2.8 5.9-2.9 8.1-1.6-1 2.8-4.1 4.4-8.1 1.6Z"
-          fill="#4cbb6a"
-        />
-        <g fill="#8463e8" stroke="#5c3fc2" strokeWidth="1">
-          <circle cx="16.5" cy="21" r="4.6" />
-          <circle cx="24" cy="18.2" r="4.8" />
-          <circle cx="31.5" cy="21" r="4.6" />
-          <circle cx="20" cy="28" r="4.8" />
-          <circle cx="28.2" cy="28" r="4.8" />
-          <circle cx="24" cy="35.2" r="4.7" />
-        </g>
-        <g fill="#fff" fillOpacity="0.3">
-          <circle cx="15.1" cy="19.5" r="1.2" />
-          <circle cx="22.5" cy="16.6" r="1.3" />
-          <circle cx="30" cy="19.5" r="1.2" />
-          <circle cx="18.5" cy="26.5" r="1.2" />
-        </g>
-      </svg>
-    );
-  }
-
-  return (
-    <svg className="cc-fruit-svg" viewBox="0 0 48 48" fill="none" aria-hidden="true" focusable="false">
-      <path
-        d="M24 14.6c-6.2 0-10.2 4.5-10.2 10.8 0 8 4 15.2 10.2 15.2s10.2-7.2 10.2-15.2c0-6.3-4-10.8-10.2-10.8Z"
-        fill="#f0b242"
-      />
-      <g fill="#55b86c">
-        <path d="M24 15.2c-1.4-3.8-3.6-6.2-6.8-7.2.6 3.3 2.2 5.8 4.6 7.4L24 15.2Z" />
-        <path d="M24 14.8c.1-3.7 1.7-6.6 4.4-8.3.4 3.6-.3 6.5-1.9 8.8L24 14.8Z" fill="#67c778" />
-        <path d="M25 15.2c1.9-2.5 4.4-3.9 7.3-4.1-1.2 2.8-3.4 4.8-6.4 5.5L25 15.2Z" fill="#49aa60" />
-      </g>
-      <g stroke="#a2661f" strokeOpacity="0.45" strokeWidth="1.1" strokeLinecap="round">
-        <path d="M18 21 30 33M23.5 17.5 32 26M14.5 26 24 35.5" />
-        <path d="M30 21 18 33M24.5 17.5 16 26M33.5 26 24 35.5" />
-      </g>
-      <path
-        d="M17.2 19.6c4-2.4 9.6-2.4 13.6 0"
-        stroke="#fff"
-        strokeOpacity="0.3"
-        strokeWidth="1.6"
-        strokeLinecap="round"
-      />
-    </svg>
-  );
-}
-
 function CustomerClient() {
   const [lang, setLang] = useState<Lang>(() => portalHandoff?.lang ?? detectLanguage());
   const [selectedFruit, setSelectedFruit] = useState<FruitId>(
@@ -849,7 +689,7 @@ function CustomerClient() {
                       </span>
                     )}
                     <span className="cc-fruit-icon" aria-hidden="true">
-                      <FruitGlyph fruit={fruitId} />
+                      <FruitIllustration fruit={fruitId} className="cc-fruit-svg" />
                     </span>
                     <span className="cc-fruit-copy">
                       <span className="cc-fruit-name">{fruit.name}</span>
@@ -928,7 +768,7 @@ function CustomerClient() {
                 </p>
                 <div className="cc-request-topic" aria-live="polite">
                   <span className="cc-inline-fruit" aria-hidden="true">
-                    <FruitGlyph fruit={selectedFruit} />
+                    <FruitIllustration fruit={selectedFruit} className="cc-fruit-svg" />
                   </span>
                   <span>
                     {copy.selectedTopicPrefix}: <strong>{topic.name}</strong> · {topic.headline}
