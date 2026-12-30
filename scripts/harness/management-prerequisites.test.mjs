@@ -92,15 +92,15 @@ const parts = {
 };
 const entries = Object.entries(parts);
 const ids = entries.map(([letter]) => epic + letter);
-const omitWhenIncomplete = new Set(["i", "j", "k", "l", "m", "n", "o", "p"]);
+const omitWhenIncomplete = new Set(["i", "j", "k", "l", "m", "n", "o", "p", "q"]);
 const dependencies = new Map(entries.map(([letter, { after = [] }]) =>
   [epic + letter, after.map((prerequisite) => epic + prerequisite)]));
 const localNote = "Local synthetic fixtures only. Grants no authority to users or organizations and confers no production or release approval.";
 const graphFor = (catalog) =>
   collect(paths, (path) => path === LIST ? JSON.stringify(catalog) : docs.get(path)).issues;
 
-test("PRD-890 registers exactly sixteen synthetic GH-54 parts with precise scopes", () => {
-  assert.deepEqual(ids, [..."abcdefghijklmnop"].map((letter) => epic + letter));
+test("PRD-908 registers exactly seventeen synthetic GH-54 parts with precise scopes", () => {
+  assert.deepEqual(ids, [..."abcdefghijklmnopq"].map((letter) => epic + letter));
   const parent = issues.get(epic);
   assert.deepEqual(parent.parts, ids);
   assert.equal(parent.outside, list.outside[epic]);
@@ -112,7 +112,7 @@ test("PRD-890 registers exactly sixteen synthetic GH-54 parts with precise scope
     const definition = list.issues[epic].parts[letter];
     const part = issues.get(id);
     const keys = ["note", "scope", "title"];
-    if (letter !== "p" || Object.hasOwn(definition, "done")) {
+    if (letter !== "q" || Object.hasOwn(definition, "done")) {
       keys.unshift("done");
       assert.equal(definition.done, true, id);
     }
@@ -138,7 +138,7 @@ test("PRD-890 registers exactly sixteen synthetic GH-54 parts with precise scope
   }
 });
 
-test("PRD-890 checks every child completion combination and preserves the M3 gate", () => {
+test("PRD-908 checks every child completion combination and preserves the M3 gate", () => {
   const originalGate = issues.get("CMP-24");
   assert.equal(originalGate.github, "55");
   assert.equal(originalGate.githubState, "OPEN");

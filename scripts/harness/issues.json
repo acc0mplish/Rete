@@ -1013,6 +1013,29 @@
             "n"
           ],
           "done": true
+        },
+        "q": {
+          "title": "Reject ambiguous single-organization configuration and cross-organization registry imports",
+          "scope": {
+            "\ucd94\uc815": [
+              "integration/management/server/config.mjs",
+              "integration/management/registry.mjs",
+              "integration/management/registry/organization-input.mjs",
+              "integration/management/organization-config-import.test.mjs",
+              "integration/management/organization-registry-import.test.mjs",
+              "integration/management/organization-signed-scope.test.mjs",
+              "integration/management/organization-single-installation.md",
+              "docs/prd/PRD-909-operations.md",
+              "docs/prd/PRD-910-operations.md",
+              "docs/prd/PRD-911-operations.md",
+              "docs/prd/PRD-912-operations.md",
+              "docs/prd/PRD-913-operations.md"
+            ]
+          },
+          "note": "Local synthetic fixtures only. Grants no authority to users or organizations and confers no production or release approval.",
+          "after": [
+            "k"
+          ]
         }
       }
     },
