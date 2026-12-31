@@ -451,3 +451,327 @@ fn symlinked_live_directory_fails_closed_with_pending_migration() {
     assert!(fs::symlink_metadata(&dir).unwrap().file_type().is_symlink());
     assert_eq!(fs::read_link(&dir).unwrap(), external);
 }
+
+fn interrupted_downgrade_fixture(
+    temp: &TempDir,
+    manifest: &ModuleManifest,
+) -> (ModuleLoader, PathBuf, PathBuf) {
+    let loader = ModuleLoader::new(temp.path());
+    let dir = loader.module_dir(&manifest.id).unwrap();
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("data.bin"), b"newer-format").unwrap();
+    write_state(&dir, ModuleVersions::new(2, 0));
+    let backup = loader.backup_dir(DOWNGRADE_BACKUP_DIR, &manifest.id);
+    copy_tree(&dir, &backup).unwrap();
+    write_pending_downgrade(
+        &loader.downgrade_pending_path(&manifest.id),
+        &PendingDowngrade {
+            from: ModuleVersions::new(2, 0).into(),
+            to: ModuleVersions::new(1, 0).into(),
+            backup: backup.file_name().unwrap().to_str().unwrap().to_owned(),
+        },
+    )
+    .unwrap();
+    (loader, dir, backup)
+}
+
+#[test]
+fn interrupted_downgrade_partial_live_zero_tree_fails_closed_and_preserves_data_marker_backup() {
+    let temp = TempDir::new("downgrade-interrupted-partial");
+    let manifest = bumped_manifest(1, 0);
+    let (loader, dir, backup) = interrupted_downgrade_fixture(&temp, &manifest);
+    // Simulate an interruption after the reset began tearing down the live
+    // tree: the remaining directory has no state.json, so it reads as
+    // revision zero and must not be treated as a committed reset.
+    fs::remove_file(dir.join(STATE_FILE)).unwrap();
+    fs::remove_file(dir.join("data.bin")).unwrap();
+    fs::write(dir.join("unrelated.bin"), b"unrelated-live-data").unwrap();
+    assert_eq!(read_versions(&dir).unwrap(), Some(ModuleVersions::ZERO));
+    let pending = loader.downgrade_pending_path(&manifest.id);
+    assert!(pending.exists());
+
+    let next = ModuleLoader::new(temp.path());
+    let outcome = next.load_module(
+        &manifest,
+        true,
+        DowngradePolicy::BackupAndReset,
+        &PanicExecutor,
+    );
+    assert!(
+        outcome.status.temporarily_unavailable(),
+        "partial live tree reading as revision zero must fail closed, got {:?}",
+        outcome.status
+    );
+    assert_eq!(read_versions(&dir).unwrap(), Some(ModuleVersions::ZERO));
+    assert_eq!(
+        fs::read(dir.join("unrelated.bin")).unwrap(),
+        b"unrelated-live-data"
+    );
+    assert!(pending.exists());
+    assert_eq!(fs::read(backup.join("data.bin")).unwrap(), b"newer-format");
+    assert_eq!(
+        read_versions(&backup).unwrap(),
+        Some(ModuleVersions::new(2, 0))
+    );
+    assert!(!next.downgrade_retired_path(&manifest.id).exists());
+}
+
+#[test]
+fn interrupted_downgrade_with_live_directory_absent_after_retirement_completes_and_keeps_backup() {
+    let temp = TempDir::new("downgrade-retired-live-absent");
+    let manifest = bumped_manifest(1, 0);
+    let (loader, dir, backup) = interrupted_downgrade_fixture(&temp, &manifest);
+    let retired = loader.downgrade_retired_path(&manifest.id);
+    fs::rename(&dir, &retired).unwrap();
+    let staging = loader.downgrade_reset_path(&manifest.id);
+    write_state(&staging, ModuleVersions::new(1, 0));
+    assert!(!dir.exists());
+    assert_eq!(read_versions(&dir).unwrap(), None);
+    assert_eq!(
+        read_versions(&retired).unwrap(),
+        Some(ModuleVersions::new(2, 0))
+    );
+    assert_eq!(fs::read(retired.join("data.bin")).unwrap(), b"newer-format");
+    assert!(loader.downgrade_pending_path(&manifest.id).exists());
+
+    let next = ModuleLoader::new(temp.path());
+    let outcome = next.load_module(
+        &manifest,
+        true,
+        DowngradePolicy::BackupAndReset,
+        &PanicExecutor,
+    );
+    assert_eq!(
+        outcome.status,
+        ModuleLoadStatus::Current {
+            versions: ModuleVersions::new(1, 0),
+        }
+    );
+    assert_eq!(
+        read_versions(&dir).unwrap(),
+        Some(ModuleVersions::new(1, 0))
+    );
+    assert!(!dir.join("data.bin").exists());
+    assert_eq!(fs::read(backup.join("data.bin")).unwrap(), b"newer-format");
+    assert_eq!(
+        read_versions(&backup).unwrap(),
+        Some(ModuleVersions::new(2, 0))
+    );
+    assert!(!next.downgrade_pending_path(&manifest.id).exists());
+    assert!(!next.downgrade_retired_path(&manifest.id).exists());
+    assert!(!next.downgrade_state_dir(&manifest.id).exists());
+}
+
+#[test]
+fn interrupted_downgrade_rejects_wrong_version_backup_and_preserves_live_tree() {
+    let temp = TempDir::new("downgrade-wrong-backup");
+    let manifest = bumped_manifest(1, 0);
+    let (_, dir, backup) = interrupted_downgrade_fixture(&temp, &manifest);
+    write_state(&backup, ModuleVersions::new(3, 0));
+
+    let next = ModuleLoader::new(temp.path());
+    let outcome = next.load_module(
+        &manifest,
+        true,
+        DowngradePolicy::BackupAndReset,
+        &PanicExecutor,
+    );
+    assert!(
+        outcome.status.temporarily_unavailable(),
+        "wrong-version downgrade backup must fail closed, got {:?}",
+        outcome.status
+    );
+    assert_eq!(fs::read(dir.join("data.bin")).unwrap(), b"newer-format");
+    assert_eq!(
+        read_versions(&dir).unwrap(),
+        Some(ModuleVersions::new(2, 0))
+    );
+    assert_eq!(
+        read_versions(&backup).unwrap(),
+        Some(ModuleVersions::new(3, 0))
+    );
+    assert!(next.downgrade_pending_path(&manifest.id).exists());
+}
+
+#[test]
+fn interrupted_downgrade_rejects_backup_for_wrong_module_with_same_version() {
+    let temp = TempDir::new("downgrade-wrong-module-backup");
+    let manifest = bumped_manifest(1, 0);
+    let (loader, dir, backup) = interrupted_downgrade_fixture(&temp, &manifest);
+    let wrong_backup = loader.backup_dir(DOWNGRADE_BACKUP_DIR, &ModuleId::new("display.privacy"));
+    copy_tree(&backup, &wrong_backup).unwrap();
+    assert_eq!(
+        read_versions(&wrong_backup).unwrap(),
+        Some(ModuleVersions::new(2, 0))
+    );
+    let wrong_name = wrong_backup
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned();
+    assert!(!wrong_name.starts_with(&format!("{}-", manifest.id.as_str())));
+    write_pending_downgrade(
+        &loader.downgrade_pending_path(&manifest.id),
+        &PendingDowngrade {
+            from: ModuleVersions::new(2, 0).into(),
+            to: ModuleVersions::new(1, 0).into(),
+            backup: wrong_name,
+        },
+    )
+    .unwrap();
+    fs::remove_dir_all(&backup).unwrap();
+
+    let next = ModuleLoader::new(temp.path());
+    let outcome = next.load_module(
+        &manifest,
+        true,
+        DowngradePolicy::BackupAndReset,
+        &PanicExecutor,
+    );
+    assert!(
+        outcome.status.temporarily_unavailable(),
+        "backup belonging to another module must fail closed, got {:?}",
+        outcome.status
+    );
+    assert_eq!(fs::read(dir.join("data.bin")).unwrap(), b"newer-format");
+    assert_eq!(
+        read_versions(&dir).unwrap(),
+        Some(ModuleVersions::new(2, 0))
+    );
+    assert!(next.downgrade_pending_path(&manifest.id).exists());
+    assert_eq!(
+        read_versions(&wrong_backup).unwrap(),
+        Some(ModuleVersions::new(2, 0))
+    );
+    assert_eq!(
+        fs::read(wrong_backup.join("data.bin")).unwrap(),
+        b"newer-format"
+    );
+}
+
+#[test]
+fn missing_backup_on_committed_target_retains_retired_original() {
+    let temp = TempDir::new("downgrade-committed-missing-backup");
+    let manifest = bumped_manifest(1, 0);
+    let (loader, dir, backup) = interrupted_downgrade_fixture(&temp, &manifest);
+    let retired = loader.downgrade_retired_path(&manifest.id);
+    fs::rename(&dir, &retired).unwrap();
+    write_state(&dir, ModuleVersions::new(1, 0));
+    fs::remove_dir_all(&backup).unwrap();
+    assert_eq!(
+        read_versions(&dir).unwrap(),
+        Some(ModuleVersions::new(1, 0))
+    );
+    assert!(!backup.exists());
+    assert_eq!(
+        read_versions(&retired).unwrap(),
+        Some(ModuleVersions::new(2, 0))
+    );
+    assert_eq!(fs::read(retired.join("data.bin")).unwrap(), b"newer-format");
+    assert!(loader.downgrade_pending_path(&manifest.id).exists());
+
+    let next = ModuleLoader::new(temp.path());
+    let outcome = next.load_module(
+        &manifest,
+        true,
+        DowngradePolicy::BackupAndReset,
+        &PanicExecutor,
+    );
+    assert!(
+        outcome.status.temporarily_unavailable(),
+        "missing backup on a committed target must fail closed, got {:?}",
+        outcome.status
+    );
+    assert_eq!(
+        read_versions(&dir).unwrap(),
+        Some(ModuleVersions::new(1, 0))
+    );
+    assert!(!dir.join("data.bin").exists());
+    assert_eq!(
+        read_versions(&retired).unwrap(),
+        Some(ModuleVersions::new(2, 0))
+    );
+    assert_eq!(fs::read(retired.join("data.bin")).unwrap(), b"newer-format");
+    assert!(next.downgrade_pending_path(&manifest.id).exists());
+    assert!(!backup.exists());
+}
+
+#[test]
+fn interrupted_mixed_revision_downgrade_follows_max_version_semantics() {
+    let temp = TempDir::new("downgrade-mixed-revision");
+    let manifest = bumped_manifest(2, 2);
+    let loader = ModuleLoader::new(temp.path());
+    let dir = loader.module_dir(&manifest.id).unwrap();
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("data.bin"), b"mixed-format").unwrap();
+    write_state(&dir, ModuleVersions::new(3, 1));
+    let backup = loader.backup_dir(DOWNGRADE_BACKUP_DIR, &manifest.id);
+    copy_tree(&dir, &backup).unwrap();
+    write_pending_downgrade(
+        &loader.downgrade_pending_path(&manifest.id),
+        &PendingDowngrade {
+            from: ModuleVersions::new(3, 1).into(),
+            to: ModuleVersions::new(2, 2).into(),
+            backup: backup.file_name().unwrap().to_str().unwrap().to_owned(),
+        },
+    )
+    .unwrap();
+
+    let next = ModuleLoader::new(temp.path());
+    let outcome = next.load_module(
+        &manifest,
+        true,
+        DowngradePolicy::BackupAndReset,
+        &PanicExecutor,
+    );
+    assert_eq!(
+        outcome.status,
+        ModuleLoadStatus::Current {
+            versions: ModuleVersions::new(2, 2),
+        }
+    );
+    assert_eq!(
+        read_versions(&dir).unwrap(),
+        Some(ModuleVersions::new(2, 2))
+    );
+    assert!(!dir.join("data.bin").exists());
+    assert_eq!(fs::read(backup.join("data.bin")).unwrap(), b"mixed-format");
+    assert_eq!(
+        read_versions(&backup).unwrap(),
+        Some(ModuleVersions::new(3, 1))
+    );
+    assert!(!next.downgrade_pending_path(&manifest.id).exists());
+    assert!(!next.downgrade_state_dir(&manifest.id).exists());
+}
+
+#[test]
+fn delete_after_interrupted_downgrade_clears_reset_marker_and_keeps_backup() {
+    let temp = TempDir::new("downgrade-delete");
+    let mut manifest = bumped_manifest(1, 0);
+    manifest.data_retention = DataRetention::DeleteOnDisable;
+    let (loader, dir, backup) = interrupted_downgrade_fixture(&temp, &manifest);
+
+    assert_eq!(
+        loader.delete_module_data(&manifest).unwrap(),
+        UserDeleteOutcome { deleted: true }
+    );
+    assert!(!dir.exists());
+    assert!(!loader.downgrade_pending_path(&manifest.id).exists());
+
+    let next = ModuleLoader::new(temp.path());
+    let outcome = next.load_module(
+        &manifest,
+        true,
+        DowngradePolicy::BackupAndReset,
+        &PanicExecutor,
+    );
+    assert_eq!(
+        outcome.status,
+        ModuleLoadStatus::Initialized {
+            versions: ModuleVersions::new(1, 0),
+        }
+    );
+    assert!(!dir.join("data.bin").exists(), "backup must not be resurrected");
+    assert!(backup.exists());
+}

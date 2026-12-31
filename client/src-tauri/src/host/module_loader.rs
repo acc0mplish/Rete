@@ -730,11 +730,26 @@ impl ModuleLoader {
         let pending_path = self.downgrade_pending_path(module);
         let Some(pending) = read_pending_downgrade(&pending_path)? else {
             let tmp = state_dir.join(PENDING_TMP_FILE);
-            if is_symlink(&tmp)? {
-                return Err(format!(
-                    "unsafe downgrade marker temporary symlink at {}",
-                    tmp.display()
-                ));
+            match fs::symlink_metadata(&tmp) {
+                Ok(metadata) if is_link_like(&metadata) => {
+                    return Err(format!(
+                        "unsafe downgrade marker temporary symlink at {}",
+                        tmp.display()
+                    ));
+                }
+                Ok(_) => {
+                    return Err(format!(
+                        "incomplete downgrade marker temporary at {}",
+                        tmp.display()
+                    ));
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(format!(
+                        "cannot inspect downgrade marker temporary {}: {error}",
+                        tmp.display()
+                    ));
+                }
             }
             if entry_exists(dir)? {
                 cleanup_downgrade_state_dir(&state_dir);
@@ -743,22 +758,14 @@ impl ModuleLoader {
         };
         let from = ModuleVersions::from(pending.from.clone());
         let to = ModuleVersions::from(pending.to.clone());
-        if to == from
-            || to.settings_version > from.settings_version
-            || to.data_version > from.data_version
-        {
+        if to.revision() >= from.revision() {
             return Err(format!(
                 "invalid pending downgrade revisions ({from:?} -> {to:?})"
             ));
         }
-        let stored = read_versions(dir)?;
-        if stored.as_ref() == Some(&to) {
-            remove_path(&pending_path)
-                .map_err(|error| format!("downgrade marker cleanup failed: {error}"))?;
-            cleanup_downgrade_state_dir(&state_dir);
-            return Ok(());
-        }
-        if !is_single_normal_file_name(&pending.backup) {
+        if !is_single_normal_file_name(&pending.backup)
+            || !is_pending_downgrade_backup_name(module, &pending.backup)
+        {
             return Err(format!(
                 "invalid pending downgrade backup name {:?}",
                 pending.backup
@@ -799,14 +806,21 @@ impl ModuleLoader {
                 "pending downgrade backup version {snapshot:?} does not match source {from:?}"
             ));
         }
+        let stored = read_versions(dir)?;
         match &stored {
-            Some(current) if *current == from || *current == ModuleVersions::ZERO => {}
             None => {}
+            Some(current) if *current == from || *current == to => {}
             Some(current) => {
                 return Err(format!(
                     "live state {current:?} is neither pending downgrade source {from:?} nor target {to:?}"
                 ));
             }
+        }
+        if stored.as_ref() == Some(&to) {
+            remove_path(&pending_path)
+                .map_err(|error| format!("downgrade marker cleanup failed: {error}"))?;
+            cleanup_downgrade_state_dir(&state_dir);
+            return Ok(());
         }
         self.finish_downgrade_reset(module, dir, to)
     }
@@ -1695,6 +1709,26 @@ fn remove_path(path: &Path) -> Result<(), String> {
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(format!("{}: {error}", path.display())),
+    }
+}
+
+fn is_pending_downgrade_backup_name(module: &ModuleId, name: &str) -> bool {
+    let prefix = format!("{}-", module.as_str());
+    let Some(rest) = name.strip_prefix(&prefix) else {
+        return false;
+    };
+    let Some((pid, nanos)) = rest.split_once('-') else {
+        return false;
+    };
+    let is_numeric = |part: &str| {
+        !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit())
+    };
+    if !is_numeric(pid) || !is_numeric(nanos) {
+        return false;
+    }
+    match (pid.parse::<u32>(), nanos.parse::<u128>()) {
+        (Ok(pid_num), Ok(nanos_num)) => pid_num.to_string() == pid && nanos_num.to_string() == nanos,
+        _ => false,
     }
 }
 
