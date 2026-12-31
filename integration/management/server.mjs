@@ -11,6 +11,7 @@ import { enrollmentHoldRouteFor, requireCurrentSession } from './server/enrollme
 import { readConfig, resolveUi, validId, validateConfig } from './server/config.mjs';
 import { createPolicyFreshnessDetailRoute } from './server/policy-freshness-route.mjs';
 import { DEVICE_AUDIT_PATH, deviceAuditBody } from './server/device-audit.mjs';
+import { mobileReportBody } from './server/mobile-body.mjs';
 import {
   assignmentBody, assignmentOperationId, decodeSiteId, enrollmentExceptionBody, enrollmentProofBody, enrollmentReviewBody,
   fail, fieldRecoveryBody, headers, json,
@@ -32,6 +33,7 @@ const REPORT_COMMANDS = new Map([
   [DEVICE_AUDIT_PATH, ['deviceAudit', 'invalid-audit', deviceAuditBody]],
   [`${API}/report-readiness`, ['reportReadiness', 'invalid-readiness', reportReadinessBody]],
   [`${API}/report-lease`, ['reportLease', 'invalid-report-lease', reportLeaseBody]],
+  [`${API}/mobile-reports`, ['mobileReport', 'invalid-report', mobileReportBody]],
 ]);
 const ASSET_LOOKUP = `${API}/asset-lookup`;
 const ASSET_BATCH = `${API}/asset-batch`;

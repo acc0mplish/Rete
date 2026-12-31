@@ -61,6 +61,10 @@ import { createReportRecovery, reconcileReportRecovery } from './registry/report
 import { createWatchAttempts } from './registry/watch-attempts.mjs'
 import { createReportWatch, reconcileReportWatch } from './registry/report-watch.mjs'
 import { createReportWatchAudit, reconcileReportWatchAudit } from './registry/report-watch-audit.mjs'
+import {
+  createMobileLive, mobileReportsEnabled, reconcileMobileLive,
+} from './registry/mobile-live.mjs'
+import { validReport as validMobileReport } from './registry/mobile-state.mjs'
 import { requireReportWrite } from './registry/report-write.mjs'
 import { createReports, reconcileReports } from './registry/reports.mjs'
 import {
@@ -109,7 +113,7 @@ function reportTransaction(transact, operation) {
 }
 
 function reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidates, members, rollout, startup,
-  scope, transact, enrollmentCodesEnabled, checkpoint) {
+  scope, transact, enrollmentCodesEnabled, checkpoint, mobileReports) {
   return transact(() => {
     verifyTrustRolloutCheckpoint(db, config.organization.id, rollout, checkpoint)
     const checkInstallations = beginBindingCheck(db, config.organization.id)
@@ -247,6 +251,7 @@ function reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidat
     })
     checkBindings()
     store.read()
+    if (mobileReports) reconcileMobileLive(db, config.organization.id)
     return { enrollmentBindings: bindings, exceptionBindings, token, store, ...enrollmentOperations }
   })
 }
@@ -292,14 +297,18 @@ export function createRegistry(config, dependencies = {}) {
   const db = new DatabaseSync(config.db)
   const transact = operation => transaction(db, operation)
   const enrollmentCodesEnabled = config.developmentEnrollmentCodes === true
+  const mobileReports = mobileReportsEnabled()
   try {
     const {
       enrollmentBindings, exceptionBindings, token, store,
       reviewEnrollment, readEnrollmentReviews, enrollmentProof, enrollmentCodes,
     } = reconcile(
       db, config, sites, outages, plannedAssets, enrollmentCandidates, members, rollout, startup,
-      scope, transact, enrollmentCodesEnabled, checkpoint,
+      scope, transact, enrollmentCodesEnabled, checkpoint, mobileReports,
     )
+    const mobileLive = mobileReports
+      ? createMobileLive({ db, organizationId: organization.id })
+      : null
     const deviceAudits = config.syntheticDeviceAudits === true ? createDeviceAuditStore(db) : null
     const holdContext = { db, organizationId: organization.id, store, scope }
     // A rejected legacy write can still own the writer lock until its savepoint ends.
@@ -625,6 +634,9 @@ export function createRegistry(config, dependencies = {}) {
           const asOf = new Date().toISOString()
           const outage = outages.get(approved.site)
           const row = deviceRow(approved, sites.get(approved.site), saved, asOf, outage, versionTargets)
+          const mobileRole = mobileLive && admin && !saved.report_suspended
+            ? mobileLive.read(saved)
+            : null
           const recovery = admin && row.reportState === 'normal' && reportRecovery.read(saved, asOf)
           const missing = () => ({ kind: 'missing', reason: 'not-collected', observedAt: null })
           const desktopBuild = desktopBuilds.read(id, approved.site, saved.generation, saved.sequence)
@@ -665,6 +677,7 @@ export function createRegistry(config, dependencies = {}) {
               ...(desktopBuild && { desktopBuild }),
               ...(reportedPreflight && { preflight: reportedPreflight }),
               ...(recovery && { reportRecovery: recovery }),
+              ...(mobileRole && { mobileRole }),
               ...(policyEvidence && { policyEvidence }),
               ...(includeReportCertificate === true && { reportCertificate: reportCertificates.read(saved, asOf) }),
               ...(includeFieldReturn === true && { fieldReturn: fieldReturn.read(saved, fieldReturnActor) }),
@@ -818,6 +831,16 @@ export function createRegistry(config, dependencies = {}) {
           } finally {
             verifyStoredReportBinding(saved, findBound.get(saved.id))
           }
+        })
+      },
+      mobileReport(fingerprint, body) {
+        if (!mobileLive) fail(404, 'not-found')
+        if (!validMobileReport(body)) fail(400, 'invalid-report')
+        return reportTransaction(transact, () => {
+          const saved = requireReportBinding(fingerprint, { id: body.deviceId, generation: body.generation })
+          if (saved.report_suspended) fail(403, 'forbidden')
+          if (body.organizationId !== organization.id || body.siteId !== saved.site) fail(403, 'forbidden')
+          return mobileLive.ingest(saved, body)
         })
       },
       report(fingerprint, body, certificateExpiresAt) {
