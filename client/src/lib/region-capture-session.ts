@@ -31,6 +31,28 @@ type Editor = {
 };
 
 const revoked = new WeakSet<CaptureCapability>();
+// Surface tokens are pinned to the first approval snapshot identity observed for them,
+// including across watcher remounts. Older fixtures without surfaceEpoch stay compatible:
+// both the pinned and current token are undefined and compare equal.
+const surfaceEpochPins = new WeakMap<SessionRegionCaptureApproval, unknown>();
+const staleSurfaceSnapshots = new WeakSet<SessionRegionCaptureApproval>();
+
+function surfaceEpochOf(session: RemoteSession): unknown {
+  return (session as unknown as { surfaceEpoch?: unknown }).surfaceEpoch;
+}
+
+function matchesSurfaceEpoch(snapshot: SessionRegionCaptureApproval, session: RemoteSession) {
+  if (staleSurfaceSnapshots.has(snapshot)) return false;
+  if (!surfaceEpochPins.has(snapshot)) {
+    surfaceEpochPins.set(snapshot, surfaceEpochOf(session));
+    return true;
+  }
+  if (Object.is(surfaceEpochOf(session), surfaceEpochPins.get(snapshot))) return true;
+  // Once the surface has changed, a stale snapshot stays stale even if the token
+  // is later reused (for example an A-B-A surface or transport switch).
+  staleSurfaceSnapshots.add(snapshot);
+  return false;
+}
 
 export function watchSessionRegionCapture(
   session: RemoteSession, host: HTMLDivElement, store: ActiveStore, provider: RegionCaptureProvider,
@@ -56,6 +78,7 @@ export function watchSessionRegionCapture(
   }
 
   function currentState(snapshot: SessionRegionCaptureApproval) {
+    if (!matchesSurfaceEpoch(snapshot, session)) return undefined;
     const state = store.get();
     const { canvas, epoch, transportEpoch, capability } = snapshot;
     const grant = syntheticCaptureGrant(capability);

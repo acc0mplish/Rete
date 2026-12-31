@@ -51,8 +51,11 @@ function fixture() {
   const setting = { get: () => enabled, subscribe: settingEvents.subscribe };
   type Publish = Parameters<typeof watchSessionRegionCapture>[5];
   let editor: Parameters<Publish>[0];
-  const stop = watchSessionRegionCapture(sessionObject, host as unknown as HTMLDivElement,
-    store as unknown as Parameters<typeof watchSessionRegionCapture>[2], provider, setting, next => { editor = next; });
+  function start() {
+    return watchSessionRegionCapture(sessionObject, host as unknown as HTMLDivElement,
+      store as unknown as Parameters<typeof watchSessionRegionCapture>[2], provider, setting, next => { editor = next; });
+  }
+  let stop = start();
 
   function allow(patch: Partial<SessionRegionCaptureApproval> = {}) {
     const capability = createSyntheticCaptureCapability({
@@ -69,7 +72,13 @@ function fixture() {
   }
 
   return {
-    allow, stop, state, session, sessionEvents, storeEvents, doc, view, canvas,
+    allow, state, session, sessionEvents, storeEvents, doc, view, canvas,
+    stop() { stop(); },
+    remount() { stop(); editor = undefined; stop = start(); },
+    setSurfaceEpoch(value: number | undefined, notify = true) {
+      (session as unknown as { surfaceEpoch?: number | undefined }).surfaceEpoch = value;
+      if (notify) sessionEvents.emit();
+    },
     resize(attributeName: "width" | "height", value: number) {
       canvas[attributeName] = value;
       records.push({ type: "attributes", target: element, attributeName, removedNodes: [] } as unknown as MutationRecord);
@@ -154,5 +163,66 @@ test("revokes issued capability synchronously and rejects stale approval replay"
       f.stop();
       assert.equal(f.listeners(), 0);
     }
+  }
+});
+
+test("surface epoch changes synchronously invalidate editor and capability guard and reject stale replay", () => {
+  const f = fixture();
+  try {
+    f.setSurfaceEpoch(1, false);
+    f.enable();
+    f.allow();
+    const capability = f.editor()!.capability;
+    const grant = syntheticCaptureGrant(capability)!;
+    assert.ok(grant.current());
+    f.setSurfaceEpoch(2);
+    assert.equal(f.editor(), undefined);
+    assert.equal(grant.current(), undefined);
+    assert.equal(syntheticCaptureGrant(capability), undefined);
+    f.refresh();
+    assert.equal(f.editor(), undefined);
+    // Returning to the pinned token (A-B-A) must not revive the stale snapshot.
+    f.setSurfaceEpoch(1);
+    assert.equal(f.editor(), undefined);
+    f.refresh();
+    assert.equal(f.editor(), undefined);
+    f.allow();
+    const fresh = f.editor()?.capability;
+    assert.ok(fresh);
+    assert.ok(syntheticCaptureGrant(fresh)?.current());
+  } finally {
+    f.stop();
+    assert.equal(f.listeners(), 0);
+  }
+});
+
+test("surface epoch pins survive remount and reject stale approvals after surface or transport changes", () => {
+  const f = fixture();
+  try {
+    f.setSurfaceEpoch(1, false);
+    f.enable();
+    f.allow();
+    assert.ok(f.editor());
+    f.stop();
+    f.setSurfaceEpoch(2, false);
+    f.remount();
+    assert.equal(f.editor(), undefined);
+    f.refresh();
+    assert.equal(f.editor(), undefined);
+    f.allow();
+    assert.ok(f.editor());
+
+    f.stop();
+    f.session.transportEpoch = 2;
+    f.setSurfaceEpoch(3, false);
+    f.remount();
+    assert.equal(f.editor(), undefined);
+    f.refresh();
+    assert.equal(f.editor(), undefined);
+    f.allow({ transportEpoch: 2 });
+    assert.ok(f.editor());
+  } finally {
+    f.stop();
+    assert.equal(f.listeners(), 0);
   }
 });
