@@ -6,6 +6,7 @@ import { parseBatchDevice } from './registry/batch-device.mjs';
 import { parseRetiredQuery } from './registry/retired.mjs';
 import { validServiceAuditSummaryQuery } from './registry/service-audit-summary.mjs';
 import { browserQueryRouteFor, createSoftwareReader, softwarePreviewSession } from './server/software-preview.mjs';
+import { readIncidentDeliveries } from './server/incident-live.mjs';
 import { createEnrollmentCodeLimiter, enrollmentCodeRoutes } from './server/enrollment-code.mjs';
 import { enrollmentHoldRouteFor, requireCurrentSession } from './server/enrollment-hold-route.mjs';
 import { readConfig, resolveUi, validId, validateConfig } from './server/config.mjs';
@@ -31,11 +32,58 @@ import { createSupportPortals, createSupportRoutes } from './server/ticket-route
 import { openTicketStore } from './server/ticket-store.mjs';
 
 const API = '/api/management';
+
+function validSoftwareText(value) {
+  return typeof value === 'string' && value.length > 0 && value.length <= 128 &&
+    value.trim().length > 0 && !/[\u0000-\u001f\u007f]/.test(value);
+}
+
+function validSoftwareReport(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length !== 6) return false;
+  const { id, generation, sequence, observedAt, consentRevision, products } = body;
+  if (!validId(id) ||
+      !Number.isSafeInteger(generation) || generation < 1 ||
+      !Number.isSafeInteger(sequence) || sequence < 1 ||
+      !Number.isSafeInteger(observedAt) || observedAt < 0 ||
+      !Number.isSafeInteger(consentRevision) || consentRevision < 1 ||
+      !Array.isArray(products) || products.length > 100) return false;
+  const seen = new Set();
+  for (const product of products) {
+    if (!product || typeof product !== 'object' || Array.isArray(product) ||
+        Object.keys(product).length !== 2 ||
+        !validSoftwareText(product.productId) || !validSoftwareText(product.version) ||
+        seen.has(product.productId)) return false;
+    seen.add(product.productId);
+  }
+  return true;
+}
+
+async function softwareReportBody(req) {
+  if (req.headersDistinct['content-type']?.length !== 1 || !hasJsonType(req)) {
+    throw new RequestError(400, 'invalid-report');
+  }
+  const body = await readJson(req, 16384, 'invalid-report');
+  if (!validSoftwareReport(body)) throw new RequestError(400, 'invalid-report');
+  return body;
+}
+
+function failMonitoring(res, error) {
+  switch (error?.status) {
+    case 400: return fail(res, 400, 'invalid-request');
+    case 401: return fail(res, 401, 'unauthenticated');
+    case 403: return fail(res, 403, 'forbidden');
+    case 404: return fail(res, 404, 'not-found');
+    case 409: return fail(res, 409, 'conflict');
+    default: return fail(res, 503, 'unavailable');
+  }
+}
+
 const REPORT_COMMANDS = new Map([
   [DEVICE_AUDIT_PATH, ['deviceAudit', 'invalid-audit', deviceAuditBody]],
   [`${API}/report-readiness`, ['reportReadiness', 'invalid-readiness', reportReadinessBody]],
   [`${API}/report-lease`, ['reportLease', 'invalid-report-lease', reportLeaseBody]],
   [`${API}/mobile-reports`, ['mobileReport', 'invalid-report', mobileReportBody]],
+  [`${API}/software-reports`, ['softwareReport', 'invalid-report', softwareReportBody]],
 ]);
 const ASSET_LOOKUP = `${API}/asset-lookup`;
 const ASSET_BATCH = `${API}/asset-batch`;
@@ -295,6 +343,30 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
       const result = auth.myLogins(req, write ? revisions[0] : null,
         (action, count) => registry.auditConsoleLogin(member, action, count));
       return json(res, 200, { scopeRevision: req.headersDistinct['x-rete-scope-revision'][0], ...result });
+    }
+    if (path === `${API}/incident-deliveries`) {
+      if (req.method !== 'GET') return rejectRequest(res, 404, 'not-found');
+      const member = authorizedMember(auth, registry, req, true);
+      if (req.url !== path || hasBody(req)) return rejectRequest(res, 400, 'invalid-query');
+      try {
+        const result = await readIncidentDeliveries(registry.me(member));
+        if (result == null) return fail(res, 404, 'not-found');
+        return json(res, 200, result);
+      } catch (error) {
+        return failMonitoring(res, error);
+      }
+    }
+    if (path === `${API}/software-live`) {
+      if (req.method !== 'GET') return rejectRequest(res, 404, 'not-found');
+      const member = authorizedMember(auth, registry, req, true);
+      if (req.url !== path || hasBody(req)) return rejectRequest(res, 400, 'invalid-query');
+      try {
+        const result = registry.softwareLive(member);
+        if (result == null) return fail(res, 404, 'not-found');
+        return json(res, 200, result);
+      } catch (error) {
+        return failMonitoring(res, error);
+      }
     }
     if (path === `${API}/team-book` && (req.method === 'GET' || req.method === 'POST')) {
       const write = req.method === 'POST';

@@ -76,6 +76,7 @@ import { createServiceAuditSummary, reconcileServiceAuditSummary } from './regis
 import { createServiceInventory, reconcileServiceInventory } from './registry/service-inventory.mjs'
 import { createServicePolicy, reconcileServicePolicy } from './registry/service-policy.mjs'
 import { createServiceWatches, reconcileServiceWatches } from './registry/service-watches.mjs'
+import { createLiveSoftware } from './registry/software-live.mjs'
 import { createSupportPreviewAccess } from './registry/support-preview.mjs'
 import { createTeamBook, reconcileTeamBook } from './registry/team-book.mjs'
 import { createTeamBookAudit, reconcileTeamBookAudit } from './registry/team-book-audit.mjs'
@@ -502,6 +503,7 @@ export function createRegistry(config, dependencies = {}) {
       ...relayAlerts.readers,
       trustRollout: trustRollout.read,
       teamBookAudit: createTeamBookAudit({ db, organizationId: organization.id, scope, transact }),
+      ...createLiveSoftware({ db, organizationId: organization.id, requireReportBinding, scope, readScopedDevices, transact }),
       serviceAuditSummary: createServiceAuditSummary({ db, organizationId: organization.id, scope, transact }),
       ...createServiceInventory({ ...serviceScope, targets, readStatuses: features.readStatuses }),
       ...createServicePolicy({ ...serviceScope, outages, readMany: policyObservations.readMany }),
