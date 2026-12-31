@@ -214,6 +214,29 @@ test("revocation and reapproval clear the real drop queue and offer path", async
   disconnect();
 });
 
+test("a read by an earlier source subscriber cannot swallow revocation notifications", () => {
+  const f = fixture();
+  f.init();
+  const reads: boolean[] = [];
+  const offEarlier = f.auth.source.subscribe(() => {
+    reads.push(f.binding.getSnapshot() !== undefined);
+  });
+  const seen: boolean[] = [];
+  const off = f.binding.subscribe(() => {
+    seen.push(f.binding.getSnapshot() !== undefined);
+  });
+  f.auth.set(undefined);
+  assert.deepEqual(reads, [false]);
+  assert.deepEqual(seen, [false]);
+  f.allow();
+  assert.deepEqual(reads, [false, true]);
+  assert.deepEqual(seen, [false, true]);
+  f.session.emit();
+  assert.deepEqual(seen, [false, true]);
+  off();
+  offEarlier();
+});
+
 test("reconnection requires a fresh channel-bound grant and listeners detach", () => {
   const f = fixture();
   f.init();

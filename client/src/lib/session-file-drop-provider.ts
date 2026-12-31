@@ -84,6 +84,8 @@ export function createSessionFileDropBinding(options: SessionFileDropBindingOpti
   const listeners = new Set<() => void>();
   let currentKey: readonly unknown[] | undefined;
   let snapshot: SessionFileDropGrant | undefined;
+  // Last grant published to listeners; reads may cache a newer snapshot first.
+  let lastNotified: SessionFileDropGrant | undefined;
   let releaseSources: (() => void) | undefined;
 
   function matchesChannel(identity: SessionFileDropChannel): boolean {
@@ -154,7 +156,6 @@ export function createSessionFileDropBinding(options: SessionFileDropBindingOpti
   }
 
   function sync(notify: boolean) {
-    const previous = snapshot;
     let next: Candidate | undefined;
     try { next = compute(); } catch { next = undefined; }
     if (!next) {
@@ -164,7 +165,10 @@ export function createSessionFileDropBinding(options: SessionFileDropBindingOpti
       currentKey = next.key;
       snapshot = next.grant;
     }
-    if (notify && snapshot !== previous) notifyListeners();
+    if (notify && snapshot !== lastNotified) {
+      lastNotified = snapshot;
+      notifyListeners();
+    }
   }
 
   function notifyListeners() {
@@ -229,6 +233,7 @@ export function createSessionFileDropBinding(options: SessionFileDropBindingOpti
           releaseSources = undefined;
         }
         sync(false);
+        lastNotified = snapshot;
       }
       return () => {
         if (!listeners.delete(listener)) return;
