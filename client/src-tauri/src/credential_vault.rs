@@ -62,6 +62,10 @@ pub enum VaultError {
     PrivilegeRequired,
     /// No provider is registered for the reference, or it is unavailable.
     ProviderUnavailable(Provider),
+    /// The provider refused access to the referenced credential.
+    ProviderDenied(Provider),
+    /// The provider cancelled the request before issuing a credential.
+    ProviderCancelled(Provider),
     /// The provider does not contain the referenced credential.
     CredentialNotFound,
     /// The provider kind disagreed with the typed reference.
@@ -83,11 +87,56 @@ impl VaultError {
             VaultError::ApprovalPending => "approval_pending",
             VaultError::PrivilegeRequired => "privilege_required",
             VaultError::ProviderUnavailable(_) => "provider_unavailable",
+            VaultError::ProviderDenied(_) => "provider_denied",
+            VaultError::ProviderCancelled(_) => "provider_cancelled",
             VaultError::CredentialNotFound => "credential_not_found",
             VaultError::ProviderMismatch => "provider_mismatch",
             VaultError::InvalidCredential => "invalid_credential",
             VaultError::GateInvalid => "gate_invalid",
             VaultError::CredentialConsumed => "credential_consumed",
+        }
+    }
+
+    /// Fixed, actionable, public-safe explanation of a refusal.
+    ///
+    /// Every message is a closed string owned by this module. Provider
+    /// payloads, raw errors, credential identifiers, account names, paths and
+    /// secret bytes can never be reflected through this method.
+    pub fn public_reason(&self) -> &'static str {
+        match self {
+            VaultError::ModuleDenied(_) => {
+                "core.identity is disabled or denied for this request; enable the module for the current role or policy, then retry"
+            }
+            VaultError::ApprovalPending => {
+                "approval is required before the credential vault may be used; ask the approver to approve, then retry"
+            }
+            VaultError::PrivilegeRequired => {
+                "this consumer has no read grant for the reference; grant read access to the consumer, then retry"
+            }
+            VaultError::ProviderUnavailable(_) => {
+                "the credential provider is unavailable; check that the provider is running and reachable, then retry"
+            }
+            VaultError::ProviderDenied(_) => {
+                "the credential provider denied access; check provider permissions and re-authorize, then retry"
+            }
+            VaultError::ProviderCancelled(_) => {
+                "the credential provider cancelled the request; retry when the provider is ready"
+            }
+            VaultError::CredentialNotFound => {
+                "the reference is not present in the provider; verify the reference identifier, then retry"
+            }
+            VaultError::ProviderMismatch => {
+                "the provider does not serve this reference; use the registered provider family for the reference, then retry"
+            }
+            VaultError::InvalidCredential => {
+                "the provider returned an empty credential; re-create the credential, then retry"
+            }
+            VaultError::GateInvalid => {
+                "the module gate rejected its input; check the core.identity policy configuration, then retry"
+            }
+            VaultError::CredentialConsumed => {
+                "the one-use credential lease was already consumed or rejected; request a fresh credential"
+            }
         }
     }
 }
@@ -107,7 +156,21 @@ impl fmt::Display for VaultError {
             VaultError::ProviderUnavailable(provider) => {
                 write!(
                     f,
-                    "credential vault provider unavailable: {}",
+                    "credential vault provider unavailable: {}; check that the provider is running and reachable, then retry",
+                    provider.as_str()
+                )
+            }
+            VaultError::ProviderDenied(provider) => {
+                write!(
+                    f,
+                    "credential vault provider denied access: {}; check provider permissions and re-authorize, then retry",
+                    provider.as_str()
+                )
+            }
+            VaultError::ProviderCancelled(provider) => {
+                write!(
+                    f,
+                    "credential vault provider cancelled the request: {}; retry when the provider is ready",
                     provider.as_str()
                 )
             }
@@ -371,6 +434,8 @@ impl Vault {
             ProviderFailure::Unavailable => {
                 VaultError::ProviderUnavailable(reference.provider())
             }
+            ProviderFailure::Denied => VaultError::ProviderDenied(reference.provider()),
+            ProviderFailure::Cancelled => VaultError::ProviderCancelled(reference.provider()),
             ProviderFailure::WrongProvider => VaultError::ProviderMismatch,
             ProviderFailure::NotFound => VaultError::CredentialNotFound,
             ProviderFailure::EmptyCredential => VaultError::InvalidCredential,

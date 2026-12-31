@@ -696,3 +696,277 @@ fn replacing_provider_invalidates_only_its_leases_until_regranted() {
     assert_eq!(original_op.rotations(), 1);
     assert_eq!(open_bao.rotations(), 2);
 }
+
+fn assert_public_safe(text: &str, forbidden: &[&str]) {
+    assert!(text.is_ascii(), "non-ASCII text in public message: {text:?}");
+    assert!(!text.is_empty());
+    assert!(!text.contains('\n'));
+    assert!(!text.contains('\0'));
+    assert!(!text.contains('/'));
+    assert!(!text.contains('\\'));
+    assert!(!text.contains("rete-synthetic-secret"));
+    for needle in forbidden {
+        assert!(
+            !text.contains(needle),
+            "unexpected {needle:?} leaked in {text:?}"
+        );
+    }
+}
+
+#[test]
+fn provider_denied_and_cancelled_refusals_are_actionable_safe_and_never_fall_back() {
+    let entry = reference(Provider::OnePassword, "op-denied-item");
+    let one_password = SyntheticProvider::one_password([entry.clone()]);
+    let authorized = consumer("consumer-denied-item");
+    let mut vault = ready_vault(
+        VaultGate::local_proof(),
+        &one_password,
+        &authorized,
+        &entry,
+    );
+    let forbidden = [
+        "op-denied-item",
+        "consumer-denied-item",
+        "1password.com",
+        "http",
+    ];
+
+    one_password.deny();
+    for _ in 0..2 {
+        let error = vault.request(&authorized, &entry).unwrap_err();
+        assert_eq!(error, VaultError::ProviderDenied(Provider::OnePassword));
+        assert_eq!(error.code(), "provider_denied");
+        assert_public_safe(error.public_reason(), &forbidden);
+        assert_public_safe(&error.to_string(), &forbidden);
+        assert_public_safe(&format!("{error:?}"), &forbidden);
+        assert!(error.public_reason().contains("retry"));
+        assert!(error.public_reason().contains("permission"));
+    }
+    // Denial wins over a simultaneous cancellation and never rotates.
+    one_password.cancel();
+    assert_eq!(
+        vault.request(&authorized, &entry).err(),
+        Some(VaultError::ProviderDenied(Provider::OnePassword))
+    );
+    assert_eq!(one_password.rotations(), 0);
+
+    one_password.reset();
+    let first_secret =
+        super::provider::synthetic_secret(Provider::OnePassword, &entry, 1)
+            .as_slice()
+            .to_vec();
+    let mut first = vault
+        .request(&authorized, &entry)
+        .expect("reset provider serves a fresh rotation");
+    assert_eq!(first.generation(), 1);
+    assert!(
+        first
+            .use_with(&authorized, |bytes| bytes == first_secret.as_slice())
+            .unwrap()
+    );
+    drop(first);
+
+    one_password.cancel();
+    let cancelled = vault.request(&authorized, &entry).unwrap_err();
+    assert_eq!(cancelled, VaultError::ProviderCancelled(Provider::OnePassword));
+    assert_eq!(cancelled.code(), "provider_cancelled");
+    assert_public_safe(cancelled.public_reason(), &forbidden);
+    assert_public_safe(&cancelled.to_string(), &forbidden);
+    assert_public_safe(&format!("{cancelled:?}"), &forbidden);
+    assert!(cancelled.public_reason().contains("retry"));
+    assert_eq!(
+        one_password.rotations(),
+        1,
+        "a cancelled fetch must not rotate or substitute plaintext"
+    );
+
+    one_password.reset();
+    let second_secret =
+        super::provider::synthetic_secret(Provider::OnePassword, &entry, 2)
+            .as_slice()
+            .to_vec();
+    assert_ne!(first_secret, second_secret);
+    let mut second = vault
+        .request(&authorized, &entry)
+        .expect("provider resumes with a fresh rotation, not a stale value");
+    assert_eq!(second.generation(), 2);
+    assert!(
+        second
+            .use_with(&authorized, |bytes| bytes == second_secret.as_slice())
+            .unwrap()
+    );
+    drop(second);
+    assert_eq!(one_password.rotations(), 2);
+
+    let audit_json = serde_json::to_string(vault.audit()).unwrap();
+    let first_text = String::from_utf8(first_secret).unwrap();
+    let second_text = String::from_utf8(second_secret).unwrap();
+    for leaked in [first_text.as_str(), second_text.as_str()] {
+        assert!(!audit_json.contains(leaked));
+    }
+    let reasons: Vec<&str> = vault
+        .audit()
+        .iter()
+        .filter_map(|record| match record.outcome {
+            VaultAuditOutcome::Refused { reason } => Some(reason),
+            VaultAuditOutcome::Granted { .. } => None,
+        })
+        .collect();
+    assert_eq!(
+        reasons,
+        vec![
+            "provider_denied",
+            "provider_denied",
+            "provider_denied",
+            "provider_cancelled"
+        ]
+    );
+    for record in vault.audit() {
+        let line = record.log_line();
+        assert_public_safe(&line, &["1password.com", "http"]);
+        assert!(!line.contains(first_text.as_str()));
+        assert!(!line.contains(second_text.as_str()));
+    }
+}
+
+#[test]
+fn every_refusal_reason_is_fixed_public_safe_and_audit_safe() {
+    let entry = reference(Provider::OpenBao, "bao-refusal-item");
+    let open_bao = SyntheticProvider::open_bao([entry.clone()]);
+    let authorized = consumer("consumer-refusal-item");
+    let forbidden = [
+        "bao-refusal-item",
+        "consumer-refusal-item",
+        "/tmp",
+        "C:\\",
+        "env:",
+        "token=",
+    ];
+
+    let mut errors = Vec::new();
+    let mut vault = ready_vault(
+        VaultGate::local_proof(),
+        &open_bao,
+        &authorized,
+        &entry,
+    );
+    errors.push(vault.request(&consumer("stranger"), &entry).unwrap_err());
+    open_bao.offline();
+    errors.push(vault.request(&authorized, &entry).unwrap_err());
+    open_bao.reset();
+    open_bao.deny();
+    errors.push(vault.request(&authorized, &entry).unwrap_err());
+    open_bao.reset();
+    open_bao.cancel();
+    errors.push(vault.request(&authorized, &entry).unwrap_err());
+    open_bao.reset();
+
+    let missing = reference(Provider::OpenBao, "bao-missing-item");
+    vault.grant(&authorized, missing.clone(), Privileges::READ);
+    errors.push(vault.request(&authorized, &missing).unwrap_err());
+
+    let mut consumed_vault = ready_vault(
+        VaultGate::local_proof(),
+        &open_bao,
+        &authorized,
+        &entry,
+    );
+    let mut lease = consumed_vault.request(&authorized, &entry).unwrap();
+    assert!(lease.use_with(&authorized, |_| true).unwrap());
+    errors.push(lease.use_with(&authorized, |_| true).unwrap_err());
+    errors.push(VaultError::ProviderMismatch);
+    errors.push(VaultError::InvalidCredential);
+
+    let mut denied_vault = ready_vault(VaultGate::default(), &open_bao, &authorized, &entry);
+    errors.push(denied_vault.request(&authorized, &entry).unwrap_err());
+    let pending_gate = VaultGate {
+        policy: PolicyInput {
+            local: PolicyAction::ApprovalRequired {
+                approver: Approver::HostUser,
+                expires_at: 1_030,
+            },
+            ..PolicyInput::default()
+        },
+        ..VaultGate::local_proof()
+    };
+    let mut pending = ready_vault(pending_gate, &open_bao, &authorized, &entry);
+    errors.push(pending.request(&authorized, &entry).unwrap_err());
+    let invalid_gate = VaultGate {
+        policy: PolicyInput {
+            local: PolicyAction::ReadOnly,
+            ..PolicyInput::default()
+        },
+        ..VaultGate::local_proof()
+    };
+    let mut invalid = ready_vault(invalid_gate, &open_bao, &authorized, &entry);
+    errors.push(invalid.request(&authorized, &entry).unwrap_err());
+
+    for error in &errors {
+        let code = error.code();
+        assert!(!code.is_empty());
+        assert!(
+            code.bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_'),
+            "unsafe refusal code: {code:?}"
+        );
+        let reason = error.public_reason();
+        assert_public_safe(reason, &forbidden);
+        assert_eq!(reason, error.public_reason(), "reason must be fixed");
+        assert!(
+            ["retry", "request", "grant", "verify"]
+                .iter()
+                .any(|hint| reason.contains(*hint)),
+            "reason is not actionable: {reason:?}"
+        );
+        assert_public_safe(&error.to_string(), &forbidden);
+        let debug = format!("{error:?}");
+        assert_public_safe(&debug, &forbidden);
+        for secret in ["rete-synthetic-secret", "rotation-"] {
+            assert!(!debug.contains(secret));
+            assert!(!error.to_string().contains(secret));
+        }
+    }
+    let mut saw_granted = false;
+    let mut saw_refused = false;
+    for record in vault
+        .audit()
+        .iter()
+        .chain(consumed_vault.audit())
+        .chain(denied_vault.audit())
+        .chain(pending.audit())
+        .chain(invalid.audit())
+    {
+        let line = record.log_line();
+        let debug = format!("{record:?}");
+        let serialized = serde_json::to_string(record).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&serialized).unwrap();
+        assert_eq!(parsed["provider"], record.provider.as_str());
+        assert_eq!(parsed["reference"], "redacted");
+        assert_eq!(parsed["consumer"], "redacted");
+        match record.outcome {
+            VaultAuditOutcome::Granted { generation } => {
+                saw_granted = true;
+                assert!(line.contains(&format!("granted generation={generation}")));
+                assert_eq!(parsed["outcome"]["outcome"], "granted");
+                assert_eq!(parsed["outcome"]["generation"], generation);
+                assert!(debug.contains(&format!("generation: {generation}")));
+            }
+            VaultAuditOutcome::Refused { reason } => {
+                saw_refused = true;
+                assert_public_safe(reason, &forbidden);
+                assert!(errors.iter().any(|error| error.code() == reason));
+                assert!(line.contains(&format!("refused reason={reason}")));
+                assert_eq!(parsed["outcome"]["outcome"], "refused");
+                assert_eq!(parsed["outcome"]["reason"], reason);
+                assert!(debug.contains(reason));
+            }
+        }
+        assert_eq!(record.provider, Provider::OpenBao);
+        assert!(line.contains(&format!("provider={}", record.provider.as_str())));
+        for text in [&line, &debug, &serialized] {
+            assert_public_safe(text, &forbidden);
+        }
+    }
+    assert!(saw_granted, "audit must include granted records");
+    assert!(saw_refused, "audit must include refused records");
+}

@@ -10,7 +10,12 @@ use super::reference::{Provider, VaultReference};
 /// Explicit provider failure. Never carries credential bytes or raw errors.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProviderFailure {
+    /// The provider cannot be reached or is not running.
     Unavailable,
+    /// The provider refused access for the requesting identity.
+    Denied,
+    /// The provider request was cancelled before a credential was issued.
+    Cancelled,
     WrongProvider,
     NotFound,
     EmptyCredential,
@@ -44,6 +49,8 @@ pub trait CredentialProvider {
 struct SyntheticState {
     references: BTreeSet<VaultReference>,
     online: bool,
+    denied: bool,
+    cancelled: bool,
     rotations: u64,
 }
 
@@ -89,6 +96,8 @@ impl SyntheticProvider {
             state: Arc::new(Mutex::new(SyntheticState {
                 references,
                 online: true,
+                denied: false,
+                cancelled: false,
                 rotations: 0,
             })),
         }
@@ -105,6 +114,29 @@ impl SyntheticProvider {
     pub fn online(&self) {
         if let Ok(mut state) = self.state.lock() {
             state.online = true;
+        }
+    }
+
+    /// Makes subsequent fetches fail explicitly with `Denied`.
+    pub fn deny(&self) {
+        if let Ok(mut state) = self.state.lock() {
+            state.denied = true;
+        }
+    }
+
+    /// Makes subsequent fetches fail explicitly with `Cancelled`.
+    pub fn cancel(&self) {
+        if let Ok(mut state) = self.state.lock() {
+            state.cancelled = true;
+        }
+    }
+
+    /// Clears every simulated fault and restores normal availability.
+    pub fn reset(&self) {
+        if let Ok(mut state) = self.state.lock() {
+            state.online = true;
+            state.denied = false;
+            state.cancelled = false;
         }
     }
 
@@ -129,6 +161,12 @@ impl CredentialProvider for SyntheticProvider {
             .map_err(|_| ProviderFailure::Unavailable)?;
         if !state.online {
             return Err(ProviderFailure::Unavailable);
+        }
+        if state.denied {
+            return Err(ProviderFailure::Denied);
+        }
+        if state.cancelled {
+            return Err(ProviderFailure::Cancelled);
         }
         if !state.references.contains(reference) {
             return Err(ProviderFailure::NotFound);
