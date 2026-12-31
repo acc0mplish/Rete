@@ -270,3 +270,100 @@ test("a stillAllowed callback returning false aborts before offering any rows", 
   assert.equal(outcome, "stale");
   assert.equal(offers.length, 0);
 });
+
+test("concurrent offers of identical rows deliver once and the second is immediately stale", async () => {
+  const { fixture, pending, offers, session } = asyncOfferFixture();
+  const options = {
+    loadFiles: loader(),
+    createTransfer: () => fakeTransfer().transfer,
+    stillAllowed: () => true,
+  };
+  const first = offerCompletedDrop(fixture.queue, session, options);
+  const second = offerCompletedDrop(fixture.queue, session, options);
+  let secondOutcome: string | undefined;
+  void second.then((outcome) => { secondOutcome = outcome; });
+  await new Promise<void>((resolve) => { setTimeout(resolve, 0); });
+  const immediateSecond = secondOutcome;
+  pending.resolve(true);
+  const [firstOutcome, settledSecond] = await Promise.all([first, second]);
+  assert.equal(immediateSecond, "stale");
+  assert.equal(firstOutcome, "sent");
+  assert.equal(settledSecond, "stale");
+  assert.equal(offers.length, 1);
+});
+
+test("acknowledged rows are stale on a repeat offer while replacement rows are allowed", async () => {
+  const { fixture, pending, offers, session } = asyncOfferFixture();
+  const first = offerCompletedDrop(fixture.queue, session, {
+    loadFiles: loader(),
+    createTransfer: () => fakeTransfer().transfer,
+    stillAllowed: () => true,
+  });
+  await Promise.resolve();
+  pending.resolve(true);
+  assert.equal(await first, "sent");
+  assert.equal(offers.length, 1);
+
+  assert.equal(await offerCompletedDrop(fixture.queue, session, {
+    loadFiles: loader(),
+    createTransfer: () => fakeTransfer().transfer,
+    stillAllowed: () => true,
+  }), "stale");
+  assert.equal(offers.length, 1);
+
+  fixture.setRows([dropRow(3, "file-2", "complete", 1)]);
+  assert.equal(await offerCompletedDrop(fixture.queue, session, {
+    loadFiles: loader(),
+    createTransfer: () => fakeTransfer().transfer,
+    stillAllowed: () => true,
+  }), "sent");
+  assert.equal(offers.length, 2);
+});
+
+test("a refused second file on the transfer fails the batch without offering a partial set", async () => {
+  const bytes = new Map<number, Uint8Array | undefined>([
+    [0, Uint8Array.from([1])],
+    [1, Uint8Array.from([2])],
+  ]);
+  const fixture = fakeQueue([
+    dropRow(0, "file-1", "complete", 1),
+    dropRow(1, "file-2", "complete", 1),
+  ], bytes);
+  let adds = 0;
+  const transfer = {
+    items: {
+      add() {
+        adds++;
+        return adds === 2 ? null : {};
+      },
+    },
+  } as unknown as DataTransfer;
+  const offers: unknown[] = [];
+  assert.equal(await offerCompletedDrop(fixture.queue, {
+    offerFiles: (offered: unknown) => { offers.push(offered); return true; },
+  }, {
+    loadFiles: loader(),
+    createTransfer: () => transfer,
+  }), "failed");
+  assert.equal(adds, 2);
+  assert.equal(offers.length, 0);
+});
+
+test("a completed byte length that differs from its row size fails without offering a partial set", async () => {
+  const bytes = new Map<number, Uint8Array | undefined>([
+    [0, Uint8Array.from([1])],
+    [1, Uint8Array.from([2])],
+  ]);
+  const fixture = fakeQueue([
+    dropRow(0, "file-1", "complete", 1),
+    dropRow(1, "file-2", "complete", 3),
+  ], bytes);
+  const offers: unknown[] = [];
+  assert.equal(await offerCompletedDrop(fixture.queue, {
+    offerFiles: (offered: unknown) => { offers.push(offered); return true; },
+  }, {
+    loadFiles: loader(),
+    createTransfer: () => fakeTransfer().transfer,
+  }), "failed");
+  assert.equal(offers.length, 0);
+});
