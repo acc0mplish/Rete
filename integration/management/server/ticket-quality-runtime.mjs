@@ -151,9 +151,32 @@ export function watchTicketQuality({ source, dbPath } = {}) {
     // the identity or authorization changes.
     if (sameIdentity(failed, plan)) return;
 
+    const authority = {
+      getSnapshot() {
+        try {
+          const snapshot = source.getSnapshot();
+          if (snapshot === null || typeof snapshot !== 'object') return false;
+          const { session, authority: currentAuthority } = snapshot;
+          if (session !== plan.session || currentAuthority !== plan.authority) return false;
+          const scope = captureScope(snapshot.scope);
+          if (scope === null
+            || scope.ticketId !== plan.scope.ticketId
+            || scope.version !== plan.scope.version
+            || scope.ownerId !== plan.scope.ownerId
+            || scope.site !== plan.scope.site
+            || scope.sessionId !== plan.scope.sessionId) return false;
+          if (identityOf(session, currentAuthority, scope) !== plan.key) return false;
+          return plan.authority.getSnapshot() === true;
+        } catch {
+          return false;
+        }
+      },
+      subscribe(listener) { return plan.authority.subscribe(listener); },
+    };
+
     let child;
     try {
-      child = attachQualityChild({ session: plan.session, authority: plan.authority, scope: plan.scope, dbPath });
+      child = attachQualityChild({ session: plan.session, authority, scope: plan.scope, dbPath });
     } catch {
       failed = identityFrom(plan);
       return;

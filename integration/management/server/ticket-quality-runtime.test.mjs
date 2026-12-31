@@ -171,6 +171,25 @@ test('publishes initial sample, clears on revoke, resumes on regrant and clears 
   assert.equal(c.entry(), null, 'no republish after null');
   await runtime.stop();
 });
+test('immediate null source after watch suppresses stale-authority sample and clears snapshot', async (t) => {
+  const c = setup(t);
+  const runtime = c.watch();
+  c.source.set(null);
+  assert.equal(c.authority.getSnapshot(), true, 'old authority still grants');
+  c.session.emit();
+  assert.equal(c.entry(), null, 'no sample published before watcher reconciles null source');
+  await waitFor(() => c.cleared(), (ok) => ok === true, 'immediate null source clears');
+  assert.equal(c.snapshot()?.length ?? 0, 0, 'snapshot clears after immediate null source');
+  assert.equal(c.entry(), null, 'no entry after immediate null source');
+  await waitFor(() => c.session.listenerCount(), (n) => n === 0, 'session subscriptions released on immediate null');
+  assert.equal(c.authority.listenerCount(), 0, 'authority subscription released on immediate null');
+  assert.ok(c.source.listenerCount() > 0, 'still watches source after immediate null');
+  c.session.emit();
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(c.entry(), null, 'no sample after settle while old authority still grants');
+  assert.equal(c.authority.getSnapshot(), true);
+  await runtime.stop();
+});
 test('session replacement publishes only the new session metrics and releases the old child', async (t) => {
   const c = setup(t);
   c.watch();
