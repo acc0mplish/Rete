@@ -351,6 +351,10 @@ export class RemoteSession implements GamepadTarget {
   screenEnabled = false;
   private cameraGeneration = 0;
   private screenGeneration = 0;
+  /** 本机会话里选的具体设备（只在内存里；null = 原来的默认选择） */
+  private micDevice: string | null = null;
+  private cameraDevice: string | null = null;
+  private cameraActive = false;
   private camera: CameraCapture | null = null;
   private cameraEntry: Promise<MediaCameraEntry> | null = null;
   private appWindowClass: typeof ApplicationWindow | null = null;
@@ -669,6 +673,8 @@ export class RemoteSession implements GamepadTarget {
         (generation, port) => this.view.setCamera(generation, port),
         (error) => {
           this.cameraError = error;
+          this.cameraDevice = null;
+          this.cameraActive = false;
           this.setCameraEnabled(false);
         },
       );
@@ -679,7 +685,10 @@ export class RemoteSession implements GamepadTarget {
   private startCamera(generation: number): void {
     const run = (camera: CameraCapture) => {
       if (!this.cameraEnabled || generation !== this.cameraGeneration || !this.foreground || this.sid === null) return;
-      const started = camera.start(generation);
+      const deviceId = this.cameraDevice;
+      if (deviceId !== null && (!this.selectedCaptureAllowed() || this.cameraState !== "streaming")) return;
+      this.cameraActive = true;
+      const started = deviceId === null ? camera.start(generation) : camera.start(generation, deviceId);
       if (started && typeof started.catch === "function") void started.catch(() => {});
     };
     if (this.camera) {
@@ -692,7 +701,57 @@ export class RemoteSession implements GamepadTarget {
   }
 
   private stopCamera(): void {
+    const selected = this.cameraActive && this.cameraDevice !== null;
+    this.cameraActive = false;
     this.camera?.stop();
+    if (selected) {
+      this.cameraDevice = null;
+      this.cameraEnabled = false;
+    }
+  }
+
+  /** 选了具体设备（非默认）时：只在活跃的前台桌面会话里，没有待定/锁定/只看或输入保护时才用 */
+  private selectedCaptureAllowed(): boolean {
+    return !this.disposed && this.state === "live" && this.sid !== null && !this.pendingConnect
+      && this.mode === "desktop" && this.foreground && !this.tabHidden
+      && !this.viewOnly && !this.viewOnlyPending && this.viewOnlyLocked !== true
+      && !this.inputProtectionWarning;
+  }
+
+  /** 会话被替换或重连：选中的具体设备作废（不能默默沿用之前的授权），采集也停掉 */
+  private resetSelectedMedia(): boolean {
+    let changed = false;
+    if (this.micDevice !== null) {
+      changed = true;
+      this.micDevice = null;
+      this.micEnabled = false;
+      this.micCapturing = false;
+      this.micOn = false;
+      this.micCaptureAttempt = undefined;
+      this.mic?.stop();
+    }
+    if (this.cameraDevice !== null) {
+      changed = true;
+      this.cameraDevice = null;
+      this.cameraEnabled = false;
+      this.cameraActive = false;
+      this.camera?.stop();
+    }
+    return changed;
+  }
+
+  /** 输入保护出现：选中的设备采集失效，设备选择清掉 */
+  private dropProtectedSelections(): void {
+    if (!this.inputProtectionWarning) return;
+    this.micDevice = null;
+    if (this.cameraDevice !== null) {
+      this.cameraDevice = null;
+      if (this.cameraEnabled) this.setCameraEnabled(false);
+      else {
+        this.cameraActive = false;
+        this.camera?.stop();
+      }
+    }
   }
 
   /** Bind an input surface to its application selection. */
@@ -791,6 +850,7 @@ export class RemoteSession implements GamepadTarget {
     this.micState = null;
     this.micDetail = null;
     this.micOn = false;
+    if (this.resetSelectedMedia()) this.emit();
     this.cameraState = this.cameraError = this.screenState = null;
     this.privacyState = this.privacyDetail = null;
     this.privacyWarning = this.inputProtectionWarning = false;
@@ -949,6 +1009,10 @@ export class RemoteSession implements GamepadTarget {
     this.clearQualityConnection();
     this.qualityReports = null;
     this.sid = null;
+    if (this.micDevice !== null) {
+      this.micDevice = null;
+      this.micEnabled = false;
+    }
     this.stopUsbVideo();
     this.syncAudio();
     this.syncMic();
@@ -1042,6 +1106,10 @@ export class RemoteSession implements GamepadTarget {
     this.stopNative();
     this.annotating = false;
     this.annotationGeneration = 0;
+    if (this.micDevice !== null) {
+      this.micDevice = null;
+      this.micEnabled = false;
+    }
     this.stopUsbVideo();
     this.resetVirtualDisplays();
     this.attempt.invalidate();
@@ -1161,7 +1229,9 @@ export class RemoteSession implements GamepadTarget {
         this.micDetail = ev.detail;
         if (ev.detail === INPUT_PROTECTION_REQUIRED_DETAIL) {
           this.micEnabled = false;
+          this.micDevice = null;
           this.inputProtectionWarning ||= this.privacyState !== "on";
+          this.dropProtectedSelections();
         }
         this.syncMic();
         break;
@@ -1186,6 +1256,7 @@ export class RemoteSession implements GamepadTarget {
         this.privacyDetail = ev.detail === INPUT_PROTECTION_REQUIRED_DETAIL ? null : ev.detail;
         this.inputProtectionWarning = reportsInputProtectionRequired(ev.state, ev.detail)
           || (ev.state !== "on" && this.micDetail === INPUT_PROTECTION_REQUIRED_DETAIL);
+        if (this.inputProtectionWarning) this.dropProtectedSelections();
         if (this.inputProtectionWarning && (this.micEnabled || this.micCapturing || this.micOn)) {
           this.micEnabled = false;
           this.syncMic();
@@ -1300,6 +1371,10 @@ export class RemoteSession implements GamepadTarget {
           // 对方主动断开：不自动重连
           this.invalidateMonitorConnection();
           this.sid = null;
+          if (this.micDevice !== null) {
+            this.micDevice = null;
+            this.micEnabled = false;
+          }
           this.stopUsbVideo();
           this.syncAudio();
           this.syncMic();
@@ -2019,12 +2094,21 @@ export class RemoteSession implements GamepadTarget {
     if (this.foreground === v) return;
     this.foreground = v;
     this.reconcileViewerFit();
-    if (!v) this.stopUsbVideo();
-    else this.restorePendingMonitorWindows();
+    let selectedCleared = false;
+    if (!v) {
+      if (this.micDevice !== null) {
+        this.micDevice = null;
+        this.micEnabled = false;
+        selectedCleared = true;
+      }
+      if (this.cameraDevice !== null) selectedCleared = true;
+      this.stopUsbVideo();
+    } else this.restorePendingMonitorWindows();
     if (this.virtualDisplayChoice?.follow) this.syncVirtualDisplay();
     this.syncAudio();
     this.syncMic();
     this.syncGamepads();
+    if (selectedCleared) this.emit();
   }
 
   /** 把本机的手柄插到对方电脑上（开关）。关掉时对方拔掉它们，打开时重新发一遍手柄现在的样子 */
@@ -2072,10 +2156,40 @@ export class RemoteSession implements GamepadTarget {
     }
   }
 
+  get micDeviceId(): string | null {
+    return this.micDevice;
+  }
+  get cameraDeviceId(): string | null {
+    return this.cameraDevice;
+  }
+
+  /** 选具体麦克风；null 回到原来的默认选择。采集进行中（含等待中/已打开）不能换 */
+  setMicDeviceId(value: string | null) {
+    if (value !== null && (typeof value !== "string" || value.length === 0)) return;
+    if (this.micDevice === value) return;
+    if (this.micEnabled || this.micCapturing) return;
+    if (value !== null && !this.selectedCaptureAllowed()) return;
+    this.micDevice = value;
+    this.emit();
+  }
+
+  /** 选具体摄像头；null 回到原来的默认选择。采集进行中（含等待中/已打开）不能换 */
+  setCameraDeviceId(value: string | null) {
+    if (value !== null && (typeof value !== "string" || value.length === 0)) return;
+    if (this.cameraDevice === value) return;
+    if (this.cameraEnabled || this.cameraActive) return;
+    if (value !== null && !this.selectedCaptureAllowed()) return;
+    this.cameraDevice = value;
+    this.emit();
+  }
+
   setMicEnabled(v: boolean) {
     if (this.viewOnly || (v && this.inputProtectionWarning)) return;
+    if (v && this.micDevice !== null &&
+      (!this.selectedCaptureAllowed() || this.micState === null || this.micState === "unsupported")) return;
     this.micEnabled = v;
     if (v) this.micError = null;
+    else this.micDevice = null;
     this.syncMic();
     this.emit();
   }
@@ -2084,12 +2198,14 @@ export class RemoteSession implements GamepadTarget {
     if (on === this.cameraEnabled) return;
     if (on && (this.disposed || !this.foreground || this.state !== "live" || this.sid === null ||
       this.mode !== "desktop" || !this.cameraState || this.cameraState === "unsupported")) return;
+    if (on && this.cameraDevice !== null && !this.selectedCaptureAllowed()) return;
     this.cameraEnabled = on;
     if (on) {
       this.cameraGeneration = (this.cameraGeneration + 1) >>> 0 || 1;
       this.cameraError = null;
       this.cameraState = "available";
     } else {
+      this.cameraDevice = null;
       this.stopCamera();
       if (this.cameraState === "ready" || this.cameraState === "streaming") this.cameraState = "available";
     }
@@ -2120,7 +2236,12 @@ export class RemoteSession implements GamepadTarget {
   }
 
   private stopUsbVideo() {
+    this.cameraDevice = null;
     if (this.cameraEnabled) this.setCameraEnabled(false);
+    else {
+      this.cameraActive = false;
+      this.camera?.stop();
+    }
     if (this.screenEnabled) this.setScreenEnabled(false);
   }
 
@@ -2312,22 +2433,31 @@ export class RemoteSession implements GamepadTarget {
   }
 
   private syncMic() {
+    const selected = this.micDevice;
+    const allowed = selected === null || this.selectedCaptureAllowed();
     const want = this.micEnabled && !this.inputProtectionWarning && this.foreground && this.sid !== null && !this.disposed
-      && this.micState !== null && this.micState !== "unsupported";
+      && this.micState !== null && this.micState !== "unsupported" && allowed;
     if (want !== this.micOn && this.sid !== null) this.command({ cmd: "mic", sid: this.sid, enabled: want });
     this.micOn = want;
     const capture = want && this.micState === "ready";
     if (capture === this.micCapturing) return;
     this.micCapturing = capture;
     if (!capture) {
+      this.micCaptureAttempt = undefined;
       this.mic?.stop();
+      if (this.micDevice !== null) {
+        this.micDevice = null;
+        this.micEnabled = false;
+      }
       return;
     }
+    const deviceId = this.micDevice;
     const attempt = this.micCaptureAttempt = Symbol();
     const current = () => this.micCapturing && !this.disposed && this.micCaptureAttempt === attempt;
     const start = (mic: MicCapture) => {
       if (!current()) return;
-      mic.start().catch((e: unknown) => {
+      const started = deviceId === null ? mic.start() : mic.start(deviceId);
+      started.catch((e: unknown) => {
         if (current()) this.micFailed(typeof e === "string" ? (e as MicError) : "failed");
       });
     };
@@ -2341,9 +2471,11 @@ export class RemoteSession implements GamepadTarget {
 
   private micFailed(e: MicError) {
     this.micCapturing = false;
+    this.micCaptureAttempt = undefined;
     this.mic?.stop();
     this.micError = e;
     this.micEnabled = false;
+    this.micDevice = null;
     this.syncMic();
     this.emit();
   }
@@ -2409,6 +2541,21 @@ export class RemoteSession implements GamepadTarget {
   setTabHidden(hidden: boolean) {
     if (this.tabHidden === hidden) return;
     this.tabHidden = hidden;
+    if (hidden && (this.micDevice !== null || this.cameraDevice !== null)) {
+      if (this.micDevice !== null) {
+        this.micDevice = null;
+        this.micEnabled = false;
+      }
+      if (this.cameraDevice !== null) {
+        this.cameraDevice = null;
+        if (this.cameraEnabled) this.setCameraEnabled(false);
+        else {
+          this.cameraActive = false;
+          this.camera?.stop();
+        }
+      }
+      this.syncMic();
+    }
     if (hidden) {
       // Discard queued input on every surface before sending a single session-wide release.
       for (const input of this.inputs) {
@@ -3107,7 +3254,12 @@ export class RemoteSession implements GamepadTarget {
     if (on) {
       this.annotationGeneration = 0;
       this.annotating = false;
+      this.cameraDevice = null;
       if (this.cameraEnabled) this.setCameraEnabled(false);
+      else {
+        this.cameraActive = false;
+        this.camera?.stop();
+      }
       this.cameraState = this.cameraError = null;
       for (const input of this.inputs) input.reset();
       this.cursorVisible = true;
@@ -3117,6 +3269,7 @@ export class RemoteSession implements GamepadTarget {
       this.resumeClipboard = this.clipboardSync;
       this.clipboardSync = false;
       this.micEnabled = this.privacyWanted = this.hostMuteWanted = false;
+      this.micDevice = null;
       this.micState = this.gamepadState = this.privacyState = this.privacyDetail = this.hostMute = null;
       this.resetVirtualDisplays(false);
       this.hostMuteFailed = this.privacyWarning = this.inputProtectionWarning = false;

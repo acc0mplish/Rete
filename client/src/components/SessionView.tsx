@@ -58,6 +58,7 @@ import { VirtualDisplayPanel, VirtualDisplaySupportNote } from "./VirtualDisplay
 import { ApplicationPicker, ApplicationStatus, DetachedApplication, ExtensionPositionPicker } from "../modules/lazy";
 import { AnnotationPanel, AnnotationToggle } from "./Annotation";
 import { ModifierPicker } from "./ModifierPicker";
+import { SessionMediaPicker } from "./SessionMediaPicker";
 import { toolbarModuleEnabled } from "./toolbarModules";
 import { useLocalToolEnabled } from "../modules/local-tools";
 import type { MinimapApprovalProvider } from "../lib/minimap-session";
@@ -892,7 +893,18 @@ export function SessionView({ s, minimapApproval, regionCapture, ocr, print: sup
               </button>
               {menu === "camera" && (
                 <Dropdown onClose={closeMenu} className="audio-menu">
-                  {canSendCamera && <CameraSwitch s={s} output={false} />}
+                  {canSendCamera && (
+                    <>
+                      <CameraSwitch s={s} output={false} />
+                      <SessionMediaPicker
+                        kind="camera"
+                        value={s.cameraDeviceId}
+                        onChange={(id) => s.setCameraDeviceId(id)}
+                        disabled={s.cameraEnabled || s.inputProtectionWarning}
+                      />
+                      {canOutputScreen && <div className="dd-sep" />}
+                    </>
+                  )}
                   {canOutputScreen && <CameraSwitch s={s} output />}
                 </Dropdown>
               )}
@@ -923,6 +935,13 @@ export function SessionView({ s, minimapApproval, regionCapture, ocr, print: sup
                       onChange={(e) => s.setMicEnabled(e.target.checked)}
                     />
                   </label>
+                  <div className="dd-sep" />
+                  <SessionMediaPicker
+                    kind="mic"
+                    value={s.micDeviceId}
+                    onChange={(id) => s.setMicDeviceId(id)}
+                    disabled={s.micEnabled || s.inputProtectionWarning}
+                  />
                 </Dropdown>
               )}
             </div>
