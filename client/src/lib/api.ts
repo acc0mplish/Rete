@@ -732,6 +732,8 @@ export type SessionEvent =
   | { type: "clipboardFiles"; clip: number; items: FileEntry[] }
   /** Host file-transfer capabilities for this connection; missing means both modules are denied. */
   | { type: "fileTransfer"; filesManager: boolean; clipboardFiles: boolean }
+  /** Host-issued capture approval for one display surface of this connection. */
+  | { type: "captureApproval"; approved: boolean; display: number; surface: number; grant: number }
   /** 剪贴板里的文件传不了（被控端那边的、这边的）：哪个文件、为什么 */
   | { type: "fileError"; name: string; error: FileError }
   /** 新标签可以接回的终端，只包含属于本控制端且已断开的终端。 */

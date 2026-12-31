@@ -111,6 +111,13 @@ export type SessionState = "connecting" | "live" | "reconnecting" | "waiting" | 
 export type DesktopMode = "desktop" | "viewOnly" | "application" | "extension";
 /** Host-reported file-transfer approval for the current connection; missing event denies both. */
 export type FileTransferState = Readonly<{ filesManager: boolean; clipboardFiles: boolean }>;
+/** Host-issued capture approval bound to the surface epoch it was received on. */
+export type HostCaptureApproval = Readonly<{
+  display: number;
+  surface: number;
+  grant: number;
+  surfaceEpoch: object;
+}>;
 type VideoMode = "active" | "background" | "paused";
 
 type QualityReports = {
@@ -313,11 +320,23 @@ export class RemoteSession implements GamepadTarget {
   private nativeQualityReports: QualityReports | null = null;
   /** Host file-transfer approval; cleared whenever the connection identity resets. */
   private fileTransferState: FileTransferState | null = null;
+  /** Host capture approval for the current connection/surface; cleared on reset, display change, mode change, or revocation. */
+  private captureApprovalState: HostCaptureApproval | null = null;
 
   /** Latest host file-transfer approval snapshot, or null when none was reported for this connection. */
   get fileTransfer(): FileTransferState | null {
     const state = this.fileTransferState;
     return state ? { filesManager: state.filesManager, clipboardFiles: state.clipboardFiles } : null;
+  }
+
+  /** Latest host-issued capture approval, or null before approval or after revocation. */
+  get captureApproval(): HostCaptureApproval | null {
+    return this.captureApprovalState;
+  }
+
+  /** Received canvas for the primary stream; the host capture approval is bound to this exact element. */
+  get captureCanvas(): HTMLCanvasElement | null {
+    return this.canvases[0] ?? null;
   }
 
   get qualityEvidence(): QualityReports & { videoMode: VideoMode } {
@@ -972,6 +991,7 @@ export class RemoteSession implements GamepadTarget {
       this.invalidateFrameRates();
       this.qualityReports = null;
       this.fileTransferState = null;
+      this.captureApprovalState = null;
       throw e;
     } finally {
       this.attempt.finish(gen);
@@ -1404,6 +1424,18 @@ export class RemoteSession implements GamepadTarget {
           break;
         }
         this.fileTransferState = { filesManager: ev.filesManager, clipboardFiles: ev.clipboardFiles };
+        break;
+      }
+      case "captureApproval": {
+        const valid = ev.approved === true &&
+          Number.isSafeInteger(ev.display) && ev.display >= 0 && ev.display <= 0xff &&
+          Number.isSafeInteger(ev.surface) && ev.surface >= 0 && ev.surface <= 0xffffffff &&
+          Number.isSafeInteger(ev.grant) && ev.grant >= 1 && ev.grant <= 0xffff;
+        // Approval is pinned to the surface epoch it arrived on; display swaps and
+        // reconnects rotate that object so an old notice cannot relabel a new surface.
+        this.captureApprovalState = valid
+          ? Object.freeze({ display: ev.display, surface: ev.surface, grant: ev.grant, surfaceEpoch: this.surfaceEpochValue })
+          : null;
         break;
       }
       case "notice": {
@@ -2011,7 +2043,10 @@ export class RemoteSession implements GamepadTarget {
     const next = shown?.length ? shown : [current];
     const selectionChanged = this.currentDisplay !== current || this.shown.length !== next.length ||
       next.some((index, i) => this.shown[i] !== index || this.displays[this.shown[i]] !== displays[index]);
-    if (newConnection || selectionChanged) this.surfaceEpochValue = {};
+    if (newConnection || selectionChanged) {
+      this.surfaceEpochValue = {};
+      this.captureApprovalState = null;
+    }
     if (this.currentDisplay !== current || this.shown.length !== next.length || next.some((index, i) =>
       this.shown[i] !== index || this.displays[index]?.name !== displays[index]?.name ||
       this.displays[index]?.index !== displays[index]?.index)) {
@@ -2729,6 +2764,7 @@ export class RemoteSession implements GamepadTarget {
 
   private clearQualityConnection() {
     this.fileTransferState = null;
+    this.captureApprovalState = null;
     this.invalidateFrameRates(false);
     this.rateBoundary = undefined;
     this.qualityConnectionId = null;
@@ -3397,6 +3433,7 @@ export class RemoteSession implements GamepadTarget {
     this.mode = on ? "viewOnly" : "desktop";
     if (on) {
       this.surfaceEpochValue = {};
+      this.captureApprovalState = null;
       this.clearLiveChat();
       this.annotationGeneration = 0;
       this.annotating = false;

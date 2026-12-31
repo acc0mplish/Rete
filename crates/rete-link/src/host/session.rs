@@ -335,6 +335,15 @@ pub trait Platform: Send {
     /// Session start (called only after handshake confirmation): send [`HostMsg::Hello`] and startup notices, start capture, setup, and audio
     fn start(&mut self, start: Start) -> impl Future<Output = Result<()>> + Send;
 
+    /// Host-issued screen-capture approval target for this connection:
+    /// `(display index, surface revision)` when local capture of the current
+    /// surface is allowed, or `None` when approval is withheld or withdrawn.
+    /// The revision must change whenever the displayed surface changes
+    /// (monitor/display replacement, selection, or layout). Default: no approval.
+    fn capture_approval_target(&self) -> Option<(u8, u32)> {
+        None
+    }
+
     /// Discard pending session input synchronously before asynchronous cleanup.
     fn revoke_input(&mut self) {}
 
@@ -412,6 +421,13 @@ impl<A: Platform, B: Platform> Platform for Either<A, B> {
         match self {
             Either::Left(a) => a.prewarm(admitted).await,
             Either::Right(b) => b.prewarm(admitted).await,
+        }
+    }
+
+    fn capture_approval_target(&self) -> Option<(u8, u32)> {
+        match self {
+            Either::Left(a) => a.capture_approval_target(),
+            Either::Right(b) => b.capture_approval_target(),
         }
     }
 
@@ -726,6 +742,7 @@ async fn drive<P: Platform>(
     let mut pending_terminals: Vec<PendingTerminal> = Vec::new();
     let mut pending_files: Option<PendingFiles> = None;
     let mut file_transfer_notices = FileTransferNotices::default();
+    let mut capture_approvals = CaptureApprovalNotices::default();
 
     let result: Result<()> = async {
     loop {
@@ -740,6 +757,9 @@ async fn drive<P: Platform>(
             return Ok(());
         }
         file_transfer_notices.retry_pending(out);
+        if confirmed {
+            capture_approvals.sync(out, platform.capture_approval_target())?;
+        }
         if confirmed && desktop && (requested.is_some() || locked != restricted) {
             locked = restricted;
             let on = requested.take().unwrap_or(view_only) || locked;
@@ -1449,6 +1469,9 @@ async fn drive<P: Platform>(
         }
     }
     }.await;
+    if let Err(e) = capture_approvals.revoke(out) {
+        warn!(session_id, "can't withdraw capture approval at session end: {e}");
+    }
     drop(waiting_mic);
     platform.revoke_input();
     platform.revoke_clipboard();
@@ -1762,6 +1785,85 @@ impl FileTransferNotices {
     /// Revokes upload approval after a snapshot termination of the module.
     fn terminate(&mut self, out: &Outbox, module: &str) {
         self.publish(out, module, 2);
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ActiveCaptureApproval {
+    display: u8,
+    revision: u32,
+    surface: u32,
+}
+
+/// Issues and withdraws host screen-capture approvals on the existing
+/// approval-notice channel. Nothing is issued until the platform reports an
+/// approved surface, and every surface change or withdrawal emits a fresh
+/// revoke/approve pair so clients discard previous frames.
+#[derive(Default)]
+struct CaptureApprovalNotices {
+    surface: u32,
+    generation: u16,
+    active: Option<ActiveCaptureApproval>,
+}
+
+impl CaptureApprovalNotices {
+    fn next_generation(&mut self) -> u16 {
+        let mut next = self.generation.wrapping_add(1);
+        if next == 0 {
+            next = 1;
+        }
+        self.generation = next;
+        next
+    }
+
+    fn next_surface(&mut self) -> u32 {
+        let mut next = self.surface.wrapping_add(1);
+        if next == 0 {
+            next = 1;
+        }
+        self.surface = next;
+        next
+    }
+
+    fn send(&mut self, out: &Outbox, display: u8, surface: u32, approved: bool) -> Result<()> {
+        let grant = self.next_generation();
+        let notice =
+            rete_proto::capability::CaptureApprovalNotice::new(display, surface, grant, approved);
+        out.send(&HostMsg::ApprovalNotice(notice.into_approval_notice()))?;
+        Ok(())
+    }
+
+    fn sync(&mut self, out: &Outbox, target: Option<(u8, u32)>) -> Result<()> {
+        let unchanged = match (self.active, target) {
+            (Some(active), Some((display, revision))) => {
+                active.display == display && active.revision == revision
+            }
+            (None, None) => true,
+            _ => false,
+        };
+        if unchanged {
+            return Ok(());
+        }
+        if let Some(active) = self.active.take() {
+            self.send(out, active.display, active.surface, false)?;
+        }
+        if let Some((display, revision)) = target {
+            let surface = self.next_surface();
+            self.send(out, display, surface, true)?;
+            self.active = Some(ActiveCaptureApproval {
+                display,
+                revision,
+                surface,
+            });
+        }
+        Ok(())
+    }
+
+    fn revoke(&mut self, out: &Outbox) -> Result<()> {
+        if let Some(active) = self.active.take() {
+            self.send(out, active.display, active.surface, false)?;
+        }
+        Ok(())
     }
 }
 
@@ -2090,6 +2192,7 @@ mod tests {
         mic_release_observed: Arc<Mutex<Vec<bool>>>,
         mic_protection: Arc<Mutex<MicProtection>>,
         protection_during_open: Arc<Mutex<Option<MicProtection>>>,
+        capture_target: Arc<Mutex<Option<(u8, u32)>>>,
     }
 
     impl Acks for Log {
@@ -2143,6 +2246,9 @@ mod tests {
         async fn start(&mut self, start: Start) -> Result<()> {
             self.log.push(Call::Start(start));
             Ok(())
+        }
+        fn capture_approval_target(&self) -> Option<(u8, u32)> {
+            *self.capture_target.lock().unwrap()
         }
         async fn request(&mut self, req: Request) -> Result<()> {
             if let Some(arbiter) = &self.arbiter
@@ -2205,6 +2311,7 @@ mod tests {
         mic_release_observed: Arc<Mutex<Vec<bool>>>,
         mic_protection: Arc<Mutex<MicProtection>>,
         protection_during_open: Arc<Mutex<Option<MicProtection>>>,
+        capture_target: Arc<Mutex<Option<(u8, u32)>>>,
         task: tokio::task::JoinHandle<Result<()>>,
     }
 
@@ -2320,6 +2427,7 @@ mod tests {
         let mic_release_observed = Arc::new(Mutex::new(Vec::new()));
         let mic_protection = Arc::new(Mutex::new(MicProtection::Plain));
         let protection_during_open = Arc::new(Mutex::new(None));
+        let capture_target = Arc::new(Mutex::new(None));
         let mut incoming =
             ControllerReceiver::new(control_in, mpsc::channel(1).1, confirm_rx, express.clone());
         let mut platform = Fake {
@@ -2331,6 +2439,7 @@ mod tests {
             mic_release_observed: mic_release_observed.clone(),
             mic_protection: mic_protection.clone(),
             protection_during_open: protection_during_open.clone(),
+            capture_target: capture_target.clone(),
         };
         incoming.set_mic_protection_reader(platform.mic_protection_reader());
         let started_log = log.clone();
@@ -2376,6 +2485,7 @@ mod tests {
             mic_release_observed,
             mic_protection,
             protection_during_open,
+            capture_target,
             task,
         }
     }
@@ -2425,6 +2535,14 @@ mod tests {
             std::iter::from_fn(|| self.control.try_recv())
                 .map(|b| framing::decode_known(&b[framing::PREFIX..]).unwrap())
                 .collect()
+        }
+
+        fn set_capture_target(&self, target: Option<(u8, u32)>) {
+            *self.capture_target.lock().unwrap() = target;
+        }
+
+        async fn wake(&self) {
+            self.events.send(0).await.unwrap();
         }
 
         /// `f`를 만족하는 메시지를 받을 때까지 기다리고, 그동안 받은 것을 모두 돌려준다.
@@ -2806,6 +2924,20 @@ mod tests {
                     if is_file_transfer_request_id(notice.request_id) =>
                 {
                     Some(*notice)
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn capture_approval_notices(
+        messages: &[HostMsg],
+    ) -> Vec<rete_proto::capability::CaptureApprovalNotice> {
+        messages
+            .iter()
+            .filter_map(|message| match message {
+                HostMsg::ApprovalNotice(notice) => {
+                    rete_proto::capability::CaptureApprovalNotice::from_approval_notice(notice)
                 }
                 _ => None,
             })
@@ -7099,5 +7231,101 @@ mod tests {
         );
         drop(h.to_host);
         assert!(h.task.await.unwrap().is_ok());
+    }
+
+    #[tokio::test]
+    async fn capture_approval_notice_follows_host_surface_and_revokes() {
+        use rete_proto::capability::CaptureApprovalNotice;
+
+        let mut h = session(Admission::Known);
+        h.settle().await;
+        assert!(
+            capture_approval_notices(&h.received().await).is_empty(),
+            "no capture approval before the host approves a surface"
+        );
+
+        h.set_capture_target(Some((1, 10)));
+        h.wake().await;
+        let notices = capture_approval_notices(&h.received().await);
+        let first = notices.last().copied().expect("host must issue approval");
+        assert!(first.approved);
+        assert_eq!(first.display, 1);
+        assert_ne!(first.grant, 0);
+        assert_eq!(
+            CaptureApprovalNotice::from_approval_notice(&first.into_approval_notice()),
+            Some(first)
+        );
+
+        // Polling the same surface does not churn grants.
+        h.wake().await;
+        assert!(capture_approval_notices(&h.received().await).is_empty());
+
+        // Display switch withdraws the old surface before approving the new one.
+        h.set_capture_target(Some((0, 11)));
+        h.wake().await;
+        let switched = capture_approval_notices(&h.received().await);
+        assert_eq!(switched.len(), 2, "{switched:?}");
+        assert!(!switched[0].approved);
+        assert_eq!(
+            (switched[0].display, switched[0].surface),
+            (first.display, first.surface)
+        );
+        assert!(switched[1].approved);
+        assert_eq!(switched[1].display, 0);
+        assert_ne!(switched[1].surface, first.surface);
+
+        // The same display index with a new surface revision also revokes first.
+        h.set_capture_target(Some((0, 12)));
+        h.wake().await;
+        let changed = capture_approval_notices(&h.received().await);
+        assert_eq!(changed.len(), 2, "{changed:?}");
+        assert!(!changed[0].approved);
+        assert!(changed[1].approved);
+        assert_ne!(changed[1].surface, switched[1].surface);
+
+        // Withdrawing approval emits a revocation and nothing else.
+        h.set_capture_target(None);
+        h.wake().await;
+        let revoked = capture_approval_notices(&h.received().await);
+        assert_eq!(revoked.len(), 1, "{revoked:?}");
+        assert!(!revoked[0].approved);
+        assert_eq!(revoked[0].surface, changed[1].surface);
+
+        // Re-approval, then session end withdraws the live approval.
+        h.set_capture_target(Some((2, 20)));
+        h.wake().await;
+        let approved = capture_approval_notices(&h.received().await);
+        let last = approved.last().copied().expect("re-approved");
+        assert!(last.approved);
+        h.set_capture_target(None);
+        h.wake().await;
+        let reopened = capture_approval_notices(&h.received().await);
+        assert_eq!(reopened.len(), 1);
+        assert!(!reopened[0].approved);
+
+        h.set_capture_target(Some((2, 21)));
+        h.wake().await;
+        let active = capture_approval_notices(&h.received().await);
+        let active = active.last().copied().expect("active approval");
+        drop(h.to_host);
+        let result = tokio::time::timeout(Duration::from_secs(2), &mut h.task)
+            .await
+            .expect("session did not terminate")
+            .expect("session task panicked");
+        assert!(result.is_ok(), "session ended with error: {result:?}");
+        let mut ended = Vec::new();
+        for _ in 0..200 {
+            ended.extend(std::iter::from_fn(|| h.control.try_recv())
+                .map(|b| framing::decode_known(&b[framing::PREFIX..]).unwrap()));
+            if ended.iter().any(|m| matches!(m, HostMsg::ApprovalNotice(_))) { break; }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let ended = capture_approval_notices(&ended);
+        assert!(
+            ended.iter().any(|notice| !notice.approved
+                && notice.display == active.display
+                && notice.surface == active.surface),
+            "session end must withdraw the active capture approval: {ended:?}"
+        );
     }
 }

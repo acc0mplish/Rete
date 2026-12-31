@@ -20,6 +20,7 @@ use anyhow::Result;
 use bytes::Bytes;
 use quinn::SendStream;
 use rete_proto::media::{self, VideoHeader};
+use rete_proto::capability::CaptureApprovalNotice;
 use rete_proto::session::{
     AppWindow, ApplicationState, ByeReason, Codec, ControllerDatagram, ControllerMsg, DirectOffer,
     DisplayInfo, ExtensionState, GamepadSupport, HostMsg, MAX_GAMEPADS, MicState, Notice, Platform,
@@ -359,6 +360,16 @@ pub enum SessionEvent {
     FileTransfer {
         files_manager: bool,
         clipboard_files: bool,
+    },
+    /// Host-issued screen capture approval for one display surface of the
+    /// current connection. UI-only JSON: clients bind it to the exact active
+    /// session, surface, and received canvas, and discard it on revocation,
+    /// display replacement, reconnect, or session end.
+    CaptureApproval {
+        approved: bool,
+        display: u8,
+        surface: u32,
+        grant: u16,
     },
     /// 被控端现在能不能接本机的麦克风（见 [`super`] 的"麦克风"）：会话开始时一次，之后有变化再来。
     /// 被控端不支持（版本旧）时不会有。`detail`：出错时给排查问题用的技术信息（英文）
@@ -798,6 +809,51 @@ impl FileTransferApprovals {
     }
 }
 
+/// Tracks the host-issued capture approval for one display surface. Nothing is
+/// approved until a valid capture approval notice arrives and every withdrawal
+/// or display change clears the previous surface.
+#[derive(Default)]
+struct CaptureApprovals {
+    active: Option<CaptureApprovalNotice>,
+}
+
+impl CaptureApprovals {
+    fn event(notice: CaptureApprovalNotice, approved: bool) -> SessionEvent {
+        SessionEvent::CaptureApproval {
+            approved,
+            display: notice.display,
+            surface: notice.surface,
+            grant: notice.grant,
+        }
+    }
+
+    /// Applies one host approval notice and returns the UI event when the
+    /// active capture approval changed.
+    fn handle(&mut self, notice: &rete_proto::session::ApprovalNotice) -> Option<SessionEvent> {
+        let parsed = CaptureApprovalNotice::from_approval_notice(notice)?;
+        if parsed.approved {
+            if self.active == Some(parsed) {
+                return None;
+            }
+            self.active = Some(parsed);
+            return Some(Self::event(parsed, true));
+        }
+        let active = self.active.take()?;
+        if active.display != parsed.display || active.surface != parsed.surface {
+            self.active = Some(active);
+            return None;
+        }
+        Some(Self::event(parsed, false))
+    }
+
+    /// Withdraws the active approval, for example when the host reports a new
+    /// display list or the session leaves a capturable mode.
+    fn revoke_current(&mut self) -> Option<SessionEvent> {
+        let active = self.active.take()?;
+        Some(Self::event(active, false))
+    }
+}
+
 /// Manifest-declared datagram rate cap for `media.mic`, in datagrams per second.
 fn media_mic_datagram_rate_cap() -> Option<u32> {
     rete_module::manifest::catalog::max_datagram_rate_per_sec("media.mic")
@@ -960,6 +1016,7 @@ pub(super) async fn run(
         // 没有选路通知的被控端只能按帧推断。收到首次通知后，旧路的在途帧（包括其他屏）不能再改选路。
         let mut path_announced = false;
         let mut file_transfer_approvals = FileTransferApprovals::default();
+        let mut capture_approvals = CaptureApprovals::default();
         // 每个终端被拆开的半个 UTF-8 字符（见 utf8_chunk）
         let mut partial: std::collections::HashMap<u32, Vec<u8>> = Default::default();
         loop {
@@ -1052,6 +1109,9 @@ pub(super) async fn run(
             st.lock().unwrap().last_msg = Instant::now();
             match msg {
                 HostMsg::Hello(h) => {
+                    if let Some(event) = capture_approvals.revoke_current() {
+                        let _ = out.event(event);
+                    }
                     let max_streams = h.max_streams();
                     let shown = shown_or_current(h.shown, h.current_display);
                     // 对方版本新增的编码格式、系统操作这里用不了；新的平台当作一台普通的电脑
@@ -1089,6 +1149,11 @@ pub(super) async fn run(
                     current,
                     shown,
                 } => {
+                    // A new display list can reuse an index for a different
+                    // surface; withdraw the old approval before publishing it.
+                    if let Some(event) = capture_approvals.revoke_current() {
+                        let _ = out.event(event);
+                    }
                     let shown = shown_or_current(shown, current);
                     let _ = out.event(SessionEvent::Displays {
                         displays,
@@ -1114,6 +1179,9 @@ pub(super) async fn run(
                         camera.request(0);
                     }
                     let _ = out.event(SessionEvent::ViewOnly { on, locked });
+                    if on && let Some(event) = capture_approvals.revoke_current() {
+                        let _ = out.event(event);
+                    }
                 }
                 HostMsg::Clipboard { .. } if files_in.paused() => {}
                 HostMsg::Clipboard { text } => {
@@ -1242,7 +1310,14 @@ pub(super) async fn run(
                     } else {
                         PrivacyState::Unavailable
                     };
+                    let hides_surface = matches!(
+                        state,
+                        PrivacyState::Starting | PrivacyState::On | PrivacyState::ScreenOnly
+                    );
                     let _ = out.event(SessionEvent::Privacy { state, detail });
+                    if hides_surface && let Some(event) = capture_approvals.revoke_current() {
+                        let _ = out.event(event);
+                    }
                 }
                 HostMsg::Extension {
                     state,
@@ -1366,6 +1441,9 @@ pub(super) async fn run(
                 }
                 HostMsg::ApprovalNotice(notice) => {
                     if let Some(event) = file_transfer_approvals.handle(&notice) {
+                        let _ = out.event(event);
+                    }
+                    if let Some(event) = capture_approvals.handle(&notice) {
                         let _ = out.event(event);
                     }
                 }
@@ -2156,6 +2234,67 @@ mod tests {
                 assert_eq!(value[field], json!(false), "state {revoke} must revoke");
                 assert!(approvals.handle(&file_transfer_notice(extension_id, revoke)).is_none());
             }
+        }
+    }
+
+    #[test]
+    fn capture_approval_notices_emit_ui_events_and_revoke() {
+        use rete_proto::capability::CaptureApprovalNotice;
+        use serde_json::json;
+
+        let notice = |display, surface, grant, approved| {
+            CaptureApprovalNotice::new(display, surface, grant, approved).into_approval_notice()
+        };
+        let mut approvals = CaptureApprovals::default();
+
+        // Unrelated or malformed approval notices are ignored.
+        assert!(approvals.handle(&file_transfer_notice(1003, 1)).is_none());
+        let mut malformed = notice(1, 9, 2, true);
+        malformed.approval_generation = 0;
+        assert!(approvals.handle(&malformed).is_none());
+        let mut malformed = notice(1, 9, 2, true);
+        malformed.extension_id = 1003;
+        assert!(approvals.handle(&malformed).is_none());
+
+        let event = approvals
+            .handle(&notice(1, 9, 2, true))
+            .expect("approved capture notice emits an event");
+        assert_eq!(
+            serde_json::to_value(&event).unwrap(),
+            json!({"type": "captureApproval", "approved": true, "display": 1, "surface": 9, "grant": 2})
+        );
+        assert!(approvals.handle(&notice(1, 9, 2, true)).is_none());
+
+        // A revoke for another surface must not withdraw the active approval.
+        assert!(approvals.handle(&notice(1, 10, 3, false)).is_none());
+        let event = approvals
+            .handle(&notice(1, 9, 3, false))
+            .expect("matching revoke emits an event");
+        assert_eq!(
+            serde_json::to_value(&event).unwrap(),
+            json!({"type": "captureApproval", "approved": false, "display": 1, "surface": 9, "grant": 3})
+        );
+        assert!(approvals.handle(&notice(1, 9, 3, false)).is_none());
+
+        // Display-list changes withdraw the active approval explicitly.
+        approvals.handle(&notice(0, 12, 4, true));
+        let event = approvals
+            .revoke_current()
+            .expect("display change withdraws the active surface");
+        let value = serde_json::to_value(&event).unwrap();
+        assert_eq!(value["type"], "captureApproval");
+        assert_eq!(value["approved"], json!(false));
+        assert_eq!(value["display"], json!(0));
+        assert_eq!(value["surface"], json!(12));
+        assert!(approvals.revoke_current().is_none());
+
+        for state in [0u8, 2, 3] {
+            let mut approvals = CaptureApprovals::default();
+            approvals.handle(&notice(0, 1, 1, true));
+            let mut revoke = notice(0, 1, 2, false);
+            revoke.state = state;
+            let event = approvals.handle(&revoke).expect("withdrawal emits an event");
+            assert_eq!(serde_json::to_value(event).unwrap()["approved"], json!(false));
         }
     }
 }

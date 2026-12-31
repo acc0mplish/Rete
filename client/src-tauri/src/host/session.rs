@@ -1060,6 +1060,46 @@ impl Platform for Desktop {
     async fn prewarm(&mut self, _admitted: &Admitted) {
         prewarm_cached_values();
     }
+
+    /// Approve local capture of received frames only after confirmation, for a
+    /// live non-view-only surface while privacy mode is not covering the screen.
+    /// The revision hashes every display and the current view selection so any
+    /// monitor or layout change withdraws the previous surface approval.
+    fn capture_approval_target(&self) -> Option<(u8, u32)> {
+        if self.identity.is_some() || self.view_only || self.missing.0 {
+            return None;
+        }
+        if self.screens.privacy().is_some_and(|p| {
+            matches!(
+                p.state,
+                PrivacyState::Starting | PrivacyState::On | PrivacyState::ScreenOnly
+            )
+        }) {
+            return None;
+        }
+        let display = self.view.first()?.display;
+        self.displays.get(display as usize)?;
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        {
+            use std::hash::{Hash, Hasher};
+            self.displays.len().hash(&mut hash);
+            for d in &self.displays {
+                d.index.hash(&mut hash);
+                d.name.hash(&mut hash);
+                d.x.hash(&mut hash);
+                d.y.hash(&mut hash);
+                d.width.hash(&mut hash);
+                d.height.hash(&mut hash);
+                d.primary.hash(&mut hash);
+            }
+            self.view.len().hash(&mut hash);
+            for v in &self.view {
+                v.display.hash(&mut hash);
+                v.max_short.hash(&mut hash);
+            }
+            Some((display, hash.finish() as u32))
+        }
+    }
     async fn start(&mut self, start: Start) -> Result<()> {
         // 不熄屏。屏幕已经熄了的话叫醒它（不然没有新画面）。Windows 要防窥的先不叫：隔离会撤屏，屏保盖好后自己叫；
         // macOS 的防窥采集的还是本机的显示器（调黑了，见 virtual_display），睡着的采集不了，照样叫

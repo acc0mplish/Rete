@@ -115,6 +115,93 @@ impl<'b, C> Decode<'b, C> for ApprovalNotice {
     }
 }
 
+/// Reserved `request_id` for host-issued screen capture approval notices.
+/// Capture approvals reuse the existing frozen `HostMsg::ApprovalNotice`
+/// envelope; no module owns them (`CAPTURE_APPROVAL_EXTENSION_ID` is zero).
+pub const CAPTURE_APPROVAL_REQUEST_ID: [u8; 16] = *b"RETE-CAP\0\0\0\0\0\0\0\0";
+/// Extension id carried by capture approval notices (no module owns them).
+pub const CAPTURE_APPROVAL_EXTENSION_ID: u16 = 0;
+/// `ApprovalNotice.state` for an issued capture approval.
+pub const CAPTURE_APPROVAL_STATE_APPROVED: u8 = 1;
+/// `ApprovalNotice.state` for a withdrawn capture approval.
+pub const CAPTURE_APPROVAL_STATE_REVOKED: u8 = 2;
+
+/// Host-issued capture approval for one display surface on this connection.
+///
+/// Encoding on the existing [`ApprovalNotice`] payload:
+/// - `subsession_id`: display index (`0..=255`)
+/// - `terminal_id`: surface serial chosen by the host
+/// - `approval_generation`: non-zero grant generation
+/// - `state`: `1` approved; `0`/`2`/`3` withdrawn
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CaptureApprovalNotice {
+    pub display: u8,
+    pub surface: u32,
+    pub grant: u16,
+    pub approved: bool,
+}
+
+impl CaptureApprovalNotice {
+    pub const fn new(display: u8, surface: u32, grant: u16, approved: bool) -> Self {
+        Self {
+            display,
+            surface,
+            grant,
+            approved,
+        }
+    }
+
+    /// Encodes this capture approval into the existing approval-notice wire payload.
+    pub const fn into_approval_notice(self) -> ApprovalNotice {
+        ApprovalNotice {
+            request_id: CAPTURE_APPROVAL_REQUEST_ID,
+            extension_id: CAPTURE_APPROVAL_EXTENSION_ID,
+            subsession_id: self.display as u32,
+            approval_generation: self.grant,
+            terminal_id: self.surface,
+            state: if self.approved {
+                CAPTURE_APPROVAL_STATE_APPROVED
+            } else {
+                CAPTURE_APPROVAL_STATE_REVOKED
+            },
+        }
+    }
+
+    /// Decodes a capture approval notice; returns `None` for other approvals
+    /// and malformed capture payloads so they stay ignored.
+    pub const fn from_approval_notice(notice: &ApprovalNotice) -> Option<Self> {
+        if !matches_request_id(&notice.request_id)
+            || notice.extension_id != CAPTURE_APPROVAL_EXTENSION_ID
+            || notice.approval_generation == 0
+            || notice.subsession_id > u8::MAX as u32
+        {
+            return None;
+        }
+        let approved = match notice.state {
+            CAPTURE_APPROVAL_STATE_APPROVED => true,
+            0 | CAPTURE_APPROVAL_STATE_REVOKED | 3 => false,
+            _ => return None,
+        };
+        Some(Self {
+            display: notice.subsession_id as u8,
+            surface: notice.terminal_id,
+            grant: notice.approval_generation,
+            approved,
+        })
+    }
+}
+
+const fn matches_request_id(request_id: &[u8; 16]) -> bool {
+    let mut i = 0;
+    while i < 16 {
+        if request_id[i] != CAPTURE_APPROVAL_REQUEST_ID[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
 /// `ApprovalCancel` payload: `[request_id: bstr 16, extension_id: u16]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ApprovalCancel {

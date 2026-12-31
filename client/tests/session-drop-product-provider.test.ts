@@ -21,6 +21,8 @@ import { LocalCursor } from "../src/lib/cursor.ts";
 import { FILE_ERRORS } from "../src/lib/file-protocol.ts";
 import { LocalFiles } from "../src/lib/files.ts";
 import { createSessionFileDropBinding } from "../src/lib/session-file-drop-provider.ts";
+import { createHostCaptureServices } from "../src/lib/session-capture-approval.ts";
+import { syntheticCaptureGrant } from "../src/lib/capture-access.ts";
 import { viewerFitSessionSource } from "./viewer-fit-session.ts";
 
 const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
@@ -29,7 +31,7 @@ const consoleSource = readFileSync(new URL("../src/lib/console.ts", import.meta.
   .replace(/^import[\s\S]*?from "[^"]+";\r?\n/gm, "");
 const consoleScript = stripTypeScriptTypes(consoleSource).replace(/\bexport\s+/g, "").replace(/import\.meta\.env\.DEV/g, "false");
 const ConsoleLink = vm.runInNewContext(consoleScript + "\nConsoleLink", {
-  FILE_ERRORS, DOMException, crypto, createSessionFileDropBinding,
+  FILE_ERRORS, DOMException, crypto, createSessionFileDropBinding, createHostCaptureServices,
 });
 
 const sessionJs = viewerFitSessionSource() + "\nglobalThis.RemoteSession = RemoteSession;";
@@ -372,4 +374,62 @@ test("fileTransfer approval arriving before hello is retained and grants once li
   assert.equal(grant.epoch, session.qualityConnection);
   assert.equal(grant.transportEpoch, 2);
   assert.equal(grant.access.enabled, true);
+});
+
+test("host captureApproval events bind the real session surface and withdraw on display change or close", () => {
+  const f = providerFixture();
+  const display = { index: 0, name: "DISPLAY-A", x: 0, y: 0, width: 1920, height: 1080, primary: true };
+  f.session.onEvent({ type: "displays", displays: [display], current: 0, shown: [0] });
+  assert.ok(f.providers.services);
+  assert.equal(f.providers.services.getSnapshot(), null, "no approval before the host grant");
+
+  f.session.onEvent({ type: "captureApproval", approved: true, display: 0, surface: 5, grant: 1 });
+  const stored = f.session.captureApproval;
+  assert.ok(stored);
+  assert.equal(stored.display, 0);
+  assert.equal(stored.surface, 5);
+  assert.equal(stored.grant, 1);
+  assert.equal(stored.surfaceEpoch, f.session.surfaceEpoch);
+  const snapshot = f.providers.services.getSnapshot();
+  assert.ok(snapshot);
+  assert.equal(snapshot.session, f.session);
+  assert.equal(snapshot.qualityConnection, 3);
+  assert.equal(snapshot.transportEpoch, 2);
+  assert.equal(snapshot.surface?.display, display);
+  assert.ok(snapshot.surface?.minimap?.getSnapshot());
+  assert.ok(snapshot.surface?.region?.getSnapshot());
+  const oldMinimap = snapshot.surface!.minimap!;
+  const oldCapability = oldMinimap.getSnapshot()!.approval.capability;
+
+  // A malformed payload fails closed rather than keeping the stale approval.
+  f.session.onEvent({ type: "captureApproval", approved: true, display: -1, surface: 5, grant: 1 });
+  assert.equal(f.session.captureApproval, null);
+  assert.equal(f.providers.services.getSnapshot(), null);
+  assert.equal(oldMinimap.getSnapshot(), undefined);
+  assert.equal(syntheticCaptureGrant(oldCapability), undefined);
+
+  f.session.onEvent({ type: "captureApproval", approved: true, display: 0, surface: 6, grant: 2 });
+  assert.ok(f.providers.services.getSnapshot());
+  f.session.onEvent({ type: "captureApproval", approved: false, display: 0, surface: 6, grant: 3 });
+  assert.equal(f.session.captureApproval, null);
+  assert.equal(f.providers.services.getSnapshot(), null);
+
+  f.session.onEvent({ type: "captureApproval", approved: true, display: 0, surface: 7, grant: 4 });
+  assert.ok(f.providers.services.getSnapshot());
+  f.session.onEvent({
+    type: "displays",
+    displays: [{ ...display, width: 2560, height: 1440 }],
+    current: 0,
+    shown: [0],
+  });
+  // The display event rotates the surface epoch and clears the approval; a
+  // later host grant is required before any frame is shown again.
+  assert.equal(f.session.captureApproval, null);
+  assert.equal(f.providers.services.getSnapshot(), null);
+
+  f.session.onEvent({ type: "captureApproval", approved: true, display: 0, surface: 8, grant: 5 });
+  assert.ok(f.providers.services.getSnapshot());
+  f.session.onEvent({ type: "closed", reason: { kind: "serverLost" }, retry: false });
+  assert.equal(f.session.captureApproval, null);
+  assert.equal(f.providers.services.getSnapshot(), null);
 });

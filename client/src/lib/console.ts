@@ -27,6 +27,7 @@ import { validControlCode } from "./connection-form";
 import { FILE_ERRORS } from "./file-protocol";
 import type { LocalFiles } from "./files";
 import type { SessionProviderSet, SessionProviderSource } from "./session-provider-entry.ts";
+import { createHostCaptureServices } from "./session-capture-approval.ts";
 import {
   createSessionFileDropBinding,
   type SessionClipboardFilesNegotiation,
@@ -269,7 +270,7 @@ export class ConsoleLink {
         subscribe: (listener) => session.subscribe(listener),
       };
 
-      return {
+      const providers: SessionProviderSet = {
         fileDrop: createSessionFileDropBinding({
           session,
           channel,
@@ -277,6 +278,34 @@ export class ConsoleLink {
           clipboardFilesNegotiation,
         }),
       };
+      // Bind the host-issued per-display capture approval to this exact channel
+      // and session connection. The guarded lookup keeps light host fixtures
+      // that only exercise file drop free of the optional capture module.
+      if (typeof createHostCaptureServices === "function") {
+        try {
+          const capture = createHostCaptureServices({
+            session,
+            channelCurrent: () => {
+              try {
+                const currentKind = (session as { kind?: unknown }).kind;
+                if (currentKind !== undefined && currentKind !== null && currentKind !== "desktop") return false;
+                const currentMode = (session as { mode?: unknown }).mode;
+                if (currentMode !== undefined && currentMode !== "desktop") return false;
+                if (session.state !== "live" || session.closedReason != null) return false;
+                if (this.chans.get(chanKey) !== channel || channel.sid !== sid) return false;
+                if (session.sid !== sid || session.qualityConnection !== qualityConnection ||
+                    session.transportEpoch !== transportEpoch) return false;
+                return true;
+              } catch {
+                return false;
+              }
+            },
+          });
+          providers.services = capture.services;
+          providers.dispose = capture.dispose;
+        } catch { /* Capture approval is optional; file drop still works. */ }
+      }
+      return providers;
     } catch {
       return null;
     }
