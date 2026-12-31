@@ -152,3 +152,76 @@ test("replacement watches a fresh terminal even with no mounted view", async () 
   assert.equal(await owner.retryRelease(), true);
   assert.deepEqual(peer.releases, ["hidden"]);
 });
+
+function liveSession() {
+  const listeners = new Set<() => void>();
+  const session = {
+    id: "same",
+    state: "live",
+    qualityConnection: 1,
+    transportEpoch: 7,
+    viewOnly: false,
+    viewOnlyPending: false,
+    viewOnlyLocked: false,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+  return {
+    session,
+    fire() {
+      for (const listener of [...listeners]) listener();
+    },
+  };
+}
+
+test("live quality connection change clears ownership and releases an active lease once", async () => {
+  const { session, fire } = liveSession();
+  const peer = fixture(7, session);
+  const owner = createSessionPowerOwner();
+  await owner.replace(peer.binding);
+  peer.grant.resolve({ leaseId: "active-quality" });
+  await peer.controller.request();
+  session.qualityConnection = 2;
+  fire();
+  assert.equal(session.state, "live");
+  assert.equal(owner.getSnapshot(), null);
+  assert.equal(await owner.retryRelease(), true);
+  assert.deepEqual(peer.releases, ["active-quality"]);
+  await assert.rejects(owner.replace(peer.binding), /fresh session power binding/);
+});
+
+test("live view-only change clears ownership and releases an active lease once", async () => {
+  const { session, fire } = liveSession();
+  const peer = fixture(7, session);
+  const owner = createSessionPowerOwner();
+  await owner.replace(peer.binding);
+  peer.grant.resolve({ leaseId: "active-view" });
+  await peer.controller.request();
+  session.viewOnly = true;
+  fire();
+  assert.equal(session.state, "live");
+  assert.equal(owner.getSnapshot(), null);
+  assert.equal(await owner.retryRelease(), true);
+  assert.deepEqual(peer.releases, ["active-view"]);
+  await assert.rejects(owner.replace(peer.binding), /fresh session power binding/);
+});
+
+test("live transport epoch change drops a late grant once and retires the binding", async () => {
+  const { session, fire } = liveSession();
+  const peer = fixture(7, session);
+  const owner = createSessionPowerOwner();
+  await owner.replace(peer.binding);
+  const request = peer.controller.request();
+  assert.equal(peer.controller.getSnapshot().phase, "requesting");
+  session.transportEpoch = 8;
+  fire();
+  assert.equal(session.state, "live");
+  assert.equal(owner.getSnapshot(), null);
+  peer.grant.resolve({ leaseId: "late-epoch" });
+  await request;
+  assert.equal(await owner.retryRelease(), true);
+  assert.deepEqual(peer.releases, ["late-epoch"]);
+  await assert.rejects(owner.replace(peer.binding), /fresh session power binding/);
+});

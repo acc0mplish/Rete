@@ -5,6 +5,11 @@ import { samePowerScope, type SessionPowerScope } from "./session-power-policy.t
 
 export type SessionLifecycle = {
   readonly state: string;
+  readonly qualityConnection?: number | null;
+  readonly transportEpoch?: number;
+  readonly viewOnly?: boolean;
+  readonly viewOnlyPending?: boolean;
+  readonly viewOnlyLocked?: boolean;
   subscribe(listener: () => void): () => void;
 };
 
@@ -41,9 +46,12 @@ export function bindSessionPower(
     subscribe: listener => authority.subscribe(listener),
   }, transport);
 
+  const view = lifecycle(session);
   return Object.freeze({
     id: ++nextBindingId,
-    lifecycle: lifecycle(session),
+    lifecycle: view,
+    qualityConnection: view?.qualityConnection,
+    transportEpoch: view?.transportEpoch,
     controllerFor(current: object) {
       return current === session ? controller : undefined;
     },
