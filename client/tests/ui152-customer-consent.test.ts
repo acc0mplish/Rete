@@ -15,6 +15,10 @@ import {
   toggleCustomerPermission,
   type CustomerPermissionKey,
 } from "../src/customer/customerConsent.ts";
+import {
+  available as supportAvailable,
+  ticket as sendSupportTicket,
+} from "../src/lib/supportTicket.ts";
 
 const T0 = 1_000_000;
 
@@ -176,15 +180,162 @@ test("request creation rejects invalid timestamps and lifetimes", () => {
   assert.throws(() => beginCustomerRequest(state, "apple", T0, Number.POSITIVE_INFINITY), RangeError);
 });
 
-test("customer client wires local consent invalidation without inventing endpoints or support codes", () => {
-  const view = readFileSync(new URL("../src/customer/CustomerView.tsx", import.meta.url), "utf8");
-  const consent = readFileSync(new URL("../src/customer/customerConsent.ts", import.meta.url), "utf8");
+test("customer client fails closed without capabilities and shows only server-issued codes and ticket permissions", async () => {
+  const stripComments = (source: string) =>
+    source
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/^\s*\/\/.*$/gm, "")
+      .replace(/\s+\/\/.*$/gm, "");
 
-  // Existing unavailable issuance UI stays fail-closed until a real contract exists.
-  assert.match(view, /data-testid="customer-client-copy-code"[\s\S]{0,160}?\bdisabled\b/);
-  assert.match(view, /data-testid="customer-client-refresh-code"[\s\S]{0,160}?\bdisabled\b/);
-  assert.match(view, /data-testid="customer-client-code"[\s\S]{0,160}?data-state="unavailable"/);
-  assert.match(view, /data-testid="customer-permissions"[\s\S]{0,160}?data-granted="false"/);
+  const view = stripComments(
+    readFileSync(new URL("../src/customer/CustomerView.tsx", import.meta.url), "utf8"),
+  );
+  const consent = stripComments(
+    readFileSync(new URL("../src/customer/customerConsent.ts", import.meta.url), "utf8"),
+  );
+  const support = readFileSync(new URL("../src/lib/supportTicket.ts", import.meta.url), "utf8");
+
+  // Capabilities gate is fail-closed: only an explicit enabled:true unlocks the service.
+  const originalFetch = globalThis.fetch;
+  const jsonResponse = (payload: unknown, ok = true, status = 200) =>
+    ({ ok, status, json: async () => payload }) as unknown as Response;
+  const permissionPayload = {
+    allowViewScreen: true,
+    allowMouseKeyboard: true,
+    allowFileClipboard: false,
+    enablePrivacyScreen: false,
+  };
+  try {
+    globalThis.fetch = (async () => jsonResponse({})) as unknown as typeof fetch;
+    assert.equal(await supportAvailable(), false, "missing capabilities keep the client unavailable");
+    globalThis.fetch = (async () => jsonResponse({ enabled: false })) as unknown as typeof fetch;
+    assert.equal(await supportAvailable(), false, "disabled capabilities keep the client unavailable");
+    globalThis.fetch = (async () => jsonResponse({ enabled: "true" })) as unknown as typeof fetch;
+    assert.equal(await supportAvailable(), false, "only literal enabled:true enables support");
+    globalThis.fetch = (async () => jsonResponse({ enabled: true }, false, 503)) as unknown as typeof fetch;
+    assert.equal(await supportAvailable(), false, "a failed capabilities probe fails closed");
+    globalThis.fetch = (async () => {
+      throw new Error("offline");
+    }) as unknown as typeof fetch;
+    assert.equal(await supportAvailable(), false, "a rejected probe fails closed");
+    globalThis.fetch = (async () => jsonResponse({ enabled: true })) as unknown as typeof fetch;
+    assert.equal(await supportAvailable(), true, "enabled:true unlocks the service");
+
+    // The support code and ticket permissions come from the validated server payload.
+    const serverTicket = {
+      id: "ticket-1",
+      topic: "apple",
+      state: "waiting",
+      version: 1,
+      createdAt: T0,
+      expiresAt: T0 + 60_000,
+      ownerId: null,
+      code: "48291307",
+      codeExpiresAt: T0 + 300_000,
+      permissions: permissionPayload,
+    };
+    const captured: { body: Record<string, unknown> | null } = { body: null };
+    globalThis.fetch = (async (_input: unknown, init?: { body?: unknown }) => {
+      captured.body = JSON.parse(String(init?.body ?? "null")) as Record<string, unknown>;
+      return jsonResponse({ ticket: serverTicket });
+    }) as unknown as typeof fetch;
+    const issued = await sendSupportTicket({
+      action: "issue",
+      key: "tab-key",
+      permissions: permissionPayload,
+    });
+    assert.equal(issued.code, "48291307", "the displayed code must be the server-issued code");
+    assert.deepEqual(issued.permissions, permissionPayload, "ticket permissions are the server's");
+    assert.equal(captured.body?.action, "issue");
+    assert.equal(captured.body?.key, "tab-key");
+
+    globalThis.fetch = (async () =>
+      jsonResponse({ ticket: { ...serverTicket, code: null, codeExpiresAt: null } })) as unknown as typeof fetch;
+    const unissued = await sendSupportTicket({ action: "create", key: "tab-key" });
+    assert.equal(unissued.code, null, "no local code is fabricated before the server issues one");
+
+    globalThis.fetch = (async () =>
+      jsonResponse({ ticket: { ...serverTicket, code: undefined } })) as unknown as typeof fetch;
+    await assert.rejects(
+      () => sendSupportTicket({ action: "status", key: "tab-key" }),
+      "a malformed server ticket must not be trusted as an issued code",
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  // Unavailable by default: when the capabilities probe has not enabled support,
+  // both code actions stay disabled and the code/permissions are not presented as issued.
+  assert.match(view, /const \[supportEnabled, setSupportEnabled\] = useState\(false\);/);
+  assert.match(
+    view,
+    /supportAvailable\(\)\s*\.then\(\(enabled\) => \{\s*if \(alive\) setSupportEnabled\(Boolean\(enabled\)\);/,
+  );
+  assert.match(view, /\.catch\(\(\) => \{\s*if \(alive\) setSupportEnabled\(false\);/);
+  assert.match(view, /data-connection=\{supportEnabled \? "connected" : "disconnected"\}/);
+  assert.match(view, /data-support-enabled=\{supportEnabled \? "true" : "false"\}/);
+  assert.match(view, /data-available=\{supportEnabled \? "true" : "false"\}/);
+  assert.match(
+    view,
+    /data-testid="customer-client-code"[\s\S]{0,160}?data-state=\{\s*supportEnabled\s*\?\s*ticketCode\s*\?\s*codeExpired\s*\?\s*"expired"\s*:\s*"issued"\s*:\s*"unissued"\s*:\s*"unavailable"\s*\}/,
+  );
+  assert.match(
+    view,
+    /data-testid="customer-client-copy-code"[\s\S]{0,200}?disabled=\{!supportEnabled \|\| !ticketCode \|\| codeExpired\}/,
+  );
+  assert.match(
+    view,
+    /data-testid="customer-client-refresh-code"[\s\S]{0,200}?disabled=\{supportEnabled \? !canIssueCode : true\}/,
+  );
+  assert.match(view, /const canCreateTicket = supportEnabled && !ticketLive && ticketBusy === null;/);
+  assert.match(view, /const canIssueCode = supportEnabled && ticketLive && ticketBusy === null;/);
+  assert.match(
+    view,
+    /const grantedTicketLabels = supportTicket\s*\?\s*PERMISSION_KEYS\.filter\(\(key\) => supportTicket\.permissions\[key\]\)\.map\(\s*\(key\) => copy\.permissions\[key\]\.shortLabel,\s*\)\s*:\s*\[\];/,
+  );
+  assert.match(
+    view,
+    /data-testid="customer-permissions"[\s\S]{0,120}?data-granted=\{\s*supportEnabled && grantedTicketLabels\.length > 0 \? "true" : "false"\s*\}/,
+  );
+
+  // Connected code is conditional on the server ticket carrying a non-expired code.
+  assert.match(view, /const ticketCode = supportTicket\?\.code \?\? null;/);
+  assert.equal(
+    view.match(/\bticketCode\s*=/g)?.length,
+    1,
+    "the support code must be sourced only from the server ticket",
+  );
+  assert.match(
+    view,
+    /const codeExpired =\s*ticketCode != null && ticketCodeExpiresAt != null && nowMs >= ticketCodeExpiresAt;/,
+  );
+  assert.match(view, /\{supportEnabled && ticketCode \? \(/);
+  assert.match(view, /\{ticketCode\}\s*<\/span>/);
+  assert.match(view, /setSupportTicket\(created\)/);
+  assert.match(view, /setSupportTicket\(issued\)/);
+  const issueCalls =
+    view.match(
+      /const issued = await sendSupportTicket\(\{\s*action: "issue",\s*key,\s*permissions: toSupportPermissions\(consent\.permissions\),\s*\}\);/g,
+    ) ?? [];
+  assert.equal(issueCalls.length, 2, "both issue paths send the selected permissions to the server");
+  assert.match(
+    view,
+    /data-testid="customer-code-expiry"[\s\S]{0,80}?data-expired=\{codeExpired \? "true" : "false"\}/,
+  );
+
+  // Connected permission display is exact: only permissions on the server ticket are
+  // listed, with their fixed labels, and never the local draft selection.
+  assert.match(
+    view,
+    /supportEnabled && grantedTicketLabels\.length > 0\s*\?\s*`\$\{copy\.grantedForTicketPrefix\}: \$\{grantedTicketLabels\.join\(" · "\)\}`\s*:\s*copy\.noPermissionsGranted/,
+  );
+  assert.match(
+    view,
+    /supportEnabled && grantedTicketLabels\.length > 0\s*\?\s*copy\.permissionsBadgeGranted\s*:\s*copy\.permissionsBadge/,
+  );
+  assert.match(view, /\{supportEnabled \? copy\.permissionsConnectedDesc : copy\.permissionsDesc\}/);
+  assert.match(view, /\{supportEnabled \? copy\.willIssuePrefix : copy\.willRequestPrefix\}/);
+  assert.match(view, /const checked = permissions\[key\];/);
 
   // Lifecycle wiring: cancel, expiry, topic change and leave.
   for (const call of [
@@ -205,7 +356,11 @@ test("customer client wires local consent invalidation without inventing endpoin
   assert.match(view, /document\.addEventListener\("visibilitychange", handleVisibility\)/);
   assert.match(view, /onSupport\(selectedFruit, lang\)/);
 
-  // No disconnected API wrapper or generated support code is introduced.
+  // No ad hoc fetches or endpoints in the view/consent modules, and no local code generation.
+  assert.match(view, /available as supportAvailable/);
+  assert.match(view, /ticket as sendSupportTicket/);
+  assert.match(support, /const TICKET_ENDPOINT = "\/api\/support\/ticket";/);
+  assert.match(support, /const CAPABILITIES_ENDPOINT = "\/api\/support\/capabilities";/);
   for (const source of [view, consent]) {
     assert.doesNotMatch(source, /\/api\//);
     assert.doesNotMatch(source, /\bfetch\s*\(/);

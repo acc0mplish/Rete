@@ -82,6 +82,7 @@ test('other routes and methods are not handled', async () => {
   for (const path of [
     '/', '/assets/app-abc123.js', '/support/extra', '/supportx', '/support-assets',
     '/customer/downloads', '/api/support/ticket', '/api/support/capabilities', '/support/#top',
+    '/favicon.svg', '/Icon.svg', '/icon.svg/', '/icon.svg/extra', '/support-icon.svg/extra',
   ]) {
     assert.equal(await portals(req, {}, path), false, path);
   }
@@ -152,6 +153,13 @@ test('flat build assets and icon are served from support routes without symlinks
   assert.equal(svg.status, 200);
   assert.equal(svg.headers.get('content-type'), 'image/svg+xml');
   assert.equal(await svg.text(), icon);
+
+  const iconAlias = await fetch(`${base}/icon.svg`);
+  assert.equal(iconAlias.status, 200);
+  assert.equal(iconAlias.headers.get('content-type'), svg.headers.get('content-type'));
+  assert.equal(iconAlias.headers.get('cache-control'), 'no-store');
+  assert.equal(iconAlias.headers.get('x-content-type-options'), 'nosniff');
+  assert.deepEqual(Buffer.from(await iconAlias.arrayBuffer()), Buffer.from(icon));
 
   for (const path of [
     '/support-assets/missing.js',

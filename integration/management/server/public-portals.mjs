@@ -77,7 +77,7 @@ export async function createPublicPortals(dir) {
         await servePage(root, PAGES.get(path), res);
         return true;
       }
-      if (path === '/support-icon.svg') {
+      if (path === '/support-icon.svg' || path === '/icon.svg') {
         await serveIcon(root, icon, res);
         return true;
       }

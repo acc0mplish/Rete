@@ -24,7 +24,7 @@ const CODE = /^[a-z][a-z0-9-]{0,63}$/;
 function portalPath(path) {
   return path === '/support' || path.startsWith('/support/') ||
     path === '/customer' || path.startsWith('/customer/') ||
-    path.startsWith('/support-assets/') || path === '/support-icon.svg' ||
+    path.startsWith('/support-assets/') || path === '/support-icon.svg' || path === '/icon.svg' ||
     path.startsWith('/downloads/');
 }
 
