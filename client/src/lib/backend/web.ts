@@ -8,6 +8,7 @@ import { ConsoleLink, type MediaView } from "../console";
 import { getLang } from "../i18n";
 import { THEME_KEY, type ThemePref } from "../theme";
 import { browserWallpaper, type Wallpaper } from "../wallpaper";
+import { viewerRevision } from "../viewerRevision";
 
 /** 一个会话的剪贴板同步 */
 interface Clip {
@@ -29,6 +30,9 @@ function consoleUrl(): string {
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   url.search = "";
   url.hash = "";
+  // 组织账号模式：带上当前登录的公开 viewer 版本号；个人版没有这个参数
+  const revision = viewerRevision();
+  if (revision !== null) url.searchParams.set("viewer", revision);
   return url.href;
 }
 

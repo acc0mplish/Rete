@@ -37,6 +37,7 @@ mod console;
 mod enrollment;
 mod http;
 mod identity;
+mod org_accounts;
 mod private_origin;
 mod tls;
 mod trust;
@@ -83,6 +84,11 @@ async fn main() -> Result<()> {
     ensure!(
         private_origin.is_none() || password.is_some(),
         "RETE_WEB_PRIVATE_ORIGIN requires a non-empty RETE_WEB_PASSWORD"
+    );
+    let org_accounts = crate::org_accounts::Accounts::load()?;
+    ensure!(
+        org_accounts.is_none() || private_origin.is_some(),
+        "RETE_WEB_ORG_ACCOUNTS requires RETE_WEB_PRIVATE_ORIGIN"
     );
 
     let organization_trust_path = std::env::var_os("RETE_WEB_ORG_TRUST");
@@ -160,7 +166,7 @@ async fn main() -> Result<()> {
         identity: identity::load(paths.identity.as_deref()),
         branding,
     });
-    let router = http::router(app.clone(), &root);
+    let router = http::router_with_accounts(app.clone(), &root, org_accounts);
     let private_mode = private_origin.is_some();
     let router = match private_origin {
         Some(origin) => origin.protect(router),

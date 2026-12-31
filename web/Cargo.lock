@@ -47,98 +47,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rete-approval"
-version = "0.5.7"
-dependencies = [
- "ed25519-dalek",
- "rete-audit",
- "rete-module",
- "sha2",
- "thiserror",
-]
-
-[[package]]
-name = "rete-audit"
-version = "0.5.7"
-dependencies = [
- "libc",
- "rete-module",
- "sha2",
- "thiserror",
-]
-
-[[package]]
-name = "rete-link"
-version = "0.5.7"
-dependencies = [
- "rete-module",
- "rete-proto",
- "anyhow",
- "bytes",
- "curve25519-dalek",
- "futures-util",
- "if-addrs",
- "libc",
- "quinn",
- "rand 0.9.5",
- "rcgen",
- "ring",
- "rustls",
- "serde",
- "serde_json",
- "sha2",
- "snow",
- "socket2",
- "spake2",
- "thiserror",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "rete-module"
-version = "0.5.7"
-
-[[package]]
-name = "rete-proto"
-version = "0.5.7"
-dependencies = [
- "minicbor",
- "serde",
- "thiserror",
- "tracing",
-]
-
-[[package]]
-name = "rete-web"
-version = "0.5.7"
-dependencies = [
- "rete-approval",
- "rete-link",
- "rete-module",
- "rete-proto",
- "anyhow",
- "axum",
- "base64 0.22.1",
- "ed25519-dalek",
- "futures-util",
- "hyper",
- "hyper-util",
- "qrcodegen",
- "rcgen",
- "rustls",
- "serde",
- "serde_json",
- "sha2",
- "tokio",
- "tokio-rustls",
- "tower",
- "tower-http",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
 name = "anyhow"
 version = "1.0.104"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1207,6 +1115,99 @@ name = "regex-syntax"
 version = "0.8.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
+
+[[package]]
+name = "rete-approval"
+version = "0.5.7"
+dependencies = [
+ "ed25519-dalek",
+ "rete-audit",
+ "rete-module",
+ "sha2",
+ "thiserror",
+]
+
+[[package]]
+name = "rete-audit"
+version = "0.5.7"
+dependencies = [
+ "libc",
+ "rete-module",
+ "sha2",
+ "thiserror",
+]
+
+[[package]]
+name = "rete-link"
+version = "0.5.7"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "curve25519-dalek",
+ "futures-util",
+ "if-addrs",
+ "libc",
+ "quinn",
+ "rand 0.9.5",
+ "rcgen",
+ "rete-module",
+ "rete-proto",
+ "ring",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2",
+ "snow",
+ "socket2",
+ "spake2",
+ "thiserror",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "rete-module"
+version = "0.5.7"
+
+[[package]]
+name = "rete-proto"
+version = "0.5.7"
+dependencies = [
+ "minicbor",
+ "serde",
+ "thiserror",
+ "tracing",
+]
+
+[[package]]
+name = "rete-web"
+version = "0.5.7"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64 0.22.1",
+ "ed25519-dalek",
+ "futures-util",
+ "hyper",
+ "hyper-util",
+ "qrcodegen",
+ "rcgen",
+ "rete-approval",
+ "rete-link",
+ "rete-module",
+ "rete-proto",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2",
+ "subtle",
+ "tokio",
+ "tokio-rustls",
+ "tower",
+ "tower-http",
+ "tracing",
+ "tracing-subscriber",
+]
 
 [[package]]
 name = "ring"

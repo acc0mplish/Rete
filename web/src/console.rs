@@ -12,7 +12,7 @@ use rete_module::decision::EntitlementState;
 use rete_module::entitlement::{AbsentReason, resolve_theme_fallback};
 use rete_module::reason::ReasonCode;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{ConnectInfo, Extension, State};
+use axum::extract::{ConnectInfo, Extension, OriginalUri, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use futures_util::{SinkExt, StreamExt, future};
@@ -32,23 +32,41 @@ pub async fn upgrade(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     Extension(conn): Extension<Conn>,
     headers: HeaderMap,
+    accounts: Option<Extension<Arc<crate::org_accounts::Accounts>>>,
+    OriginalUri(uri): OriginalUri,
 ) -> Response {
     if !origin::permits(&headers, conn.tls, peer.ip()) {
         warn!(%peer, "rejected WebSocket Origin or Host");
         return StatusCode::FORBIDDEN.into_response();
     }
+    let viewer = match accounts {
+        Some(Extension(accounts)) => match accounts.viewer(&headers, uri.query()) {
+            Some(viewer) => Some(viewer),
+            None => return StatusCode::UNAUTHORIZED.into_response(),
+        },
+        None => None,
+    };
     ws.max_message_size(MAX_MESSAGE)
-        .on_upgrade(move |socket| run(socket, app, peer))
+        .on_upgrade(move |socket| run(socket, app, peer, viewer))
 }
 
-async fn run(socket: WebSocket, app: Arc<App>, peer: SocketAddr) {
+async fn run(
+    socket: WebSocket,
+    app: Arc<App>,
+    peer: SocketAddr,
+    viewer: Option<crate::org_accounts::Viewer>,
+) {
     info!(%peer, "console opened");
     let socket = socket
         .with(|m| future::ready(Ok::<_, axum::Error>(to_axum(m))))
         .map(|m| m.map(from_axum));
+    let identity = match &viewer {
+        Some(viewer) => viewer.identity.clone(),
+        None => app.identity.clone(),
+    };
     let setup = Setup {
         link: app.link.clone(),
-        identity: app.identity.clone(),
+        identity,
         // 界面语言由浏览器自己决定
         info: app_info_json(
             env!("CARGO_PKG_VERSION"),
@@ -63,7 +81,39 @@ async fn run(socket: WebSocket, app: Arc<App>, peer: SocketAddr) {
         video: None,
         local_decode: None,
     };
-    match console::serve(socket, setup).await {
+    let serve = console::serve(socket, setup);
+    let outcome = match viewer {
+        None => serve.await,
+        Some(mut viewer) => {
+            if *viewer.revoked.borrow() {
+                info!(%peer, "console closed: organization session ended");
+                return;
+            }
+            tokio::pin!(serve);
+            let stop = async {
+                loop {
+                    tokio::select! {
+                        changed = viewer.revoked.changed() => {
+                            if changed.is_err() || *viewer.revoked.borrow() {
+                                return;
+                            }
+                        }
+                        _ = tokio::time::sleep_until(viewer.expires) => return,
+                    }
+                }
+            };
+            tokio::pin!(stop);
+            tokio::select! {
+                biased;
+                outcome = &mut serve => outcome,
+                _ = &mut stop => {
+                    info!(%peer, "console closed: organization session ended");
+                    return;
+                }
+            }
+        }
+    };
+    match outcome {
         Ok(()) => info!(%peer, "console closed"),
         Err(e) => info!(%peer, "console closed: {e:#}"),
     }

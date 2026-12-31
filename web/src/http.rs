@@ -36,6 +36,11 @@ use crate::private_origin::share;
 use crate::{enrollment, trust};
 
 const MANAGEMENT_TRUST_PATH: &str = "/api/management/trust";
+const ORGANIZATION_PATHS: [&str; 3] = [
+    "/organization/session",
+    "/organization/login",
+    "/organization/logout",
+];
 
 pub struct App {
     pub link: Arc<LinkConfig>,
@@ -61,7 +66,19 @@ const CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; sty
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub fn router(app: Arc<App>, root: &Path) -> Router {
-    Router::new()
+    router_with_accounts(app, root, None)
+}
+
+pub fn router_with_accounts(
+    app: Arc<App>,
+    root: &Path,
+    accounts: Option<Arc<crate::org_accounts::Accounts>>,
+) -> Router {
+    let ws = match accounts.as_ref() {
+        Some(accounts) => get(console::upgrade).layer(axum::Extension(accounts.clone())),
+        None => get(console::upgrade),
+    };
+    let mut router = Router::new()
         .route(MANAGEMENT_TRUST_PATH, get(management_trust))
         .route(
             share::PATH,
@@ -69,8 +86,12 @@ pub fn router(app: Arc<App>, root: &Path) -> Router {
                 .head(share::method_not_allowed)
                 .fallback(share::method_not_allowed),
         )
-        .route("/ws", get(console::upgrade))
-        .fallback_service(ServeDir::new(root))
+        .route("/ws", ws)
+        .fallback_service(ServeDir::new(root));
+    if let Some(accounts) = accounts {
+        router = router.merge(crate::org_accounts::routes(accounts));
+    }
+    router
         .layer(middleware::from_fn_with_state(app.clone(), auth::check))
         .layer(middleware::from_fn_with_state(
             app.clone(),
@@ -104,7 +125,9 @@ async fn management_trust(State(app): State<Arc<App>>) -> Response {
 async fn headers(req: Request, next: Next) -> Response {
     // Vite 输出的 assets/ 文件名里带内容哈希，可以一直缓存；其它（index.html）每次都检查
     let immutable = req.uri().path().contains("/assets/");
-    let no_store = matches!(req.uri().path(), MANAGEMENT_TRUST_PATH | share::PATH);
+    let path = req.uri().path();
+    let no_store = matches!(path, MANAGEMENT_TRUST_PATH | share::PATH)
+        || ORGANIZATION_PATHS.contains(&path);
     let mut res = next.run(req).await;
     let h = res.headers_mut();
     h.insert(CONTENT_SECURITY_POLICY, HeaderValue::from_static(CSP));
