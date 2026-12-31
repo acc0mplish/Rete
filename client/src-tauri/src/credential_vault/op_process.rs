@@ -7,8 +7,12 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(feature = "vault-bitwarden")]
+use std::ffi::{OsStr, OsString};
 use std::io::{self, Read};
 use std::os::fd::OwnedFd;
+#[cfg(feature = "vault-bitwarden")]
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::net::UnixStream;
 #[cfg(feature = "vault-one-password")]
 use std::path::PathBuf;
@@ -42,23 +46,32 @@ pub(super) fn read_password(uri: &str) -> Result<Zeroizing<Vec<u8>>, ProviderFai
 pub(super) fn read_bitwarden_password(
     item_id: &str,
 ) -> Result<Zeroizing<Vec<u8>>, ProviderFailure> {
-    let _binding =
-        super::BitwardenBinding::new(item_id).map_err(|_| ProviderFailure::NotFound)?;
+    let _binding = super::BitwardenBinding::new(item_id).map_err(|_| ProviderFailure::NotFound)?;
     let Some(deadline) = Instant::now().checked_add(READ_TIMEOUT) else {
         return Err(ProviderFailure::Unavailable);
     };
-    let session = bitwarden_session(std::env::var_os("BW_SESSION"))?;
     let cli = super::op_trust::verified_bw_cli(deadline)?;
+    if !bitwarden_appdata_supported(std::env::var_os("BITWARDENCLI_APPDATA_DIR").as_deref()) {
+        return Err(ProviderFailure::Unavailable);
+    }
+    let session = bitwarden_session(std::env::var_os("BW_SESSION"))?;
     execute_with_session(bitwarden_command(cli, item_id), deadline, session)
 }
 
 #[cfg(feature = "vault-bitwarden")]
-fn bitwarden_session(
-    value: Option<std::ffi::OsString>,
-) -> Result<std::ffi::OsString, ProviderFailure> {
-    value
+fn bitwarden_appdata_supported(value: Option<&OsStr>) -> bool {
+    match value {
+        None => true,
+        Some(path) => path.is_empty(),
+    }
+}
+
+#[cfg(feature = "vault-bitwarden")]
+fn bitwarden_session(value: Option<OsString>) -> Result<Zeroizing<Vec<u8>>, ProviderFailure> {
+    let session = value
         .filter(|session| !session.is_empty())
-        .ok_or(ProviderFailure::Denied)
+        .ok_or(ProviderFailure::Denied)?;
+    Ok(Zeroizing::new(session.into_vec()))
 }
 
 #[cfg(feature = "vault-bitwarden")]
@@ -81,7 +94,7 @@ fn execute(command: Command, deadline: Instant) -> Result<Zeroizing<Vec<u8>>, Pr
 fn execute_with_session(
     command: Command,
     deadline: Instant,
-    session: std::ffi::OsString,
+    session: Zeroizing<Vec<u8>>,
 ) -> Result<Zeroizing<Vec<u8>>, ProviderFailure> {
     run(command, deadline, Some(session))
 }
@@ -89,7 +102,7 @@ fn execute_with_session(
 fn run(
     mut command: Command,
     deadline: Instant,
-    session: Option<std::ffi::OsString>,
+    session: Option<Zeroizing<Vec<u8>>>,
 ) -> Result<Zeroizing<Vec<u8>>, ProviderFailure> {
     let (parent_stream, child_stream) =
         UnixStream::pair().map_err(|_| ProviderFailure::Unavailable)?;
@@ -103,9 +116,15 @@ fn run(
     if let Some(home) = std::env::var_os("HOME") {
         command.env("HOME", home);
     }
+    #[cfg(feature = "vault-bitwarden")]
     if let Some(session) = session {
-        command.env("BW_SESSION", session);
+        // Borrow only for Command::env. std copies the value into Command and
+        // the OS copies it into the child; this module cannot wipe those copies.
+        command.env("BW_SESSION", OsStr::from_bytes(session.as_slice()));
+        drop(session);
     }
+    #[cfg(not(feature = "vault-bitwarden"))]
+    let _ = session;
 
     if Instant::now() >= deadline {
         return Err(ProviderFailure::Unavailable);
@@ -308,13 +327,28 @@ mod tests {
     #[test]
     fn bitwarden_session_requires_non_empty_value() {
         use std::ffi::OsString;
-        assert_eq!(bitwarden_session(None), Err(ProviderFailure::Denied));
+        assert_eq!(bitwarden_session(None).err(), Some(ProviderFailure::Denied));
         assert_eq!(
-            bitwarden_session(Some(OsString::new())),
-            Err(ProviderFailure::Denied)
+            bitwarden_session(Some(OsString::new())).err(),
+            Some(ProviderFailure::Denied)
         );
-        let synthetic = OsString::from("synthetic-test-session");
-        assert_eq!(bitwarden_session(Some(synthetic.clone())), Ok(synthetic));
+        let session = bitwarden_session(Some(OsString::from("synthetic-test-session")))
+            .expect("synthetic session");
+        assert_eq!(session.as_slice(), b"synthetic-test-session".as_slice());
+    }
+
+    #[cfg(feature = "vault-bitwarden")]
+    #[test]
+    fn bitwarden_appdata_check_rejects_custom_profile() {
+        use std::ffi::OsStr;
+        assert!(bitwarden_appdata_supported(None));
+        assert!(bitwarden_appdata_supported(Some(OsStr::new(""))));
+        assert!(!bitwarden_appdata_supported(Some(OsStr::new(
+            "/synthetic/custom-bitwarden-profile"
+        ))));
+        assert!(!bitwarden_appdata_supported(Some(OsStr::new(
+            "/synthetic/other-profile"
+        ))));
     }
 
     #[cfg(feature = "vault-bitwarden")]
@@ -328,7 +362,13 @@ mod tests {
             .collect();
         assert_eq!(
             args,
-            ["get", "password", "synthetic-item", "--raw", "--nointeraction"]
+            [
+                "get",
+                "password",
+                "synthetic-item",
+                "--raw",
+                "--nointeraction"
+            ]
         );
     }
 }
