@@ -364,7 +364,24 @@ export class RemoteSession implements GamepadTarget {
 
   /** Latest host-issued capture approval, or null before approval or after revocation. */
   get captureApproval(): HostCaptureApproval | null {
-    return this.captureApprovalState;
+    const state = this.captureApprovalState;
+    if (!state || !this.captureApprovalAllowed()) return null;
+    if (state.surfaceEpoch !== this.surfaceEpochValue) return null;
+    return state;
+  }
+
+  /** Capture approval only applies to a live, disposed-safe, writable desktop surface. */
+  private captureApprovalAllowed(): boolean {
+    return !this.disposed && this.kind === "desktop" && this.state === "live" &&
+      this.mode === "desktop" && !this.viewOnly && !this.viewOnlyPending &&
+      this.viewOnlyLocked !== true && this.privacyWanted !== true && this.closedReason == null;
+  }
+
+  /** Rotate the surface token and drop approvals and watermark evidence bound to the old surface. */
+  private rotateSurfaceEpoch() {
+    this.surfaceEpochValue = {};
+    this.captureApprovalState = null;
+    this.watermarkBinding = null;
   }
 
   /** Received canvas for the primary stream; the host capture approval is bound to this exact element. */
@@ -1479,12 +1496,17 @@ export class RemoteSession implements GamepadTarget {
         break;
       }
       case "captureApproval": {
+        // Fail closed on any late notice that is no longer eligible.
+        this.captureApprovalState = null;
+        if (!this.captureApprovalAllowed()) break;
         const valid = ev.approved === true &&
           Number.isSafeInteger(ev.display) && ev.display >= 0 && ev.display <= 0xff &&
           Number.isSafeInteger(ev.surface) && ev.surface >= 0 && ev.surface <= 0xffffffff &&
           Number.isSafeInteger(ev.grant) && ev.grant >= 1 && ev.grant <= 0xffff;
-        // Approval is pinned to the surface epoch it arrived on; display swaps and
-        // reconnects rotate that object so an old notice cannot relabel a new surface.
+        // Approval is pinned to the surface epoch it arrived on; display swaps,
+        // canvas replacement, and reconnects rotate that object, while
+        // view-only transitions and revocation clear state so an old notice
+        // cannot relabel a new surface.
         this.captureApprovalState = valid
           ? Object.freeze({ display: ev.display, surface: ev.surface, grant: ev.grant, surfaceEpoch: this.surfaceEpochValue })
           : null;
@@ -2132,11 +2154,7 @@ export class RemoteSession implements GamepadTarget {
     const next = shown?.length ? shown : [current];
     const selectionChanged = this.currentDisplay !== current || this.shown.length !== next.length ||
       next.some((index, i) => this.shown[i] !== index || this.displays[this.shown[i]] !== displays[index]);
-    if (newConnection || selectionChanged) {
-      this.surfaceEpochValue = {};
-      this.captureApprovalState = null;
-      this.watermarkBinding = null;
-    }
+    if (newConnection || selectionChanged) this.rotateSurfaceEpoch();
     if (this.currentDisplay !== current || this.shown.length !== next.length || next.some((index, i) =>
       this.shown[i] !== index || this.displays[index]?.name !== displays[index]?.name ||
       this.displays[index]?.index !== displays[index]?.index)) {
@@ -2235,6 +2253,9 @@ export class RemoteSession implements GamepadTarget {
       const home = this.homeOf(displays[i]);
       if (!replace && this.canvases[i] && this.canvasHome[i] === home) continue;
       if (this.application) this.appReady = false;
+      // A replacement primary canvas is a new capture surface: retire the old
+      // epoch and approval so the provider waits for a fresh host grant.
+      if (i === 0) this.rotateSurfaceEpoch();
       this.canvases[i]?.remove();
       const c = this.newCanvas(home);
       this.canvases[i] = c;
@@ -3522,10 +3543,10 @@ export class RemoteSession implements GamepadTarget {
     if (on === this.viewOnly) return;
     this.invalidateFrameRates(!newConnection);
     this.watermarkBinding = null;
+    this.captureApprovalState = null;
     this.mode = on ? "viewOnly" : "desktop";
     if (on) {
       this.surfaceEpochValue = {};
-      this.captureApprovalState = null;
       this.clearLiveChat();
       this.annotationGeneration = 0;
       this.annotating = false;

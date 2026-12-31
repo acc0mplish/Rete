@@ -254,6 +254,33 @@ test("sid, channel, qualityConnection and transportEpoch changes invalidate the 
   }
 });
 
+test("sessionProviders disposes capture services when file-drop binding creation throws", () => {
+  let disposed = 0;
+  const FailConsoleLink = vm.runInNewContext(consoleScript + "\nConsoleLink", {
+    FILE_ERRORS, DOMException, crypto,
+    createSessionFileDropBinding: () => { throw new Error("binding failed"); },
+    createHostCaptureServices: () => ({
+      services: { getSnapshot: () => null, subscribe: () => () => {} },
+      dispose: () => { disposed++; },
+    }),
+  });
+  const link = Object.assign(Object.create(FailConsoleLink.prototype), {
+    kind: "desktop",
+    connected: true,
+    disposed: false,
+    chans: new Map([[1, { sid: 7 }]]),
+    local: [],
+    transportEpoch: 2,
+  });
+  const session = {
+    kind: "desktop", state: "live", mode: "desktop", sid: 7,
+    qualityConnection: 3, transportEpoch: 2,
+    subscribe: () => () => {},
+  };
+  assert.equal(link.sessionProviders(session), null);
+  assert.equal(disposed, 1);
+});
+
 test("sessionProviders requires ready non-negative integer epochs before pinning a binding", () => {
   for (const value of [null, undefined, -1, 1.5, Number.NaN, "3", Number.MAX_SAFE_INTEGER + 1]) {
     const f = providerFixture();
@@ -432,4 +459,92 @@ test("host captureApproval events bind the real session surface and withdraw on 
   f.session.onEvent({ type: "closed", reason: { kind: "serverLost" }, retry: false });
   assert.equal(f.session.captureApproval, null);
   assert.equal(f.providers.services.getSnapshot(), null);
+});
+
+test("primary canvas replacement rotates the surface epoch and requires a fresh capture approval", () => {
+  const f = providerFixture();
+  const display = { index: 0, name: "DISPLAY-A", x: 0, y: 0, width: 1920, height: 1080, primary: true };
+  f.session.onEvent({ type: "displays", displays: [display], current: 0, shown: [0] });
+  f.session.onEvent({ type: "viewOnly", on: false, locked: false });
+  f.session.onEvent({ type: "captureApproval", approved: true, display: 0, surface: 5, grant: 1 });
+  const snapshot = f.providers.services!.getSnapshot();
+  assert.ok(snapshot);
+  const oldEpoch = f.session.surfaceEpoch;
+  const oldCanvas = f.session.captureCanvas;
+  const oldCapability = snapshot.surface!.minimap!.getSnapshot()!.approval.capability;
+  const oldGrant = syntheticCaptureGrant(oldCapability)!;
+  assert.ok(oldGrant.current());
+
+  // Replace the primary canvas in place (stream move / popout / same-size).
+  f.session.placeCanvases([0], true);
+  f.session.emit();
+  assert.notEqual(f.session.captureCanvas, oldCanvas);
+  assert.notEqual(f.session.surfaceEpoch, oldEpoch);
+  assert.equal(f.session.captureApproval, null);
+  assert.equal(f.providers.services!.getSnapshot(), null);
+  assert.equal(oldGrant.current(), undefined);
+  assert.equal(syntheticCaptureGrant(oldCapability), undefined);
+
+  // Only a fresh host approval binds the replacement canvas.
+  f.session.onEvent({ type: "captureApproval", approved: true, display: 0, surface: 6, grant: 2 });
+  const fresh = f.providers.services!.getSnapshot();
+  assert.ok(fresh);
+  assert.equal(fresh.surface!.minimap!.getSnapshot()!.canvas, f.session.captureCanvas);
+  assert.notEqual(fresh.surface!.minimap!.getSnapshot()!.approval.capability, oldCapability);
+  assert.equal(syntheticCaptureGrant(fresh.surface!.minimap!.getSnapshot()!.approval.capability)?.current()?.active, true);
+});
+
+test("view-only transitions clear capture approval and late or ineligible notices are ignored", () => {
+  const f = providerFixture();
+  const display = { index: 0, name: "DISPLAY-A", x: 0, y: 0, width: 1920, height: 1080, primary: true };
+  f.session.onEvent({ type: "displays", displays: [display], current: 0, shown: [0] });
+  f.session.onEvent({ type: "viewOnly", on: false, locked: false });
+  f.session.onEvent({ type: "captureApproval", approved: true, display: 0, surface: 5, grant: 1 });
+  assert.ok(f.session.captureApproval);
+
+  // The getter guards session state even before the stored approval is cleared.
+  f.session.state = "reconnecting";
+  assert.equal(f.session.captureApproval, null);
+  assert.equal(f.providers.services!.getSnapshot(), null);
+  f.session.state = "live";
+  assert.ok(f.session.captureApproval);
+
+  // Entering view-only clears approval and rejects a late approval notice.
+  f.session.onEvent({ type: "viewOnly", on: true, locked: false });
+  assert.equal(f.session.captureApproval, null);
+  f.session.onEvent({ type: "captureApproval", approved: true, display: 0, surface: 6, grant: 2 });
+  assert.equal(f.session.captureApproval, null);
+  assert.equal(f.providers.services!.getSnapshot(), null);
+
+  // Exiting view-only keeps the previous approval cleared; a fresh one is accepted.
+  f.session.onEvent({ type: "viewOnly", on: false, locked: false });
+  assert.equal(f.session.captureApproval, null);
+  f.session.onEvent({ type: "captureApproval", approved: true, display: 0, surface: 7, grant: 3 });
+  assert.ok(f.session.captureApproval);
+
+  // Locked view-only clears and rejects late events too.
+  f.session.onEvent({ type: "viewOnly", on: true, locked: true });
+  assert.equal(f.session.captureApproval, null);
+  f.session.onEvent({ type: "captureApproval", approved: true, display: 0, surface: 8, grant: 4 });
+  assert.equal(f.session.captureApproval, null);
+
+  // A pending view-only transition rejects a late approval.
+  const pending = providerFixture();
+  pending.session.onEvent({ type: "displays", displays: [display], current: 0, shown: [0] });
+  pending.session.onEvent({ type: "viewOnly", on: false, locked: false });
+  pending.session.onEvent({ type: "captureApproval", approved: true, display: 0, surface: 9, grant: 5 });
+  assert.ok(pending.session.captureApproval);
+  pending.session.setViewOnly(true);
+  assert.equal(pending.session.viewOnlyPending, true);
+  assert.equal(pending.session.captureApproval, null);
+  pending.session.onEvent({ type: "captureApproval", approved: true, display: 0, surface: 10, grant: 6 });
+  assert.equal(pending.session.captureApproval, null);
+
+  // A disposed session rejects late approvals.
+  const disposed = providerFixture();
+  disposed.session.onEvent({ type: "displays", displays: [display], current: 0, shown: [0] });
+  disposed.session.onEvent({ type: "viewOnly", on: false, locked: false });
+  (disposed.session as unknown as { disposed: boolean }).disposed = true;
+  disposed.session.onEvent({ type: "captureApproval", approved: true, display: 0, surface: 11, grant: 7 });
+  assert.equal(disposed.session.captureApproval, null);
 });

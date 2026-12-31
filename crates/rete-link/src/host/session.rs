@@ -757,9 +757,6 @@ async fn drive<P: Platform>(
             return Ok(());
         }
         file_transfer_notices.retry_pending(out);
-        if confirmed {
-            capture_approvals.sync(out, platform.capture_approval_target())?;
-        }
         if confirmed && desktop && (requested.is_some() || locked != restricted) {
             locked = restricted;
             let on = requested.take().unwrap_or(view_only) || locked;
@@ -774,6 +771,11 @@ async fn drive<P: Platform>(
             out.send(&HostMsg::ViewOnly { on, locked })?;
             if mode_changed {
                 view_only = on;
+                if on {
+                    // Revoke capture before awaiting platform mode work so a
+                    // policy-locked view-only transition withdraws immediately.
+                    capture_approvals.revoke(out)?;
+                }
                 if on && mic.active {
                     snapshots.release("media.mic", 0);
                 }
@@ -801,6 +803,11 @@ async fn drive<P: Platform>(
                     module_decision,
                 );
             }
+        }
+        // Re-sync after effective view-only changes so revocation or
+        // re-approval follows the newly observed platform surface immediately.
+        if confirmed {
+            capture_approvals.sync(out, platform.capture_approval_target())?;
         }
         if confirmed && (waiting_mic.is_some() || mic.authority.is_some()) {
             let current = platform.mic_protection();
@@ -1799,36 +1806,46 @@ struct ActiveCaptureApproval {
 /// approval-notice channel. Nothing is issued until the platform reports an
 /// approved surface, and every surface change or withdrawal emits a fresh
 /// revoke/approve pair so clients discard previous frames.
+///
+/// Each notice allocates a fresh monotonic 64-bit cycle carried in the
+/// `RETE-CAP` `request_id`, so each grant or revoke is its own terminal
+/// approval transaction and no identity wraps or repeats.
 #[derive(Default)]
 struct CaptureApprovalNotices {
     surface: u32,
     generation: u16,
+    cycle: u64,
     active: Option<ActiveCaptureApproval>,
 }
 
 impl CaptureApprovalNotices {
+    fn next_cycle(&mut self) -> Result<u64> {
+        let Some(next) = self.cycle.checked_add(1) else {
+            bail!("capture approval cycle counter exhausted");
+        };
+        self.cycle = next;
+        Ok(next)
+    }
+
+    /// Non-zero witness generation. The per-notice request_id cycle is the
+    /// unique identity, so the u16 wire field saturates instead of wrapping
+    /// back to an earlier value.
     fn next_generation(&mut self) -> u16 {
-        let mut next = self.generation.wrapping_add(1);
-        if next == 0 {
-            next = 1;
-        }
-        self.generation = next;
-        next
+        self.generation = self.generation.saturating_add(1).max(1);
+        self.generation
     }
 
     fn next_surface(&mut self) -> u32 {
-        let mut next = self.surface.wrapping_add(1);
-        if next == 0 {
-            next = 1;
-        }
-        self.surface = next;
-        next
+        self.surface = self.surface.saturating_add(1).max(1);
+        self.surface
     }
 
     fn send(&mut self, out: &Outbox, display: u8, surface: u32, approved: bool) -> Result<()> {
+        let cycle = self.next_cycle()?;
         let grant = self.next_generation();
-        let notice =
-            rete_proto::capability::CaptureApprovalNotice::new(display, surface, grant, approved);
+        let notice = rete_proto::capability::CaptureApprovalNotice::new(
+            cycle, display, surface, grant, approved,
+        );
         out.send(&HostMsg::ApprovalNotice(notice.into_approval_notice()))?;
         Ok(())
     }
@@ -2193,6 +2210,7 @@ mod tests {
         mic_protection: Arc<Mutex<MicProtection>>,
         protection_during_open: Arc<Mutex<Option<MicProtection>>>,
         capture_target: Arc<Mutex<Option<(u8, u32)>>>,
+        view_only: bool,
     }
 
     impl Acks for Log {
@@ -2248,9 +2266,16 @@ mod tests {
             Ok(())
         }
         fn capture_approval_target(&self) -> Option<(u8, u32)> {
-            *self.capture_target.lock().unwrap()
+            if self.view_only {
+                None
+            } else {
+                *self.capture_target.lock().unwrap()
+            }
         }
         async fn request(&mut self, req: Request) -> Result<()> {
+            if let Request::ViewOnly(on) = &req {
+                self.view_only = *on;
+            }
             if let Some(arbiter) = &self.arbiter
                 && matches!(req, Request::Mic(false) | Request::ViewOnly(true))
             {
@@ -2440,6 +2465,7 @@ mod tests {
             mic_protection: mic_protection.clone(),
             protection_during_open: protection_during_open.clone(),
             capture_target: capture_target.clone(),
+            view_only: false,
         };
         incoming.set_mic_protection_reader(platform.mic_protection_reader());
         let started_log = log.clone();
@@ -7233,6 +7259,70 @@ mod tests {
         assert!(h.task.await.unwrap().is_ok());
     }
 
+    #[test]
+    fn capture_approval_request_ids_are_fresh_per_grant_and_revoke_cycle() {
+        use rete_proto::capability::{CAPTURE_APPROVAL_REQUEST_PREFIX, capture_approval_cycle};
+
+        let (out, mut control, _bulk) = queue::channel();
+        let mut approvals = CaptureApprovalNotices::default();
+        approvals.sync(&out, Some((1, 10))).unwrap();
+        approvals.sync(&out, Some((0, 11))).unwrap();
+        approvals.sync(&out, None).unwrap();
+        approvals.revoke(&out).unwrap();
+
+        let mut wire = Vec::new();
+        while let Some(frame) = control.try_recv() {
+            match framing::decode_known(&frame[framing::PREFIX..]).unwrap() {
+                HostMsg::ApprovalNotice(notice) => wire.push(notice),
+                other => panic!("unexpected message {other:?}"),
+            }
+        }
+        assert_eq!(wire.len(), 4, "{wire:?}");
+        assert_eq!(
+            wire.iter().map(|notice| notice.state).collect::<Vec<_>>(),
+            [1, 2, 1, 2],
+            "{wire:?}"
+        );
+        assert!(
+            wire.iter()
+                .all(|notice| notice.request_id[..8] == CAPTURE_APPROVAL_REQUEST_PREFIX),
+            "{wire:?}"
+        );
+        assert!(
+            wire.iter()
+                .all(|notice| notice.extension_id == 0 && notice.approval_generation != 0),
+            "{wire:?}"
+        );
+        let cycles: Vec<u64> = wire
+            .iter()
+            .map(|notice| capture_approval_cycle(&notice.request_id).expect("capture cycle"))
+            .collect();
+        assert_eq!(cycles, [1, 2, 3, 4], "{wire:?}");
+        assert_eq!(wire[1].terminal_id, wire[0].terminal_id);
+        assert_eq!(wire[3].terminal_id, wire[2].terminal_id);
+        assert!(
+            wire.windows(2)
+                .all(|pair| pair[0].request_id != pair[1].request_id)
+        );
+
+        // The u16 witness saturates instead of wrapping into an older grant;
+        // the monotonic request_id cycle stays the unique identity.
+        approvals.generation = u16::MAX;
+        approvals.cycle = 100;
+        approvals.sync(&out, Some((2, 20))).unwrap();
+        let frame = control.try_recv().unwrap();
+        let notice = match framing::decode_known(&frame[framing::PREFIX..]).unwrap() {
+            HostMsg::ApprovalNotice(notice) => notice,
+            other => panic!("unexpected message {other:?}"),
+        };
+        assert_eq!(notice.approval_generation, u16::MAX);
+        assert_eq!(
+            capture_approval_cycle(&notice.request_id),
+            Some(101),
+            "{notice:?}"
+        );
+    }
+
     #[tokio::test]
     async fn capture_approval_notice_follows_host_surface_and_revokes() {
         use rete_proto::capability::CaptureApprovalNotice;
@@ -7327,5 +7417,32 @@ mod tests {
                 && notice.surface == active.surface),
             "session end must withdraw the active capture approval: {ended:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn policy_locked_view_only_revokes_capture_approval_immediately() {
+        let mut h = session(Admission::Known);
+        h.settle().await;
+        let _ = h.received().await;
+        h.set_capture_target(Some((1, 10)));
+        h.wake().await;
+        let approved = capture_approval_notices(&h.received().await);
+        let active = approved.last().copied().expect("host must issue approval");
+        assert!(active.approved);
+
+        h.policy.send_replace(true);
+        // No extra platform event: the effective view-only change in this loop
+        // iteration must revoke the approval before waiting again.
+        let messages = h
+            .until(|message| matches!(message, HostMsg::ViewOnly { on: true, locked: true }))
+            .await;
+        let revoked = capture_approval_notices(&messages);
+        let revoke = revoked
+            .iter()
+            .find(|notice| !notice.approved && notice.surface == active.surface)
+            .expect("view-only lock must revoke capture approval");
+        assert!(revoke.cycle > active.cycle);
+        drop(h.to_host);
+        assert!(h.task.await.unwrap().is_ok());
     }
 }

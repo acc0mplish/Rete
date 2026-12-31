@@ -61,8 +61,20 @@ impl<M> Mail<M> {
 
     /// 再排一条 `extra` 字节的消息就超出了上限。一条也没排着的时候总放得进（单条消息的上限由协议管）
     pub fn full(&self, limit: Limit, extra: usize) -> bool {
-        self.items.len() >= limit.messages
-            || (self.bytes + extra > limit.bytes && !self.items.is_empty())
+        self.full_with(limit, extra, 0)
+    }
+
+    /// Like [`Mail::full`], also accounting for `extra_items` additional queued
+    /// messages (for example an older slot value moved ahead of the new item).
+    pub fn full_with(&self, limit: Limit, extra: usize, extra_items: usize) -> bool {
+        self.items.len() + extra_items >= limit.messages
+            || (self.bytes + extra > limit.bytes
+                && !(self.items.is_empty() && extra_items == 0))
+    }
+
+    /// Bytes currently held in `slot`, if any.
+    pub fn slot_len(&self, slot: usize) -> usize {
+        self.slots[slot].as_ref().map_or(0, Bytes::len)
     }
 
     pub fn push_back(&mut self, item: Item<M>) {
@@ -71,6 +83,25 @@ impl<M> Mail<M> {
             self.slots[i] = None;
             self.held[i] += 1;
         }
+        self.bytes += item.bytes.len();
+        self.items.push_back(item);
+    }
+
+    /// Queue `item` behind any older value currently held in `slot` while
+    /// preventing later slot updates from overtaking it. The older slot value
+    /// is moved into the queue ahead of `item` with `slot_meta` instead of
+    /// being discarded, so state that the item does not carry is not lost.
+    pub fn push_back_preserving_slot(&mut self, mut item: Item<M>, slot: usize, slot_meta: M) {
+        if let Some(bytes) = self.slots[slot].take() {
+            self.bytes += bytes.len();
+            self.items.push_back(Item {
+                bytes,
+                before: None,
+                meta: slot_meta,
+            });
+        }
+        item.before = Some(slot);
+        self.held[slot] += 1;
         self.bytes += item.bytes.len();
         self.items.push_back(item);
     }

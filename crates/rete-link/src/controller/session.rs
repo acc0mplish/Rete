@@ -837,6 +837,8 @@ impl FileTransferApprovals {
 /// or display change clears the previous surface.
 #[derive(Default)]
 struct CaptureApprovals {
+    /// Highest capture cycle received so far; older cycles are stale duplicates.
+    newest_cycle: u64,
     active: Option<CaptureApprovalNotice>,
 }
 
@@ -851,13 +853,15 @@ impl CaptureApprovals {
     }
 
     /// Applies one host approval notice and returns the UI event when the
-    /// active capture approval changed.
+    /// active capture approval changed. Capture notices carry a monotonic cycle
+    /// in their `RETE-CAP` request id, so a duplicate or older cycle is ignored.
     fn handle(&mut self, notice: &rete_proto::session::ApprovalNotice) -> Option<SessionEvent> {
         let parsed = CaptureApprovalNotice::from_approval_notice(notice)?;
+        if parsed.cycle <= self.newest_cycle {
+            return None;
+        }
+        self.newest_cycle = parsed.cycle;
         if parsed.approved {
-            if self.active == Some(parsed) {
-                return None;
-            }
             self.active = Some(parsed);
             return Some(Self::event(parsed, true));
         }
@@ -2335,42 +2339,43 @@ mod tests {
         use rete_proto::capability::CaptureApprovalNotice;
         use serde_json::json;
 
-        let notice = |display, surface, grant, approved| {
-            CaptureApprovalNotice::new(display, surface, grant, approved).into_approval_notice()
+        let notice = |cycle, display, surface, grant, approved| {
+            CaptureApprovalNotice::new(cycle, display, surface, grant, approved)
+                .into_approval_notice()
         };
         let mut approvals = CaptureApprovals::default();
 
         // Unrelated or malformed approval notices are ignored.
         assert!(approvals.handle(&file_transfer_notice(1003, 1)).is_none());
-        let mut malformed = notice(1, 9, 2, true);
+        let mut malformed = notice(1, 1, 9, 2, true);
         malformed.approval_generation = 0;
         assert!(approvals.handle(&malformed).is_none());
-        let mut malformed = notice(1, 9, 2, true);
+        let mut malformed = notice(1, 1, 9, 2, true);
         malformed.extension_id = 1003;
         assert!(approvals.handle(&malformed).is_none());
 
         let event = approvals
-            .handle(&notice(1, 9, 2, true))
+            .handle(&notice(1, 1, 9, 2, true))
             .expect("approved capture notice emits an event");
         assert_eq!(
             serde_json::to_value(&event).unwrap(),
             json!({"type": "captureApproval", "approved": true, "display": 1, "surface": 9, "grant": 2})
         );
-        assert!(approvals.handle(&notice(1, 9, 2, true)).is_none());
+        assert!(approvals.handle(&notice(1, 1, 9, 2, true)).is_none());
 
         // A revoke for another surface must not withdraw the active approval.
-        assert!(approvals.handle(&notice(1, 10, 3, false)).is_none());
+        assert!(approvals.handle(&notice(2, 1, 10, 3, false)).is_none());
         let event = approvals
-            .handle(&notice(1, 9, 3, false))
+            .handle(&notice(3, 1, 9, 3, false))
             .expect("matching revoke emits an event");
         assert_eq!(
             serde_json::to_value(&event).unwrap(),
             json!({"type": "captureApproval", "approved": false, "display": 1, "surface": 9, "grant": 3})
         );
-        assert!(approvals.handle(&notice(1, 9, 3, false)).is_none());
+        assert!(approvals.handle(&notice(3, 1, 9, 3, false)).is_none());
 
         // Display-list changes withdraw the active approval explicitly.
-        approvals.handle(&notice(0, 12, 4, true));
+        approvals.handle(&notice(4, 0, 12, 4, true));
         let event = approvals
             .revoke_current()
             .expect("display change withdraws the active surface");
@@ -2383,11 +2388,44 @@ mod tests {
 
         for state in [0u8, 2, 3] {
             let mut approvals = CaptureApprovals::default();
-            approvals.handle(&notice(0, 1, 1, true));
-            let mut revoke = notice(0, 1, 2, false);
+            approvals.handle(&notice(1, 0, 1, 1, true));
+            let mut revoke = notice(2, 0, 1, 2, false);
             revoke.state = state;
             let event = approvals.handle(&revoke).expect("withdrawal emits an event");
             assert_eq!(serde_json::to_value(event).unwrap()["approved"], json!(false));
         }
+    }
+
+    #[test]
+    fn capture_approval_cycles_ignore_stale_notices_and_reaccept_fresh_grants() {
+        use rete_proto::capability::CaptureApprovalNotice;
+        use serde_json::json;
+
+        let notice = |cycle, display, surface, grant, approved| {
+            CaptureApprovalNotice::new(cycle, display, surface, grant, approved)
+                .into_approval_notice()
+        };
+        let mut approvals = CaptureApprovals::default();
+        let first = notice(10, 0, 1, 1, true);
+        let revoke = notice(11, 0, 1, 2, false);
+        let second = notice(12, 0, 2, 3, true);
+
+        assert!(approvals.handle(&first).is_some());
+        assert_eq!(
+            serde_json::to_value(approvals.handle(&revoke).unwrap()).unwrap(),
+            json!({"type": "captureApproval", "approved": false, "display": 0, "surface": 1, "grant": 2})
+        );
+        // Duplicate and older cycles are terminal already.
+        assert!(approvals.handle(&revoke).is_none());
+        assert!(approvals.handle(&first).is_none());
+
+        let event = approvals.handle(&second).expect("fresh grant cycle emits");
+        assert_eq!(
+            serde_json::to_value(&event).unwrap(),
+            json!({"type": "captureApproval", "approved": true, "display": 0, "surface": 2, "grant": 3})
+        );
+        assert!(approvals.handle(&first).is_none());
+        assert!(approvals.handle(&notice(12, 0, 2, 3, true)).is_none());
+        assert!(approvals.handle(&file_transfer_notice(1003, 2)).is_none());
     }
 }

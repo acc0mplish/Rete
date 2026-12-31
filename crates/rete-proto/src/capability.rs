@@ -115,10 +115,14 @@ impl<'b, C> Decode<'b, C> for ApprovalNotice {
     }
 }
 
-/// Reserved `request_id` for host-issued screen capture approval notices.
-/// Capture approvals reuse the existing frozen `HostMsg::ApprovalNotice`
-/// envelope; no module owns them (`CAPTURE_APPROVAL_EXTENSION_ID` is zero).
-pub const CAPTURE_APPROVAL_REQUEST_ID: [u8; 16] = *b"RETE-CAP\0\0\0\0\0\0\0\0";
+/// Fixed 8-byte prefix of the 16-byte `request_id` used by host-issued screen
+/// capture approval notices. Bytes 0..8 are ASCII `RETE-CAP`; bytes 8..16 are a
+/// big-endian monotonic 64-bit cycle counter. Every grant or revoke notice
+/// allocates a fresh cycle, so each `request_id` reaches exactly one terminal
+/// state (`1` approved or `2` revoked) and is never reused. The prefix cannot
+/// collide with file-transfer notices (`0x46` bytes) or random approval ids
+/// that do not start with `RETE-CAP`.
+pub const CAPTURE_APPROVAL_REQUEST_PREFIX: [u8; 8] = *b"RETE-CAP";
 /// Extension id carried by capture approval notices (no module owns them).
 pub const CAPTURE_APPROVAL_EXTENSION_ID: u16 = 0;
 /// `ApprovalNotice.state` for an issued capture approval.
@@ -126,15 +130,50 @@ pub const CAPTURE_APPROVAL_STATE_APPROVED: u8 = 1;
 /// `ApprovalNotice.state` for a withdrawn capture approval.
 pub const CAPTURE_APPROVAL_STATE_REVOKED: u8 = 2;
 
+/// Builds the 16-byte deterministic `request_id` for one capture approval cycle.
+/// `cycle` must be non-zero; [`capture_approval_cycle`] rejects zero.
+pub const fn capture_approval_request_id(cycle: u64) -> [u8; 16] {
+    let prefix = CAPTURE_APPROVAL_REQUEST_PREFIX;
+    let counter = cycle.to_be_bytes();
+    [
+        prefix[0], prefix[1], prefix[2], prefix[3], prefix[4], prefix[5], prefix[6], prefix[7],
+        counter[0], counter[1], counter[2], counter[3], counter[4], counter[5], counter[6],
+        counter[7],
+    ]
+}
+
+/// Returns the monotonic cycle encoded in a capture approval `request_id`, or
+/// `None` when the prefix is wrong or the cycle is zero.
+pub const fn capture_approval_cycle(request_id: &[u8; 16]) -> Option<u64> {
+    let mut i = 0;
+    while i < 8 {
+        if request_id[i] != CAPTURE_APPROVAL_REQUEST_PREFIX[i] {
+            return None;
+        }
+        i += 1;
+    }
+    let mut cycle = 0u64;
+    let mut j = 8;
+    while j < 16 {
+        cycle = (cycle << 8) | request_id[j] as u64;
+        j += 1;
+    }
+    if cycle == 0 { None } else { Some(cycle) }
+}
+
 /// Host-issued capture approval for one display surface on this connection.
 ///
 /// Encoding on the existing [`ApprovalNotice`] payload:
+/// - `request_id`: `RETE-CAP` prefix + big-endian 64-bit [`cycle`](Self::cycle)
+/// - `extension_id`: `0` (no module owns capture approvals)
 /// - `subsession_id`: display index (`0..=255`)
 /// - `terminal_id`: surface serial chosen by the host
-/// - `approval_generation`: non-zero grant generation
-/// - `state`: `1` approved; `0`/`2`/`3` withdrawn
+/// - `approval_generation`: non-zero grant witness
+/// - `state`: `1` approved or `2` revoked as terminal
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CaptureApprovalNotice {
+    /// Host-allocated monotonic cycle carried in `request_id` bytes 8..16.
+    pub cycle: u64,
     pub display: u8,
     pub surface: u32,
     pub grant: u16,
@@ -142,8 +181,15 @@ pub struct CaptureApprovalNotice {
 }
 
 impl CaptureApprovalNotice {
-    pub const fn new(display: u8, surface: u32, grant: u16, approved: bool) -> Self {
+    pub const fn new(
+        cycle: u64,
+        display: u8,
+        surface: u32,
+        grant: u16,
+        approved: bool,
+    ) -> Self {
         Self {
+            cycle,
             display,
             surface,
             grant,
@@ -154,7 +200,7 @@ impl CaptureApprovalNotice {
     /// Encodes this capture approval into the existing approval-notice wire payload.
     pub const fn into_approval_notice(self) -> ApprovalNotice {
         ApprovalNotice {
-            request_id: CAPTURE_APPROVAL_REQUEST_ID,
+            request_id: capture_approval_request_id(self.cycle),
             extension_id: CAPTURE_APPROVAL_EXTENSION_ID,
             subsession_id: self.display as u32,
             approval_generation: self.grant,
@@ -170,8 +216,11 @@ impl CaptureApprovalNotice {
     /// Decodes a capture approval notice; returns `None` for other approvals
     /// and malformed capture payloads so they stay ignored.
     pub const fn from_approval_notice(notice: &ApprovalNotice) -> Option<Self> {
-        if !matches_request_id(&notice.request_id)
-            || notice.extension_id != CAPTURE_APPROVAL_EXTENSION_ID
+        let cycle = match capture_approval_cycle(&notice.request_id) {
+            Some(cycle) => cycle,
+            None => return None,
+        };
+        if notice.extension_id != CAPTURE_APPROVAL_EXTENSION_ID
             || notice.approval_generation == 0
             || notice.subsession_id > u8::MAX as u32
         {
@@ -183,23 +232,13 @@ impl CaptureApprovalNotice {
             _ => return None,
         };
         Some(Self {
+            cycle,
             display: notice.subsession_id as u8,
             surface: notice.terminal_id,
             grant: notice.approval_generation,
             approved,
         })
     }
-}
-
-const fn matches_request_id(request_id: &[u8; 16]) -> bool {
-    let mut i = 0;
-    while i < 16 {
-        if request_id[i] != CAPTURE_APPROVAL_REQUEST_ID[i] {
-            return false;
-        }
-        i += 1;
-    }
-    true
 }
 
 /// `ApprovalCancel` payload: `[request_id: bstr 16, extension_id: u16]`.
@@ -375,5 +414,70 @@ impl SessionMessage for HostMsg {
 impl SessionMessage for ControllerMsg {
     fn decode_session(payload: &[u8]) -> Result<SessionDecoded<Self>, FrameError> {
         ControllerMsg::decode_session(payload)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn capture_request_ids_embed_a_monotonic_cycle_under_the_fixed_prefix() {
+        assert_eq!(&capture_approval_request_id(1)[..8], b"RETE-CAP");
+        assert_ne!(
+            capture_approval_request_id(1),
+            capture_approval_request_id(2)
+        );
+        assert_ne!(capture_approval_request_id(1), [0x46; 16]);
+        assert_eq!(
+            capture_approval_cycle(&capture_approval_request_id(1)),
+            Some(1)
+        );
+        assert_eq!(
+            capture_approval_cycle(&capture_approval_request_id(u64::MAX)),
+            Some(u64::MAX)
+        );
+        assert_eq!(capture_approval_cycle(&[0; 16]), None);
+        assert_eq!(
+            capture_approval_cycle(&capture_approval_request_id(0)),
+            None
+        );
+        let mut wrong_prefix = capture_approval_request_id(7);
+        wrong_prefix[0] = b'X';
+        assert_eq!(capture_approval_cycle(&wrong_prefix), None);
+        let mut file_transfer = [0x46; 16];
+        file_transfer[0] = b'R';
+        assert_eq!(capture_approval_cycle(&file_transfer), None);
+    }
+
+    #[test]
+    fn capture_notices_round_trip_cycle_and_terminal_state() {
+        let approved = CaptureApprovalNotice::new(5, 2, 9, 3, true).into_approval_notice();
+        assert_eq!(approved.extension_id, CAPTURE_APPROVAL_EXTENSION_ID);
+        assert_eq!(approved.state, CAPTURE_APPROVAL_STATE_APPROVED);
+        assert_eq!(
+            CaptureApprovalNotice::from_approval_notice(&approved),
+            Some(CaptureApprovalNotice::new(5, 2, 9, 3, true))
+        );
+        let revoked = CaptureApprovalNotice::new(6, 2, 9, 4, false).into_approval_notice();
+        assert_eq!(revoked.state, CAPTURE_APPROVAL_STATE_REVOKED);
+        assert_ne!(approved.request_id, revoked.request_id);
+        assert_eq!(
+            CaptureApprovalNotice::from_approval_notice(&revoked),
+            Some(CaptureApprovalNotice::new(6, 2, 9, 4, false))
+        );
+
+        let mut malformed = approved;
+        malformed.extension_id = 1003;
+        assert_eq!(CaptureApprovalNotice::from_approval_notice(&malformed), None);
+        let mut malformed = approved;
+        malformed.approval_generation = 0;
+        assert_eq!(CaptureApprovalNotice::from_approval_notice(&malformed), None);
+        let mut malformed = approved;
+        malformed.subsession_id = 256;
+        assert_eq!(CaptureApprovalNotice::from_approval_notice(&malformed), None);
+        let mut malformed = approved;
+        malformed.state = 9;
+        assert_eq!(CaptureApprovalNotice::from_approval_notice(&malformed), None);
     }
 }

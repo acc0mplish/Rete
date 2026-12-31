@@ -56,6 +56,10 @@ enum Place {
     Latest(usize),
     /// 按顺序排队。`before`：这个槽位里的状态它也带着，槽位要等它发出去之后才轮到（见模块说明）
     Queued { lane: usize, before: Option<usize> },
+    /// Queue behind an older value in `slot` and hold later values until sent.
+    /// Unlike `before`, the older slot value is delivered first instead of
+    /// being replaced, because this message does not carry that slot's state.
+    QueuedAfterSlot { lane: usize, slot: usize },
 }
 
 impl Place {
@@ -75,6 +79,13 @@ impl Place {
             // 震动：游戏一秒钟可能改几十次，控制端只要照着最新的震
             HostMsg::Rumble { pad, .. } if *pad < MAX_GAMEPADS => Place::Latest(RUMBLE + *pad as usize),
             HostMsg::Rumble { .. } => queued(None),
+            // Approval notices can be display-index based (capture) and must not
+            // be overtaken by a newer Displays slot update; older pending display
+            // lists still arrive first.
+            HostMsg::ApprovalNotice(_) => Place::QueuedAfterSlot {
+                lane,
+                slot: DISPLAYS,
+            },
             HostMsg::Notice(_)
             | HostMsg::Encoder(_)
             | HostMsg::CursorImage { .. }
@@ -101,7 +112,6 @@ impl Place {
             | HostMsg::ModuleControl(_)
             | HostMsg::ModuleBulk(_)
             | HostMsg::CapabilityUpdate(_)
-            | HostMsg::ApprovalNotice(_)
             | HostMsg::ModuleRefusal(_)
             | HostMsg::ApprovalCancel(_) => queued(None),
         }
@@ -110,7 +120,7 @@ impl Place {
     fn lane(self) -> usize {
         match self {
             Place::Latest(_) => CONTROL,
-            Place::Queued { lane, .. } => lane,
+            Place::Queued { lane, .. } | Place::QueuedAfterSlot { lane, .. } => lane,
         }
     }
 }
@@ -234,6 +244,26 @@ impl Outbox {
                         before,
                         meta: (),
                     });
+                }
+                Place::QueuedAfterSlot { slot, .. } => {
+                    let slot_bytes = m.slot_len(slot);
+                    let extra_items = usize::from(slot_bytes > 0);
+                    if m.full_with(
+                        LIMITS[index],
+                        msg.bytes.len().saturating_add(slot_bytes),
+                        extra_items,
+                    ) {
+                        return Err(SendError::Full);
+                    }
+                    m.push_back_preserving_slot(
+                        Item {
+                            bytes: msg.bytes,
+                            before: None,
+                            meta: (),
+                        },
+                        slot,
+                        (),
+                    );
                 }
             }
         }
@@ -469,6 +499,63 @@ mod tests {
         let out = drain(&mut control);
         assert_eq!(out.len(), 1);
         assert_eq!(shown(&out[0]), "fresh");
+    }
+
+    fn capture_approval(cycle: u64, approved: bool) -> HostMsg {
+        use rete_proto::capability::CaptureApprovalNotice;
+        HostMsg::ApprovalNotice(
+            CaptureApprovalNotice::new(cycle, 0, 1, 1, approved).into_approval_notice(),
+        )
+    }
+
+    fn file_transfer_approval() -> HostMsg {
+        HostMsg::ApprovalNotice(rete_proto::capability::ApprovalNotice {
+            request_id: [0x46; 16],
+            extension_id: 1003,
+            subsession_id: 0,
+            approval_generation: 1,
+            terminal_id: 0,
+            state: 1,
+        })
+    }
+
+    /// 排着的审批通知（包括按显示序号批准的截屏审批与文件传输审批）不能被之后更新的显示器列表越过；
+    /// 相反的先后也照常保留：更早的显示器列表先发，审批通知在中间，更新的列表最后
+    #[test]
+    fn approval_notices_never_overtake_displays() {
+        for approval in [capture_approval(1, true), file_transfer_approval()] {
+            let (tx, mut control, _bulk) = channel();
+            tx.send(&approval).unwrap();
+            tx.send(&displays("newer")).unwrap();
+            let out = drain(&mut control);
+            assert_eq!(out.len(), 2, "{out:?}");
+            assert!(matches!(out[0], HostMsg::ApprovalNotice(_)), "{out:?}");
+            assert_eq!(shown(&out[1]), "newer");
+
+            let (tx, mut control, _bulk) = channel();
+            tx.send(&displays("older")).unwrap();
+            let approval = match approval {
+                HostMsg::ApprovalNotice(notice) => HostMsg::ApprovalNotice(notice),
+                _ => unreachable!(),
+            };
+            tx.send(&approval).unwrap();
+            tx.send(&displays("newer")).unwrap();
+            let out = drain(&mut control);
+            assert_eq!(out.len(), 3, "{out:?}");
+            assert_eq!(shown(&out[0]), "older");
+            assert!(matches!(out[1], HostMsg::ApprovalNotice(_)), "{out:?}");
+            assert_eq!(shown(&out[2]), "newer");
+        }
+
+        let (tx, mut control, _bulk) = channel();
+        tx.send(&capture_approval(1, true)).unwrap();
+        tx.send(&capture_approval(2, false)).unwrap();
+        tx.send(&displays("newer")).unwrap();
+        let out = drain(&mut control);
+        assert_eq!(out.len(), 3, "{out:?}");
+        assert!(matches!(out[0], HostMsg::ApprovalNotice(_)));
+        assert!(matches!(out[1], HostMsg::ApprovalNotice(_)));
+        assert_eq!(shown(&out[2]), "newer");
     }
 
     /// 震动每个手柄只留最新的一条，手柄之间互不覆盖；控制通道排满了也放得进

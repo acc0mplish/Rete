@@ -343,18 +343,28 @@ export class ConsoleLink {
           });
         } catch { /* Capture approval is optional; file drop still works. */ }
       }
-      const providers: SessionProviderSet = {
-        fileDrop: createSessionFileDropBinding({
-          session,
-          channel,
-          uploadAuthorization,
-          clipboardFilesNegotiation,
-        }),
-      };
-      const services = combineSurfaceServices(watermark, capture?.services);
-      if (services) providers.services = services;
-      if (capture) providers.dispose = () => capture.dispose();
-      return providers;
+      try {
+        const providers: SessionProviderSet = {
+          fileDrop: createSessionFileDropBinding({
+            session,
+            channel,
+            uploadAuthorization,
+            clipboardFilesNegotiation,
+          }),
+        };
+        const services = combineSurfaceServices(watermark, capture?.services);
+        if (services) providers.services = services;
+        if (capture) {
+          const owned = capture;
+          providers.dispose = () => owned.dispose();
+        }
+        return providers;
+      } catch (error) {
+        // Binding construction failed after capture services were created:
+        // release their subscriptions before reporting the provider as absent.
+        try { capture?.dispose(); } catch { /* best effort */ }
+        throw error;
+      }
     } catch {
       return null;
     }

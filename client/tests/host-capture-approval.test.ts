@@ -68,7 +68,15 @@ function fixture() {
     events,
     approve,
     revoke() { approval = null; events.emit(); },
-    setCanvas(next: HTMLCanvasElement) { canvas = next; events.emit(); },
+    setCanvas(next: HTMLCanvasElement) {
+      // Mirrors RemoteSession.placeCanvases: replacing the primary canvas
+      // rotates the surface epoch and clears the previous host approval.
+      canvas = next;
+      approval = null;
+      surfaceEpoch = {};
+      session.surfaceEpoch = surfaceEpoch;
+      events.emit();
+    },
     setDisplay(next: unknown) {
       displays = [next];
       session.displays = displays;
@@ -79,6 +87,11 @@ function fixture() {
       events.emit();
     },
     setPrivacy(on: boolean) { session.privacyWanted = on; events.emit(); },
+    rotateEpoch() {
+      surfaceEpoch = {};
+      session.surfaceEpoch = surfaceEpoch;
+      events.emit();
+    },
     setViewOnly(on: boolean) { session.viewOnly = on; session.mode = on ? "viewOnly" : "desktop"; events.emit(); },
     reconnect() {
       qualityConnection += 1;
@@ -183,20 +196,26 @@ test("revocation, privacy withdrawal, and view-only discard the previous frame",
   }
 });
 
-test("canvas or display replacement invalidates the old surface and binds the next one", () => {
+test("canvas or display replacement invalidates the old surface until a fresh host approval", () => {
   const f = fixture();
   f.approve();
   const first = f.services.services.getSnapshot()!;
   const firstCapability = first.surface!.minimap!.getSnapshot()!.approval.capability;
   const firstGrant = syntheticCaptureGrant(firstCapability)!;
   f.setCanvas({ width: 320, height: 180 } as unknown as HTMLCanvasElement);
+  // Replacing the primary canvas rotates the surface epoch and clears approval;
+  // the old grant must not bind the replacement canvas.
+  assert.equal(f.services.services.getSnapshot(), null);
+  assert.equal(syntheticCaptureGrant(firstCapability), undefined);
+  assert.equal(firstGrant.current(), undefined);
+
+  f.approve({ surface: 6, grant: 2 });
   const moved = f.services.services.getSnapshot();
   assert.ok(moved);
   assert.equal(moved.surface!.minimap!.getSnapshot()!.canvas, f.canvas());
   assert.equal(moved.surface!.region!.getSnapshot()!.canvas, f.canvas());
-  assert.equal(syntheticCaptureGrant(firstCapability), undefined);
-  assert.equal(firstGrant.current(), undefined);
   assert.notEqual(moved.surface!.minimap!.getSnapshot()!.approval.capability, firstCapability);
+  assert.equal(syntheticCaptureGrant(moved.surface!.minimap!.getSnapshot()!.approval.capability)?.current()?.active, true);
 
   // A display swap rotates the surface epoch; the old approval is not relabeled.
   const beforeSwap = f.services.services.getSnapshot()!;
@@ -204,12 +223,33 @@ test("canvas or display replacement invalidates the old surface and binds the ne
   f.setDisplay(f.displayB);
   assert.equal(f.services.services.getSnapshot(), null);
   assert.equal(oldGrant.current(), undefined);
-  f.approve({ display: 0, surface: 6, grant: 2 });
+  f.approve({ display: 0, surface: 7, grant: 3 });
   const next = f.services.services.getSnapshot();
   assert.ok(next);
   assert.equal(next.surface!.display, f.displayB);
-  assert.equal(next.surface!.minimap!.getSnapshot()!.approval.surfaceId, "host:0:6");
+  assert.equal(next.surface!.minimap!.getSnapshot()!.approval.surfaceId, "host:0:7");
   assert.equal(syntheticCaptureGrant(next.surface!.minimap!.getSnapshot()!.approval.capability)?.current()?.active, true);
+  f.services.dispose();
+});
+
+test("provider rejects an approval pinned to a previous surface epoch until a fresh grant arrives", () => {
+  const f = fixture();
+  f.approve();
+  const first = f.services.services.getSnapshot()!;
+  const firstCapability = first.surface!.minimap!.getSnapshot()!.approval.capability;
+  const firstGrant = syntheticCaptureGrant(firstCapability)!;
+  assert.ok(firstGrant.current());
+
+  f.rotateEpoch();
+  assert.equal(f.services.services.getSnapshot(), null);
+  assert.equal(firstGrant.current(), undefined);
+  assert.equal(syntheticCaptureGrant(firstCapability), undefined);
+
+  f.approve({ surface: 6, grant: 2 });
+  const fresh = f.services.services.getSnapshot();
+  assert.ok(fresh);
+  assert.equal(fresh.surface!.minimap!.getSnapshot()!.approval.surfaceId, "host:0:6");
+  assert.notEqual(fresh.surface!.minimap!.getSnapshot()!.approval.capability, firstCapability);
   f.services.dispose();
 });
 
