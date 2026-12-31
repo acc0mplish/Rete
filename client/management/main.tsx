@@ -10,7 +10,11 @@ import { expiryDelay } from "./sessionExpiry.ts";
 import "./page.css";
 import "./portal.css";
 
+declare const __RETE_MANAGEMENT_RECOVERY__: boolean;
+
 const CLIENTS = "#/manage/clients";
+const RECOVERY_RETURN_KEY = "rete.recovery.return";
+const RECOVERY_RETURN_MAX_AGE_MS = 10 * 60 * 1000;
 const UNAVAILABLE: InventoryError = { status: 503, code: "unavailable" };
 const MIN_EXPIRY_RECOVERY_MS = 1_000;
 type SessionDeadline = { deadline: number; expiryRecheck: boolean };
@@ -24,6 +28,25 @@ function samePayload(left: unknown, right: unknown): boolean {
   const keys = Object.keys(left);
   return keys.length === Object.keys(right).length && keys.every(key =>
     Object.hasOwn(right, key) && samePayload(Reflect.get(left, key), Reflect.get(right, key)));
+}
+
+function consumeRecoveryReturn(now: number): boolean {
+  let marker: string | null;
+  try {
+    marker = window.sessionStorage.getItem(RECOVERY_RETURN_KEY);
+    window.sessionStorage.removeItem(RECOVERY_RETURN_KEY);
+  } catch {
+    return false;
+  }
+  if (marker === null || !/^[0-9]+$/.test(marker)) return false;
+  const timestamp = Number(marker);
+  if (!Number.isSafeInteger(timestamp)) return false;
+  const age = now - timestamp;
+  return age >= 0 && age <= RECOVERY_RETURN_MAX_AGE_MS;
+}
+
+function atRecoveryRoot(): boolean {
+  return window.location.pathname === "/" && window.location.search === "" && window.location.hash === "";
 }
 
 function Console() {
@@ -42,6 +65,9 @@ function Console() {
   const logoutAttempt = useRef(false);
   const expiryRecheckPending = useRef(false);
   const refreshQueued = useRef(false);
+  const recoveryReturnChecked = useRef(false);
+  // Capture the entry location before the shell renders and normalizes an empty hash.
+  const enteredAtRoot = useRef(atRecoveryRoot());
   const channel = useRef<ReturnType<typeof openSessionChannel> | null>(null);
 
   const check = useCallback(async (
@@ -213,6 +239,21 @@ function Console() {
       channel.current = null;
     };
   }, [check]);
+
+  useEffect(() => {
+    if (typeof __RETE_MANAGEMENT_RECOVERY__ !== "boolean" || !__RETE_MANAGEMENT_RECOVERY__) return;
+    if (checking !== null || session.kind === "loading") return;
+    if (recoveryReturnChecked.current) return;
+    recoveryReturnChecked.current = true;
+    // Consume the marker once, before deciding: a post-login hash change
+    // (for example to a console route) must leave the marker spent so it
+    // cannot fire later, and only an exact root location may redirect.
+    if (!consumeRecoveryReturn(Date.now())) return;
+    if (session.kind !== "ready" || logoutFailed) return;
+    if (!enteredAtRoot.current || window.location.pathname !== "/" || window.location.search !== "" ||
+      (window.location.hash !== "" && window.location.hash !== CLIENTS)) return;
+    window.location.replace("/organization/recovery");
+  }, [checking, logoutFailed, session.kind]);
 
   const refresh = useCallback(() => void check("refresh"), [check]);
   const signIn = () => window.location.assign("/auth/login");

@@ -1,6 +1,31 @@
 import { useId } from "react";
+import type { MouseEvent } from "react";
 import type { InventoryError, LoginState, LoginViewProps } from "./contracts.ts";
 import "./login.css";
+
+declare const __RETE_MANAGEMENT_RECOVERY__: boolean;
+
+const RECOVERY_ENABLED = typeof __RETE_MANAGEMENT_RECOVERY__ !== "undefined"
+  && __RETE_MANAGEMENT_RECOVERY__ === true;
+const RECOVERY_PATH = "/organization/recovery";
+const RECOVERY_RETURN_KEY = "rete.recovery.return";
+
+function rememberRecoveryReturn(event: MouseEvent<HTMLAnchorElement>) {
+  if (event.isTrusted !== true) return;
+  if (event.defaultPrevented) return;
+  // Only a plain primary-button click should arm the return marker;
+  // modified clicks and non-primary buttons must not.
+  if (event.button !== 0) return;
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  const anchor = event.currentTarget;
+  if (anchor.target !== "" && anchor.target !== "_self") return;
+  if (anchor.hasAttribute("download")) return;
+  try {
+    window.sessionStorage.setItem(RECOVERY_RETURN_KEY, String(Date.now()));
+  } catch {
+    // Storage may be unavailable or blocked; the link still navigates.
+  }
+}
 
 type Tone = "neutral" | "info" | "warn" | "danger";
 type IconName = "spinner" | "signin" | "users" | "lock" | "alert" | "offline";
@@ -305,6 +330,16 @@ export function LoginView({ state, onSignIn, onRetry, onContactAdmin }: LoginVie
                   {action.label}
                 </button>
               ))}
+              {RECOVERY_ENABLED && state.kind === "signed-out" && (
+                <a
+                  className="rete-login__button rete-login__button--quiet"
+                  data-testid="organization-recovery"
+                  href={RECOVERY_PATH}
+                  onClick={rememberRecoveryReturn}
+                >
+                  조직 계정 복구
+                </a>
+              )}
             </div>
           )}
         </div>

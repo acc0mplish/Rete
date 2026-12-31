@@ -16,6 +16,7 @@ if (!output || extra.length) {
   });
   if (entries.length) throw new Error("Management build output must be empty");
   const software = process.env.RETE_MANAGEMENT_SOFTWARE_PROFILE === "synthetic";
+  const recovery = process.env.RETE_MANAGEMENT_RECOVERY === "1";
   await build({
     root: fileURLToPath(new URL(".", import.meta.url)),
     configFile: false,
@@ -23,7 +24,10 @@ if (!output || extra.length) {
     mode: "production",
     publicDir: false,
     base: "/",
-    define: { __RETE_MANAGEMENT_PREVIEW__: "false" },
+    define: {
+      __RETE_MANAGEMENT_PREVIEW__: "false",
+      __RETE_MANAGEMENT_RECOVERY__: recovery ? "true" : "false",
+    },
     plugins: [{
       name: "management-software-profile",
       enforce: "pre",
