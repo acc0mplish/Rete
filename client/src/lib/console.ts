@@ -158,7 +158,7 @@ export class ConsoleLink {
   private rtt: number | null = null;
   /** 这里复制的文件（最新的在后面，见 files.ts） */
   private retiredLegacyNames?: Set<string>;
-  private local: { files: LocalFiles; sid: number; offerId: string; legacy: boolean; current: () => boolean }[] = [];
+  private local: { files: LocalFiles; sid: number; offerId: string; legacy: boolean; current: () => boolean; invalidate?: () => void }[] = [];
   /** 在等的被控端的文件的一块 */
   private reads = new Map<number, { resolve: (d: Uint8Array) => void; reject: (e: FileError) => void; timer: ReturnType<typeof setTimeout> }>();
   private nextRead = 1;
@@ -600,7 +600,7 @@ export class ConsoleLink {
       (!!channel && this.chans.get(channel[0]) === channel[1] && channel[1].sid === sid));
     files.bindChannel(sid, channel?.[1], current);
     const offerId = crypto.randomUUID();
-    const offer = { files, sid, current, offerId, legacy };
+    const offer = { files, sid, current, offerId, legacy, invalidate: () => { valid = false; } };
     this.local = this.local.filter(entry => {
       if (!entry.current()) return false;
       try {
@@ -612,10 +612,12 @@ export class ConsoleLink {
     });
     this.local.push(offer);
     try {
+      if (files.governed) files.checkAccess(sid, current);
       await this.call<void>("offerFiles", { sid, items, offerId });
       files.checkAccess(sid, current);
       while (this.local.length > KEEP_LOCAL) {
         const retired = this.local.shift()!;
+        retired.invalidate?.();
         if (retired.legacy) {
           // An ID-less request cannot distinguish a reused name after eviction.
           const names = this.retiredLegacyNames ??= new Set<string>();

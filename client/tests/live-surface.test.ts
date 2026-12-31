@@ -1,6 +1,11 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { selectLiveSurface, type LiveSurfaceSnapshot } from "../src/lib/live-surface.ts";
+import {
+  applyWatermarkLifecycle,
+  reconcileWatermarkLifecycle,
+  selectLiveSurface,
+  type LiveSurfaceSnapshot,
+} from "../src/lib/live-surface.ts";
 import type { MinimapApprovalProvider } from "../src/lib/minimap-session.ts";
 import type { RegionCaptureProvider } from "../src/lib/region-capture-session.ts";
 
@@ -414,5 +419,122 @@ describe("selectLiveSurface", () => {
     assert.notEqual(result, bound);
     assert.deepEqual(current, currentBefore);
     assert.deepEqual(bound, boundBefore);
+  });
+});
+
+describe("watermark lifecycle", () => {
+  it("does not resurrect expired evidence when the wall clock rolls back", () => {
+    const evidence = {
+      source: "host" as const,
+      applied: true,
+      observedAt: NOW - 1_000,
+      expiresAt: NOW + 5_000,
+    };
+    const { current, bound } = setup({ bound: { watermark: evidence } });
+
+    const started = reconcileWatermarkLifecycle(undefined, evidence, NOW, 1_000);
+    assert.equal(started.status, "active");
+    assert.equal(started.expiresAt, NOW + 5_000);
+    assert.equal(started.remainingMs, 5_000);
+
+    // After a wall-clock rollback the pure selector alone would call the same
+    // evidence fresh again; the monotonic deadline must keep it expired.
+    const rollbackWall = NOW - 500;
+    const rawAfterRollback = selectLiveSurface(current, bound, rollbackWall);
+    assert.deepEqual(watermarkOf(rawAfterRollback), {
+      watermark: "applied",
+      expiresAt: NOW + 5_000,
+    });
+
+    const expired = reconcileWatermarkLifecycle(started.lifecycle, evidence, rollbackWall, 6_000);
+    assert.equal(expired.status, "expired");
+    assert.deepEqual(watermarkOf(applyWatermarkLifecycle(rawAfterRollback, expired)), {
+      watermark: "unknown",
+      expiresAt: null,
+    });
+
+    // Re-observing the same immutable evidence object keeps it expired even
+    // while the rolled-back wall clock still satisfies the selector.
+    const stillExpired = reconcileWatermarkLifecycle(expired.lifecycle, evidence, NOW - 900, 100_000);
+    assert.equal(stillExpired.status, "expired");
+    assert.deepEqual(
+      watermarkOf(
+        applyWatermarkLifecycle(
+          selectLiveSurface(current, bound, NOW - 900),
+          stillExpired,
+        ),
+      ),
+      { watermark: "unknown", expiresAt: null },
+    );
+  });
+
+  it("expires on a forward wall-clock jump before the monotonic deadline", () => {
+    const evidence = {
+      source: "host" as const,
+      applied: true,
+      observedAt: NOW - 1_000,
+      expiresAt: NOW + 5_000,
+    };
+    const started = reconcileWatermarkLifecycle(undefined, evidence, NOW, 100);
+    assert.equal(started.status, "active");
+    const jumped = reconcileWatermarkLifecycle(started.lifecycle, evidence, NOW + 5_000, 200);
+    assert.equal(jumped.status, "expired");
+  });
+
+  it("starts a fresh capped deadline for distinct fresh evidence after expiry", () => {
+    const oldEvidence = {
+      source: "host" as const,
+      applied: true,
+      observedAt: NOW - 1_000,
+      expiresAt: NOW + 5_000,
+    };
+    const oldStarted = reconcileWatermarkLifecycle(undefined, oldEvidence, NOW, 0);
+    const oldExpired = reconcileWatermarkLifecycle(oldStarted.lifecycle, oldEvidence, NOW - 500, 6_000);
+    assert.equal(oldExpired.status, "expired");
+
+    const freshEvidence = {
+      source: "host" as const,
+      applied: true,
+      observedAt: NOW - 200,
+      expiresAt: NOW + 4_000,
+    };
+    // Passing the old lifecycle proves the key is immutable evidence identity.
+    const fresh = reconcileWatermarkLifecycle(oldExpired.lifecycle, freshEvidence, NOW - 100, 10_000);
+    assert.equal(fresh.status, "active");
+    const freshLifecycle = fresh.lifecycle;
+    assert.ok(freshLifecycle);
+    assert.notEqual(freshLifecycle, oldExpired.lifecycle);
+    assert.equal(fresh.expiresAt, NOW + 4_000);
+    assert.equal(fresh.remainingMs, 4_100);
+    assert.equal(freshLifecycle.deadline, 14_100);
+    assert.equal(
+      reconcileWatermarkLifecycle(fresh.lifecycle, freshEvidence, NOW - 100, 14_099).status,
+      "active",
+    );
+    assert.equal(
+      reconcileWatermarkLifecycle(fresh.lifecycle, freshEvidence, NOW - 100, 14_100).status,
+      "expired",
+    );
+
+    const { current, bound } = setup({ bound: { watermark: freshEvidence } });
+    const raw = selectLiveSurface(current, bound, NOW - 100);
+    assert.deepEqual(watermarkOf(applyWatermarkLifecycle(raw, fresh)), {
+      watermark: "applied",
+      expiresAt: NOW + 4_000,
+    });
+  });
+
+  it("never promotes preview or malformed evidence to host status", () => {
+    const { current, bound } = setup({ bound: { minimap: dummyMinimap, region: dummyRegion } });
+    const preview = selectLiveSurface({ ...current, state: "preview" }, bound, NOW);
+    assert.equal(preview, undefined);
+    const malformed = reconcileWatermarkLifecycle(
+      undefined,
+      { source: "client", applied: true, observedAt: NOW, expiresAt: NOW + 1_000 } as unknown as NonNullable<LiveSurfaceSnapshot["watermark"]>,
+      NOW,
+      0,
+    );
+    assert.equal(malformed.status, "none");
+    assert.equal(applyWatermarkLifecycle(preview, malformed), undefined);
   });
 });

@@ -598,3 +598,378 @@ test("replayed invitations for a closed epoch cannot reopen or replace a newer e
     ["c", "remote c", "c2"],
   );
 });
+
+test("accept and send return false unless the transport actually accepts the frame", () => {
+  const { chat, transport } = setup();
+
+  // No invitation, no send.
+  assert.equal(chat.accept(), false);
+  assert.equal(chat.send("idle"), false);
+
+  invite(chat, EPOCH_A);
+  assert.equal(chat.send("still invited"), false);
+  transport.failSends = 1;
+  assert.equal(chat.accept(), false);
+  assert.equal(chat.accept(), true);
+  assert.equal(chat.accept(), false);
+  assert.equal(chat.send("still invited"), false);
+
+  ready(chat, EPOCH_A);
+  assert.equal(chat.send("   "), false);
+  assert.equal(chat.send(""), false);
+  assert.equal(chat.send("a".repeat(1025)), false);
+  assert.equal(chat.send("😀".repeat(257)), false);
+  assert.equal(chat.send("ok"), true);
+
+  transport.failSends = 1;
+  assert.equal(chat.send("rejected"), false);
+  assert.equal(chat.send("accepted"), true);
+  assert.deepEqual(chat.getSnapshot().messages, [
+    { local: true, text: "ok" },
+    { local: true, text: "accepted" },
+  ]);
+  assert.deepEqual(transport.frames().map((frame) => frame.text), [
+    undefined,
+    "ok",
+    "accepted",
+  ]);
+
+  // Revocation rejects and resets.
+  transport.isAllowed = false;
+  assert.equal(chat.send("revoked"), false);
+  assert.deepEqual(chat.getSnapshot(), { state: "idle", messages: [] });
+  assert.equal(chat.accept(), false);
+});
+
+test("reset during send does not append a stale message or consume the next sequence", () => {
+  const sent: string[] = [];
+  let chat: LiveChatState;
+  let reenter = false;
+  const transport: LiveChatTransport = {
+    allowed: () => true,
+    send(frame: string): boolean {
+      sent.push(frame);
+      if (reenter) {
+        reenter = false;
+        chat.reset();
+      }
+      return true;
+    },
+  };
+  chat = new LiveChatState(transport);
+
+  activate(chat, EPOCH_A);
+  reenter = true;
+  assert.equal(chat.send("stale"), true);
+  assert.deepEqual(chat.getSnapshot(), { state: "idle", messages: [] });
+  assert.deepEqual(JSON.parse(sent[sent.length - 1]), {
+    kind: "text",
+    epoch: EPOCH_A,
+    seq: 1,
+    text: "stale",
+  });
+
+  // After reset, a fresh session starts at sequence 1 with no stale entry.
+  activate(chat, EPOCH_B);
+  assert.equal(chat.send("fresh"), true);
+  assert.deepEqual(chat.getSnapshot().messages, [{ local: true, text: "fresh" }]);
+  assert.deepEqual(JSON.parse(sent[sent.length - 1]), {
+    kind: "text",
+    epoch: EPOCH_B,
+    seq: 1,
+    text: "fresh",
+  });
+});
+
+test("epoch replacement during send never appends the old message to the new epoch", () => {
+  const sent: string[] = [];
+  let chat: LiveChatState;
+  let replacement: string | null = null;
+  const transport: LiveChatTransport = {
+    allowed: () => true,
+    send(frame: string): boolean {
+      sent.push(frame);
+      if (replacement !== null) {
+        const epoch = replacement;
+        replacement = null;
+        chat.receive(JSON.stringify({ kind: "invite", epoch }));
+      }
+      return true;
+    },
+  };
+  chat = new LiveChatState(transport);
+
+  activate(chat, EPOCH_A);
+  chat.send("local a");
+  assert.deepEqual(chat.getSnapshot().messages, [{ local: true, text: "local a" }]);
+
+  replacement = EPOCH_B;
+  assert.equal(chat.send("stale for a"), true);
+  assert.deepEqual(chat.getSnapshot(), { state: "invited", messages: [] });
+
+  // The replacement invitation is still unaccepted; its own send starts at 1.
+  assert.equal(chat.accept(), true);
+  ready(chat, EPOCH_B);
+  assert.equal(chat.send("local b"), true);
+  assert.deepEqual(chat.getSnapshot().messages, [{ local: true, text: "local b" }]);
+  assert.deepEqual(JSON.parse(sent[sent.length - 1]), {
+    kind: "text",
+    epoch: EPOCH_B,
+    seq: 1,
+    text: "local b",
+  });
+});
+
+test("reset or replacement during accept never marks the new invitation accepted", () => {
+  const sent: string[] = [];
+  let chat: LiveChatState;
+  let onAcceptSend: (() => void) | null = null;
+  const transport: LiveChatTransport = {
+    allowed: () => true,
+    send(frame: string): boolean {
+      sent.push(frame);
+      if (onAcceptSend !== null) {
+        const action = onAcceptSend;
+        onAcceptSend = null;
+        action();
+      }
+      return true;
+    },
+  };
+  chat = new LiveChatState(transport);
+
+  // Reset during accept leaves no accepted flag behind.
+  invite(chat, EPOCH_A);
+  onAcceptSend = () => chat.reset();
+  assert.equal(chat.accept(), true);
+  assert.deepEqual(chat.getSnapshot(), { state: "idle", messages: [] });
+
+  invite(chat, EPOCH_A);
+  ready(chat, EPOCH_A);
+  assert.equal(chat.getSnapshot().state, "invited");
+  assert.equal(chat.accept(), true);
+  ready(chat, EPOCH_A);
+  assert.equal(chat.getSnapshot().state, "active");
+  chat.close();
+
+  // Replacement during accept: ready for the replacement must wait for its own accept.
+  invite(chat, EPOCH_B);
+  onAcceptSend = () => invite(chat, EPOCH_C);
+  assert.equal(chat.accept(), true);
+  assert.equal(chat.getSnapshot().state, "invited");
+  assert.deepEqual(JSON.parse(sent[sent.length - 1]), { kind: "accept", epoch: EPOCH_B });
+
+  ready(chat, EPOCH_C);
+  assert.equal(chat.getSnapshot().state, "invited");
+  ready(chat, EPOCH_B);
+  assert.equal(chat.getSnapshot().state, "invited");
+
+  assert.equal(chat.accept(), true);
+  assert.deepEqual(JSON.parse(sent[sent.length - 1]), { kind: "accept", epoch: EPOCH_C });
+  ready(chat, EPOCH_C);
+  assert.equal(chat.getSnapshot().state, "active");
+});
+
+class DeferredTransport implements LiveChatTransport {
+  isAllowed = true;
+  readonly sent: string[] = [];
+  readonly confirmations: Array<{
+    frame: string;
+    resolve: (ok: boolean) => void;
+    reject: (err: unknown) => void;
+  }> = [];
+
+  allowed(): boolean {
+    return this.isAllowed;
+  }
+
+  send(frame: string): boolean {
+    if (!this.isAllowed) return false;
+    this.sent.push(frame);
+    return true;
+  }
+
+  sendConfirmed(frame: string): Promise<boolean> {
+    if (!this.isAllowed) return Promise.resolve(false);
+    this.sent.push(frame);
+    return new Promise<boolean>((resolve, reject) => {
+      this.confirmations.push({ frame, resolve, reject });
+    });
+  }
+}
+
+function activateDeferred(epoch = EPOCH_A): { chat: LiveChatState; transport: DeferredTransport } {
+  const transport = new DeferredTransport();
+  const chat = new LiveChatState(transport);
+  invite(chat, epoch);
+  chat.accept();
+  ready(chat, epoch);
+  return { chat, transport };
+}
+
+test("sendConfirmed waits for the exact frame acknowledgement before updating history and sequence", async () => {
+  const { chat, transport } = activateDeferred();
+
+  const pending = chat.sendConfirmed("  hello  ");
+  assert.equal(transport.confirmations.length, 1);
+  assert.deepEqual(JSON.parse(transport.confirmations[0].frame), {
+    kind: "text",
+    epoch: EPOCH_A,
+    seq: 1,
+    text: "hello",
+  });
+  assert.deepEqual(chat.getSnapshot().messages, []);
+
+  transport.confirmations[0].resolve(true);
+  assert.equal(await pending, true);
+  assert.deepEqual(chat.getSnapshot().messages, [{ local: true, text: "hello" }]);
+
+  const next = chat.sendConfirmed("next");
+  assert.deepEqual(JSON.parse(transport.confirmations[1].frame), {
+    kind: "text",
+    epoch: EPOCH_A,
+    seq: 2,
+    text: "next",
+  });
+  assert.deepEqual(chat.getSnapshot().messages, [{ local: true, text: "hello" }]);
+  transport.confirmations[1].resolve(true);
+  assert.equal(await next, true);
+  assert.deepEqual(chat.getSnapshot().messages, [
+    { local: true, text: "hello" },
+    { local: true, text: "next" },
+  ]);
+});
+
+test("sendConfirmed does not append or consume a sequence when the command is rejected or fails", async () => {
+  const { chat, transport } = activateDeferred();
+
+  const rejected = chat.sendConfirmed("first");
+  transport.confirmations[0].resolve(false);
+  assert.equal(await rejected, false);
+  assert.deepEqual(chat.getSnapshot().messages, []);
+
+  const thrown = chat.sendConfirmed("first");
+  transport.confirmations[1].reject(new Error("ack failed"));
+  assert.equal(await thrown, false);
+  assert.deepEqual(chat.getSnapshot().messages, []);
+
+  // The lock is released after a failure, so a retry reuses sequence 1.
+  const retry = chat.sendConfirmed("first");
+  assert.deepEqual(JSON.parse(transport.confirmations[2].frame), {
+    kind: "text",
+    epoch: EPOCH_A,
+    seq: 1,
+    text: "first",
+  });
+  transport.confirmations[2].resolve(true);
+  assert.equal(await retry, true);
+  assert.deepEqual(chat.getSnapshot().messages, [{ local: true, text: "first" }]);
+});
+
+test("sendConfirmed rejects duplicate concurrent clicks while a send is in flight", async () => {
+  const { chat, transport } = activateDeferred();
+
+  const first = chat.sendConfirmed("only once");
+  const duplicate = chat.sendConfirmed("only once");
+  const concurrentSync = chat.send("also blocked");
+  assert.equal(concurrentSync, false);
+  assert.equal(await duplicate, false);
+  assert.equal(transport.confirmations.length, 1);
+  // Only the accept frame plus the single in-flight text frame were sent.
+  assert.equal(transport.sent.length, 2);
+  assert.deepEqual(chat.getSnapshot().messages, []);
+
+  transport.confirmations[0].resolve(true);
+  assert.equal(await first, true);
+  assert.deepEqual(chat.getSnapshot().messages, [{ local: true, text: "only once" }]);
+
+  const third = chat.sendConfirmed("second");
+  assert.deepEqual(JSON.parse(transport.confirmations[1].frame), {
+    kind: "text",
+    epoch: EPOCH_A,
+    seq: 2,
+    text: "second",
+  });
+  transport.confirmations[1].resolve(true);
+  assert.equal(await third, true);
+  assert.deepEqual(chat.getSnapshot().messages, [
+    { local: true, text: "only once" },
+    { local: true, text: "second" },
+  ]);
+});
+
+test("late sendConfirmed completion after reset or replacement never appends and does not leak the lock", async () => {
+  const { chat, transport } = activateDeferred(EPOCH_A);
+
+  const stale = chat.sendConfirmed("stale a");
+  chat.reset();
+  assert.deepEqual(chat.getSnapshot(), { state: "idle", messages: [] });
+
+  // Reset released the lock; the same epoch can be invited again and send while the old ack pends.
+  invite(chat, EPOCH_A);
+  chat.accept();
+  ready(chat, EPOCH_A);
+  const fresh = chat.sendConfirmed("fresh");
+  assert.equal(transport.confirmations.length, 2);
+  assert.deepEqual(JSON.parse(transport.confirmations[1].frame), {
+    kind: "text",
+    epoch: EPOCH_A,
+    seq: 1,
+    text: "fresh",
+  });
+
+  transport.confirmations[0].resolve(true);
+  assert.equal(await stale, false);
+  assert.deepEqual(chat.getSnapshot().messages, []);
+
+  // The old completion did not release the new send's lock; the fresh ack still commits.
+  const blocked = chat.sendConfirmed("blocked");
+  assert.equal(await blocked, false);
+  transport.confirmations[1].resolve(true);
+  assert.equal(await fresh, true);
+  assert.deepEqual(chat.getSnapshot().messages, [{ local: true, text: "fresh" }]);
+
+  // A new invitation replacing the active session invalidates its in-flight send.
+  const replaced = chat.sendConfirmed("for a");
+  invite(chat, EPOCH_B);
+  transport.confirmations[2].resolve(true);
+  assert.equal(await replaced, false);
+  assert.deepEqual(chat.getSnapshot(), { state: "invited", messages: [] });
+  assert.equal(chat.accept(), true);
+  ready(chat, EPOCH_B);
+  const freshB = chat.sendConfirmed("b");
+  assert.deepEqual(JSON.parse(transport.confirmations[3].frame), {
+    kind: "text",
+    epoch: EPOCH_B,
+    seq: 1,
+    text: "b",
+  });
+  transport.confirmations[3].resolve(true);
+  assert.equal(await freshB, true);
+  assert.deepEqual(chat.getSnapshot().messages, [{ local: true, text: "b" }]);
+});
+
+test("sendConfirmed falls back to the synchronous send when the transport has no confirmation API", async () => {
+  const { chat, transport } = setup();
+  activate(chat);
+
+  assert.equal(await chat.sendConfirmed("  fallback  "), true);
+  assert.deepEqual(transport.frames(), [
+    { kind: "accept", epoch: EPOCH_A },
+    { kind: "text", epoch: EPOCH_A, seq: 1, text: "fallback" },
+  ]);
+  assert.deepEqual(chat.getSnapshot().messages, [{ local: true, text: "fallback" }]);
+
+  transport.failSends = 1;
+  assert.equal(await chat.sendConfirmed("again"), false);
+  assert.deepEqual(chat.getSnapshot().messages, [{ local: true, text: "fallback" }]);
+
+  assert.equal(await chat.sendConfirmed("  again  "), true);
+  assert.deepEqual(transport.frames().slice(-1), [
+    { kind: "text", epoch: EPOCH_A, seq: 2, text: "again" },
+  ]);
+  assert.deepEqual(chat.getSnapshot().messages, [
+    { local: true, text: "fallback" },
+    { local: true, text: "again" },
+  ]);
+});

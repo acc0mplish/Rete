@@ -1,5 +1,5 @@
-// Text chat in this desktop session: controlled side invites first; controlling side must explicitly accept and receive ready before sending messages.
-// Kept in memory only: not written to settings or logged; cleared when the connection ends.
+// 本次桌面会话里的文字聊天：被控端先邀请，控制端明确接受、收到 ready 之后才能发消息。
+// 只保存在内存里：不写设置、不记日志，连接结束就清掉。
 
 export const LIVE_CHAT_BUILD_ENABLED = typeof import.meta.env !== "undefined" && import.meta.env.VITE_RETE_SESSION_CHAT === "1";
 
@@ -16,10 +16,12 @@ export interface LiveChatSnapshot {
 }
 
 export interface LiveChatTransport {
-  /** Allow send/receive only when the session is online, in desktop mode, the feature flag is on, and bound to the current connection */
+  /** 会话在线、桌面模式、功能开关打开并绑定在当前连接上时才允许收发 */
   allowed(): boolean;
-  /** Send a frame via the sessionChat command of the current sid; returns false if it could not be sent */
+  /** 通过当前 sid 的 sessionChat 命令发出一个帧；没能发出时返回 false */
   send(frame: string): boolean;
+  /** 可选：等对端确认收到原样发出的帧后才返回 true；未提供时回退到同步 send */
+  sendConfirmed?(frame: string): Promise<boolean>;
 }
 
 const MAX_FRAME_BYTES = 3072;
@@ -78,6 +80,8 @@ export class LiveChatState {
   private recvSeq = 0;
   private messages: readonly LiveChatMessage[] = EMPTY_MESSAGES;
   private readonly seenEpochs = new Set<string>();
+  private sendLock: object | null = null;
+  private identity = 0;
 
   constructor(transport: LiveChatTransport) {
     this.transport = transport;
@@ -90,16 +94,21 @@ export class LiveChatState {
     return () => { this.listeners.delete(fn); };
   };
 
-  /** Explicitly accept current invitation; enter active only after controlled side replies ready. */
-  accept(): void {
-    if (!this.transport.allowed()) { this.reset(); return; }
-    if (this.status !== "invited" || this.epoch === null || this.accepted) return;
-    const frame = JSON.stringify({ kind: "accept", epoch: this.epoch });
-    if (!this.emitFrame(frame)) return;
-    this.accepted = true;
+  /** 明确接受当前邀请；等被控端回 ready 之后才进入 active。帧确实发出才返回 true。 */
+  accept(): boolean {
+    if (!this.transport.allowed()) { this.reset(); return false; }
+    if (this.status !== "invited" || this.epoch === null || this.accepted) return false;
+    const epoch = this.epoch;
+    const frame = JSON.stringify({ kind: "accept", epoch });
+    if (!this.emitFrame(frame)) return false;
+    // 同步回调用新邀请/重置顶替了当前会话时，不能把新 epoch 标成已接受。
+    if (this.epoch === epoch && this.status === "invited" && !this.accepted) {
+      this.accepted = true;
+    }
+    return true;
   }
 
-  /** End the current chat (inviting or in progress) and clear this history. */
+  /** 结束当前聊天（邀请中或进行中），并清掉本次历史。 */
   close(): void {
     if (this.status === "idle" || this.epoch === null) return;
     if (this.transport.allowed()) {
@@ -108,21 +117,70 @@ export class LiveChatState {
     this.clear(false);
   }
 
-  /** Send only after active, and when trimmed text is non-empty and at most 1024 UTF-8 bytes. */
-  send(text: string): void {
-    if (!this.transport.allowed()) { this.reset(); return; }
-    if (this.status !== "active" || this.epoch === null) return;
+  /** 只有 active 之后、且去掉首尾空白后非空并不超过 1024 个 UTF-8 字节时才发送；帧确实发出才返回 true。 */
+  send(text: string): boolean {
+    if (!this.transport.allowed()) { this.reset(); return false; }
+    if (this.sendLock !== null) return false;
+    if (this.status !== "active" || this.epoch === null) return false;
     const clean = normalizedText(text);
-    if (clean === null) return;
+    if (clean === null) return false;
     const seq = this.sendSeq + 1;
-    if (!Number.isSafeInteger(seq)) return;
-    const frame = JSON.stringify({ kind: "text", epoch: this.epoch, seq, text: clean });
-    if (!this.emitFrame(frame)) return;
-    this.sendSeq = seq;
-    this.appendMessage(true, clean);
+    if (!Number.isSafeInteger(seq)) return false;
+    const epoch = this.epoch;
+    const frame = JSON.stringify({ kind: "text", epoch, seq, text: clean });
+    if (!this.emitFrame(frame)) return false;
+    // 同步回调切换 epoch 或重置会话后，不能把旧消息追加进新会话。
+    if (this.epoch === epoch && this.status === "active") {
+      this.sendSeq = seq;
+      this.appendMessage(true, clean);
+    }
+    return true;
   }
 
-  /** Handle sessionChat frames from the controlled side; ignore malformed, stale, or duplicate frames. */
+  /**
+   * 等对端确认原样发出的帧之后再占用序号并追加本地历史；确认失败、被拒或会话已被替换时不追加。
+   * 等待确认期间拒绝其他发送（包括同步 send），重置或新邀请会释放锁并让迟到的确认失效。
+   * transport 没有 sendConfirmed 时回退到同步 send。
+   */
+  async sendConfirmed(text: string): Promise<boolean> {
+    if (!this.transport.allowed()) { this.reset(); return false; }
+    if (this.sendLock !== null) return false;
+    if (this.status !== "active" || this.epoch === null) return false;
+    const clean = normalizedText(text);
+    if (clean === null) return false;
+    const seq = this.sendSeq + 1;
+    if (!Number.isSafeInteger(seq)) return false;
+    const epoch = this.epoch;
+    const identity = this.identity;
+    const frame = JSON.stringify({ kind: "text", epoch, seq, text: clean });
+    if (utf8Length(frame) > MAX_FRAME_BYTES) return false;
+    const lock = {};
+    this.sendLock = lock;
+    let confirmed = false;
+    try {
+      const sendConfirmed = this.transport.sendConfirmed;
+      if (typeof sendConfirmed === "function") {
+        confirmed = (await sendConfirmed.call(this.transport, frame)) === true;
+      } else {
+        confirmed = this.emitFrame(frame);
+        // 回退到同步 send 时也等一个微任务，让并发的第二次点击看到锁。
+        await Promise.resolve();
+      }
+    } catch {
+      confirmed = false;
+    } finally {
+      if (this.sendLock === lock) this.sendLock = null;
+    }
+    if (!confirmed) return false;
+    if (!this.transport.allowed()) return false;
+    // 迟到的确认不能写进重置后或新邀请顶替的会话。
+    if (this.identity !== identity || this.epoch !== epoch || this.status !== "active") return false;
+    this.sendSeq = seq;
+    this.appendMessage(true, clean);
+    return true;
+  }
+
+  /** 处理被控端发来的 sessionChat 帧；格式不对、过期或重复的帧都忽略。 */
   receive(frame: string): void {
     if (!this.transport.allowed()) { this.reset(); return; }
     if (typeof frame !== "string" || utf8Length(frame) > MAX_FRAME_BYTES) return;
@@ -172,13 +230,15 @@ export class LiveChatState {
     }
   }
 
-  /** Called on session disconnect, reconnect, read-only switch, or teardown: discard current state, all history, and seen epochs. */
+  /** 会话断开、重连、切换只读或销毁时调用：丢掉当前状态、全部历史和已见过的 epoch。 */
   reset(): void {
     this.clear(true);
   }
 
   private clear(clearSeen: boolean): void {
     const changed = this.status !== "idle" || this.messages !== EMPTY_MESSAGES;
+    this.sendLock = null;
+    this.identity += 1;
     this.status = "idle";
     this.epoch = null;
     this.accepted = false;
@@ -196,6 +256,8 @@ export class LiveChatState {
   }
 
   private startInvitation(epoch: string): void {
+    this.sendLock = null;
+    this.identity += 1;
     this.status = "invited";
     this.epoch = epoch;
     this.accepted = false;

@@ -112,3 +112,125 @@ export function selectLiveSurface(
     expiresAt,
   };
 }
+
+export type LiveSurfaceWatermarkEvidence = NonNullable<LiveSurfaceSnapshot["watermark"]>;
+
+export type LiveSurfaceWatermarkLifecycle = {
+  readonly evidence: LiveSurfaceWatermarkEvidence;
+  readonly expiresAt: number;
+  /** Monotonic deadline fixed when this evidence identity was first observed. */
+  readonly deadline: number;
+  readonly expired: boolean;
+};
+
+export type LiveSurfaceWatermarkObservation =
+  | { status: "none"; lifecycle: undefined; expiresAt: null; remainingMs: 0 }
+  | { status: "active"; lifecycle: LiveSurfaceWatermarkLifecycle; expiresAt: number; remainingMs: number }
+  | { status: "expired"; lifecycle: LiveSurfaceWatermarkLifecycle; expiresAt: number; remainingMs: 0 };
+
+/**
+ * Track one host watermark evidence object across wall-clock changes and
+ * throttled timers. The monotonic deadline is derived once from the original
+ * expiry, capped by the selector's maximum window, and never extended for the
+ * same evidence identity. Expiry is also checked against the wall clock, so a
+ * forward jump expires immediately while a rollback cannot revive expired
+ * evidence. A distinct evidence object starts a fresh lifecycle.
+ */
+export function reconcileWatermarkLifecycle(
+  previous: LiveSurfaceWatermarkLifecycle | undefined,
+  evidence: LiveSurfaceSnapshot["watermark"] | undefined,
+  wallNow: number,
+  monotonicNow: number,
+): LiveSurfaceWatermarkObservation {
+  if (
+    !isObject(evidence) ||
+    !isSafeTimestamp(wallNow) ||
+    !Number.isFinite(monotonicNow)
+  ) {
+    return { status: "none", lifecycle: undefined, expiresAt: null, remainingMs: 0 };
+  }
+  const host = evidence as {
+    source?: unknown;
+    applied?: unknown;
+    observedAt?: unknown;
+    expiresAt?: unknown;
+  };
+  const { source, applied, observedAt, expiresAt } = host;
+  if (
+    source !== "host" ||
+    typeof applied !== "boolean" ||
+    !isSafeTimestamp(observedAt) ||
+    !isSafeTimestamp(expiresAt) ||
+    expiresAt <= observedAt ||
+    expiresAt - observedAt > WATERMARK_MAX_WINDOW_MS
+  ) {
+    return { status: "none", lifecycle: undefined, expiresAt: null, remainingMs: 0 };
+  }
+  const key = evidence as LiveSurfaceWatermarkEvidence;
+  let lifecycle: LiveSurfaceWatermarkLifecycle;
+  if (previous && previous.evidence === key) {
+    lifecycle = previous;
+  } else {
+    const remainingWall = expiresAt - wallNow;
+    if (remainingWall <= 0) {
+      const expiredLifecycle: LiveSurfaceWatermarkLifecycle = {
+        evidence: key,
+        expiresAt,
+        deadline: monotonicNow,
+        expired: true,
+      };
+      return {
+        status: "expired",
+        lifecycle: expiredLifecycle,
+        expiresAt,
+        remainingMs: 0,
+      };
+    }
+    lifecycle = {
+      evidence: key,
+      expiresAt,
+      deadline: monotonicNow + Math.min(remainingWall, WATERMARK_MAX_WINDOW_MS),
+      expired: false,
+    };
+  }
+  const remainingMonotonic = lifecycle.deadline - monotonicNow;
+  const remainingWall = lifecycle.expiresAt - wallNow;
+  if (lifecycle.expired || remainingMonotonic <= 0 || remainingWall <= 0) {
+    const expiredLifecycle: LiveSurfaceWatermarkLifecycle = lifecycle.expired ? lifecycle : {
+      evidence: lifecycle.evidence,
+      expiresAt: lifecycle.expiresAt,
+      deadline: lifecycle.deadline,
+      expired: true,
+    };
+    return {
+      status: "expired",
+      lifecycle: expiredLifecycle,
+      expiresAt: lifecycle.expiresAt,
+      remainingMs: 0,
+    };
+  }
+  return {
+    status: "active",
+    lifecycle,
+    expiresAt: lifecycle.expiresAt,
+    remainingMs: Math.min(remainingMonotonic, remainingWall),
+  };
+}
+
+/**
+ * Demote a host watermark selection once its lifecycle has expired. This only
+ * removes freshness; it never promotes an unknown or preview selection.
+ */
+export function applyWatermarkLifecycle(
+  selection: LiveSurfaceSelection | undefined,
+  observation: LiveSurfaceWatermarkObservation | undefined,
+): LiveSurfaceSelection | undefined {
+  if (!selection || !observation || observation.status !== "expired") return selection;
+  if (selection.watermark === "unknown") return selection;
+  return {
+    minimap: selection.minimap,
+    region: selection.region,
+    watermark: "unknown",
+    expiresAt: null,
+  };
+}

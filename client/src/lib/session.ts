@@ -412,6 +412,7 @@ export class RemoteSession implements GamepadTarget {
       ? new LiveChatState({
         allowed: () => this.sessionChatAllowed(),
         send: (frame) => this.sendSessionChat(frame),
+        sendConfirmed: (frame) => this.sendConfirmedChat(frame),
       })
       : null;
   private chatBinding: { sid: number; transport: number | undefined } | null = null;
@@ -1477,6 +1478,20 @@ export class RemoteSession implements GamepadTarget {
     if (sid === null || !this.sessionChatAllowed()) return false;
     this.command({ cmd: "sessionChat", sid, frame });
     return true;
+  }
+
+  private async sendConfirmedChat(frame: string): Promise<boolean> {
+    const sid = this.sid;
+    const transport = this.transportEpoch;
+    const binding = this.chatBinding;
+    if (sid === null || binding === null || !this.sessionChatAllowed()) return false;
+    try {
+      await this.link.command({ cmd: "sessionChat", sid, frame });
+    } catch {
+      return false;
+    }
+    return this.sid === sid && this.transportEpoch === transport && this.chatBinding === binding
+      && this.sessionChatAllowed();
   }
 
   private clearLiveChat() {
