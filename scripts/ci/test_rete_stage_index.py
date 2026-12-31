@@ -387,6 +387,19 @@ class ManifestFileIndexTests(unittest.TestCase):
             ["build manifest included.frontend must be an object"],
         )
 
+    def test_validate_seed_only_manifest_requires_included_object(self) -> None:
+        expected = "build manifest included must be an object"
+        for label, mutate in (
+            ("missing", lambda manifest: manifest.pop("included")),
+            ("string", lambda manifest: manifest.__setitem__("included", "bad")),
+        ):
+            with self.subTest(included=label):
+                manifest = self.full_manifest()
+                manifest["package"]["mode"] = "seed-only"
+                manifest["package"]["stage_path"] = None
+                mutate(manifest)
+                self.assertIn(expected, self.validate(manifest))
+
     def test_verify_artifacts_malformed_root_is_diagnostic(self) -> None:
         cells_root = self.root / "cells"
         cell_dir = cells_root / "seed-cell"

@@ -1169,6 +1169,8 @@ def manifest_file_index(manifest: dict, manifest_path: Path) -> list[str]:
     if package.get("mode") == "seed-only":
         if stage_dir is not None:
             problems.append("seed-only manifest must not stage package files")
+        if not isinstance(manifest.get("included"), dict):
+            problems.append("build manifest included must be an object")
         return problems
     if stage_dir is None or not stage_dir.is_dir():
         problems.append("staged package directory is missing")
