@@ -1,5 +1,6 @@
 import { fail, isDeviceId } from '../registry/validation.mjs'
 import { createRegistryAccess } from './registry-access.mjs'
+import { summarizeReportedPage } from './fleet-summary.mjs'
 import { createSessions, requireFresh, validPrincipal, validTime } from './session.mjs'
 
 function withinScope(actor, member) {
@@ -124,6 +125,13 @@ export function createOrganizationConsole({ organizationId, directory, authentic
 
     reportedDetail(session, id) {
       return checkedRegistryRead(session, resolveActor => access.reportedDetail(resolveActor, id), 'device.read')
+    },
+
+    async reportedSummary(session, query) {
+      const rows = await checkedRegistryRead(
+        session, resolveActor => access.reportedList(resolveActor, query), 'device.read',
+      )
+      return summarizeReportedPage(rows)
     },
 
     exportRows(session) {

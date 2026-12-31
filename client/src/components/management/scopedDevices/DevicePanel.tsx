@@ -6,7 +6,7 @@ import {
 import type { ManagementSession } from "../contracts.ts";
 import { ReportControls } from "../organizationReportControl/ReportControls.tsx";
 import { useImeForm } from "../useImeForm.ts";
-import { DeviceReportStatus } from "./DeviceReport.tsx";
+import { DeviceReportStatus, DeviceReportSummary } from "./DeviceReport.tsx";
 import { useDeviceSnapshot } from "./useDeviceSnapshot.ts";
 import "./devices.css";
 
@@ -160,6 +160,8 @@ function ConnectedPanel({ session, transport }: { session: ManagementSession; tr
       <span>{copy.synced} <time dateTime={new Date(ready.snapshot.directorySyncedAt).toISOString()}>
         {new Date(ready.snapshot.directorySyncedAt).toLocaleString(language)}</time></span>
     </p>}
+    {ready?.action === "list" && ready.snapshot.rows.length > 0 &&
+      <DeviceReportSummary rows={ready.snapshot.rows} language={language} />}
     {ready?.action === "list" && <DeviceList rows={ready.snapshot.rows} language={language} action={ready.action}
       open={id => openResult({ action: "detail", id })} />}
     {ready && ready.action !== "list" && <section
