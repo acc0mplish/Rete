@@ -106,6 +106,10 @@ interface PortalCopy {
     versionLabel: string;
     signatureLabel: string;
     shaLabel: string;
+    detailsLabel: string;
+    fileNameLabel: string;
+    algorithmLabel: string;
+    keyIdLabel: string;
     noteAvailableTitle: string;
     noteAvailableBody: string;
     reasons: Record<ReleaseUnavailableReason, string>;
@@ -216,8 +220,12 @@ const COPY: Record<Lang, PortalCopy> = {
       archNames: { x64: "64비트 (x64)", arm64: "ARM64" },
       channelNames: { stable: "안정 (stable)", beta: "베타 (beta)" },
       versionLabel: "버전",
-      signatureLabel: "서명",
+      signatureLabel: "서명 값",
       shaLabel: "SHA-256",
+      detailsLabel: "패키지 세부 정보 (파일명 · SHA-256 · 서명)",
+      fileNameLabel: "파일명",
+      algorithmLabel: "서명 알고리즘",
+      keyIdLabel: "키 ID",
       noteAvailableTitle: "게시된 고객용 패키지만 표시합니다",
       noteAvailableBody:
         "운영체제·아키텍처·채널·버전·서명이 모두 일치하는 고객용 설치본만 연결되며, 없는 조합은 다른 역할의 설치본으로 대체하지 않습니다. 여기에는 게시자가 제공한 서명 정보가 표시되며, 패키지 검증은 별도로 수행됩니다.",
@@ -351,8 +359,12 @@ const COPY: Record<Lang, PortalCopy> = {
       archNames: { x64: "64-bit (x64)", arm64: "ARM64" },
       channelNames: { stable: "Stable", beta: "Beta" },
       versionLabel: "Version",
-      signatureLabel: "Signature",
+      signatureLabel: "Signature value",
       shaLabel: "SHA-256",
+      detailsLabel: "Package details (file name · SHA-256 · signature)",
+      fileNameLabel: "File name",
+      algorithmLabel: "Signature algorithm",
+      keyIdLabel: "Key ID",
       noteAvailableTitle: "Only published customer packages are shown",
       noteAvailableBody:
         "Only customer installers matching OS, architecture, channel, version, and signature are linked. Missing combinations are not substituted with another role's installer. Publisher signature info is displayed here; package verification happens separately.",
@@ -1032,25 +1044,51 @@ export function SupportPortal({ handoff, onCustomer, releaseCatalog = null }: Su
                     <p className="rp-platform-detail">{info.detail}</p>
                     <p className="rp-platform-req">{info.requirement}</p>
                     {selection.status === "available" ? (
-                      <dl className="rp-release-meta" data-testid={`download-release-${platformId}`}>
-                        <div>
-                          <dt>{copy.download.versionLabel}</dt>
-                          <dd>{selection.release.version}</dd>
-                        </div>
-                        <div>
-                          <dt>{copy.download.signatureLabel}</dt>
-                          <dd title={selection.release.signature.value}>
-                            {selection.release.signature.algorithm} · {selection.release.signature.keyId} ·{" "}
-                            {selection.release.signature.value.slice(0, 12)}…
-                          </dd>
-                        </div>
-                        <div>
-                          <dt>{copy.download.shaLabel}</dt>
-                          <dd>
-                            <code>{selection.release.sha256.slice(0, 16)}…</code>
-                          </dd>
-                        </div>
-                      </dl>
+                      <div className="rp-release-meta" data-testid={`download-release-${platformId}`}>
+                        <dl className="rp-release-version">
+                          <div>
+                            <dt>{copy.download.versionLabel}</dt>
+                            <dd>{selection.release.version}</dd>
+                          </div>
+                        </dl>
+                        <details className="rp-release-details">
+                          <summary>
+                            <span>{copy.download.detailsLabel}</span>
+                          </summary>
+                          <dl className="rp-release-detail-list">
+                            <div>
+                              <dt>{copy.download.fileNameLabel}</dt>
+                              <dd>
+                                <code>{selection.release.fileName}</code>
+                              </dd>
+                            </div>
+                            <div>
+                              <dt>{copy.download.shaLabel}</dt>
+                              <dd>
+                                <code>{selection.release.sha256}</code>
+                              </dd>
+                            </div>
+                            <div>
+                              <dt>{copy.download.signatureLabel}</dt>
+                              <dd>
+                                <code>{selection.release.signature.value}</code>
+                              </dd>
+                            </div>
+                            <div>
+                              <dt>{copy.download.algorithmLabel}</dt>
+                              <dd>
+                                <code>{selection.release.signature.algorithm}</code>
+                              </dd>
+                            </div>
+                            <div>
+                              <dt>{copy.download.keyIdLabel}</dt>
+                              <dd>
+                                <code>{selection.release.signature.keyId}</code>
+                              </dd>
+                            </div>
+                          </dl>
+                        </details>
+                      </div>
                     ) : (
                       <p
                         id={`rp-download-reason-${platformId}`}
