@@ -115,6 +115,17 @@ window.__start = async () => {
     assert.deepEqual(initialPanes.map(p => p.sid).sort((a, b) => a - b), [sids.other, sids.current].sort((a, b) => a - b), 'both fixture sessions occupy the panes');
     assert.notEqual(initialPanes[0].sid, initialPanes[1].sid, 'the two panes use different sids');
 
+    await page.getByTestId('terminal-layout-1').click();
+    await page.waitForFunction(() => document.querySelectorAll('.split-pane').length === 1);
+    assert.equal(await workspace.locator('.split-pane').count(), 1, 'layout 1 renders one split pane');
+    await page.getByTestId('terminal-layout-2').click();
+    await page.waitForFunction(() => document.querySelectorAll('.split-pane').length === 2);
+    assert.equal(await workspace.locator('.split-pane').count(), 2, 'layout 2 renders two split panes');
+    await page.getByTestId('terminal-layout-4').click();
+    await page.waitForFunction(() => document.querySelectorAll('.split-pane').length === 4);
+    assert.equal(await workspace.locator('.split-pane').count(), 4, 'layout 4 renders four split panes');
+    assert.deepEqual((await readPanes()).filter(p => p.open).map(p => p.id), initialPanes.map(p => p.id), 'expanding to layout 4 preserves the initial pane order');
+
     const typeAndAssert = async (text, expectedSid, otherSid) => {
       const before = await page.evaluate(() => window.__commands.length);
       await page.keyboard.type(text, {delay: 20});

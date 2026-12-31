@@ -119,7 +119,7 @@ export function SplitWorkspace({
     const resume = matchingResume(bridge?.resume ?? null, terminal);
     if (resume) {
       const ids = mode === "terminal" ? terminalIds : desktopIds;
-      defaults[mode] = normalizeSlots(resume.slots, resumeLayout(resume), new Set(ids));
+      defaults[mode] = normalizeSlots(resume.slots, 4, new Set(ids));
     }
     return defaults;
   });
@@ -140,7 +140,8 @@ export function SplitWorkspace({
   const validIds = new Set(options.map((s) => s.id));
   const optionsKey = JSON.stringify(options.map((s) => s.id));
   const layout = layoutByMode[mode];
-  const slots = normalizeSlots(slotsByMode[mode], layout, validIds);
+  const slots = normalizeSlots(slotsByMode[mode], 4, validIds);
+  const visibleSlots = slots.slice(0, layout);
   const snapshot: SplitSnapshot = { terminal, layout, slots };
   const active = activeTerminal != null;
 
@@ -148,13 +149,13 @@ export function SplitWorkspace({
   useEffect(() => {
     setSlotsByMode((prev) => {
       const current = prev[mode];
-      const next = normalizeSlots(current, layout, validIds);
+      const next = normalizeSlots(current, 4, validIds);
       if (next.length === current.length && next.every((id, i) => id === current[i])) return prev;
       return { ...prev, [mode]: next };
     });
     // validIds is derived from optionsKey.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, layout, optionsKey]);
+  }, [mode, optionsKey]);
 
   // Watch desktop previews only for sessions currently shown in visible panes.
   useLayoutEffect(() => {
@@ -168,18 +169,13 @@ export function SplitWorkspace({
   }, [all, parkedTabs, terminal, layout, slotsByMode.desktop]);
 
   function chooseLayout(next: Layout) {
+    if (active) return;
     setLayoutByMode((prev) => ({ ...prev, [mode]: next }));
-    setSlotsByMode((prev) => {
-      const current = prev[mode];
-      const resized: SlotId[] = [];
-      for (let i = 0; i < next; i++) resized.push(current[i] ?? null);
-      return { ...prev, [mode]: resized };
-    });
   }
 
   function chooseSession(slot: number, value: string) {
     setSlotsByMode((prev) => {
-      const current = normalizeSlots(prev[mode], layout, validIds);
+      const current = normalizeSlots(prev[mode], 4, validIds);
       const id = value && validIds.has(value) ? value : null;
       current[slot] = id;
       if (id) {
@@ -263,8 +259,8 @@ export function SplitWorkspace({
         data-count={layout}
         style={{ "--split-count": layout } as CSSProperties}
       >
-        {slots.map((id, index) => {
-          const takenByOthers = new Set(slots.filter((other, j) => j !== index && other));
+        {visibleSlots.map((id, index) => {
+          const takenByOthers = new Set(visibleSlots.filter((other, j) => j !== index && other));
           const available = options.filter((s) => !takenByOthers.has(s.id));
           const desktopSession = terminal ? null : desktopSessions.find((s) => s.id === id) ?? null;
           const terminalSession = terminal ? terminalSessions.find((s) => s.id === id) ?? null : null;
