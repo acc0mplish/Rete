@@ -197,3 +197,37 @@ test("rejected governed offer cannot shadow a legacy personal callback", async (
   await link.answerRead(3, path, 0, 1);
   assert.deepEqual(binary.map(buf => buf.byteLength), [10, 9, 9]);
 });
+
+test("revoked governed offer rejects before RPC", async () => {
+  const { link, calls } = fixture();
+  let revoked = true;
+  const governed = {
+    items: () => [],
+    governed: true,
+    bindChannel() {},
+    checkAccess(_s: number, current: () => boolean) {
+      if (revoked || !current()) throw new DOMException("expired", "AbortError");
+    },
+  };
+  await assert.rejects(link.offerFiles(1, governed), aborted);
+  assert.equal(calls.length, 0);
+});
+
+test("evicted governed offers have stale current validators", async () => {
+  const { link } = fixture();
+  let revoked = false;
+  const validators: Array<() => boolean> = [];
+  const governed = () => ({
+    items: () => [],
+    governed: true,
+    bindChannel(_s: number, _c: unknown, current: () => boolean) { validators.push(current); },
+    checkAccess(_s: number, current: () => boolean) {
+      if (revoked || !current()) throw new DOMException("expired", "AbortError");
+    },
+  });
+  link.chans.set(3, { sid: 3 });
+  for (const sid of [1, 2, 3]) await link.offerFiles(sid, governed());
+  assert.equal(validators.length, 3);
+  assert.equal(validators[0](), false);
+  assert.equal(validators[2](), true);
+});
