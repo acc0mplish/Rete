@@ -78,3 +78,54 @@ fn same_title_requires_a_separate_selection_and_successful_copy() {
     assert!(replacement.1.ready());
     assert!(!old.1.ready());
 }
+
+#[test]
+fn minimize_invalidates_readiness_until_a_fresh_copy_is_published() {
+    let target = FrameGuard::default();
+    assert_eq!(target.after_copy(false), FrameDecision::Publish);
+    assert!(target.ready());
+
+    assert_eq!(target.after_copy(true), FrameDecision::Pause);
+    assert!(!target.ready());
+    assert_eq!(target.after_copy(true), FrameDecision::Pause);
+    assert!(!target.ready());
+
+    assert_eq!(target.after_copy(false), FrameDecision::Publish);
+    assert!(target.ready());
+}
+
+#[test]
+fn unavailable_observation_clears_readiness_without_retiring_the_target() {
+    let target = FrameGuard::default();
+    assert!(target.commit(true));
+    assert!(target.ready());
+
+    assert!(!target.commit(false));
+    assert!(!target.ready());
+    assert!(!target.retired());
+    assert!(!target.failed());
+
+    assert!(target.commit(true));
+    assert!(target.ready());
+}
+
+#[test]
+fn replacement_never_inherits_the_previous_windows_readiness() {
+    let old = ("Editor", FrameGuard::default());
+    let replacement = ("Editor", FrameGuard::default());
+    assert_eq!(old.0, replacement.0);
+    assert_eq!(old.1.after_copy(false), FrameDecision::Publish);
+    assert!(old.1.ready());
+
+    assert_eq!(old.1.after_copy(true), FrameDecision::Pause);
+    assert!(!old.1.ready());
+    assert!(!replacement.1.ready());
+    assert_eq!(replacement.1.after_copy(false), FrameDecision::Publish);
+    assert!(replacement.1.ready());
+
+    old.1.retire();
+    assert_eq!(old.1.after_copy(false), FrameDecision::Stop);
+    assert!(!old.1.ready());
+    assert_eq!(replacement.1.after_copy(true), FrameDecision::Pause);
+    assert!(!replacement.1.ready());
+}

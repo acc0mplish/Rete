@@ -72,3 +72,56 @@ fn denied_press_still_allows_release_without_probing_target() {
         "release must bypass the live target check"
     )));
 }
+
+#[test]
+fn close_during_readiness_probe_denies_an_already_active_target() {
+    let status = Cell::new(Status::Active);
+    let permitted = || permits_new_input(
+        || status.get() == Status::Active,
+        || {
+            status.set(Status::Closed);
+            true
+        },
+    );
+    assert!(!permitted());
+}
+
+#[test]
+fn lock_during_readiness_probe_denies_an_already_ready_target() {
+    let status = Cell::new(Status::Active);
+    let permitted = || permits_new_input(
+        || status.get() == Status::Active,
+        || {
+            status.set(Status::Locked);
+            true
+        },
+    );
+    assert!(!permitted());
+}
+
+#[test]
+fn same_title_replacement_during_readiness_probe_denies_stale_frames() {
+    let target = Cell::new(("Editor", 1u32));
+    let selected = ("Editor", 1u32);
+    let old_frames_ready = true;
+    let permitted = || permits_new_input(
+        || target.get() == selected,
+        || {
+            target.set(("Editor", 2));
+            old_frames_ready
+        },
+    );
+    assert!(!permitted());
+    assert_eq!(target.get(), ("Editor", 2));
+}
+
+#[test]
+fn steady_ready_target_stays_permitted_after_the_second_probe() {
+    let status = Cell::new(Status::Active);
+    let permitted = || permits_new_input(
+        || status.get() == Status::Active,
+        || true,
+    );
+    assert!(permitted());
+    assert!(permitted());
+}

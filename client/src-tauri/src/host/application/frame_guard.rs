@@ -19,11 +19,17 @@ fn committed_state(state: u8, available: bool) -> Option<u8> {
 pub(crate) struct FrameGuard(AtomicU8);
 
 impl FrameGuard {
+    fn clear_ready(&self) {
+        self.0.fetch_and(!READY, Ordering::AcqRel);
+    }
+
     pub(crate) fn after_copy(&self, minimized: bool) -> FrameDecision {
         if minimized {
             if self.0.load(Ordering::Acquire) & (RETIRED | FAILED) != 0 {
                 return FrameDecision::Stop;
             }
+            // A paused copy cannot prove the previous frame still matches the window.
+            self.clear_ready();
             return FrameDecision::Pause;
         }
         if self.commit(true) {
@@ -34,9 +40,14 @@ impl FrameGuard {
     }
 
     pub(crate) fn commit(&self, available: bool) -> bool {
+        if !available {
+            // An unavailable observation invalidates every previously published frame.
+            self.clear_ready();
+            return false;
+        }
         self.0
             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |state| {
-                committed_state(state, available)
+                committed_state(state, true)
             })
             .is_ok()
     }
