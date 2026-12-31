@@ -851,6 +851,8 @@ export type SessionLink = Pick<Backend,
   | "serverStatus" | "onServerStatus" | "onHostOnline" | "watchDevices"> & {
     measurementFence?(): Promise<number>;
     readonly transportEpoch?: number;
+    /** Trusted in-process only; never from wire/IPC input. */
+    readonly sessionProviders?: import("./session-provider-entry.ts").SessionProviderSource;
   };
 export interface SessionTarget {
   server: string;

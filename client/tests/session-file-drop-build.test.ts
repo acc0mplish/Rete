@@ -5,11 +5,22 @@ import { build } from "vite";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 
-export async function buildSessionFileDrop(included: boolean, cacheDir?: string) {
+export async function buildSessionFileDrop(included: boolean, cacheDir?: string, transport = false) {
+  const routes = transport
+    ? `[{ module: "clipboard.files", load: () => import("/src/lib/files.ts") }]`
+    : "[]";
   const result = await build({
     root, configFile: false, base: "./",
     oxc: { jsx: { runtime: "automatic" } },
     envFile: false, publicDir: false, logLevel: "silent", cacheDir,
+    worker: {
+      format: "es",
+      plugins: () => [{
+        name: "test-mic-disabled",
+        resolveId: (id: string) => id === "virtual:rete-mic-encoder" ? "qa-mic-off" : null,
+        load: (id: string) => id === "qa-mic-off" ? "export class MicEncoder{}" : null,
+      }],
+    },
     define: {
       "import.meta.env.RETE_DESKTOP": "false",
       "import.meta.env.VITE_RETE_BROWSER_FILE_DROP": JSON.stringify(included ? "1" : "0"),
@@ -27,7 +38,7 @@ export async function buildSessionFileDrop(included: boolean, cacheDir?: string)
         if (id === "\0session-file-drop-fixture:virtual:rete-module-routes") return `
           export const BUILD_PROFILE = "full";
           export const EXCLUDED_MODULE_IDS = [];
-          export const ACTIVE_MODULE_ROUTES = [];
+          export const ACTIVE_MODULE_ROUTES = ${routes};
         `;
         if (id === "\0session-file-drop-fixture:./riv-module.ts") return "export const rivBackend = null;";
         if (id === "\0session-file-drop-fixture:./backend/tauri") return `
@@ -49,8 +60,10 @@ export async function buildSessionFileDrop(included: boolean, cacheDir?: string)
     }],
     build: {
       write: false, modulePreload: false, cssCodeSplit: false, reportCompressedSize: false,
-      rolldownOptions: { input: "tests/browser/session-file-drop.js",
-        output: { entryFileNames: "fixture.js", assetFileNames: "assets/[name]-[hash][extname]" } },
+      rolldownOptions: {
+        input: transport ? "tests/browser/session-drop-transport.js" : "tests/browser/session-file-drop.js",
+        output: { entryFileNames: "fixture.js", assetFileNames: "assets/[name]-[hash][extname]" },
+      },
     },
   });
   assert.ok("output" in result);
@@ -65,7 +78,10 @@ export async function buildSessionFileDrop(included: boolean, cacheDir?: string)
   for (const chunk of startup) {
     for (const dependency of chunks.filter(candidate => chunk.imports.includes(candidate.fileName))) startup.add(dependency);
   }
-  for (const suffix of ["/SessionFileDrop.tsx", "/BrowserFileDrop.tsx", "/session-file-drop.ts", "/browser-file-drop.ts"]) {
+  const suffixes = transport
+    ? ["/SessionFileDrop.tsx", "/BrowserFileDrop.tsx"]
+    : ["/SessionFileDrop.tsx", "/BrowserFileDrop.tsx", "/session-file-drop.ts", "/browser-file-drop.ts"];
+  for (const suffix of suffixes) {
     const owners = chunks.filter(chunk => modules(chunk).some(id => id.endsWith(suffix)));
     assert.equal(owners.length > 0, included, suffix);
     assert.ok(owners.every(chunk => !startup.has(chunk)), suffix);

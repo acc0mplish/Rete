@@ -8,6 +8,8 @@ import { appLockAgreement } from "./lib/appLockAgreement";
 import { getLang } from "./lib/i18n";
 import { otpAgreement } from "./lib/otpAgreement";
 import { store } from "./lib/store";
+import { createSessionProviderRegistry } from "./lib/session-provider-registry.ts";
+import { installSessionProviderRegistration } from "./lib/session-provider-entry.ts";
 import {
   fetchOrganizationSession,
   logoutOrganization,
@@ -57,12 +59,24 @@ const ActiveViewFilter = import.meta.env.VITE_RETE_VIEW_FILTER === "1"
   ? lazy(() => import("./components/ViewFilter").then((module) => ({ default: module.ActiveViewFilter })))
   : null;
 
+const sessionProviders = createSessionProviderRegistry(store);
+export const registerSessionProviders = sessionProviders.register;
+const removeProviderRegistration = installSessionProviderRegistration(registerSessionProviders);
+if (import.meta.hot) import.meta.hot.dispose(() => {
+  removeProviderRegistration();
+  sessionProviders.dispose();
+});
+const browserFileDrop = import.meta.env.VITE_RETE_BROWSER_FILE_DROP === "1"
+  && !(import.meta.env.RETE_DESKTOP || isTauri())
+  ? sessionProviders.fileDrop
+  : undefined;
+
 // 仅开发模式：方便用 DevTools / 自动化脚本查看会话状态（例如测量音画同步）
 if (import.meta.env.DEV && !lockMismatch) Object.assign(window, { __rete: { store } });
 
 const content = (
   <>
-    <AppContent />
+    <AppContent sessionServices={sessionProviders.services} browserFileDrop={browserFileDrop} />
     {ActiveViewFilter && <Suspense fallback={null}><ActiveViewFilter /></Suspense>}
   </>
 );

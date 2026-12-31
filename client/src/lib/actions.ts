@@ -9,6 +9,7 @@ import { localScreen } from "./local-screen";
 import { managedQuality } from "./managed-quality";
 import { OS } from "./platform";
 import { RemoteSession, type DesktopMode } from "./session";
+import { bindConnectedProviders } from "./session-provider-entry.ts";
 import { emptyDraft, selectedRelay, store, type Session } from "./store";
 import { tabsEnabled } from "./tab-close";
 import { tabLimitProblem, tabLimitReached } from "./tab-limit";
@@ -155,11 +156,67 @@ export async function openSession(code: string, settings: QualitySettings, opts:
   if (pending !== attempt) return;
   pending = null;
   store.add(s);
+  // Session providers wait for hello (qualityConnection ready) before binding; if sid has arrived but hello has not,
+  // subscribe to the session and wait; if the identity or connection changes, abandon this wait, and bind only once after the first readiness.
+  let providerWait: { sid: number; epoch: RemoteSession["transportEpoch"]; stop: () => void } | null = null;
+  const stopProviderWait = () => {
+    const wait = providerWait;
+    providerWait = null;
+    if (!wait) return;
+    try { wait.stop(); } catch { /* Failure to release does not affect later steps */ }
+  };
+  const bindProviders = (session: RemoteSession) => {
+    const link = target.link;
+    let providers: unknown;
+    try { providers = link.sessionProviders; } catch { return; }
+    if (!providers) return;
+    // hello being ready is not enough: do not bind while the view-control state is undetermined (viewOnlyLocked is still null) or while waiting for / in view-only mode.
+    const ready = () =>
+      session.qualityConnection != null &&
+      session.viewOnlyLocked === false &&
+      !session.viewOnlyPending &&
+      !session.viewOnly;
+    const bind = () => {
+      if (session.state === "closed" || session.closedReason != null) return;
+      try { bindConnectedProviders(session, link); } catch { /* Failure to read providers does not affect the session */ }
+    };
+    if (ready()) {
+      stopProviderWait();
+      bind();
+      return;
+    }
+    if (session.sid == null) return;
+    if (providerWait && providerWait.sid === session.sid && providerWait.epoch === session.transportEpoch) return;
+    stopProviderWait();
+    const sid = session.sid;
+    const epoch = session.transportEpoch;
+    const wait = { sid, epoch, stop: () => {} };
+    const check = () => {
+      if (providerWait !== wait) return;
+      if (session.sid !== sid || session.transportEpoch !== epoch ||
+          session.state === "closed" || session.closedReason != null) {
+        stopProviderWait();
+        return;
+      }
+      if (!ready()) return;
+      stopProviderWait();
+      bind();
+    };
+    try {
+      const off = session.subscribe(check);
+      if (typeof off !== "function") return;
+      wait.stop = off;
+      providerWait = wait;
+      check();
+    } catch { /* On subscribe failure, leave no wait behind */ }
+  };
+  bindProviders(s);
   // 等对方上线的会话在连上时再记。
   if (s.sid !== null) rememberSession(s);
   s.onConnected = (session) => {
     session.onInputSettingsChange = rememberInputSettings(session);
     rememberSession(session);
+    bindProviders(session);
   };
   s.onSettingsChange = rememberQuality;
   s.onInputSettingsChange = rememberInputSettings(s);
