@@ -54,13 +54,14 @@ mod clipfiles;
 mod config;
 /// Credential vault boundary (#115). GH-115 is an existing `core.identity`
 /// parent item in the frozen catalog, not a registered module. The synthetic
-/// proof compiles only for tests; the explicit local 1Password desktop
-/// integration compiles only with the default-off `vault-one-password`
-/// feature on macOS non-agent full/controller profiles.
+/// proof compiles only for tests; the explicit local 1Password or Bitwarden
+/// desktop integrations compile only with the default-off
+/// `vault-one-password` or `vault-bitwarden` feature on macOS non-agent
+/// full/controller profiles.
 #[cfg(any(
     test,
     all(
-        feature = "vault-one-password",
+        any(feature = "vault-one-password", feature = "vault-bitwarden"),
         target_os = "macos",
         not(feature = "profile-agent"),
         any(feature = "profile-full", feature = "profile-controller")

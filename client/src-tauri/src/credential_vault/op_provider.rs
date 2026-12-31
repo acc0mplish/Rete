@@ -162,10 +162,10 @@ mod tests {
     #[test]
     fn wrong_provider_and_bad_id_are_rejected_before_password_read() {
         let mut provider = OnePasswordProvider::default();
-        let open_bao = reference(Provider::OpenBao, "item-1");
+        let bitwarden = reference(Provider::Bitwarden, "item-1");
         let calls = Cell::new(0);
 
-        let wrong = provider.fetch_with(&open_bao, || {
+        let wrong = provider.fetch_with(&bitwarden, || {
             calls.set(calls.get() + 1);
             Ok(Zeroizing::new(b"wrong".to_vec()))
         });

@@ -174,7 +174,7 @@ mod tests {
     #[test]
     fn uri_rejects_wrong_provider() {
         let reference =
-            VaultReference::new(Provider::OpenBao, format!("{}.{}", vault(), item())).unwrap();
+            VaultReference::new(Provider::Bitwarden, format!("{}.{}", vault(), item())).unwrap();
         assert_eq!(uri(&reference).unwrap_err(), ProviderFailure::WrongProvider);
     }
 

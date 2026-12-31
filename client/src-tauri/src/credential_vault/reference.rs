@@ -10,7 +10,7 @@ pub const MAX_IDENTIFIER_BYTES: usize = 96;
 #[serde(rename_all = "snake_case")]
 pub enum Provider {
     OnePassword,
-    OpenBao,
+    Bitwarden,
 }
 
 impl Provider {
@@ -18,7 +18,7 @@ impl Provider {
     pub const fn as_str(self) -> &'static str {
         match self {
             Provider::OnePassword => "one_password",
-            Provider::OpenBao => "open_bao",
+            Provider::Bitwarden => "bitwarden",
         }
     }
 }

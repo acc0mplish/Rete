@@ -1,27 +1,25 @@
-//! Trust verification for the fixed official 1Password CLI binary on macOS.
+//! Trust verification for fixed official CLI binaries on macOS.
 
-#[cfg(target_os = "macos")]
+#[cfg(feature = "vault-one-password")]
 const OP_PATH: &str = "/usr/local/bin/op";
-#[cfg(target_os = "macos")]
-const CODESIGN_PATH: &str = "/usr/bin/codesign";
-#[cfg(target_os = "macos")]
-const CODESIGN_REQUIREMENT: &str = "=anchor apple generic and certificate leaf[subject.OU] = \"2BUA8C4S2C\" and identifier \"com.1password.op\"";
+#[cfg(feature = "vault-one-password")]
+const OP_CODESIGN_REQUIREMENT: &str = "=anchor apple generic and certificate leaf[subject.OU] = \"2BUA8C4S2C\" and identifier \"com.1password.op\"";
+#[cfg(feature = "vault-bitwarden")]
+const BW_PATH: &str = "/usr/local/bin/bw";
+#[cfg(feature = "vault-bitwarden")]
+const BW_CODESIGN_REQUIREMENT: &str =
+    "=anchor apple generic and certificate leaf[subject.OU] = \"LTZ2PFU5D6\" and identifier \"bw\"";
 
-#[cfg(target_os = "macos")]
+const CODESIGN_PATH: &str = "/usr/bin/codesign";
+
 use std::fs;
-#[cfg(target_os = "macos")]
 use std::os::unix::fs::MetadataExt;
-#[cfg(target_os = "macos")]
-use std::path::Path;
-#[cfg(target_os = "macos")]
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-#[cfg(target_os = "macos")]
 use std::time::Instant;
 
-#[cfg(target_os = "macos")]
 use super::ProviderFailure;
 
-#[cfg(target_os = "macos")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum EntryKind {
     Directory,
@@ -30,7 +28,6 @@ enum EntryKind {
     Other,
 }
 
-#[cfg(target_os = "macos")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct EntryMetadata {
     kind: EntryKind,
@@ -38,7 +35,6 @@ struct EntryMetadata {
     mode: u32,
 }
 
-#[cfg(target_os = "macos")]
 fn read_entry(path: &Path) -> Result<EntryMetadata, ProviderFailure> {
     let metadata = fs::symlink_metadata(path).map_err(|_| ProviderFailure::Unavailable)?;
     let file_type = metadata.file_type();
@@ -58,12 +54,10 @@ fn read_entry(path: &Path) -> Result<EntryMetadata, ProviderFailure> {
     })
 }
 
-#[cfg(target_os = "macos")]
 fn is_safe_ancestor(entry: &EntryMetadata) -> bool {
     entry.kind == EntryKind::Directory && entry.uid == 0 && entry.mode & 0o022 == 0
 }
 
-#[cfg(target_os = "macos")]
 fn is_safe_cli(entry: &EntryMetadata) -> bool {
     entry.kind == EntryKind::Regular
         && entry.uid == 0
@@ -71,7 +65,6 @@ fn is_safe_cli(entry: &EntryMetadata) -> bool {
         && entry.mode & 0o111 != 0
 }
 
-#[cfg(target_os = "macos")]
 fn verify_metadata(path: &Path) -> Result<(), ProviderFailure> {
     let mut ancestors = path.ancestors();
     let file = ancestors.next().ok_or(ProviderFailure::Unavailable)?;
@@ -88,8 +81,11 @@ fn verify_metadata(path: &Path) -> Result<(), ProviderFailure> {
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
-fn verify_codesign(path: &Path, deadline: Instant) -> Result<(), ProviderFailure> {
+fn verify_codesign(
+    path: &Path,
+    requirement: &str,
+    deadline: Instant,
+) -> Result<(), ProviderFailure> {
     if Instant::now() >= deadline {
         return Err(ProviderFailure::Unavailable);
     }
@@ -97,7 +93,7 @@ fn verify_codesign(path: &Path, deadline: Instant) -> Result<(), ProviderFailure
         .arg("--verify")
         .arg("--strict")
         .arg("-R")
-        .arg(CODESIGN_REQUIREMENT)
+        .arg(requirement)
         .arg(path)
         .env_clear()
         .stdin(Stdio::null())
@@ -116,30 +112,37 @@ fn verify_codesign(path: &Path, deadline: Instant) -> Result<(), ProviderFailure
     }
 }
 
-/// Returns the fixed `op` path after metadata and code-signature verification.
-#[cfg(target_os = "macos")]
-pub(super) fn verified_cli(
+fn verify_fixed_cli(
+    fixed: &str,
+    requirement: &str,
     deadline: Instant,
-) -> Result<std::path::PathBuf, super::ProviderFailure> {
-    let path = Path::new(OP_PATH);
+) -> Result<PathBuf, ProviderFailure> {
+    let path = Path::new(fixed);
     verify_metadata(path)?;
-    verify_codesign(path, deadline)?;
+    verify_codesign(path, requirement, deadline)?;
     Ok(path.to_path_buf())
 }
 
-/// Outside macOS the official fixed-path 1Password CLI is unavailable.
-#[cfg(not(target_os = "macos"))]
-pub(super) fn verified_cli(
-    _deadline: std::time::Instant,
-) -> Result<std::path::PathBuf, super::ProviderFailure> {
-    Err(super::ProviderFailure::Unavailable)
+/// Returns the fixed `op` path after metadata and code-signature verification.
+#[cfg(feature = "vault-one-password")]
+pub(super) fn verified_cli(deadline: Instant) -> Result<PathBuf, ProviderFailure> {
+    verify_fixed_cli(OP_PATH, OP_CODESIGN_REQUIREMENT, deadline)
 }
 
-#[cfg(all(test, target_os = "macos"))]
+/// Returns the fixed `bw` path after metadata and code-signature verification.
+#[cfg(feature = "vault-bitwarden")]
+pub(super) fn verified_bw_cli(deadline: Instant) -> Result<PathBuf, ProviderFailure> {
+    verify_fixed_cli(BW_PATH, BW_CODESIGN_REQUIREMENT, deadline)
+}
+
+#[cfg(test)]
 mod tests {
+    #[cfg(feature = "vault-bitwarden")]
+    use super::BW_CODESIGN_REQUIREMENT;
+    #[cfg(feature = "vault-one-password")]
+    use super::OP_CODESIGN_REQUIREMENT;
     use super::{
-        CODESIGN_REQUIREMENT, EntryKind, EntryMetadata, ProviderFailure, is_safe_ancestor,
-        is_safe_cli, verify_codesign,
+        EntryKind, EntryMetadata, ProviderFailure, is_safe_ancestor, is_safe_cli, verify_codesign,
     };
     use std::path::Path;
     use std::time::{Duration, Instant};
@@ -245,18 +248,42 @@ mod tests {
         }));
     }
 
+    #[cfg(feature = "vault-one-password")]
     #[test]
-    fn requirement_binds_apple_anchor_team_and_binary_identifier() {
+    fn op_requirement_binds_apple_anchor_team_and_binary_identifier() {
         assert_eq!(
-            CODESIGN_REQUIREMENT,
+            OP_CODESIGN_REQUIREMENT,
             "=anchor apple generic and certificate leaf[subject.OU] = \"2BUA8C4S2C\" and identifier \"com.1password.op\""
+        );
+    }
+
+    #[cfg(feature = "vault-bitwarden")]
+    #[test]
+    fn bw_requirement_binds_apple_anchor_team_and_binary_identifier() {
+        assert_eq!(
+            BW_CODESIGN_REQUIREMENT,
+            "=anchor apple generic and certificate leaf[subject.OU] = \"LTZ2PFU5D6\" and identifier \"bw\""
         );
     }
 
     #[test]
     fn codesign_refuses_unrelated_apple_signed_binary() {
+        #[cfg(feature = "vault-one-password")]
         assert_eq!(
-            verify_codesign(Path::new("/usr/bin/false"), deadline()),
+            verify_codesign(
+                Path::new("/usr/bin/false"),
+                OP_CODESIGN_REQUIREMENT,
+                deadline()
+            ),
+            Err(ProviderFailure::Unavailable)
+        );
+        #[cfg(feature = "vault-bitwarden")]
+        assert_eq!(
+            verify_codesign(
+                Path::new("/usr/bin/false"),
+                BW_CODESIGN_REQUIREMENT,
+                deadline()
+            ),
             Err(ProviderFailure::Unavailable)
         );
     }
@@ -267,16 +294,36 @@ mod tests {
             .checked_sub(Duration::from_secs(1))
             .unwrap_or_else(Instant::now);
         assert_eq!(
-            verify_codesign(Path::new("/usr/bin/false"), expired),
+            verify_codesign(
+                Path::new("/usr/bin/false"),
+                "=anchor apple generic",
+                expired
+            ),
             Err(ProviderFailure::Unavailable)
         );
     }
 
+    #[cfg(feature = "vault-one-password")]
     #[test]
     #[ignore = "requires RETE_TEST_SIGNED_OP"]
-    fn codesign_accepts_configured_official_cli_without_invoking_it() {
+    fn codesign_accepts_configured_official_op_cli_without_invoking_it() {
         let path = std::env::var_os("RETE_TEST_SIGNED_OP")
             .expect("RETE_TEST_SIGNED_OP must be set for this ignored test");
-        assert_eq!(verify_codesign(Path::new(&path), deadline()), Ok(()));
+        assert_eq!(
+            verify_codesign(Path::new(&path), OP_CODESIGN_REQUIREMENT, deadline()),
+            Ok(())
+        );
+    }
+
+    #[cfg(feature = "vault-bitwarden")]
+    #[test]
+    #[ignore = "requires RETE_TEST_SIGNED_BW"]
+    fn codesign_accepts_configured_official_bw_cli_without_invoking_it() {
+        let path = std::env::var_os("RETE_TEST_SIGNED_BW")
+            .expect("RETE_TEST_SIGNED_BW must be set for this ignored test");
+        assert_eq!(
+            verify_codesign(Path::new(&path), BW_CODESIGN_REQUIREMENT, deadline()),
+            Ok(())
+        );
     }
 }

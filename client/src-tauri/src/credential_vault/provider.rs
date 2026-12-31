@@ -88,9 +88,9 @@ impl SyntheticProvider {
         Self::new(Provider::OnePassword, references)
     }
 
-    /// Synthetic OpenBao provider containing the supplied references.
-    pub fn open_bao(references: impl IntoIterator<Item = VaultReference>) -> Self {
-        Self::new(Provider::OpenBao, references)
+    /// Synthetic Bitwarden provider containing the supplied references.
+    pub fn bitwarden(references: impl IntoIterator<Item = VaultReference>) -> Self {
+        Self::new(Provider::Bitwarden, references)
     }
 
     fn new(kind: Provider, references: impl IntoIterator<Item = VaultReference>) -> Self {

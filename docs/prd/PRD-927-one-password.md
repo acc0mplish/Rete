@@ -20,4 +20,11 @@
 - [공식 CLI 앱 연동](https://developer.1password.com/docs/cli/app-integration/)을 사용한다. [op read](https://developer.1password.com/docs/cli/reference/commands/read/)는 하나의 고정 필드만 조회한다.
 - 독립 시험은 `client/src-tauri`에서 `cargo run --locked --features vault-one-password --example one_password_check`로 수행한다. 테스트용 금고와 항목 ID만 대화식으로 입력한다. 조회 성공은 연결 완료와 별개다.
 - 계정 없는 환경에서는 서명·경로 확인, 접근 거부, 시간 초과, 출력 상한, 권한 철회, 합성 자격증명을 이용한 메모리 내 페어링을 검사한다.
-- 별도 시험 계정으로 승인·취소·교체 후 최초 연결과 감사 잔류 여부를 확인한다. 실계정 검증, 프로필별 출시 산출물 검사와 OpenBao는 #115 종료 전에 별도 확인한다.
+- 별도 시험 계정으로 승인·취소·교체 후 최초 연결과 감사 잔류 여부를 확인한다. 실계정 검증, 프로필별 출시 산출물 검사와 Bitwarden은 #115 종료 전에 별도 확인한다.
+
+## Bitwarden 최초 페어링
+
+- `vault-bitwarden`는 `vault-one-password`와 독립된 네이티브 macOS full 및 controller 전용 기능이며 기본적으로 꺼져 있다. agent, 기본 빌드와 브라우저에서는 호출할 수 없어야 한다.
+- 명시적으로 승인된 로컬 Bitwarden 데스크톱 사용자만 사용할 수 있다. 공식 서명이 확인된 `/usr/local/bin/bw`와 사용자가 이미 잠금 해제한 기존 CLI만 사용한다.
+- 정확한 항목 UUID와 참조만 받는다. 계정 이름, 검색어, URL, 쿼리는 받지 않는다. 최초 페어링에서만 사용하며 기존 키로 연결하는 기기, 재연결, 원격 자동 입력, 무인 로그인은 범위에서 제외한다.
+- 원문 자격증명은 IPC, 로그, 파일, 원격 입력으로 전달하지 않는다. 실제 계정과 운영 활성화 없이 합성 자료와 로컬 환경으로 검증하며, 실계정·실기기·출시 검증이나 운영 성공을 주장하지 않는다.

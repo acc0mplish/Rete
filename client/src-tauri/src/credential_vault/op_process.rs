@@ -1,15 +1,16 @@
-//! Local 1Password CLI password read for the explicit authorized desktop user.
+//! Local 1Password and Bitwarden CLI password reads for an authorized user.
 //!
-//! The verified CLI is executed directly with a single canonical reference; no
-//! shell, no inherited environment (`OP_*`/session included), no stdin/stderr,
-//! a bounded stdout reader and a hard 60s kill/reap deadline. Credential bytes
-//! are returned only as a zeroizing buffer and failures stay data-free.
+//! Each verified CLI is executed directly without a shell, with stdin/stderr
+//! closed, a bounded stdout reader and a hard 60s kill/reap deadline. Only
+//! HOME and, for Bitwarden, the inherited BW_SESSION reach the child. Credential
+//! bytes are returned only as a zeroizing buffer and failures stay data-free.
 
 #![forbid(unsafe_code)]
 
 use std::io::{self, Read};
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
+#[cfg(feature = "vault-one-password")]
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
@@ -19,8 +20,10 @@ use zeroize::Zeroizing;
 use super::ProviderFailure;
 
 const READ_TIMEOUT: Duration = Duration::from_secs(60);
+#[cfg(feature = "vault-one-password")]
 const URI_PREFIX: &str = "op://";
 
+#[cfg(feature = "vault-one-password")]
 pub(super) fn read_password(uri: &str) -> Result<Zeroizing<Vec<u8>>, ProviderFailure> {
     if !is_canonical_uri(uri) {
         return Err(ProviderFailure::NotFound);
@@ -35,7 +38,59 @@ pub(super) fn read_password(uri: &str) -> Result<Zeroizing<Vec<u8>>, ProviderFai
     execute(command, deadline)
 }
 
-fn execute(mut command: Command, deadline: Instant) -> Result<Zeroizing<Vec<u8>>, ProviderFailure> {
+#[cfg(feature = "vault-bitwarden")]
+pub(super) fn read_bitwarden_password(
+    item_id: &str,
+) -> Result<Zeroizing<Vec<u8>>, ProviderFailure> {
+    let _binding =
+        super::BitwardenBinding::new(item_id).map_err(|_| ProviderFailure::NotFound)?;
+    let Some(deadline) = Instant::now().checked_add(READ_TIMEOUT) else {
+        return Err(ProviderFailure::Unavailable);
+    };
+    let session = bitwarden_session(std::env::var_os("BW_SESSION"))?;
+    let cli = super::op_trust::verified_bw_cli(deadline)?;
+    execute_with_session(bitwarden_command(cli, item_id), deadline, session)
+}
+
+#[cfg(feature = "vault-bitwarden")]
+fn bitwarden_session(
+    value: Option<std::ffi::OsString>,
+) -> Result<std::ffi::OsString, ProviderFailure> {
+    value
+        .filter(|session| !session.is_empty())
+        .ok_or(ProviderFailure::Denied)
+}
+
+#[cfg(feature = "vault-bitwarden")]
+fn bitwarden_command(cli: std::path::PathBuf, item_id: &str) -> Command {
+    let mut command = Command::new(cli);
+    command
+        .arg("get")
+        .arg("password")
+        .arg(item_id)
+        .arg("--raw")
+        .arg("--nointeraction");
+    command
+}
+
+fn execute(command: Command, deadline: Instant) -> Result<Zeroizing<Vec<u8>>, ProviderFailure> {
+    run(command, deadline, None)
+}
+
+#[cfg(feature = "vault-bitwarden")]
+fn execute_with_session(
+    command: Command,
+    deadline: Instant,
+    session: std::ffi::OsString,
+) -> Result<Zeroizing<Vec<u8>>, ProviderFailure> {
+    run(command, deadline, Some(session))
+}
+
+fn run(
+    mut command: Command,
+    deadline: Instant,
+    session: Option<std::ffi::OsString>,
+) -> Result<Zeroizing<Vec<u8>>, ProviderFailure> {
     let (parent_stream, child_stream) =
         UnixStream::pair().map_err(|_| ProviderFailure::Unavailable)?;
     let child_stdout: OwnedFd = child_stream.into();
@@ -47,6 +102,9 @@ fn execute(mut command: Command, deadline: Instant) -> Result<Zeroizing<Vec<u8>>
         .env_clear();
     if let Some(home) = std::env::var_os("HOME") {
         command.env("HOME", home);
+    }
+    if let Some(session) = session {
+        command.env("BW_SESSION", session);
     }
 
     if Instant::now() >= deadline {
@@ -106,6 +164,7 @@ fn execute(mut command: Command, deadline: Instant) -> Result<Zeroizing<Vec<u8>>
     }
 }
 
+#[cfg(feature = "vault-one-password")]
 fn is_canonical_uri(uri: &str) -> bool {
     if !uri.starts_with(URI_PREFIX) || uri.bytes().any(|byte| byte.is_ascii_control()) {
         return false;
@@ -243,5 +302,33 @@ mod tests {
         let result = execute(command, deadline);
         assert_eq!(result.err(), Some(ProviderFailure::Unavailable));
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[cfg(feature = "vault-bitwarden")]
+    #[test]
+    fn bitwarden_session_requires_non_empty_value() {
+        use std::ffi::OsString;
+        assert_eq!(bitwarden_session(None), Err(ProviderFailure::Denied));
+        assert_eq!(
+            bitwarden_session(Some(OsString::new())),
+            Err(ProviderFailure::Denied)
+        );
+        let synthetic = OsString::from("synthetic-test-session");
+        assert_eq!(bitwarden_session(Some(synthetic.clone())), Ok(synthetic));
+    }
+
+    #[cfg(feature = "vault-bitwarden")]
+    #[test]
+    fn bitwarden_command_uses_direct_fixed_arguments() {
+        let command = bitwarden_command("/synthetic/bw".into(), "synthetic-item");
+        assert_eq!(command.get_program().to_str(), Some("/synthetic/bw"));
+        let args: Vec<_> = command
+            .get_args()
+            .map(|arg| arg.to_str().expect("synthetic utf8 argument"))
+            .collect();
+        assert_eq!(
+            args,
+            ["get", "password", "synthetic-item", "--raw", "--nointeraction"]
+        );
     }
 }

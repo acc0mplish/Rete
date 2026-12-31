@@ -31,20 +31,20 @@ fn ready_vault(
 #[test]
 fn both_providers_rotate_fresh_secrets_and_audit_never_contains_plaintext() {
     let op_reference = reference(Provider::OnePassword, "op-item-7");
-    let bao_reference = reference(Provider::OpenBao, "bao-secret-9");
+    let bw_reference = reference(Provider::Bitwarden, "bw-secret-9");
     let one_password = SyntheticProvider::one_password([op_reference.clone()]);
-    let open_bao = SyntheticProvider::open_bao([bao_reference.clone()]);
+    let bitwarden = SyntheticProvider::bitwarden([bw_reference.clone()]);
     let mut vault = Vault::new(VaultGate::local_proof());
     vault.register_provider(Box::new(one_password.clone()));
-    vault.register_provider(Box::new(open_bao.clone()));
+    vault.register_provider(Box::new(bitwarden.clone()));
     let authorized = consumer("consumer-session-1");
     vault.grant(&authorized, op_reference.clone(), Privileges::READ);
-    vault.grant(&authorized, bao_reference.clone(), Privileges::READ);
+    vault.grant(&authorized, bw_reference.clone(), Privileges::READ);
 
     let mut secrets = Vec::new();
     for (provider, entry, handle) in [
         (Provider::OnePassword, &op_reference, &one_password),
-        (Provider::OpenBao, &bao_reference, &open_bao),
+        (Provider::Bitwarden, &bw_reference, &bitwarden),
     ] {
         let mut previous: Option<Vec<u8>> = None;
         for generation in 1..=2u64 {
@@ -87,7 +87,7 @@ fn both_providers_rotate_fresh_secrets_and_audit_never_contains_plaintext() {
     let audit_json = serde_json::to_string(vault.audit()).unwrap();
     let reference_json = serde_json::to_string(&op_reference).unwrap();
     assert!(!reference_json.contains("rete-synthetic-secret"));
-    assert_eq!(serde_json::to_string(&Provider::OpenBao).unwrap(), "\"open_bao\"");
+    assert_eq!(serde_json::to_string(&Provider::Bitwarden).unwrap(), "\"bitwarden\"");
     assert!(!audit_json.contains("rete-synthetic-secret"));
     for record in vault.audit() {
         let debug = format!("{record:?}");
@@ -175,11 +175,11 @@ fn missing_privilege_and_provider_unavailability_refuse_without_plaintext_fallba
     );
     drop(second);
 
-    let unregistered = reference(Provider::OpenBao, "bao-without-provider");
+    let unregistered = reference(Provider::Bitwarden, "bw-without-provider");
     vault.grant(&authorized, unregistered.clone(), Privileges::READ);
     assert_eq!(
         vault.request(&authorized, &unregistered).err(),
-        Some(VaultError::ProviderUnavailable(Provider::OpenBao))
+        Some(VaultError::ProviderUnavailable(Provider::Bitwarden))
     );
     assert_eq!(one_password.rotations(), 2);
 
@@ -199,7 +199,7 @@ fn missing_privilege_and_provider_unavailability_refuse_without_plaintext_fallba
     assert_eq!(one_password.rotations(), 2);
 
     let mut direct = one_password.clone();
-    let other_reference = reference(Provider::OpenBao, "bao-wrong-provider");
+    let other_reference = reference(Provider::Bitwarden, "bw-wrong-provider");
     assert_eq!(
         direct.fetch(&other_reference).unwrap_err(),
         ProviderFailure::WrongProvider
@@ -227,14 +227,14 @@ fn typed_references_and_consumers_are_validated_and_secret_free() {
         IdentifierError::Empty
     );
     let longest = "a".repeat(MAX_IDENTIFIER_BYTES);
-    assert!(VaultReference::new(Provider::OpenBao, longest.as_str()).is_ok());
+    assert!(VaultReference::new(Provider::Bitwarden, longest.as_str()).is_ok());
     let too_long = "a".repeat(MAX_IDENTIFIER_BYTES + 1);
     assert_eq!(
-        VaultReference::new(Provider::OpenBao, too_long.as_str()).unwrap_err(),
+        VaultReference::new(Provider::Bitwarden, too_long.as_str()).unwrap_err(),
         IdentifierError::TooLong
     );
     assert_eq!(
-        VaultReference::new(Provider::OpenBao, "-leading").unwrap_err(),
+        VaultReference::new(Provider::Bitwarden, "-leading").unwrap_err(),
         IdentifierError::InvalidStart
     );
     assert_eq!(
@@ -246,7 +246,7 @@ fn typed_references_and_consumers_are_validated_and_secret_free() {
         IdentifierError::InvalidCharacter
     );
     assert_eq!(
-        VaultReference::new(Provider::OpenBao, "path/traversal").unwrap_err(),
+        VaultReference::new(Provider::Bitwarden, "path/traversal").unwrap_err(),
         IdentifierError::InvalidCharacter
     );
     assert!(VaultReference::new(Provider::OnePassword, "item_1.a-b").is_ok());
@@ -262,6 +262,17 @@ fn typed_references_and_consumers_are_validated_and_secret_free() {
     assert!(serialized.contains("one_password"));
     assert!(serialized.contains("item_1.a-b"));
     assert!(!serialized.contains("secret"));
+}
+
+#[test]
+fn bitwarden_provider_wire_name_and_serialization_are_stable() {
+    assert_eq!(Provider::Bitwarden.as_str(), "bitwarden");
+    assert_eq!(Provider::Bitwarden.to_string(), "bitwarden");
+    assert_eq!(
+        serde_json::to_string(&Provider::Bitwarden).unwrap(),
+        "\"bitwarden\""
+    );
+    assert_eq!(Provider::OnePassword.as_str(), "one_password");
 }
 
 #[test]
@@ -377,14 +388,14 @@ fn five_layer_gate_uses_core_identity_and_defaults_off() {
 
 #[test]
 fn ephemeral_credentials_zeroize_on_drop_and_bind_to_consumer() {
-    let entry = reference(Provider::OpenBao, "bao-drop-item");
-    let open_bao = SyntheticProvider::open_bao([entry.clone()]);
+    let entry = reference(Provider::Bitwarden, "bw-drop-item");
+    let bitwarden = SyntheticProvider::bitwarden([entry.clone()]);
     let mut vault = Vault::new(VaultGate::local_proof());
-    vault.register_provider(Box::new(open_bao.clone()));
+    vault.register_provider(Box::new(bitwarden.clone()));
     let authorized = consumer("consumer-drop");
     vault.grant(&authorized, entry.clone(), Privileges::READ);
 
-    let expected = super::provider::synthetic_secret(Provider::OpenBao, &entry, 1)
+    let expected = super::provider::synthetic_secret(Provider::Bitwarden, &entry, 1)
         .as_slice()
         .to_vec();
     let probe = Arc::new(Mutex::new(None));
@@ -448,7 +459,7 @@ fn ephemeral_credentials_zeroize_on_drop_and_bind_to_consumer() {
         .expect("drop observer must run");
     assert_eq!(observed.len(), expected.len());
     assert!(observed.iter().all(|byte| *byte == 0));
-    assert_eq!(open_bao.rotations(), 3);
+    assert_eq!(bitwarden.rotations(), 3);
 }
 
 #[test]
@@ -608,27 +619,27 @@ fn lease_fails_closed_after_owning_vault_is_dropped() {
 #[test]
 fn replacing_provider_invalidates_only_its_leases_until_regranted() {
     let op_entry = reference(Provider::OnePassword, "op-replaced-item");
-    let bao_entry = reference(Provider::OpenBao, "bao-untouched-item");
+    let bw_entry = reference(Provider::Bitwarden, "bw-untouched-item");
     let original_op = SyntheticProvider::one_password([op_entry.clone()]);
     let replacement_op = SyntheticProvider::one_password([op_entry.clone()]);
-    let open_bao = SyntheticProvider::open_bao([bao_entry.clone()]);
+    let bitwarden = SyntheticProvider::bitwarden([bw_entry.clone()]);
     let mut vault = Vault::new(VaultGate::local_proof());
     vault.register_provider(Box::new(original_op.clone()));
-    vault.register_provider(Box::new(open_bao.clone()));
+    vault.register_provider(Box::new(bitwarden.clone()));
     let authorized = consumer("consumer-replace");
     vault.grant(&authorized, op_entry.clone(), Privileges::READ);
-    vault.grant(&authorized, bao_entry.clone(), Privileges::READ);
+    vault.grant(&authorized, bw_entry.clone(), Privileges::READ);
 
     let op_expected = super::provider::synthetic_secret(Provider::OnePassword, &op_entry, 1)
         .as_slice()
         .to_vec();
-    let bao_expected = super::provider::synthetic_secret(Provider::OpenBao, &bao_entry, 1)
+    let bw_expected = super::provider::synthetic_secret(Provider::Bitwarden, &bw_entry, 1)
         .as_slice()
         .to_vec();
     let probe = Arc::new(Mutex::new(None));
     let mut op_lease = vault.request(&authorized, &op_entry).unwrap();
     op_lease.observe_drop(probe.clone());
-    let mut bao_lease = vault.request(&authorized, &bao_entry).unwrap();
+    let mut bw_lease = vault.request(&authorized, &bw_entry).unwrap();
 
     vault.register_provider(Box::new(replacement_op.clone()));
 
@@ -663,18 +674,18 @@ fn replacing_provider_invalidates_only_its_leases_until_regranted() {
 
     // The unrelated provider's lease and grant remain usable.
     assert!(
-        bao_lease
-            .use_with(&authorized, |bytes| bytes == bao_expected.as_slice())
+        bw_lease
+            .use_with(&authorized, |bytes| bytes == bw_expected.as_slice())
             .unwrap()
     );
-    let next_bao_expected = super::provider::synthetic_secret(Provider::OpenBao, &bao_entry, 2)
+    let next_bw_expected = super::provider::synthetic_secret(Provider::Bitwarden, &bw_entry, 2)
         .as_slice()
         .to_vec();
-    let mut next_bao = vault.request(&authorized, &bao_entry).unwrap();
-    assert_eq!(next_bao.generation(), 2);
+    let mut next_bw = vault.request(&authorized, &bw_entry).unwrap();
+    assert_eq!(next_bw.generation(), 2);
     assert!(
-        next_bao
-            .use_with(&authorized, |bytes| bytes == next_bao_expected.as_slice())
+        next_bw
+            .use_with(&authorized, |bytes| bytes == next_bw_expected.as_slice())
             .unwrap()
     );
 
@@ -694,7 +705,7 @@ fn replacing_provider_invalidates_only_its_leases_until_regranted() {
     );
     assert_eq!(replacement_op.rotations(), 1);
     assert_eq!(original_op.rotations(), 1);
-    assert_eq!(open_bao.rotations(), 2);
+    assert_eq!(bitwarden.rotations(), 2);
 }
 
 fn assert_public_safe(text: &str, forbidden: &[&str]) {
@@ -831,11 +842,11 @@ fn provider_denied_and_cancelled_refusals_are_actionable_safe_and_never_fall_bac
 
 #[test]
 fn every_refusal_reason_is_fixed_public_safe_and_audit_safe() {
-    let entry = reference(Provider::OpenBao, "bao-refusal-item");
-    let open_bao = SyntheticProvider::open_bao([entry.clone()]);
+    let entry = reference(Provider::Bitwarden, "bw-refusal-item");
+    let bitwarden = SyntheticProvider::bitwarden([entry.clone()]);
     let authorized = consumer("consumer-refusal-item");
     let forbidden = [
-        "bao-refusal-item",
+        "bw-refusal-item",
         "consumer-refusal-item",
         "/tmp",
         "C:\\",
@@ -846,28 +857,28 @@ fn every_refusal_reason_is_fixed_public_safe_and_audit_safe() {
     let mut errors = Vec::new();
     let mut vault = ready_vault(
         VaultGate::local_proof(),
-        &open_bao,
+        &bitwarden,
         &authorized,
         &entry,
     );
     errors.push(vault.request(&consumer("stranger"), &entry).unwrap_err());
-    open_bao.offline();
+    bitwarden.offline();
     errors.push(vault.request(&authorized, &entry).unwrap_err());
-    open_bao.reset();
-    open_bao.deny();
+    bitwarden.reset();
+    bitwarden.deny();
     errors.push(vault.request(&authorized, &entry).unwrap_err());
-    open_bao.reset();
-    open_bao.cancel();
+    bitwarden.reset();
+    bitwarden.cancel();
     errors.push(vault.request(&authorized, &entry).unwrap_err());
-    open_bao.reset();
+    bitwarden.reset();
 
-    let missing = reference(Provider::OpenBao, "bao-missing-item");
+    let missing = reference(Provider::Bitwarden, "bw-missing-item");
     vault.grant(&authorized, missing.clone(), Privileges::READ);
     errors.push(vault.request(&authorized, &missing).unwrap_err());
 
     let mut consumed_vault = ready_vault(
         VaultGate::local_proof(),
-        &open_bao,
+        &bitwarden,
         &authorized,
         &entry,
     );
@@ -877,7 +888,7 @@ fn every_refusal_reason_is_fixed_public_safe_and_audit_safe() {
     errors.push(VaultError::ProviderMismatch);
     errors.push(VaultError::InvalidCredential);
 
-    let mut denied_vault = ready_vault(VaultGate::default(), &open_bao, &authorized, &entry);
+    let mut denied_vault = ready_vault(VaultGate::default(), &bitwarden, &authorized, &entry);
     errors.push(denied_vault.request(&authorized, &entry).unwrap_err());
     let pending_gate = VaultGate {
         policy: PolicyInput {
@@ -889,7 +900,7 @@ fn every_refusal_reason_is_fixed_public_safe_and_audit_safe() {
         },
         ..VaultGate::local_proof()
     };
-    let mut pending = ready_vault(pending_gate, &open_bao, &authorized, &entry);
+    let mut pending = ready_vault(pending_gate, &bitwarden, &authorized, &entry);
     errors.push(pending.request(&authorized, &entry).unwrap_err());
     let invalid_gate = VaultGate {
         policy: PolicyInput {
@@ -898,7 +909,7 @@ fn every_refusal_reason_is_fixed_public_safe_and_audit_safe() {
         },
         ..VaultGate::local_proof()
     };
-    let mut invalid = ready_vault(invalid_gate, &open_bao, &authorized, &entry);
+    let mut invalid = ready_vault(invalid_gate, &bitwarden, &authorized, &entry);
     errors.push(invalid.request(&authorized, &entry).unwrap_err());
 
     for error in &errors {
@@ -961,7 +972,7 @@ fn every_refusal_reason_is_fixed_public_safe_and_audit_safe() {
                 assert!(debug.contains(reason));
             }
         }
-        assert_eq!(record.provider, Provider::OpenBao);
+        assert_eq!(record.provider, Provider::Bitwarden);
         assert!(line.contains(&format!("provider={}", record.provider.as_str())));
         for text in [&line, &debug, &serialized] {
             assert_public_safe(text, &forbidden);
