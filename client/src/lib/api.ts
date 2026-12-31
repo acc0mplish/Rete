@@ -678,8 +678,10 @@ export interface WatermarkReport {
   frame: number;
   trace: number;
   applied: boolean;
+  /** Host wall-clock observation time (informational; never compared to local clocks). */
   observedAt: number;
-  expiresAt: number;
+  /** Host-relative lifetime; clients bind expiry to their own receipt time. */
+  ttlMs: number;
   proof: WatermarkProof;
 }
 

@@ -12,8 +12,12 @@ import type { RegionCaptureProvider } from "./region-capture-session.ts";
 export type HostWatermarkEvidence = {
   source: "host";
   applied: boolean;
+  /** Host wall-clock observation time (informational on received evidence). */
   observedAt: number;
+  /** Local wall-clock expiry bound at receipt (`receivedAt + host ttl`). */
   expiresAt: number;
+  /** Local wall-clock receipt time; present on reports received from a host. */
+  receivedAt?: number;
   organization?: number;
   sessionReference?: number;
   display?: number;
@@ -104,14 +108,24 @@ export function selectLiveSurface(
     isSafeTimestamp(evidence.expiresAt) &&
     validWatermarkIdentity(evidence, current.currentDisplay)
   ) {
-    const { observedAt, expiresAt: boundExpiresAt } = evidence;
-    const notFuture = observedAt <= now;
-    const fresh = now - observedAt <= WATERMARK_MAX_WINDOW_MS;
-    const boundedWindow =
-      boundExpiresAt > observedAt &&
-      boundExpiresAt - observedAt <= WATERMARK_MAX_WINDOW_MS;
+    const { observedAt, expiresAt: boundExpiresAt, receivedAt } = evidence;
     const unexpired = boundExpiresAt > now;
-    if (notFuture && fresh && boundedWindow && unexpired) {
+    let fresh = false;
+    if (receivedAt !== undefined) {
+      // Client-bound receipt time: never compare host wall clock to Date.now.
+      fresh =
+        isSafeTimestamp(receivedAt) &&
+        receivedAt >= 0 &&
+        boundExpiresAt > receivedAt &&
+        boundExpiresAt - receivedAt <= WATERMARK_MAX_WINDOW_MS;
+    } else {
+      fresh =
+        observedAt <= now &&
+        now - observedAt <= WATERMARK_MAX_WINDOW_MS &&
+        boundExpiresAt > observedAt &&
+        boundExpiresAt - observedAt <= WATERMARK_MAX_WINDOW_MS;
+    }
+    if (fresh && unexpired) {
       watermark = evidence.applied ? "applied" : "inactive";
       expiresAt = boundExpiresAt;
     }
@@ -195,15 +209,28 @@ export function reconcileWatermarkLifecycle(
     applied?: unknown;
     observedAt?: unknown;
     expiresAt?: unknown;
+    receivedAt?: unknown;
   };
-  const { source, applied, observedAt, expiresAt } = host;
+  const { source, applied, observedAt, expiresAt, receivedAt } = host;
+  const boundedReceipt =
+    receivedAt !== undefined &&
+    isSafeTimestamp(receivedAt) &&
+    (receivedAt as number) >= 0 &&
+    isSafeTimestamp(expiresAt) &&
+    expiresAt > receivedAt &&
+    (expiresAt as number) - (receivedAt as number) <= WATERMARK_MAX_WINDOW_MS;
+  const boundedLegacy =
+    receivedAt === undefined &&
+    isSafeTimestamp(observedAt) &&
+    isSafeTimestamp(expiresAt) &&
+    expiresAt > observedAt &&
+    (expiresAt as number) - (observedAt as number) <= WATERMARK_MAX_WINDOW_MS;
   if (
     source !== "host" ||
     typeof applied !== "boolean" ||
     !isSafeTimestamp(observedAt) ||
     !isSafeTimestamp(expiresAt) ||
-    expiresAt <= observedAt ||
-    expiresAt - observedAt > WATERMARK_MAX_WINDOW_MS
+    (!boundedReceipt && !boundedLegacy)
   ) {
     return { status: "none", lifecycle: undefined, expiresAt: null, remainingMs: 0 };
   }

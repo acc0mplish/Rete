@@ -51,11 +51,19 @@ function readEvidence(session: WatermarkSession): HostWatermarkEvidence | undefi
     const raw = session.hostWatermark;
     if (!isObject(raw) || raw.source !== "host") return undefined;
     const {
-      applied, observedAt, expiresAt, organization, sessionReference,
+      applied, observedAt, expiresAt, receivedAt, organization, sessionReference,
       display, generation, frame, trace, proof,
     } = raw;
     if (typeof applied !== "boolean" || !isSafe(observedAt) || !isSafe(expiresAt)) return undefined;
-    if (expiresAt <= observedAt || expiresAt - observedAt > MAX_WINDOW_MS) return undefined;
+    let receipt: number | undefined;
+    if (receivedAt !== undefined) {
+      // Received evidence binds expiry to the client's own receipt clock so
+      // host clock skew cannot make a fresh report unknown or already expired.
+      if (!isIndex(receivedAt) || expiresAt <= receivedAt || expiresAt - receivedAt > MAX_WINDOW_MS) return undefined;
+      receipt = receivedAt;
+    } else if (expiresAt <= observedAt || expiresAt - observedAt > MAX_WINDOW_MS) {
+      return undefined;
+    }
     if (!isIndex(organization) || !isSafe(sessionReference) || sessionReference < 1) return undefined;
     if (!isIndex(display) || !isSafe(generation) || generation < 1 || !isSafe(frame) || frame < 1) return undefined;
     if (!isIndex(trace) || proof !== "encoderAccepted") return undefined;
@@ -70,6 +78,7 @@ function readEvidence(session: WatermarkSession): HostWatermarkEvidence | undefi
       applied,
       observedAt,
       expiresAt,
+      ...(receipt !== undefined ? { receivedAt: receipt } : {}),
       organization,
       sessionReference,
       display,
@@ -88,6 +97,7 @@ function sameEvidence(a: HostWatermarkEvidence | undefined, b: HostWatermarkEvid
   if (!a || !b) return false;
   return a.source === b.source && a.applied === b.applied &&
     a.observedAt === b.observedAt && a.expiresAt === b.expiresAt &&
+    a.receivedAt === b.receivedAt &&
     a.organization === b.organization && a.sessionReference === b.sessionReference &&
     a.display === b.display && a.generation === b.generation && a.frame === b.frame &&
     a.trace === b.trace && a.proof === b.proof;

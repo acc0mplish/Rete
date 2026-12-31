@@ -1,5 +1,47 @@
 use super::*;
 
+fn watermark_frames(
+    rx: &mut rete_link::host::queue::LaneReceiver,
+) -> Vec<rete_link::watermark_wire::Frame> {
+    let mut frames = Vec::new();
+    while let Some(bytes) = rx.try_recv() {
+        let message =
+            rete_proto::framing::decode_known(&bytes[rete_proto::framing::PREFIX..]).unwrap();
+        if let rete_proto::session::HostMsg::ModuleBulk(header) = message
+            && header.extension_id == rete_link::watermark_wire::EXTENSION_ID
+        {
+            let payload = rete_link::watermark_wire::Frame::payload(&header)
+                .expect("watermark envelope header");
+            frames.push(serde_json::from_slice(payload).expect("watermark json"));
+        }
+    }
+    frames
+}
+
+fn report_fields(frame: &rete_link::watermark_wire::Frame) -> (u64, u32, u64, bool, u64, u64, u64) {
+    match frame {
+        rete_link::watermark_wire::Frame::Report {
+            organization,
+            display,
+            generation,
+            applied,
+            trace,
+            observed_at,
+            expires_at,
+            ..
+        } => (
+            *organization,
+            *display,
+            *generation,
+            *applied,
+            *trace,
+            *observed_at,
+            *expires_at,
+        ),
+        other => panic!("expected report, got {other:?}"),
+    }
+}
+
 #[test]
 fn real_encoder_acceptance_issues_report_with_real_proof() {
     let mut book = ApplicationBook::new(10);
@@ -104,7 +146,7 @@ fn backward_time_is_rejected() {
 
 #[test]
 fn watermark_session_marks_real_frames_and_reports_withdraw_on_revoke() {
-    let (out, mut control, _bulk) = rete_link::host::queue::channel();
+    let (out, _control, mut bulk) = rete_link::host::queue::channel();
     let policy = WatermarkPolicy::new(2, 7, 12).unwrap();
     let session = WatermarkSession::new(out, 7, Some(policy), 10);
     let pixels = [10u8, 20, 30, 255].repeat(70 * 21);
@@ -117,17 +159,230 @@ fn watermark_session_marks_real_frames_and_reports_withdraw_on_revoke() {
     // A frame too small for the repeated trace fails closed.
     assert!(session.mark_pixels(&[0; 4], 1, 1).is_none());
 
-    assert!(control.try_recv().is_none());
+    assert!(watermark_frames(&mut bulk).is_empty());
     session.accepted(3, Some(trace), 100);
-    assert!(control.try_recv().is_some());
+    let frames = watermark_frames(&mut bulk);
+    assert_eq!(frames.len(), 1);
+    assert_eq!(report_fields(&frames[0]), (2, 3, 1, true, 12, 100, 110));
 
     session.revoke_policy();
     assert!(session.policy_trace().is_none());
-    assert!(control.try_recv().is_some());
-    session.accepted(3, None, 101);
-    assert!(control.try_recv().is_some());
+    assert_eq!(
+        watermark_frames(&mut bulk),
+        vec![rete_link::watermark_wire::Frame::Withdraw {
+            display: 3,
+            generation: 2,
+        }]
+    );
+    // After revocation there is no configured policy, so late acceptances do
+    // not emit per-frame chatter and cannot resurrect an applied proof.
+    session.accepted(3, Some(trace), 101);
+    assert!(watermark_frames(&mut bulk).is_empty());
     session.end_session();
     assert!(session.policy_trace().is_none());
+}
+
+#[test]
+fn no_policy_emits_nothing_and_reports_coalesce_until_state_changes() {
+    let (out, _control, mut bulk) = rete_link::host::queue::channel();
+    let session = WatermarkSession::new(out, 7, None, 10_000);
+    session.accepted(0, None, 100);
+    assert!(watermark_frames(&mut bulk).is_empty());
+
+    let policy = WatermarkPolicy::new(2, 7, 12).unwrap();
+    session.set_policy(Some(policy));
+    session.accepted(0, Some(12), 100);
+    let frames = watermark_frames(&mut bulk);
+    assert_eq!(frames.len(), 1);
+    assert_eq!(report_fields(&frames[0]), (2, 0, 1, true, 12, 100, 10_100));
+
+    // Same applied state on later frames is coalesced (no per-frame flood).
+    for frame in 0..50 {
+        session.accepted(0, Some(12), 100 + frame);
+    }
+    assert!(watermark_frames(&mut bulk).is_empty());
+
+    // Applied -> not applied is a state change and is reported once.
+    session.accepted(0, None, 200);
+    let frames = watermark_frames(&mut bulk);
+    assert_eq!(frames.len(), 1);
+    let (_, display, generation, applied, trace, observed_at, expires_at) =
+        report_fields(&frames[0]);
+    assert_eq!((display, applied, trace, observed_at, expires_at), (0, false, 0, 200, 10_200));
+    assert_eq!(generation, 1);
+    session.accepted(0, None, 201);
+    assert!(watermark_frames(&mut bulk).is_empty());
+    session.set_policy(None);
+    assert_eq!(
+        watermark_frames(&mut bulk),
+        vec![rete_link::watermark_wire::Frame::Withdraw {
+            display: 0,
+            generation: 2,
+        }]
+    );
+}
+
+#[test]
+fn heartbeat_refreshes_observation_without_changing_state() {
+    let (out, _control, mut bulk) = rete_link::host::queue::channel();
+    let session = WatermarkSession::new(out, 7, Some(WatermarkPolicy::new(2, 7, 12).unwrap()), 90);
+    session.accepted(0, Some(12), 1_000);
+    let frames = watermark_frames(&mut bulk);
+    assert_eq!(frames.len(), 1);
+    assert_eq!(report_fields(&frames[0]), (2, 0, 1, true, 12, 1_000, 1_090));
+
+    // Re-sent frames in the same state do not extend or emit; the periodic
+    // heartbeat does so only after TTL/3 (< TTL/2).
+    session.accepted(0, Some(12), 1_001);
+    assert!(watermark_frames(&mut bulk).is_empty());
+    session.poll(1_029);
+    assert!(watermark_frames(&mut bulk).is_empty());
+    session.poll(1_030);
+    let frames = watermark_frames(&mut bulk);
+    assert_eq!(frames.len(), 1);
+    assert_eq!(report_fields(&frames[0]), (2, 0, 1, true, 12, 1_030, 1_120));
+    session.poll(1_031);
+    assert!(watermark_frames(&mut bulk).is_empty());
+}
+
+#[test]
+fn queue_full_retries_without_claiming_sent() {
+    let (out, _control, mut bulk) = rete_link::host::queue::channel();
+    let session = WatermarkSession::new(out.clone(), 7, Some(WatermarkPolicy::new(2, 7, 12).unwrap()), 1_000);
+    // Fill the 32-message bulk queue shared with clipboard traffic.
+    for _ in 0..32 {
+        out.send(&rete_proto::session::HostMsg::Clipboard {
+            text: "filler".into(),
+        })
+        .unwrap();
+    }
+    session.accepted(0, Some(12), 100);
+
+    // Free one slot and let the periodic retry enqueue the pending report.
+    // (If the failed enqueue had been marked sent, the retry would emit none.)
+    let _ = bulk.try_recv().expect("filler frame");
+    session.poll(101);
+    let frames = watermark_frames(&mut bulk);
+    assert_eq!(frames.len(), 1);
+    assert_eq!(report_fields(&frames[0]), (2, 0, 1, true, 12, 101, 1_101));
+}
+
+#[test]
+fn dropped_withdrawal_is_retried_and_clears_applied() {
+    let (out, _control, mut bulk) = rete_link::host::queue::channel();
+    let session = WatermarkSession::new(out.clone(), 7, Some(WatermarkPolicy::new(2, 7, 12).unwrap()), 1_000);
+    session.accepted(0, Some(12), 100);
+    assert_eq!(watermark_frames(&mut bulk).len(), 1);
+
+    for _ in 0..32 {
+        out.send(&rete_proto::session::HostMsg::Clipboard {
+            text: "filler".into(),
+        })
+        .unwrap();
+    }
+    // Withdrawal cannot be queued because the bulk queue is full.
+    session.invalidate(0);
+
+    // Once space exists, the retry sends the withdrawal so the controller
+    // cannot keep stale applied proof.
+    let _ = bulk.try_recv().expect("filler frame");
+    session.poll(200);
+    assert_eq!(
+        watermark_frames(&mut bulk),
+        vec![rete_link::watermark_wire::Frame::Withdraw {
+            display: 0,
+            generation: 2,
+        }]
+    );
+}
+
+#[test]
+fn closed_queue_does_not_panic_or_claim_sent() {
+    let (out, control, bulk) = rete_link::host::queue::channel();
+    drop(control);
+    drop(bulk);
+    let session = WatermarkSession::new(out, 7, Some(WatermarkPolicy::new(2, 7, 12).unwrap()), 1_000);
+    session.accepted(0, Some(12), 100);
+    session.poll(101);
+    {
+        let state = session.inner.state.lock().unwrap();
+        assert!(state.closed);
+        assert!(state.links.get(&0).is_some_and(|link| link.pending.is_none() && link.sent.is_none()));
+    }
+    session.revoke_policy();
+    session.end_session();
+    assert!(session.policy_trace().is_none());
+}
+
+#[test]
+fn revoke_wins_over_late_accepted_and_policy_change_withdraws() {
+    let (out, _control, mut bulk) = rete_link::host::queue::channel();
+    let policy = WatermarkPolicy::new(2, 7, 12).unwrap();
+    let session = WatermarkSession::new(out, 7, Some(policy), 1_000);
+    // Frame was marked under the old policy, then revoke happens before the
+    // encoder's late accepted() call is serialized.
+    let marked_trace = Some(12);
+    session.revoke_policy();
+    session.accepted(0, marked_trace, 100);
+    assert!(watermark_frames(&mut bulk).is_empty());
+
+    let (out, _control, mut bulk) = rete_link::host::queue::channel();
+    let session = WatermarkSession::new(out, 7, Some(policy), 1_000);
+    session.accepted(0, Some(12), 100);
+    assert_eq!(watermark_frames(&mut bulk).len(), 1);
+
+    // Changing policy withdraws the old proof under the same lock.
+    let next = WatermarkPolicy::new(2, 7, 13).unwrap();
+    session.set_policy(Some(next));
+    assert_eq!(
+        watermark_frames(&mut bulk),
+        vec![rete_link::watermark_wire::Frame::Withdraw {
+            display: 0,
+            generation: 2,
+        }]
+    );
+    // A stale old trace does not match the new policy and reports not applied
+    // for the new generation instead of claiming the old mark.
+    session.accepted(0, Some(12), 101);
+    let frames = watermark_frames(&mut bulk);
+    assert_eq!(frames.len(), 1);
+    let (_, _, generation, applied, trace, _, _) = report_fields(&frames[0]);
+    assert_eq!((generation, applied, trace), (2, false, 0));
+}
+
+#[test]
+fn stale_queued_generation_is_rejected_before_publish() {
+    let (out, _control, mut bulk) = rete_link::host::queue::channel();
+    let session = WatermarkSession::new(out, 7, Some(WatermarkPolicy::new(2, 7, 12).unwrap()), 1_000);
+    session.accepted(0, Some(12), 100);
+    assert_eq!(watermark_frames(&mut bulk).len(), 1);
+    session.invalidate(0);
+    assert_eq!(
+        watermark_frames(&mut bulk),
+        vec![rete_link::watermark_wire::Frame::Withdraw {
+            display: 0,
+            generation: 2,
+        }]
+    );
+    session.accepted(0, Some(12), 101);
+    assert_eq!(watermark_frames(&mut bulk).len(), 1);
+    assert_eq!(session.inner.state.lock().unwrap().book.generation(0), Some(2));
+
+    // Inject a stale pending report prepared for generation 1; publication must
+    // reject it and publish the current generation instead.
+    {
+        let mut state = session.inner.state.lock().unwrap();
+        state.links.get_mut(&0).unwrap().pending = Some(Desired::Report {
+            display: 0,
+            generation: 1,
+        });
+    }
+    session.poll(102);
+    let frames = watermark_frames(&mut bulk);
+    assert_eq!(frames.len(), 1);
+    let (_, _, generation, applied, _, _, _) = report_fields(&frames[0]);
+    assert_eq!(generation, 2);
+    assert!(applied);
 }
 
 #[test]

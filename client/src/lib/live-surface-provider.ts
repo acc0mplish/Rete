@@ -52,9 +52,20 @@ const isIndex = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value);
 function copyWatermark(value: unknown): Watermark | undefined {
   if (!isObject(value) || value.source !== "host") return undefined;
-  const { applied, observedAt, expiresAt, organization, sessionReference, display, generation, frame, trace, proof } = value;
+  const { applied, observedAt, expiresAt, receivedAt, organization, sessionReference, display, generation, frame, trace, proof } = value;
   if (typeof applied !== "boolean" || !isIndex(observedAt) || !isIndex(expiresAt)) return undefined;
-  const base: Watermark = { source: "host", applied, observedAt, expiresAt };
+  let receipt: number | undefined;
+  if (receivedAt !== undefined) {
+    if (!isIndex(receivedAt) || receivedAt < 0) return undefined;
+    receipt = receivedAt;
+  }
+  const base: Watermark = {
+    source: "host",
+    applied,
+    observedAt,
+    expiresAt,
+    ...(receipt !== undefined ? { receivedAt: receipt } : {}),
+  };
   const hasIdentity = organization !== undefined || sessionReference !== undefined ||
     display !== undefined || generation !== undefined || frame !== undefined ||
     trace !== undefined || proof !== undefined;
@@ -84,6 +95,7 @@ const surfaceEpochMatches = (a: unknown, b: unknown): boolean =>
 const sameWatermark = (a: Watermark | undefined, b: Watermark | undefined) =>
   a === b || (!!a && !!b && a.source === b.source && a.applied === b.applied &&
     a.observedAt === b.observedAt && a.expiresAt === b.expiresAt &&
+    a.receivedAt === b.receivedAt &&
     a.organization === b.organization && a.sessionReference === b.sessionReference &&
     a.display === b.display && a.generation === b.generation && a.frame === b.frame &&
     a.trace === b.trace && a.proof === b.proof);
