@@ -146,6 +146,19 @@ for (const excluded of [false, true]) {
       assert.equal(hasButton(active, key), !excluded, key);
     }
 
+    const peripheral = render({
+      sid: 7, qualityConnection: 1, transportEpoch: 2,
+      peripheral: {
+        "media.mic": { module: "media.mic", approval: "pending", occupancy: "free", revoked: false },
+        "media.camera": { module: "media.camera", approval: "approved", occupancy: "self", revoked: false },
+      },
+    });
+    assert.match(peripheral, /data-testid="session-peripheral-status"/);
+    assert.match(peripheral, /data-testid="session-peripheral-mic"/);
+    assert.match(peripheral, /data-testid="session-peripheral-camera"/);
+    assert.match(peripheral, /Approval requested/);
+    assert.match(peripheral, /In use/);
+
     if (excluded) {
       assert.equal(hasButton(active, "camera.outputOn"), false);
       for (const key of ["session.micOn", "camera.sharing", "camera.outputOn", "privacy.on"] as const) {

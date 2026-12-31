@@ -40,6 +40,7 @@ pub mod pairing {
 }
 
 pub use pairing::{Paired, PairingState};
+pub use crate::peripheral::PeripheralOccupancy;
 
 /// Video acknowledgement sink used by the direct-path task.
 pub trait Acks: Send + Sync + 'static {

@@ -20,8 +20,8 @@ use std::time::Duration;
 use rete_link::enforcement::{mic_state_refusal_reason, module_extension_id};
 use rete_link::host::session::MicProtection;
 use rete_link::host::{
-    Acks, Admitted, Either, Flows, Incoming, MicSink, Outbox, Platform, Request, Senders, Start,
-    resolve_view, serve,
+    Acks, Admitted, Either, Flows, Incoming, MicSink, Outbox, PeripheralOccupancy, Platform,
+    Request, Senders, Start, resolve_view, serve,
 };
 use rete_proto::MAX_STREAMS;
 use rete_proto::handshake::{ExtensionPosition, ExtensionResolution, SessionMode};
@@ -368,6 +368,10 @@ struct Desktop {
     missing: (bool, bool),
     mic: Mic,
     camera: Option<camera::Camera>,
+    /// The local USB camera device was reported busy by another session.
+    camera_busy: bool,
+    /// This session has claimed virtual gamepads for forwarded gamepad input.
+    gamepad_claimed: bool,
     /// 虚拟显示器：补屏、防窥（见 [`virtual_display`]）
     screens: Lease,
     /// 防窥模式的状态变了、改过显示设置
@@ -541,6 +545,8 @@ impl Desktop {
             display_tick: ticker(DISPLAY_CHECK),
             missing: (false, false),
             camera: None,
+            camera_busy: false,
+            gamepad_claimed: false,
             mic: Mic {
                 input: Arc::default(),
                 wanted: false,
@@ -970,6 +976,8 @@ impl Desktop {
             self.clear_clipboard();
             self.host_mute = None;
             self.camera = None;
+            self.camera_busy = false;
+            self.gamepad_claimed = false;
             self.mic.sent = None;
             self.gamepads = Gamepads::new(self.controller, self.session_id, self.out.clone());
             gamepad::ended(self.session_id, true);
@@ -1090,6 +1098,37 @@ impl Platform for Desktop {
     /// live non-view-only surface while privacy mode is not covering the screen.
     /// The revision hashes every display and the current view selection so any
     /// monitor or layout change withdraws the previous surface approval.
+    fn peripheral_occupancy(&self, module: &str) -> PeripheralOccupancy {
+        match module {
+            "media.camera" => {
+                if self.camera.is_some() {
+                    PeripheralOccupancy::InUse
+                } else if self.camera_busy {
+                    PeripheralOccupancy::Busy
+                } else {
+                    PeripheralOccupancy::Free
+                }
+            }
+            "input.gamepad" => {
+                if self.gamepad_claimed {
+                    PeripheralOccupancy::InUse
+                } else {
+                    PeripheralOccupancy::Free
+                }
+            }
+            _ => PeripheralOccupancy::Free,
+        }
+    }
+
+    fn privacy_revokes_peripherals(&self) -> bool {
+        self.screens.privacy().is_some_and(|p| {
+            matches!(
+                p.state,
+                PrivacyState::Starting | PrivacyState::On | PrivacyState::ScreenOnly
+            )
+        })
+    }
+
     fn capture_approval_target(&self) -> Option<(u8, u32)> {
         if self.identity.is_some() || self.view_only || self.missing.0 {
             return None;
@@ -1324,12 +1363,21 @@ impl Platform for Desktop {
             Request::Input(_) if self.injector.is_none() => {}
             Request::Camera(_) | Request::CameraFrame { .. }
                 if self.injector.is_none() || self.view_only || self.extension.is_some() => {}
-            Request::Camera(0) => self.camera = None,
+            Request::Camera(0) => {
+                self.camera = None;
+                self.camera_busy = false;
+            }
             Request::Camera(generation) => {
                 if self.camera.is_none() {
                     match camera::Camera::webcam(generation) {
-                        Ok(device) => self.camera = Some(device),
-                        Err(state) => self.out.send(&HostMsg::Camera { generation, state })?,
+                        Ok(device) => {
+                            self.camera = Some(device);
+                            self.camera_busy = false;
+                        }
+                        Err(state) => {
+                            self.camera_busy = state == CameraState::Busy;
+                            self.out.send(&HostMsg::Camera { generation, state })?;
+                        }
                     }
                 }
             }
@@ -1340,7 +1388,25 @@ impl Platform for Desktop {
                     device.push(jpeg);
                 }
             }
-            Request::Input(events) => self.deliver_input(events)?,
+            Request::Input(events) => {
+                let gamepad_state = events
+                    .iter()
+                    .any(|event| matches!(event, rete_proto::session::InputEvent::Gamepad { .. }));
+                let gamepad_removed = events
+                    .iter()
+                    .any(|event| matches!(event, rete_proto::session::InputEvent::GamepadRemoved { .. }));
+                if gamepad_state {
+                    self.gamepad_claimed = true;
+                }
+                if events
+                    .iter()
+                    .any(|event| matches!(event, rete_proto::session::InputEvent::ReleaseAll))
+                    || (gamepad_removed && !gamepad_state)
+                {
+                    self.gamepad_claimed = false;
+                }
+                self.deliver_input(events)?
+            }
             Request::Settings(s) => {
                 self.settings = s;
                 self.sync_video().await;
@@ -1591,6 +1657,7 @@ impl Platform for Desktop {
                 }
                 if !matches!(state, CameraState::Ready | CameraState::Streaming) {
                     self.camera = None;
+                    self.camera_busy = state == CameraState::Busy;
                 }
             }
             Tick::Privacy => {
@@ -1647,6 +1714,8 @@ impl Platform for Desktop {
         self.revoke_clipboard();
         self.annotations = Annotations::default();
         self.camera = None;
+        self.camera_busy = false;
+        self.gamepad_claimed = false;
         self.revoke_input();
         #[cfg(target_os = "linux")]
         {

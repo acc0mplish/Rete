@@ -75,6 +75,8 @@ pub mod net;
 #[cfg(feature = "client")]
 pub mod paths;
 #[cfg(feature = "client")]
+pub mod peripheral;
+#[cfg(feature = "client")]
 mod problem;
 #[cfg(feature = "client")]
 mod queue;

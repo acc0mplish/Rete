@@ -751,6 +751,18 @@ export type SessionEvent =
   | { type: "fileTransfer"; filesManager: boolean; clipboardFiles: boolean }
   /** Host-issued capture approval for one display surface of this connection. */
   | { type: "captureApproval"; approved: boolean; display: number; surface: number; grant: number }
+  /**
+   * Host-issued peripheral approval/occupancy state for one module of this
+   * connection. Missing or malformed events fail closed; clients clear it on
+   * revocation, reconnect, and session end.
+   */
+  | {
+      type: "peripheral";
+      module: "media.mic" | "media.camera" | "input.gamepad";
+      approval: "none" | "pending" | "approved" | "denied" | "expired" | "revoked";
+      occupancy: "free" | "self" | "other";
+      revoked: boolean;
+    }
   /** 剪贴板里的文件传不了（被控端那边的、这边的）：哪个文件、为什么 */
   | { type: "fileError"; name: string; error: FileError }
   /** 新标签可以接回的终端，只包含属于本控制端且已断开的终端。 */

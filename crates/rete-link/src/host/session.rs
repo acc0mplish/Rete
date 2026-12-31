@@ -42,6 +42,7 @@ use tracing::{info, warn};
 
 use super::queue::Outbox;
 use super::streams::{Admitted, ControllerReceiver, HostStreams, Writer};
+use crate::peripheral::PeripheralOccupancy;
 #[cfg(not(feature = "test-no-terminal"))]
 use super::terminal::{SessionTerms, TermHost};
 use crate::enforcement::{
@@ -344,6 +345,20 @@ pub trait Platform: Send {
         None
     }
 
+    /// Real occupancy/use state for a peripheral module in this session.
+    /// `media.camera`: `InUse` while this session owns an open camera, `Busy`
+    /// when the local camera is held by another session, `Free` otherwise.
+    /// `input.gamepad`: `InUse` while this session has claimed virtual
+    /// gamepads, `Free` after release.
+    fn peripheral_occupancy(&self, _module: &str) -> PeripheralOccupancy {
+        PeripheralOccupancy::Free
+    }
+
+    /// True while host privacy/curtain policy revokes controller peripherals.
+    fn privacy_revokes_peripherals(&self) -> bool {
+        false
+    }
+
     /// Discard pending session input synchronously before asynchronous cleanup.
     fn revoke_input(&mut self) {}
 
@@ -428,6 +443,20 @@ impl<A: Platform, B: Platform> Platform for Either<A, B> {
         match self {
             Either::Left(a) => a.capture_approval_target(),
             Either::Right(b) => b.capture_approval_target(),
+        }
+    }
+
+    fn peripheral_occupancy(&self, module: &str) -> PeripheralOccupancy {
+        match self {
+            Either::Left(a) => a.peripheral_occupancy(module),
+            Either::Right(b) => b.peripheral_occupancy(module),
+        }
+    }
+
+    fn privacy_revokes_peripherals(&self) -> bool {
+        match self {
+            Either::Left(a) => a.privacy_revokes_peripherals(),
+            Either::Right(b) => b.privacy_revokes_peripherals(),
         }
     }
 
@@ -743,6 +772,7 @@ async fn drive<P: Platform>(
     let mut pending_files: Option<PendingFiles> = None;
     let mut file_transfer_notices = FileTransferNotices::default();
     let mut capture_approvals = CaptureApprovalNotices::default();
+    let mut peripherals = PeripheralLifecycle::new();
 
     let result: Result<()> = async {
     loop {
@@ -759,6 +789,34 @@ async fn drive<P: Platform>(
         file_transfer_notices.retry_pending(out);
         if confirmed {
             capture_approvals.sync(out, platform.capture_approval_target())?;
+            if desktop {
+                if platform.privacy_revokes_peripherals() {
+                    if !peripherals.privacy_revoked() {
+                        peripherals.set_privacy_revoked(true);
+                        peripherals
+                            .revoke_all(
+                                out,
+                                platform,
+                                incoming,
+                                &mut snapshots,
+                                &mut mic,
+                                ReasonCode::PolicyDenied,
+                            )
+                            .await?;
+                        deadline_at = next_deadline_instant(&snapshots);
+                    }
+                } else {
+                    peripherals.set_privacy_revoked(false);
+                }
+                peripherals.reconcile_platform(out, platform, &mut snapshots);
+                peripherals.sync_occupancy(
+                    out,
+                    platform,
+                    &mic,
+                    &exclusive,
+                    session_id,
+                );
+            }
         }
         if confirmed && desktop && (requested.is_some() || locked != restricted) {
             locked = restricted;
@@ -786,6 +844,24 @@ async fn drive<P: Platform>(
                         snapshots.release("media.mic", 0);
                         mic.authority = None;
                     }
+                    peripherals
+                        .revoke_all(
+                            out,
+                            platform,
+                            incoming,
+                            &mut snapshots,
+                            &mut mic,
+                            ReasonCode::SessionModeForbidden,
+                        )
+                        .await?;
+                    peripherals.sync_occupancy(
+                        out,
+                        platform,
+                        &mic,
+                        &exclusive,
+                        session_id,
+                    );
+                    deadline_at = next_deadline_instant(&snapshots);
                 }
                 let effective = if view_only || *policy.borrow() {
                     SessionMode::ViewOnly
@@ -932,6 +1008,8 @@ async fn drive<P: Platform>(
                             files,
                             &mut pending_files,
                             &mut file_transfer_notices,
+                            &mut peripherals,
+                            &mut snapshots,
                         )
                         .await?;
                         if end_session {
@@ -973,6 +1051,8 @@ async fn drive<P: Platform>(
                 let effective = if restricted { SessionMode::ViewOnly } else { admitted.mode };
                 if !enforcer.module_allowed("media.mic", effective, None) {
                     send_module_refusal(out, "media.mic", 0, 0, ReasonCode::SessionModeForbidden);
+                } else if platform.privacy_revokes_peripherals() {
+                    send_module_refusal(out, "media.mic", 0, 0, ReasonCode::PolicyDenied);
                 } else if expected.permits(current) {
                     mic.admit(session_id, expected, arrival, &exclusive, module_decision,
                         &mut snapshots, platform, incoming, out).await?;
@@ -1093,7 +1173,9 @@ async fn drive<P: Platform>(
                         }
                         let current = platform.mic_protection();
                         let effective = if view_only { SessionMode::ViewOnly } else { admitted.mode };
-                        if !expected.permits(current) {
+                        if platform.privacy_revokes_peripherals() {
+                            send_module_refusal(out, "media.mic", 0, 0, ReasonCode::PolicyDenied);
+                        } else if !expected.permits(current) {
                             // A receipt can witness loss even if control has already returned.
                             let loss = match (expected, current) {
                                 (MicProtection::Blocked, _) => MicProtection::Blocked,
@@ -1220,30 +1302,83 @@ async fn drive<P: Platform>(
                             continue;
                         }
                         let effective = if view_only { SessionMode::ViewOnly } else { admitted.mode };
-                        let mut req = req;
-                        if let Request::Input(events) = &mut req {
-                            if events.iter().any(is_gamepad_event)
-                                && !enforcer.module_allowed("input.gamepad", effective, None)
-                            {
+                        match req {
+                            Request::Camera(generation) => {
+                                let effective_mode = if view_only || *policy.borrow() {
+                                    SessionMode::ViewOnly
+                                } else {
+                                    admitted.mode
+                                };
+                                peripherals
+                                    .handle_camera(
+                                        out,
+                                        platform,
+                                        &mut snapshots,
+                                        session_id,
+                                        generation,
+                                        effective_mode,
+                                        &enforcer,
+                                        module_decision,
+                                    )
+                                    .await?;
+                                deadline_at = next_deadline_instant(&snapshots);
+                                continue;
+                            }
+                            Request::Input(mut events) => {
+                                if events
+                                    .iter()
+                                    .any(|event| matches!(event, InputEvent::ReleaseAll))
+                                {
+                                    peripherals
+                                        .cancel_pending_gamepad_on_release(out, &mut snapshots);
+                                }
+                                let gamepad_events: Vec<InputEvent> = events
+                                    .iter()
+                                    .filter(|event| is_gamepad_event(event))
+                                    .cloned()
+                                    .collect();
                                 events.retain(|event| !is_gamepad_event(event));
-                                if events.is_empty() {
-                                    continue;
+                                if !events.is_empty() {
+                                    platform.request(Request::Input(events)).await?;
                                 }
+                                if !gamepad_events.is_empty() {
+                                    let effective_mode = if view_only || *policy.borrow() {
+                                        SessionMode::ViewOnly
+                                    } else {
+                                        admitted.mode
+                                    };
+                                    peripherals
+                                        .handle_gamepad_events(
+                                            out,
+                                            platform,
+                                            &mut snapshots,
+                                            session_id,
+                                            gamepad_events,
+                                            effective_mode,
+                                            &enforcer,
+                                            module_decision,
+                                        )
+                                        .await?;
+                                    deadline_at = next_deadline_instant(&snapshots);
+                                }
+                                continue;
                             }
-                        }
-                        if let Some(module) = request_module(&req) {
-                            match enforcer.check_wire_module(module, effective, None) {
-                                ModuleModeDecision::Allow => {}
-                                ModuleModeDecision::Deny { reason } => {
-                                    if let Request::ClipboardFiles(offer) = &req {
-                                        offer.ready();
+                            req => {
+                                if let Some(module) = request_module(&req) {
+                                    match enforcer.check_wire_module(module, effective, None) {
+                                        ModuleModeDecision::Allow => {}
+                                        ModuleModeDecision::Deny { reason } => {
+                                            if let Request::ClipboardFiles(offer) = &req {
+                                                offer.ready();
+                                            }
+                                            send_module_refusal(out, module, 0, 0, reason);
+                                            continue;
+                                        }
                                     }
-                                    send_module_refusal(out, module, 0, 0, reason);
-                                    continue;
                                 }
+                                platform.request(req).await?;
                             }
                         }
-                        platform.request(req).await?;
                     }
                 }
             }
@@ -1251,6 +1386,8 @@ async fn drive<P: Platform>(
                 let mut start_terminal = false;
                 let mut start_mic = false;
                 let mut start_files = false;
+                let mut start_camera = false;
+                let mut start_gamepad = false;
                 let mut policy_file_transfer: Option<String> = None;
                 let terminations = match read {
                     EnforcementRead::Signal(signal) => {
@@ -1282,6 +1419,16 @@ async fn drive<P: Platform>(
                                 "files.manager" => {
                                     policy_file_transfer = Some(module.clone());
                                 }
+                                "media.camera" => {
+                                    if allow {
+                                        start_camera = true;
+                                    }
+                                }
+                                "input.gamepad" => {
+                                    if allow {
+                                        start_gamepad = true;
+                                    }
+                                }
                                 _ => {}
                             }
                         }
@@ -1311,6 +1458,8 @@ async fn drive<P: Platform>(
                     files,
                     &mut pending_files,
                     &mut file_transfer_notices,
+                    &mut peripherals,
+                    &mut snapshots,
                 )
                 .await?;
                 if end_session {
@@ -1358,6 +1507,40 @@ async fn drive<P: Platform>(
                     )
                     .await?;
                 }
+                if start_camera {
+                    let restricted = view_only || *policy.borrow();
+                    let effective = if restricted {
+                        SessionMode::ViewOnly
+                    } else {
+                        admitted.mode
+                    };
+                    peripherals
+                        .start_pending_camera_after_approval(
+                            out,
+                            platform,
+                            &mut snapshots,
+                            effective,
+                            &enforcer,
+                        )
+                        .await?;
+                }
+                if start_gamepad {
+                    let restricted = view_only || *policy.borrow();
+                    let effective = if restricted {
+                        SessionMode::ViewOnly
+                    } else {
+                        admitted.mode
+                    };
+                    peripherals
+                        .start_pending_gamepad_after_approval(
+                            out,
+                            platform,
+                            &mut snapshots,
+                            effective,
+                            &enforcer,
+                        )
+                        .await?;
+                }
                 if let Some(module) = policy_file_transfer {
                     let effective = if view_only || *policy.borrow() {
                         SessionMode::ViewOnly
@@ -1402,6 +1585,8 @@ async fn drive<P: Platform>(
                             files,
                             &mut pending_files,
                             &mut file_transfer_notices,
+                            &mut peripherals,
+                            &mut snapshots,
                         )
                         .await?;
                         if end_session {
@@ -1433,6 +1618,8 @@ async fn drive<P: Platform>(
                     files,
                     &mut pending_files,
                     &mut file_transfer_notices,
+                    &mut peripherals,
+                    &mut snapshots,
                 )
                 .await?;
                 if end_session {
@@ -1473,6 +1660,12 @@ async fn drive<P: Platform>(
         warn!(session_id, "can't withdraw capture approval at session end: {e}");
     }
     drop(waiting_mic);
+    if let Err(e) = peripherals
+        .end_session(out, platform, &mut snapshots)
+        .await
+    {
+        warn!(session_id, "can't release peripherals at session end: {e:#}");
+    }
     platform.revoke_input();
     platform.revoke_clipboard();
     if let Err(e) = mic.stop(platform, incoming).await {
@@ -1552,6 +1745,8 @@ async fn start_pending_terminal_requests(
 
 mod mic_grant;
 use mic_grant::{deny_mic_protection, start_pending_mic_after_approval};
+mod peripheral;
+use peripheral::PeripheralLifecycle;
 use super::streams::MicArrival;
 mod mic_protection;
 pub use mic_protection::MicProtection;
@@ -2004,6 +2199,8 @@ async fn apply_terminations<P: Platform>(
     files: Option<&crate::files::Files>,
     pending_files: &mut Option<PendingFiles>,
     file_transfer_notices: &mut FileTransferNotices,
+    peripherals: &mut PeripheralLifecycle,
+    snapshots: &mut SnapshotSupervisor,
 ) -> Result<()> {
     for termination in terminations {
         let module = termination.key.module.as_str();
@@ -2063,23 +2260,63 @@ async fn apply_terminations<P: Platform>(
             }
         } else {
             if module == "media.mic" {
+                let notice_state =
+                    if termination.exception == SnapshotExceptionKind::ApprovalExpired {
+                        crate::peripheral::APPROVAL_STATE_EXPIRED
+                    } else {
+                        crate::peripheral::APPROVAL_STATE_DENIED
+                    };
                 if let Some(request_id) = mic.pending.take() {
-                    let notice_state =
-                        if termination.exception == SnapshotExceptionKind::ApprovalExpired {
-                            3
-                        } else {
-                            2
-                        };
+                    let generation = mic
+                        .notice
+                        .and_then(|(notice_id, generation)| {
+                            (notice_id == request_id).then_some(generation)
+                        })
+                        .map(crate::peripheral::next_generation)
+                        .unwrap_or(2);
                     send_approval_notice(
                         out,
                         "media.mic",
                         termination.key.subsession_id,
                         0,
                         request_id,
-                        2,
+                        generation,
+                        notice_state,
+                    );
+                    mic.notice = None;
+                } else if let Some((request_id, generation)) = mic.notice.take() {
+                    send_approval_notice(
+                        out,
+                        "media.mic",
+                        termination.key.subsession_id,
+                        0,
+                        request_id,
+                        crate::peripheral::next_generation(generation),
                         notice_state,
                     );
                 }
+            }
+            if module == "media.camera" {
+                let notice_state =
+                    if termination.exception == SnapshotExceptionKind::ApprovalExpired {
+                        crate::peripheral::APPROVAL_STATE_EXPIRED
+                    } else {
+                        crate::peripheral::APPROVAL_STATE_DENIED
+                    };
+                peripherals
+                    .terminate_camera(out, platform, snapshots, notice_state)
+                    .await?;
+            }
+            if module == "input.gamepad" {
+                let notice_state =
+                    if termination.exception == SnapshotExceptionKind::ApprovalExpired {
+                        crate::peripheral::APPROVAL_STATE_EXPIRED
+                    } else {
+                        crate::peripheral::APPROVAL_STATE_DENIED
+                    };
+                peripherals
+                    .terminate_gamepad(out, platform, snapshots, notice_state)
+                    .await?;
             }
             if module == "clipboard.files" {
                 if let Some(pending) = pending_files.take() {
@@ -2193,6 +2430,9 @@ mod tests {
         mic_protection: Arc<Mutex<MicProtection>>,
         protection_during_open: Arc<Mutex<Option<MicProtection>>>,
         capture_target: Arc<Mutex<Option<(u8, u32)>>>,
+        camera_occupancy: Arc<Mutex<PeripheralOccupancy>>,
+        gamepad_occupancy: Arc<Mutex<PeripheralOccupancy>>,
+        privacy_revokes: Arc<Mutex<bool>>,
     }
 
     impl Acks for Log {
@@ -2250,7 +2490,47 @@ mod tests {
         fn capture_approval_target(&self) -> Option<(u8, u32)> {
             *self.capture_target.lock().unwrap()
         }
+        fn peripheral_occupancy(&self, module: &str) -> PeripheralOccupancy {
+            match module {
+                "media.camera" => *self.camera_occupancy.lock().unwrap(),
+                "input.gamepad" => *self.gamepad_occupancy.lock().unwrap(),
+                _ => PeripheralOccupancy::Free,
+            }
+        }
+        fn privacy_revokes_peripherals(&self) -> bool {
+            *self.privacy_revokes.lock().unwrap()
+        }
         async fn request(&mut self, req: Request) -> Result<()> {
+            match &req {
+                Request::Camera(0) => {
+                    *self.camera_occupancy.lock().unwrap() = PeripheralOccupancy::Free;
+                }
+                Request::Camera(_) => {
+                    let mut occupancy = self.camera_occupancy.lock().unwrap();
+                    if *occupancy == PeripheralOccupancy::Free {
+                        *occupancy = PeripheralOccupancy::InUse;
+                    }
+                }
+                Request::Input(events) => {
+                    if events
+                        .iter()
+                        .any(|event| matches!(event, InputEvent::Gamepad { .. }))
+                    {
+                        *self.gamepad_occupancy.lock().unwrap() = PeripheralOccupancy::InUse;
+                    }
+                    if events
+                        .iter()
+                        .any(|event| matches!(event, InputEvent::ReleaseAll))
+                    {
+                        *self.gamepad_occupancy.lock().unwrap() = PeripheralOccupancy::Free;
+                    }
+                }
+                Request::ViewOnly(true) => {
+                    *self.camera_occupancy.lock().unwrap() = PeripheralOccupancy::Free;
+                    *self.gamepad_occupancy.lock().unwrap() = PeripheralOccupancy::Free;
+                }
+                _ => {}
+            }
             if let Some(arbiter) = &self.arbiter
                 && matches!(req, Request::Mic(false) | Request::ViewOnly(true))
             {
@@ -2312,6 +2592,9 @@ mod tests {
         mic_protection: Arc<Mutex<MicProtection>>,
         protection_during_open: Arc<Mutex<Option<MicProtection>>>,
         capture_target: Arc<Mutex<Option<(u8, u32)>>>,
+        camera_occupancy: Arc<Mutex<PeripheralOccupancy>>,
+        gamepad_occupancy: Arc<Mutex<PeripheralOccupancy>>,
+        privacy_revokes: Arc<Mutex<bool>>,
         task: tokio::task::JoinHandle<Result<()>>,
     }
 
@@ -2428,6 +2711,9 @@ mod tests {
         let mic_protection = Arc::new(Mutex::new(MicProtection::Plain));
         let protection_during_open = Arc::new(Mutex::new(None));
         let capture_target = Arc::new(Mutex::new(None));
+        let camera_occupancy = Arc::new(Mutex::new(PeripheralOccupancy::Free));
+        let gamepad_occupancy = Arc::new(Mutex::new(PeripheralOccupancy::Free));
+        let privacy_revokes = Arc::new(Mutex::new(false));
         let mut incoming =
             ControllerReceiver::new(control_in, mpsc::channel(1).1, confirm_rx, express.clone());
         let mut platform = Fake {
@@ -2440,6 +2726,9 @@ mod tests {
             mic_protection: mic_protection.clone(),
             protection_during_open: protection_during_open.clone(),
             capture_target: capture_target.clone(),
+            camera_occupancy: camera_occupancy.clone(),
+            gamepad_occupancy: gamepad_occupancy.clone(),
+            privacy_revokes: privacy_revokes.clone(),
         };
         incoming.set_mic_protection_reader(platform.mic_protection_reader());
         let started_log = log.clone();
@@ -2486,6 +2775,9 @@ mod tests {
             mic_protection,
             protection_during_open,
             capture_target,
+            camera_occupancy,
+            gamepad_occupancy,
+            privacy_revokes,
             task,
         }
     }
@@ -2541,8 +2833,36 @@ mod tests {
             *self.capture_target.lock().unwrap() = target;
         }
 
+        fn set_camera_occupancy(&self, occupancy: PeripheralOccupancy) {
+            *self.camera_occupancy.lock().unwrap() = occupancy;
+        }
+
+        fn set_gamepad_occupancy(&self, occupancy: PeripheralOccupancy) {
+            *self.gamepad_occupancy.lock().unwrap() = occupancy;
+        }
+
+        fn set_privacy_revokes(&self, revokes: bool) {
+            *self.privacy_revokes.lock().unwrap() = revokes;
+        }
+
         async fn wake(&self) {
             self.events.send(0).await.unwrap();
+        }
+
+        /// Collects messages until `done` accepts everything received so far.
+        async fn collect_until(
+            &mut self,
+            mut done: impl FnMut(&[HostMsg]) -> bool,
+        ) -> Vec<HostMsg> {
+            let mut all = Vec::new();
+            for _ in 0..500 {
+                all.extend(self.received().await);
+                if done(&all) {
+                    return all;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            panic!("didn't get the expected messages: {all:?}");
         }
 
         /// `f`를 만족하는 메시지를 받을 때까지 기다리고, 그동안 받은 것을 모두 돌려준다.
@@ -7327,5 +7647,688 @@ mod tests {
                 && notice.surface == active.surface),
             "session end must withdraw the active capture approval: {ended:?}"
         );
+    }
+
+    fn with_peripheral_decision(
+        module: &'static str,
+        decision: Decision,
+    ) -> (Harness, Arc<EnforcementHub>) {
+        let hub = Arc::new(EnforcementHub::new());
+        let closure = decision;
+        let h = with_enforcement(
+            admitted(Admission::Known),
+            false,
+            Arc::new(move |_, name| {
+                if name == module {
+                    closure.clone()
+                } else {
+                    allow_unconstrained()
+                }
+            }),
+            Some(hub.clone()),
+            None,
+        );
+        (h, hub)
+    }
+
+    fn peripheral_notices_for(
+        messages: &[HostMsg],
+        extension_id: u16,
+    ) -> Vec<rete_proto::session::ApprovalNotice> {
+        messages
+            .iter()
+            .filter_map(|message| match message {
+                HostMsg::ApprovalNotice(notice) if notice.extension_id == extension_id => {
+                    Some(*notice)
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn occupancy_notices(
+        messages: &[HostMsg],
+        module: &str,
+    ) -> Vec<rete_proto::session::ApprovalNotice> {
+        let Some(request_id) = crate::peripheral::occupancy_request_id(module) else {
+            return Vec::new();
+        };
+        messages
+            .iter()
+            .filter_map(|message| match message {
+                HostMsg::ApprovalNotice(notice) if notice.request_id == request_id => {
+                    Some(*notice)
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn peripheral_refusal(messages: &[HostMsg], extension_id: u16, reason: ReasonCode) -> bool {
+        messages.iter().any(|message| {
+            matches!(
+                message,
+                HostMsg::ModuleRefusal(ModuleRefusal {
+                    extension_id: id,
+                    subsession_id: 0,
+                    terminal_id: 0,
+                    reason: wire,
+                }) if *id == extension_id && *wire == reason.as_u8()
+            )
+        })
+    }
+
+    fn gamepad_event() -> InputEvent {
+        InputEvent::Gamepad {
+            pad: 0,
+            buttons: 0x1000,
+            left_trigger: 0,
+            right_trigger: 0,
+            left_x: 0,
+            left_y: 0,
+            right_x: 0,
+            right_y: 0,
+        }
+    }
+
+    fn gamepad_input() -> ControllerMsg {
+        ControllerMsg::Input {
+            t: 0,
+            events: vec![gamepad_event()],
+        }
+    }
+
+    #[tokio::test]
+    async fn camera_pending_then_allow_reports_approval_occupancy_and_return() {
+        use rete_module::decision::{ApprovalRequest, Approver, ParamsHash, PeerKeyHash};
+        let deadline = unix_now() + 3600;
+        let approval = ApprovalRequest {
+            approver: Approver::HostUser,
+            module: rete_module::manifest::ModuleId::new("media.camera"),
+            peer: PeerKeyHash::zero(),
+            params_hash: ParamsHash::zero(),
+            expires_at: deadline,
+        };
+        let (mut h, hub) = with_peripheral_decision("media.camera", Decision::pending(approval));
+        h.confirm();
+        h.settle().await;
+        let _ = h.received().await;
+        h.log.take();
+        h.send(ControllerMsg::Camera { generation: 7 }).await;
+        let messages = h
+            .until(|message| {
+                matches!(message, HostMsg::ApprovalNotice(notice) if notice.extension_id == 3 && notice.state == 0)
+            })
+            .await;
+        let pending = peripheral_notices_for(&messages, 3)
+            .into_iter()
+            .find(|notice| notice.state == 0)
+            .expect("pending camera sends state 0");
+        assert_ne!(pending.request_id, [0; 16]);
+        assert_eq!(pending.subsession_id, 0);
+        assert_eq!(pending.terminal_id, 0);
+        assert_eq!(pending.approval_generation, 1);
+        assert!(
+            !h.log
+                .take()
+                .iter()
+                .any(|call| matches!(call, Call::Request(Request::Camera(7)))),
+            "pending camera must not start on the platform"
+        );
+
+        hub.send(EnforcementSignal::PolicyDecision {
+            session_id: Some(7),
+            module: "media.camera".to_owned(),
+            decision: allow_unconstrained(),
+            now: unix_now(),
+        });
+        let messages = h
+            .collect_until(|messages| {
+                peripheral_notices_for(messages, 3).iter().any(|notice| {
+                    notice.request_id == pending.request_id && notice.state == 1
+                }) && occupancy_notices(messages, "media.camera")
+                    .iter()
+                    .any(|notice| notice.state == 1)
+            })
+            .await;
+        let approved = peripheral_notices_for(&messages, 3)
+            .into_iter()
+            .find(|notice| notice.request_id == pending.request_id && notice.state == 1)
+            .expect("approved camera notice");
+        assert_eq!(approved.approval_generation, 2);
+        assert!(h.log.take().contains(&Call::Request(Request::Camera(7))));
+        let occupancy = occupancy_notices(&messages, "media.camera");
+        assert!(
+            occupancy.iter().any(|notice| notice.state == 1 && notice.approval_generation != 0),
+            "streaming camera must report in-use occupancy: {occupancy:?}"
+        );
+
+        h.send(ControllerMsg::Camera { generation: 0 }).await;
+        let messages = h
+            .collect_until(|messages| {
+                occupancy_notices(messages, "media.camera")
+                    .iter()
+                    .any(|notice| notice.state == 0)
+            })
+            .await;
+        assert!(!occupancy_notices(&messages, "media.camera").is_empty());
+        assert!(h.log.take().contains(&Call::Request(Request::Camera(0))));
+        drop(h.to_host);
+        assert!(h.task.await.unwrap().is_ok());
+    }
+
+    #[tokio::test]
+    async fn camera_busy_refuses_with_module_busy_and_reports_busy_occupancy() {
+        let (mut h, _hub) = with_peripheral_decision("media.camera", allow_unconstrained());
+        h.confirm();
+        h.settle().await;
+        let _ = h.received().await;
+        h.log.take();
+        h.set_camera_occupancy(PeripheralOccupancy::Busy);
+        h.send(ControllerMsg::Camera { generation: 5 }).await;
+        let messages = h
+            .until(|message| {
+                matches!(message, HostMsg::ApprovalNotice(notice) if notice.extension_id == 3 && crate::peripheral::is_occupancy_request_id("media.camera", &notice.request_id) && notice.state == 2)
+            })
+            .await;
+        assert!(peripheral_refusal(&messages, 3, ReasonCode::ModuleBusy));
+        let occupancy = occupancy_notices(&messages, "media.camera");
+        assert!(occupancy.iter().any(|notice| notice.state == 2));
+        let notices = peripheral_notices_for(&messages, 3);
+        assert!(!notices.iter().any(|notice| notice.state == 1));
+        assert!(h.log.take().contains(&Call::Request(Request::Camera(5))));
+        drop(h.to_host);
+        assert!(h.task.await.unwrap().is_ok());
+    }
+
+    #[tokio::test]
+    async fn camera_view_only_and_privacy_revoke_and_return() {
+        for privacy in [false, true] {
+            let (mut h, _hub) = with_peripheral_decision("media.camera", allow_unconstrained());
+            h.confirm();
+            h.settle().await;
+            let _ = h.received().await;
+            h.log.take();
+            h.send(ControllerMsg::Camera { generation: 4 }).await;
+            h.until(|message| {
+                matches!(message, HostMsg::ApprovalNotice(notice) if notice.extension_id == 3 && crate::peripheral::is_occupancy_request_id("media.camera", &notice.request_id) && notice.state == 1)
+            })
+            .await;
+            h.log.take();
+            let reason = if privacy {
+                h.set_privacy_revokes(true);
+                h.wake().await;
+                ReasonCode::PolicyDenied
+            } else {
+                h.policy.send_replace(true);
+                ReasonCode::SessionModeForbidden
+            };
+            let messages = h
+                .collect_until(|messages| {
+                    occupancy_notices(messages, "media.camera")
+                        .iter()
+                        .any(|notice| notice.state == 0)
+                        && peripheral_notices_for(messages, 3)
+                            .iter()
+                            .any(|notice| notice.state == 2)
+                        && peripheral_refusal(messages, 3, reason)
+                })
+                .await;
+            assert!(
+                peripheral_notices_for(&messages, 3)
+                    .iter()
+                    .any(|notice| notice.state == 2),
+                "privacy={privacy}: camera approval must revoke: {messages:?}"
+            );
+            assert!(
+                peripheral_refusal(&messages, 3, reason),
+                "privacy={privacy}: camera refusal reason: {messages:?}"
+            );
+            assert!(
+                h.log.take().contains(&Call::Request(Request::Camera(0))),
+                "privacy={privacy}: camera must be released on the platform"
+            );
+            drop(h.to_host);
+            assert!(h.task.await.unwrap().is_ok());
+        }
+    }
+
+    #[tokio::test]
+    async fn camera_session_end_releases_and_reports_returned_occupancy() {
+        let (mut h, _hub) = with_peripheral_decision("media.camera", allow_unconstrained());
+        h.confirm();
+        h.settle().await;
+        let _ = h.received().await;
+        h.log.take();
+        h.send(ControllerMsg::Camera { generation: 9 }).await;
+        h.until(|message| {
+            matches!(message, HostMsg::ApprovalNotice(notice) if notice.extension_id == 3 && crate::peripheral::is_occupancy_request_id("media.camera", &notice.request_id) && notice.state == 1)
+        })
+        .await;
+        h.log.take();
+        drop(h.to_host);
+        let result = tokio::time::timeout(Duration::from_secs(2), &mut h.task)
+            .await
+            .expect("session did not terminate")
+            .expect("session task panicked");
+        assert!(result.is_ok(), "session ended with error: {result:?}");
+        assert!(h.log.take().contains(&Call::Request(Request::Camera(0))));
+        let mut ended = Vec::new();
+        for _ in 0..200 {
+            ended.extend(
+                std::iter::from_fn(|| h.control.try_recv())
+                    .map(|b| framing::decode_known(&b[framing::PREFIX..]).unwrap()),
+            );
+            if occupancy_notices(&ended, "media.camera")
+                .iter()
+                .any(|notice| notice.state == 0)
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(
+            occupancy_notices(&ended, "media.camera")
+                .iter()
+                .any(|notice| notice.state == 0),
+            "session end must report returned camera occupancy: {ended:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn gamepad_pending_allow_forwards_occupancy_and_release_return() {
+        use rete_module::decision::{ApprovalRequest, Approver, ParamsHash, PeerKeyHash};
+        let deadline = unix_now() + 3600;
+        let approval = ApprovalRequest {
+            approver: Approver::HostUser,
+            module: rete_module::manifest::ModuleId::new("input.gamepad"),
+            peer: PeerKeyHash::zero(),
+            params_hash: ParamsHash::zero(),
+            expires_at: deadline,
+        };
+        let (mut h, hub) = with_peripheral_decision("input.gamepad", Decision::pending(approval));
+        h.confirm();
+        h.settle().await;
+        let _ = h.received().await;
+        h.log.take();
+        h.send(gamepad_input()).await;
+        let messages = h
+            .until(|message| {
+                matches!(message, HostMsg::ApprovalNotice(notice) if notice.extension_id == 4 && notice.state == 0)
+            })
+            .await;
+        let pending = peripheral_notices_for(&messages, 4)
+            .into_iter()
+            .find(|notice| notice.state == 0)
+            .expect("pending gamepad sends state 0");
+        assert_ne!(pending.request_id, [0; 16]);
+        assert!(
+            !h.log
+                .take()
+                .iter()
+                .any(|call| matches!(call, Call::Request(Request::Input(_)))),
+            "pending gamepad events must not reach the platform"
+        );
+
+        hub.send(EnforcementSignal::PolicyDecision {
+            session_id: Some(7),
+            module: "input.gamepad".to_owned(),
+            decision: allow_unconstrained(),
+            now: unix_now(),
+        });
+        let messages = h
+            .collect_until(|messages| {
+                peripheral_notices_for(messages, 4).iter().any(|notice| {
+                    notice.request_id == pending.request_id && notice.state == 1
+                }) && occupancy_notices(messages, "input.gamepad")
+                    .iter()
+                    .any(|notice| notice.state == 1)
+            })
+            .await;
+        assert!(
+            peripheral_notices_for(&messages, 4)
+                .iter()
+                .any(|notice| notice.request_id == pending.request_id && notice.state == 1 && notice.approval_generation == 2)
+        );
+        assert!(h.log.take().iter().any(|call| {
+            matches!(call, Call::Request(Request::Input(events)) if events.iter().any(is_gamepad_event))
+        }));
+        assert!(occupancy_notices(&messages, "input.gamepad")
+            .iter()
+            .any(|notice| notice.state == 1));
+
+        h.send(ControllerMsg::Input {
+            t: 0,
+            events: vec![InputEvent::ReleaseAll],
+        })
+        .await;
+        let messages = h
+            .collect_until(|messages| {
+                occupancy_notices(messages, "input.gamepad")
+                    .iter()
+                    .any(|notice| notice.state == 0)
+            })
+            .await;
+        assert!(occupancy_notices(&messages, "input.gamepad")
+            .iter()
+            .any(|notice| notice.state == 0));
+        assert!(h
+            .log
+            .take()
+            .contains(&Call::Request(Request::Input(vec![InputEvent::ReleaseAll]))));
+        drop(h.to_host);
+        assert!(h.task.await.unwrap().is_ok());
+    }
+
+    #[tokio::test]
+    async fn gamepad_deny_refuses_without_forwarding_and_policy_deny_revokes() {
+        let denied = with_peripheral_decision(
+            "input.gamepad",
+            Decision::deny(ReasonCode::PolicyDenied),
+        );
+        let (mut h, _hub) = denied;
+        h.confirm();
+        h.settle().await;
+        let _ = h.received().await;
+        h.log.take();
+        h.send(gamepad_input()).await;
+        let messages = h
+            .until(|message| matches!(message, HostMsg::ModuleRefusal(_)))
+            .await;
+        assert!(peripheral_refusal(&messages, 4, ReasonCode::PolicyDenied));
+        assert!(
+            !h.log
+                .take()
+                .iter()
+                .any(|call| matches!(call, Call::Request(Request::Input(_))))
+        );
+        drop(h.to_host);
+        assert!(h.task.await.unwrap().is_ok());
+
+        let (mut h, hub) = with_peripheral_decision("input.gamepad", allow_unconstrained());
+        h.confirm();
+        h.settle().await;
+        let _ = h.received().await;
+        h.log.take();
+        h.send(gamepad_input()).await;
+        h.until(|message| {
+            matches!(message, HostMsg::ApprovalNotice(notice) if notice.extension_id == 4 && crate::peripheral::is_occupancy_request_id("input.gamepad", &notice.request_id) && notice.state == 1)
+        })
+        .await;
+        h.log.take();
+        hub.send(EnforcementSignal::PolicyDecision {
+            session_id: Some(7),
+            module: "input.gamepad".to_owned(),
+            decision: Decision::deny(ReasonCode::PolicyDenied),
+            now: unix_now(),
+        });
+        let messages = h
+            .collect_until(|messages| {
+                occupancy_notices(messages, "input.gamepad")
+                    .iter()
+                    .any(|notice| notice.state == 0)
+                    && peripheral_notices_for(messages, 4)
+                        .iter()
+                        .any(|notice| notice.state == 2)
+                    && peripheral_refusal(messages, 4, ReasonCode::PolicyDenied)
+            })
+            .await;
+        assert!(peripheral_notices_for(&messages, 4)
+            .iter()
+            .any(|notice| notice.state == 2));
+        assert!(peripheral_refusal(&messages, 4, ReasonCode::PolicyDenied));
+        assert!(h
+            .log
+            .take()
+            .contains(&Call::Request(Request::Input(vec![InputEvent::ReleaseAll]))));
+        drop(h.to_host);
+        assert!(h.task.await.unwrap().is_ok());
+    }
+
+    #[tokio::test]
+    async fn gamepad_session_end_releases_and_reports_returned_occupancy() {
+        let (mut h, _hub) = with_peripheral_decision("input.gamepad", allow_unconstrained());
+        h.confirm();
+        h.settle().await;
+        let _ = h.received().await;
+        h.log.take();
+        h.send(gamepad_input()).await;
+        h.until(|message| {
+            matches!(message, HostMsg::ApprovalNotice(notice) if notice.extension_id == 4 && crate::peripheral::is_occupancy_request_id("input.gamepad", &notice.request_id) && notice.state == 1)
+        })
+        .await;
+        h.log.take();
+        drop(h.to_host);
+        let result = tokio::time::timeout(Duration::from_secs(2), &mut h.task)
+            .await
+            .expect("session did not terminate")
+            .expect("session task panicked");
+        assert!(result.is_ok(), "session ended with error: {result:?}");
+        assert!(h
+            .log
+            .take()
+            .contains(&Call::Request(Request::Input(vec![InputEvent::ReleaseAll]))));
+        let mut ended = Vec::new();
+        for _ in 0..200 {
+            ended.extend(
+                std::iter::from_fn(|| h.control.try_recv())
+                    .map(|b| framing::decode_known(&b[framing::PREFIX..]).unwrap()),
+            );
+            if occupancy_notices(&ended, "input.gamepad")
+                .iter()
+                .any(|notice| notice.state == 0)
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(
+            occupancy_notices(&ended, "input.gamepad")
+                .iter()
+                .any(|notice| notice.state == 0),
+            "session end must report returned gamepad occupancy: {ended:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn camera_device_failure_returns_occupancy_without_stale_active_state() {
+        let (mut h, _hub) = with_peripheral_decision("media.camera", allow_unconstrained());
+        h.confirm();
+        h.settle().await;
+        let _ = h.received().await;
+        h.log.take();
+        h.send(ControllerMsg::Camera { generation: 8 }).await;
+        h.collect_until(|messages| {
+            occupancy_notices(messages, "media.camera")
+                .iter()
+                .any(|notice| notice.state == 1)
+        })
+        .await;
+        h.log.take();
+        h.set_camera_occupancy(PeripheralOccupancy::Free);
+        h.wake().await;
+        let messages = h
+            .collect_until(|messages| {
+                occupancy_notices(messages, "media.camera")
+                    .iter()
+                    .any(|notice| notice.state == 0)
+            })
+            .await;
+        assert!(occupancy_notices(&messages, "media.camera")
+            .iter()
+            .any(|notice| notice.state == 0));
+        // Device failure is reported as a return without another platform stop.
+        assert!(!h.log.take().contains(&Call::Request(Request::Camera(0))));
+        drop(h.to_host);
+        assert!(h.task.await.unwrap().is_ok());
+    }
+
+    #[tokio::test]
+    async fn camera_and_gamepad_pending_approval_expiry_send_expired_notices_and_refusals() {
+        use rete_module::decision::{ApprovalRequest, Approver, ParamsHash, PeerKeyHash};
+        let deadline = unix_now() + 3600;
+        let approval = |module: &str| ApprovalRequest {
+            approver: Approver::HostUser,
+            module: rete_module::manifest::ModuleId::new(module),
+            peer: PeerKeyHash::zero(),
+            params_hash: ParamsHash::zero(),
+            expires_at: deadline,
+        };
+
+        let (mut camera, camera_hub) = with_peripheral_decision(
+            "media.camera",
+            Decision::pending(approval("media.camera")),
+        );
+        camera.confirm();
+        camera.settle().await;
+        let _ = camera.received().await;
+        camera.log.take();
+        camera.send(ControllerMsg::Camera { generation: 6 }).await;
+        let messages = camera
+            .until(|message| {
+                matches!(message, HostMsg::ApprovalNotice(notice) if notice.extension_id == 3 && notice.state == 0)
+            })
+            .await;
+        let pending = peripheral_notices_for(&messages, 3)
+            .into_iter()
+            .find(|notice| notice.state == 0)
+            .expect("pending camera notice");
+        camera_hub.send(EnforcementSignal::ApprovalExpired {
+            session_id: Some(7),
+            module: "media.camera".to_owned(),
+            now: deadline,
+        });
+        let messages = camera
+            .collect_until(|messages| {
+                peripheral_notices_for(messages, 3).iter().any(|notice| {
+                    notice.request_id == pending.request_id && notice.state == 3
+                }) && peripheral_refusal(messages, 3, ReasonCode::ApprovalDenied)
+            })
+            .await;
+        assert!(peripheral_notices_for(&messages, 3).iter().any(|notice| {
+            notice.request_id == pending.request_id && notice.state == 3
+        }));
+        assert!(peripheral_refusal(&messages, 3, ReasonCode::ApprovalDenied));
+        assert!(
+            !camera
+                .log
+                .take()
+                .iter()
+                .any(|call| matches!(call, Call::Request(Request::Camera(6))))
+        );
+        drop(camera.to_host);
+        assert!(camera.task.await.unwrap().is_ok());
+
+        let (mut gamepad, gamepad_hub) = with_peripheral_decision(
+            "input.gamepad",
+            Decision::pending(approval("input.gamepad")),
+        );
+        gamepad.confirm();
+        gamepad.settle().await;
+        let _ = gamepad.received().await;
+        gamepad.log.take();
+        gamepad.send(gamepad_input()).await;
+        let messages = gamepad
+            .until(|message| {
+                matches!(message, HostMsg::ApprovalNotice(notice) if notice.extension_id == 4 && notice.state == 0)
+            })
+            .await;
+        let pending = peripheral_notices_for(&messages, 4)
+            .into_iter()
+            .find(|notice| notice.state == 0)
+            .expect("pending gamepad notice");
+        gamepad_hub.send(EnforcementSignal::ApprovalExpired {
+            session_id: Some(7),
+            module: "input.gamepad".to_owned(),
+            now: deadline,
+        });
+        let messages = gamepad
+            .collect_until(|messages| {
+                peripheral_notices_for(messages, 4).iter().any(|notice| {
+                    notice.request_id == pending.request_id && notice.state == 3
+                }) && peripheral_refusal(messages, 4, ReasonCode::ApprovalDenied)
+            })
+            .await;
+        assert!(peripheral_notices_for(&messages, 4).iter().any(|notice| {
+            notice.request_id == pending.request_id && notice.state == 3
+        }));
+        assert!(peripheral_refusal(&messages, 4, ReasonCode::ApprovalDenied));
+        assert!(
+            !gamepad
+                .log
+                .take()
+                .iter()
+                .any(|call| matches!(call, Call::Request(Request::Input(_))))
+        );
+        drop(gamepad.to_host);
+        assert!(gamepad.task.await.unwrap().is_ok());
+    }
+
+    #[tokio::test]
+    async fn mic_occupancy_reports_in_use_busy_and_free_across_sessions() {
+        let hub = Arc::new(EnforcementHub::new());
+        let decisions = Arc::new(allow_decisions);
+        let intro = admitted(Admission::Known);
+        let mut first = with_enforcement_session(7, intro.clone(), decisions.clone(), Some(hub.clone()));
+        let mut second = with_enforcement_session(8, intro, decisions, Some(hub.clone()));
+        for h in [&mut first, &mut second] {
+            h.confirm();
+            h.settle().await;
+            let _ = h.received().await;
+            h.log.take();
+        }
+        first.send(ControllerMsg::Mic { enabled: true }).await;
+        first
+            .collect_until(|messages| {
+                occupancy_notices(messages, "media.mic")
+                    .iter()
+                    .any(|notice| notice.state == 1)
+            })
+            .await;
+        assert!(first
+            .log
+            .take()
+            .contains(&Call::Request(Request::Mic(true))));
+
+        second.send(ControllerMsg::Mic { enabled: true }).await;
+        let messages = second
+            .collect_until(|messages| {
+                occupancy_notices(messages, "media.mic")
+                    .iter()
+                    .any(|notice| notice.state == 2)
+                    && peripheral_refusal(messages, 2, ReasonCode::ModuleBusy)
+            })
+            .await;
+        assert!(peripheral_refusal(&messages, 2, ReasonCode::ModuleBusy));
+        assert!(occupancy_notices(&messages, "media.mic")
+            .iter()
+            .any(|notice| notice.state == 2));
+        assert!(
+            !second
+                .log
+                .take()
+                .contains(&Call::Request(Request::Mic(true)))
+        );
+
+        first.send(ControllerMsg::Mic { enabled: false }).await;
+        first
+            .collect_until(|messages| {
+                occupancy_notices(messages, "media.mic")
+                    .iter()
+                    .any(|notice| notice.state == 0)
+            })
+            .await;
+        second.wake().await;
+        second
+            .collect_until(|messages| {
+                occupancy_notices(messages, "media.mic")
+                    .iter()
+                    .any(|notice| notice.state == 0)
+            })
+            .await;
+        drop(first.to_host);
+        drop(second.to_host);
+        assert!(first.task.await.unwrap().is_ok());
+        assert!(second.task.await.unwrap().is_ok());
     }
 }

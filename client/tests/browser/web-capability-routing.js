@@ -90,6 +90,9 @@ class FixtureSocket {
       this.channels.set(next, ch);
       reply({ sid: next, resume: null, hostKey: null, safety: null, hostName: hello.hostname, hostOs: hello.os });
       this.event(next, hello);
+      for (const module of ["media.mic", "media.camera", "input.gamepad"]) {
+        this.event(next, { type: "peripheral", module, approval: "approved", occupancy: "free", revoked: false });
+      }
       if (application) this.event(next, applications("choose", [windowItem]));
       return;
     }

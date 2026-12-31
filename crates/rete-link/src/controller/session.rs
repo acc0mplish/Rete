@@ -21,6 +21,13 @@ use bytes::Bytes;
 use quinn::SendStream;
 use rete_proto::media::{self, VideoHeader};
 use rete_proto::capability::CaptureApprovalNotice;
+use crate::peripheral::{
+    APPROVAL_STATE_APPROVED, APPROVAL_STATE_DENIED, APPROVAL_STATE_EXPIRED, APPROVAL_STATE_PENDING,
+    PERIPHERAL_CAMERA, PERIPHERAL_GAMEPAD, PERIPHERAL_MIC, PeripheralOccupancy,
+    is_any_occupancy_request_id, is_foreign_request_id, is_occupancy_request_id,
+    module_for_extension_id,
+};
+use rete_module::reason::ReasonCode;
 use rete_proto::session::{
     AppWindow, ApplicationState, ByeReason, Codec, ControllerDatagram, ControllerMsg, DirectOffer,
     DisplayInfo, ExtensionState, GamepadSupport, HostMsg, MAX_GAMEPADS, MicState, Notice, Platform,
@@ -370,6 +377,15 @@ pub enum SessionEvent {
         display: u8,
         surface: u32,
         grant: u16,
+    },
+    /// Real host-issued peripheral approval, occupancy, and return state for
+    /// one module of the current connection. UI-only JSON; clients discard it
+    /// on malformed payload, revocation, reconnect, or session end.
+    Peripheral {
+        module: &'static str,
+        approval: &'static str,
+        occupancy: &'static str,
+        revoked: bool,
     },
     /// 被控端现在能不能接本机的麦克风（见 [`super`] 的"麦克风"）：会话开始时一次，之后有变化再来。
     /// 被控端不支持（版本旧）时不会有。`detail`：出错时给排查问题用的技术信息（英文）
@@ -877,6 +893,266 @@ impl CaptureApprovals {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PeripheralApproval {
+    None,
+    Pending,
+    Approved,
+    Denied,
+    Expired,
+    Revoked,
+}
+
+impl PeripheralApproval {
+    const fn event_name(self) -> &'static str {
+        match self {
+            PeripheralApproval::None => "none",
+            PeripheralApproval::Pending => "pending",
+            PeripheralApproval::Approved => "approved",
+            PeripheralApproval::Denied => "denied",
+            PeripheralApproval::Expired => "expired",
+            PeripheralApproval::Revoked => "revoked",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PeripheralEntry {
+    approval: PeripheralApproval,
+    occupancy: PeripheralOccupancy,
+    revoked: bool,
+    request_id: Option<[u8; 16]>,
+}
+
+impl Default for PeripheralEntry {
+    fn default() -> Self {
+        Self {
+            approval: PeripheralApproval::None,
+            occupancy: PeripheralOccupancy::Free,
+            revoked: false,
+            request_id: None,
+        }
+    }
+}
+
+fn peripheral_module_index(module: &str) -> Option<usize> {
+    match module {
+        PERIPHERAL_MIC => Some(0),
+        PERIPHERAL_CAMERA => Some(1),
+        PERIPHERAL_GAMEPAD => Some(2),
+        _ => None,
+    }
+}
+
+/// Tracks real host-issued peripheral approval and occupancy state for one
+/// connection. Foreign or malformed notices/refusals are ignored; state is
+/// only emitted to the UI when its visible fields change.
+#[derive(Default)]
+struct PeripheralTracker {
+    entries: [PeripheralEntry; 3],
+}
+
+impl PeripheralTracker {
+    fn event(module: &'static str, entry: PeripheralEntry) -> SessionEvent {
+        SessionEvent::Peripheral {
+            module,
+            approval: entry.approval.event_name(),
+            occupancy: entry.occupancy.event_name(),
+            revoked: entry.revoked,
+        }
+    }
+
+    fn store(
+        &mut self,
+        module: &'static str,
+        index: usize,
+        next: PeripheralEntry,
+    ) -> Option<SessionEvent> {
+        let old = self.entries[index];
+        if old == next {
+            return None;
+        }
+        self.entries[index] = next;
+        if old.approval == next.approval
+            && old.occupancy == next.occupancy
+            && old.revoked == next.revoked
+        {
+            return None;
+        }
+        Some(Self::event(module, next))
+    }
+
+    fn handle_notice(
+        &mut self,
+        notice: &rete_proto::session::ApprovalNotice,
+    ) -> Option<SessionEvent> {
+        let module = module_for_extension_id(notice.extension_id)?;
+        if notice.subsession_id != 0 || notice.terminal_id != 0 || notice.approval_generation == 0 {
+            return None;
+        }
+        if notice.request_id == [0u8; 16] {
+            return None;
+        }
+        let index = peripheral_module_index(module)?;
+        let old = self.entries[index];
+        if is_occupancy_request_id(module, &notice.request_id) {
+            let occupancy = PeripheralOccupancy::from_wire_state(notice.state)?;
+            let mut next = old;
+            next.occupancy = occupancy;
+            if occupancy == PeripheralOccupancy::InUse {
+                next.revoked = false;
+            }
+            return self.store(module, index, next);
+        }
+        if is_any_occupancy_request_id(&notice.request_id)
+            || is_foreign_request_id(&notice.request_id)
+        {
+            return None;
+        }
+        let state = notice.state;
+        if state > APPROVAL_STATE_EXPIRED {
+            return None;
+        }
+        let mut next = old;
+        match state {
+            APPROVAL_STATE_PENDING => {
+                next.approval = PeripheralApproval::Pending;
+                next.revoked = false;
+                next.request_id = Some(notice.request_id);
+            }
+            APPROVAL_STATE_APPROVED => {
+                next.approval = PeripheralApproval::Approved;
+                next.revoked = false;
+                next.request_id = Some(notice.request_id);
+            }
+            APPROVAL_STATE_DENIED => {
+                if matches!(
+                    old.approval,
+                    PeripheralApproval::Approved | PeripheralApproval::Revoked
+                ) {
+                    next.approval = PeripheralApproval::Revoked;
+                    next.revoked = true;
+                } else {
+                    next.approval = PeripheralApproval::Denied;
+                    next.revoked = false;
+                }
+                if old.occupancy == PeripheralOccupancy::InUse {
+                    next.occupancy = PeripheralOccupancy::Free;
+                }
+                next.request_id = None;
+            }
+            APPROVAL_STATE_EXPIRED => {
+                next.approval = PeripheralApproval::Expired;
+                next.revoked = false;
+                if old.occupancy == PeripheralOccupancy::InUse {
+                    next.occupancy = PeripheralOccupancy::Free;
+                }
+                next.request_id = None;
+            }
+            _ => return None,
+        }
+        self.store(module, index, next)
+    }
+
+    fn handle_refusal(
+        &mut self,
+        refusal: &rete_proto::session::ModuleRefusal,
+    ) -> Option<SessionEvent> {
+        let module = module_for_extension_id(refusal.extension_id)?;
+        if refusal.subsession_id != 0 || refusal.terminal_id != 0 {
+            return None;
+        }
+        let index = peripheral_module_index(module)?;
+        let old = self.entries[index];
+        let mut next = old;
+        let reason = ReasonCode::from_u8(refusal.reason);
+        let busy = matches!(reason, Some(ReasonCode::ModuleBusy));
+        if old.approval == PeripheralApproval::Expired
+            && matches!(reason, Some(ReasonCode::ApprovalDenied))
+        {
+            // Expired approval notices are followed by a parallel refusal; keep
+            // the more specific expired state visible to the UI.
+            next.approval = PeripheralApproval::Expired;
+            next.revoked = false;
+        } else if matches!(
+            old.approval,
+            PeripheralApproval::Approved | PeripheralApproval::Revoked
+        ) {
+            next.approval = PeripheralApproval::Revoked;
+            next.revoked = true;
+        } else {
+            next.approval = PeripheralApproval::Denied;
+            next.revoked = false;
+        }
+        next.occupancy = if busy {
+            PeripheralOccupancy::Busy
+        } else {
+            PeripheralOccupancy::Free
+        };
+        next.request_id = None;
+        self.store(module, index, next)
+    }
+
+    fn handle_cancel(
+        &mut self,
+        cancel: &rete_proto::session::ApprovalCancel,
+    ) -> Option<SessionEvent> {
+        let module = module_for_extension_id(cancel.extension_id)?;
+        let index = peripheral_module_index(module)?;
+        let old = self.entries[index];
+        if cancel.request_id != [0u8; 16]
+            && !old.request_id.is_some_and(|id| id == cancel.request_id)
+        {
+            return None;
+        }
+        if old.approval == PeripheralApproval::None
+            && old.request_id.is_none()
+            && old.occupancy == PeripheralOccupancy::Free
+        {
+            return None;
+        }
+        let mut next = old;
+        if matches!(
+            old.approval,
+            PeripheralApproval::Approved | PeripheralApproval::Revoked
+        ) {
+            next.approval = PeripheralApproval::Revoked;
+            next.revoked = true;
+        } else {
+            next.approval = PeripheralApproval::Denied;
+            next.revoked = false;
+        }
+        if old.occupancy == PeripheralOccupancy::InUse {
+            next.occupancy = PeripheralOccupancy::Free;
+        }
+        next.request_id = None;
+        self.store(module, index, next)
+    }
+
+    fn observe_camera(
+        &mut self,
+        state: rete_proto::session::CameraState,
+    ) -> Option<SessionEvent> {
+        use rete_proto::session::CameraState;
+        let occupancy = match state {
+            CameraState::Busy => PeripheralOccupancy::Busy,
+            CameraState::Ready | CameraState::Streaming => PeripheralOccupancy::InUse,
+            CameraState::Failed
+            | CameraState::NoDriver
+            | CameraState::NoPermission
+            | CameraState::Unsupported
+            | CameraState::Available => PeripheralOccupancy::Free,
+        };
+        let index = peripheral_module_index(PERIPHERAL_CAMERA)?;
+        let mut next = self.entries[index];
+        next.occupancy = occupancy;
+        if occupancy == PeripheralOccupancy::InUse {
+            next.revoked = false;
+        }
+        self.store(PERIPHERAL_CAMERA, index, next)
+    }
+}
+
 /// Manifest-declared datagram rate cap for `media.mic`, in datagrams per second.
 fn media_mic_datagram_rate_cap() -> Option<u32> {
     rete_module::manifest::catalog::max_datagram_rate_per_sec("media.mic")
@@ -1040,6 +1316,7 @@ pub(super) async fn run(
         let mut path_announced = false;
         let mut file_transfer_approvals = FileTransferApprovals::default();
         let mut capture_approvals = CaptureApprovals::default();
+        let mut peripheral_tracker = PeripheralTracker::default();
         // 每个终端被拆开的半个 UTF-8 字符（见 utf8_chunk）
         let mut partial: std::collections::HashMap<u32, Vec<u8>> = Default::default();
         loop {
@@ -1292,6 +1569,11 @@ pub(super) async fn run(
                     if !control_tx.view_only() && state.is_known() {
                         camera.status(generation, state);
                         let _ = out.event(SessionEvent::Camera { generation, state });
+                        if generation != 0
+                            && let Some(event) = peripheral_tracker.observe_camera(state)
+                        {
+                            let _ = out.event(event);
+                        }
                     }
                 }
                 HostMsg::Mic { state, detail } => {
@@ -1465,6 +1747,9 @@ pub(super) async fn run(
                     } else if Some(refusal.extension_id) == media_camera_extension_id() {
                         camera.request(0);
                     }
+                    if let Some(event) = peripheral_tracker.handle_refusal(&refusal) {
+                        let _ = out.event(event);
+                    }
                 }
                 HostMsg::ApprovalNotice(notice) => {
                     if let Some(event) = file_transfer_approvals.handle(&notice) {
@@ -1473,10 +1758,16 @@ pub(super) async fn run(
                     if let Some(event) = capture_approvals.handle(&notice) {
                         let _ = out.event(event);
                     }
+                    if let Some(event) = peripheral_tracker.handle_notice(&notice) {
+                        let _ = out.event(event);
+                    }
                 }
-                HostMsg::ModuleBulk(_)
-                | HostMsg::CapabilityUpdate(_)
-                | HostMsg::ApprovalCancel(_) => {}
+                HostMsg::ModuleBulk(_) | HostMsg::CapabilityUpdate(_) => {}
+                HostMsg::ApprovalCancel(cancel) => {
+                    if let Some(event) = peripheral_tracker.handle_cancel(&cancel) {
+                        let _ = out.event(event);
+                    }
+                }
             }
         }
         #[allow(unreachable_code)]
@@ -2389,5 +2680,181 @@ mod tests {
             let event = approvals.handle(&revoke).expect("withdrawal emits an event");
             assert_eq!(serde_json::to_value(event).unwrap()["approved"], json!(false));
         }
+    }
+
+    fn peripheral_approval_notice(
+        extension_id: u16,
+        request_id: [u8; 16],
+        generation: u16,
+        state: u8,
+    ) -> rete_proto::session::ApprovalNotice {
+        rete_proto::session::ApprovalNotice {
+            request_id,
+            extension_id,
+            subsession_id: 0,
+            approval_generation: generation,
+            terminal_id: 0,
+            state,
+        }
+    }
+
+    #[test]
+    fn peripheral_tracker_emits_pending_approved_denied_expired_and_revoked() {
+        use serde_json::json;
+        let mut tracker = PeripheralTracker::default();
+        let request = [7u8; 16];
+        let event = tracker
+            .handle_notice(&peripheral_approval_notice(2, request, 1, 0))
+            .expect("pending mic emits");
+        assert_eq!(
+            serde_json::to_value(event).unwrap(),
+            json!({"type": "peripheral", "module": "media.mic", "approval": "pending", "occupancy": "free", "revoked": false})
+        );
+        assert!(tracker.handle_notice(&peripheral_approval_notice(2, request, 1, 0)).is_none());
+        let event = tracker
+            .handle_notice(&peripheral_approval_notice(2, request, 2, 1))
+            .expect("approved mic emits");
+        assert_eq!(serde_json::to_value(event).unwrap()["approval"], json!("approved"));
+        let event = tracker
+            .handle_notice(&peripheral_approval_notice(2, request, 3, 2))
+            .expect("revoked mic emits");
+        assert_eq!(
+            serde_json::to_value(event).unwrap(),
+            json!({"type": "peripheral", "module": "media.mic", "approval": "revoked", "occupancy": "free", "revoked": true})
+        );
+
+        let pending_request = [8u8; 16];
+        tracker.handle_notice(&peripheral_approval_notice(3, pending_request, 1, 0));
+        let event = tracker
+            .handle_notice(&peripheral_approval_notice(3, pending_request, 2, 2))
+            .expect("denied camera emits");
+        assert_eq!(serde_json::to_value(event).unwrap()["approval"], json!("denied"));
+        assert_eq!(serde_json::to_value(event).unwrap()["revoked"], json!(false));
+
+        let expiry_request = [9u8; 16];
+        tracker.handle_notice(&peripheral_approval_notice(4, expiry_request, 1, 0));
+        let event = tracker
+            .handle_notice(&peripheral_approval_notice(4, expiry_request, 2, 3))
+            .expect("expired gamepad emits");
+        assert_eq!(serde_json::to_value(event).unwrap()["approval"], json!("expired"));
+        // The parallel refusal for the same expiry must not downgrade it to denied.
+        assert!(
+            tracker
+                .handle_refusal(&routable_peripheral_refusal(4, ReasonCode::ApprovalDenied))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn peripheral_tracker_reports_occupancy_busy_and_release() {
+        use serde_json::json;
+        let mut tracker = PeripheralTracker::default();
+        let occupancy = |extension_id: u16, state: u8| {
+            crate::peripheral::occupancy_notice(
+                crate::peripheral::module_for_extension_id(extension_id).unwrap(),
+                1,
+                PeripheralOccupancy::from_wire_state(state).unwrap(),
+            )
+            .unwrap()
+        };
+        let event = tracker
+            .handle_notice(&occupancy(3, 1))
+            .expect("camera in-use emits");
+        assert_eq!(
+            serde_json::to_value(event).unwrap(),
+            json!({"type": "peripheral", "module": "media.camera", "approval": "none", "occupancy": "self", "revoked": false})
+        );
+        assert!(tracker.handle_notice(&occupancy(3, 1)).is_none());
+        let event = tracker
+            .handle_notice(&occupancy(3, 0))
+            .expect("camera return emits");
+        assert_eq!(serde_json::to_value(event).unwrap()["occupancy"], json!("free"));
+
+        let busy = routable_peripheral_refusal(4, ReasonCode::ModuleBusy);
+        let event = tracker
+            .handle_refusal(&busy)
+            .expect("busy gamepad refusal emits");
+        assert_eq!(
+            serde_json::to_value(event).unwrap(),
+            json!({"type": "peripheral", "module": "input.gamepad", "approval": "denied", "occupancy": "other", "revoked": false})
+        );
+        assert!(tracker.handle_refusal(&busy).is_none());
+    }
+
+    fn routable_peripheral_refusal(
+        extension_id: u16,
+        reason: ReasonCode,
+    ) -> rete_proto::session::ModuleRefusal {
+        rete_proto::session::ModuleRefusal {
+            extension_id,
+            subsession_id: 0,
+            terminal_id: 0,
+            reason: reason.as_u8(),
+        }
+    }
+
+    #[test]
+    fn peripheral_tracker_ignores_foreign_and_malformed_and_handles_cancel() {
+        use serde_json::json;
+        let mut tracker = PeripheralTracker::default();
+        let mic_request = [11u8; 16];
+        tracker.handle_notice(&peripheral_approval_notice(2, mic_request, 1, 0));
+        // Foreign channels and malformed payloads are ignored.
+        let mut file_transfer_id = [0x46; 16];
+        file_transfer_id[15] = 1;
+        assert!(tracker.handle_notice(&peripheral_approval_notice(1003, file_transfer_id, 1, 1)).is_none());
+        assert!(tracker.handle_notice(&peripheral_approval_notice(2, file_transfer_id, 1, 1)).is_none());
+        let capture_id = *b"RETE-CAP\0\0\0\0\0\0\0\0";
+        assert!(tracker.handle_notice(&peripheral_approval_notice(2, capture_id, 1, 1)).is_none());
+        assert!(tracker.handle_notice(&peripheral_approval_notice(3, [0; 16], 1, 1)).is_none());
+        assert!(tracker.handle_notice(&peripheral_approval_notice(2, [12u8; 16], 0, 1)).is_none());
+        assert!(tracker.handle_notice(&peripheral_approval_notice(2, [12u8; 16], 1, 9)).is_none());
+        let mut wrong_terminal = peripheral_approval_notice(2, mic_request, 2, 1);
+        wrong_terminal.terminal_id = 1;
+        assert!(tracker.handle_notice(&wrong_terminal).is_none());
+        let mut wrong_subsession = peripheral_approval_notice(2, mic_request, 2, 1);
+        wrong_subsession.subsession_id = 1;
+        assert!(tracker.handle_notice(&wrong_subsession).is_none());
+        assert!(tracker.handle_refusal(&routable_peripheral_refusal(12, ReasonCode::PolicyDenied)).is_none());
+        let mut wrong_refusal = routable_peripheral_refusal(2, ReasonCode::PolicyDenied);
+        wrong_refusal.terminal_id = 1;
+        assert!(tracker.handle_refusal(&wrong_refusal).is_none());
+
+        // A foreign request id must not cancel the tracked pending request.
+        let foreign_cancel = rete_proto::session::ApprovalCancel {
+            request_id: [99u8; 16],
+            extension_id: 2,
+        };
+        assert!(tracker.handle_cancel(&foreign_cancel).is_none());
+        let cancel = rete_proto::session::ApprovalCancel {
+            request_id: mic_request,
+            extension_id: 2,
+        };
+        let event = tracker.handle_cancel(&cancel).expect("cancel emits");
+        assert_eq!(serde_json::to_value(event).unwrap()["approval"], json!("denied"));
+        assert!(tracker.handle_cancel(&cancel).is_none());
+        // All-zero cancels every pending request of that module.
+        tracker.handle_notice(&peripheral_approval_notice(3, [13u8; 16], 1, 0));
+        let all = rete_proto::session::ApprovalCancel {
+            request_id: [0u8; 16],
+            extension_id: 3,
+        };
+        let event = tracker.handle_cancel(&all).expect("all-zero cancel emits");
+        assert_eq!(serde_json::to_value(event).unwrap()["module"], json!("media.camera"));
+    }
+
+    #[test]
+    fn peripheral_camera_state_observes_busy_and_return() {
+        use serde_json::json;
+        let mut tracker = PeripheralTracker::default();
+        assert!(tracker.observe_camera(rete_proto::session::CameraState::Busy).is_some());
+        let event = tracker
+            .observe_camera(rete_proto::session::CameraState::Ready)
+            .expect("ready clears busy");
+        assert_eq!(serde_json::to_value(event).unwrap()["occupancy"], json!("self"));
+        let event = tracker
+            .observe_camera(rete_proto::session::CameraState::Failed)
+            .expect("failure returns occupancy");
+        assert_eq!(serde_json::to_value(event).unwrap()["occupancy"], json!("free"));
     }
 }

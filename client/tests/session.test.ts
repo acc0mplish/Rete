@@ -1427,6 +1427,7 @@ test("USB 视频：仅本机能启动摄像头；无读者不采集，旧代和�
   const s = h.create("desktop");
   s.view.setScreenOutput = (gen: number) => h.calls.push(["screen", gen]);
   Object.assign(s, { state: "live", sid: 7, foreground: true });
+  s.onEvent({ type: "peripheral", module: "media.camera", approval: "approved", occupancy: "free", revoked: false });
   const status = (generation: number, state: string) => s.onEvent({ type: "camera", generation, state });
   status(1, "streaming");
   s.setCameraEnabled(true);
@@ -2019,6 +2020,7 @@ test("手柄：对方说了能不能接、正在查看并可以操作时才交�
     input: { enqueue: (events: any[], urgent: boolean) => sent.push([plain(events), urgent]), releaseAll() {}, interactive: false },
     layout() {},
   });
+  s.onEvent({ type: "peripheral", module: "input.gamepad", approval: "approved", occupancy: "free", revoked: false });
   const hub = () => h.calls.filter((c) => Array.isArray(c) && ["claim", "release", "resync"].includes(c[0])).map((c) => c[0]);
   const press = [{ type: "gamepad", pad: 0, buttons: 0x1000 }];
 
@@ -2154,6 +2156,7 @@ test("Capture stops and closes once when the selected microphone is withdrawn by
       },
     });
     delete s.syncMic;
+    s.onEvent({ type: "peripheral", module: "media.mic", approval: "approved", occupancy: "self", revoked: false });
     const mics = () => h.calls.filter((c) => Array.isArray(c) && c[0] === "mic").map((c) => c[2]);
     s.setMicDeviceId("usb-mic");
     assert.equal(s.micDeviceId, "usb-mic");
@@ -2203,6 +2206,7 @@ test("Selected microphone withdrawn before ready also clears selection; initial 
       },
     });
     delete s.syncMic;
+    s.onEvent({ type: "peripheral", module: "media.mic", approval: "approved", occupancy: "self", revoked: false });
     const mics = () => h.calls.filter((c) => Array.isArray(c) && c[0] === "mic").map((c) => c[2]);
     s.setMicDeviceId("usb-mic");
     s.setMicEnabled(true);
@@ -2236,6 +2240,7 @@ test("Selected microphone withdrawn before ready also clears selection; initial 
       },
     });
     delete s.syncMic;
+    s.onEvent({ type: "peripheral", module: "media.mic", approval: "approved", occupancy: "self", revoked: false });
     const mics = () => h.calls.filter((c) => Array.isArray(c) && c[0] === "mic").map((c) => c[2]);
     s.setMicDeviceId("usb-mic");
     s.setMicEnabled(true);
@@ -2264,6 +2269,7 @@ test("Selected microphone withdrawn before ready also clears selection; initial 
       },
     });
     delete s.syncMic;
+    s.onEvent({ type: "peripheral", module: "media.mic", approval: "approved", occupancy: "self", revoked: false });
     const mics = () => h.calls.filter((c) => Array.isArray(c) && c[0] === "mic").map((c) => c[2]);
     s.setMicEnabled(true);
     assert.deepEqual(capture, ["start"]);
@@ -3197,4 +3203,135 @@ test("对方电脑被标记成 Windows To Go 的提示：不盖住别的提示�
   other.onEvent({ type: "notice", notice: { kind: "noDisplays" } });
   other.onEvent({ type: "notice", notice: { kind: "windowsToGo" } });
   assert.equal(other.notice?.kind, "noDisplays");
+});
+
+test("peripheral events parse real host state and fail closed on malformed payloads", () => {
+  const h = sessionHarness();
+  const s = h.session;
+  assert.equal(s.peripheral, null);
+  s.onEvent({ type: "peripheral", module: "media.mic", approval: "pending", occupancy: "free", revoked: false });
+  assert.deepEqual(plain(s.peripheral["media.mic"]), {
+    module: "media.mic", approval: "pending", occupancy: "free", revoked: false,
+  });
+  s.onEvent({ type: "peripheral", module: "media.camera", approval: "denied", occupancy: "other", revoked: false });
+  assert.equal(s.peripheral["media.camera"].occupancy, "other");
+  s.onEvent({ type: "peripheral", module: "input.gamepad", approval: "revoked", occupancy: "free", revoked: true });
+  assert.equal(s.peripheral["input.gamepad"].revoked, true);
+  // Malformed or foreign payloads clear state instead of keeping a stale approval.
+  for (const malformed of [
+    { type: "peripheral", module: "media.mic", approval: "bogus", occupancy: "free", revoked: false },
+    { type: "peripheral", module: "media.screen", approval: "approved", occupancy: "free", revoked: false },
+    { type: "peripheral", module: "media.mic", approval: "approved", occupancy: "free", revoked: "no" },
+    { type: "peripheral", module: "media.mic", approval: "approved", occupancy: "busy", revoked: false },
+  ]) {
+    s.onEvent({ type: "peripheral", module: "media.mic", approval: "approved", occupancy: "self", revoked: false });
+    assert.ok(s.peripheral);
+    s.onEvent(malformed);
+    assert.equal(s.peripheral, null);
+  }
+});
+
+test("microphone capture waits for approval and releases on revoke and reconnect", () => {
+  const h = sessionHarness();
+  const s = h.create("desktop");
+  const capture: string[] = [];
+  Object.assign(s, {
+    sid: 7, state: "live", mode: "desktop", foreground: true, hostPlatform: "windows",
+    closedReason: null, micState: "ready", micDetail: null, micError: null, micDevice: null,
+    micEnabled: false, micOn: false, micCapturing: false,
+  });
+  s.mic = { async start() { capture.push("start"); }, stop() { capture.push("stop"); } };
+  const micCommands = () => h.calls.filter((c) => Array.isArray(c) && c[0] === "mic").map((c) => c[2]);
+  s.setMicEnabled(true);
+  assert.deepEqual(micCommands(), [true]);
+  assert.deepEqual(capture, []);
+  assert.equal(s.micLive, false);
+  // Pending approval keeps the request alive without starting local capture.
+  s.onEvent({ type: "peripheral", module: "media.mic", approval: "pending", occupancy: "free", revoked: false });
+  assert.equal(s.micEnabled, true);
+  assert.deepEqual(micCommands(), [true]);
+  assert.deepEqual(capture, []);
+
+  s.onEvent({ type: "peripheral", module: "media.mic", approval: "approved", occupancy: "self", revoked: false });
+  assert.deepEqual(capture, ["start"]);
+  assert.equal(s.micLive, true);
+
+  s.onEvent({ type: "peripheral", module: "media.mic", approval: "revoked", occupancy: "free", revoked: true });
+  assert.deepEqual(capture, ["start", "stop"]);
+  assert.equal(s.micEnabled, false);
+  assert.equal(s.micLive, false);
+  assert.deepEqual(micCommands(), [true, false]);
+
+  // Re-approve and start again, then verify session close clears state and capture.
+  s.onEvent({ type: "peripheral", module: "media.mic", approval: "approved", occupancy: "self", revoked: false });
+  s.setMicEnabled(true);
+  assert.deepEqual(capture, ["start", "stop", "start"]);
+  assert.equal(s.micLive, true);
+  s.onEvent({ type: "closed", reason: { kind: "serverLost" }, retry: true });
+  assert.equal(s.peripheral, null);
+  assert.equal(s.state, "reconnecting");
+  assert.equal(s.micLive, false);
+  assert.equal(capture.at(-1), "stop");
+  s.dispose();
+});
+
+test("camera capture waits for approval and is released on denial", () => {
+  const h = sessionHarness();
+  const s = h.create("desktop");
+  Object.assign(s, {
+    sid: 7, state: "live", mode: "desktop", foreground: true, hostPlatform: "windows",
+    closedReason: null, cameraState: "available", cameraEnabled: false, cameraError: null,
+    cameraDevice: null, cameraActive: false,
+  });
+  const status = (generation: number, state: string) => s.onEvent({ type: "camera", generation, state });
+  s.setCameraEnabled(true);
+  const generation = s.cameraGeneration;
+  s.onEvent({ type: "peripheral", module: "media.camera", approval: "pending", occupancy: "free", revoked: false });
+  status(generation, "streaming");
+  assert.equal(s.cameraEnabled, true);
+  assert.equal(s.cameraActive, false);
+  assert.deepEqual(h.calls.filter((c) => c[0] === "cameraStart"), []);
+  assert.equal(h.calls.filter((c) => c[0] === "camera" && c[2] === 0).length, 0);
+
+  s.onEvent({ type: "peripheral", module: "media.camera", approval: "approved", occupancy: "self", revoked: false });
+  assert.equal(s.cameraActive, true);
+  assert.deepEqual(h.calls.filter((c) => c[0] === "cameraStart"), [["cameraStart", generation]]);
+
+  s.onEvent({ type: "peripheral", module: "media.camera", approval: "denied", occupancy: "free", revoked: false });
+  assert.equal(s.cameraEnabled, false);
+  assert.equal(s.cameraActive, false);
+  assert.ok(h.calls.some((c) => c[0] === "camera" && c[2] === 0));
+  assert.deepEqual(h.calls.filter((c) => c[0] === "cameraStop").length, 1);
+  s.dispose();
+});
+
+test("gamepad claim and input send only after approval and release on revoke", () => {
+  const h = sessionHarness();
+  const s = h.session;
+  const sent: any[] = [];
+  Object.assign(s, {
+    sid: 7, foreground: true, interactive: true, gamepadState: null, gamepadDetail: null,
+    gamepadEnabled: true, gamepadClaimed: false, gamepadTold: false, notice: null,
+    hostPlatform: "windows",
+    input: { enqueue: (events: any[], urgent: boolean) => sent.push([plain(events), urgent]), releaseAll() {}, interactive: true },
+    layout() {},
+  });
+  const hub = () => h.calls.filter((c) => Array.isArray(c) && ["claim", "release", "resync"].includes(c[0])).map((c) => c[0]);
+  const press = [{ type: "gamepad", pad: 0, buttons: 0x1000 }];
+  s.onEvent({ type: "gamepad", state: "ready", detail: null });
+  assert.deepEqual(hub(), []);
+  s.gamepadInput(press, true);
+  assert.deepEqual(sent, []);
+
+  s.onEvent({ type: "peripheral", module: "input.gamepad", approval: "approved", occupancy: "free", revoked: false });
+  assert.deepEqual(hub(), ["claim", "resync"]);
+  assert.equal(s.gamepadSendable, true);
+  s.gamepadInput(press, true);
+  assert.deepEqual(sent, [[press, true]]);
+
+  s.onEvent({ type: "peripheral", module: "input.gamepad", approval: "revoked", occupancy: "free", revoked: true });
+  assert.deepEqual(hub(), ["claim", "resync", "release"]);
+  assert.equal(s.gamepadSendable, false);
+  s.gamepadInput(press, true);
+  assert.deepEqual(sent, [[press, true]]);
 });
