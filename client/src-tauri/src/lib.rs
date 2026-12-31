@@ -1512,6 +1512,31 @@ async fn host_m1_expire_grants(
 }
 
 #[cfg(not(feature = "profile-agent"))]
+/// 主窗口（控制台）里查看和操作当前本机桌面会话的文本聊天（#159，需 RETE_SESSION_CHAT=1）。
+/// 只有本进程里的普通桌面会话可用；不支持的构建返回 disabled。
+#[tauri::command]
+fn session_chat(
+    window: tauri::WebviewWindow,
+    session_id: String,
+    action: String,
+    epoch: Option<String>,
+    text: Option<String>,
+) -> Result<serde_json::Value, String> {
+    if window.label() != CONSOLE {
+        return Err("session chat is only available in the console window".into());
+    }
+    #[cfg(feature = "profile-controller")]
+    {
+        let _ = (&session_id, &action, &epoch, &text);
+        Err("session chat is disabled in this build".into())
+    }
+    #[cfg(not(feature = "profile-controller"))]
+    {
+        crate::host::live_chat::LiveChat::command(&session_id, &action, epoch.as_deref(), text.as_deref())
+    }
+}
+
+#[cfg(not(feature = "profile-agent"))]
 /// 仅主窗口可查看本机终端，不走控制端 WebSocket，也不向其他窗口广播。
 #[cfg(not(any(feature = "test-no-terminal", feature = "profile-controller")))]
 #[tauri::command]
@@ -1937,6 +1962,7 @@ pub fn run() {
             host_m1_expire_grants,
             #[cfg(not(any(feature = "test-no-terminal", feature = "profile-controller")))]
             read_terminal,
+            session_chat,
             virtual_display_gpus,
             app_action,
             clipboard_text,

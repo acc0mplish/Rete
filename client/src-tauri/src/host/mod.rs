@@ -80,6 +80,8 @@ mod power;
 pub(crate) mod sck;
 #[cfg(not(feature = "profile-agent"))]
 mod session;
+#[cfg(not(feature = "profile-agent"))]
+pub(crate) mod live_chat;
 #[cfg(all(feature = "session-watermark-preview", not(feature = "profile-agent")))]
 pub mod session_watermark;
 #[cfg(feature = "profile-agent")]

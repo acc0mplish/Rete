@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { isTauri } from "@tauri-apps/api/core";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { GridView } from "./components/GridView";
 import { HomeView } from "./components/HomeView";
@@ -37,6 +38,17 @@ const FileDrop = import.meta.env.VITE_RETE_BROWSER_FILE_DROP === "1"
   ? lazy(() => import("./components/SessionFileDrop")) : null;
 const WorkspaceLayout = import.meta.env.VITE_RETE_WORKSPACE_LAYOUT === "1"
   ? lazy(() => import("./components/WorkspaceLayout")) : null;
+/** Opt-in text-only desktop chat over an established session (#159). */
+const LiveSessionChat = import.meta.env.VITE_RETE_SESSION_CHAT === "1"
+  ? lazy(() => import("./components/LiveSessionChat").then((m) => ({ default: m.LiveSessionChat }))) : null;
+/** Which side of the opt-in desktop chat this view may show; view-only, terminal and app modes are excluded. */
+function liveChatRole(s: Session): "controller" | "host" | "hidden" {
+  if (!isDesktop(s)) return "hidden";
+  const info = s as { mode?: unknown; appMode?: unknown; app?: unknown };
+  if (s.viewOnly || info.appMode === true || info.app === true) return "hidden";
+  if (info.mode === "viewOnly" || info.mode === "app" || info.mode === "terminal") return "hidden";
+  return s.state === "live" ? "controller" : "hidden";
+}
 /** 远程终端的标签页（和 xterm.js 一起用到时才加载，见 lib/actions.ts 的 openTerminal） */
 const TerminalView = lazy(() => loadModuleEntry<TerminalEntry>("terminal").then((m) => ({ default: m.View })));
 type AppContentProps = { sessionChat?: SessionChatLiveBinding; minimapApproval?: MinimapApprovalProvider; browserFileDrop?: SessionFileDropBinding; regionCapture?: RegionCaptureProvider; sessionServices?: SessionServicesProvider };
@@ -181,6 +193,15 @@ function Main({ sessionChat, minimapApproval, browserFileDrop, regionCapture, se
     wasImmersive.current = immersive;
   }, [immersive]);
   const active = sessions.find((s) => s.id === view);
+  const host = useStore((s) => s.host);
+  // Normal application views only (Main is the unlocked surface): controller chat for the
+  // active live desktop session, otherwise host-side invitations for connected controllers.
+  const chatRole = active ? liveChatRole(active) : "host";
+  const chatSession = chatRole === "controller" && active && isDesktop(active) ? active : null;
+  const chatControllers = chatRole === "host" && host && host.available && host.runtime === "running"
+    ? host.controllers : [];
+  const showLiveChat = LiveSessionChat !== null && isTauri() && !sessionChat && !immersive &&
+    (chatSession !== null || chatControllers.length > 0);
   const [bridge] = useState<SplitBridge>(() => ({ resume: null, active: null, alive: false }));
   useLayoutEffect(() => {
     bridge.alive = true;
@@ -211,6 +232,16 @@ function Main({ sessionChat, minimapApproval, browserFileDrop, regionCapture, se
         </SplitReturn.Provider>
         {ChatHost && sessionChat && <Suspense fallback={null}><ChatHost binding={sessionChat} lang={lang} /></Suspense>}
       </WallpaperProvider>
+      {LiveSessionChat && showLiveChat && (
+        <Suspense fallback={null}>
+          <LiveSessionChat
+            key={chatSession ? `live-chat:${chatSession.id}` : "live-chat:host"}
+            lang={lang}
+            session={chatSession}
+            controllers={chatSession ? [] : chatControllers}
+          />
+        </Suspense>
+      )}
       <ConfirmDialog />
       {import.meta.env.VITE_RETE_TABS === "1" && (
         <>

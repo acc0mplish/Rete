@@ -369,6 +369,17 @@ pub(crate) fn request(m: ControllerMsg) -> Option<Request> {
         ControllerMsg::Terminal(Some(t)) => Request::Terminal(t),
         #[cfg(feature = "test-no-terminal")]
         ControllerMsg::Terminal(Some(_)) => return None,
+        #[cfg(all(
+            feature = "session2",
+            feature = "console",
+            not(feature = "profile-agent")
+        ))]
+        ControllerMsg::ModuleControl(header)
+            if header.extension_id == 1012
+                && std::env::var("RETE_SESSION_CHAT").ok().as_deref() == Some("1") =>
+        {
+            Request::SessionChat(header)
+        }
         // 直连的回答交给直连任务，剪贴板里的文件交给 Files（都在读任务里）；对方版本新增的终端消息跳过
         ControllerMsg::Direct(_)
         | ControllerMsg::Files(_)

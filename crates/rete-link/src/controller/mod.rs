@@ -142,6 +142,46 @@ const MIC_QUEUE: usize = 16;
 /// 本机刚公告了文件时，输入最多扣住这么久等被控端放好（见 [`ControllerService::command`] 的输入）
 const HOLD_INPUT: Duration = Duration::from_secs(1);
 
+/// 会话聊天的一帧（JSON）最多这么多 UTF-8 字节
+#[cfg(feature = "console")]
+const MAX_SESSION_CHAT_FRAME: usize = 3072;
+/// 会话聊天的一条文字去掉首尾空白后最多这么多字节
+#[cfg(feature = "console")]
+const MAX_SESSION_CHAT_TEXT: usize = 1024;
+
+/// 会话聊天必须显式设置 `RETE_SESSION_CHAT=1` 才开，默认关闭
+fn session_chat_enabled() -> bool {
+    cfg!(feature = "session2") && std::env::var("RETE_SESSION_CHAT").as_deref() == Ok("1")
+}
+
+/// 会话聊天走 SESSION 2 的 `ModuleControl` 信封，固定扩展号 1012
+const SESSION_CHAT_EXTENSION_ID: u16 = 1012;
+
+/// 会话聊天的帧非空、不超过上限；文字帧的正文去掉首尾空白后非空且不超过上限
+#[cfg(feature = "console")]
+fn valid_session_chat_frame(frame: &str) -> bool {
+    if frame.trim().is_empty() || frame.len() > MAX_SESSION_CHAT_FRAME {
+        return false;
+    }
+    let Ok(json) = serde_json::from_str::<serde_json::Value>(frame) else {
+        return false;
+    };
+    if json.get("kind").and_then(serde_json::Value::as_str) != Some("text") {
+        return true;
+    }
+    let Some(text) = json.get("text").and_then(serde_json::Value::as_str) else {
+        return false;
+    };
+    let text = text.trim();
+    !text.is_empty() && text.len() <= MAX_SESSION_CHAT_TEXT
+}
+
+/// 没有 console 功能（也没有 serde_json）时，会话聊天的帧一律不通过
+#[cfg(not(feature = "console"))]
+fn valid_session_chat_frame(_frame: &str) -> bool {
+    false
+}
+
 /// 发给被控端的文件消息（见 [`crate::files::Peer`]）：控制通道上的经命令队列，大块通道上的（公告、列表）经大块通道。
 /// 会话结束时（[`Files::close`]）放开它们
 struct ControllerPeer(Mutex<Option<(queue::Sender, mpsc::Sender<Bytes>)>>);
@@ -371,6 +411,11 @@ pub enum Command {
         sid: u32,
         term: u32,
     },
+    /// 会话聊天（桌面会话、显式设置 `RETE_SESSION_CHAT=1` 时）：`frame` 是 JSON 帧，最多 [`MAX_SESSION_CHAT_FRAME`] 字节
+    SessionChat {
+        sid: u32,
+        frame: String,
+    },
 }
 
 /// 接回断线前的终端（[`Command::TerminalOpen`]）：`token` 是 [`SessionEvent::TerminalOpened`] 给的，
@@ -416,7 +461,8 @@ impl Command {
             | Command::TerminalInput { sid, .. }
             | Command::TerminalResize { sid, .. }
             | Command::TerminalAck { sid, .. }
-            | Command::TerminalClose { sid, .. } => *sid,
+            | Command::TerminalClose { sid, .. }
+            | Command::SessionChat { sid, .. } => *sid,
         }
     }
 }
@@ -527,6 +573,8 @@ struct SessionHandle {
     held: Arc<Mutex<Option<VecDeque<ControllerMsg>>>>,
     /// 被控端剪贴板里最新的文件（网页版、Android 从这里取，见 [`ControllerService::remote_files`]）
     remote: Arc<Mutex<Option<RemoteOffer>>>,
+    /// 本会话的会话聊天信封状态（和 `SessionIo` 共用同一个）
+    chat_wire: Arc<Mutex<crate::live_chat_wire::ChatWire>>,
 }
 
 /// 一个会话的麦克风
@@ -831,6 +879,10 @@ impl ControllerService {
                 let _ = answer.send(ControllerMsg::Direct(offer));
             }),
         });
+        // 会话聊天只给本机桌面界面的普通桌面会话（网页版、仅观看、终端、应用、扩展屏都没有）
+        let chat = session_mode == SessionMode::Desktop
+            && matches!(frontend, Frontend::Desktop { .. });
+        let chat_wire = Arc::new(Mutex::new(crate::live_chat_wire::ChatWire::controller()));
         let (mode, clipboard) = match frontend {
             Frontend::Desktop { clipboard, sync } => {
                 let enabled = Arc::new(AtomicBool::new(sync));
@@ -849,6 +901,7 @@ impl ControllerService {
             recv: link.receiver,
             ui,
             mode,
+            chat,
             arrivals: arrivals.clone(),
             feedback: feedback.clone(),
             paths: link.paths,
@@ -862,6 +915,7 @@ impl ControllerService {
             camera: (camera.clone(), link.camera),
             files: (files.clone(), files_task),
             remote: remote.clone(),
+            chat_wire: chat_wire.clone(),
         };
         let registration = link.registration;
         let inner = self.inner.clone();
@@ -891,6 +945,7 @@ impl ControllerService {
                 files,
                 held: Arc::default(),
                 remote,
+                chat_wire,
             },
         );
         info!(sid, code, host = %grant.host_name, %safety, "session established");
@@ -1088,6 +1143,25 @@ impl ControllerService {
                 offset,
             } => (sid, terminal(TermRequest::Ack { id, offset })),
             Command::TerminalClose { sid, term: id } => (sid, terminal(TermRequest::Close { id })),
+            Command::SessionChat { sid, frame } => {
+                let sessions = self.inner.sessions.lock().unwrap();
+                let s = sessions.get(&sid).ok_or(Problem::NoSession)?;
+                // 默认关闭；只有显式开启的本机桌面普通会话、且不是仅观看时才发
+                if !session_chat_enabled()
+                    || s.mode != SessionMode::Desktop
+                    || s.clipboard.is_none()
+                    || s.tx.view_only()
+                    || !valid_session_chat_frame(&frame)
+                {
+                    return Ok(());
+                }
+                let header = s.chat_wire.lock().unwrap().outgoing(&frame);
+                drop(sessions);
+                let Some(header) = header else {
+                    return Ok(());
+                };
+                (sid, ControllerMsg::ModuleControl(header))
+            }
         };
         self.send(msg.0, msg.1)
     }

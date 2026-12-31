@@ -66,6 +66,7 @@ pub mod host;
 pub mod host;
 #[cfg(feature = "client")]
 pub mod lanes;
+pub mod live_chat_wire;
 #[cfg(feature = "client")]
 pub mod merge;
 #[cfg(feature = "client")]

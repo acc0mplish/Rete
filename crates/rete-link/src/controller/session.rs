@@ -416,6 +416,10 @@ pub enum SessionEvent {
         error: TermError,
         detail: Option<String>,
     },
+    /// 会话聊天的一帧（JSON）：`invite` / `ready` / `close` / `text`（见 [`super::Command::SessionChat`]）
+    SessionChat {
+        frame: String,
+    },
     /// `retry=false` 表示对方主动断开，不应自动重连
     Closed {
         reason: Problem,
@@ -661,6 +665,8 @@ pub(super) struct SessionIo {
     pub recv: HostReceiver,
     pub ui: Arc<dyn SessionUi>,
     pub mode: Mode,
+    /// 本会话可以会话聊天（本机桌面界面的普通桌面会话；是否开启还看 `RETE_SESSION_CHAT=1`）
+    pub chat: bool,
     /// 每一路画面的（第 `i` 项是第 `i` 路）
     pub arrivals: Arc<std::sync::Mutex<Vec<Arrivals>>>,
     /// Ping、画面确认（控制数据报）
@@ -678,6 +684,8 @@ pub(super) struct SessionIo {
     pub files: (Files, OwnedTask<()>),
     /// 被控端剪贴板里最新的文件（网页版、Android 从这里取）
     pub remote: Arc<std::sync::Mutex<Option<RemoteOffer>>>,
+    /// 本会话的会话聊天信封状态（和 `SessionHandle` 共用同一个）
+    pub chat_wire: Arc<std::sync::Mutex<crate::live_chat_wire::ChatWire>>,
 }
 
 /// 会话的直连任务（[`crate::direct::controller`]）：被控端发来的候选地址交给它
@@ -784,6 +792,7 @@ pub(super) async fn run(
         mut recv,
         ui,
         mode,
+        chat,
         arrivals,
         feedback,
         paths,
@@ -798,6 +807,7 @@ pub(super) async fn run(
         camera: (camera, camera_sealer),
         files: (files, _files_task),
         remote,
+        chat_wire,
     } = io;
     let mut file_notices = files.notices();
     let notices_ui = ui.clone();
@@ -1248,6 +1258,18 @@ pub(super) async fn run(
                 }
                 // 对方版本新增的终端消息：跳过
                 HostMsg::Terminal(None) => {}
+                HostMsg::ModuleControl(header) => {
+                    if header.extension_id == super::SESSION_CHAT_EXTENSION_ID {
+                        let frame = chat_wire.lock().unwrap().incoming(header);
+                        if let Some(frame) = frame
+                            && chat
+                            && super::session_chat_enabled()
+                            && super::valid_session_chat_frame(&frame)
+                        {
+                            let _ = out.event(SessionEvent::SessionChat { frame });
+                        }
+                    }
+                }
                 // SESSION 2 approval/refusal notices use the M1 approval channel.
                 // Envelope and capability placeholder variants are skipped until M0-15/M0-13.
                 HostMsg::ModuleRefusal(refusal) => {
@@ -1257,8 +1279,7 @@ pub(super) async fn run(
                         camera.request(0);
                     }
                 }
-                HostMsg::ModuleControl(_)
-                | HostMsg::ModuleBulk(_)
+                HostMsg::ModuleBulk(_)
                 | HostMsg::CapabilityUpdate(_)
                 | HostMsg::ApprovalNotice(_)
                 | HostMsg::ApprovalCancel(_) => {}
@@ -1798,6 +1819,13 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&c).unwrap(),
             json!({ "type": "clipboard", "text": "hi" })
+        );
+        let c = SessionEvent::SessionChat {
+            frame: "{\"kind\":\"ready\",\"epoch\":\"0\"}".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(&c).unwrap(),
+            json!({ "type": "sessionChat", "frame": "{\"kind\":\"ready\",\"epoch\":\"0\"}" })
         );
         assert_eq!(
             serde_json::to_value(SessionEvent::Mic {

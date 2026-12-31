@@ -313,6 +313,10 @@ struct Desktop {
     session_id: u64,
     /// 仅观看不接入本机输入设备和剪贴板；rete-link 同时过滤请求和文件通道。
     view_only: bool,
+    /// 只有普通桌面会话允许桌面内文本聊天（终端、应用、受限和仅观看会话不行）。
+    chat_allowed: bool,
+    /// 认证完成且会话 start 之后才创建；仅观看、断开时撤销（Drop 也会撤销）。
+    chat: Option<super::live_chat::LiveChat>,
     controller: gamepad::Controller,
     gate: Option<Arc<DesktopGate>>,
     /// 握手指定的独立扩展屏：没有这块屏时不采集，不能切到普通桌面。
@@ -477,9 +481,15 @@ impl Desktop {
         mode: SessionMode,
     ) -> Self {
         let screens = virtual_display::join(session_id);
+        let chat_allowed = matches!(
+            &mode,
+            SessionMode::Desktop | SessionMode::Extension(_)
+        );
         Self {
             session_id,
             view_only: mode == SessionMode::ViewOnly,
+            chat_allowed,
+            chat: None,
             controller,
             gate: None,
             extension: match mode {
@@ -913,6 +923,12 @@ impl Desktop {
             self.mic.set_control(false);
         }
         self.view_only = on;
+        if on {
+            if let Some(chat) = self.chat.as_mut() {
+                chat.revoke();
+            }
+            self.chat = None;
+        }
         if let Some((_, _, a)) = &mut self.identity {
             a.mode = if on { SessionMode::ViewOnly } else { SessionMode::Desktop };
         }
@@ -1145,7 +1161,14 @@ impl Platform for Desktop {
         if self.view_only {
             return Ok(());
         }
-        self.offer_control().await
+        self.offer_control().await?;
+        if self.chat_allowed && !self.view_only && self.chat.is_none() {
+            self.chat = Some(super::live_chat::LiveChat::new(
+                self.session_id,
+                self.out.clone(),
+            ));
+        }
+        Ok(())
     }
 
     /// 控制端确认了握手：是真的在连（重放的握手消息走不到这里），这时才在托盘里显示它、
@@ -1276,6 +1299,14 @@ impl Platform for Desktop {
             }
             Request::Clipboard(text) => self.apply_clipboard(text)?,
             Request::ClipboardFiles(offer) => self.apply_clipboard_files(offer)?,
+            Request::SessionChat(header) => {
+                if !self.view_only
+                    && self.chat_allowed
+                    && let Some(chat) = self.chat.as_mut()
+                {
+                    chat.receive(header);
+                }
+            }
             Request::Audio(enabled) => {
                 if !enabled {
                     self.sound = None;
@@ -1541,6 +1572,10 @@ impl Platform for Desktop {
             })
     }
     async fn stop(mut self) {
+        if let Some(chat) = self.chat.as_mut() {
+            chat.revoke();
+        }
+        self.chat = None;
         self.revoke_clipboard();
         self.annotations = Annotations::default();
         self.camera = None;
@@ -1554,6 +1589,15 @@ impl Platform for Desktop {
             p.stop().await;
         }
         self.sound = None;
+    }
+}
+
+impl Drop for Desktop {
+    fn drop(&mut self) {
+        if let Some(chat) = self.chat.as_mut() {
+            chat.revoke();
+        }
+        self.chat = None;
     }
 }
 

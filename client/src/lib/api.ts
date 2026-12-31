@@ -743,6 +743,8 @@ export type SessionEvent =
   | { type: "terminalExited"; term: number; code: number | null }
   /** 终端开不了、接不回来 */
   | { type: "terminalFailed"; term: number; error: TermError; detail: string | null }
+  /** 桌面会话里的文字聊天帧（invite / ready / close / text，见 live-chat-state.ts） */
+  | { type: "sessionChat"; frame: string }
   | { type: "closed"; reason: Problem; retry: boolean };
 
 export type MouseButton = "left" | "right" | "middle" | "back" | "forward";
@@ -825,7 +827,9 @@ export type Command =
   /** 显示了到 offset 为止的输出（累积） */
   | { cmd: "terminalAck"; sid: number; term: number; offset: number }
   /** 关掉终端（结束里面的程序） */
-  | { cmd: "terminalClose"; sid: number; term: number };
+  | { cmd: "terminalClose"; sid: number; term: number }
+  /** 桌面会话里的文字聊天帧（accept / close / text，见 live-chat-state.ts） */
+  | { cmd: "sessionChat"; sid: number; frame: string };
 
 /** 桌面版的弹出窗口（Tauri 窗口，按 label 找到它，见 src-tauri/src/popout.rs） */
 export interface PopoutFrames {

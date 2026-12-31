@@ -1253,7 +1253,7 @@ pub struct EnvelopeEndpoint {
     peer_advertised: BTreeMap<u16, AdvertisedRange>,
     subsessions: BTreeMap<u32, Subsession>,
     queues: PeerQueues,
-    decoder: Box<dyn ModulePayloadDecoder>,
+    decoder: Box<dyn ModulePayloadDecoder + Send>,
     now_ms: u64,
     next_subsession_id: u32,
     peer_held_bytes: usize,
@@ -1314,7 +1314,7 @@ impl EnvelopeEndpoint {
     }
 
     /// Replaces the module payload decoder hook.
-    pub fn set_decoder(&mut self, decoder: Box<dyn ModulePayloadDecoder>) {
+    pub fn set_decoder(&mut self, decoder: Box<dyn ModulePayloadDecoder + Send>) {
         self.decoder = decoder;
     }
 

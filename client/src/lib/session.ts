@@ -99,6 +99,7 @@ import { toolbarModuleEnabled } from "../components/toolbarModules";
 import { ViewerFitSession, captureMonitorWindows, displaySnapshot, measureViewer, sameDisplaySettings, sameLayoutSettings, updateScaleView, wantedDisplays, wantedStreamView } from "./viewer-fit-session";
 import type { ViewerFitContext, ViewerFitPlan, ViewerFitState } from "./viewer-fit";
 import { textSendBuildAllowed, textSendConnection, validTypedText } from "./text-send";
+import { LIVE_CHAT_BUILD_ENABLED, LiveChatState } from "./live-chat-state";
 
 declare const __RETE_APP_LOCK_MS__: number | null | undefined;
 declare const __RETE_MANAGED_QUALITY__: unknown;
@@ -189,6 +190,7 @@ type TipKind = "awdl" | "windowsToGo" | "audioFailed";
 
 // The source-only session fixtures omit browser imports.
 const modifierEnabled = typeof MODIFIER_BUILD_ENABLED !== "undefined" && MODIFIER_BUILD_ENABLED;
+const sessionChatBuildEnabled = () => typeof LIVE_CHAT_BUILD_ENABLED !== "undefined" && LIVE_CHAT_BUILD_ENABLED;
 const modifierController = modifierEnabled
   && modifierModulesAvailable(BUILD_PROFILE, api.kind, EXCLUDED_MODULE_IDS)
   ? modifierControllerPlatform(globalThis.navigator)
@@ -401,6 +403,15 @@ export class RemoteSession implements GamepadTarget {
   /** 这个标签里连上过：之后重连凭证作废了（对方断开过所有控制端）就不再自动重连，见 connect */
   get transportEpoch() { return this.link?.transportEpoch; }
   private connectedOnce = false;
+  /** 本次桌面会话里的文字聊天（只存在于内存，不写设置） */
+  readonly liveChat: LiveChatState | null =
+    sessionChatBuildEnabled()
+      ? new LiveChatState({
+        allowed: () => this.sessionChatAllowed(),
+        send: (frame) => this.sendSessionChat(frame),
+      })
+      : null;
+  private chatBinding: { sid: number; transport: number | undefined } | null = null;
 
   /** 连上了（第一次和每次重连）：记进我的设备 */
   onConnected: ((s: RemoteSession) => void) | null = null;
@@ -817,6 +828,13 @@ export class RemoteSession implements GamepadTarget {
   getVersion = () => this.version;
 
   private emit() {
+    const chat = this.chatBinding;
+    if (chat != null && (chat.sid !== this.sid || chat.transport !== this.transportEpoch || this.chatRevoked())) {
+      this.clearLiveChat();
+    } else if (!this.sessionChatAllowed()) {
+      // 状态暂时不可用（例如还没收到 hello）时只丢掉旧历史，保住当前连接的绑定。
+      this.liveChat?.reset();
+    }
     this.reconcileViewerFit();
     this.syncPopoutInput();
     this.version++;
@@ -841,6 +859,7 @@ export class RemoteSession implements GamepadTarget {
     this.annotating = false;
     this.stats = initialStats();
     this.lastFpsSequence = 0;
+    this.clearLiveChat();
     if (this.application) this.clearApplication();
     this.cursorSlots.clear();
     this.notice = null;
@@ -921,6 +940,7 @@ export class RemoteSession implements GamepadTarget {
     }
     this.acknowledgedClose = false;
     this.sid = info.sid;
+    this.chatBinding = { sid: info.sid, transport: this.transportEpoch };
     this.connectedOnce = true;
     if (this.hiddenClosed) return;
     this.resume = info.resume;
@@ -1013,6 +1033,7 @@ export class RemoteSession implements GamepadTarget {
       this.micDevice = null;
       this.micEnabled = false;
     }
+    this.clearLiveChat();
     this.stopUsbVideo();
     this.syncAudio();
     this.syncMic();
@@ -1083,6 +1104,7 @@ export class RemoteSession implements GamepadTarget {
   /** 手动重连（关闭状态下） */
   reconnect() {
     if (this.disposed || this.hiddenClosed) return;
+    this.clearLiveChat();
     this.invalidateMonitorConnection();
     this.clearQualityConnection();
     if (!this.attempt.attempting) this.qualityReports = null;
@@ -1119,6 +1141,7 @@ export class RemoteSession implements GamepadTarget {
     clearTimeout(this.viewTimer);
     if (this.sid !== null) this.command({ cmd: "disconnect", sid: this.sid });
     this.sid = null;
+    this.clearLiveChat();
     this.inputProtectionWarning = false;
     this.state = "closed";
     this.audio.disable();
@@ -1346,8 +1369,20 @@ export class RemoteSession implements GamepadTarget {
         }
         break;
       }
+      case "sessionChat": {
+        if (!this.sessionChatAllowed()) {
+          const bound = this.chatBinding;
+          if (bound != null && (bound.sid !== this.sid || bound.transport !== this.transportEpoch || this.chatRevoked())) {
+            this.clearLiveChat();
+          }
+          return;
+        }
+        this.liveChat?.receive(ev.frame);
+        return;
+      }
       case "closed":
         if (this.disposed) return;
+        this.clearLiveChat();
         this.inputProtectionWarning = false;
         this.clearQualityConnection();
         this.qualityReports = null;
@@ -1392,6 +1427,32 @@ export class RemoteSession implements GamepadTarget {
     }
     this.reconcileViewerFit();
     this.emit();
+  }
+
+  private sessionChatAllowed(): boolean {
+    if (!sessionChatBuildEnabled() || api.kind !== "desktop" || this.disposed) return false;
+    if (this.mode !== "desktop" || this.state !== "live" || this.sid === null) return false;
+    if (this.chatRevoked()) return false;
+    const bound = this.chatBinding;
+    return bound != null && bound.sid === this.sid && bound.transport === this.transportEpoch;
+  }
+
+  /** 会话处于只读、等待只读确认、只读锁定或输入保护状态，或不在桌面模式。 */
+  private chatRevoked(): boolean {
+    return this.mode !== "desktop" || this.viewOnly || this.viewOnlyPending || this.viewOnlyLocked === true
+      || this.inputProtectionWarning;
+  }
+
+  private sendSessionChat(frame: string): boolean {
+    const sid = this.sid;
+    if (sid === null || !this.sessionChatAllowed()) return false;
+    this.command({ cmd: "sessionChat", sid, frame });
+    return true;
+  }
+
+  private clearLiveChat() {
+    this.chatBinding = null;
+    this.liveChat?.reset();
   }
 
   /** 对会话的操作（失败了也没关系：会话断了会另外收到 closed） */
@@ -3252,6 +3313,7 @@ export class RemoteSession implements GamepadTarget {
     this.invalidateFrameRates(!newConnection);
     this.mode = on ? "viewOnly" : "desktop";
     if (on) {
+      this.clearLiveChat();
       this.annotationGeneration = 0;
       this.annotating = false;
       this.cameraDevice = null;
