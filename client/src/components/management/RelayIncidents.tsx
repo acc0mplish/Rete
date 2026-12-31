@@ -1,13 +1,24 @@
 import { useCallback, useId, useLayoutEffect, useMemo, useState } from "react";
 import type { Inventory, InventoryError, ScopeRevision } from "./contracts.ts";
+import {
+  projectIncidentDeliveries,
+  type IncidentDeliveryObservation,
+} from "../../../management/incidentDelivery.ts";
+import { IncidentDelivery } from "./IncidentDelivery.tsx";
 import { useLoad } from "./useLoad.ts";
 import "./relayIncidents.css";
 
 type ReportAccessError = (error: InventoryError) => void;
+export type IncidentDeliveryScope = {
+  readonly scopeRevision: ScopeRevision;
+  readonly authorityKey: string | null;
+  readonly observations: readonly IncidentDeliveryObservation[];
+};
 type IncidentProps = {
   read: NonNullable<Inventory["getRelayIncidents"]>;
   scopeRevision: ScopeRevision;
   onAccessError: ReportAccessError;
+  deliveries?: IncidentDeliveryScope;
 };
 
 export function useRelayIncidentAccessError(
@@ -51,7 +62,26 @@ function IncidentTime({ value }: { value: string }) {
   return <time dateTime={value}>{formatTime.format(new Date(value))} KST</time>;
 }
 
-function OpenIncidents({ read, scopeRevision, onAccessError }: IncidentProps) {
+function IncidentDeliveries({ deliveries }: { deliveries: IncidentDeliveryScope }) {
+  const visible = projectIncidentDeliveries(deliveries.authorityKey, deliveries.observations);
+  if (visible.length === 0) {
+    return <section className="relay-incident-deliveries" data-testid="relay-incident-deliveries">
+      <h3>기기 장애 통지 이력</h3>
+      <p role="status">현재 권한 범위에서 표시할 장애 통지 기록이 없습니다.</p>
+    </section>;
+  }
+  return <section className="relay-incident-deliveries" data-testid="relay-incident-deliveries">
+    <h3>기기 장애 통지 이력</h3>
+    <p>사건의 처리·복구 상태와 알림 전달·재시도 결과를 분리해 표시합니다. 현재 권한 범위에서 확인된 사건만 표시합니다.</p>
+    {visible.map(({ incidentId }) => {
+      const observation = deliveries.observations.find(item => item.incidentId === incidentId);
+      return <IncidentDelivery key={incidentId} locale="ko" authorityKey={deliveries.authorityKey}
+        incidentId={incidentId} read={observation?.read ?? null} />;
+    })}
+  </section>;
+}
+
+function OpenIncidents({ read, scopeRevision, onAccessError, deliveries }: IncidentProps) {
   const [version, setVersion] = useState(0);
   const load = useCallback(async (signal: AbortSignal) => {
     const response = await read({ scopeRevision, signal });
@@ -92,6 +122,9 @@ function OpenIncidents({ read, scopeRevision, onAccessError }: IncidentProps) {
           </li>)}
         </ul>}
     </>}
+    {deliveries?.scopeRevision === scopeRevision && state.kind === "ready" && !loading
+      && state.data.scopeRevision === scopeRevision
+      && <IncidentDeliveries deliveries={deliveries} />}
   </div>;
 }
 

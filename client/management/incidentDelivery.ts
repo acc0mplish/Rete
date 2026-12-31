@@ -39,6 +39,15 @@ export interface IncidentDeliveryInput {
   readonly read: AuthorizedIncidentRead | null;
 }
 
+export interface IncidentDeliveryObservation {
+  readonly incidentId: string;
+  readonly read: AuthorizedIncidentRead | null;
+}
+
+export interface VisibleIncidentDelivery extends IncidentDeliveryModel {
+  readonly incidentId: string;
+}
+
 export interface IncidentDeliveryModel {
   readonly source: IncidentSource;
   readonly state: IncidentState;
@@ -104,4 +113,29 @@ export function projectIncidentDelivery({
 
   return { source, state, assigned: assignee !== null, openedAt, current, routes,
     ...(recovery && { recovery }) };
+}
+
+/** Projects per-incident observations for one authority key. Duplicate observations for
+ * the same incident are omitted so two different reads cannot be shown as one incident.
+ */
+export function projectIncidentDeliveries(
+  authorityKey: string | null,
+  observations: readonly IncidentDeliveryObservation[],
+): readonly VisibleIncidentDelivery[] {
+  if (!Array.isArray(observations)) return [];
+  const projected: (VisibleIncidentDelivery | null)[] = [];
+  const indexById = new Map<string, number>();
+  for (const observation of observations) {
+    if (!observation || typeof observation !== "object" || typeof observation.incidentId !== "string") continue;
+    const { incidentId, read } = observation;
+    const existing = indexById.get(incidentId);
+    if (existing !== undefined) {
+      projected[existing] = null;
+      continue;
+    }
+    indexById.set(incidentId, projected.length);
+    const model = projectIncidentDelivery({ authorityKey, incidentId, read });
+    projected.push(model ? { incidentId, ...model } : null);
+  }
+  return projected.filter((entry): entry is VisibleIncidentDelivery => entry !== null);
 }

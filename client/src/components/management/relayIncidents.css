@@ -22,6 +22,14 @@
   justify-items: start;
 }
 
+.relay-incident-deliveries {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--klic-component-field-spacing-internal);
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+
 .relay-incident-content :is(p, h3, ul, dl, dd) {
   margin: 0;
 }
