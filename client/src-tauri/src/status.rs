@@ -222,6 +222,7 @@ pub struct HostView {
 #[serde(rename_all = "camelCase")]
 pub struct ControllerView {
     pub id: u64,
+    pub chat_session_id: String,
     pub name: String,
     pub ip: String,
     pub safety: Option<String>,
@@ -296,6 +297,7 @@ impl HostView {
                 .iter()
                 .map(|c| ControllerView {
                     id: c.session_id,
+                    chat_session_id: c.session_id.to_string(),
                     name: c.peer.name.clone(),
                     ip: c.peer.ip.to_string(),
                     safety: c.safety.clone(),

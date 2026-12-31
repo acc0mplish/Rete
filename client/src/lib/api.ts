@@ -245,6 +245,8 @@ export interface ServerConfig {
 /** 正在控制本机的一个控制端（Rust 的 status::ControllerView） */
 export interface HostController {
   id: number;
+  /** Exact chat session ID as a decimal u64 string; the numeric `id` remains for legacy compatibility. */
+  chatSessionId?: string;
   /** 对方自己报的设备名，空的是不知道 */
   name: string;
   /** 服务器看到的 IP */

@@ -33,6 +33,8 @@ export interface LiveChatSession {
 
 export interface HostChatController {
   id: number;
+  /** Canonical decimal session ID in 0..u64::MAX; takes precedence over the legacy numeric id. */
+  chatSessionId?: string;
 }
 
 export interface LiveSessionChatProps {
@@ -452,8 +454,24 @@ function parseHostReply(value: unknown): HostChatReply | null {
   return { state: v.state, epoch: v.epoch, messages: v.state === "idle" ? [] : messages };
 }
 
+const U64_MAX_DECIMAL = "18446744073709551615";
+const CANONICAL_DECIMAL_RE = /^(0|[1-9][0-9]*)$/;
+
+/** Canonical chat ID from the supplied string, or from the legacy numeric id only when it is absent. */
+function resolveHostChatId(controller: HostChatController): string | null {
+  const supplied = (controller as HostChatController & { chatSessionId?: unknown }).chatSessionId;
+  if (supplied !== undefined) {
+    if (typeof supplied !== "string" || !CANONICAL_DECIMAL_RE.test(supplied)) return null;
+    if (supplied.length > U64_MAX_DECIMAL.length) return null;
+    if (supplied.length === U64_MAX_DECIMAL.length && supplied > U64_MAX_DECIMAL) return null;
+    return supplied;
+  }
+  if (typeof controller.id !== "number" || !Number.isSafeInteger(controller.id) || controller.id < 0) return null;
+  return String(controller.id);
+}
+
 function isInvitableController(controller: HostChatController): boolean {
-  if (!Number.isSafeInteger(controller.id)) return false;
+  if (resolveHostChatId(controller) === null) return false;
   const c = controller as HostChatController & {
     viewOnly?: unknown;
     mode?: unknown;
@@ -464,6 +482,15 @@ function isInvitableController(controller: HostChatController): boolean {
   if (c.mode === "viewOnly" || c.mode === "app" || c.mode === "terminal") return false;
   if (c.kind === "app" || c.kind === "terminal") return false;
   return true;
+}
+
+type HostChatCandidate = HostChatController & { chatId: string };
+
+function toHostChatCandidate(controller: HostChatController): HostChatCandidate | null {
+  if (!isInvitableController(controller)) return null;
+  const chatId = resolveHostChatId(controller);
+  if (chatId === null) return null;
+  return { ...controller, chatId };
 }
 
 function controllerLabel(controller: HostChatController, index: number, t: ChatStrings): string {
@@ -510,22 +537,26 @@ function hostReadRetryDelayMs(failures: number): number {
 }
 
 function HostChat({ controllers, t }: { controllers: readonly HostChatController[]; t: ChatStrings }) {
-  const eligible = controllers.filter(isInvitableController);
-  const [pickedId, setPickedId] = useState<number | null>(null);
-  const [unavailableIds, setUnavailableIds] = useState<ReadonlySet<number>>(() => new Set<number>());
-  const pickedEligible = pickedId !== null && eligible.some((c) => c.id === pickedId) ? pickedId : null;
-  const availableEligible = eligible.filter((c) => !unavailableIds.has(c.id));
-  const selectedId = ((): number | null => {
-    if (pickedEligible !== null && !unavailableIds.has(pickedEligible)) return pickedEligible;
-    if (availableEligible.length > 0) return availableEligible[0].id;
+  const eligible: HostChatCandidate[] = [];
+  for (const controller of controllers) {
+    const candidate = toHostChatCandidate(controller);
+    if (candidate !== null) eligible.push(candidate);
+  }
+  const [pickedChatId, setPickedChatId] = useState<string | null>(null);
+  const [unavailableChatIds, setUnavailableChatIds] = useState<ReadonlySet<string>>(() => new Set<string>());
+  const pickedEligible = pickedChatId !== null && eligible.some((c) => c.chatId === pickedChatId) ? pickedChatId : null;
+  const availableEligible = eligible.filter((c) => !unavailableChatIds.has(c.chatId));
+  const selectedChatId = ((): string | null => {
+    if (pickedEligible !== null && !unavailableChatIds.has(pickedEligible)) return pickedEligible;
+    if (availableEligible.length > 0) return availableEligible[0].chatId;
     if (pickedEligible !== null) return pickedEligible;
-    return eligible[0]?.id ?? null;
+    return eligible[0]?.chatId ?? null;
   })();
-  const selectedAvailable = selectedId !== null && !unavailableIds.has(selectedId);
-  const selectedRef = useRef<number | null>(selectedId);
-  selectedRef.current = selectedId;
+  const selectedAvailable = selectedChatId !== null && !unavailableChatIds.has(selectedChatId);
+  const selectedRef = useRef<string | null>(selectedChatId);
+  selectedRef.current = selectedChatId;
 
-  const [chat, setChat] = useState<{ sessionId: number; data: HostChatReply } | null>(null);
+  const [chat, setChat] = useState<{ chatId: string; data: HostChatReply } | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -539,33 +570,36 @@ function HostChat({ controllers, t }: { controllers: readonly HostChatController
   // Forget unavailable markers for controllers that were disconnected, so a
   // later reconnection gets a fresh bounded attempt.
   useEffect(() => {
-    const present = new Set<number>();
-    controllers.forEach((c) => present.add(c.id));
-    setUnavailableIds((prev) => {
+    const present = new Set<string>();
+    for (const c of controllers) {
+      const chatId = resolveHostChatId(c);
+      if (chatId !== null) present.add(chatId);
+    }
+    setUnavailableChatIds((prev) => {
       if (prev.size === 0) return prev;
       let changed = false;
-      const next = new Set<number>();
-      prev.forEach((id) => {
-        if (present.has(id)) next.add(id);
+      const next = new Set<string>();
+      prev.forEach((chatId) => {
+        if (present.has(chatId)) next.add(chatId);
         else changed = true;
       });
       return changed ? next : prev;
     });
   }, [controllers]);
 
-  const markUnavailable = useCallback((id: number) => {
+  const markUnavailable = useCallback((chatId: string) => {
     genRef.current++;
     actionRevRef.current++;
     busyRef.current = false;
     setBusy(false);
-    setUnavailableIds((prev) => {
-      if (prev.has(id)) return prev;
-      const next = new Set<number>();
+    setUnavailableChatIds((prev) => {
+      if (prev.has(chatId)) return prev;
+      const next = new Set<string>();
       prev.forEach((v) => next.add(v));
-      next.add(id);
+      next.add(chatId);
       return next;
     });
-    setChat((prev) => (prev && prev.sessionId === id ? null : prev));
+    setChat((prev) => (prev && prev.chatId === chatId ? null : prev));
     setDraft("");
     setError(null);
   }, []);
@@ -576,18 +610,18 @@ function HostChat({ controllers, t }: { controllers: readonly HostChatController
     actionRevRef.current++;
     busyRef.current = false;
     setBusy(false);
-    setChat((prev) => (prev && prev.sessionId === selectedId ? prev : null));
+    setChat((prev) => (prev && prev.chatId === selectedChatId ? prev : null));
     setDraft("");
     setError(null);
-    if (selectedId === null) setExpanded(false);
-  }, [selectedId]);
+    if (selectedChatId === null) setExpanded(false);
+  }, [selectedChatId]);
 
   useEffect(() => {
-    if (selectedId === null || !selectedAvailable) return;
+    if (selectedChatId === null || !selectedAvailable) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const gen = ++genRef.current;
-    const id = selectedId;
+    const id = selectedChatId;
 
     function schedule(delay: number, failures: number) {
       if (stopped) return;
@@ -599,7 +633,7 @@ function HostChat({ controllers, t }: { controllers: readonly HostChatController
     }
 
     function loseEvidence() {
-      setChat((prev) => (prev && prev.sessionId === id ? null : prev));
+      setChat((prev) => (prev && prev.chatId === id ? null : prev));
       setDraft("");
     }
 
@@ -612,7 +646,7 @@ function HostChat({ controllers, t }: { controllers: readonly HostChatController
       }
       const rev = actionRevRef.current;
       const seq = ++seqRef.current;
-      void invokeSessionChat({ sessionId: String(id), action: "read", epoch: null, text: null }).then(
+      void invokeSessionChat({ sessionId: id, action: "read", epoch: null, text: null }).then(
         (value) => {
           if (stopped || genRef.current !== gen || selectedRef.current !== id) return;
           if (rev !== actionRevRef.current) {
@@ -629,7 +663,7 @@ function HostChat({ controllers, t }: { controllers: readonly HostChatController
             return;
           }
           appliedSeqRef.current = seq;
-          setChat({ sessionId: id, data: next });
+          setChat({ chatId: id, data: next });
           if (next.state === "idle") setDraft("");
           schedule(POLL_MS, 0);
         },
@@ -661,19 +695,19 @@ function HostChat({ controllers, t }: { controllers: readonly HostChatController
       if (timer !== null) clearTimeout(timer);
       genRef.current++;
     };
-  }, [selectedId, selectedAvailable, markUnavailable]);
+  }, [selectedChatId, selectedAvailable, markUnavailable]);
 
   const runAction = useCallback(
     (action: "invite" | "send" | "close", epoch: string | null, text: string | null, clearDraft: boolean) => {
-      if (selectedId === null || !selectedAvailable || busyRef.current) return;
-      const id = selectedId;
+      if (selectedChatId === null || !selectedAvailable || busyRef.current) return;
+      const id = selectedChatId;
       const gen = genRef.current;
       const rev = ++actionRevRef.current;
       const seq = ++seqRef.current;
       busyRef.current = true;
       setBusy(true);
       setError(null);
-      void invokeSessionChat({ sessionId: String(id), action, epoch, text }).then(
+      void invokeSessionChat({ sessionId: id, action, epoch, text }).then(
         (value) => {
           if (genRef.current !== gen || selectedRef.current !== id) return;
           if (rev !== actionRevRef.current) return;
@@ -684,7 +718,7 @@ function HostChat({ controllers, t }: { controllers: readonly HostChatController
             return;
           }
           appliedSeqRef.current = seq;
-          setChat({ sessionId: id, data: next });
+          setChat({ chatId: id, data: next });
           if (clearDraft || next.state === "idle") setDraft("");
         },
         (err) => {
@@ -703,14 +737,14 @@ function HostChat({ controllers, t }: { controllers: readonly HostChatController
         setBusy(false);
       });
     },
-    [selectedId, selectedAvailable, markUnavailable, t],
+    [selectedChatId, selectedAvailable, markUnavailable, t],
   );
 
-  const data = chat && chat.sessionId === selectedId ? chat.data : null;
-  if (selectedId === null || !selectedAvailable || data === null) return null;
+  const data = chat && chat.chatId === selectedChatId ? chat.data : null;
+  if (selectedChatId === null || !selectedAvailable || data === null) return null;
 
-  const selectedIndex = Math.max(0, eligible.findIndex((c) => c.id === selectedId));
-  const current = eligible[selectedIndex] ?? { id: selectedId };
+  const selectedIndex = Math.max(0, eligible.findIndex((c) => c.chatId === selectedChatId));
+  const current = eligible[selectedIndex] ?? { id: 0, chatId: selectedChatId };
   const state = data.state;
 
   if (state === "idle" && !expanded) {
@@ -761,14 +795,14 @@ function HostChat({ controllers, t }: { controllers: readonly HostChatController
                   <span className="live-chat__field-label">{t.chooseController}</span>
                   <select
                     className="live-chat__select"
-                    value={String(selectedId)}
+                    value={selectedChatId}
                     onChange={(e) => {
-                      const id = Number(e.target.value);
-                      if (Number.isSafeInteger(id)) setPickedId(id);
+                      const chatId = e.target.value;
+                      if (availableEligible.some((c) => c.chatId === chatId)) setPickedChatId(chatId);
                     }}
                   >
                     {availableEligible.map((c, i) => (
-                      <option key={c.id} value={String(c.id)}>{controllerLabel(c, i, t)}</option>
+                      <option key={c.chatId} value={c.chatId}>{controllerLabel(c, i, t)}</option>
                     ))}
                   </select>
                 </label>
