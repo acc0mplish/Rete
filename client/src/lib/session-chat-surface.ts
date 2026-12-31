@@ -68,6 +68,13 @@ export function createSessionChatSurface() {
           wasLive = true;
           publish({ state: "live", chat, revision: scope });
         } else if (wasLive) {
+          // A withdrawn approval closes its port, so this identity is terminal
+          // until a fresh port replaces it. Release the chat and its
+          // subscription immediately instead of retaining the old history.
+          const previous = current;
+          current = undefined;
+          previous?.detach();
+          chat.close();
           publish({ state: "revoked" });
         }
       };
