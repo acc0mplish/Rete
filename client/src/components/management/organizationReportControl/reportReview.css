@@ -1,0 +1,30 @@
+.org-report-review {
+  display: grid;
+  gap: var(--klic-component-field-spacing-internal, 8px);
+  margin-block-start: var(--klic-component-field-spacing-internal, 8px);
+  color: var(--klic-component-block-color-text, inherit);
+}
+
+.org-report-review__body {
+  display: grid;
+  gap: var(--klic-component-field-spacing-internal, 8px);
+  padding: var(--klic-component-card-spacing-default, 12px);
+  border: 1px solid var(--klic-component-block-color-border, currentColor);
+  border-radius: var(--klic-component-block-surface-radius, 6px);
+  background: var(--klic-component-block-color-panel, transparent);
+}
+
+.org-report-review__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--klic-component-field-spacing-internal, 8px);
+  align-items: center;
+}
+
+.org-report-review__context p {
+  margin: 0 0 calc(var(--klic-component-field-spacing-internal, 8px) / 2);
+}
+
+.org-report-review__body :is(p, strong) {
+  overflow-wrap: anywhere;
+}

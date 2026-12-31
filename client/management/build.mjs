@@ -17,6 +17,7 @@ if (!output || extra.length) {
   if (entries.length) throw new Error("Management build output must be empty");
   const software = process.env.RETE_MANAGEMENT_SOFTWARE_PROFILE === "synthetic";
   const recovery = process.env.RETE_MANAGEMENT_RECOVERY === "1";
+  const workspace = process.env.RETE_MANAGEMENT_ORGANIZATION_WORKSPACE === "1";
   await build({
     root: fileURLToPath(new URL(".", import.meta.url)),
     configFile: false,
@@ -27,15 +28,26 @@ if (!output || extra.length) {
     define: {
       __RETE_MANAGEMENT_PREVIEW__: "false",
       __RETE_MANAGEMENT_RECOVERY__: recovery ? "true" : "false",
+      __RETE_MANAGEMENT_ORGANIZATION_WORKSPACE__: workspace ? "true" : "false",
     },
     plugins: [{
       name: "management-software-profile",
       enforce: "pre",
       resolveId(source) {
+        // TeamPanel imports RoleControls, whose provider is only mounted in the synthetic
+        // OrganizationWorkspace test; exclude that unreachable test-only transport from production.
+        if (source === "../roleWithdrawal/RoleControls.tsx") return "\0rete:role-controls-absent";
         if (!software && source === "./SoftwarePreview.tsx") return "\0rete:software-preview-absent";
+        if (!workspace && source === "../src/components/management/workspace/LiveOrganizationWorkspace.tsx") {
+          return "\0rete:organization-workspace-absent";
+        }
       },
       load(id) {
+        if (id === "\0rete:role-controls-absent") return "export const RoleControls = () => null;";
         if (id === "\0rete:software-preview-absent") return "export const SoftwarePreview = null;";
+        if (id === "\0rete:organization-workspace-absent") {
+          return "export const LiveOrganizationWorkspace = null;";
+        }
       },
     }, react()],
     build: { outDir, emptyOutDir: false },

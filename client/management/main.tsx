@@ -2,19 +2,24 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { ManagementShell, hasProtectedClientBrowseEntry } from "../src/components/management/ManagementShell.tsx";
+import { LiveOrganizationWorkspace } from "../src/components/management/workspace/LiveOrganizationWorkspace.tsx";
 import type { InventoryError, LoadState, ManagementSession } from "../src/components/management/contracts.ts";
 import { inventory, postLogout, readConsoleSession } from "./inventory.ts";
 import { compareLogoutSession, openSessionChannel } from "./sessionChannel.ts";
 import type { ConsoleIdentity } from "./sessionChannel.ts";
 import { expiryDelay } from "./sessionExpiry.ts";
+import {
+  RECOVERY_PATH, consumeRecoveryReturn, shouldReturnToRecovery,
+} from "./workspace/recoveryReturn.ts";
 import "./page.css";
 import "./portal.css";
 
 declare const __RETE_MANAGEMENT_RECOVERY__: boolean;
+declare const __RETE_MANAGEMENT_ORGANIZATION_WORKSPACE__: boolean;
+const WORKSPACE_ENABLED = typeof __RETE_MANAGEMENT_ORGANIZATION_WORKSPACE__ === "boolean" &&
+  __RETE_MANAGEMENT_ORGANIZATION_WORKSPACE__ === true;
 
 const CLIENTS = "#/manage/clients";
-const RECOVERY_RETURN_KEY = "rete.recovery.return";
-const RECOVERY_RETURN_MAX_AGE_MS = 10 * 60 * 1000;
 const UNAVAILABLE: InventoryError = { status: 503, code: "unavailable" };
 const MIN_EXPIRY_RECOVERY_MS = 1_000;
 type SessionDeadline = { deadline: number; expiryRecheck: boolean };
@@ -28,21 +33,6 @@ function samePayload(left: unknown, right: unknown): boolean {
   const keys = Object.keys(left);
   return keys.length === Object.keys(right).length && keys.every(key =>
     Object.hasOwn(right, key) && samePayload(Reflect.get(left, key), Reflect.get(right, key)));
-}
-
-function consumeRecoveryReturn(now: number): boolean {
-  let marker: string | null;
-  try {
-    marker = window.sessionStorage.getItem(RECOVERY_RETURN_KEY);
-    window.sessionStorage.removeItem(RECOVERY_RETURN_KEY);
-  } catch {
-    return false;
-  }
-  if (marker === null || !/^[0-9]+$/.test(marker)) return false;
-  const timestamp = Number(marker);
-  if (!Number.isSafeInteger(timestamp)) return false;
-  const age = now - timestamp;
-  return age >= 0 && age <= RECOVERY_RETURN_MAX_AGE_MS;
 }
 
 function atRecoveryRoot(): boolean {
@@ -248,11 +238,24 @@ function Console() {
     // Consume the marker once, before deciding: a post-login hash change
     // (for example to a console route) must leave the marker spent so it
     // cannot fire later, and only an exact root location may redirect.
-    if (!consumeRecoveryReturn(Date.now())) return;
-    if (session.kind !== "ready" || logoutFailed) return;
-    if (!enteredAtRoot.current || window.location.pathname !== "/" || window.location.search !== "" ||
-      (window.location.hash !== "" && window.location.hash !== CLIENTS)) return;
-    window.location.replace("/organization/recovery");
+    let storage: Storage | null = null;
+    try {
+      storage = window.sessionStorage;
+    } catch {
+      storage = null;
+    }
+    const marker = consumeRecoveryReturn(storage, Date.now());
+    if (!shouldReturnToRecovery({
+      enabled: true,
+      marker,
+      ready: session.kind === "ready",
+      logoutFailed,
+      enteredAtRoot: enteredAtRoot.current,
+      pathname: window.location.pathname,
+      search: window.location.search,
+      hash: window.location.hash,
+    })) return;
+    window.location.replace(RECOVERY_PATH);
   }, [checking, logoutFailed, session.kind]);
 
   const refresh = useCallback(() => void check("refresh"), [check]);
@@ -269,16 +272,24 @@ function Console() {
   }, []);
 
   const redesign = import.meta.env.VITE_RETE_REDESIGN === "1";
+  const workspace = WORKSPACE_ENABLED ? LiveOrganizationWorkspace : null;
   return <div hidden={!active} inert={!active}
     className={redesign ? "rete-portal" : undefined}
     data-rete-redesign={redesign ? "portal" : undefined}
     data-rete-theme={redesign ? (lightTheme ? "light" : "dark") : undefined}>
-    <ManagementShell key={generation} inventory={inventory} liveSession={session} onRefreshSession={refresh}
-      sessionRevision={active && !checking && !logoutFailed ? session.sessionRevision : undefined}
-      backgroundCheck={checking === "background"}
-      sessionExpiryWarning={active && !checking && expiryWarning}
-      blocked={checking ? { kind: "checking" } : logoutFailed ? { kind: "error", error: UNAVAILABLE } : undefined}
-      onSignIn={signIn} onLogout={logout} />
+    {workspace
+      ? <LiveOrganizationWorkspace key={generation} inventory={inventory} liveSession={session}
+          onRefresh={refresh}
+          sessionRevision={active && !checking && !logoutFailed ? session.sessionRevision : undefined}
+          sessionExpiryWarning={active && !checking && expiryWarning}
+          blocked={checking ? { kind: "checking" } : logoutFailed ? { kind: "error", error: UNAVAILABLE } : undefined}
+          onSignIn={signIn} onLogout={logout} />
+      : <ManagementShell key={generation} inventory={inventory} liveSession={session} onRefreshSession={refresh}
+          sessionRevision={active && !checking && !logoutFailed ? session.sessionRevision : undefined}
+          backgroundCheck={checking === "background"}
+          sessionExpiryWarning={active && !checking && expiryWarning}
+          blocked={checking ? { kind: "checking" } : logoutFailed ? { kind: "error", error: UNAVAILABLE } : undefined}
+          onSignIn={signIn} onLogout={logout} />}
   </div>;
 }
 

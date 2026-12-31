@@ -142,3 +142,78 @@ body.rete-org-workspace-page {
     grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
   }
 }
+
+.org-workspace-live .org-button {
+  min-block-size: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--klic-component-block-color-border);
+  border-radius: var(--klic-component-block-surface-radius);
+  background: var(--klic-component-block-color-panel);
+  color: var(--klic-component-block-color-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.org-workspace-live .org-button:focus-visible,
+.org-workspace-live input:focus-visible {
+  outline: 2px solid var(--klic-component-block-color-accent);
+  outline-offset: 2px;
+}
+
+.org-workspace-live .org-devices__search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--klic-component-field-spacing-internal);
+}
+
+.org-workspace-live .org-devices__field {
+  display: grid;
+  gap: calc(var(--klic-component-field-spacing-internal) / 2);
+  min-inline-size: 0;
+  flex: 1 1 220px;
+}
+
+.org-workspace-live .org-devices__field input {
+  min-block-size: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--klic-component-block-color-border);
+  border-radius: var(--klic-component-block-surface-radius);
+  background: var(--klic-component-block-color-panel);
+  color: var(--klic-component-block-color-text);
+  font: inherit;
+}
+
+.org-workspace-live .org-devices__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--klic-component-field-spacing-internal);
+  padding: var(--klic-component-card-spacing-default);
+  border: 1px solid var(--klic-component-block-color-border);
+  border-radius: var(--klic-component-block-surface-radius);
+}
+
+.org-workspace-live .org-devices__identity,
+.org-workspace-live .org-devices__scope {
+  display: grid;
+  gap: calc(var(--klic-component-field-spacing-internal) / 2);
+  min-inline-size: 0;
+}
+
+.org-workspace-live .org-workspace__detail {
+  display: grid;
+  gap: var(--klic-component-field-spacing-internal);
+  padding: var(--klic-component-card-spacing-default);
+  border: 1px solid var(--klic-component-block-color-border);
+  border-radius: var(--klic-component-block-surface-radius);
+}
+
+.org-workspace-live :is(p, h2, h3) {
+  margin: 0;
+}
+
+.org-workspace-live :is(p, h2, h3, span, strong) {
+  overflow-wrap: anywhere;
+}
