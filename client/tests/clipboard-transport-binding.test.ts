@@ -231,3 +231,20 @@ test("evicted governed offers have stale current validators", async () => {
   assert.equal(validators[0](), false);
   assert.equal(validators[2](), true);
 });
+
+test("staged drop requires bind and live permission for items and reads", async () => {
+  const { dt, link, calls, ids } = fixture();
+  let allowed = true;
+  const staged = LocalFiles.fromStagedDrop(dt, 1, () => allowed)!;
+  assert.throws(() => staged.items(1), aborted);
+  await link.offerFiles(1, staged);
+  assert.deepEqual(calls, ["offerFiles"]);
+  assert.equal(ids.length, 1);
+  assert.equal(link.local.length, 1);
+  assert.equal(link.local[0].offerId, ids[0]);
+  const data = await staged.read(path, 0, 1, 1, link.local[0].current);
+  assert.equal(data.byteLength, 1);
+  assert.equal(new TextDecoder().decode(data as ArrayBuffer), "x");
+  allowed = false;
+  await assert.rejects(staged.read(path, 0, 1, 1, link.local[0].current), aborted);
+});

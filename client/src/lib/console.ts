@@ -595,13 +595,13 @@ export class ConsoleLink {
   // ───────────────────────── 剪贴板里的文件（见 files.ts） ─────────────────────────
 
   async offerFiles(sid: number, files: LocalFiles): Promise<void> {
-    const items = files.items(sid);
     const channel = [...this.chans].find(([, chan]) => chan.sid === sid);
     const legacy = !files.governed && !channel;
     let valid = true;
     const current = () => valid && this.connected && !this.disposed && (legacy ||
       (!!channel && this.chans.get(channel[0]) === channel[1] && channel[1].sid === sid));
     files.bindChannel(sid, channel?.[1], current);
+    const items = files.items(sid);
     const offerId = crypto.randomUUID();
     const offer = { files, sid, current, offerId, legacy, invalidate: () => { valid = false; } };
     this.local = this.local.filter(entry => {
