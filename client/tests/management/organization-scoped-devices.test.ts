@@ -85,12 +85,18 @@ const encrypted = { socket: { encrypted: true } };
 const defaultReview: Review = { organizationId: orgId, principalId: accountId, scopeRevision: revision,
   checkedAt, directorySyncedAt, rows: [{ id: accountId, role: "admin", permissions: ["device.read", "export", "member.read"] }] };
 function fixture(options: { reviews?: readonly Review[]; list?: unknown; detail?: unknown; exportRows?: unknown } = {}) {
-  const calls: string[] = []; let reviewed = 0;
+  const calls: string[] = []; let checked = 0;
   const reviews = options.reviews ?? [defaultReview];
   const orgConsole = {
     async open(_req: unknown) { calls.push("open"); return Symbol("session"); },
     async close(_session: symbol) { calls.push("close"); },
-    async review(_session: symbol) { calls.push("review"); return reviews[Math.min(reviewed++, reviews.length - 1)]!; },
+    async self(_session: symbol) {
+      calls.push("self");
+      const { rows, ...binding } = reviews[Math.min(checked++, reviews.length - 1)]!;
+      const actor = rows.find(({ id }) => id === binding.principalId);
+      if (!actor) throw { status: 403 };
+      return { ...binding, role: actor.role, permissions: actor.permissions };
+    },
     async list(_session: symbol, query: string) { calls.push(`list:${query}`); return Object.hasOwn(options, "list") ? options.list : [row]; },
     async detail(_session: symbol, id: string) { calls.push(`detail:${id}`); if (id !== row.id) throw { status: 404 }; return options.detail === undefined ? row : options.detail; },
     async exportRows(_session: symbol) { calls.push("exportRows"); return options.exportRows === undefined ? [row2] : options.exportRows; },
@@ -117,7 +123,7 @@ test("endpoint returns exact bound bodies for list, detail, and export", async (
   const listBody = accepted(await listFixture.endpoint(encrypted, { action: "list", query: "lap" }), [row]);
   for (const [key, value] of Object.entries({ organizationId: orgId, principalId: accountId, scopeRevision: revision, checkedAt,
     directorySyncedAt, canExport: true })) assert.equal(listBody[key as keyof DeviceSnapshot], value);
-  assert.deepEqual(listFixture.calls, ["open", "review", "list:lap", "review", "close"]);
+  assert.deepEqual(listFixture.calls, ["open", "self", "list:lap", "self", "close"]);
   assert.ok(!listFixture.calls.includes("exportRows"));
   assert.deepEqual(accepted(await fixture({ list: [] }).endpoint(encrypted, { action: "list", query: "" }), []).rows, []);
   const detail = fixture({ detail: { ...row, extra: "hidden" } });
@@ -160,21 +166,21 @@ test("endpoint derives export eligibility from the principal and requires device
     assert.ok(!deniedRole.calls.includes("exportRows"));
   }
 });
-test("endpoint refreshes review and rejects changed bindings or revoked permissions", async () => {
+test("endpoint refreshes self and rejects changed bindings or revoked permissions", async () => {
   for (const review of [{ ...defaultReview, organizationId: "org-2" },
     { ...defaultReview, principalId: "account-2", rows: [{ ...defaultReview.rows[0]!, id: "account-2" }] },
     { ...defaultReview, scopeRevision: "scope-rev-2" }]) {
     const changed = fixture({ reviews: [defaultReview, review] });
     denied(await changed.endpoint(encrypted, { action: "list", query: "" }), 409);
-    assert.deepEqual(changed.calls, ["open", "review", "list:", "review", "close"]);
+    assert.deepEqual(changed.calls, ["open", "self", "list:", "self", "close"]);
   }
   const missingActor = fixture({ reviews: [defaultReview, { ...defaultReview, principalId: "account-2" }] });
   denied(await missingActor.endpoint(encrypted, { action: "list", query: "" }), 403);
-  assert.deepEqual(missingActor.calls, ["open", "review", "list:", "review", "close"]);
+  assert.deepEqual(missingActor.calls, ["open", "self", "list:", "self", "close"]);
   const revoked: Review = { ...defaultReview, rows: [{ ...defaultReview.rows[0]!, permissions: ["device.read"] }] };
   const permission = fixture({ reviews: [defaultReview, revoked] });
   denied(await permission.endpoint(encrypted, { action: "export" }), 403);
-  assert.deepEqual(permission.calls, ["open", "review", "exportRows", "review", "close"]);
+  assert.deepEqual(permission.calls, ["open", "self", "exportRows", "self", "close"]);
 });
 test("endpoint enforces freshness and rejects malformed or duplicate rows", async () => {
   for (const review of [{ ...defaultReview, directorySyncedAt: checkedAt - MAX_AGE - 1 },
