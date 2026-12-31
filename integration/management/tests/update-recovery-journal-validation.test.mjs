@@ -4,7 +4,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
-import { openSyntheticUpdateRecovery } from '../registry/update-recovery.mjs'
+import {
+  openSyntheticUpdateRecovery, readRecoveryHistory,
+} from '../registry/update-recovery.mjs'
+import { updateCampaignId } from '../registry/update-preview.mjs'
 import { failedUpdateFixture, recoveryPreflight, recoveryReport } from './update-recovery-fixture.mjs'
 
 function row(db, attemptId, targetId) {
@@ -121,6 +124,134 @@ test('restart rejects corrupt, malformed or inconsistent recovery records and re
     assert.equal(recovery.report(fixture.id, target.id, report, 16), true)
     assert.equal(recovery.report(fixture.id, target.id, report, 16), false)
     assert.deepEqual(recovery.read(fixture.id, target.id), { handoff, report })
+  }
+})
+
+function writeAttempt(db, attemptId, change) {
+  const saved = db.prepare(`SELECT confirmation, cutoff FROM main.synthetic_update_attempt
+    WHERE id = ?`).get(attemptId)
+  const next = change({ confirmation: JSON.parse(saved.confirmation), cutoff: JSON.parse(saved.cutoff) })
+  const written = db.prepare(`UPDATE main.synthetic_update_attempt SET confirmation = ?, cutoff = ?
+    WHERE id = ?`).run(encode(next.confirmation), encode(next.cutoff), attemptId)
+  assert.equal(written.changes, 1)
+  return () => {
+    const restored = db.prepare(`UPDATE main.synthetic_update_attempt SET confirmation = ?, cutoff = ?
+      WHERE id = ?`).run(saved.confirmation, saved.cutoff, attemptId)
+    assert.equal(restored.changes, 1)
+  }
+}
+
+test('historical recovery lookup reads after roster deletion without reseeding it', t => {
+  const root = mkdtempSync(join(tmpdir(), 'rete-recovery-history-roster-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const file = join(root, 'history.sqlite')
+  let fixture, target, handoff, report
+  {
+    using db = new DatabaseSync(file)
+    fixture = failedUpdateFixture(db)
+    target = fixture.targets[0]
+    const recovery = openSyntheticUpdateRecovery(db)
+    handoff = recovery.begin(fixture.id, target.id, fixture.live(14), 14,
+      () => recoveryPreflight(fixture.id, target, 'rollforward', 14), true)
+    assert.ok(handoff)
+    assert.deepEqual(readRecoveryHistory(db, fixture.id, target.id),
+      { handoff, report: null })
+    report = recoveryReport(handoff, 16)
+    assert.equal(recovery.report(fixture.id, target.id, report, 16), true)
+    assert.equal(db.prepare('DELETE FROM main.synthetic_update_campaign WHERE id = ?')
+      .run(updateCampaignId).changes, 1)
+  }
+  using db = new DatabaseSync(file)
+  assert.throws(() => openSyntheticUpdateRecovery(db), { message: 'update-roster-unavailable' })
+  assert.equal(db.prepare('SELECT 1 FROM main.synthetic_update_campaign WHERE id = ?')
+    .get(updateCampaignId), undefined)
+  assert.deepEqual(readRecoveryHistory(db, fixture.id, target.id), { handoff, report })
+  assert.equal(db.prepare('SELECT 1 FROM main.synthetic_update_campaign WHERE id = ?')
+    .get(updateCampaignId), undefined)
+})
+
+test('historical recovery lookup rejects mismatched or ambiguous persisted confirmations', t => {
+  const root = mkdtempSync(join(tmpdir(), 'rete-recovery-history-confirmation-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const file = join(root, 'history.sqlite')
+  let fixture, target, handoff, report
+  {
+    using db = new DatabaseSync(file)
+    fixture = failedUpdateFixture(db)
+    target = fixture.targets[0]
+    const recovery = openSyntheticUpdateRecovery(db)
+    handoff = recovery.begin(fixture.id, target.id, fixture.live(14), 14,
+      () => recoveryPreflight(fixture.id, target, 'rollforward', 14), true)
+    assert.ok(handoff)
+    report = recoveryReport(handoff, 16)
+    assert.equal(recovery.report(fixture.id, target.id, report, 16), true)
+  }
+  const mutations = [
+    ['confirmation-id', ({ confirmation }) => { confirmation.id = 'stage-other' }],
+    ['target-policy', ({ confirmation }) => {
+      confirmation.targets.find(entry => entry.id === target.id).profile = 'other'
+    }],
+    ['target-generation', ({ confirmation }) => {
+      confirmation.targets.find(entry => entry.id === target.id).generation += 1
+    }],
+    ['target-duplicate', ({ confirmation }) => {
+      const entry = confirmation.targets.find(item => item.id === target.id)
+      confirmation.targets = [...confirmation.targets, { ...entry }]
+    }],
+    ['target-missing', ({ confirmation }) => {
+      confirmation.targets = confirmation.targets.filter(entry => entry.id !== target.id)
+    }],
+    ['cutoff-at', ({ cutoff }) => { cutoff.at -= 1 }],
+    ['outcome-success', ({ cutoff }) => {
+      cutoff.outcomes.find(entry => entry.id === target.id).status = 'success'
+      cutoff.counts.failure -= 1
+      cutoff.counts.success += 1
+    }],
+    ['outcome-duplicate', ({ cutoff }) => {
+      const entry = cutoff.outcomes.find(item => item.id === target.id)
+      cutoff.outcomes = [...cutoff.outcomes, { ...entry }]
+    }],
+  ]
+  for (const [label, mutate] of mutations) {
+    {
+      using db = new DatabaseSync(file)
+      const restore = writeAttempt(db, fixture.id, current => {
+        mutate(current)
+        return current
+      })
+      assert.throws(() => readRecoveryHistory(db, fixture.id, target.id),
+        { message: 'update-recovery-journal-unavailable' }, label)
+      restore()
+      assert.deepEqual(readRecoveryHistory(db, fixture.id, target.id), { handoff, report })
+    }
+  }
+  {
+    using db = new DatabaseSync(file)
+    const saved = db.prepare(`SELECT confirmation FROM main.synthetic_update_attempt WHERE id = ?`)
+      .get(fixture.id)
+    for (const text of ['{broken', saved.confirmation.replace('{',
+      `{"id":${JSON.stringify(fixture.id)},`)]) {
+      db.prepare('UPDATE main.synthetic_update_attempt SET confirmation = ? WHERE id = ?')
+        .run(text, fixture.id)
+      assert.throws(() => readRecoveryHistory(db, fixture.id, target.id),
+        { message: 'update-recovery-journal-unavailable' })
+      db.prepare('UPDATE main.synthetic_update_attempt SET confirmation = ? WHERE id = ?')
+        .run(saved.confirmation, fixture.id)
+    }
+    assert.deepEqual(readRecoveryHistory(db, fixture.id, target.id), { handoff, report })
+  }
+})
+
+test('historical recovery lookup is a pure SELECT and never seeds tables', t => {
+  const root = mkdtempSync(join(tmpdir(), 'rete-recovery-history-empty-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  using db = new DatabaseSync(join(root, 'empty.sqlite'))
+  assert.equal(readRecoveryHistory(db, 'stage-1', 'missing-target'), undefined)
+  for (const name of [
+    'synthetic_update_recovery', 'synthetic_update_attempt', 'synthetic_update_campaign',
+  ]) {
+    assert.equal(db.prepare(`SELECT 1 FROM main.sqlite_master WHERE type = 'table' AND name = ?`)
+      .get(name), undefined)
   }
 })
 

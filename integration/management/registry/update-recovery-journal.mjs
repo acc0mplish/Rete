@@ -8,6 +8,28 @@ function unavailable() {
   return new Error('update-recovery-journal-unavailable')
 }
 
+export function decodeUpdateRecoveryRow(row, attemptId, targetId, validate) {
+  if (!plainObject(row) || typeof row.handoff !== 'string' ||
+      (row.report !== null && typeof row.report !== 'string')) throw unavailable()
+  let handoff
+  let report
+  try {
+    if (hasDuplicateJsonKeys(row.handoff) ||
+        (row.report !== null && hasDuplicateJsonKeys(row.report))) throw unavailable()
+    handoff = JSON.parse(row.handoff)
+    report = row.report === null ? null : JSON.parse(row.report)
+  } catch {
+    throw unavailable()
+  }
+  if (!plainObject(handoff) || (row.report !== null && !plainObject(report)) ||
+      handoff.attemptId !== attemptId || handoff.targetId !== targetId ||
+      report !== null && (report.attemptId !== attemptId || report.targetId !== targetId) ||
+      !validate(handoff, report)) {
+    throw unavailable()
+  }
+  return { handoff, report }
+}
+
 export function openUpdateRecoveryJournal(db, authorized, validate) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS main.synthetic_update_recovery (
@@ -37,25 +59,7 @@ export function openUpdateRecoveryJournal(db, authorized, validate) {
     }
   }
   function decode(row, attemptId, targetId) {
-    if (!plainObject(row) || typeof row.handoff !== 'string' ||
-        (row.report !== null && typeof row.report !== 'string')) throw unavailable()
-    let handoff
-    let report
-    try {
-      if (hasDuplicateJsonKeys(row.handoff) ||
-          (row.report !== null && hasDuplicateJsonKeys(row.report))) throw unavailable()
-      handoff = JSON.parse(row.handoff)
-      report = row.report === null ? null : JSON.parse(row.report)
-    } catch {
-      throw unavailable()
-    }
-    if (!plainObject(handoff) || (row.report !== null && !plainObject(report)) ||
-        handoff.attemptId !== attemptId || handoff.targetId !== targetId ||
-        report !== null && (report.attemptId !== attemptId || report.targetId !== targetId) ||
-        !validate(handoff, report)) {
-      throw unavailable()
-    }
-    return { handoff, report }
+    return decodeUpdateRecoveryRow(row, attemptId, targetId, validate)
   }
   function get(attemptId, targetId) {
     const row = read.get(attemptId, targetId)

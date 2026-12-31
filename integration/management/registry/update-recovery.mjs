@@ -5,7 +5,8 @@ import { recheckUpdateBinding, syntheticUpdateAuthority } from './update-binding
 import { openSyntheticUpdateCampaign } from './update-decision.mjs'
 import { verifiedUpdatePreflight } from './update-preflight.mjs'
 import { updateCampaignId, updateRowsById, updateTarget, updateTime } from './update-preview.mjs'
-import { openUpdateRecoveryJournal } from './update-recovery-journal.mjs'
+import { decodeUpdateRecoveryRow, openUpdateRecoveryJournal } from './update-recovery-journal.mjs'
+import { hasDuplicateJsonKeys } from './validation.mjs'
 
 const choices = Object.freeze({ rollback: '1', rollforward: '3' })
 export const recoveryPackageName = 'fixture-update-recovery-marker'
@@ -121,6 +122,61 @@ function strictCutoff(attempt) {
   if (Object.keys(counts).length !== Object.keys(tally).length ||
       Object.entries(tally).some(([status, count]) => counts[status] !== count)) return null
   return { targets, outcomes }
+}
+
+function strictStoredAttempt(text) {
+  if (typeof text !== 'string' || hasDuplicateJsonKeys(text)) return null
+  try {
+    const value = JSON.parse(text)
+    return plainObject(value) ? value : null
+  } catch {
+    return null
+  }
+}
+
+function historicalTarget(attempt, attemptId, targetId, handoff) {
+  if (!plainObject(attempt) || !plainObject(attempt.confirmation) ||
+      !plainObject(attempt.cutoff)) return false
+  const { confirmation, cutoff } = attempt
+  if (confirmation.id !== attemptId || !updateTime(cutoff.at) ||
+      cutoff.at !== handoff.cutoffAt) return false
+  const indexed = strictCutoff(attempt)
+  if (!indexed) return false
+  const target = indexed.targets.get(targetId)
+  const outcome = indexed.outcomes.get(targetId)
+  if (!plainObject(target) || !outcome || outcome.status !== 'failure' ||
+      handoff.generation !== target.generation) return false
+  const policy = updateArtifactPolicy(target)
+  return Boolean(policy) && isDeepStrictEqual(handoff.policy, policy)
+}
+
+export function readRecoveryHistory(db, attemptId, targetId) {
+  if (!plainObject(db) || typeof db.prepare !== 'function' ||
+      typeof attemptId !== 'string' || attemptId.length === 0 ||
+      typeof targetId !== 'string' || targetId.length === 0) {
+    throw new Error('update-recovery-journal-unavailable')
+  }
+  const journalTable = db.prepare(`SELECT 1 AS found FROM main.sqlite_master
+    WHERE type = 'table' AND name = 'synthetic_update_recovery'`).get()
+  if (journalTable === undefined) return undefined
+  const row = db.prepare(`SELECT handoff, report FROM main.synthetic_update_recovery
+    WHERE attempt_id = ? AND target_id = ?`).get(attemptId, targetId)
+  if (row === undefined) return undefined
+  const record = decodeUpdateRecoveryRow(row, attemptId, targetId, validRecoveryRecord)
+  const attemptTable = db.prepare(`SELECT 1 AS found FROM main.sqlite_master
+    WHERE type = 'table' AND name = 'synthetic_update_attempt'`).get()
+  if (attemptTable === undefined) throw new Error('update-recovery-journal-unavailable')
+  const stored = db.prepare(`SELECT confirmation, cutoff FROM main.synthetic_update_attempt
+    WHERE id = ?`).get(attemptId)
+  if (!plainObject(stored)) throw new Error('update-recovery-journal-unavailable')
+  const attempt = {
+    confirmation: strictStoredAttempt(stored.confirmation),
+    cutoff: strictStoredAttempt(stored.cutoff),
+  }
+  if (!historicalTarget(attempt, attemptId, targetId, record.handoff)) {
+    throw new Error('update-recovery-journal-unavailable')
+  }
+  return record
 }
 
 export function openSyntheticUpdateRecovery(db) {
