@@ -149,18 +149,18 @@ mod tests {
 
     #[test]
     fn allows_unicode_names_up_to_limit() {
-        let max_name = "界".repeat(256);
+        let max_name = "한".repeat(256);
         let json = format!(
-            r#"[{{"id":"p1","account":"用户@例え.テスト","tailnet":"tëst","nickname":"{max_name}","selected":false}}]"#
+            r#"[{{"id":"p1","account":"사용@예시.테스트","tailnet":"tëst","nickname":"{max_name}","selected":false}}]"#
         );
 
         let profiles = parse_profiles(json.as_bytes()).expect("unicode names");
         assert_eq!(profiles.len(), 1);
-        assert_eq!(profiles[0].account, "用户@例え.テスト");
+        assert_eq!(profiles[0].account, "사용@예시.테스트");
         assert_eq!(profiles[0].tailnet, "tëst");
         assert_eq!(profiles[0].nickname, max_name);
 
-        let too_long = "界".repeat(257);
+        let too_long = "한".repeat(257);
         let json = format!(
             r#"[{{"id":"p1","account":"a","tailnet":"t","nickname":"{too_long}","selected":false}}]"#
         );

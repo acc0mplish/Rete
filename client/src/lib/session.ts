@@ -210,7 +210,7 @@ export class RemoteSession implements GamepadTarget {
   viewOnlyPending = false;
   /** 由被控端确认的本次桌面布局。换屏、失去控制权、重连后旧笔画作废。 */
   annotationGeneration = 0;
-  /** 显示选择的代号：重连、显示选择变化或进入只看模式时换成新对象，让旧的 OCR 和缩略图审批作废。 */
+  /** Selection token for display: replace with a new object on reconnect, display selection change, or entering view-only mode, invalidating old OCR and thumbnail approvals. */
   private surfaceEpochValue: object = {};
   get surfaceEpoch(): object { return this.surfaceEpochValue; }
   annotating = false;
@@ -356,7 +356,7 @@ export class RemoteSession implements GamepadTarget {
   screenEnabled = false;
   private cameraGeneration = 0;
   private screenGeneration = 0;
-  /** 本机会话里选的具体设备（只在内存里；null = 原来的默认选择） */
+  /** Specific device selected in local session (in-memory only; null = original default selection) */
   private micDevice: string | null = null;
   private cameraDevice: string | null = null;
   private cameraActive = false;
@@ -406,7 +406,7 @@ export class RemoteSession implements GamepadTarget {
   /** 这个标签里连上过：之后重连凭证作废了（对方断开过所有控制端）就不再自动重连，见 connect */
   get transportEpoch() { return this.link?.transportEpoch; }
   private connectedOnce = false;
-  /** 本次桌面会话里的文字聊天（只存在于内存，不写设置） */
+  /** Text chat for this desktop session (in memory only, not written to settings) */
   readonly liveChat: LiveChatState | null =
     sessionChatBuildEnabled()
       ? new LiveChatState({
@@ -724,7 +724,7 @@ export class RemoteSession implements GamepadTarget {
     }
   }
 
-  /** 选了具体设备（非默认）时：只在活跃的前台桌面会话里，没有待定/锁定/只看或输入保护时才用 */
+  /** When a specific (non-default) device is selected: only use it in an active foreground desktop session without pending/locked/view-only or input protection */
   private selectedCaptureAllowed(): boolean {
     return !this.disposed && this.state === "live" && this.sid !== null && !this.pendingConnect
       && this.mode === "desktop" && this.foreground && !this.tabHidden
@@ -732,7 +732,7 @@ export class RemoteSession implements GamepadTarget {
       && !this.inputProtectionWarning;
   }
 
-  /** 会话被替换或重连：选中的具体设备作废（不能默默沿用之前的授权），采集也停掉 */
+  /** Session replaced or reconnected: the specific selected device is invalidated (cannot silently reuse previous grants), and capture stops */
   private resetSelectedMedia(): boolean {
     let changed = false;
     if (this.micDevice !== null) {
@@ -754,7 +754,7 @@ export class RemoteSession implements GamepadTarget {
     return changed;
   }
 
-  /** 输入保护出现：选中的设备采集失效，设备选择清掉 */
+  /** Input protection triggered: capture on selected device failed, device selection cleared */
   private dropProtectedSelections(): void {
     if (!this.inputProtectionWarning) return;
     this.micDevice = null;
@@ -861,7 +861,7 @@ export class RemoteSession implements GamepadTarget {
     if (chat != null && (chat.sid !== this.sid || chat.transport !== this.transportEpoch || this.chatRevoked())) {
       this.clearLiveChat();
     } else if (!this.sessionChatAllowed()) {
-      // 状态暂时不可用（例如还没收到 hello）时只丢掉旧历史，保住当前连接的绑定。
+      // When state is temporarily unavailable (e.g. hello not yet received), drop only old history and keep the current connection binding.
       this.liveChat?.reset();
     }
     this.reconcileViewerFit();
@@ -1466,7 +1466,7 @@ export class RemoteSession implements GamepadTarget {
     return bound != null && bound.sid === this.sid && bound.transport === this.transportEpoch;
   }
 
-  /** 会话处于只读、等待只读确认、只读锁定或输入保护状态，或不在桌面模式。 */
+  /** The session is read-only, awaiting read-only confirmation, read-only locked, or input-protected, or not in desktop mode. */
   private chatRevoked(): boolean {
     return this.mode !== "desktop" || this.viewOnly || this.viewOnlyPending || this.viewOnlyLocked === true
       || this.inputProtectionWarning;
@@ -2257,7 +2257,7 @@ export class RemoteSession implements GamepadTarget {
     return this.cameraDevice;
   }
 
-  /** 选具体麦克风；null 回到原来的默认选择。采集进行中（含等待中/已打开）不能换 */
+  /** Select a specific microphone; null returns to the original default selection. Cannot switch while capture is active (including pending/open) */
   setMicDeviceId(value: string | null) {
     if (value !== null && (typeof value !== "string" || value.length === 0)) return;
     if (this.micDevice === value) return;
@@ -2267,7 +2267,7 @@ export class RemoteSession implements GamepadTarget {
     this.emit();
   }
 
-  /** 选具体摄像头；null 回到原来的默认选择。采集进行中（含等待中/已打开）不能换 */
+  /** Select a specific camera; null reverts to original default selection. Cannot change while capture is in progress (including pending/open) */
   setCameraDeviceId(value: string | null) {
     if (value !== null && (typeof value !== "string" || value.length === 0)) return;
     if (this.cameraDevice === value) return;

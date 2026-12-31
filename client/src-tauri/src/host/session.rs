@@ -313,9 +313,9 @@ struct Desktop {
     session_id: u64,
     /// 仅观看不接入本机输入设备和剪贴板；rete-link 同时过滤请求和文件通道。
     view_only: bool,
-    /// 只有普通桌面会话允许桌面内文本聊天（终端、应用、受限和仅观看会话不行）。
+    /// Only regular desktop sessions allow in-desktop text chat (terminal, app, restricted, and view-only sessions do not).
     chat_allowed: bool,
-    /// 认证完成且会话 start 之后才创建；仅观看、断开时撤销（Drop 也会撤销）。
+    /// Created only after authentication completes and the session starts; revoked on view-only or disconnect (Drop also revokes).
     chat: Option<super::live_chat::LiveChat>,
     controller: gamepad::Controller,
     gate: Option<Arc<DesktopGate>>,

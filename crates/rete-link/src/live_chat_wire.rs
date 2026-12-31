@@ -605,7 +605,7 @@ mod imp {
             assert_eq!(controller.incoming(ready_header), None);
 
             let text1 = format!(
-                "{{\"kind\":\"text\",\"epoch\":\"{EPOCH}\",\"seq\":1,\"text\":\"héllo 你好 😀\"}}"
+                "{{\"kind\":\"text\",\"epoch\":\"{EPOCH}\",\"seq\":1,\"text\":\"héllo 안녕 😀\"}}"
             );
             let text_header = host.outgoing(&text1).expect("text queued");
             assert_eq!(text_header.kind, EnvelopeKind::Data);
@@ -614,7 +614,7 @@ mod imp {
             assert_eq!(host.outgoing(&text1), None);
 
             let reply = format!(
-                "{{\"kind\":\"text\",\"epoch\":\"{EPOCH}\",\"seq\":1,\"text\":\"回复\"}}"
+                "{{\"kind\":\"text\",\"epoch\":\"{EPOCH}\",\"seq\":1,\"text\":\"답변\"}}"
             );
             let reply_header = controller.outgoing(&reply).expect("reply queued");
             assert_eq!(host.incoming(reply_header.clone()), Some(reply.clone()));

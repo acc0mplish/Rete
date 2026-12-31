@@ -1,5 +1,5 @@
-// 本次桌面会话里的文字聊天：被控端先邀请，控制端明确接受、收到 ready 之后才能发消息。
-// 只保存在内存里：不写设置、不记日志，连接结束就清掉。
+// Text chat in this desktop session: controlled side invites first; controlling side must explicitly accept and receive ready before sending messages.
+// Kept in memory only: not written to settings or logged; cleared when the connection ends.
 
 export const LIVE_CHAT_BUILD_ENABLED = typeof import.meta.env !== "undefined" && import.meta.env.VITE_RETE_SESSION_CHAT === "1";
 
@@ -16,9 +16,9 @@ export interface LiveChatSnapshot {
 }
 
 export interface LiveChatTransport {
-  /** 会话在线、桌面模式、功能开关打开并绑定在当前连接上时才允许收发 */
+  /** Allow send/receive only when the session is online, in desktop mode, the feature flag is on, and bound to the current connection */
   allowed(): boolean;
-  /** 通过当前 sid 的 sessionChat 命令发出一个帧；没能发出时返回 false */
+  /** Send a frame via the sessionChat command of the current sid; returns false if it could not be sent */
   send(frame: string): boolean;
 }
 
@@ -90,7 +90,7 @@ export class LiveChatState {
     return () => { this.listeners.delete(fn); };
   };
 
-  /** 明确接受当前邀请；等被控端回 ready 之后才进入 active。 */
+  /** Explicitly accept current invitation; enter active only after controlled side replies ready. */
   accept(): void {
     if (!this.transport.allowed()) { this.reset(); return; }
     if (this.status !== "invited" || this.epoch === null || this.accepted) return;
@@ -99,7 +99,7 @@ export class LiveChatState {
     this.accepted = true;
   }
 
-  /** 结束当前聊天（邀请中或进行中），并清掉本次历史。 */
+  /** End the current chat (inviting or in progress) and clear this history. */
   close(): void {
     if (this.status === "idle" || this.epoch === null) return;
     if (this.transport.allowed()) {
@@ -108,7 +108,7 @@ export class LiveChatState {
     this.clear(false);
   }
 
-  /** 只有 active 之后、且去掉首尾空白后非空并不超过 1024 个 UTF-8 字节时才发送。 */
+  /** Send only after active, and when trimmed text is non-empty and at most 1024 UTF-8 bytes. */
   send(text: string): void {
     if (!this.transport.allowed()) { this.reset(); return; }
     if (this.status !== "active" || this.epoch === null) return;
@@ -122,7 +122,7 @@ export class LiveChatState {
     this.appendMessage(true, clean);
   }
 
-  /** 处理被控端发来的 sessionChat 帧；格式不对、过期或重复的帧都忽略。 */
+  /** Handle sessionChat frames from the controlled side; ignore malformed, stale, or duplicate frames. */
   receive(frame: string): void {
     if (!this.transport.allowed()) { this.reset(); return; }
     if (typeof frame !== "string" || utf8Length(frame) > MAX_FRAME_BYTES) return;
@@ -172,7 +172,7 @@ export class LiveChatState {
     }
   }
 
-  /** 会话断开、重连、切换只读或销毁时调用：丢掉当前状态、全部历史和已见过的 epoch。 */
+  /** Called on session disconnect, reconnect, read-only switch, or teardown: discard current state, all history, and seen epochs. */
   reset(): void {
     this.clear(true);
   }

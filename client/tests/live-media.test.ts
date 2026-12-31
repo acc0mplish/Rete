@@ -1,4 +1,4 @@
-// 采集层的设备选择测试：不碰真实设备，全部用假的轨道、假的 mediaDevices 和假的时间线。
+// Capture layer device selection tests: no real devices, all use fake tracks, fake mediaDevices, and fake timelines.
 import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
@@ -214,7 +214,7 @@ beforeEach(() => {
   installCameraGlobals();
 });
 
-// ---------- 麦克风 ----------
+// ---------- Microphone ----------
 
 test("mic default route keeps the original constraints and adds no device listener", async () => {
   const track = new FakeTrack("audio", { deviceId: "default" });
@@ -260,14 +260,14 @@ test("mic selected device passes exact constraints, verifies settings, and stops
   assert.equal(md.listenerCount(), 1);
   assert.equal(track.stopCount, 0);
 
-  // 设备还在：不动
+  // Device still present: do nothing
   md.emit("devicechange");
   await flush();
   assert.equal(mic.running, true);
   assert.equal(track.stopCount, 0);
   assert.deepEqual(ended, []);
 
-  // 设备被移除：停采集、通知、清理监听
+  // Device removed: stop capture, notify, clean up listeners
   md.devices = [];
   md.emit("devicechange");
   await flush();
@@ -277,7 +277,7 @@ test("mic selected device passes exact constraints, verifies settings, and stops
   assert.equal(ports[ports.length - 1], null);
   assert.deepEqual(ended, ["noDevice"]);
 
-  // 停止后再触发 devicechange 不再有监听
+  // After stop, triggering devicechange no longer has listeners
   md.emit("devicechange");
   await flush();
   assert.deepEqual(ended, ["noDevice"]);
@@ -287,7 +287,7 @@ test("mic selected device passes exact constraints, verifies settings, and stops
 test("mic selected device rejects mismatched or missing settings and stops every track without fallback", async () => {
   md.devices = [{ kind: "audioinput", deviceId: "mic-1" }];
 
-  // 不匹配：返回的是别的设备
+  // Mismatch: a different device was returned
   const wrong = new FakeTrack("audio", { deviceId: "mic-2" });
   const extra = new FakeTrack("audio", { deviceId: "mic-3" });
   md.gum = async () => fakeStream([wrong, extra]);
@@ -305,7 +305,7 @@ test("mic selected device rejects mismatched or missing settings and stops every
   assert.equal(md.listenerCount(), 0);
   assert.deepEqual(wrongEnded, []);
 
-  // 缺失：轨道设置里没有 deviceId
+  // Missing: no deviceId in track settings
   const missing = new FakeTrack("audio");
   const missingExtra = new FakeTrack("audio", { deviceId: "mic-1" });
   md.gum = async () => fakeStream([missing, missingExtra]);
@@ -382,7 +382,7 @@ test("mic stopping a selected stream clears the listener so a later start gets a
 
   md.emit("devicechange");
   await flush();
-  // mic-1 不在了，但当前选中的是 mic-2，仍在
+  // mic-1 is gone, but the currently selected mic-2 is still present
   assert.equal(mic.running, true);
   assert.equal(first.stopCount, 1);
   assert.equal(second.stopCount, 0);
@@ -390,7 +390,7 @@ test("mic stopping a selected stream clears the listener so a later start gets a
   assert.equal(md.listenerCount(), 0);
 });
 
-// ---------- 摄像头 ----------
+// ---------- Camera ----------
 
 test("camera default route keeps the original constraints and adds no device listener", async () => {
   const track = new FakeTrack("video", { deviceId: "default", label: "Real Cam" });
@@ -463,7 +463,7 @@ test("camera selected device passes exact constraints, stays live while present,
 });
 
 test("camera selected device rejects mismatched, missing, or absent tracks and stops every track without fallback", async () => {
-  // 不匹配（多条同类轨道里有一条不是选中的设备）
+  // Mismatch (one of multiple similar tracks is not the selected device)
   const wrong = new FakeTrack("video", { deviceId: "cam-2", label: "Other" });
   const extra = new FakeTrack("video", { deviceId: "cam-1", label: "Other 2" });
   md.gum = async () => fakeStream([wrong, extra]);
@@ -481,7 +481,7 @@ test("camera selected device rejects mismatched, missing, or absent tracks and s
   assert.equal(md.listenerCount(), 0);
   assert.equal(readers.length, 0);
 
-  // 设置里没有 deviceId
+  // No deviceId in settings
   const missing = new FakeTrack("video", { label: "No id" });
   md.gum = async () => fakeStream([missing]);
   const missingFailures: CameraError[] = [];
@@ -491,7 +491,7 @@ test("camera selected device rejects mismatched, missing, or absent tracks and s
   assert.equal(missing.stopCount, 1);
   assert.equal(md.listenerCount(), 0);
 
-  // 流里根本没有视频轨道：音频轨道也要停
+  // The stream has no video track at all: audio tracks must also stop
   const audioOnly = new FakeTrack("audio", { deviceId: "cam-1" });
   md.gum = async () => fakeStream([audioOnly]);
   const noTrackFailures: CameraError[] = [];
@@ -559,7 +559,7 @@ test("camera replacing a selected device releases the old stream and listener, t
   nextStream = fakeStream([second]);
   await camera.start(2, "cam-2");
 
-  // 旧流和旧监听已清理（start 内部先 stop 再开新的）
+  // Old stream and old listeners cleaned up (start calls stop internally before starting new)
   assert.equal(first.stopCount, 1);
   assert.equal(readers[0].cancelled, true);
   assert.equal(md.listenerCount(), 1);
@@ -570,7 +570,7 @@ test("camera replacing a selected device releases the old stream and listener, t
   assert.equal(second.stopCount, 0);
   assert.equal(readers.length, 2);
 
-  // 只有新设备被移除才触发失败，且只触发一次
+  // Only removal of the new device triggers failure, and only once
   md.devices = [];
   md.emit("devicechange");
   await flush();
@@ -604,7 +604,7 @@ test("camera selected track ending while live stops everything and clears the li
   assert.equal(attached[attached.length - 1][1], null);
 });
 
-// ---------- 麦克风：worklet 模块加载挂起 ----------
+// ---------- Microphone: worklet module load hangs ----------
 
 function deferAudioWorklet() {
   let resolveModule!: () => void;
@@ -651,7 +651,7 @@ test("mic stop while audioWorklet.addModule is pending releases capture immediat
 
     mic.stop();
 
-    // 还没让 addModule 完成：轨道必须已经停掉
+    // addModule has not completed yet: tracks must already be stopped
     assert.equal(track.stopCount, 1);
     assert.equal(mic.running, false);
     assert.equal(md.listenerCount(), 0);
@@ -662,7 +662,7 @@ test("mic stop while audioWorklet.addModule is pending releases capture immediat
     await pending;
     await flush();
 
-    // 模块加载完成后也不能再接到旧的采集上
+    // After module load, can no longer attach to old capture
     assert.ok(track.stopCount >= 1);
     assert.equal(mic.running, false);
     assert.equal(md.listenerCount(), 0);
@@ -693,7 +693,7 @@ test("mic selected track ending while audioWorklet.addModule is pending releases
 
     track.emit("ended");
 
-    // 还没让 addModule 完成：立即释放、通知一次
+    // addModule has not yet completed: release immediately and notify once
     assert.equal(track.stopCount, 1);
     assert.equal(mic.running, false);
     assert.equal(md.listenerCount(), 0);
@@ -704,14 +704,14 @@ test("mic selected track ending while audioWorklet.addModule is pending releases
     await pending;
     await flush();
 
-    // 模块加载完成后依旧不连接
+    // Still does not connect after the module finishes loading
     assert.ok(track.stopCount >= 1);
     assert.equal(mic.running, false);
     assert.equal(md.listenerCount(), 0);
     assert.equal(ports.filter((port) => port !== null).length, 0);
     assert.deepEqual(ended, ["noDevice"]);
 
-    // 再触发一次 ended 也不能重复通知
+    // Triggering ended again must not notify twice
     track.emit("ended");
     await flush();
     assert.deepEqual(ended, ["noDevice"]);

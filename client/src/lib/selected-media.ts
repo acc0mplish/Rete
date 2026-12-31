@@ -1,5 +1,5 @@
-// 用户在界面上明确点选某台设备时，采集层共用的约束与校验。
-// 设备 ID 只来自 enumerateDevices()，只在内存里用来比较；不打印、不保存、不发送。
+// Shared constraints and validation in the capture layer when the user explicitly selects a device in the UI.
+// Device IDs come only from enumerateDevices() and are used only for in-memory comparison; never printed, saved, or sent.
 export type MediaKind = "audio" | "video";
 
 const DEVICE_KIND: Record<MediaKind, MediaDeviceKind> = {
@@ -7,7 +7,7 @@ const DEVICE_KIND: Record<MediaKind, MediaDeviceKind> = {
   video: "videoinput",
 };
 
-/** 选中了具体设备就返回精确匹配约束；null / 空 = 原来的默认路线，不加 deviceId。 */
+/** If a specific device is selected, return exact match constraint; null / empty = original default path, no deviceId added. */
 export function exactDeviceConstraint(deviceId: string | null | undefined): { deviceId: { exact: string } } | null {
   return typeof deviceId === "string" && deviceId.length > 0 ? { deviceId: { exact: deviceId } } : null;
 }
@@ -17,7 +17,7 @@ export function stopStreamTracks(stream: MediaStream | null | undefined): void {
     try {
       track.stop();
     } catch {
-      // 已经停掉的轨道再停一次也没关系
+      // Stopping an already stopped track again is harmless
     }
   }
 }
@@ -36,9 +36,9 @@ function settingsDeviceId(track: MediaStreamTrack | undefined): string | null {
 }
 
 /**
- * 打开流之后、做任何处理之前调用：返回应当使用的轨道。
- * - 未选具体设备（null / undefined）：保持原来的路线，取第一条同类轨道，不做额外判断。
- * - 选了具体设备：轨道必须存在且 settings.deviceId 完全一致；缺失或不一致时停掉流里的每一条轨道并返回 null（不回退到默认设备）。
+ * Call after opening the stream and before any processing: returns the track to use.
+ * - No specific device selected (null / undefined): keep the original path, take the first track of the same kind, with no extra checks.
+ * - Specific device selected: track must exist and settings.deviceId must match exactly; if missing or mismatched, stop every track in stream and return null (no fallback to default device).
  */
 export function verifySelectedTrack(
   stream: MediaStream,
@@ -56,8 +56,8 @@ export function verifySelectedTrack(
 }
 
 /**
- * 选中的设备在使用中被移除时回调（只通过 devicechange 后的 enumerateDevices 判断）。
- * 返回清理函数：调用后移除监听，不会再回调。
+ * Callback when the selected device is removed while in use (determined only via enumerateDevices after devicechange).
+ * Returns a cleanup function: calling it removes the listener so it never calls back again.
  */
 export function watchDeviceRemoval(
   kind: MediaKind,

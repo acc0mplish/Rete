@@ -1512,8 +1512,8 @@ async fn host_m1_expire_grants(
 }
 
 #[cfg(not(feature = "profile-agent"))]
-/// 主窗口（控制台）里查看和操作当前本机桌面会话的文本聊天（#159，需 RETE_SESSION_CHAT=1）。
-/// 只有本进程里的普通桌面会话可用；不支持的构建返回 disabled。
+/// Text chat for viewing and operating the current local desktop session in the main window (console) (#159, requires RETE_SESSION_CHAT=1).
+/// Only ordinary desktop sessions in this process are available; unsupported builds return disabled.
 #[tauri::command]
 fn session_chat(
     window: tauri::WebviewWindow,

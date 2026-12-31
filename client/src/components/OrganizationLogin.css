@@ -1,4 +1,4 @@
-/* 组织账号网页版：登录界面与已登录账号栏（仅 HTTPS 网页控制台启用） */
+/* Organization account web version: login UI and signed-in account bar (HTTPS web console only) */
 .org-screen {
   position: fixed;
   inset: 0;
@@ -132,7 +132,7 @@
   opacity: 0.85;
 }
 
-/* 已登录时的紧凑账号栏：固定在右下角，自身换行，避免遮挡主要控件 */
+/* Compact account bar when signed in: fixed at bottom-right, wraps itself, avoids covering main controls */
 .org-bar {
   position: fixed;
   right: max(12px, env(safe-area-inset-right));

@@ -7,7 +7,7 @@ export type CameraError = "unsupported" | "denied" | "noDevice" | "failed";
 export class CameraCapture {
   private generation = 0;
   private release: (() => void) | null = null;
-  /** 选中的摄像头被移除的监听；停止或换设备时清理 */
+  /** Listener for removal of the selected camera; cleaned up on stop or device switch */
   private unwatch: (() => void) | null = null;
   private attach: (generation: number, port: MessagePort | null) => void;
   private failed: (error: CameraError) => void;
@@ -25,7 +25,7 @@ export class CameraCapture {
     this.release = null;
   }
 
-  /** deviceId 为选中的具体摄像头；null/缺省 = 原来的默认设备。 */
+  /** deviceId is the selected specific camera; null/omitted = the original default device. */
   async start(request: number, deviceId?: string | null) {
     this.stop();
     const gen = this.generation;
@@ -50,7 +50,7 @@ export class CameraCapture {
         stopStreamTracks(stream);
         return;
       }
-      // 选中的设备必须在任何处理之前确认：缺失或不匹配就停掉整个流，绝不回退到默认设备
+      // The selected device must be confirmed before any processing: if missing or mismatched, stop the entire stream; never fall back to the default device
       if (selected !== null && !verifySelectedTrack(stream, "video", selected)) {
         fail("noDevice");
         return;

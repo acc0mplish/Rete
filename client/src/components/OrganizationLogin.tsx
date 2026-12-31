@@ -1,6 +1,6 @@
-// 组织账号网页版（RETE_WEB_ORG_ACCOUNTS）：登录表单、已登录账号栏与会话请求。
-// 仅在 HTTPS 网页控制台启用；个人版探测 /organization/session 得到 404 时保持原有流程。
-// 令牌只经过内存与 JSON 请求体，不持久化、不打印、不写入 URL。
+// Organization accounts web (RETE_WEB_ORG_ACCOUNTS): login form, signed-in accounts bar, and session requests.
+// Enabled only in the HTTPS web console; keep the existing flow when personal edition probing /organization/session gets 404.
+// The token only passes through memory and the JSON request body; never persisted, printed, or written to a URL.
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { getLang } from "../lib/i18n";
 import { isViewerRevision } from "../lib/viewerRevision";
@@ -79,7 +79,7 @@ function parseSessionBody(data: unknown): OrganizationUser | null | undefined {
   return parseUser((data as Record<string, unknown>).user);
 }
 
-/** 探测当前会话；404 表示这是没有组织账号的个人版部署。其它错误抛出，由界面提供重试。 */
+/** Probe current session; 404 means this is a personal edition deployment without an org account. Other errors are thrown, UI provides retry. */
 export async function fetchOrganizationSession(): Promise<OrganizationSessionResult> {
   const response = await requestJson(SESSION_PATH, "GET");
   if (response.status === 404) return { kind: "personal" };
@@ -104,7 +104,7 @@ async function loginOrganization(id: string, token: string): Promise<Organizatio
 
 export async function logoutOrganization(): Promise<void> {
   const response = await requestJson(LOGOUT_PATH, "POST", {});
-  // 会话已经过期时也视为已退出，随后整页刷新回到登录界面
+  // Treat an expired session as signed out, then reload the whole page back to the login screen
   if (response.ok || response.status === 401 || response.status === 403 || response.status === 404) return;
   throw new Error("organization logout failed");
 }
@@ -189,7 +189,7 @@ export function OrganizationLogin({ onSignedIn }: { onSignedIn: (user: Organizat
     if (busy) return;
     const accountId = id.trim();
     const secret = token.trim();
-    // 提交时立刻清空表单，令牌不在输入框里停留
+    // Clear the form immediately on submit so the token does not linger in the input
     setId("");
     setToken("");
     setError(null);

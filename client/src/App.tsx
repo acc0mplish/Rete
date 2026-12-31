@@ -215,7 +215,7 @@ function Main({ sessionChat, minimapApproval, browserFileDrop, regionCapture, se
       bridge.alive = false;
     };
   }, [bridge]);
-  // 通过标题栏或其它标签页离开当前终端时清掉桥接状态（显式返回由 SplitWorkspace 自己先置空 active）
+  // Clear bridge state when leaving the current terminal via title bar or other tabs (explicit return is cleared of active first by SplitWorkspace itself)
   useLayoutEffect(() => {
     if (bridge.active && bridge.active !== active) {
       bridge.active = null;

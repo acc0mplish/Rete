@@ -142,22 +142,22 @@ const MIC_QUEUE: usize = 16;
 /// 本机刚公告了文件时，输入最多扣住这么久等被控端放好（见 [`ControllerService::command`] 的输入）
 const HOLD_INPUT: Duration = Duration::from_secs(1);
 
-/// 会话聊天的一帧（JSON）最多这么多 UTF-8 字节
+/// One session chat frame (JSON) has at most this many UTF-8 bytes
 #[cfg(feature = "console")]
 const MAX_SESSION_CHAT_FRAME: usize = 3072;
-/// 会话聊天的一条文字去掉首尾空白后最多这么多字节
+/// Maximum bytes for a session chat text after trimming leading and trailing whitespace
 #[cfg(feature = "console")]
 const MAX_SESSION_CHAT_TEXT: usize = 1024;
 
-/// 会话聊天必须显式设置 `RETE_SESSION_CHAT=1` 才开，默认关闭
+/// Session chat must be explicitly enabled with `RETE_SESSION_CHAT=1`; off by default
 fn session_chat_enabled() -> bool {
     cfg!(feature = "session2") && std::env::var("RETE_SESSION_CHAT").as_deref() == Ok("1")
 }
 
-/// 会话聊天走 SESSION 2 的 `ModuleControl` 信封，固定扩展号 1012
+/// Session chat uses SESSION 2's `ModuleControl` envelope, fixed extension number 1012
 const SESSION_CHAT_EXTENSION_ID: u16 = 1012;
 
-/// 会话聊天的帧非空、不超过上限；文字帧的正文去掉首尾空白后非空且不超过上限
+/// Session chat frame is non-empty and within limit; text frame body is non-empty after trimming and within limit
 #[cfg(feature = "console")]
 fn valid_session_chat_frame(frame: &str) -> bool {
     if frame.trim().is_empty() || frame.len() > MAX_SESSION_CHAT_FRAME {
@@ -176,7 +176,7 @@ fn valid_session_chat_frame(frame: &str) -> bool {
     !text.is_empty() && text.len() <= MAX_SESSION_CHAT_TEXT
 }
 
-/// 没有 console 功能（也没有 serde_json）时，会话聊天的帧一律不通过
+/// Without the console feature (and without serde_json), session chat frames never pass
 #[cfg(not(feature = "console"))]
 fn valid_session_chat_frame(_frame: &str) -> bool {
     false
@@ -411,7 +411,7 @@ pub enum Command {
         sid: u32,
         term: u32,
     },
-    /// 会话聊天（桌面会话、显式设置 `RETE_SESSION_CHAT=1` 时）：`frame` 是 JSON 帧，最多 [`MAX_SESSION_CHAT_FRAME`] 字节
+    /// Session chat (desktop sessions with explicit `RETE_SESSION_CHAT=1`): `frame` is a JSON frame, at most [`MAX_SESSION_CHAT_FRAME`] bytes
     SessionChat {
         sid: u32,
         frame: String,
@@ -573,7 +573,7 @@ struct SessionHandle {
     held: Arc<Mutex<Option<VecDeque<ControllerMsg>>>>,
     /// 被控端剪贴板里最新的文件（网页版、Android 从这里取，见 [`ControllerService::remote_files`]）
     remote: Arc<Mutex<Option<RemoteOffer>>>,
-    /// 本会话的会话聊天信封状态（和 `SessionIo` 共用同一个）
+    /// Session chat envelope state for this session (shares the same one with `SessionIo`)
     chat_wire: Arc<Mutex<crate::live_chat_wire::ChatWire>>,
 }
 
@@ -879,7 +879,7 @@ impl ControllerService {
                 let _ = answer.send(ControllerMsg::Direct(offer));
             }),
         });
-        // 会话聊天只给本机桌面界面的普通桌面会话（网页版、仅观看、终端、应用、扩展屏都没有）
+        // Session chat only for regular desktop sessions in local desktop UI (web, view-only, terminal, app, extended screen do not have it)
         let chat = session_mode == SessionMode::Desktop
             && matches!(frontend, Frontend::Desktop { .. });
         let chat_wire = Arc::new(Mutex::new(crate::live_chat_wire::ChatWire::controller()));
@@ -1146,7 +1146,7 @@ impl ControllerService {
             Command::SessionChat { sid, frame } => {
                 let sessions = self.inner.sessions.lock().unwrap();
                 let s = sessions.get(&sid).ok_or(Problem::NoSession)?;
-                // 默认关闭；只有显式开启的本机桌面普通会话、且不是仅观看时才发
+                // Off by default; sent only for explicitly enabled local desktop regular sessions that are not view-only
                 if !session_chat_enabled()
                     || s.mode != SessionMode::Desktop
                     || s.clipboard.is_none()

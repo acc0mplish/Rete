@@ -259,14 +259,14 @@ export function ConnectCard({ compact = false }: { compact?: boolean } = {}) {
     input?.select();
   }, [homeFocus, busy]);
 
-  // 手动展开配对栏后聚焦输入框；关闭时焦点交还给标题旁的切换按钮。
+  // Focus the input after manually expanding the pairing bar; on close, return focus to the toggle button next to the title.
   useEffect(() => {
     if (!showPairing || !focusPairingOnOpen.current) return;
     focusPairingOnOpen.current = false;
     pairingInput.current?.focus();
   }, [showPairing, busy]);
 
-  // 紧凑布局：记住上次使用的桌面类模式；分辨率校验失败时自动展开高级设置。
+  // Compact layout: remember the last used desktop-class mode; auto-expand advanced settings when resolution validation fails.
   useEffect(() => {
     if (mode !== "terminal") lastDesktopMode.current = mode as typeof lastDesktopMode.current;
   }, [mode]);

@@ -1,5 +1,5 @@
-// 组织账号网页版（RETE_WEB_ORG_ACCOUNTS）：本次登录的公开 viewer 版本号。
-// 只保存在页面内存里，不写入任何浏览器存储；个人版始终为 null，/ws 地址保持原样。
+// Organization accounts web (RETE_WEB_ORG_ACCOUNTS): public viewer version number for this sign-in.
+// Kept only in page memory, never written to any browser storage; always null for personal edition and the /ws address stays unchanged.
 const VIEWER_REVISION = /^[0-9a-f]{8,256}$/;
 
 let current: string | null = null;

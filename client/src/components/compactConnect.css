@@ -1,4 +1,4 @@
-/* 紧凑连接卡片：扁平深色 452px 单列，仅作用于 compact=true 的 ConnectCard。 */
+/* Compact connect card: flat dark 452px single column, only applies to ConnectCard with compact=true. */
 .connect-card.compact-connect {
   box-sizing: border-box;
   width: 452px;
@@ -33,7 +33,7 @@
   border: 0;
 }
 
-/* 标题：19px 图标 + 다른 PC에 연결 */
+/* Title: 19px icon + 다른 PC에 연결 */
 .compact-head {
   display: flex;
   align-items: center;
@@ -74,7 +74,7 @@
   overflow-wrap: anywhere;
 }
 
-/* 标题右侧的配对切换按钮：紧凑（Pro）与普通（Simple）标题共用。 */
+/* Pairing toggle button on the right of the title: shared by compact (Pro) and regular (Simple) titles. */
 .pairing-toggle {
   flex: none;
   display: inline-flex;
@@ -108,7 +108,7 @@
   cursor: not-allowed;
 }
 
-/* 紧凑卡片（Pro）：蓝色强调的配对切换。 */
+/* Compact card (Pro): blue-accented pairing toggle. */
 .compact-head .pairing-toggle {
   color: #8fb4ff;
 }
@@ -118,7 +118,7 @@
   color: #c3d9ff;
 }
 
-/* 普通卡片（Simple）标题：标题居左，配对切换与水晶图标居右。 */
+/* Simple card title: title left-aligned, pairing toggle and crystal icon right-aligned. */
 .connect-card:not(.compact-connect) .connect-heading.with-pairing {
   display: flex;
   align-items: center;
@@ -144,7 +144,7 @@
   outline-color: currentColor;
 }
 
-/* Tailscale 快捷入口：仅新版主题启用；紧凑（Pro）与普通（Simple）标题共用，位于配对切换按钮之前。 */
+/* Tailscale shortcut: enabled only in new theme; shared by compact (Pro) and regular (Simple) titles, located before the pairing toggle button. */
 .home.rete-next .connect-card .tailscale-link {
   flex: none;
   order: 1;
@@ -189,7 +189,7 @@
   cursor: not-allowed;
 }
 
-/* 标题含快捷入口时允许换行；韩文/中文按词保留，不强行拆字，避免标题区域溢出。 */
+/* Allow wrapping when the title contains quick entries; keep Korean/Chinese words intact without forced character breaks to avoid overflow in the title area. */
 .home.rete-next .connect-card .compact-head:has(.tailscale-link),
 .home.rete-next .connect-card .connect-heading:has(.tailscale-link) {
   flex-wrap: wrap;
@@ -209,7 +209,7 @@
   overflow-wrap: break-word;
 }
 
-/* 表单主体 */
+/* Form body */
 .compact-connect .compact-form {
   display: flex;
   flex-direction: column;
@@ -217,7 +217,7 @@
   margin: 0;
 }
 
-/* 6 位控制码输入 + 48px 蓝色方形提交箭头 */
+/* 6-digit control code input + 48px blue square submit arrow */
 .compact-connect .compact-code-row {
   display: flex;
   align-items: stretch;
@@ -361,7 +361,7 @@
   }
 }
 
-/* 校验、提示与配对 */
+/* Validation, prompts, and pairing */
 .compact-connect .field-error {
   margin: 0;
   color: #ff8a7d;
@@ -431,7 +431,7 @@
   border-color: #f0564a;
 }
 
-/* 两段式：원격 데스크탑 / 원격 CLI */
+/* Two-stage: 원격 데스크탑 / 원격 CLI */
 .compact-segment {
   display: grid;
   grid-auto-flow: column;
@@ -482,7 +482,7 @@
   cursor: not-allowed;
 }
 
-/* 四个紧凑胶囊：选中为黄色 */
+/* Four compact pills: selected is yellow */
 .compact-pills {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -554,7 +554,7 @@
   opacity: 0.82;
 }
 
-/* 扩展屏幕的尺寸与位置设置 */
+/* Size and position settings for the extended screen */
 .compact-extension {
   display: flex;
   flex-direction: column;
@@ -577,7 +577,7 @@
   max-width: 100%;
 }
 
-/* 高级设置折叠区 */
+/* Advanced settings collapsible section */
 .compact-advanced {
   min-width: 0;
   max-width: 100%;
@@ -682,7 +682,7 @@
   word-break: break-word;
 }
 
-/* 取消、待处理与服务端提示 */
+/* Cancel, pending, and server hints */
 .compact-connect .compact-cancel {
   align-self: center;
   padding: 8px 18px;

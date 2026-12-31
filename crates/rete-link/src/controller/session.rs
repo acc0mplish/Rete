@@ -416,7 +416,7 @@ pub enum SessionEvent {
         error: TermError,
         detail: Option<String>,
     },
-    /// 会话聊天的一帧（JSON）：`invite` / `ready` / `close` / `text`（见 [`super::Command::SessionChat`]）
+    /// A session chat frame (JSON): `invite` / `ready` / `close` / `text` (see [`super::Command::SessionChat`])
     SessionChat {
         frame: String,
     },
@@ -665,7 +665,7 @@ pub(super) struct SessionIo {
     pub recv: HostReceiver,
     pub ui: Arc<dyn SessionUi>,
     pub mode: Mode,
-    /// 本会话可以会话聊天（本机桌面界面的普通桌面会话；是否开启还看 `RETE_SESSION_CHAT=1`）
+    /// This session can use session chat (ordinary desktop session on the local desktop UI; enabling also depends on `RETE_SESSION_CHAT=1`)
     pub chat: bool,
     /// 每一路画面的（第 `i` 项是第 `i` 路）
     pub arrivals: Arc<std::sync::Mutex<Vec<Arrivals>>>,
@@ -684,7 +684,7 @@ pub(super) struct SessionIo {
     pub files: (Files, OwnedTask<()>),
     /// 被控端剪贴板里最新的文件（网页版、Android 从这里取）
     pub remote: Arc<std::sync::Mutex<Option<RemoteOffer>>>,
-    /// 本会话的会话聊天信封状态（和 `SessionHandle` 共用同一个）
+    /// Session chat envelope state for this session (shared with `SessionHandle`)
     pub chat_wire: Arc<std::sync::Mutex<crate::live_chat_wire::ChatWire>>,
 }
 

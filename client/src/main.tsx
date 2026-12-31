@@ -48,7 +48,7 @@ const lockMismatch = (import.meta.env.RETE_DESKTOP || isTauri()) && (
 );
 const ManagedAppLock = idleMs != null ? lazy(() => import("./components/ManagedAppLock")) : null;
 
-// 组织账号只用于 HTTPS 网页控制台（不是 Tauri/桌面版）；个人版通过 /organization/session 返回 404 识别
+// Organization accounts are only for the HTTPS web console (not Tauri/desktop); the personal edition is identified by /organization/session returning 404
 const webOrgEligible = !(import.meta.env.RETE_DESKTOP || isTauri())
   && typeof window !== "undefined"
   && window.location.protocol === "https:";
@@ -99,7 +99,7 @@ function OrganizationGate() {
   const reloading = useRef(false);
   const text = organizationStrings();
 
-  // 退出 / 强制下线 / 切换账号：清掉公开版本号并整页刷新，丢弃旧连接和队列
+  // Logout / forced sign-out / account switch: clear public version and reload full page, discard old connection and queue
   const hardReload = (next: OrgGateState) => {
     if (reloading.current) return;
     reloading.current = true;
@@ -111,7 +111,7 @@ function OrganizationGate() {
     }, 1500);
   };
 
-  // 在渲染 App 之前探测会话；之后才允许建立 WebSocket
+  // Probe the session before rendering App; only then allow opening the WebSocket
   useEffect(() => {
     if (!webOrgEligible) return;
     let cancelled = false;
@@ -134,7 +134,7 @@ function OrganizationGate() {
     };
   }, [attempt]);
 
-  // 已登录时观察会话：强制退出、过期或换号（版本号变化）都清空旧内容并重载
+  // When logged in, observe the session: forced logout, expiry, or account switch (version change) clears old content and reloads
   useEffect(() => {
     if (state.phase !== "signedIn") return;
     const current = state.user;
@@ -155,7 +155,7 @@ function OrganizationGate() {
           hardReload({ phase: "signedOut" });
         }
       } catch {
-        // 暂时连不上：保持当前会话，下一次检查再试
+        // Temporarily unreachable: keep the current session and retry on the next check
       } finally {
         checking = false;
       }

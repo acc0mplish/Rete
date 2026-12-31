@@ -26,9 +26,9 @@ export class MicCapture {
   private stream: MediaStream | null = null;
   private ctx: AudioContext | null = null;
   private node: AudioWorkletNode | null = null;
-  /** 等待中的“选中设备被移除”监听；停止或换设备时清理 */
+  /** Pending "selected device removed" listener; cleaned up on stop or device switch */
   private unwatch: (() => void) | null = null;
-  /** 当前轨道 ended 监听的清理函数；停止时移除 */
+  /** Cleanup function for the current track's ended listener; removed on stop */
   private untrack: (() => void) | null = null;
   /** 把采集到的声音接到 Worker 上；null = 停止 */
   private readonly attach: (port: MessagePort | null) => void;
@@ -41,11 +41,11 @@ export class MicCapture {
     return this.node !== null;
   }
 
-  /** 开始采集（第一次会请用户允许使用麦克风）。deviceId 为选中的具体设备；null/缺省 = 原来的默认设备。
-   *  失败时抛出 MicError；中途被 stop 了就什么也不做 */
+  /** Start capture (first time prompts the user for microphone permission). deviceId is the specific selected device; null/omitted = original default device.
+   *  Throws MicError on failure; does nothing if stopped midway */
   async start(deviceId?: string | null): Promise<void> {
     if (this.running) return;
-    // 没有在运行但可能有一次启动还挂在 await 上：取消旧尝试，旧尝试的 catch 不会再碰新状态
+    // Not running but a start may still be pending on await: cancel the old attempt; its catch will no longer touch new state
     this.stop();
     const gen = ++this.gen;
     if (!navigator.mediaDevices?.getUserMedia || typeof AudioWorkletNode === "undefined" || typeof AudioContext === "undefined") {
@@ -66,14 +66,14 @@ export class MicCapture {
       stopStreamTracks(stream);
       return;
     }
-    // 选中的设备必须在任何处理之前确认：缺失或不匹配就停掉整个流，绝不回退到默认设备
+    // The selected device must be confirmed before any processing: if missing or mismatched, stop the whole stream and never fall back to the default device
     if (selected !== null && !verifySelectedTrack(stream, "audio", selected)) {
       throw "noDevice" satisfies MicError;
     }
-    // stream / ctx / 监听都在 await addModule 之前就归本次启动所有：pending 期间 stop() 或轨道 ended 能立即释放
+    // stream / ctx / listeners are all owned by this start before awaiting addModule: stop() or track ended during pending can release immediately
     try {
       this.stream = stream;
-      // 不指定采样率：有的浏览器不允许把麦克风接到采样率不一样的 AudioContext 上，换成 48 kHz 由音频线程做
+      // Do not specify sample rate: some browsers disallow connecting the mic to an AudioContext with a different sample rate; conversion to 48 kHz is done by the audio thread
       const ctx = new AudioContext({ latencyHint: "interactive" });
       this.ctx = ctx;
       const track = stream.getAudioTracks()[0];
@@ -114,7 +114,7 @@ export class MicCapture {
       this.attach(pipe.port1);
       void ctx.resume().catch(() => {});
     } catch (e) {
-      // 旧尝试的失败已经由 stop() 或新尝试接管，不能再清理当前资源
+      // The old attempt's failure is already handled by stop() or the new attempt; it must not clean up current resources
       if (gen !== this.gen) return;
       this.stop();
       console.warn("can't start the microphone", e);

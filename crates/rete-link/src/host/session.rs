@@ -170,7 +170,7 @@ pub enum Request {
     },
     /// 控制端复制了文本（不会超过 [`rete_proto::session::MAX_CLIPBOARD_TEXT`]）
     Clipboard(String),
-    /// 桌面会话内的文本聊天帧（SESSION 2 ModuleControl 信封，扩展 1012；由平台处理；仅 RETE_SESSION_CHAT=1 时转发）
+    /// Text chat frames in desktop sessions (SESSION 2 ModuleControl envelope, extension 1012; handled by the platform; forwarded only when RETE_SESSION_CHAT=1)
     SessionChat(rete_proto::envelope::EnvelopeHeader),
     /// 控制端复制了文件（见 [`crate::files`]）：放进本机剪贴板，本机有程序粘贴时才去取内容。
     /// 放好了（放不了也要）调用 [`crate::files::RemoteOffer::ready`]

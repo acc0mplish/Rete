@@ -30,7 +30,7 @@ function consoleUrl(): string {
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   url.search = "";
   url.hash = "";
-  // 组织账号模式：带上当前登录的公开 viewer 版本号；个人版没有这个参数
+  // Org account mode: include public viewer version of current login; personal edition has no such param
   const revision = viewerRevision();
   if (revision !== null) url.searchParams.set("viewer", revision);
   return url.href;
