@@ -88,7 +88,7 @@ def gate_plan(gate_id: str, root: Path, args: argparse.Namespace, out_dir: Path)
             patterns = [
                 r"OK 미매핑 0건",
                 r"분모: 세션 variant 60",
-                r"분모: Tauri 커맨드 38\b",
+                r"분모: Tauri 커맨드 43\b",
             ]
         else:
             patterns = [

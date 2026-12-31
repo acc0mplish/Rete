@@ -167,7 +167,7 @@ fn seed_declarations_are_complete_and_new_modules_stay_empty() {
             .sum()
     };
     assert_eq!(count("protocol_variants"), 93);
-    assert_eq!(count("commands"), 38);
+    assert_eq!(count("commands"), 43);
     assert_eq!(count("config_keys"), 32);
     assert_eq!(count("notice_kinds"), 9);
     assert_eq!(count("shared_fields"), 16);

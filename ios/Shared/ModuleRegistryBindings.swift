@@ -619,7 +619,8 @@ enum ModuleRegistryBindings {
                 "host_m1_apply_approval_outcome",
                 "host_m1_consume_grant",
                 "host_m1_release_grant",
-                "host_m1_expire_grants"
+                "host_m1_expire_grants",
+                "session_chat"
             ],
             configKeys: ["lock_on_end"],
             actions: ["KickAll", "SetLockOnEnd"],
@@ -1028,6 +1029,10 @@ enum ModuleRegistryBindings {
                 "verify_app_owner",
                 "console_url",
                 "tailscale_peers",
+                "tailscale_login",
+                "tailscale_accounts",
+                "tailscale_switch_account",
+                "tailscale_add_account",
                 "set_language",
                 "set_theme",
                 "host_state",
