@@ -4,9 +4,13 @@ import { closeTab, fmtCode, openSession, toggleFullscreen } from "../lib/actions
 import { watchLocalScreen } from "../lib/local-screen";
 import { ORIENTATIONS } from "../lib/connection-form";
 import { api, MOUSE_MODES, type MouseMode, type Platform } from "../lib/api";
-import { type MsgKey, t, useT } from "../lib/i18n";
+import { type MsgKey, t, useLang, useT } from "../lib/i18n";
 import { INPUT_PROTECTION_REQUIRED_DETAIL } from "../lib/input-protection";
-import { loadModuleEntry, type ClipboardFilesEntry } from "../modules/runtime";
+import { BUILD_PROFILE, loadModuleEntry, type ClipboardFilesEntry } from "../modules/runtime";
+import { loadOcrEntry } from "../modules/ocr-entry";
+import { loadSessionPrint } from "../modules/print-entry";
+import { sessionPrintEntryVisible, type SessionPrintBinding } from "../lib/session-print-session";
+import { sessionOcrBindingFor, sessionOcrEntryVisible, type SessionOcrBinding } from "./ScreenOcrSession";
 import { gamepads } from "../lib/gamepad";
 import { OS } from "../lib/platform";
 import { errorText, gamepadHint, noticeText, sessionStateText } from "../lib/messages";
@@ -61,7 +65,45 @@ import type { RegionCaptureProvider } from "../lib/region-capture-session";
 import { loadSessionRegionCapture } from "../modules/region-capture-entry";
 import "./management/klic.css";
 const Capture = loadSessionRegionCapture && lazy(loadSessionRegionCapture);
-type SessionSurfaceProps = { s: RemoteSession; minimapApproval?: MinimapApprovalProvider; regionCapture?: RegionCaptureProvider };
+const ScreenOcrTool = loadOcrEntry && lazy(loadOcrEntry);
+const SessionPrintTool = loadSessionPrint && lazy(loadSessionPrint);
+type SessionSurfaceProps = {
+  s: RemoteSession;
+  minimapApproval?: MinimapApprovalProvider;
+  regionCapture?: RegionCaptureProvider;
+  ocr?: SessionOcrBinding;
+  print?: SessionPrintBinding;
+};
+const screenInstanceKeys = new WeakMap<object, number>();
+let nextScreenInstanceKey = 0;
+function screenInstanceKey(screen: HTMLDivElement | null | undefined): number {
+  if (!screen || typeof screen !== "object") return -1;
+  const existing = screenInstanceKeys.get(screen);
+  if (existing !== undefined) return existing;
+  const key = nextScreenInstanceKey++;
+  screenInstanceKeys.set(screen, key);
+  return key;
+}
+const ocrToolCopy = loadOcrEntry ? {
+  en: {
+    label: "Screen OCR", short: "OCR",
+    unavailable: "Screen OCR requires an approved screen for this session.",
+  },
+  ko: {
+    label: "화면 문자 인식", short: "OCR",
+    unavailable: "이 세션의 승인된 화면에서만 문자 인식을 사용할 수 있습니다.",
+  },
+} satisfies Record<"en" | "ko", Record<string, string>> : null;
+const printToolCopy = loadSessionPrint ? {
+  en: {
+    label: "Local print", short: "Print",
+    unavailable: "Local print requires an approved document output for this session.",
+  },
+  ko: {
+    label: "로컬 인쇄", short: "인쇄",
+    unavailable: "이 세션의 승인된 문서 출력에서만 인쇄를 사용할 수 있습니다.",
+  },
+} satisfies Record<"en" | "ko", Record<string, string>> : null;
 const ViewportMinimap = import.meta.env.VITE_RETE_MINIMAP === "1" ? lazy(async () => {
   const [{ default: Minimap }, { useMinimapApproval, minimapScreenKey }] = await Promise.all([import("./ViewportMinimap"), import("../lib/minimap-session")]);
   return { default: function SessionMinimap({ s, minimapApproval, hostRef }: SessionSurfaceProps & { hostRef: { current: HTMLDivElement | null } }) {
@@ -149,13 +191,16 @@ type Menu =
   | "camera"
   | "privacy"
   | "gamepad"
+  | "ocr"
+  | "print"
   | "sessions";
 /** 鼠标模式的图标（工具栏的鼠标按钮显示现在的） */
 const MOUSE_ICONS: Record<MouseMode, typeof IconMouse> = { auto: IconMouse, desktop: IconPointer, game: IconGamepad };
-export function SessionView({ s, minimapApproval, regionCapture, children }: SessionSurfaceProps & { children?: ReactNode }) {
+export function SessionView({ s, minimapApproval, regionCapture, ocr, print, children }: SessionSurfaceProps & { children?: ReactNode }) {
   const hostMuteId = useId();
   // 订阅语言切换（文案直接用导入的 t）
   useT();
+  const lang = useLang();
   useSession(s);
   const immersive = useStore((st) => st.immersive);
   const multi = useStore((st) => st.sessions.length > 1);
@@ -243,6 +288,15 @@ export function SessionView({ s, minimapApproval, regionCapture, children }: Ses
 
   const st = s.stats;
   const live = s.state === "live";
+  const ocrToolAvailable = sessionOcrEntryVisible(!!loadOcrEntry, BUILD_PROFILE);
+  const printToolAvailable = sessionPrintEntryVisible(!!loadSessionPrint, BUILD_PROFILE);
+  const ocrBinding = sessionOcrBindingFor(ocr, s.id);
+  const toolKey = `${s.id}\u0000${s.qualityConnection ?? ""}\u0000${s.transportEpoch ?? ""}\u0000${screenInstanceKey(s.screen)}`;
+  const ocrCopy = ocrToolCopy?.[lang];
+  const printCopy = printToolCopy?.[lang];
+  useEffect(() => {
+    if (!live && (menu === "ocr" || menu === "print")) setMenu(null);
+  }, [live, menu]);
   const toolbar = useToolbarPreferences(api.kind, live);
   const showStats = toolbar?.stats !== false;
   const remoteApps = toolbarModuleEnabled("app.remote");
@@ -559,6 +613,52 @@ export function SessionView({ s, minimapApproval, regionCapture, children }: Ses
             {menu === "quality" && <QualityPanel s={s} onClose={closeMenu} />}
           </div>
           {toolbarModuleEnabled("session.annotation") && <AnnotationToggle s={s} screen={s.screen} />}
+          {ocrToolAvailable && live && ScreenOcrTool && ocrCopy && (
+            <div className="menu-anchor">
+              <button
+                type="button"
+                className={`tb-btn ${menu === "ocr" ? "on" : ""}`}
+                aria-expanded={menu === "ocr"}
+                aria-label={ocrCopy.label}
+                title={ocrCopy.label}
+                onClick={() => toggleMenu("ocr")}
+              >
+                <span>{ocrCopy.short}</span>
+              </button>
+              {menu === "ocr" && (
+                <Dropdown onClose={closeMenu} className="session-tool-menu">
+                  {ocrBinding ? (
+                    <Suspense fallback={null}>
+                      <ScreenOcrTool key={toolKey} {...ocrBinding} lang={lang} />
+                    </Suspense>
+                  ) : <p role="status">{ocrCopy.unavailable}</p>}
+                </Dropdown>
+              )}
+            </div>
+          )}
+          {printToolAvailable && live && SessionPrintTool && printCopy && (
+            <div className="menu-anchor">
+              <button
+                type="button"
+                className={`tb-btn ${menu === "print" ? "on" : ""}`}
+                aria-expanded={menu === "print"}
+                aria-label={printCopy.label}
+                title={printCopy.label}
+                onClick={() => toggleMenu("print")}
+              >
+                <span>{printCopy.short}</span>
+              </button>
+              {menu === "print" && (
+                <Dropdown onClose={closeMenu} className="session-tool-menu">
+                  {print ? (
+                    <Suspense fallback={null}>
+                      <SessionPrintTool key={toolKey} lang={lang} context={print.context} load={print.load} sink={print.sink} />
+                    </Suspense>
+                  ) : <p role="status">{printCopy.unavailable}</p>}
+                </Dropdown>
+              )}
+            </div>
+          )}
 
           {s.mode === "desktop" && <div className="menu-anchor">
             <button className="tb-btn icon" aria-expanded={menu === "keys"} title={t("session.shortcuts")}
