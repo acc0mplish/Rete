@@ -2,7 +2,7 @@ import test from "node:test";
 import type { TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -22,12 +22,20 @@ import {
   RELEASE_METADATA_SCRIPT_ID,
   parseSupportReleaseMetadata,
 } from "../src/support/releaseMetadata.ts";
+import { releasePayload } from "../../integration/management/server/customer-release.mjs";
 
 const SCRIPT = fileURLToPath(new URL("../scripts/publish-customer-catalog.ts", import.meta.url));
 const BASE_URL = "https://release.invalid";
 const INDEX_HTML = "<!doctype html><html><head><title>Support</title></head><body>Support</body></html>";
 const ARTIFACT_BYTES = Buffer.from([0x00, 0xff, 0x10, 0x7f, 0x80, 0x3c, 0x2f, 0x68, 0x65, 0x61, 0x64, 0x3e, 0x0a]);
-const SIGNATURE = { algorithm: "ed25519", keyId: "release-key-1", value: "A".repeat(64) };
+const SIGNATURE_ALGORITHM = "ed25519";
+const KEY_ID = "release-key-1";
+const KEY_FILE_ENV = "RETE_CUSTOMER_RELEASE_KEY_FILE";
+
+// Ephemeral, test-only keys; never real release keys.
+const { publicKey: PUBLIC_KEY, privateKey: PRIVATE_KEY } = generateKeyPairSync("ed25519");
+const { privateKey: UNTRUSTED_PRIVATE_KEY } = generateKeyPairSync("ed25519");
+const PUBLIC_KEY_PEM = PUBLIC_KEY.export({ type: "spki", format: "pem" }).toString();
 
 type Fixture = {
   root: string;
@@ -37,14 +45,22 @@ type Fixture = {
   index: string;
   artifact: string;
   catalog: string;
+  keyFile: string;
 };
 
 function sha256(bytes: Buffer): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
+function signRelease(fields: Record<string, unknown>, privateKey = PRIVATE_KEY): { algorithm: string; keyId: string; value: string } {
+  const draft = { ...fields, signature: { algorithm: SIGNATURE_ALGORITHM, keyId: KEY_ID, value: "" } };
+  const payload = releasePayload(draft as Parameters<typeof releasePayload>[0]);
+  return { algorithm: SIGNATURE_ALGORITHM, keyId: KEY_ID, value: sign(null, payload, privateKey).toString("base64") };
+}
+
 function release(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
+  const { signature: signatureOverride, ...fields } = overrides;
+  const base = {
     role: "customer",
     platform: "linux",
     arch: "x64",
@@ -52,9 +68,16 @@ function release(overrides: Record<string, unknown> = {}): Record<string, unknow
     version: "1.2.3",
     url: "/downloads/rete-linux.AppImage",
     sha256: sha256(ARTIFACT_BYTES),
-    signature: SIGNATURE,
-    ...overrides,
+    ...fields,
   };
+  return { ...base, signature: signatureOverride ?? signRelease(base) };
+}
+
+function corruptSignature(source: Record<string, unknown> = release()): Record<string, unknown> {
+  const signature = source.signature as { algorithm: string; keyId: string; value: string };
+  // Flip one base64 character so the shape stays valid while the signature is wrong.
+  const head = signature.value[0] === "A" ? "B" : "A";
+  return { ...signature, value: `${head}${signature.value.slice(1)}` };
 }
 
 function setup(
@@ -75,12 +98,19 @@ function setup(
   if (options.artifactBytes !== null) writeFileSync(artifact, options.artifactBytes ?? ARTIFACT_BYTES);
   const catalog = join(root, "trusted-catalog.json");
   writeFileSync(catalog, JSON.stringify({ schema: RELEASE_METADATA_SCHEMA, releases }));
-  return { root, dist, downloads, support, index, artifact, catalog };
+  // Public key lives beside (not inside) dist; the publisher only gets its path.
+  const keyFile = join(root, "customer-release-public-key.pem");
+  writeFileSync(keyFile, PUBLIC_KEY_PEM);
+  return { root, dist, downloads, support, index, artifact, catalog, keyFile };
 }
 
-function run(f: Fixture) {
+function run(f: Fixture, options: { keyFile?: string | null } = {}) {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  if (options.keyFile === null) delete env[KEY_FILE_ENV];
+  else env[KEY_FILE_ENV] = options.keyFile ?? f.keyFile;
   return spawnSync(process.execPath, ["--experimental-strip-types", SCRIPT, f.dist, f.catalog], {
     encoding: "utf8",
+    env,
   });
 }
 
@@ -126,10 +156,38 @@ test("is idempotent and refuses conflicting previous metadata", (t) => {
   assert.equal(readFileSync(f.index, "utf8"), published);
 });
 
+test("rejects a tampered signature and leaves support HTML untouched", (t) => {
+  const f = setup(t, [release({ signature: corruptSignature() })]);
+  assert.equal(sha256(readFileSync(f.artifact)), sha256(ARTIFACT_BYTES), "artifact hash still matches the catalog");
+  expectFailure(f, "tampered signature");
+  assert.equal(readFileSync(f.index, "utf8"), INDEX_HTML);
+});
+
+test("fails closed when the release public key is missing", (t) => {
+  const unset = setup(t, [release()]);
+  const unsetResult = run(unset, { keyFile: null });
+  assert.notEqual(unsetResult.status, 0, "missing key env should be rejected");
+  assert.equal(readFileSync(unset.index, "utf8"), INDEX_HTML);
+
+  const absent = setup(t, [release()]);
+  const absentResult = run(absent, { keyFile: join(absent.root, "absent-public-key.pem") });
+  assert.notEqual(absentResult.status, 0, "absent key file should be rejected");
+  assert.equal(readFileSync(absent.index, "utf8"), INDEX_HTML);
+  assert.deepEqual(readdirSync(absent.support), ["index.html"]);
+});
+
 test("rejects invalid catalogs and missing support markup without changing output", (t) => {
   const cases: Array<{ name: string; releases: Record<string, unknown>[]; options?: { indexHtml?: string | null } }> = [
     { name: "non-customer role", releases: [release({ role: "agent" })] },
     { name: "duplicate environment", releases: [release(), release()] },
+    {
+      name: "tampered signature with matching artifact hash",
+      releases: [release({ signature: corruptSignature() })],
+    },
+    {
+      name: "signature from an untrusted key with matching artifact hash",
+      releases: [release({ signature: signRelease(release(), UNTRUSTED_PRIVATE_KEY) })],
+    },
     { name: "absolute URL", releases: [release({ url: `${BASE_URL}/downloads/rete-linux.AppImage` })] },
     { name: "dot segment", releases: [release({ url: "/downloads/./rete-linux.AppImage" })] },
     { name: "nested path", releases: [release({ url: "/downloads/nested/rete-linux.AppImage" })] },

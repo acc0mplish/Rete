@@ -32,6 +32,16 @@
 - 지원 티켓은 SQLite `<config.db>.tickets.sqlite`에 저장되며 수명은 24시간입니다. 초대(invite)는 6자리 숫자로 10분간 1회용이고, 코드는 8자리 숫자로 5분간 유효합니다. 인계(handoff) 시 동의(consent)와 코드는 지워집니다.
 - 지원 포털을 끄려면 `RETE_SUPPORT_SITE`/`RETE_SUPPORT_PUBLIC_DIR` 설정을 제거합니다.
 
+### 서명된 고객 포털 다운로드
+
+- 고객 빌드는 `client` 디렉터리에서 `VITE_RETE_PORTALS=1 npm run build`로 수행하며, 실제 고객 산출물은 `dist/downloads`에 둡니다. 빌드만으로 배포되지는 않습니다.
+- `client/scripts/sign-customer-release.mjs`는 Node 26에서 `node sign-customer-release.mjs <artifact> <platform> <arch> <channel> <version> <keyId> <public-key.pem>`으로 실행합니다. 신뢰된 서명 환경의 표준 입력으로 Ed25519 PKCS8 개인 키를 받아 카탈로그를 표준 출력으로 내보냅니다. 키를 저장·생성하지 않으며 실제 키 자료나 키 생성 명령은 포함하지 않습니다.
+- `RETE_CUSTOMER_RELEASE_KEY_FILE`은 `dist` 밖에 있는 PEM 공개 키 파일의 **절대 경로**입니다. `client`에서 실행하는 `node scripts/publish-customer-catalog.ts dist <catalog.json>`과 카탈로그를 제공하는 관리 서버 **모두** 이 변수를 사용하며, 키가 없거나 서명 검증에 실패하면 게시와 서빙은 실패-닫힘(fail closed)입니다.
+- 서명 없는 레거시 `downloads.json`은 지원하지 않습니다. 서명된 메타데이터는 지원 페이지 HTML에 포함되므로 페이지와 `dist/downloads` 산출물을 항상 함께 재배포합니다.
+- 아티팩트 URL은 동일 출처의 정규 경로 `/downloads/<파일명>`만 허용합니다(절대 URL, 점 세그먼트, 중첩 경로 불가). `role`이 `customer`이고 파일명·확장자·플랫폼·아키텍처·채널·버전·SHA-256·서명이 모두 일치하는 항목만 제공합니다.
+- macOS 빌드는 `client`에서 `bash scripts/build-customer-macos.sh <origin> <version> <out.pkg>`를 실행하며, `/customer/`를 여는 고정 HTTPS 오리진용 WebKit 앱을 ad hoc 서명한 고객용 `.pkg`로 만듭니다. HTTP는 로컬 루프백 테스트에만 허용합니다. 프로덕션 Developer ID 서명, 공증(notarization), 자동 배포는 포함하지 않습니다.
+- **메타데이터 서명과 OS 서명은 별개입니다.** 카탈로그의 Ed25519 서명은 다운로드 메타데이터의 무결성만 보증하고, `.pkg`의 ad hoc 서명은 macOS 로컬 실행용이며 Developer ID 서명이나 공증을 뜻하지 않습니다. 이 계약은 제품 출시(shipping)나 실제 배포 완료를 주장하지 않습니다.
+
 ## 3. 지원 품질 텔레메트리 (`RETE_SUPPORT_QUALITY_FILE`)
 
 활성 상태의 소유된 지원 티켓에 대한 실제 관리자용 읽기 전용 어댑터입니다. 측정값을 임의로 만들지 않으며, **외부 생산자(신뢰된 모니터)가 필수**입니다.
