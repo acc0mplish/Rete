@@ -266,6 +266,7 @@ export function readTicketQuality(store, actor, body, now = Date.now) {
 
   const entry = candidates[0];
   if (entry.version !== ticket.version) return noSample();
+  if (ticket.sessionId !== undefined && entry.sessionId !== ticket.sessionId) return noSample();
   if (entry.ownerId !== actor.id) return noSample();
   if (entry.site !== actor.site) return noSample();
 
@@ -397,6 +398,7 @@ function matchesAssignment(item, entry, actorId) {
   if (item.state !== 'active') return false;
   if (item.ownerId !== actorId) return false;
   if (item.version !== entry.version) return false;
+  if (item.sessionId !== undefined && item.sessionId !== entry.sessionId) return false;
   const permissions = item.permissions;
   return isPlainObject(permissions) && permissions.allowViewScreen === true;
 }
