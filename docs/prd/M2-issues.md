@@ -271,7 +271,7 @@
 
 ### M2-11. M2 게이트 검증 패키지
 
-- 상태: 진행 중 · 최종 판정 보류. **선행 이슈 전부 및 M2-E01 문서 범위 완료(2026-12-27)·사용자 결정 대기 값(`M2-decision-record.md` §7.4) 의존**
+- 상태: 미착수. **선행 이슈 전부 및 M2-E01 문서 범위 완료(2026-12-27)·사용자 결정 대기 값(`M2-decision-record.md` §7.4) 의존**
 - 근거: PRD-3 16장 M2 게이트, M0-21 `M0-gate-report.md` 형식, `docs/prd/M1-gate-report.md`(판정: M1 완료, 2026-12-26), `docs/prd/M1-approval-org-server-decision.md`(A안 수락), `docs/prd/M2-decision-record.md`(2026-12-26 수락), 이 문서 0장·4장, PRD-1 7장 프로필 단계표("단계 전진은 릴리스 게이트에서 ... 현재 단계를 갱신해 선언").
 - 작업:
   - M2 게이트 보고서(예: `docs/prd/M2-gate-report.md`)를 작성한다. PRD-3 16장 M2 내용·게이트 5항목, M2 진입 전제(파일럿·clipboard.files·`M1-gate-report.md` M1 완료 판정·M1 게이트·#35 A안 수락), M2 범위 이슈 전부, M2-E01·`M2-decision-record.md` 결정 기록을 증거(커밋, 실제 CI 실행 링크, 명령 출력, 산출물 번들, 서명·공증 기록, 마이그레이션 보고서, 단일 출처 검사, capability 추적표, 0건 매트릭스, 패키징 매니페스트)에 1:1 매핑한다. 허위 CI 링크·미실행을 통과로 적지 않는다. 기존 `M1-gate-report.md`의 M1 완료 판정과 근거를 인용하되, M2 진입 전제의 잔여(clipboard.files 보고서, M2-E01 PRD, 상표·스토어)를 구분한다. #35 A안 수락과 프로덕션 승인 서버 미구현(별도 후속)을 구분해 기록한다.
@@ -280,10 +280,10 @@
   - #37의 M2 항목(M2-09(#50) 소유), #35 A안 scope 수락 상태(프로덕션 승인 서버는 미구현 후속), #33 M4 조정 결과(W3/W4/W14 완료분·2026-12-26 제품 결정 포함), #39 비차단 상태(Main 소유)를 보고서에 기록한다(기존 이슈를 대신 닫지 않는다).
 - 수용 기준:
   - [ ] PRD-3 16장 M2 게이트 5항목 전부가 실제 증거와 함께 통과하고, M2 내용(기존 Optional 등록·리브랜딩·프로필 패키징·공증) 전부가 완료 증거를 가짐
-  - [x] `M1-gate-report.md` M1 완료 판정(2026-12-26)과 근거가 기록되고, M2 진입 전제(M1 게이트 완료·#35 A안 수락·clipboard.files 검증) 통과가 확인됨(프로덕션 승인 서버 미구현과 상표·스토어 대기를 구분)
+  - [ ] `M1-gate-report.md` M1 완료 판정(2026-12-26)과 근거가 기록되고, M2 진입 전제(M1 게이트 완료·#35 A안 수락·clipboard.files 검증) 통과가 확인됨(프로덕션 승인 서버 미구현과 상표·스토어 대기를 구분)
   - [ ] 모든 M2 이슈와 M2-E01 결정이 완료·결정됨으로 대조되고, 미해소 항목은 차단으로 표기됨
-  - [x] 프로필 단계 M2 선언이 PRD-1 7장·`profile_matrix.json`·코드에서 일치하고 매니페스트/매트릭스 드리프트 검사가 통과함
-  - [x] 게이트 보고서에 실행 명령·결과·CI 링크·증거 파일 경로가 있고, 증거 없음·미실행과 실패를 구분함
+  - [ ] 프로필 단계 M2 선언이 PRD-1 7장·`profile_matrix.json`·코드에서 일치하고 매니페스트/매트릭스 드리프트 검사가 통과함
+  - [ ] 게이트 보고서에 실행 명령·결과·CI 링크·증거 파일 경로가 있고, 증거 없음·미실행과 실패를 구분함
 - 의존: M2-E01, M2-01–M2-10. 크기: M(CI 재실행·증거 수집 포함). 게이트: **게이트**(M2 게이트 보고서). PR 1개: 가능.
 - 기존 이슈 관계: #37(M2 상태 기록, 이슈 소유자 확인), #35(M1 차단 해소 확인), #33(M4 조정 기록), #39(비차단 기록), #38(M0 Epic과 별개; 새 M2 Epic은 #40, M2-issue-map).
 - 검증 명령·증거: 2장 검증 명령 묶음 전체 재실행 출력, `python3 scripts/ci/run_gates.py --baseline-ref main --out-dir ci-artifacts/gates`, `python3 scripts/ci/run_profile_matrix.py --final --root . --artifacts-root <artifacts> --enforce-gate`, `cargo test --workspace`, `cd client && npm test`, `python3 docs/prd/check_prd_consistency_v5.py docs/prd`, `python3 docs/prd/check_appendices.py docs/prd`, `python3 docs/prd/gen_inventory.py --check`(clean checkout: `cd client && npm ci --no-audit --no-fund && node scripts/build-riv-web.mjs` 선행, 2장 참조), `python3 scripts/ci/check_identity_single_source.py --check --root .`, `python3 scripts/ci/check_rename_readiness.py --check` preflight 출력(CI 게이트 아님), 서명·공증 CI 실행 링크, M2 게이트 보고서.

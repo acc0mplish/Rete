@@ -39,7 +39,7 @@ GitHub 생성 순서는 아래 표의 순서(3장 위상 순서)를 따랐다. `
 | 9 | M2-08 | [M2] 프로필 패키징과 산출물 검사 0건 (M2 게이트) | `phase2`, `m2`, `task-split`, `m2-게이트`, `user-decision` | L | **게이트** | 미착수·M2-E01 12·13장 대기; M2-06 rename gate 집행(2026-12-27, 검증 pending), M1 게이트 완료·결정 수락 | [#49](https://github.com/acc0mplish/Rete/issues/49) | M2-06, M2-02, M2-03, M2-05, M2-E01, M0-17·M0-19 |
 | 10 | M2-09 | [M2] 업데이트 자산 프로필 ID 규칙 집행 | `phase2`, `m2`, `task-split`, `m2-게이트`, `user-decision` | M | **게이트** | 부분 착수(`b815a9f` 기준선)·결정 D6 수락; M2-06 전면 rename gate 집행(2026-12-27, Rete 자산·매니페스트만 사용, legacy 별칭 없음, 릴리스/검증 pending) | [#50](https://github.com/acc0mplish/Rete/issues/50) | M2-08, M2-06, M2-E01, M2-05, #33 스키마 조정 |
 | 11 | M2-10 | [M2] macOS 공증·iOS 서명 완료 (M2 게이트) | `phase2`, `m2`, `task-split`, `m2-게이트`, `user-decision` | L | **게이트** | 미착수·**Apple 자격 증명·팀 ID·시크릿·export method 외부 대기**; 소유 정책 P4/P5 수락 | [#51](https://github.com/acc0mplish/Rete/issues/51) | M2-08, M2-06, M2-09, M2-E01, 외부 Apple 자격 증명·상표·스토어 확인 |
-| 12 | M2-11 | [M2] M2 게이트 검증 패키지 | `phase2`, `m2`, `task-split`, `m2-게이트` | M | **게이트** | 진행 중·최종 판정 보류 | [#52](https://github.com/acc0mplish/Rete/issues/52) | M2-E01, M2-01–M2-10 |
+| 12 | M2-11 | [M2] M2 게이트 검증 패키지 | `phase2`, `m2`, `task-split`, `m2-게이트` | M | **게이트** | 미착수·전체 선행 대기 | [#52](https://github.com/acc0mplish/Rete/issues/52) | M2-E01, M2-01–M2-10 |
 
 - 이슈 수: 12개(코드 11 + 선행 errata 1). 크기 분포: M 4개(M2-E01, M2-01, M2-09, M2-11), L 8개(M2-02, M2-03, M2-04, M2-05, M2-06, M2-07, M2-08, M2-10).
 - 등록 시 각 이슈 본문에 `docs/prd/M2-issues.md`의 해당 절, 마일스톤, Epic #40, 선행 GitHub 이슈 링크를 붙였다. 의존 ID 참조는 GitHub 링크로 바꿨다.

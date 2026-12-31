@@ -41,8 +41,7 @@
     "GH-38": "M0 Epic",
     "GH-39": "저장소 전체의 중국어를 지우는 별도 트랙. 소유자가 따로 있음",
     "GH-40": "M2 자식 이슈 인덱스 Epic",
-    "GH-54": "비교표 기반 기능 추가 계획 Epic",
-    "GH-105": "GH-119~GH-125 상위 이슈. 구현은 하위 이슈에서만 진행한다."
+    "GH-54": "비교표 기반 기능 추가 계획 Epic"
   },
   "issues": {
     "M2-E01": {
@@ -651,425 +650,6 @@
         "문서": [
           "docs/prd/remote-features/README.md"
         ]
-      },
-      "parts": {
-        "a": {
-          "title": "M3 registered policy lifecycle and immediate deny",
-          "scope": {
-            "추정": [
-              "crates/rete-module/src/policy/managed_lifecycle.rs",
-              "crates/rete-module/src/policy/mod.rs",
-              "crates/rete-module/tests/managed_policy_lifecycle.rs",
-              "docs/prd/PRD-661-operations.md"
-            ]
-          },
-          "note": "Local synthetic fixtures only. Grants no authority to users or organizations and confers no production or release approval.",
-          "done": true
-        },
-        "b": {
-          "title": "M3 local audit ingestion",
-          "scope": {
-            "추정": [
-              "integration/management/registry/policy-audit-intake.mjs",
-              "integration/management/policy-audit-intake.test.mjs",
-              "integration/management/policy-audit-intake.md",
-              "docs/prd/PRD-662-operations.md"
-            ]
-          },
-          "note": "Local synthetic fixtures only. Grants no authority to users or organizations and confers no production or release approval.",
-          "done": true
-        },
-        "c": {
-          "title": "M3 stale exception eligibility admin receipt",
-          "scope": {
-            "추정": [
-              "crates/rete-module/src/policy/exception_review.rs",
-              "crates/rete-module/src/policy/exception_review/receipt.rs",
-              "crates/rete-module/tests/organization_policy_timing/exception_receipt.rs",
-              "crates/rete-module/tests/organization_policy_timing.rs",
-              "docs/prd/PRD-663-operations.md"
-            ]
-          },
-          "note": "Local synthetic fixtures only. Grants no authority to users or organizations and confers no production or release approval.",
-          "done": true
-        },
-        "d": {
-          "title": "Local organization directory, recovery and scoped console checks",
-          "scope": {
-            "추정": [
-              "integration/management/organization/",
-              "integration/management/organization-directory.test.mjs",
-              "integration/management/organization-recovery.test.mjs",
-              "integration/management/organization-roles.test.mjs",
-              "integration/management/organization-jobs.test.mjs",
-              "integration/management/organization-registry.test.mjs",
-              "integration/management/organization-console.test.mjs",
-              "integration/management/organization-console.md",
-              "client/management/organizationAccess.ts",
-              "client/src/components/management/OrganizationAccess.tsx",
-              "client/src/components/management/organizationAccess.css",
-              "client/src/components/management/OrganizationView.tsx",
-              "client/tests/management/organization-access.test.ts",
-              "client/tests/browser/check_organization_access.py",
-              "client/tests/browser/organization-access.js",
-              "docs/prd/PRD-677-operations.md",
-              "docs/prd/PRD-678-operations.md",
-              "docs/prd/PRD-679-operations.md",
-              "docs/prd/PRD-680-operations.md",
-              "docs/prd/PRD-681-operations.md",
-              "docs/prd/PRD-682-operations.md"
-            ]
-          },
-          "note": "Local synthetic fixtures only. Grants no authority to users or organizations and confers no production or release approval.",
-          "done": true
-        },
-        "e": {
-          "title": "Synthetic department roster, team assignment and audit checks",
-          "scope": {
-            "추정": [
-              "integration/management/organization/teams/",
-              "integration/management/organization-team-console.test.mjs",
-              "integration/management/organization-team-console.md",
-              "client/management/organizationTeam/",
-              "client/src/components/management/teams/",
-              "client/src/components/management/OrganizationView.tsx",
-              "client/tests/management/organization-team-console.test.ts",
-              "client/tests/browser/organization-teams.js",
-              "client/tests/browser/check_organization_teams.py",
-              "docs/prd/PRD-698-operations.md",
-              "docs/prd/PRD-699-operations.md",
-              "docs/prd/PRD-700-operations.md",
-              "docs/prd/PRD-701-operations.md",
-              "docs/prd/PRD-702-operations.md",
-              "docs/prd/PRD-703-operations.md"
-            ]
-          },
-          "note": "Local synthetic fixtures only. Grants no authority to users or organizations and confers no production or release approval.",
-          "after": [
-            "d"
-          ],
-          "done": true
-        },
-        "f": {
-          "title": "Durable synthetic team directory with generation-scoped recovery",
-          "scope": {
-            "추정": [
-              "integration/management/organization/teams/roster.mjs",
-              "integration/management/organization/teams/storage/",
-              "integration/management/organization-team-storage.test.mjs",
-              "integration/management/organization-team-console.md",
-              "docs/prd/PRD-745-operations.md",
-              "docs/prd/PRD-746-operations.md",
-              "docs/prd/PRD-747-operations.md",
-              "docs/prd/PRD-748-operations.md"
-            ]
-          },
-          "note": "Local synthetic fixtures only. Grants no authority to users or organizations and confers no production or release approval.",
-          "after": [
-            "e"
-          ],
-          "done": true
-        },
-        "g": {
-          "title": "Signed synthetic administrator recovery review and expiry",
-          "scope": {
-            "추정": [
-              "integration/management/organization/recovery-session/",
-              "integration/management/organization-recovery-session.test.mjs",
-              "integration/management/organization/oidc-console.mjs",
-              "integration/management/organization/console.mjs",
-              "integration/management/organization-recovery-session.md",
-              "docs/prd/PRD-749-operations.md",
-              "docs/prd/PRD-750-operations.md",
-              "docs/prd/PRD-751-operations.md",
-              "docs/prd/PRD-752-operations.md"
-            ]
-          },
-          "note": "Local synthetic fixtures only. Grants no authority to users or organizations and confers no production or release approval.",
-          "after": [
-            "d"
-          ],
-          "done": true
-        },
-        "h": {
-          "title": "Scoped synthetic installation directory and KLIC device review",
-          "scope": {
-            "추정": [
-              "integration/management/organization/scoped-devices/",
-              "integration/management/organization-devices.test.mjs",
-              "integration/management/organization-devices.md",
-              "client/management/scopedDevices/",
-              "client/src/components/management/scopedDevices/",
-              "client/src/components/management/OrganizationView.tsx",
-              "client/tests/management/organization-scoped-devices.test.ts",
-              "client/tests/browser/scoped-devices/",
-              "client/tests/browser/check_organization_devices.py",
-              "docs/prd/PRD-753-operations.md",
-              "docs/prd/PRD-754-operations.md",
-              "docs/prd/PRD-755-operations.md",
-              "docs/prd/PRD-756-operations.md"
-            ]
-          },
-          "note": "Local synthetic fixtures only. Grants no authority to users or organizations and confers no production or release approval.",
-          "after": [
-            "d"
-          ],
-          "done": true
-        },
-        "i": {
-          "title": "Unified local organization workspace for synthetic team and device review",
-          "scope": {
-            "추정": [
-              "integration/management/organization/workspace/",
-              "integration/management/organization-workspace.test.mjs",
-              "integration/management/organization-workspace.md",
-              "client/src/components/management/workspace/",
-              "client/management/workspace/",
-              "client/tests/management/organization-workspace.test.ts",
-              "client/tests/browser/organization-workspace/",
-              "client/tests/browser/check_organization_workspace.py",
-              "docs/prd/PRD-787-operations.md",
-              "docs/prd/PRD-788-operations.md",
-              "docs/prd/PRD-789-operations.md",
-              "docs/prd/PRD-790-operations.md"
-            ]
-          },
-          "note": "Local synthetic fixtures only. Grants no authority to users or organizations and confers no production or release approval.",
-          "after": [
-            "h"
-          ],
-          "done": true
-        },
-        "j": {
-          "title": "Revalidate signed synthetic approvals and scheduled installation scope",
-          "scope": {
-            "추정": [
-              "integration/management/organization/job-session/",
-              "integration/management/organization-job-session.test.mjs",
-              "integration/management/organization/oidc-console.mjs",
-              "integration/management/organization-job-session.md",
-              "docs/prd/PRD-791-operations.md",
-              "docs/prd/PRD-792-operations.md",
-              "docs/prd/PRD-793-operations.md",
-              "docs/prd/PRD-794-operations.md"
-            ]
-          },
-          "note": "Local synthetic fixtures only. Grants no authority to users or organizations and confers no production or release approval.",
-          "after": [
-            "g"
-          ],
-          "done": true
-        },
-        "k": {
-          "title": "Monotonic synthetic OIDC and LDAP directory recovery after restart",
-          "scope": {
-            "추정": [
-              "integration/management/organization/directory-storage/",
-              "integration/management/organization-directory-storage.test.mjs",
-              "integration/management/organization-directory-storage.md",
-              "docs/prd/PRD-795-operations.md",
-              "docs/prd/PRD-796-operations.md",
-              "docs/prd/PRD-797-operations.md",
-              "docs/prd/PRD-798-operations.md"
-            ]
-          },
-          "note": "Local synthetic fixtures only. Grants no authority to users or organizations and confers no production or release approval.",
-          "after": [
-            "f"
-          ],
-          "done": true
-        },
-        "l": {
-          "title": "Explicit sign-in and sign-out for the signed local organization workspace",
-          "scope": {
-            "추정": [
-              "integration/management/organization/workspace/",
-              "integration/management/organization-workspace.test.mjs",
-              "integration/management/organization-workspace-session.test.mjs",
-              "client/src/components/management/workspace/",
-              "client/management/workspace/",
-              "client/tests/management/organization-workspace.test.ts",
-              "client/tests/management/organization-workspace-session.test.ts",
-              "client/tests/browser/organization-workspace/",
-              "client/tests/browser/check_organization_workspace.py",
-              "docs/prd/PRD-831-operations.md",
-              "docs/prd/PRD-832-operations.md",
-              "docs/prd/PRD-833-operations.md",
-              "docs/prd/PRD-834-operations.md",
-              "docs/prd/PRD-835-operations.md",
-              "docs/prd/PRD-836-operations.md",
-              "docs/prd/PRD-837-operations.md"
-            ]
-          },
-          "note": "Local synthetic fixtures only. Grants no authority to users or organizations and confers no production or release approval.",
-          "after": [
-            "i"
-          ],
-          "done": true
-        },
-        "m": {
-          "title": "Organization-scoped synthetic permission withdrawal with signed administrator checks",
-          "scope": {
-            "추정": [
-              "integration/management/organization/role-withdrawal/",
-              "integration/management/organization/oidc-console.mjs",
-              "integration/management/organization-role-withdrawal.test.mjs",
-              "integration/management/organization-role-withdrawal.md",
-              "docs/prd/PRD-838-operations.md",
-              "docs/prd/PRD-839-operations.md",
-              "docs/prd/PRD-840-operations.md",
-              "docs/prd/PRD-841-operations.md",
-              "docs/prd/PRD-842-operations.md"
-            ]
-          },
-          "note": "Local synthetic fixtures only. Grants no authority to users or organizations and confers no production or release approval.",
-          "after": [
-            "j",
-            "k"
-          ],
-          "done": true
-        },
-        "n": {
-          "title": "Pause and resume synthetic device reports in the signed organization workspace",
-          "scope": {
-            "\ucd94\uc815": [
-              "integration/management/organization/report-control/",
-              "integration/management/organization-report-control.test.mjs",
-              "integration/management/organization-report-control.md",
-              "integration/management/organization/workspace/fixture.mjs",
-              "integration/management/organization/workspace/https-server.mjs",
-              "client/management/organizationReportControl/",
-              "client/src/components/management/organizationReportControl/",
-              "client/src/components/management/scopedDevices/DevicePanel.tsx",
-              "client/src/components/management/workspace/OrganizationWorkspace.tsx",
-              "client/tests/management/organization-report-control.test.ts",
-              "client/tests/browser/organization-report-control/",
-              "client/tests/browser/check_organization_report_control.py",
-              "docs/prd/PRD-874-operations.md",
-              "docs/prd/PRD-875-operations.md",
-              "docs/prd/PRD-876-operations.md",
-              "docs/prd/PRD-877-operations.md",
-              "docs/prd/PRD-878-operations.md",
-              "docs/prd/PRD-879-operations.md"
-            ]
-          },
-          "note": "Local synthetic fixtures only. Grants no authority to users or organizations and confers no production or release approval.",
-          "after": [
-            "l",
-            "m"
-          ],
-          "done": true
-        },
-        "o": {
-          "title": "Check a synthetic LDAPS directory feed with local identity mapping and revocation",
-          "scope": {
-            "\ucd94\uc815": [
-              "integration/management/organization/ldap-fixture/",
-              "integration/management/organization-ldap-fixture.test.mjs",
-              "integration/management/organization-ldap-fixture.md",
-              "docs/prd/PRD-880-operations.md",
-              "docs/prd/PRD-881-operations.md",
-              "docs/prd/PRD-882-operations.md",
-              "docs/prd/PRD-883-operations.md",
-              "docs/prd/PRD-884-operations.md",
-              "docs/prd/PRD-885-operations.md"
-            ]
-          },
-          "note": "Local synthetic fixtures only. Grants no authority to users or organizations and confers no production or release approval.",
-          "after": [
-            "k"
-          ],
-          "done": true
-        },
-        "p": {
-          "title": "Separate roster administrators from device readers in the signed synthetic workspace",
-          "scope": {
-            "\ucd94\uc815": [
-              "integration/management/organization/workspace/",
-              "integration/management/organization/console.mjs",
-              "integration/management/organization/scoped-devices/endpoint.mjs",
-              "integration/management/organization-workspace-duties.test.mjs",
-              "integration/management/organization-workspace-authority.test.mjs",
-              "client/management/workspace/",
-              "client/src/components/management/workspace/",
-              "client/tests/management/organization-workspace-duties.test.ts",
-              "client/tests/management/organization-workspace-authority.test.ts",
-              "client/tests/browser/organization-duties/",
-              "client/tests/browser/check_organization_duties.py",
-              "client/tests/browser/check_organization_workspace.py",
-              "docs/prd/PRD-891-operations.md",
-              "docs/prd/PRD-892-operations.md",
-              "docs/prd/PRD-893-operations.md",
-              "docs/prd/PRD-894-operations.md",
-              "docs/prd/PRD-895-operations.md",
-              "docs/prd/PRD-896-operations.md",
-              "docs/prd/PRD-897-operations.md",
-              "docs/prd/PRD-898-operations.md",
-              "docs/prd/PRD-899-operations.md"
-            ]
-          },
-          "note": "Local synthetic fixtures only. Grants no authority to users or organizations and confers no production or release approval.",
-          "after": [
-            "n"
-          ],
-          "done": true
-        },
-        "q": {
-          "title": "Reject ambiguous single-organization configuration and cross-organization registry imports",
-          "scope": {
-            "\ucd94\uc815": [
-              "integration/management/server/config.mjs",
-              "integration/management/registry.mjs",
-              "integration/management/registry/organization-input.mjs",
-              "integration/management/organization-config-import.test.mjs",
-              "integration/management/organization-registry-import.test.mjs",
-              "integration/management/organization-signed-scope.test.mjs",
-              "integration/management/organization-single-installation.md",
-              "docs/prd/PRD-909-operations.md",
-              "docs/prd/PRD-910-operations.md",
-              "docs/prd/PRD-911-operations.md",
-              "docs/prd/PRD-912-operations.md",
-              "docs/prd/PRD-913-operations.md"
-            ]
-          },
-          "note": "Local synthetic fixtures only. Grants no authority to users or organizations and confers no production or release approval.",
-          "after": [
-            "k"
-          ],
-          "done": true
-        },
-        "r": {
-          "title": "Enforce current authority for signed synthetic organization jobs",
-          "scope": {
-            "\ucd94\uc815": [
-              "integration/management/organization/",
-              "integration/management/organization-job-session.test.mjs",
-              "integration/management/organization-scheduled-jobs.test.mjs",
-              "docs/prd/PRD-915-operations.md"
-            ]
-          },
-          "note": "Local synthetic fixtures only. Grants no authority to users or organizations and confers no production or release approval.",
-          "after": [
-            "q"
-          ],
-          "done": true
-        },
-        "s": {
-          "title": "Check test-only typed vault references under the existing identity gate",
-          "scope": {
-            "\ucd94\uc815": [
-              "client/src-tauri/src/lib.rs",
-              "client/src-tauri/src/credential_vault.rs",
-              "client/src-tauri/src/credential_vault/",
-              "docs/prd/PRD-923-operations.md"
-            ]
-          },
-          "note": "Local synthetic fixtures only. Grants no authority to users or organizations and confers no production or release approval.",
-          "after": [
-            "q"
-          ],
-          "done": true
-        }
       }
     },
     "CMP-01": {
@@ -1098,7 +678,7 @@
       "github": 74,
       "title": "웹 제어자 신원 분리와 로그아웃 시 세션 회수",
       "size": "M",
-      "partial": {
+      "hard": {
         "문서": [
           "CMP-18",
           "CMP-23",
@@ -1114,7 +694,11 @@
         "추정": [
           "web/src/identity.rs",
           "web/src/auth.rs",
-          "web/src/organization/"
+          "web/src/console.rs",
+          "web/src/main.rs",
+          "client/src/lib/backend/web.ts",
+          "client/src/lib/session.ts",
+          "docs/prd/remote-features/CMP-02.md"
         ]
       }
     },
@@ -1143,7 +727,7 @@
       "github": 75,
       "title": "저장 장치에서 선택한 작업으로 바로 연결",
       "size": "M",
-      "partial": {
+      "hard": {
         "문서": [
           "CMP-01"
         ]
@@ -1151,8 +735,9 @@
       "scope": {
         "추정": [
           "client/src/components/DeviceList.tsx",
-          "client/src/lib/saved-device-actions.ts",
-          "client/tests/saved-device-actions.test.ts"
+          "client/src/lib/actions.ts",
+          "client/src/lib/session.ts",
+          "docs/prd/remote-features/CMP-04.md"
         ]
       }
     },
@@ -1160,7 +745,7 @@
       "github": 65,
       "title": "기기 그룹별 정책 배포와 유효 설정 비교",
       "size": "M",
-      "partial": {
+      "hard": {
         "문서": [
           "CMP-01",
           "CMP-24",
@@ -1190,7 +775,7 @@
       "github": 58,
       "title": "조직 설치본 등록부와 교체·퇴역 관리",
       "size": "M",
-      "partial": {
+      "hard": {
         "문서": [
           "CMP-18",
           "CMP-24"
@@ -1198,9 +783,11 @@
       },
       "scope": {
         "추정": [
-          "integration/management/registry/lifecycle.mjs",
-          "integration/management/registry/asset-reconciliation.mjs",
-          "integration/management/asset-reconciliation.test.mjs"
+          "client/src/lib/devices.ts",
+          "web/src/devices.rs",
+          "web/src/main.rs",
+          "web/src/management/store.rs",
+          "docs/prd/remote-features/CMP-06.md"
         ]
       }
     },
@@ -1208,16 +795,20 @@
       "github": 59,
       "title": "클라이언트 상태 보고와 중복 없는 관리 작업 처리",
       "size": "M",
-      "partial": {
+      "hard": {
         "문서": [
           "CMP-06"
         ]
       },
       "scope": {
         "추정": [
-          "integration/management/registry/report-lease.mjs",
-          "integration/management/watch-once.mjs",
-          "integration/management/registry/report-watch.mjs"
+          "client/src-tauri/src/status.rs",
+          "client/src-tauri/src/update/mod.rs",
+          "client/src-tauri/src/management/",
+          "web/src/reports.rs",
+          "web/src/main.rs",
+          "web/src/management/store.rs",
+          "docs/prd/remote-features/CMP-07.md"
         ]
       }
     },
@@ -1244,7 +835,7 @@
       "github": 66,
       "title": "설치·업데이트 사전 점검과 복구 안내",
       "size": "M",
-      "partial": {
+      "hard": {
         "문서": [
           "CMP-01"
         ]
@@ -1257,10 +848,12 @@
       },
       "scope": {
         "추정": [
-          "integration/management/registry/preflight.mjs",
-          "integration/management/registry/preflight-store.mjs",
-          "client/management/preflightRecovery.ts",
-          "client/tests/management/preflight-recovery.test.ts"
+          "client/src-tauri/src/host/virtual_display/mod.rs",
+          "client/src-tauri/src/update/mod.rs",
+          "client/src-tauri/src/update/preflight.rs",
+          "client/src-tauri/src/status.rs",
+          "crates/rete-dock/src/lib.rs",
+          "docs/prd/remote-features/CMP-09.md"
         ]
       }
     },
@@ -1270,15 +863,11 @@
       "size": "M",
       "hard": {
         "문서": [
+          "CMP-05",
+          "CMP-09",
           "M2-08",
           "M2-09",
           "M2-10"
-        ]
-      },
-      "partial": {
-        "문서": [
-          "CMP-05",
-          "CMP-09"
         ]
       },
       "scope": {
@@ -1297,16 +886,18 @@
       "github": 67,
       "title": "Windows 서비스·트레이 통합 상태와 설치 범위 진단",
       "size": "M",
-      "partial": {
+      "hard": {
         "문서": [
           "CMP-07"
         ]
       },
       "scope": {
         "추정": [
+          "client/src-tauri/src/status.rs",
           "client/src-tauri/src/winsvc/",
-          "integration/management/windows-reporter.mjs",
-          "integration/management/windows-reporter.test.mjs"
+          "client/src-tauri/src/tray.rs",
+          "client/src-tauri/src/management/",
+          "docs/prd/remote-features/CMP-11.md"
         ]
       }
     },
@@ -1314,7 +905,7 @@
       "github": 68,
       "title": "macOS 필수 권한 진단과 현장 조치 후 재확인",
       "size": "M",
-      "partial": {
+      "hard": {
         "문서": [
           "CMP-07"
         ]
@@ -1326,10 +917,10 @@
       },
       "scope": {
         "추정": [
-          "client/src/components/MacPermissionCheck.tsx",
-          "client/src/components/macPermissionCheck.css",
           "client/src-tauri/src/host/macos.rs",
-          "client/tests/mac-permission-check.test.ts"
+          "client/src-tauri/src/status.rs",
+          "client/src-tauri/src/management/",
+          "docs/prd/remote-features/CMP-12.md"
         ]
       }
     },
@@ -1357,7 +948,7 @@
       "github": 77,
       "title": "Android 기기 역할과 화면 공유 상태 관리",
       "size": "M",
-      "partial": {
+      "hard": {
         "문서": [
           "CMP-07"
         ]
@@ -1365,7 +956,12 @@
       "scope": {
         "추정": [
           "android/app/src/main/java/app/rete/android/host/",
-          "android/app/src/main/java/app/rete/android/controller/"
+          "android/app/src/main/java/app/rete/android/controller/",
+          "android/app/src/main/java/app/rete/android/ui/session/",
+          "android/native/src/",
+          "crates/rete-mobile/src/host/",
+          "web/src/reports.rs",
+          "docs/prd/remote-features/CMP-14.md"
         ]
       }
     },
@@ -1373,7 +969,7 @@
       "github": 78,
       "title": "iPhone·iPad의 제어기 등록 및 시청 전용 공유 표시",
       "size": "M",
-      "partial": {
+      "hard": {
         "문서": [
           "CMP-07"
         ]
@@ -1386,7 +982,11 @@
       "scope": {
         "추정": [
           "ios/Rete/Controller/",
-          "ios/Broadcast/"
+          "ios/Rete/Core/",
+          "ios/Broadcast/",
+          "ios/native/src/",
+          "web/src/reports.rs",
+          "docs/prd/remote-features/CMP-15.md"
         ]
       }
     },
@@ -1394,7 +994,7 @@
       "github": 83,
       "title": "웹 콘솔 사설 HTTPS 링크·QR과 안전한 뷰어 진입",
       "size": "M",
-      "partial": {
+      "hard": {
         "문서": [
           "CMP-02",
           "CMP-22"
@@ -1402,9 +1002,13 @@
       },
       "scope": {
         "추정": [
-          "web/src/private_origin.rs",
-          "web/src/private_origin/",
-          "web/private-origin.md"
+          "web/src/console.rs",
+          "web/src/auth.rs",
+          "web/src/http.rs",
+          "web/src/main.rs",
+          "client/src/lib/backend/web.ts",
+          "docs/deploy.md",
+          "docs/prd/remote-features/CMP-16.md"
         ]
       }
     },
@@ -1433,7 +1037,7 @@
       "github": 57,
       "title": "조직 설치본 등록·일회용 승인 코드와 기존 기기 편입",
       "size": "M",
-      "partial": {
+      "hard": {
         "문서": [
           "CMP-23",
           "CMP-24"
@@ -1447,9 +1051,13 @@
       },
       "scope": {
         "추정": [
-          "integration/management/registry/enrollment.mjs",
-          "integration/management/registry/enrollment-code.mjs",
-          "integration/management/enrollment-validation.test.mjs"
+          "client/src-tauri/src/management/",
+          "web/src/enrollment.rs",
+          "web/src/devices.rs",
+          "web/src/main.rs",
+          "web/src/management/store.rs",
+          "client/src/lib/devices.ts",
+          "docs/prd/remote-features/CMP-18.md"
         ]
       },
       "note": "조직 등록 증명과 원격 승인 요청 등록의 경계를 유지한다."
@@ -1458,7 +1066,7 @@
       "github": 79,
       "title": "데스크톱 Tailscale 기기 선택과 사내 중계 등록",
       "size": "M",
-      "partial": {
+      "hard": {
         "문서": [
           "CMP-23"
         ]
@@ -1471,10 +1079,11 @@
       "scope": {
         "추정": [
           "client/src/components/SettingsView.tsx",
-          "client/src/components/TailscalePicker.tsx",
-          "client/src/lib/tailscale.ts",
-          "client/src-tauri/src/tailscale.rs",
-          "client/tests/tailscale.test.ts"
+          "client/src/lib/server-config.ts",
+          "client/src-tauri/src/config/relays.rs",
+          "crates/rete-link/src/net.rs",
+          "docs/deploy.md",
+          "docs/prd/remote-features/CMP-19.md"
         ]
       }
     },
@@ -1499,7 +1108,7 @@
       "github": 81,
       "title": "잠금·로그인 전 무인 지원 가능 여부 사전 확인",
       "size": "M",
-      "partial": {
+      "hard": {
         "문서": [
           "CMP-11",
           "CMP-12",
@@ -1508,9 +1117,13 @@
       },
       "scope": {
         "추정": [
-          "client/src/lib/unattended-readiness.ts",
-          "client/src/components/UnattendedReadiness.tsx",
-          "client/tests/unattended-readiness.test.ts"
+          "client/src-tauri/src/status.rs",
+          "client/src-tauri/src/winsvc/",
+          "client/src-tauri/src/host/macos.rs",
+          "client/src-tauri/src/host/input/wayland.rs",
+          "client/src-tauri/src/management/",
+          "client/src/components/ConnectCard.tsx",
+          "docs/prd/remote-features/CMP-21.md"
         ]
       }
     },
@@ -1518,7 +1131,7 @@
       "github": 82,
       "title": "보기 전용 시작과 작업별 승인·실시간 회수",
       "size": "M",
-      "partial": {
+      "hard": {
         "문서": [
           "CMP-05",
           "CMP-25",
@@ -1548,11 +1161,10 @@
         "추정": [
           "web/src/trust.rs",
           "web/src/enrollment.rs",
-          "integration/management/registry/trust-checkpoint.mjs",
-          "integration/management/registry/trust-rollout.mjs",
-          "integration/management/registry/trust-rollout-store.mjs",
-          "integration/management/trust-checkpoint.test.mjs",
-          "integration/management/trust-checkpoint-recovery.test.mjs",
+          "web/src/main.rs",
+          "web/src/audit/",
+          "client/src-tauri/src/management/",
+          "crates/rete-link/src/net.rs",
           "docs/prd/remote-features/CMP-23.md"
         ]
       },
@@ -1574,7 +1186,7 @@
         ]
       },
       "note": "M5 계정·조직 권한 진입 조건을 적용한다.",
-      "partial": {
+      "hard": {
         "문서": [
           "M2-11"
         ]
@@ -1591,25 +1203,24 @@
       "size": "M",
       "hard": {
         "문서": [
-          "GH-34"
+          "GH-34",
+          "M2-11"
         ]
       },
       "partial": {
         "문서": [
-          "CMP-24",
-          "M2-11"
+          "CMP-24"
         ]
       },
       "scope": {
         "추정": [
-          "integration/management/registry/device-audit-store.mjs",
-          "integration/management/registry/device-audit-read.mjs",
-          "integration/management/registry/device-audit-checkpoint.mjs",
-          "integration/management/registry/device-audit-record.mjs",
-          "integration/management/registry/device-audit-store.test.mjs",
-          "integration/management/server/device-audit.mjs",
-          "integration/management/device-audit.test.mjs",
           "crates/rete-audit/src/",
+          "crates/rete-module/src/audit.rs",
+          "client/src-tauri/src/host/audit.rs",
+          "client/src-tauri/src/management/",
+          "web/src/audit/",
+          "web/src/main.rs",
+          "web/src/management/store.rs",
           "docs/prd/remote-features/CMP-25.md"
         ]
       },
@@ -1619,16 +1230,18 @@
       "github": 84,
       "title": "코덱 호환성 진단과 선택 실패 원인 표시",
       "size": "M",
-      "partial": {
+      "hard": {
         "문서": [
           "CMP-01"
         ]
       },
       "scope": {
         "추정": [
-          "client/src/components/QualityDiagnostics.tsx",
-          "client/src/lib/codec-diagnostics.ts",
-          "client/tests/quality-diagnostics.test.ts"
+          "client/src-tauri/src/host/encoder/",
+          "client/src/lib/codec.ts",
+          "client/src/components/QualityPanel.tsx",
+          "client/src-tauri/src/status.rs",
+          "docs/prd/remote-features/CMP-26.md"
         ]
       }
     },
@@ -1636,16 +1249,18 @@
       "github": 95,
       "title": "목표 FPS와 실제 표시 성능 비교",
       "size": "M",
-      "partial": {
+      "hard": {
         "문서": [
           "CMP-26"
         ]
       },
       "scope": {
         "추정": [
-          "client/src/lib/frame-rates.ts",
-          "client/src/components/FrameRateSummary.tsx",
-          "client/tests/frame-rates.test.ts"
+          "client/src/components/QualityPanel.tsx",
+          "client/src/components/SessionView.tsx",
+          "client/src/lib/codec.ts",
+          "client/src-tauri/src/host/session/latency_bench.rs",
+          "docs/prd/remote-features/CMP-27.md"
         ]
       }
     },
@@ -1653,16 +1268,17 @@
       "github": 85,
       "title": "한글 문서 선명도와 저대역폭 품질 프리셋",
       "size": "M",
-      "partial": {
+      "hard": {
         "문서": [
           "CMP-26"
         ]
       },
       "scope": {
         "추정": [
-          "client/src/components/QualityComparison.tsx",
-          "client/src/lib/presets.ts",
-          "client/tests/quality-presets.test.ts"
+          "client/src-tauri/src/host/encoder/",
+          "client/src/lib/codec.ts",
+          "client/src/components/QualityPanel.tsx",
+          "docs/prd/remote-features/CMP-28.md"
         ]
       }
     },
@@ -1702,7 +1318,7 @@
       "github": 87,
       "title": "현장 화면 보호와 종료 잠금의 실제 상태 확인",
       "size": "M",
-      "partial": {
+      "hard": {
         "문서": [
           "CMP-05",
           "CMP-22"
@@ -1722,7 +1338,7 @@
       "github": 88,
       "title": "단일 앱 공유 대상 확인과 창 변경 보호",
       "size": "M",
-      "partial": {
+      "hard": {
         "문서": [
           "CMP-22"
         ]
@@ -1743,7 +1359,7 @@
       "github": 89,
       "title": "원격 터미널 재개·종료와 소유자 확인",
       "size": "M",
-      "partial": {
+      "hard": {
         "문서": [
           "CMP-22",
           "CMP-25"
@@ -1765,11 +1381,15 @@
       "github": 90,
       "title": "양쪽 파일 목록과 전송 대기열·진행률·재시도",
       "size": "M",
-      "partial": {
+      "hard": {
         "문서": [
-          "M2-01",
           "CMP-22",
           "CMP-25"
+        ]
+      },
+      "partial": {
+        "문서": [
+          "M2-01"
         ]
       },
       "scope": {
@@ -1790,7 +1410,7 @@
       "github": 91,
       "title": "클립보드 유형과 방향별 허용·차단 표시",
       "size": "M",
-      "partial": {
+      "hard": {
         "문서": [
           "CMP-05",
           "CMP-22"
@@ -1818,7 +1438,7 @@
       "github": 92,
       "title": "마이크·카메라·주변 장치 사용 승인과 점유 상태",
       "size": "M",
-      "partial": {
+      "hard": {
         "문서": [
           "CMP-01",
           "CMP-22"
@@ -1839,7 +1459,7 @@
       "github": 93,
       "title": "장치별 지원 요청 배정과 담당자 인계",
       "size": "M",
-      "partial": {
+      "hard": {
         "문서": [
           "CMP-02",
           "CMP-16",
@@ -1911,7 +1531,7 @@
       "github": 63,
       "title": "기기 그룹·팀 주소록·태그와 소속 변경 추적",
       "size": "M",
-      "partial": {
+      "hard": {
         "문서": [
           "CMP-06",
           "CMP-24"
@@ -1919,9 +1539,15 @@
       },
       "scope": {
         "추정": [
-          "integration/management/registry/member-scopes.mjs",
-          "integration/management/registry/group-changes.mjs",
-          "client/src/components/management/MemberScopes.tsx"
+          "client/src/components/DeviceList.tsx",
+          "client/src/lib/devices.ts",
+          "web/src/devices.rs",
+          "web/src/groups.rs",
+          "web/src/main.rs",
+          "web/src/organization/",
+          "web/src/management/store.rs",
+          "web/src/audit/",
+          "docs/prd/remote-features/CMP-40.md"
         ]
       }
     },
@@ -1929,7 +1555,7 @@
       "github": 71,
       "title": "여러 기기의 일괄 작업 결과표와 그룹별 운영 보기",
       "size": "M",
-      "partial": {
+      "hard": {
         "문서": [
           "CMP-05",
           "CMP-10",
@@ -1953,16 +1579,19 @@
       "github": 94,
       "title": "세션 숨김·복귀와 지원 종료를 분리",
       "size": "M",
-      "partial": {
+      "hard": {
         "문서": [
           "CMP-22"
         ]
       },
       "scope": {
         "추정": [
+          "client/src/components/TitleBar.tsx",
           "client/src/components/SessionView.tsx",
-          "client/src/lib/session-visibility.ts",
-          "client/tests/session-visibility.test.ts"
+          "client/src/lib/session.ts",
+          "client/src/lib/terminal.ts",
+          "client/src-tauri/src/update/mod.rs",
+          "docs/prd/remote-features/CMP-42.md"
         ]
       }
     },
@@ -1970,7 +1599,7 @@
       "github": 72,
       "title": "기기 장애 알림과 중계·품질 원인별 진단",
       "size": "M",
-      "partial": {
+      "hard": {
         "문서": [
           "CMP-07",
           "CMP-39"
@@ -1978,9 +1607,14 @@
       },
       "scope": {
         "추정": [
-          "client/src/components/management/SiteDiagnostics.tsx",
-          "client/management/siteDiagnostics.ts",
-          "client/tests/management/siteDiagnostics.test.ts"
+          "client/src/components/Route.tsx",
+          "client/src/components/SessionToolbar.tsx",
+          "client/src/components/management/ManagementHome.tsx",
+          "client/src-tauri/src/status.rs",
+          "client/src-tauri/src/management/",
+          "web/src/reports.rs",
+          "web/src/main.rs",
+          "docs/prd/remote-features/CMP-43.md"
         ]
       }
     },
@@ -1988,7 +1622,7 @@
       "github": 98,
       "title": "모바일 한 손 단축 조작과 지원 범위 안내",
       "size": "M",
-      "partial": {
+      "hard": {
         "문서": [
           "CMP-14",
           "CMP-15"
@@ -1996,8 +1630,11 @@
       },
       "scope": {
         "추정": [
-          "android/app/src/main/java/app/rete/android/ui/session/TouchControls.kt",
-          "ios/Rete/Session/TouchControls.swift"
+          "android/app/src/main/java/app/rete/android/ui/session/",
+          "ios/Rete/Session/",
+          "ios/Rete/Controller/RemoteSession.swift",
+          "web/src/reports.rs",
+          "docs/prd/remote-features/CMP-44.md"
         ]
       }
     },
@@ -2072,1035 +1709,6 @@
           "web/src/trust.rs"
         ]
       }
-    },
-    "GH-100": {
-      "github": 100,
-      "title": "조직 웹 콘솔 · 클라이언트 목록과 상세의 개발용 화면 검증",
-      "size": "L",
-      "scope": {
-        "문서": [
-          "client/src/components/management/",
-          "client/tests/management/"
-        ]
-      },
-      "parts": {
-        "a": {
-          "title": "화면 계약과 상태 판정",
-          "size": "M",
-          "scope": {
-            "문서": [
-              "client/src/components/management/contracts.ts",
-              "client/tests/management/contracts.test.ts"
-            ]
-          },
-          "done": true
-        },
-        "b": {
-          "title": "조직 콘솔 조립과 개발 전용 진입점",
-          "size": "M",
-          "scope": {
-            "문서": [
-              "client/src/components/management/ManagementShell.tsx",
-              "client/src/components/management/shell.css",
-              "client/tests/management/preview/"
-            ]
-          },
-          "after": [
-            "a"
-          ],
-          "done": true
-        },
-        "c": {
-          "title": "클라이언트 목록과 검색",
-          "size": "M",
-          "scope": {
-            "문서": [
-              "client/src/components/management/ManagementHome.tsx",
-              "client/src/components/management/list.css",
-              "client/tests/management/home.test.ts"
-            ]
-          },
-          "after": [
-            "a"
-          ],
-          "done": true
-        },
-        "d": {
-          "title": "기기 상세",
-          "size": "M",
-          "scope": {
-            "문서": [
-              "client/src/components/management/DeviceDetail.tsx",
-              "client/src/components/management/detail.css",
-              "client/tests/management/detail.test.ts"
-            ]
-          },
-          "after": [
-            "a"
-          ],
-          "done": true
-        },
-        "e": {
-          "title": "조직 정보",
-          "size": "M",
-          "scope": {
-            "문서": [
-              "client/src/components/management/OrganizationView.tsx",
-              "client/src/components/management/organization.css"
-            ]
-          },
-          "after": [
-            "a"
-          ],
-          "done": true
-        },
-        "f": {
-          "title": "로그인 상태 화면",
-          "size": "M",
-          "scope": {
-            "문서": [
-              "client/src/components/management/LoginView.tsx",
-              "client/src/components/management/login.css"
-            ]
-          },
-          "after": [
-            "a"
-          ],
-          "done": true
-        },
-        "g": {
-          "title": "합성 등록부와 수집 장애",
-          "size": "M",
-          "scope": {
-            "문서": [
-              "client/tests/management/fixtures.ts",
-              "client/tests/management/inventory.test.ts"
-            ]
-          },
-          "after": [
-            "a"
-          ],
-          "done": true
-        },
-        "h": {
-          "title": "브라우저 인수 검증",
-          "size": "M",
-          "scope": {
-            "문서": [
-              "client/tests/management/scenarios.md",
-              "client/tests/management/browser/"
-            ]
-          },
-          "after": [
-            "a"
-          ],
-          "done": true
-        }
-      }
-    },
-    "GH-101": {
-      "github": 101,
-      "title": "개인 사용 유지 및 조직 인증·설치본 등록부·상태 보고 통합 검증",
-      "size": "L",
-      "scope": {
-        "문서": [
-          "integration/management/",
-          "client/management/"
-        ]
-      },
-      "parts": {
-        "a": {
-          "title": "OIDC 조직 로그인과 세션 폐기",
-          "size": "M",
-          "scope": {
-            "문서": [
-              "integration/management/auth.mjs",
-              "integration/management/auth.test.mjs",
-              "integration/management/package.json",
-              "integration/management/package-lock.json"
-            ]
-          },
-          "done": true
-        },
-        "b": {
-          "title": "설치본 등록부와 보고 순서",
-          "size": "M",
-          "scope": {
-            "문서": [
-              "integration/management/registry.mjs",
-              "integration/management/registry.test.mjs",
-              "integration/management/registry/"
-            ]
-          },
-          "done": true
-        },
-        "c": {
-          "title": "TLS 관리 및 보고 API",
-          "size": "M",
-          "scope": {
-            "문서": [
-              "integration/management/server.mjs",
-              "integration/management/server.test.mjs",
-              "integration/management/server/"
-            ]
-          },
-          "done": true
-        },
-        "d": {
-          "title": "KLIC 콘솔 실데이터 연결",
-          "size": "M",
-          "scope": {
-            "문서": [
-              "client/management/",
-              "client/src/components/management/"
-            ]
-          },
-          "done": true
-        },
-        "e": {
-          "title": "설치본 상태 보고 도구",
-          "size": "M",
-          "scope": {
-            "문서": [
-              "integration/management/report.mjs",
-              "integration/management/report.test.mjs"
-            ]
-          },
-          "done": true
-        },
-        "f": {
-          "title": "시험용 로컬 OIDC 공급자",
-          "size": "M",
-          "scope": {
-            "문서": [
-              "integration/management/tests/provider/"
-            ]
-          },
-          "done": true
-        },
-        "g": {
-          "title": "인증 및 보고 인수 시험",
-          "size": "M",
-          "scope": {
-            "문서": [
-              "integration/management/tests/acceptance/"
-            ]
-          },
-          "done": true
-        },
-        "h": {
-          "title": "개인 사용과 조직 설정 안내",
-          "size": "M",
-          "scope": {
-            "문서": [
-              "integration/management/README.md"
-            ]
-          },
-          "done": true
-        }
-      }
-    },
-    "GH-102": {
-      "github": 102,
-      "title": "[RND1-01] 4:4:4 색정확 모드 (HDR10은 스파이크 후 2단계)",
-      "size": "L",
-      "partial": {
-        "추정": [
-          "M2-11"
-        ]
-      },
-      "scope": {
-        "추정": [
-          "client/src/components/QualityPanel.tsx",
-          "client/src/lib/video.ts",
-          "crates/rete-proto/src/media.rs",
-          "client/src-tauri/src/host/"
-        ]
-      },
-      "note": "S3 M2 게이트 후. 선행 M2-11(#52). 4:4:4 색정확 모드를 먼저 다룬다. HDR10은 스파이크 이후 2단계 범위다."
-    },
-    "GH-104": {
-      "github": 104,
-      "title": "[RND1-02] 스타일러스 압력·틸트 펜 입력 (Windows/Linux 호스트)",
-      "size": "L",
-      "partial": {
-        "추정": [
-          "M2-11"
-        ]
-      },
-      "scope": {
-        "추정": [
-          "client/src/lib/input.ts",
-          "client/src-tauri/src/pointer.rs",
-          "crates/rete-link/src/host/",
-          "crates/rete-proto/src/session.rs"
-        ]
-      },
-      "note": "S3 M2 게이트 후. 선행 M2-11(#52). 호스트 범위는 Windows와 Linux다."
-    },
-    "GH-105": {
-      "github": 105,
-      "title": "[RND1-03] 다중 참여자 공동제어 룸과 제어권 큐",
-      "size": "L",
-      "partial": {
-        "추정": [
-          "CMP-02",
-          "CMP-16",
-          "CMP-22"
-        ]
-      },
-      "scope": {
-        "추정": [
-          "crates/rete-link/src/collaboration/",
-          "crates/rete-proto/src/collaboration.rs",
-          "client/src/components/CollaborationRoom.tsx"
-        ]
-      },
-      "parts": {
-        "a": {
-          "title": "Host membership and control timeline acceptance and combined opt-in client room module closure proof",
-          "size": "M",
-          "scope": {
-            "추정": [
-              "client/src/components/RoomControlTimeline.tsx",
-              "client/src/lib/room-events.ts",
-              "client/src/modules/room-collaboration-entry.ts",
-              "client/tests/room-timeline.test.ts",
-              "client/tests/room-collaboration-build.test.ts",
-              "client/tests/browser/check_room_timeline.py",
-              "client/tests/browser/room-timeline.js",
-              "integration/management/registry/room-control-timeline.mjs",
-              "integration/management/registry/room-control.mjs",
-              "integration/management/registry/room-host-history.mjs",
-              "integration/management/registry/room-local-input.mjs",
-              "integration/management/room-host-history.md",
-              "integration/management/room-host-history.test.mjs",
-              "docs/prd/PRD-639-operations.md"
-            ]
-          },
-          "done": true
-        }
-      },
-      "note": "S2 선행 의존. 선행 CMP-02, CMP-16, CMP-22. GH-119~GH-125를 묶는 상위 이슈. 구현은 하위 이슈에서만 진행한다."
-    },
-    "GH-108": {
-      "github": 108,
-      "title": "[RND1-06] 가상 프린터 리다이렉션 (1단계 PDF 전용)",
-      "size": "L",
-      "partial": {
-        "추정": [
-          "M2-11",
-          "CMP-05",
-          "CMP-25"
-        ]
-      },
-      "scope": {
-        "추정": [
-          "client/src/modules/entries/printer-redirection.tsx",
-          "crates/rete-link/src/printer/",
-          "crates/rete-proto/src/printer.rs"
-        ]
-      },
-      "note": "S3 M2 게이트 후. 선행 CMP-05, CMP-25, M2-11(#52). 1단계는 PDF 전용이다."
-    },
-    "GH-109": {
-      "github": 109,
-      "title": "[RND1-07] USB 장치 패스스루 (시리얼 등 허용 클래스만)",
-      "size": "L",
-      "partial": {
-        "추정": [
-          "M2-11"
-        ]
-      },
-      "scope": {
-        "추정": [
-          "client/src/modules/entries/usb-passthrough.tsx",
-          "crates/rete-link/src/usb/",
-          "crates/rete-proto/src/usb.rs"
-        ]
-      },
-      "note": "S3 M2 게이트 후. 선행 M2-11(#52). 시리얼 등 허용 클래스만 다룬다."
-    },
-    "GH-110": {
-      "github": 110,
-      "title": "[RND1-08] 화면 OCR 텍스트 복사·검색",
-      "size": "M",
-      "partial": {
-        "추정": [
-          "M2-11",
-          "CMP-05",
-          "CMP-25"
-        ]
-      },
-      "scope": {
-        "추정": [
-          "client/src/modules/entries/screen-ocr.tsx",
-          "client/src/lib/local-screen.ts",
-          "client/src/components/SessionView.tsx"
-        ]
-      },
-      "note": "S3 M2 게이트 후. 선행 CMP-05, CMP-25, M2-11(#52)."
-    },
-    "GH-112": {
-      "github": 112,
-      "title": "[RND1-10] 1:1 세션 텍스트 채팅 (현장 사용자와, 음성 제외)",
-      "size": "L",
-      "soft": {
-        "추정": [
-          "GH-124"
-        ]
-      },
-      "partial": {
-        "추정": [
-          "M2-11"
-        ]
-      },
-      "scope": {
-        "추정": [
-          "client/src/components/SessionChat.tsx",
-          "client/src/lib/session-chat.ts",
-          "crates/rete-proto/src/session_chat.rs",
-          "crates/rete-link/src/session_chat.rs"
-        ]
-      },
-      "note": "S3 M2 게이트 후. 선행 M2-11(#52). 현장 사용자와의 1:1 텍스트 채팅 전용이다. 음성과 GH-124의 룸 채팅은 범위에서 제외한다."
-    },
-    "GH-113": {
-      "github": 113,
-      "title": "[RND2-01] SSH·터미널 안에서 원격 데스크톱 보기 (Kitty/Sixel)",
-      "size": "M",
-      "partial": {
-        "추정": [
-          "M2-11"
-        ]
-      },
-      "scope": {
-        "추정": [
-          "client/src/lib/terminal-surface.ts",
-          "client/src/lib/terminal-graphics.ts",
-          "client/src/lib/terminal-viewport.ts",
-          "client/scripts/terminal-preview.mjs",
-          "client/tests/terminal-preview.test.ts",
-          "client/tests/terminal-surface.test.ts"
-        ]
-      },
-      "note": "S3 M2 게이트 후. 선행 M2-11(#52)."
-    },
-    "GH-114": {
-      "github": 114,
-      "title": "[RND2-02] [스파이크] libghostty-vt 임베드로 원격 터미널 렌더러 교체 검증",
-      "size": "M",
-      "partial": {
-        "추정": [
-          "M2-11"
-        ]
-      },
-      "scope": {
-        "추정": [
-          "client/src/components/TerminalView.tsx",
-          "client/src/lib/terminal.ts",
-          "client/src-tauri/src/console.rs"
-        ]
-      },
-      "note": "S3 M2 게이트 후. 선행 M2-11(#52). 렌더러 교체 가능성 검증용 스파이크다. 신규 모듈 ID 대상에서 제외한다."
-    },
-    "GH-115": {
-      "github": 115,
-      "title": "[RND2-03] 외부 자격증명 금고 연동 (1Password·Bitwarden)",
-      "size": "L",
-      "hard": {
-        "추정": [
-          "CMP-24"
-        ]
-      },
-      "scope": {
-        "추정": [
-          "client/src/components/SettingsView.tsx",
-          "client/src-tauri/src/config/",
-          "client/src-tauri/src/credential_vault.rs"
-        ]
-      },
-      "note": "S2 선행 의존. 선행 CMP-24."
-    },
-    "GH-116": {
-      "github": 116,
-      "title": "[RND2-04] 소프트웨어·하드웨어 인벤토리와 취약 버전 조회",
-      "size": "L",
-      "partial": {
-        "추정": [
-          "CMP-05",
-          "CMP-07",
-          "CMP-24",
-          "CMP-25",
-          "CMP-41",
-          "CMP-43"
-        ]
-      },
-      "scope": {
-        "추정": [
-          "integration/management/",
-          "client/src/components/management/"
-        ]
-      },
-      "note": "S2 선행 의존. 선행 CMP-41, CMP-43. 수집 없는 고지·데이터 계약 설계는 선행 가능하다. CMP-05·CMP-07·CMP-24·CMP-25 충족 전 실제 수집·출시·완료 금지. 기본 꺼짐, 별도 동의·조직 정책·모듈 5계층 승인 및 관리자 조회 범위·감사 게이트를 지킨다."
-    },
-    "GH-117": {
-      "github": 117,
-      "title": "[RND2-05] OS·타사 소프트웨어 패치 컴플라이언스",
-      "size": "L",
-      "partial": {
-        "추정": [
-          "GH-116",
-          "CMP-41"
-        ]
-      },
-      "scope": {
-        "추정": [
-          "integration/management/",
-          "client/src/components/management/"
-        ]
-      },
-      "note": "S2 선행 의존. 선행 GH-116, CMP-41. GH-116 이후 승인된 제품 기준표 대조부터 진행한다. 조직 관리자 조회 권한과 개인정보·감사 게이트를 지킨다. 자동 설치·재부팅·원격 명령은 범위 밖이다."
-    },
-    "GH-118": {
-      "github": 118,
-      "title": "[RND2-06] 세션 워터마크·캡처 보호 (호스트 합성)",
-      "size": "L",
-      "partial": {
-        "추정": [
-          "M2-11"
-        ]
-      },
-      "scope": {
-        "추정": [
-          "client/src-tauri/src/host/session_watermark.rs",
-          "client/src/lib/session-watermark.ts",
-          "client/tests/session-watermark.test.ts"
-        ]
-      },
-      "note": "S3 M2 게이트 후. 선행 M2-11(#52)."
-    },
-    "GH-119": {
-      "github": 119,
-      "title": "[COLLAB-01] 룸 수명·참여자 모델과 프레임 팬아웃",
-      "size": "L",
-      "partial": {
-        "추정": [
-          "CMP-02",
-          "CMP-16",
-          "CMP-22"
-        ]
-      },
-      "scope": {
-        "추정": [
-          "crates/rete-link/src/collaboration/",
-          "crates/rete-proto/src/collaboration.rs",
-          "client/src/components/CollaborationRoom.tsx",
-          "crates/rete-link/src/host/session.rs"
-        ]
-      },
-      "note": "S2 선행 의존. 선행 CMP-02, CMP-16, CMP-22."
-    },
-    "GH-120": {
-      "github": 120,
-      "title": "[COLLAB-02] Loro 조정 문서 스키마와 동기화 경로 (문서 오염 방지)",
-      "size": "L",
-      "partial": {
-        "추정": [
-          "GH-119"
-        ]
-      },
-      "scope": {
-        "추정": [
-          "crates/rete-link/src/collaboration/",
-          "crates/rete-proto/src/collaboration.rs",
-          "client/src/components/CollaborationRoom.tsx"
-        ]
-      },
-      "note": "S2 선행 의존. 선행 GH-119."
-    },
-    "GH-121": {
-      "github": 121,
-      "title": "[COLLAB-03] 토큰 발급·양도 판정 — 권위는 호스트 서명, CRDT는 제안",
-      "size": "L",
-      "partial": {
-        "추정": [
-          "GH-120"
-        ]
-      },
-      "scope": {
-        "추정": [
-          "crates/rete-link/src/collaboration/",
-          "crates/rete-proto/src/collaboration.rs",
-          "client/src/components/CollaborationRoom.tsx"
-        ]
-      },
-      "note": "S2 선행 의존. 선행 GH-120."
-    },
-    "GH-122": {
-      "github": 122,
-      "title": "[COLLAB-04] 프레즌스·이름표 커서·주석 공유",
-      "size": "M",
-      "partial": {
-        "추정": [
-          "GH-120"
-        ]
-      },
-      "scope": {
-        "추정": [
-          "crates/rete-link/src/collaboration/",
-          "crates/rete-proto/src/collaboration.rs",
-          "client/src/components/CollaborationRoom.tsx",
-          "client/src/components/Annotation.tsx",
-          "client/src/lib/cursor.ts"
-        ]
-      },
-      "note": "S2 선행 의존. 선행 GH-120."
-    },
-    "GH-123": {
-      "github": 123,
-      "title": "[COLLAB-05] 웹 게스트 초대와 표면 등급 (CMP-02·16·22 연동)",
-      "size": "L",
-      "partial": {
-        "추정": [
-          "CMP-16",
-          "CMP-02",
-          "CMP-22"
-        ]
-      },
-      "scope": {
-        "추정": [
-          "crates/rete-link/src/collaboration/",
-          "crates/rete-proto/src/collaboration.rs",
-          "client/src/components/CollaborationRoom.tsx",
-          "web/"
-        ]
-      },
-      "note": "S2 선행 의존. 선행 CMP-16, CMP-02, CMP-22."
-    },
-    "GH-124": {
-      "github": 124,
-      "title": "[COLLAB-06] 룸 참여자 채팅·공유 메모와 보존 정책",
-      "size": "L",
-      "soft": {
-        "추정": [
-          "GH-112"
-        ]
-      },
-      "partial": {
-        "추정": [
-          "GH-120"
-        ]
-      },
-      "scope": {
-        "추정": [
-          "client/src/components/CollaborationRoom.tsx",
-          "crates/rete-proto/src/collaboration.rs",
-          "crates/rete-link/src/collaboration/"
-        ]
-      },
-      "note": "S2 선행 의존. 선행 GH-120. 룸 참여자 채팅·공유 메모·보존 정책만 다룬다. 1:1 세션 텍스트 채팅은 GH-112 범위다."
-    },
-    "GH-125": {
-      "github": 125,
-      "title": "[COLLAB-07] 녹화 동의·감사 타임라인·entitlement",
-      "size": "L",
-      "partial": {
-        "추정": [
-          "GH-119"
-        ]
-      },
-      "scope": {
-        "추정": [
-          "crates/rete-link/src/collaboration/",
-          "crates/rete-proto/src/collaboration.rs",
-          "client/src/components/CollaborationRoom.tsx",
-          "client/src/modules/entries/session-recording.tsx",
-          "crates/rete-audit/",
-          "crates/rete-entitlement/"
-        ]
-      },
-      "note": "S2 선행 의존. 선행 GH-119."
-    },
-    "GH-126": {
-      "github": 126,
-      "title": "[RND3-01] 명령 팔레트 (기기·설정·세션 액션 키보드 검색)",
-      "size": "M",
-      "scope": {
-        "추정": [
-          "client/src/components/CommandPalette.tsx",
-          "client/src/lib/actions.ts",
-          "client/src/components/HomeView.tsx"
-        ]
-      },
-      "note": "S1 CMP 병행. 선행 없음. CMP 에픽(#54)과 병행 착수 가능."
-    },
-    "GH-127": {
-      "github": 127,
-      "title": "[RND3-02] 기기별 연결 프로필 기억",
-      "size": "M",
-      "scope": {
-        "추정": [
-          "client/src/lib/presets.ts",
-          "client/src/lib/devices.ts",
-          "client/src/components/ConnectCard.tsx"
-        ]
-      },
-      "note": "S1 CMP 병행. 선행 없음. CMP 에픽(#54)과 병행 착수 가능."
-    },
-    "GH-128": {
-      "github": 128,
-      "title": "[RND3-03] 자동 재연결 + 뷰 상태 복원",
-      "size": "L",
-      "partial": {
-        "추정": [
-          "CMP-42"
-        ]
-      },
-      "scope": {
-        "추정": [
-          "client/src/lib/session.ts",
-          "client/src/lib/connection-attempt.ts",
-          "client/src/components/SessionView.tsx"
-        ]
-      },
-      "note": "S2 선행 의존. 선행 CMP-42."
-    },
-    "GH-129": {
-      "github": 129,
-      "title": "[RND3-04] 드래그앤드롭 파일 전송 + 드롭존",
-      "size": "M",
-      "partial": {
-        "추정": [
-          "CMP-34"
-        ]
-      },
-      "scope": {
-        "추정": [
-          "client/src/components/SessionView.tsx",
-          "client/src/lib/file-protocol.ts",
-          "client/src/lib/files.ts"
-        ]
-      },
-      "note": "S2 선행 의존. 선행 CMP-34."
-    },
-    "GH-130": {
-      "github": 130,
-      "title": "[RND3-05] 스크린샷·영역 캡처 후 주석/복사 (클립보드까지만)",
-      "size": "M",
-      "partial": {
-        "추정": [
-          "M2-11"
-        ]
-      },
-      "scope": {
-        "추정": [
-          "client/src/components/RegionCapture.tsx",
-          "client/src/lib/region-capture.ts",
-          "client/tests/region-capture.test.ts"
-        ]
-      },
-      "note": "S3 M2 게이트 후. 선행 M2-11(#52)."
-    },
-    "GH-131": {
-      "github": 131,
-      "title": "[RND3-06] [스파이크] 로컬 커서 예측 에코",
-      "size": "M",
-      "partial": {
-        "추정": [
-          "M2-11"
-        ]
-      },
-      "scope": {
-        "추정": [
-          "client/src/lib/cursor-echo.ts",
-          "client/tests/cursor-echo.test.ts",
-          "docs/prd/GH-131-spike.md"
-        ]
-      },
-      "note": "PRD-365. M2-11(#52) 미완료 시 로컬 커서 표시 실험만 로컬 독립 개발·격리 검증 허용. 기본 비활성 또는 기존 정책 경계 안에서 검증. 키 입력 전송·원격 자동 실행·재접속·호스트 제어·조직 권한 변경·캡처 정책 우회·제품 출시 제외. 실제 패키징·서명·기기 검증과 출시 판정에는 M2-11(#52) 완료 필수."
-    },
-    "GH-132": {
-      "github": 132,
-      "title": "[RND3-07] 텍스트 전송 박스 (무기록 전제)",
-      "size": "M",
-      "partial": {
-        "추정": [
-          "M2-11"
-        ]
-      },
-      "scope": {
-        "추정": [
-          "client/src/components/SessionToolbar.tsx",
-          "client/src/lib/input.ts",
-          "crates/rete-proto/src/session.rs"
-        ]
-      },
-      "note": "S3 M2 게이트 후. 선행 M2-11(#52)."
-    },
-    "GH-133": {
-      "github": 133,
-      "title": "[RND3-08] 단축키 입력 프로필 프리셋 + 치트시트 오버레이",
-      "size": "M",
-      "scope": {
-        "추정": [
-          "client/src/components/SystemShortcuts.tsx",
-          "client/src/lib/keyboard-lock.ts",
-          "client/src/lib/input.ts"
-        ]
-      },
-      "note": "S1 CMP 병행. 선행 없음. CMP 에픽(#54)과 병행 착수 가능."
-    },
-    "GH-134": {
-      "github": 134,
-      "title": "[RND3-09] 미니맵/뷰포트 내비게이션 (확대 상태에서만)",
-      "size": "M",
-      "partial": {
-        "추정": [
-          "M2-11"
-        ]
-      },
-      "scope": {
-        "추정": [
-          "client/src/components/SessionView.tsx",
-          "client/src/components/ViewportMinimap.tsx",
-          "client/src/lib/fit.ts"
-        ]
-      },
-      "note": "PRD-365. M2-11(#52) 미완료 시 수신 프레임의 로컬 뷰포트 표시와 이동만 로컬 독립 개발·격리 검증 허용. 기본 비활성 또는 기존 정책 경계 안에서 검증. 키 입력 전송·원격 자동 실행·재접속·호스트 제어·조직 권한 변경·캡처 정책 우회·제품 출시 제외. 실제 패키징·서명·기기 검증과 출시 판정에는 M2-11(#52) 완료 필수."
-    },
-    "GH-135": {
-      "github": 135,
-      "title": "[RND4-01] 세션 탭 (여러 기기 세션 전환, 오입력 방지)",
-      "size": "L",
-      "scope": {
-        "추정": [
-          "client/src/components/SessionView.tsx",
-          "client/src/components/SessionTabs.tsx",
-          "client/src/lib/session.ts",
-          "client/src/lib/input.ts"
-        ]
-      },
-      "note": "S1 CMP 병행. 선행 없음. CMP 에픽(#54)과 병행 착수 가능."
-    },
-    "GH-136": {
-      "github": 136,
-      "title": "[RND4-02] 확대경 + 고대비/색각 필터",
-      "size": "M",
-      "scope": {
-        "추정": [
-          "client/src/components/QualityPanel.tsx",
-          "client/src/lib/enhance.ts",
-          "client/src/lib/video.ts"
-        ]
-      },
-      "note": "S1 CMP 병행. 선행 없음. CMP 에픽(#54)과 병행 착수 가능."
-    },
-    "GH-137": {
-      "github": 137,
-      "title": "[RND4-03] 절전 방지 토글 + 전원/배터리 상태 표시",
-      "size": "M",
-      "partial": {
-        "추정": [
-          "M2-11"
-        ]
-      },
-      "scope": {
-        "추정": [
-          "client/src/components/LocalPower.tsx",
-          "client/src/components/localPower.css",
-          "client/src/lib/local-power.ts",
-          "client/tests/local-power.test.ts",
-          "client/src-tauri/src/host/power.rs"
-        ]
-      },
-      "note": "PRD-365. M2-11(#52) 미완료 시 로컬 기기의 읽기 전용 전원·배터리 상태 표시(절전 방지 토글 및 호스트 전원 조회·제어 제외)만 로컬 독립 개발·격리 검증 허용. 기본 비활성 또는 기존 정책 경계 안에서 검증. 키 입력 전송·원격 자동 실행·재접속·호스트 제어·조직 권한 변경·캡처 정책 우회·제품 출시 제외. 실제 패키징·서명·기기 검증과 출시 판정에는 M2-11(#52) 완료 필수. 신규 모듈 ID 대상에서 제외한다."
-    },
-    "GH-138": {
-      "github": 138,
-      "title": "[RND4-04] 키스트로크 표시 (기본 꺼짐, 로컬 표시부터)",
-      "size": "M",
-      "partial": {
-        "추정": [
-          "M2-11"
-        ]
-      },
-      "scope": {
-        "추정": [
-          "client/src/components/SessionOverlay.tsx",
-          "client/src/lib/input.ts",
-          "client/src/lib/store.ts"
-        ]
-      },
-      "note": "S3 M2 게이트 후. 선행 M2-11(#52)."
-    },
-    "GH-139": {
-      "github": 139,
-      "title": "[RND4-05] 내 세션 히스토리 검색 (개인 로컬)",
-      "size": "M",
-      "partial": {
-        "추정": [
-          "M2-11"
-        ]
-      },
-      "scope": {
-        "추정": [
-          "client/src/components/HomeView.tsx",
-          "client/src/lib/session-history.ts",
-          "client/src/lib/session-history-storage.ts",
-          "client/tests/session-history.test.ts"
-        ]
-      },
-      "note": "PRD-365. M2-11(#52) 미완료 시 로컬 세션 이력 검색·삭제만 로컬 독립 개발·격리 검증 허용. 기본 비활성 또는 기존 정책 경계 안에서 검증. 키 입력 전송·원격 자동 실행·재접속·호스트 제어·조직 권한 변경·캡처 정책 우회·제품 출시 제외. 실제 패키징·서명·기기 검증과 출시 판정에는 M2-11(#52) 완료 필수."
-    },
-    "GH-140": {
-      "github": 140,
-      "title": "[RND4-06] 툴바 커스터마이즈 (위치·자동 숨김·항목 토글)",
-      "size": "M",
-      "scope": {
-        "추정": [
-          "client/src/components/SessionToolbar.tsx",
-          "client/src/lib/toolbar.ts",
-          "client/src/lib/store.ts"
-        ]
-      },
-      "note": "S1 CMP 병행. 선행 없음. CMP 에픽(#54)과 병행 착수 가능."
-    },
-    "GH-141": {
-      "github": 141,
-      "title": "[RND5-01] 앱 잠금 + 보스 키",
-      "size": "L",
-      "scope": {
-        "추정": [
-          "client/src/components/SettingsView.tsx",
-          "client/src-tauri/src/config/",
-          "client/src-tauri/src/app_lock.rs"
-        ]
-      },
-      "note": "S2 선행 의존. 선행 없음. GH-147의 선행."
-    },
-    "GH-142": {
-      "github": 142,
-      "title": "[RND5-02] 설정 가져오기/내보내기 + 암호화 백업 (메타데이터까지만)",
-      "size": "L",
-      "partial": {
-        "추정": [
-          "M2-11"
-        ]
-      },
-      "scope": {
-        "추정": [
-          "client/src/components/SettingsView.tsx",
-          "client/src-tauri/src/config/",
-          "client/src-tauri/src/settings_backup.rs"
-        ]
-      },
-      "note": "S3 M2 게이트 후. 선행 M2-11(#52)."
-    },
-    "GH-143": {
-      "github": 143,
-      "title": "[RND5-03] 홈 퀵툴 그리드 (기존 홈 화면 위에)",
-      "size": "M",
-      "scope": {
-        "추정": [
-          "client/src/components/HomeView.tsx",
-          "client/src/components/GridView.tsx",
-          "client/src/lib/actions.ts"
-        ]
-      },
-      "note": "S1 CMP 병행. 선행 없음. CMP 에픽(#54)과 병행 착수 가능."
-    },
-    "GH-144": {
-      "github": 144,
-      "title": "[RND5-04] 수정자 키 매핑 모드 (하이브리드/엄격/교환)",
-      "size": "M",
-      "scope": {
-        "추정": [
-          "client/src/components/SettingsView.tsx",
-          "client/src/lib/input.ts",
-          "client/src/lib/keyboard-lock.ts"
-        ]
-      },
-      "note": "S1 CMP 병행. 선행 없음. CMP 에픽(#54)과 병행 착수 가능."
-    },
-    "GH-145": {
-      "github": 145,
-      "title": "[RND5-05] 워크스페이스 레이아웃 저장/복원",
-      "size": "M",
-      "partial": {
-        "추정": [
-          "M2-11"
-        ]
-      },
-      "scope": {
-        "추정": [
-          "client/src/components/GridView.tsx",
-          "client/src/lib/popout.ts",
-          "client/src/lib/workspace-layout-storage.ts",
-          "client/tests/workspace-layout.test.ts"
-        ]
-      },
-      "note": "PRD-365. M2-11(#52) 미완료 시 로컬 레이아웃 보존과 복원 미리보기만 로컬 독립 개발·격리 검증 허용. 기본 비활성 또는 기존 정책 경계 안에서 검증. 키 입력 전송·원격 자동 실행·재접속·호스트 제어·조직 권한 변경·캡처 정책 우회·제품 출시 제외. 실제 패키징·서명·기기 검증과 출시 판정에는 M2-11(#52) 완료 필수."
-    },
-    "GH-146": {
-      "github": 146,
-      "title": "[RND5-06] 스니펫 라이브러리 (로컬 기본, 비밀번호 금지)",
-      "size": "M",
-      "partial": {
-        "추정": [
-          "M2-11"
-        ]
-      },
-      "scope": {
-        "추정": [
-          "client/src/components/SettingsView.tsx",
-          "client/src/lib/snippets.ts",
-          "client/src/lib/snippet-storage.ts",
-          "client/tests/snippets.test.ts"
-        ]
-      },
-      "note": "PRD-365. M2-11(#52) 미완료 시 비밀값을 제외한 로컬 스니펫 편집만 로컬 독립 개발·격리 검증 허용. 기본 비활성 또는 기존 정책 경계 안에서 검증. 키 입력 전송·원격 자동 실행·재접속·호스트 제어·조직 권한 변경·캡처 정책 우회·제품 출시 제외. 실제 패키징·서명·기기 검증과 출시 판정에는 M2-11(#52) 완료 필수."
-    },
-    "GH-147": {
-      "github": 147,
-      "title": "[RND6-01] OTP(TOTP) 등록·생성 — 앱 잠금 필수 결합",
-      "size": "L",
-      "hard": {
-        "추정": [
-          "GH-141"
-        ]
-      },
-      "scope": {
-        "추정": [
-          "client/src/components/SettingsView.tsx",
-          "client/src-tauri/src/app_lock.rs",
-          "client/src-tauri/src/totp.rs"
-        ]
-      },
-      "note": "S2 선행 의존. 선행 GH-141."
-    },
-    "GH-148": {
-      "github": 148,
-      "title": "[RND-CAT] RND 신규 모듈 카탈로그 등록과 매니페스트 시드 확정",
-      "size": "L",
-      "scope": {
-        "추정": [
-          "crates/rete-module/scripts/generate_seed_manifests.py",
-          "crates/rete-module/scripts/generate_registry_bindings.py",
-          "crates/rete-module/seeds/manifests.json",
-          "crates/rete-module/src/manifest/seeds.rs",
-          "crates/rete-module/src/registry.rs",
-          "crates/rete-module/src/registry/generated.rs",
-          "client/src/generated/moduleRegistry.ts",
-          "android/app/src/main/java/app/rete/android/module/RegistryBindings.kt",
-          "ios/Shared/ModuleRegistryBindings.swift",
-          "docs/prd/M0-04-seed-sources.md",
-          "crates/rete-module/scripts/test_registry_bindings.py",
-          "crates/rete-module/tests/registry_bindings.rs",
-          "crates/rete-module/tests/seed_manifests.rs"
-        ]
-      },
-      "note": "모듈 카탈로그. 신규 모듈 ID와 매니페스트 시드를 여기서 확정한다. GH-114와 GH-137은 신규 ID 대상에서 제외한다."
     }
   },
   "githubStates": {
@@ -3158,94 +1766,49 @@
     "52": "OPEN",
     "54": "OPEN",
     "55": "OPEN",
-    "56": "CLOSED",
-    "57": "CLOSED",
-    "58": "CLOSED",
-    "59": "CLOSED",
-    "60": "CLOSED",
-    "61": "CLOSED",
-    "62": "CLOSED",
-    "63": "CLOSED",
-    "64": "CLOSED",
-    "65": "CLOSED",
-    "66": "CLOSED",
+    "56": "OPEN",
+    "57": "OPEN",
+    "58": "OPEN",
+    "59": "OPEN",
+    "60": "OPEN",
+    "61": "OPEN",
+    "62": "OPEN",
+    "63": "OPEN",
+    "64": "OPEN",
+    "65": "OPEN",
+    "66": "OPEN",
     "67": "OPEN",
     "68": "OPEN",
-    "69": "CLOSED",
+    "69": "OPEN",
     "70": "OPEN",
-    "71": "CLOSED",
-    "72": "CLOSED",
-    "73": "CLOSED",
-    "74": "CLOSED",
-    "75": "CLOSED",
-    "76": "CLOSED",
-    "77": "CLOSED",
-    "78": "CLOSED",
-    "79": "CLOSED",
+    "71": "OPEN",
+    "72": "OPEN",
+    "73": "OPEN",
+    "74": "OPEN",
+    "75": "OPEN",
+    "76": "OPEN",
+    "77": "OPEN",
+    "78": "OPEN",
+    "79": "OPEN",
     "80": "OPEN",
-    "81": "CLOSED",
-    "82": "CLOSED",
-    "83": "CLOSED",
-    "84": "CLOSED",
-    "85": "CLOSED",
-    "86": "CLOSED",
+    "81": "OPEN",
+    "82": "OPEN",
+    "83": "OPEN",
+    "84": "OPEN",
+    "85": "OPEN",
+    "86": "OPEN",
     "87": "OPEN",
     "88": "OPEN",
-    "89": "CLOSED",
-    "90": "CLOSED",
-    "91": "CLOSED",
-    "92": "CLOSED",
-    "93": "CLOSED",
-    "94": "CLOSED",
-    "95": "CLOSED",
-    "96": "CLOSED",
-    "97": "CLOSED",
-    "98": "CLOSED",
-    "99": "CLOSED",
-    "100": "CLOSED",
-    "101": "CLOSED",
-    "102": "CLOSED",
-    "104": "OPEN",
-    "105": "CLOSED",
-    "108": "CLOSED",
-    "109": "CLOSED",
-    "110": "CLOSED",
-    "112": "CLOSED",
-    "113": "CLOSED",
-    "114": "CLOSED",
-    "115": "OPEN",
-    "116": "CLOSED",
-    "117": "CLOSED",
-    "118": "CLOSED",
-    "119": "CLOSED",
-    "120": "CLOSED",
-    "121": "CLOSED",
-    "122": "CLOSED",
-    "123": "CLOSED",
-    "124": "CLOSED",
-    "125": "CLOSED",
-    "126": "CLOSED",
-    "127": "CLOSED",
-    "128": "CLOSED",
-    "129": "CLOSED",
-    "130": "CLOSED",
-    "131": "CLOSED",
-    "132": "CLOSED",
-    "133": "CLOSED",
-    "134": "CLOSED",
-    "135": "CLOSED",
-    "136": "CLOSED",
-    "137": "CLOSED",
-    "138": "CLOSED",
-    "139": "CLOSED",
-    "140": "CLOSED",
-    "141": "CLOSED",
-    "142": "CLOSED",
-    "143": "CLOSED",
-    "144": "CLOSED",
-    "145": "CLOSED",
-    "146": "CLOSED",
-    "147": "CLOSED",
-    "148": "CLOSED"
+    "89": "OPEN",
+    "90": "OPEN",
+    "91": "OPEN",
+    "92": "OPEN",
+    "93": "OPEN",
+    "94": "OPEN",
+    "95": "OPEN",
+    "96": "OPEN",
+    "97": "OPEN",
+    "98": "OPEN",
+    "99": "OPEN"
   }
 }
