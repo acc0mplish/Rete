@@ -17,16 +17,16 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use rete_link::enforcement::{mic_state_refusal_reason, module_extension_id};
 use rete_link::host::session::MicProtection;
 use rete_link::host::{
     Acks, Admitted, Either, Flows, Incoming, MicSink, Outbox, PeripheralOccupancy, Platform,
     Request, Senders, Start, resolve_view, serve,
 };
+use rete_module::reason::ReasonCode;
 use rete_proto::MAX_STREAMS;
 use rete_proto::handshake::{ExtensionPosition, ExtensionResolution, SessionMode};
 use rete_proto::session::{
-    ByeReason, CameraState, DisplayInfo, ExtensionState, HostHello, HostMsg, MicState, ModuleRefusal,
+    ByeReason, CameraState, DisplayInfo, ExtensionState, HostHello, HostMsg, MicState,
     Notice, PrivacyState, QualitySettings, StreamView, stricter_short,
 };
 use anyhow::Result;
@@ -440,6 +440,8 @@ struct Mic {
     revoked: bool,
     /// 控制端打开了麦克风、而且轮到了这个会话
     lease: Option<MicLease>,
+    /// Refusal reason for the most recent failed microphone open.
+    open_failure: Option<ReasonCode>,
     /// 告诉过控制端的状态（一样的不再发）
     sent: Option<mic::Status>,
     /// 用麦克风的会话变了（别的会话放开了）
@@ -562,6 +564,7 @@ impl Desktop {
                 ready: Arc::default(),
                 revoked: false,
                 lease: None,
+                open_failure: None,
                 sent: None,
                 owner: mic::owner_changed(),
                 tick: ticker(MIC_CHECK),
@@ -704,22 +707,11 @@ impl Desktop {
         Ok(())
     }
 
-    /// Surface an Exclusive microphone conflict as a module refusal without
-    /// suppressing the existing `HostMsg::Mic` state notifications.
-    fn report_mic_open_failure(&mut self, state: MicState, requested: bool) -> Result<()> {
-        self.send_mic((state, None))?;
-        if let Some((extension_id, reason)) = module_extension_id("media.mic")
-            .zip(requested.then(|| mic_state_refusal_reason(state)).flatten())
-        {
-            self.out
-                .send(&HostMsg::ModuleRefusal(ModuleRefusal {
-                    extension_id,
-                    subsession_id: 0,
-                    terminal_id: 0,
-                    reason: reason.as_u8(),
-                }))?;
-        }
-        Ok(())
+    /// Report a microphone open failure through the existing `HostMsg::Mic`
+    /// state stream. The host session owns the peripheral denial/refusal
+    /// notice from `mic_open_failure_reason`, so no duplicate refusal is sent.
+    fn report_mic_open_failure(&mut self, state: MicState, _requested: bool) -> Result<()> {
+        self.send_mic((state, None))
     }
 
     /// 第 `stream` 路画面的画质：画质设置，短边上限和这一路按显示的大小要的取较严的
@@ -1066,6 +1058,10 @@ impl Platform for Desktop {
 
     fn mic_protection(&self) -> MicProtection {
         self.mic_admission().0
+    }
+
+    fn mic_open_failure_reason(&self) -> Option<ReasonCode> {
+        self.mic.open_failure
     }
 
     fn mic_protection_reader(&self) -> Option<Arc<dyn Fn() -> MicProtection + Send + Sync>> {
@@ -1533,6 +1529,7 @@ impl Platform for Desktop {
             }
             Request::Mic(false) => {
                 self.mic.release();
+                self.mic.open_failure = None;
                 if matches!(self.mic_protection(), MicProtection::Plain | MicProtection::Protected(_)) {
                     self.probe_mic().await?;
                 }

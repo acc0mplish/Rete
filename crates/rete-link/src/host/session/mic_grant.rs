@@ -3,6 +3,9 @@ use super::*;
 pub(super) enum MicDenial {
     Authority(MicProtection),
     Policy(ReasonCode),
+    /// The platform failed to open a concrete microphone device (for example
+    /// `module_busy` when another session holds it).
+    Open(ReasonCode),
 }
 
 pub(super) fn deny_mic_protection(
@@ -95,16 +98,15 @@ pub(super) async fn start_pending_mic_after_approval<P: Platform>(
         .and_then(|(notice_id, generation)| (notice_id == request_id).then_some(generation))
         .map(crate::peripheral::next_generation)
         .unwrap_or(2);
-    send_approval_notice(
+    let approved = result.is_ok();
+    mic.send_approval(
         out,
-        "media.mic",
-        0,
         0,
         request_id,
         generation,
-        if result.is_ok() { 1 } else { 2 },
+        if approved { 1 } else { 2 },
     );
-    if result.is_ok() {
+    if approved {
         mic.notice = Some((request_id, generation));
     } else {
         mic.notice = None;
@@ -115,6 +117,7 @@ pub(super) async fn start_pending_mic_after_approval<P: Platform>(
         match reason {
             MicDenial::Authority(current) => deny_mic_protection(out, expected, current)?,
             MicDenial::Policy(reason) => send_module_refusal(out, "media.mic", 0, 0, reason),
+            MicDenial::Open(reason) => send_module_refusal(out, "media.mic", 0, 0, reason),
         }
     }
     Ok(())

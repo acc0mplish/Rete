@@ -7,7 +7,8 @@
 use super::*;
 use crate::peripheral::{
     APPROVAL_STATE_APPROVED, APPROVAL_STATE_DENIED, APPROVAL_STATE_PENDING, PERIPHERAL_CAMERA,
-    PERIPHERAL_GAMEPAD, PERIPHERAL_MIC, PeripheralOccupancy, next_generation, occupancy_notice,
+    PERIPHERAL_GAMEPAD, PERIPHERAL_MIC, PeripheralOccupancy, approval_cancel, next_generation,
+    occupancy_notice,
 };
 
 /// Pending camera request waiting for an approval decision.
@@ -30,24 +31,62 @@ struct OccupancyNoticeState {
 }
 
 impl OccupancyNoticeState {
-    fn publish(&mut self, out: &Outbox, module: &str, occupancy: PeripheralOccupancy) {
+    /// Computes the next occupancy notice, advancing the generation and last
+    /// value even if the caller's queue send fails and retries later.
+    fn next(&mut self, module: &str, occupancy: PeripheralOccupancy) -> Option<HostMsg> {
         if self.last == Some(occupancy) {
-            return;
+            return None;
         }
         // Default controller state is free; stay silent until something real is
         // observed or a previously occupied device returns.
         if self.last.is_none() && occupancy == PeripheralOccupancy::Free {
             self.last = Some(PeripheralOccupancy::Free);
-            return;
+            return None;
         }
         let generation = next_generation(self.generation);
-        if let Some(notice) = occupancy_notice(module, generation, occupancy)
-            && out.send(&HostMsg::ApprovalNotice(notice)).is_ok()
-        {
-            self.generation = generation;
-            self.last = Some(occupancy);
-        }
+        let notice = occupancy_notice(module, generation, occupancy)?;
+        self.generation = generation;
+        self.last = Some(occupancy);
+        Some(HostMsg::ApprovalNotice(notice))
     }
+}
+
+fn approval_msg(
+    module: &str,
+    subsession_id: u32,
+    terminal_id: u32,
+    request_id: [u8; 16],
+    generation: u16,
+    state: u8,
+) -> Option<HostMsg> {
+    let extension_id = crate::peripheral::module_extension_id(module)?;
+    Some(HostMsg::ApprovalNotice(rete_proto::session::ApprovalNotice {
+        request_id,
+        extension_id,
+        subsession_id,
+        approval_generation: generation,
+        terminal_id,
+        state,
+    }))
+}
+
+fn cancel_msg(module: &str, request_id: [u8; 16]) -> Option<HostMsg> {
+    approval_cancel(module, request_id).map(HostMsg::ApprovalCancel)
+}
+
+fn refusal_msg(
+    module: &str,
+    subsession_id: u32,
+    terminal_id: u32,
+    reason: ReasonCode,
+) -> Option<HostMsg> {
+    let extension_id = crate::peripheral::module_extension_id(module)?;
+    Some(HostMsg::ModuleRefusal(ModuleRefusal {
+        extension_id,
+        subsession_id,
+        terminal_id,
+        reason: reason.as_u8(),
+    }))
 }
 
 #[derive(Default)]
@@ -63,7 +102,14 @@ pub(super) struct PeripheralLifecycle {
     mic_occupancy: OccupancyNoticeState,
     camera_occupancy: OccupancyNoticeState,
     gamepad_occupancy: OccupancyNoticeState,
+    /// True after the platform reported real self occupancy for gamepads.
+    /// Avoids treating a platform's unsupported default Free as failure.
+    gamepad_occupied: bool,
     privacy_revoked: bool,
+    /// Best-effort approval/occupancy/terminal messages whose queue send was
+    /// full. Retried in order on later loop turns; terminal revocations must
+    /// never be dropped.
+    pending_notices: Vec<HostMsg>,
 }
 
 fn notice_generation(notice: Option<([u8; 16], u16)>, request_id: [u8; 16]) -> u16 {
@@ -85,13 +131,12 @@ fn approve_and_store(
 fn close_pending_notice(
     notice: &mut Option<([u8; 16], u16)>,
     request_id: [u8; 16],
-    out: &Outbox,
     module: &str,
     state: u8,
-) {
+) -> Option<HostMsg> {
     let generation = notice_generation(*notice, request_id);
-    send_approval_notice(out, module, 0, 0, request_id, generation, state);
     *notice = None;
+    approval_msg(module, 0, 0, request_id, generation, state)
 }
 
 fn current_decision(
@@ -123,6 +168,70 @@ impl PeripheralLifecycle {
         self.privacy_revoked = revoked;
     }
 
+    fn queue_message(&mut self, out: &Outbox, message: HostMsg) {
+        if self.pending_notices.is_empty() {
+            match out.send(&message) {
+                Ok(()) | Err(crate::host::SendError::Closed)
+                | Err(crate::host::SendError::TooLarge) => {}
+                Err(crate::host::SendError::Full) => self.pending_notices.push(message),
+            }
+        } else {
+            self.pending_notices.push(message);
+        }
+    }
+
+    fn queue_opt(&mut self, out: &Outbox, message: Option<HostMsg>) {
+        if let Some(message) = message {
+            self.queue_message(out, message);
+        }
+    }
+
+    fn notify(
+        &mut self,
+        out: &Outbox,
+        module: &str,
+        request_id: [u8; 16],
+        generation: u16,
+        state: u8,
+    ) {
+        self.queue_opt(out, approval_msg(module, 0, 0, request_id, generation, state));
+    }
+
+    fn refuse(&mut self, out: &Outbox, module: &str, reason: ReasonCode) {
+        self.queue_opt(out, refusal_msg(module, 0, 0, reason));
+    }
+
+    pub(super) fn retry_pending(&mut self, out: &Outbox) {
+        while !self.pending_notices.is_empty() {
+            let sent = out.send(&self.pending_notices[0]);
+            match sent {
+                Ok(()) | Err(crate::host::SendError::Closed)
+                | Err(crate::host::SendError::TooLarge) => {
+                    self.pending_notices.remove(0);
+                }
+                Err(crate::host::SendError::Full) => break,
+            }
+        }
+    }
+
+    fn publish_occupancy(
+        &mut self,
+        out: &Outbox,
+        module: &str,
+        occupancy: PeripheralOccupancy,
+    ) {
+        let message = if module == PERIPHERAL_MIC {
+            self.mic_occupancy.next(PERIPHERAL_MIC, occupancy)
+        } else if module == PERIPHERAL_CAMERA {
+            self.camera_occupancy.next(PERIPHERAL_CAMERA, occupancy)
+        } else if module == PERIPHERAL_GAMEPAD {
+            self.gamepad_occupancy.next(PERIPHERAL_GAMEPAD, occupancy)
+        } else {
+            None
+        };
+        self.queue_opt(out, message);
+    }
+
     /// Publishes real occupancy for all peripheral modules.
     pub(super) fn sync_occupancy<P: Platform>(
         &mut self,
@@ -142,18 +251,73 @@ impl PeripheralLifecycle {
         } else {
             PeripheralOccupancy::Free
         };
-        self.mic_occupancy
-            .publish(out, PERIPHERAL_MIC, mic_occupancy);
-        self.camera_occupancy.publish(
+        self.publish_occupancy(out, PERIPHERAL_MIC, mic_occupancy);
+        self.publish_occupancy(
             out,
             PERIPHERAL_CAMERA,
             platform.peripheral_occupancy(PERIPHERAL_CAMERA),
         );
-        self.gamepad_occupancy.publish(
-            out,
-            PERIPHERAL_GAMEPAD,
-            platform.peripheral_occupancy(PERIPHERAL_GAMEPAD),
-        );
+        let gamepad_occupancy = platform.peripheral_occupancy(PERIPHERAL_GAMEPAD);
+        if gamepad_occupancy == PeripheralOccupancy::InUse {
+            self.gamepad_occupied = true;
+        }
+        self.publish_occupancy(out, PERIPHERAL_GAMEPAD, gamepad_occupancy);
+    }
+
+    /// Closes pending and active camera approval state with a terminal notice.
+    fn close_camera_notice(&mut self, out: &Outbox, state: u8) {
+        if let Some(pending) = self.camera_pending.take() {
+            if state == APPROVAL_STATE_DENIED {
+                self.queue_opt(out, cancel_msg(PERIPHERAL_CAMERA, pending.request_id));
+            }
+            let message = close_pending_notice(
+                &mut self.camera_notice,
+                pending.request_id,
+                PERIPHERAL_CAMERA,
+                state,
+            );
+            self.queue_opt(out, message);
+        }
+        if let Some((request_id, generation)) = self.camera_notice.take() {
+            self.notify(
+                out,
+                PERIPHERAL_CAMERA,
+                request_id,
+                next_generation(generation),
+                state,
+            );
+        }
+    }
+
+    /// Stops a forwarded camera on the platform, ignoring cleanup errors so
+    /// remaining modules can still be revoked.
+    async fn stop_camera_platform<P: Platform>(&mut self, platform: &mut P) {
+        if self.camera_forwarded.take().is_some()
+            && let Err(e) = platform.request(Request::Camera(0)).await
+        {
+            warn!("can't release camera after peripheral stop: {e:#}");
+        }
+    }
+
+    /// Refuses and revokes an active/pending camera request, stopping a
+    /// forwarded camera so stale approval cannot keep the device open.
+    async fn deny_camera<P: Platform>(
+        &mut self,
+        out: &Outbox,
+        platform: &mut P,
+        snapshots: &mut SnapshotSupervisor,
+        reason: ReasonCode,
+    ) -> Result<()> {
+        let had_state = self.camera_pending.is_some()
+            || self.camera_notice.is_some()
+            || self.camera_forwarded.is_some();
+        self.close_camera_notice(out, APPROVAL_STATE_DENIED);
+        self.stop_camera_platform(platform).await;
+        if had_state {
+            snapshots.release(PERIPHERAL_CAMERA, 0);
+        }
+        self.refuse(out, PERIPHERAL_CAMERA, reason);
+        Ok(())
     }
 
     /// Releases the camera state when the platform reports the device is no
@@ -164,34 +328,44 @@ impl PeripheralLifecycle {
         platform: &P,
         snapshots: &mut SnapshotSupervisor,
     ) {
-        if self.camera_forwarded.is_none() {
-            return;
-        }
-        let occupancy = platform.peripheral_occupancy(PERIPHERAL_CAMERA);
-        if occupancy == PeripheralOccupancy::InUse {
-            return;
-        }
-        self.camera_forwarded = None;
-        snapshots.release(PERIPHERAL_CAMERA, 0);
-        if occupancy == PeripheralOccupancy::Busy {
-            if let Some((request_id, generation)) = self.camera_notice.take() {
-                send_approval_notice(
-                    out,
-                    PERIPHERAL_CAMERA,
-                    0,
-                    0,
-                    request_id,
-                    next_generation(generation),
-                    APPROVAL_STATE_DENIED,
-                );
+        if self.camera_forwarded.is_some() {
+            let occupancy = platform.peripheral_occupancy(PERIPHERAL_CAMERA);
+            if occupancy != PeripheralOccupancy::InUse {
+                self.camera_forwarded = None;
+                snapshots.release(PERIPHERAL_CAMERA, 0);
+                if let Some((request_id, generation)) = self.camera_notice.take() {
+                    self.notify(
+                        out,
+                        PERIPHERAL_CAMERA,
+                        request_id,
+                        next_generation(generation),
+                        APPROVAL_STATE_DENIED,
+                    );
+                }
+                if occupancy == PeripheralOccupancy::Busy {
+                    self.refuse(out, PERIPHERAL_CAMERA, ReasonCode::ModuleBusy);
+                }
             }
-            send_module_refusal(
-                out,
-                PERIPHERAL_CAMERA,
-                0,
-                0,
-                ReasonCode::ModuleBusy,
-            );
+        }
+        if self.gamepad_approved && self.gamepad_occupied {
+            let occupancy = platform.peripheral_occupancy(PERIPHERAL_GAMEPAD);
+            if occupancy != PeripheralOccupancy::InUse {
+                self.gamepad_occupied = false;
+                self.gamepad_approved = false;
+                if let Some((request_id, generation)) = self.gamepad_notice.take() {
+                    self.notify(
+                        out,
+                        PERIPHERAL_GAMEPAD,
+                        request_id,
+                        next_generation(generation),
+                        APPROVAL_STATE_DENIED,
+                    );
+                }
+                snapshots.release(PERIPHERAL_GAMEPAD, 0);
+                if occupancy == PeripheralOccupancy::Busy {
+                    self.refuse(out, PERIPHERAL_GAMEPAD, ReasonCode::ModuleBusy);
+                }
+            }
         }
     }
 
@@ -209,82 +383,33 @@ impl PeripheralLifecycle {
         module_decision: &(dyn Fn(u64, &str) -> Decision + Sync),
     ) -> Result<()> {
         if generation == 0 {
-            let had_pending = self.camera_pending.take();
             let mode_allowed = enforcer.module_allowed(PERIPHERAL_CAMERA, effective_mode, None);
-            if let Some(pending) = had_pending {
-                close_pending_notice(
-                    &mut self.camera_notice,
-                    pending.request_id,
-                    out,
-                    PERIPHERAL_CAMERA,
-                    APPROVAL_STATE_DENIED,
-                );
-                snapshots.release(PERIPHERAL_CAMERA, 0);
-            }
-            if !mode_allowed {
-                send_module_refusal(
-                    out,
-                    PERIPHERAL_CAMERA,
-                    0,
-                    0,
-                    ReasonCode::SessionModeForbidden,
-                );
-                return Ok(());
-            }
+            self.close_camera_notice(out, APPROVAL_STATE_DENIED);
             self.camera_forwarded = None;
-            // Normal stop keeps the approval state; occupancy becomes free.
-            self.camera_notice = None;
-            platform.request(Request::Camera(0)).await?;
             snapshots.release(PERIPHERAL_CAMERA, 0);
+            platform.request(Request::Camera(0)).await?;
+            if !mode_allowed {
+                self.refuse(out, PERIPHERAL_CAMERA, ReasonCode::SessionModeForbidden);
+            }
             return Ok(());
         }
         if !enforcer.module_allowed(PERIPHERAL_CAMERA, effective_mode, None) {
-            if let Some(pending) = self.camera_pending.take() {
-                close_pending_notice(
-                    &mut self.camera_notice,
-                    pending.request_id,
+            return self
+                .deny_camera(
                     out,
-                    PERIPHERAL_CAMERA,
-                    APPROVAL_STATE_DENIED,
-                );
-                snapshots.release(PERIPHERAL_CAMERA, 0);
-            }
-            send_module_refusal(
-                out,
-                PERIPHERAL_CAMERA,
-                0,
-                0,
-                ReasonCode::SessionModeForbidden,
-            );
-            return Ok(());
+                    platform,
+                    snapshots,
+                    ReasonCode::SessionModeForbidden,
+                )
+                .await;
         }
         if let Some(reason) = snapshots.blocked_reason(PERIPHERAL_CAMERA) {
-            if let Some(pending) = self.camera_pending.take() {
-                close_pending_notice(
-                    &mut self.camera_notice,
-                    pending.request_id,
-                    out,
-                    PERIPHERAL_CAMERA,
-                    APPROVAL_STATE_DENIED,
-                );
-                snapshots.release(PERIPHERAL_CAMERA, 0);
-            }
-            send_module_refusal(out, PERIPHERAL_CAMERA, 0, 0, reason);
-            return Ok(());
+            return self.deny_camera(out, platform, snapshots, reason).await;
         }
         if platform.privacy_revokes_peripherals() {
-            if let Some(pending) = self.camera_pending.take() {
-                close_pending_notice(
-                    &mut self.camera_notice,
-                    pending.request_id,
-                    out,
-                    PERIPHERAL_CAMERA,
-                    APPROVAL_STATE_DENIED,
-                );
-                snapshots.release(PERIPHERAL_CAMERA, 0);
-            }
-            send_module_refusal(out, PERIPHERAL_CAMERA, 0, 0, ReasonCode::PolicyDenied);
-            return Ok(());
+            return self
+                .deny_camera(out, platform, snapshots, ReasonCode::PolicyDenied)
+                .await;
         }
         let decision = current_decision(
             PERIPHERAL_CAMERA,
@@ -299,13 +424,24 @@ impl PeripheralLifecycle {
                         return Ok(());
                     }
                     let old = self.camera_pending.take().unwrap();
-                    close_pending_notice(
+                    let message = close_pending_notice(
                         &mut self.camera_notice,
                         old.request_id,
-                        out,
                         PERIPHERAL_CAMERA,
                         APPROVAL_STATE_DENIED,
                     );
+                    self.queue_opt(out, message);
+                } else if let Some((request_id, generation)) = self.camera_notice.take() {
+                    // A new pending request replaces any previous active approval.
+                    self.notify(
+                        out,
+                        PERIPHERAL_CAMERA,
+                        request_id,
+                        next_generation(generation),
+                        APPROVAL_STATE_DENIED,
+                    );
+                    self.stop_camera_platform(platform).await;
+                    snapshots.release(PERIPHERAL_CAMERA, 0);
                 }
                 let request_id = fresh_request_id();
                 self.camera_pending = Some(PendingCamera {
@@ -313,17 +449,21 @@ impl PeripheralLifecycle {
                     generation,
                 });
                 self.camera_notice = Some((request_id, 1));
-                send_approval_notice(
+                self.notify(
                     out,
                     PERIPHERAL_CAMERA,
-                    0,
-                    0,
                     request_id,
                     1,
                     APPROVAL_STATE_PENDING,
                 );
             }
             Decision::Allow { .. } => {
+                if self.camera_forwarded == Some(generation)
+                    && self.camera_notice.is_some()
+                    && self.camera_pending.is_none()
+                {
+                    return Ok(());
+                }
                 let pending = self.camera_pending.take();
                 let request_id = pending
                     .as_ref()
@@ -335,47 +475,29 @@ impl PeripheralLifecycle {
                     == PeripheralOccupancy::Busy
                 {
                     self.camera_notice = Some((request_id, notice_generation));
-                    close_pending_notice(
+                    let message = close_pending_notice(
                         &mut self.camera_notice,
                         request_id,
-                        out,
                         PERIPHERAL_CAMERA,
                         APPROVAL_STATE_DENIED,
                     );
+                    self.queue_opt(out, message);
                     snapshots.release(PERIPHERAL_CAMERA, 0);
-                    send_module_refusal(
-                        out,
-                        PERIPHERAL_CAMERA,
-                        0,
-                        0,
-                        ReasonCode::ModuleBusy,
-                    );
+                    self.refuse(out, PERIPHERAL_CAMERA, ReasonCode::ModuleBusy);
                     return Ok(());
                 }
                 self.camera_forwarded = Some(generation);
                 self.camera_notice = Some((request_id, notice_generation));
-                send_approval_notice(
+                self.notify(
                     out,
                     PERIPHERAL_CAMERA,
-                    0,
-                    0,
                     request_id,
                     notice_generation,
                     APPROVAL_STATE_APPROVED,
                 );
             }
             Decision::Deny { reason } => {
-                if let Some(pending) = self.camera_pending.take() {
-                    close_pending_notice(
-                        &mut self.camera_notice,
-                        pending.request_id,
-                        out,
-                        PERIPHERAL_CAMERA,
-                        APPROVAL_STATE_DENIED,
-                    );
-                    snapshots.release(PERIPHERAL_CAMERA, 0);
-                }
-                send_module_refusal(out, PERIPHERAL_CAMERA, 0, 0, reason);
+                self.deny_camera(out, platform, snapshots, reason).await?;
             }
         }
         Ok(())
@@ -410,39 +532,37 @@ impl PeripheralLifecycle {
             snapshots.blocked_reason(PERIPHERAL_CAMERA)
         };
         if let Some(reason) = denial {
-            close_pending_notice(
+            let message = close_pending_notice(
                 &mut self.camera_notice,
                 request_id,
-                out,
                 PERIPHERAL_CAMERA,
                 APPROVAL_STATE_DENIED,
             );
+            self.queue_opt(out, message);
             snapshots.release(PERIPHERAL_CAMERA, 0);
-            send_module_refusal(out, PERIPHERAL_CAMERA, 0, 0, reason);
+            self.refuse(out, PERIPHERAL_CAMERA, reason);
             return Ok(());
         }
         let notice_generation = approve_and_store(&mut self.camera_notice, request_id);
         platform.request(Request::Camera(generation)).await?;
         if platform.peripheral_occupancy(PERIPHERAL_CAMERA) == PeripheralOccupancy::Busy {
             self.camera_notice = Some((request_id, notice_generation));
-            close_pending_notice(
+            let message = close_pending_notice(
                 &mut self.camera_notice,
                 request_id,
-                out,
                 PERIPHERAL_CAMERA,
                 APPROVAL_STATE_DENIED,
             );
+            self.queue_opt(out, message);
             snapshots.release(PERIPHERAL_CAMERA, 0);
-            send_module_refusal(out, PERIPHERAL_CAMERA, 0, 0, ReasonCode::ModuleBusy);
+            self.refuse(out, PERIPHERAL_CAMERA, ReasonCode::ModuleBusy);
             return Ok(());
         }
         self.camera_forwarded = Some(generation);
         self.camera_notice = Some((request_id, notice_generation));
-        send_approval_notice(
+        self.notify(
             out,
             PERIPHERAL_CAMERA,
-            0,
-            0,
             request_id,
             notice_generation,
             APPROVAL_STATE_APPROVED,
@@ -503,11 +623,9 @@ impl PeripheralLifecycle {
                         events,
                     });
                     self.gamepad_notice = Some((request_id, 1));
-                    send_approval_notice(
+                    self.notify(
                         out,
                         PERIPHERAL_GAMEPAD,
-                        0,
-                        0,
                         request_id,
                         1,
                         APPROVAL_STATE_PENDING,
@@ -515,6 +633,15 @@ impl PeripheralLifecycle {
                 }
             }
             Decision::Allow { .. } => {
+                // Reuse the active approved request/generation for later input
+                // batches instead of allocating and announcing a new request.
+                if self.gamepad_approved
+                    && self.gamepad_notice.is_some()
+                    && self.gamepad_pending.is_none()
+                {
+                    platform.request(Request::Input(events)).await?;
+                    return Ok(());
+                }
                 let pending = self.gamepad_pending.take();
                 let request_id = pending
                     .as_ref()
@@ -528,11 +655,9 @@ impl PeripheralLifecycle {
                 }
                 self.gamepad_approved = true;
                 self.gamepad_notice = Some((request_id, notice_generation));
-                send_approval_notice(
+                self.notify(
                     out,
                     PERIPHERAL_GAMEPAD,
-                    0,
-                    0,
                     request_id,
                     notice_generation,
                     APPROVAL_STATE_APPROVED,
@@ -575,15 +700,15 @@ impl PeripheralLifecycle {
             snapshots.blocked_reason(PERIPHERAL_GAMEPAD)
         };
         if let Some(reason) = denial {
-            close_pending_notice(
+            let message = close_pending_notice(
                 &mut self.gamepad_notice,
                 request_id,
-                out,
                 PERIPHERAL_GAMEPAD,
                 APPROVAL_STATE_DENIED,
             );
+            self.queue_opt(out, message);
             snapshots.release(PERIPHERAL_GAMEPAD, 0);
-            send_module_refusal(out, PERIPHERAL_GAMEPAD, 0, 0, reason);
+            self.refuse(out, PERIPHERAL_GAMEPAD, reason);
             return Ok(());
         }
         let notice_generation = approve_and_store(&mut self.gamepad_notice, request_id);
@@ -592,11 +717,9 @@ impl PeripheralLifecycle {
         }
         self.gamepad_approved = true;
         self.gamepad_notice = Some((request_id, notice_generation));
-        send_approval_notice(
+        self.notify(
             out,
             PERIPHERAL_GAMEPAD,
-            0,
-            0,
             request_id,
             notice_generation,
             APPROVAL_STATE_APPROVED,
@@ -604,20 +727,39 @@ impl PeripheralLifecycle {
         Ok(())
     }
 
-    /// Cancels a pending gamepad request when the controller releases input.
-    pub(super) fn cancel_pending_gamepad_on_release(
+    /// Releases a pending or active gamepad approval on explicit controller
+    /// release (`ReleaseAll`) so the controller/client cannot reuse it.
+    pub(super) fn release_gamepad_on_release(
         &mut self,
         out: &Outbox,
         snapshots: &mut SnapshotSupervisor,
     ) {
+        let had_state = self.gamepad_pending.is_some()
+            || self.gamepad_approved
+            || self.gamepad_notice.is_some();
         if let Some(pending) = self.gamepad_pending.take() {
-            close_pending_notice(
+            self.queue_opt(out, cancel_msg(PERIPHERAL_GAMEPAD, pending.request_id));
+            let message = close_pending_notice(
                 &mut self.gamepad_notice,
                 pending.request_id,
-                out,
                 PERIPHERAL_GAMEPAD,
                 APPROVAL_STATE_DENIED,
             );
+            self.queue_opt(out, message);
+        }
+        if let Some((request_id, generation)) = self.gamepad_notice.take() {
+            self.queue_opt(out, cancel_msg(PERIPHERAL_GAMEPAD, request_id));
+            self.notify(
+                out,
+                PERIPHERAL_GAMEPAD,
+                request_id,
+                next_generation(generation),
+                APPROVAL_STATE_DENIED,
+            );
+        }
+        self.gamepad_approved = false;
+        self.gamepad_occupied = false;
+        if had_state {
             snapshots.release(PERIPHERAL_GAMEPAD, 0);
         }
     }
@@ -634,20 +776,19 @@ impl PeripheralLifecycle {
             || self.gamepad_approved
             || self.gamepad_notice.is_some();
         if let Some(pending) = self.gamepad_pending.take() {
-            close_pending_notice(
+            self.queue_opt(out, cancel_msg(PERIPHERAL_GAMEPAD, pending.request_id));
+            let message = close_pending_notice(
                 &mut self.gamepad_notice,
                 pending.request_id,
-                out,
                 PERIPHERAL_GAMEPAD,
                 APPROVAL_STATE_DENIED,
             );
+            self.queue_opt(out, message);
         }
         if let Some((request_id, generation)) = self.gamepad_notice.take() {
-            send_approval_notice(
+            self.notify(
                 out,
                 PERIPHERAL_GAMEPAD,
-                0,
-                0,
                 request_id,
                 next_generation(generation),
                 APPROVAL_STATE_DENIED,
@@ -655,15 +796,19 @@ impl PeripheralLifecycle {
         }
         if self.gamepad_approved {
             self.gamepad_approved = false;
-            platform
+            if let Err(e) = platform
                 .request(Request::Input(vec![InputEvent::ReleaseAll]))
-                .await?;
+                .await
+            {
+                warn!("can't release gamepad after revocation: {e:#}");
+            }
         }
+        self.gamepad_occupied = false;
         if had_state {
             snapshots.release(PERIPHERAL_GAMEPAD, 0);
         }
         if refuse {
-            send_module_refusal(out, PERIPHERAL_GAMEPAD, 0, 0, reason);
+            self.refuse(out, PERIPHERAL_GAMEPAD, reason);
         }
         Ok(())
     }
@@ -676,28 +821,8 @@ impl PeripheralLifecycle {
         snapshots: &mut SnapshotSupervisor,
         state: u8,
     ) -> Result<()> {
-        if let Some(pending) = self.camera_pending.take() {
-            close_pending_notice(
-                &mut self.camera_notice,
-                pending.request_id,
-                out,
-                PERIPHERAL_CAMERA,
-                state,
-            );
-        } else if let Some((request_id, generation)) = self.camera_notice.take() {
-            send_approval_notice(
-                out,
-                PERIPHERAL_CAMERA,
-                0,
-                0,
-                request_id,
-                next_generation(generation),
-                state,
-            );
-        }
-        if self.camera_forwarded.take().is_some() {
-            platform.request(Request::Camera(0)).await?;
-        }
+        self.close_camera_notice(out, state);
+        self.stop_camera_platform(platform).await;
         snapshots.release(PERIPHERAL_CAMERA, 0);
         Ok(())
     }
@@ -711,19 +836,18 @@ impl PeripheralLifecycle {
         state: u8,
     ) -> Result<()> {
         if let Some(pending) = self.gamepad_pending.take() {
-            close_pending_notice(
+            let message = close_pending_notice(
                 &mut self.gamepad_notice,
                 pending.request_id,
-                out,
                 PERIPHERAL_GAMEPAD,
                 state,
             );
-        } else if let Some((request_id, generation)) = self.gamepad_notice.take() {
-            send_approval_notice(
+            self.queue_opt(out, message);
+        }
+        if let Some((request_id, generation)) = self.gamepad_notice.take() {
+            self.notify(
                 out,
                 PERIPHERAL_GAMEPAD,
-                0,
-                0,
                 request_id,
                 next_generation(generation),
                 state,
@@ -731,15 +855,20 @@ impl PeripheralLifecycle {
         }
         if self.gamepad_approved {
             self.gamepad_approved = false;
-            platform
+            if let Err(e) = platform
                 .request(Request::Input(vec![InputEvent::ReleaseAll]))
-                .await?;
+                .await
+            {
+                warn!("can't release gamepad after termination: {e:#}");
+            }
         }
+        self.gamepad_occupied = false;
         snapshots.release(PERIPHERAL_GAMEPAD, 0);
         Ok(())
     }
 
     /// Revokes all peripheral approvals and returns/cleans up devices.
+    /// Continues per module even if one cleanup operation fails.
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn revoke_all<P: Platform>(
         &mut self,
@@ -756,62 +885,22 @@ impl PeripheralLifecycle {
             || mic.authority.is_some()
             || mic.lease.is_some();
         if mic_active {
-            if let Some(request_id) = mic.pending.take() {
-                let generation = notice_generation(mic.notice, request_id);
-                send_approval_notice(
-                    out,
-                    PERIPHERAL_MIC,
-                    0,
-                    0,
-                    request_id,
-                    generation,
-                    APPROVAL_STATE_DENIED,
-                );
-                mic.notice = None;
-            } else if let Some((request_id, generation)) = mic.notice.take() {
-                send_approval_notice(
-                    out,
-                    PERIPHERAL_MIC,
-                    0,
-                    0,
-                    request_id,
-                    next_generation(generation),
-                    APPROVAL_STATE_DENIED,
-                );
-            }
-            send_module_refusal(out, PERIPHERAL_MIC, 0, 0, reason);
+            mic.close_approval(out, 0, APPROVAL_STATE_DENIED, true);
+            mic.refuse(out, PERIPHERAL_MIC, reason);
             snapshots.release(PERIPHERAL_MIC, 0);
-            mic.stop(platform, incoming).await?;
+            if let Err(e) = mic.stop(platform, incoming).await {
+                warn!("can't release microphone during peripheral revocation: {e:#}");
+            }
         }
 
         let camera_active = self.camera_pending.is_some()
             || self.camera_forwarded.is_some()
             || self.camera_notice.is_some();
         if camera_active {
-            if let Some(pending) = self.camera_pending.take() {
-                close_pending_notice(
-                    &mut self.camera_notice,
-                    pending.request_id,
-                    out,
-                    PERIPHERAL_CAMERA,
-                    APPROVAL_STATE_DENIED,
-                );
-            } else if let Some((request_id, generation)) = self.camera_notice.take() {
-                send_approval_notice(
-                    out,
-                    PERIPHERAL_CAMERA,
-                    0,
-                    0,
-                    request_id,
-                    next_generation(generation),
-                    APPROVAL_STATE_DENIED,
-                );
-            }
-            if self.camera_forwarded.take().is_some() {
-                platform.request(Request::Camera(0)).await?;
-            }
+            self.close_camera_notice(out, APPROVAL_STATE_DENIED);
+            self.stop_camera_platform(platform).await;
             snapshots.release(PERIPHERAL_CAMERA, 0);
-            send_module_refusal(out, PERIPHERAL_CAMERA, 0, 0, reason);
+            self.refuse(out, PERIPHERAL_CAMERA, reason);
         }
 
         let gamepad_active = self.gamepad_pending.is_some()
@@ -819,19 +908,18 @@ impl PeripheralLifecycle {
             || self.gamepad_notice.is_some();
         if gamepad_active {
             if let Some(pending) = self.gamepad_pending.take() {
-                close_pending_notice(
+                let message = close_pending_notice(
                     &mut self.gamepad_notice,
                     pending.request_id,
-                    out,
                     PERIPHERAL_GAMEPAD,
                     APPROVAL_STATE_DENIED,
                 );
-            } else if let Some((request_id, generation)) = self.gamepad_notice.take() {
-                send_approval_notice(
+                self.queue_opt(out, message);
+            }
+            if let Some((request_id, generation)) = self.gamepad_notice.take() {
+                self.notify(
                     out,
                     PERIPHERAL_GAMEPAD,
-                    0,
-                    0,
                     request_id,
                     next_generation(generation),
                     APPROVAL_STATE_DENIED,
@@ -839,60 +927,82 @@ impl PeripheralLifecycle {
             }
             if self.gamepad_approved {
                 self.gamepad_approved = false;
-                platform
+                if let Err(e) = platform
                     .request(Request::Input(vec![InputEvent::ReleaseAll]))
-                    .await?;
+                    .await
+                {
+                    warn!("can't release gamepad during peripheral revocation: {e:#}");
+                }
             }
+            self.gamepad_occupied = false;
             snapshots.release(PERIPHERAL_GAMEPAD, 0);
-            send_module_refusal(out, PERIPHERAL_GAMEPAD, 0, 0, reason);
+            self.refuse(out, PERIPHERAL_GAMEPAD, reason);
         }
         Ok(())
     }
 
     /// Releases all peripheral resources and reports returned occupancy at
-    /// session end.
+    /// session end. Microphone release happens before reporting Free occupancy.
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn end_session<P: Platform>(
         &mut self,
         out: &Outbox,
         platform: &mut P,
+        incoming: &ControllerReceiver,
         snapshots: &mut SnapshotSupervisor,
+        mic: &mut MicSession,
     ) -> Result<()> {
-        if let Some(pending) = self.camera_pending.take() {
-            close_pending_notice(
-                &mut self.camera_notice,
-                pending.request_id,
-                out,
-                PERIPHERAL_CAMERA,
-                APPROVAL_STATE_DENIED,
-            );
+        let mic_active = mic.pending.is_some()
+            || mic.notice.is_some()
+            || mic.active
+            || mic.authority.is_some()
+            || mic.lease.is_some();
+        if mic_active {
+            mic.close_approval(out, 0, APPROVAL_STATE_DENIED, false);
+            snapshots.release(PERIPHERAL_MIC, 0);
+            if let Err(e) = mic.stop(platform, incoming).await {
+                warn!("can't release microphone at session end: {e:#}");
+            }
         }
-        if self.camera_forwarded.take().is_some() {
-            platform.request(Request::Camera(0)).await?;
-        }
+
+        self.close_camera_notice(out, APPROVAL_STATE_DENIED);
+        self.stop_camera_platform(platform).await;
         snapshots.release(PERIPHERAL_CAMERA, 0);
+
         if let Some(pending) = self.gamepad_pending.take() {
-            close_pending_notice(
+            let message = close_pending_notice(
                 &mut self.gamepad_notice,
                 pending.request_id,
+                PERIPHERAL_GAMEPAD,
+                APPROVAL_STATE_DENIED,
+            );
+            self.queue_opt(out, message);
+        }
+        if let Some((request_id, generation)) = self.gamepad_notice.take() {
+            self.notify(
                 out,
                 PERIPHERAL_GAMEPAD,
+                request_id,
+                next_generation(generation),
                 APPROVAL_STATE_DENIED,
             );
         }
         if self.gamepad_approved {
             self.gamepad_approved = false;
-            platform
+            if let Err(e) = platform
                 .request(Request::Input(vec![InputEvent::ReleaseAll]))
-                .await?;
+                .await
+            {
+                warn!("can't release gamepad at session end: {e:#}");
+            }
         }
+        self.gamepad_occupied = false;
         snapshots.release(PERIPHERAL_GAMEPAD, 0);
-        self.camera_occupancy
-            .publish(out, PERIPHERAL_CAMERA, PeripheralOccupancy::Free);
-        self.gamepad_occupancy
-            .publish(out, PERIPHERAL_GAMEPAD, PeripheralOccupancy::Free);
-        self.mic_occupancy
-            .publish(out, PERIPHERAL_MIC, PeripheralOccupancy::Free);
+        self.publish_occupancy(out, PERIPHERAL_CAMERA, PeripheralOccupancy::Free);
+        self.publish_occupancy(out, PERIPHERAL_GAMEPAD, PeripheralOccupancy::Free);
+        self.publish_occupancy(out, PERIPHERAL_MIC, PeripheralOccupancy::Free);
+        self.retry_pending(out);
+        mic.retry_pending(out);
         Ok(())
     }
 }
-

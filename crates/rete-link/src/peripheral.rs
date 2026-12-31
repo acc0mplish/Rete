@@ -17,9 +17,11 @@
 //!
 //! `HostMsg::ModuleRefusal` carries the concrete refusal reason (including
 //! `module_busy`) alongside the same extension id. `HostMsg::ApprovalCancel`
-//! cancels a pending peripheral request.
+//! cancels a pending peripheral request or withdraws an active microphone
+//! approval; terminal notices (states 2/3) remain the final state for any
+//! request, including stop, failure, release, and session end.
 
-use rete_proto::session::ApprovalNotice;
+use rete_proto::session::{ApprovalCancel, ApprovalNotice};
 
 /// Manifest module id for the controller microphone.
 pub const PERIPHERAL_MIC: &str = "media.mic";
@@ -180,6 +182,16 @@ pub fn approval_notice(
     })
 }
 
+/// Builds an approval-cancel message for a pending or active peripheral
+/// request. The wire type is frozen; `request_id = 0` would cancel every
+/// pending request, so callers pass the concrete request id.
+pub fn approval_cancel(module: &str, request_id: [u8; 16]) -> Option<ApprovalCancel> {
+    Some(ApprovalCancel {
+        request_id,
+        extension_id: module_extension_id(module)?,
+    })
+}
+
 /// Builds an occupancy notice for a peripheral module.
 pub fn occupancy_notice(
     module: &str,
@@ -236,6 +248,10 @@ mod tests {
         assert_eq!(next_generation(0), 1);
         assert_eq!(next_generation(1), 2);
         assert_eq!(next_generation(u16::MAX), 1);
+        let cancel = approval_cancel(PERIPHERAL_MIC, [5; 16]).unwrap();
+        assert_eq!(cancel.extension_id, 2);
+        assert_eq!(cancel.request_id, [5; 16]);
+        assert!(approval_cancel("unknown", [5; 16]).is_none());
     }
 
     #[test]

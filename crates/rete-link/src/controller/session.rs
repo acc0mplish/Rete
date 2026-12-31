@@ -945,6 +945,15 @@ impl Default for PeripheralEntry {
     }
 }
 
+/// True for a well-formed peripheral `ModuleRefusal` envelope that may drive
+/// peripheral side effects (mic/camera stop, tracker update).
+fn valid_peripheral_refusal(refusal: &rete_proto::session::ModuleRefusal) -> bool {
+    refusal.subsession_id == 0
+        && refusal.terminal_id == 0
+        && module_for_extension_id(refusal.extension_id).is_some()
+        && ReasonCode::from_u8(refusal.reason).is_some()
+}
+
 fn peripheral_module_index(module: &str) -> Option<usize> {
     match module {
         PERIPHERAL_MIC => Some(0),
@@ -954,12 +963,25 @@ fn peripheral_module_index(module: &str) -> Option<usize> {
     }
 }
 
+/// Validation state for the latest approval transaction of one peripheral
+/// module. `terminal` is final for `id`: later notices for the same request
+/// cannot revive or overwrite it, while a fresh request id starts a new
+/// transaction. `generation` is strictly increasing within one request id.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct PeripheralRequestState {
+    id: Option<[u8; 16]>,
+    generation: u16,
+    terminal: bool,
+}
+
 /// Tracks real host-issued peripheral approval and occupancy state for one
 /// connection. Foreign or malformed notices/refusals are ignored; state is
 /// only emitted to the UI when its visible fields change.
 #[derive(Default)]
 struct PeripheralTracker {
     entries: [PeripheralEntry; 3],
+    requests: [PeripheralRequestState; 3],
+    occupancy_generations: [u16; 3],
 }
 
 impl PeripheralTracker {
@@ -1007,6 +1029,10 @@ impl PeripheralTracker {
         let old = self.entries[index];
         if is_occupancy_request_id(module, &notice.request_id) {
             let occupancy = PeripheralOccupancy::from_wire_state(notice.state)?;
+            if notice.approval_generation <= self.occupancy_generations[index] {
+                return None;
+            }
+            self.occupancy_generations[index] = notice.approval_generation;
             let mut next = old;
             next.occupancy = occupancy;
             if occupancy == PeripheralOccupancy::InUse {
@@ -1023,17 +1049,43 @@ impl PeripheralTracker {
         if state > APPROVAL_STATE_EXPIRED {
             return None;
         }
+        let request_id = notice.request_id;
+        let generation = notice.approval_generation;
+        let terminal = matches!(state, APPROVAL_STATE_DENIED | APPROVAL_STATE_EXPIRED);
+        {
+            let request = &mut self.requests[index];
+            if request.id == Some(request_id) {
+                // Terminal finality: a closed request cannot be revived or
+                // overwritten, and generations must strictly increase.
+                if request.terminal || generation <= request.generation {
+                    return None;
+                }
+                request.generation = generation;
+                if terminal {
+                    request.terminal = true;
+                }
+            } else {
+                // A fresh request id must not overwrite an active transaction;
+                // a terminal transaction may be followed by a new request.
+                if request.id.is_some() && !request.terminal {
+                    return None;
+                }
+                request.id = Some(request_id);
+                request.generation = generation;
+                request.terminal = terminal;
+            }
+        }
         let mut next = old;
         match state {
             APPROVAL_STATE_PENDING => {
                 next.approval = PeripheralApproval::Pending;
                 next.revoked = false;
-                next.request_id = Some(notice.request_id);
+                next.request_id = Some(request_id);
             }
             APPROVAL_STATE_APPROVED => {
                 next.approval = PeripheralApproval::Approved;
                 next.revoked = false;
-                next.request_id = Some(notice.request_id);
+                next.request_id = Some(request_id);
             }
             APPROVAL_STATE_DENIED => {
                 if matches!(
@@ -1077,6 +1129,29 @@ impl PeripheralTracker {
         let mut next = old;
         let reason = ReasonCode::from_u8(refusal.reason);
         let busy = matches!(reason, Some(ReasonCode::ModuleBusy));
+        let terminal_request = self.requests[index].terminal;
+        if terminal_request
+            && matches!(
+                old.approval,
+                PeripheralApproval::Denied
+                    | PeripheralApproval::Expired
+                    | PeripheralApproval::Revoked
+            )
+        {
+            // Terminal finality: keep the more specific/earlier terminal state,
+            // only reflecting the latest occupancy.
+            if old.approval == PeripheralApproval::Expired
+                && matches!(reason, Some(ReasonCode::ApprovalDenied))
+            {
+                return None;
+            }
+            next.occupancy = if busy {
+                PeripheralOccupancy::Busy
+            } else {
+                PeripheralOccupancy::Free
+            };
+            return self.store(module, index, next);
+        }
         if old.approval == PeripheralApproval::Expired
             && matches!(reason, Some(ReasonCode::ApprovalDenied))
         {
@@ -1100,6 +1175,7 @@ impl PeripheralTracker {
             PeripheralOccupancy::Free
         };
         next.request_id = None;
+        self.requests[index].terminal = true;
         self.store(module, index, next)
     }
 
@@ -1121,6 +1197,11 @@ impl PeripheralTracker {
         {
             return None;
         }
+        // Terminal approval state is final; a duplicate cancel must not
+        // overwrite a denied/expired/revoked result.
+        if self.requests[index].terminal && old.request_id.is_none() {
+            return None;
+        }
         let mut next = old;
         if matches!(
             old.approval,
@@ -1136,6 +1217,7 @@ impl PeripheralTracker {
             next.occupancy = PeripheralOccupancy::Free;
         }
         next.request_id = None;
+        self.requests[index].terminal = true;
         self.store(module, index, next)
     }
 
@@ -1765,10 +1847,14 @@ pub(super) async fn run(
                 // SESSION 2 approval/refusal notices use the M1 approval channel.
                 // Envelope and capability placeholder variants are skipped until M0-15/M0-13.
                 HostMsg::ModuleRefusal(refusal) => {
-                    if Some(refusal.extension_id) == media_mic_extension_id() {
-                        mic_on.store(false, std::sync::atomic::Ordering::Relaxed);
-                    } else if Some(refusal.extension_id) == media_camera_extension_id() {
-                        camera.request(0);
+                    // Validate the peripheral refusal envelope (runtime ids and
+                    // known reason) before touching mic/camera side effects.
+                    if valid_peripheral_refusal(&refusal) {
+                        if Some(refusal.extension_id) == media_mic_extension_id() {
+                            mic_on.store(false, std::sync::atomic::Ordering::Relaxed);
+                        } else if Some(refusal.extension_id) == media_camera_extension_id() {
+                            camera.request(0);
+                        }
                     }
                     if let Some(event) = peripheral_tracker.handle_refusal(&refusal) {
                         let _ = out.event(event);
@@ -3005,24 +3091,26 @@ mod tests {
     fn peripheral_tracker_reports_occupancy_busy_and_release() {
         use serde_json::json;
         let mut tracker = PeripheralTracker::default();
-        let occupancy = |extension_id: u16, state: u8| {
+        let occupancy = |extension_id: u16, generation: u16, state: u8| {
             crate::peripheral::occupancy_notice(
                 crate::peripheral::module_for_extension_id(extension_id).unwrap(),
-                1,
+                generation,
                 PeripheralOccupancy::from_wire_state(state).unwrap(),
             )
             .unwrap()
         };
         let event = tracker
-            .handle_notice(&occupancy(3, 1))
+            .handle_notice(&occupancy(3, 1, 1))
             .expect("camera in-use emits");
         assert_eq!(
             serde_json::to_value(event).unwrap(),
             json!({"type": "peripheral", "module": "media.camera", "approval": "none", "occupancy": "self", "revoked": false})
         );
-        assert!(tracker.handle_notice(&occupancy(3, 1)).is_none());
+        assert!(tracker.handle_notice(&occupancy(3, 1, 1)).is_none());
+        // Stale/duplicate occupancy generations cannot revert the real occupancy.
+        assert!(tracker.handle_notice(&occupancy(3, 1, 0)).is_none());
         let event = tracker
-            .handle_notice(&occupancy(3, 0))
+            .handle_notice(&occupancy(3, 2, 0))
             .expect("camera return emits");
         assert_eq!(serde_json::to_value(event).unwrap()["occupancy"], json!("free"));
 
@@ -3097,6 +3185,69 @@ mod tests {
         };
         let event = tracker.handle_cancel(&all).expect("all-zero cancel emits");
         assert_eq!(serde_json::to_value(event).unwrap()["module"], json!("media.camera"));
+    }
+
+    #[test]
+    fn peripheral_tracker_enforces_generation_monotonicity_and_terminal_finality() {
+        use serde_json::json;
+        let mut tracker = PeripheralTracker::default();
+        let request = [21u8; 16];
+        assert!(tracker.handle_notice(&peripheral_approval_notice(2, request, 1, 0)).is_some());
+        // Equal/lower generations and replayed pending after approval are stale.
+        assert!(tracker.handle_notice(&peripheral_approval_notice(2, request, 1, 1)).is_none());
+        let event = tracker
+            .handle_notice(&peripheral_approval_notice(2, request, 2, 1))
+            .expect("strictly newer approved notice emits");
+        assert_eq!(serde_json::to_value(event).unwrap()["approval"], json!("approved"));
+        assert!(tracker.handle_notice(&peripheral_approval_notice(2, request, 1, 0)).is_none());
+        assert!(tracker.handle_notice(&peripheral_approval_notice(2, request, 2, 0)).is_none());
+        let event = tracker
+            .handle_notice(&peripheral_approval_notice(2, request, 3, 2))
+            .expect("terminal revoked notice emits");
+        assert_eq!(serde_json::to_value(event).unwrap()["approval"], json!("revoked"));
+        // Terminal finality: the closed request id cannot be revived or changed.
+        assert!(tracker.handle_notice(&peripheral_approval_notice(2, request, 4, 1)).is_none());
+        assert!(tracker.handle_notice(&peripheral_approval_notice(2, request, 4, 0)).is_none());
+        assert!(tracker.handle_notice(&peripheral_approval_notice(2, request, 4, 2)).is_none());
+
+        // A fresh request id starts a new transaction after terminal state.
+        let next = [22u8; 16];
+        let event = tracker
+            .handle_notice(&peripheral_approval_notice(2, next, 1, 0))
+            .expect("new request after terminal emits");
+        assert_eq!(serde_json::to_value(event).unwrap()["approval"], json!("pending"));
+        // An active transaction cannot be overwritten by another request id.
+        assert!(tracker.handle_notice(&peripheral_approval_notice(2, [23u8; 16], 2, 1)).is_none());
+        // Cancel finalizes the transaction; stale notices for it are rejected.
+        let cancel = rete_proto::session::ApprovalCancel {
+            request_id: next,
+            extension_id: 2,
+        };
+        let event = tracker.handle_cancel(&cancel).expect("cancel emits");
+        assert_eq!(serde_json::to_value(event).unwrap()["approval"], json!("denied"));
+        assert!(tracker.handle_notice(&peripheral_approval_notice(2, next, 2, 1)).is_none());
+        assert!(tracker.handle_cancel(&cancel).is_none());
+        // A subsequent fresh request is still accepted after cancellation.
+        let later = [24u8; 16];
+        assert!(tracker.handle_notice(&peripheral_approval_notice(2, later, 1, 0)).is_some());
+        assert!(tracker.handle_notice(&peripheral_approval_notice(2, later, 2, 1)).is_some());
+    }
+
+    #[test]
+    fn peripheral_refusal_validation_rejects_bad_runtime_ids_before_side_effects() {
+        let mic = routable_peripheral_refusal(2, ReasonCode::ModuleBusy);
+        assert!(valid_peripheral_refusal(&mic));
+        let mut wrong_terminal = mic;
+        wrong_terminal.terminal_id = 1;
+        assert!(!valid_peripheral_refusal(&wrong_terminal));
+        let mut wrong_subsession = mic;
+        wrong_subsession.subsession_id = 1;
+        assert!(!valid_peripheral_refusal(&wrong_subsession));
+        let unknown_extension = routable_peripheral_refusal(99, ReasonCode::ModuleBusy);
+        assert!(!valid_peripheral_refusal(&unknown_extension));
+        let mut unknown_reason = mic;
+        unknown_reason.reason = 255;
+        assert!(!valid_peripheral_refusal(&unknown_reason));
     }
 
     #[test]

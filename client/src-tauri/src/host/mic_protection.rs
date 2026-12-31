@@ -1,5 +1,7 @@
 use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+use rete_link::enforcement::mic_state_refusal_reason;
 use rete_link::host::session::MicProtection;
+use rete_module::reason::ReasonCode;
 use rete_proto::session::PrivacyState;
 use tokio::sync::watch;
 use super::{
@@ -62,6 +64,7 @@ impl Mic {
 
     pub(super) fn release(&mut self) {
         self.wanted = false;
+        self.open_failure = None;
         let protected = self.protection.take().is_some();
         self.lease = None;
         if protected {
@@ -136,6 +139,7 @@ impl Desktop {
     }
 
     pub(super) fn enable_mic(&mut self, expected: MicProtection) -> Result<bool> {
+        self.mic.open_failure = None;
         if self.mic_admission_lost() {
             self.refresh_input_protection()?;
         }
@@ -174,11 +178,20 @@ impl Desktop {
             Ok(lease) => {
                 let status = lease.status();
                 self.mic.lease = Some(lease);
+                self.mic.open_failure = None;
                 self.send_mic(status)?;
+                Ok(true)
             }
-            Err(state) => self.report_mic_open_failure(state, requested)?,
+            Err(state) => {
+                // No device lease exists on open failure, so the host must not
+                // announce approval or self occupancy for this request.
+                self.mic.open_failure = Some(
+                    mic_state_refusal_reason(state).unwrap_or(ReasonCode::ApprovalDenied),
+                );
+                self.report_mic_open_failure(state, requested)?;
+                Ok(false)
+            }
         }
-        Ok(true)
     }
 
     pub(super) async fn probe_mic(&mut self) -> Result<()> {

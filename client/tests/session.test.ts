@@ -3335,5 +3335,35 @@ test("gamepad claim and input send only after approval and release on revoke", (
   assert.deepEqual(hub(), ["claim", "resync", "release"]);
   assert.equal(s.gamepadSendable, false);
   s.gamepadInput(press, true);
-  assert.deepEqual(sent, [[press, true]]);
+  assert.deepEqual(sent, [
+    [press, true],
+    [[{ type: "releaseAll" }], true],
+  ]);
+});
+
+test("gamepad release events reach the host while approval is gone", () => {
+  const h = sessionHarness();
+  const s = h.session;
+  const sent: any[] = [];
+  Object.assign(s, {
+    sid: 7, foreground: true, interactive: true, gamepadState: "ready", gamepadDetail: null,
+    gamepadEnabled: true, gamepadClaimed: false, gamepadTold: false, notice: null,
+    hostPlatform: "windows",
+    input: { enqueue: (events: any[], urgent: boolean) => sent.push([plain(events), urgent]), releaseAll() {}, interactive: true },
+    layout() {},
+  });
+  s.onEvent({ type: "peripheral", module: "input.gamepad", approval: "revoked", occupancy: "free", revoked: true });
+  assert.equal(s.gamepadSendable, false);
+  assert.deepEqual(sent, []);
+  // Hub rest events are forwarded together with ReleaseAll even without approval.
+  s.gamepadInput([{ type: "gamepad", pad: 0 }], true);
+  assert.deepEqual(sent, [
+    [[{ type: "gamepad", pad: 0 }, { type: "releaseAll" }], true],
+  ]);
+  // Normal release (foreground/interactive change) always sends ReleaseAll.
+  sent.length = 0;
+  s.onEvent({ type: "peripheral", module: "input.gamepad", approval: "approved", occupancy: "free", revoked: false });
+  s.gamepadClaimed = true;
+  s.setInteractive(false);
+  assert.deepEqual(sent, [[[{ type: "releaseAll" }], true]]);
 });

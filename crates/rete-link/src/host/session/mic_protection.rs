@@ -38,9 +38,117 @@ pub(super) struct MicSession {
     pub(super) notice: Option<([u8; 16], u16)>,
     pub(super) active: bool,
     pub(super) lease: Option<ExclusiveLease>,
+    /// Best-effort approval/cancel messages whose queue send was full.
+    pending_notices: Vec<HostMsg>,
 }
 
 impl MicSession {
+    pub(super) fn queue_message(&mut self, out: &Outbox, msg: HostMsg) {
+        if self.pending_notices.is_empty() {
+            match out.send(&msg) {
+                Ok(()) | Err(crate::host::SendError::Closed)
+                | Err(crate::host::SendError::TooLarge) => {}
+                Err(crate::host::SendError::Full) => self.pending_notices.push(msg),
+            }
+        } else {
+            self.pending_notices.push(msg);
+        }
+    }
+
+    pub(super) fn retry_pending(&mut self, out: &Outbox) {
+        while !self.pending_notices.is_empty() {
+            let sent = out.send(&self.pending_notices[0]);
+            match sent {
+                Ok(()) | Err(crate::host::SendError::Closed)
+                | Err(crate::host::SendError::TooLarge) => {
+                    self.pending_notices.remove(0);
+                }
+                Err(crate::host::SendError::Full) => break,
+            }
+        }
+    }
+
+    pub(super) fn send_approval(
+        &mut self,
+        out: &Outbox,
+        subsession_id: u32,
+        request_id: [u8; 16],
+        generation: u16,
+        state: u8,
+    ) {
+        if let Some(extension_id) = crate::peripheral::module_extension_id("media.mic") {
+            self.queue_message(
+                out,
+                HostMsg::ApprovalNotice(rete_proto::session::ApprovalNotice {
+                    request_id,
+                    extension_id,
+                    subsession_id,
+                    approval_generation: generation,
+                    terminal_id: 0,
+                    state,
+                }),
+            );
+        }
+    }
+
+    fn send_cancel(&mut self, out: &Outbox, request_id: [u8; 16]) {
+        if let Some(cancel) = crate::peripheral::approval_cancel("media.mic", request_id) {
+            self.queue_message(out, HostMsg::ApprovalCancel(cancel));
+        }
+    }
+
+    pub(super) fn refuse(&mut self, out: &Outbox, module: &str, reason: ReasonCode) {
+        if let Some(extension_id) = crate::peripheral::module_extension_id(module) {
+            self.queue_message(
+                out,
+                HostMsg::ModuleRefusal(ModuleRefusal {
+                    extension_id,
+                    subsession_id: 0,
+                    terminal_id: 0,
+                    reason: reason.as_u8(),
+                }),
+            );
+        }
+    }
+
+    /// Closes pending and/or active approval state with a terminal notice.
+    /// When `cancel` is set (pending cancellation and microphone off), an
+    /// `ApprovalCancel` precedes the terminal notice as required by the PRD.
+    pub(super) fn close_approval(
+        &mut self,
+        out: &Outbox,
+        subsession_id: u32,
+        state: u8,
+        cancel: bool,
+    ) {
+        if let Some(request_id) = self.pending.take() {
+            let generation = self
+                .notice
+                .and_then(|(notice_id, generation)| {
+                    (notice_id == request_id).then_some(generation)
+                })
+                .map(crate::peripheral::next_generation)
+                .unwrap_or(2);
+            if cancel {
+                self.send_cancel(out, request_id);
+            }
+            self.send_approval(out, subsession_id, request_id, generation, state);
+            self.notice = None;
+        }
+        if let Some((request_id, generation)) = self.notice.take() {
+            if cancel {
+                self.send_cancel(out, request_id);
+            }
+            self.send_approval(
+                out,
+                subsession_id,
+                request_id,
+                crate::peripheral::next_generation(generation),
+                state,
+            );
+        }
+    }
+
     pub(super) fn cancel_pending(&mut self, out: &Outbox) {
         if let Some(id) = self.pending.take() {
             let generation = self
@@ -48,9 +156,24 @@ impl MicSession {
                 .and_then(|(notice_id, generation)| (notice_id == id).then_some(generation))
                 .map(crate::peripheral::next_generation)
                 .unwrap_or(2);
-            send_approval_notice(out, "media.mic", 0, 0, id, generation, 2);
+            self.send_cancel(out, id);
+            self.send_approval(out, 0, id, generation, 2);
             self.notice = None;
         }
+    }
+
+    /// Stops the microphone after closing any pending or active approval with
+    /// `ApprovalCancel` and a terminal notice.
+    pub(super) async fn disable(
+        &mut self,
+        platform: &mut impl Platform,
+        incoming: &ControllerReceiver,
+        out: &Outbox,
+        snapshots: &mut SnapshotSupervisor,
+    ) -> Result<()> {
+        self.close_approval(out, 0, 2, true);
+        snapshots.release("media.mic", 0);
+        self.stop(platform, incoming).await
     }
 
     pub(super) async fn stop(&mut self, platform: &mut impl Platform, incoming: &ControllerReceiver) -> Result<()> {
@@ -79,10 +202,8 @@ impl MicSession {
         };
         self.cancel_pending(out);
         if let Some((request_id, generation)) = self.notice.take() {
-            send_approval_notice(
+            self.send_approval(
                 out,
-                "media.mic",
-                0,
                 0,
                 request_id,
                 crate::peripheral::next_generation(generation),
@@ -132,10 +253,16 @@ impl MicSession {
                 {
                     match reason {
                         MicDenial::Authority(current) => {
-                            self.cancel_pending(out);
+                            self.close_approval(out, 0, 2, true);
                             snapshots.release("media.mic", 0);
                             self.stop(platform, incoming).await?;
                             deny_mic_protection(out, expected, current)?;
+                        }
+                        MicDenial::Open(reason) => {
+                            self.close_approval(out, 0, 2, true);
+                            snapshots.release("media.mic", 0);
+                            self.stop(platform, incoming).await?;
+                            send_module_refusal(out, "media.mic", 0, 0, reason);
                         }
                         MicDenial::Policy(reason) => send_module_refusal(out, "media.mic", 0, 0, reason),
                     }
@@ -149,11 +276,11 @@ impl MicSession {
                         })
                         .map(crate::peripheral::next_generation)
                         .unwrap_or(2);
-                    send_approval_notice(out, "media.mic", 0, 0, request_id, generation, 1);
+                    self.send_approval(out, 0, request_id, generation, 1);
                     self.notice = Some((request_id, generation));
                 } else if self.notice.is_none() {
                     let request_id = fresh_request_id();
-                    send_approval_notice(out, "media.mic", 0, 0, request_id, 1, 1);
+                    self.send_approval(out, 0, request_id, 1, 1);
                     self.notice = Some((request_id, 1));
                 }
             }
@@ -166,7 +293,7 @@ impl MicSession {
                         })
                         .map(crate::peripheral::next_generation)
                         .unwrap_or(2);
-                    send_approval_notice(out, "media.mic", 0, 0, request_id, generation, 2);
+                    self.send_approval(out, 0, request_id, generation, 2);
                     self.notice = None;
                 }
                 send_module_refusal(out, "media.mic", 0, 0, *reason);
@@ -177,7 +304,7 @@ impl MicSession {
                     let id = fresh_request_id();
                     self.pending = Some(id);
                     self.notice = Some((id, 1));
-                    send_approval_notice(out, "media.mic", 0, 0, id, 1, 0);
+                    self.send_approval(out, 0, id, 1, 0);
                 }
             }
         }
@@ -214,11 +341,19 @@ impl MicSession {
         }
         drop(arrival);
         self.active = platform.start_mic(expected).await?;
+        if !self.active {
+            // No device lease exists after a failed open: release the arbiter
+            // lease so another session can try and do not report self occupancy.
+            self.lease = None;
+            let current = platform.mic_protection();
+            let failure = platform.mic_open_failure_reason();
+            return Ok(Err(match failure {
+                Some(reason) => MicDenial::Open(reason),
+                None => MicDenial::Authority(current),
+            }));
+        }
         let current = platform.mic_protection();
-        if !self.active || !expected.permits(current) {
-            if !self.active {
-                self.lease = None;
-            }
+        if !expected.permits(current) {
             return Ok(Err(MicDenial::Authority(current)));
         }
         incoming.set_mic(platform.mic());

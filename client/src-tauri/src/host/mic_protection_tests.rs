@@ -97,6 +97,7 @@ async fn protected_retry_and_release_fence_the_old_packet_input() {
         ready: Arc::new(AtomicBool::new(true)),
         revoked: false,
         lease: None,
+        open_failure: None,
         sent: None,
         owner: mic::owner_changed(),
         tick: tokio::time::interval(std::time::Duration::from_secs(1)),

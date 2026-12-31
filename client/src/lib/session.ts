@@ -144,6 +144,16 @@ function peripheralEventState(ev: SessionEvent): PeripheralState | undefined {
   if (typeof revoked !== "boolean") return undefined;
   return Object.freeze({ module, approval, occupancy, revoked });
 }
+
+/** True when every gamepad event only releases held input (or reports rest). */
+function gamepadReleaseEvents(events: readonly InputEvent[]): boolean {
+  return events.length > 0 && events.every((event) => {
+    if (event.type === "releaseAll" || event.type === "gamepadRemoved") return true;
+    if (event.type !== "gamepad") return false;
+    return !event.buttons && !event.leftTrigger && !event.rightTrigger &&
+      !event.leftX && !event.leftY && !event.rightX && !event.rightY;
+  });
+}
 type VideoMode = "active" | "background" | "paused";
 
 type QualityReports = {
@@ -723,6 +733,10 @@ export class RemoteSession implements GamepadTarget {
   private micCaptureAttempt?: symbol;
   /** 本机的手柄现在交给这个会话（GamepadHub 认它） */
   private gamepadClaimed = false;
+  /** True while synchronously releasing the GamepadHub target. */
+  private releasingGamepad = false;
+  /** Whether the release path already enqueued ReleaseAll with rest events. */
+  private gamepadReleaseSent = false;
   /** 这次连接里已经提示过对方接不了手柄 */
   private gamepadTold = false;
   /** 音画同步是否生效 */
@@ -2566,15 +2580,45 @@ export class RemoteSession implements GamepadTarget {
   private syncGamepads() {
     const want = !this.viewOnly && !this.annotating && this.foreground && this.interactive && this.sid !== null && !this.disposed && this.gamepadState !== null && this.peripheralApproved("input.gamepad");
     if (want === this.gamepadClaimed) return;
+    const wasClaimed = this.gamepadClaimed;
     this.gamepadClaimed = want;
-    if (want) gamepads.claim(this);
-    else gamepads.release(this);
+    if (want) {
+      gamepads.claim(this);
+      return;
+    }
+    this.releasingGamepad = true;
+    this.gamepadReleaseSent = false;
+    try {
+      gamepads.release(this);
+    } finally {
+      this.releasingGamepad = false;
+    }
+    // Explicit release always clears host occupancy, even when the hub had
+    // no pressed pads (and therefore sent no rest events) or approval was lost.
+    if (wasClaimed && !this.gamepadReleaseSent && this.sid !== null && !this.disposed && !this.viewOnly) {
+      this.enqueue([{ type: "releaseAll" }], true);
+    }
   }
 
   /** 本机手柄的输入（GamepadHub 只在这个会话是正在操作的那个时交过来） */
   gamepadInput(events: InputEvent[], urgent: boolean) {
     if (this.gamepadSendable) {
       this.enqueue(events, urgent);
+      return;
+    }
+    // Release/rest events must reach the host independently of the approval
+    // gate so released gamepads cannot stay claimed InUse on the host. Only
+    // treat rest-only input as a release after the claim was cleared (or when
+    // ReleaseAll is explicit); normal rest polls while still claimed stay
+    // gated by approval.
+    if (gamepadReleaseEvents(events) &&
+        (!this.gamepadClaimed || events.some((event) => event.type === "releaseAll")) &&
+        this.sid !== null && !this.disposed && !this.viewOnly) {
+      const release: InputEvent[] = events.some((event) => event.type === "releaseAll")
+        ? events
+        : [...events, { type: "releaseAll" }];
+      this.enqueue(release, urgent);
+      if (this.releasingGamepad) this.gamepadReleaseSent = true;
       return;
     }
     // 对方接不了：第一次按下按钮时说一声为什么（不盖住别的提示）
