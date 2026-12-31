@@ -101,6 +101,7 @@ EXCLUDED_DIR_NAMES = frozenset(
         ".claude",
         ".hg",
         ".lanes",
+        ".local",
         ".svn",
         ".venv",
         "venv",
