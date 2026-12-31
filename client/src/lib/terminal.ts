@@ -185,6 +185,13 @@ export class TerminalSession {
   private sidEpoch?: number;
   private denied = false;
   get assignmentDenied() { return this.denied; }
+  get splitOwnerLabel(): string | null {
+    if (!this.assignment || this.denied || this.disposed) return null;
+    return this.assignment.binding.assigneeId;
+  }
+  get hasResumeCandidate(): boolean {
+    return !this.denied && !this.disposed && this.token !== null && this.termState !== "exited";
+  }
   private host: HTMLElement | null = null;
   private resizeObs: ResizeObserver | null = null;
   private resizeTimer: number | undefined;

@@ -16,6 +16,8 @@ interface Copy {
   returnLabel: string;
   permission: string;
   permissionDetail: string;
+  assignee: string;
+  resumeApproval: string;
   opening: string;
   choosing: string;
   exited: string;
@@ -33,6 +35,8 @@ const COPY: Record<Lang, Copy> = {
     returnLabel: "돌아가기",
     permission: "터미널 접근 권한 없음",
     permissionDetail: "이 터미널을 사용할 권한이 더 이상 없습니다.",
+    assignee: "담당자",
+    resumeApproval: "호스트 승인 후 재개 가능",
     opening: "터미널을 여는 중",
     choosing: "터미널을 선택하는 중",
     exited: "터미널이 종료됨",
@@ -54,6 +58,8 @@ const COPY: Record<Lang, Copy> = {
     returnLabel: "Return",
     permission: "No permission for this terminal",
     permissionDetail: "You no longer have permission to use this terminal.",
+    assignee: "Assignee",
+    resumeApproval: "Resume depends on host approval",
     opening: "Opening terminal",
     choosing: "Choosing a terminal",
     exited: "Terminal exited",
@@ -124,6 +130,10 @@ export function ActiveTerminalPane({ session, lang, onReturn }: {
     foreground && !session.assignmentDenied && session.state === "live" && session.termState === "open";
   const hostRef = useRef<HTMLDivElement>(null);
   const copy = COPY[lang];
+  const owner = session.splitOwnerLabel;
+  // Shown only while inactive and disconnected; approval is not implied or requested here.
+  const resumeApproval = !mounted && session.state === "closed"
+    && !session.assignmentDenied && session.hasResumeCandidate;
 
   // Attach the real xterm only while this pane is the active split terminal. The pane never
   // changes visibility flags or sends anything itself; TerminalSession keeps ownership.
@@ -152,6 +162,23 @@ export function ActiveTerminalPane({ session, lang, onReturn }: {
             {title}
           </span>
         </div>
+        {owner && (
+          <span
+            className="split-live-owner"
+            title={`${copy.assignee}: ${owner}`}
+            style={{
+              display: "inline-block",
+              maxWidth: "16ch",
+              minWidth: 0,
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+              verticalAlign: "middle",
+            }}
+          >
+            {copy.assignee}: {owner}
+          </span>
+        )}
         <div className="split-live-actions">
           {mounted && (
             <button type="button" className="split-live-focus" onClick={focusTerminal}>
@@ -177,6 +204,7 @@ export function ActiveTerminalPane({ session, lang, onReturn }: {
           >
             <p className="split-live-status">{status.text}</p>
             {status.detail && <p className="split-live-detail">{status.detail}</p>}
+            {resumeApproval && <p className="split-live-resume">{copy.resumeApproval}</p>}
           </div>
         )
       )}
