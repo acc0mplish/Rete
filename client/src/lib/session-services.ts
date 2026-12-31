@@ -92,23 +92,17 @@ function sameBase(a: Base, b: Base): boolean {
   );
 }
 
-function sameServices(a: ClaimedServices, b: ClaimedServices): boolean {
-  for (const key of SERVICE_KEYS) if (a[key] !== b[key]) return false;
-  return true;
-}
-
 /**
  * Combine independent providers for one session. All present snapshots must
  * describe the same session/connection/epoch and each service slot may be
  * owned by at most one provider. Any conflict, stale selection or exception
- * fails closed to null. Snapshot identity stays stable while inputs are stable.
+ * fails closed to null. Snapshot identity stays stable only while every
+ * provider returns the exact same snapshot objects.
  */
 export function composeSessionServices(...providers: SessionServicesProvider[]): SessionServicesProvider {
   const list = providers.slice();
   let cachedInputs: Reading[] | null = null;
   let cachedOutput: SessionServicesSnapshot | null = null;
-  let cachedBase: Base | null = null;
-  let cachedServices: ClaimedServices = {};
   const listeners = new Set<() => void>();
   let stops: (() => void)[] = [];
   let attached = false;
@@ -116,6 +110,7 @@ export function composeSessionServices(...providers: SessionServicesProvider[]):
 
   function clearCache() {
     cachedInputs = null;
+    cachedOutput = null;
   }
 
   function recompute(): SessionServicesSnapshot | null {
@@ -126,10 +121,7 @@ export function composeSessionServices(...providers: SessionServicesProvider[]):
       const reading = readProvider(provider);
       inputs.push(reading);
       if (reading === INVALID) {
-        cachedInputs = null;
-        cachedOutput = null;
-        cachedBase = null;
-        cachedServices = {};
+        clearCache();
         return null;
       }
       if (reading === null) continue;
@@ -140,20 +132,14 @@ export function composeSessionServices(...providers: SessionServicesProvider[]):
       };
       if (base === null) base = nextBase;
       else if (!sameBase(base, nextBase)) {
-        cachedInputs = null;
-        cachedOutput = null;
-        cachedBase = null;
-        cachedServices = {};
+        clearCache();
         return null;
       }
       for (const key of SERVICE_KEYS) {
         const value = reading[key];
         if (value === undefined || value === null) continue;
         if (services[key] !== undefined) {
-          cachedInputs = null;
-          cachedOutput = null;
-          cachedBase = null;
-          cachedServices = {};
+          clearCache();
           return null;
         }
         setClaimedService(services, key, value);
@@ -169,18 +155,7 @@ export function composeSessionServices(...providers: SessionServicesProvider[]):
     if (base === null) {
       cachedInputs = inputs;
       cachedOutput = null;
-      cachedBase = null;
-      cachedServices = {};
       return null;
-    }
-    if (
-      cachedOutput !== null &&
-      cachedBase !== null &&
-      sameBase(cachedBase, base) &&
-      sameServices(cachedServices, services)
-    ) {
-      cachedInputs = inputs;
-      return cachedOutput;
     }
     const output: SessionServicesSnapshot = {
       session: base.session,
@@ -190,8 +165,6 @@ export function composeSessionServices(...providers: SessionServicesProvider[]):
     };
     cachedInputs = inputs;
     cachedOutput = output;
-    cachedBase = base;
-    cachedServices = services;
     return output;
   }
 
@@ -253,9 +226,6 @@ export function composeSessionServices(...providers: SessionServicesProvider[]):
         return recompute();
       } catch {
         clearCache();
-        cachedOutput = null;
-        cachedBase = null;
-        cachedServices = {};
         return null;
       }
     },

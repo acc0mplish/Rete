@@ -111,6 +111,31 @@ test("keeps stable snapshot identity until inputs change", () => {
   assert.equal((second as never as { ocr: unknown }).ocr, (ocr.getSnapshot() as never as { ocr: unknown }).ocr);
 });
 
+test("recomputes identity for a new source snapshot with the same print binding", () => {
+  const s = session();
+  const b = base(s);
+  const print = { context: { label: "draft" } };
+  const source = provider({ ...b, print } as never);
+  const composed = composeSessionServices(source);
+  const first = composed.getSnapshot();
+  assert.ok(first);
+  assert.equal(first.print, print);
+  // Reading the same source snapshot again keeps stable identity.
+  assert.equal(composed.getSnapshot(), first);
+
+  // The same print binding with changed internal context is published in a new
+  // immutable source snapshot object; output identity must change as well.
+  print.context = { label: "final" };
+  const nextSource = { ...b, print } as never;
+  source.set(nextSource);
+  const second = composed.getSnapshot();
+  assert.ok(second);
+  assert.notEqual(second, first);
+  assert.equal(second.print, print);
+  assert.equal(composed.getSnapshot(), second);
+  assert.equal(composed.getSnapshot(), second);
+});
+
 test("invalidates and notifies subscribers when any provider changes", () => {
   const s = session();
   const b = base(s);

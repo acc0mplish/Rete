@@ -828,6 +828,32 @@ export class RemoteSession implements GamepadTarget {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
   };
+  /** Optional lazy set so tests constructing via Object.create stay isolated. */
+  private presentationListeners?: Set<() => void>;
+  private ownPresentationListeners() {
+    return Object.prototype.hasOwnProperty.call(this, "presentationListeners")
+      ? this.presentationListeners : undefined;
+  }
+  subscribePresentation(listener: () => void): () => void {
+    let listeners = this.ownPresentationListeners();
+    if (!listeners) {
+      listeners = new Set();
+      this.presentationListeners = listeners;
+    }
+    listeners.add(listener);
+    return () => { listeners!.delete(listener); };
+  }
+  private publishPresentation() {
+    const listeners = this.ownPresentationListeners();
+    if (!listeners) return;
+    for (const listener of [...listeners]) {
+      try {
+        listener();
+      } catch {
+        // Trusted monitoring must not interrupt native status handling.
+      }
+    }
+  }
   getVersion = () => this.version;
 
   private emit() {
@@ -1754,10 +1780,11 @@ export class RemoteSession implements GamepadTarget {
       const reports = this.qualityReports;
       if (this.nativePrepared && this.videoMode === "active" && reports &&
           this.nativeQualityReports === reports &&
-          (this.rateBoundary === undefined || this.rateBoundary?.acceptPresentation(status.fpsIntervalStartUs)) &&
-          reports.presentedFps !== status.presentedFps) {
+          (this.rateBoundary === undefined || this.rateBoundary?.acceptPresentation(status.fpsIntervalStartUs))) {
+        const changed = reports.presentedFps !== status.presentedFps;
         reports.presentedFps = status.presentedFps;
-        this.emit();
+        this.publishPresentation();
+        if (changed) this.emit();
       }
       return;
     }

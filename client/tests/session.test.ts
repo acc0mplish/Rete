@@ -239,6 +239,39 @@ test("quality evidence uses only stats after Metal preparation in the current ge
   ]);
 });
 
+test("presentation observers follow accepted intervals for the current generation", async () => {
+  const { s, resolve } = metalHarness();
+  const connecting = s.start();
+  resolve();
+  await connecting;
+  s.updateNative();
+  const generation = s.nativeGeneration;
+  let ticks = 0;
+  const unsubscribe = s.subscribePresentation(() => { ticks++; });
+  const stats = { state: "stats", presentedFps: 0, decodeMs: 1 };
+  s.nativeStatus(generation, stats);
+  s.nativeStatus(generation, { state: "prepared" });
+  assert.equal(ticks, 0);
+  s.nativeStatus(generation, stats);
+  assert.equal(ticks, 1);
+  assert.equal(s.qualityEvidence.presentedFps, 0);
+  s.nativeStatus(generation, { ...stats, decodeMs: 2 });
+  assert.equal(ticks, 2, "same FPS is published on successive accepted observations");
+  s.setVisible(false);
+  s.setVisible(true);
+  const nextGeneration = s.nativeGeneration;
+  assert.ok(nextGeneration > generation);
+  s.nativeStatus(nextGeneration, { state: "prepared" });
+  s.nativeStatus(generation, stats);
+  assert.equal(ticks, 2, "old generation is ignored");
+  s.nativeStatus(nextGeneration, { ...stats, presentedFps: 35 });
+  assert.equal(ticks, 3);
+  assert.equal(s.qualityEvidence.presentedFps, 35);
+  unsubscribe();
+  s.nativeStatus(nextGeneration, { ...stats, presentedFps: 36 });
+  assert.equal(ticks, 3, "unsubscribed listeners stop receiving ticks");
+});
+
 test("Metal preparation and failure publish the final request and presentation together", async () => {
   const { s, resolve, fire, calls } = metalHarness();
   s.settings.codec = "av1";
