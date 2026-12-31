@@ -1,0 +1,29 @@
+/* Room status and active-tab sections on the sessions destination page. */
+.home.rete-next .rete-main > section.pro-destination .pro-groups {
+  display: flex; flex-direction: column; gap: var(--rn-space-4); min-width: 0;
+}
+.home.rete-next .rete-main > section.pro-destination :is(.group-rooms, .group-tabs) {
+  display: flex; flex-direction: column; gap: var(--rn-space-3); min-width: 0;
+  padding: var(--rn-space-4); border: 1px solid var(--rn-line);
+  border-radius: var(--rn-radius-lg); color: var(--rn-text); background: var(--rn-panel);
+  overflow-wrap: anywhere;
+}
+.home.rete-next .rete-main > section.pro-destination .group-tabs-head {
+  display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between;
+  gap: var(--rn-space-3); min-width: 0;
+}
+.home.rete-next .rete-main > section.pro-destination .group-tabs-heading {
+  display: flex; flex-direction: column; gap: var(--rn-space-1); min-width: 0;
+}
+.home.rete-next .rete-main > section.pro-destination :is(.group-rooms, .group-tabs) h2 {
+  min-width: 0; margin: 0; font-size: 16px;
+  line-height: var(--rn-leading-tight); overflow-wrap: anywhere;
+}
+.home.rete-next .rete-main > section.pro-destination .group-room-status {
+  margin: 0; padding: var(--rn-space-3);
+  border: 1px solid var(--rn-line); border-radius: var(--rn-radius);
+  color: var(--rn-text); background: var(--rn-bg); font-size: var(--rn-text-sm); line-height: 1.5;
+}
+.home.rete-next .rete-main > section.pro-destination .group-room-note {
+  margin: 0; color: var(--rn-muted); font-size: var(--rn-text-sm); line-height: 1.5;
+}

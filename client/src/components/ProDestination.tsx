@@ -1,7 +1,7 @@
 // Pro 화면의 각 메뉴 목적지. 모든 내용은 실제 store와 전달된 노드에서만 가져온다.
 import { lazy, Suspense, type ReactNode } from "react";
-import { showGrid, store, useSessionTitle, useStore, type Session } from "../lib/store";
-import { IconGrid, IconMonitor, IconTerminal } from "./Icons";
+import { store } from "../lib/store";
+import { GroupRooms, GroupTabs } from "./GroupSessions";
 import { ModuleCatalogView } from "./ModuleCatalogView";
 import { MyDevices } from "./MyDevices";
 import type { ProPage } from "./ProRail";
@@ -20,12 +20,6 @@ type ProDestinationProps = {
   onPage: (page: ProPage) => void;
   history: ReactNode;
 };
-
-function modeLabel(mode: string, ko: boolean): string {
-  return mode === "terminal"
-    ? (ko ? "원격 CLI" : "Remote CLI")
-    : (ko ? "원격 데스크탑" : "Remote desktop");
-}
 
 export function ProDestination({ page, lang, onHome, onPage, history }: ProDestinationProps) {
   const ko = lang === "ko";
@@ -123,75 +117,10 @@ export function ProDestination({ page, lang, onHome, onPage, history }: ProDesti
 }
 
 function GroupsDestination({ ko }: { ko: boolean }) {
-  const sessions = useStore((s) => s.sessions);
-  const parkedTabs = useStore((s) => s.parkedTabs);
-  const view = useStore((s) => s.view);
-  const gridAvailable = useStore(showGrid);
-  // HomeView의 활성 세션 목록과 같은 기준: 보관된 탭은 제외하고 현재 세션만 보여 준다.
-  const activeSessions = sessions.filter((s) => !parkedTabs.includes(s));
   return (
     <div className="pro-groups">
-      {gridAvailable && (
-        <div className="pro-group-actions">
-          <button
-            type="button"
-            className="ghost-btn small"
-            data-testid="open-grid"
-            onClick={() => store.setView("grid")}
-          >
-            <IconGrid size={17} aria-hidden="true" />
-            {ko ? "그리드 보기" : "Open grid"}
-          </button>
-        </div>
-      )}
-      {activeSessions.length === 0 ? (
-        <p className="pro-destination-empty" role="status">
-          {ko
-            ? "현재 활성 세션이 없습니다. 홈에서 새 세션을 시작하면 이 목록에 표시됩니다."
-            : "There are no active sessions right now. Start a new session from Home and it will appear here."}
-        </p>
-      ) : (
-        <ul className="pro-group-list" aria-label={ko ? "활성 세션" : "Active sessions"}>
-          {activeSessions.map((session) => (
-            <li key={session.id}>
-              <GroupSessionButton
-                session={session}
-                ko={ko}
-                active={view === session.id}
-                onSelect={() => store.setView(session.id)}
-              />
-            </li>
-          ))}
-        </ul>
-      )}
+      <GroupRooms ko={ko} />
+      <GroupTabs ko={ko} />
     </div>
-  );
-}
-
-function GroupSessionButton({ session, ko, active, onSelect }: {
-  session: Session;
-  ko: boolean;
-  active: boolean;
-  onSelect: () => void;
-}) {
-  const title = useSessionTitle(session);
-  const terminal = session.kind === "terminal";
-  const Icon = terminal ? IconTerminal : IconMonitor;
-  const kindLabel = modeLabel(session.kind, ko);
-  return (
-    <button
-      type="button"
-      className={`pro-group-session${active ? " active" : ""}`}
-      aria-current={active ? "page" : undefined}
-      title={title}
-      aria-label={`${title} · ${kindLabel}`}
-      onClick={onSelect}
-    >
-      <span className="pro-group-icon"><Icon size={17} aria-hidden="true" /></span>
-      <span className="pro-group-text">
-        <span className="pro-group-title">{title}</span>
-        <span className="pro-group-kind">{kindLabel}</span>
-      </span>
-    </button>
   );
 }
