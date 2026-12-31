@@ -5,7 +5,7 @@ export type DropOfferOutcome = "sent" | "failed" | "unavailable" | "stale";
 export type DropOfferQueue = Pick<BrowserFileDropQueue, "snapshot" | "completed">;
 
 type OfferableSession = Readonly<{
-  offerFiles(files: unknown): boolean;
+  offerFiles(files: unknown): boolean | Promise<boolean>;
 }>;
 
 type LocalFilesFactory = Readonly<{
@@ -72,9 +72,12 @@ export async function offerCompletedDrop(
   if (!offered) return "failed";
   if (!isStillAllowed(options) || queue.snapshot().rows !== rows) return "stale";
 
+  let accepted: boolean;
   try {
-    return session.offerFiles(offered) ? "sent" : "failed";
+    accepted = await session.offerFiles(offered);
   } catch {
-    return "failed";
+    return !isStillAllowed(options) || queue.snapshot().rows !== rows ? "stale" : "failed";
   }
+  if (!isStillAllowed(options) || queue.snapshot().rows !== rows) return "stale";
+  return accepted ? "sent" : "failed";
 }

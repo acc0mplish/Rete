@@ -3157,6 +3157,25 @@ export class RemoteSession implements GamepadTarget {
     return true;
   }
 
+  /** Offer staged files and wait for the link result; false when the session scope changed in flight. */
+  async offerStagedFiles(files: LocalFiles): Promise<boolean> {
+    if (this.disposed || this.state !== "live" || this.viewOnly || this.viewOnlyPending ||
+        this.viewOnlyLocked !== false || !this.clipboardSync || this.sid === null) return false;
+    const epoch = this.transportEpoch;
+    const quality = this.qualityConnection;
+    if (epoch == null || quality === null) return false;
+    const sid = this.sid;
+    const current = () => !this.disposed && this.state === "live" && !this.viewOnly && !this.viewOnlyPending &&
+      this.viewOnlyLocked === false && this.clipboardSync && this.sid === sid &&
+      this.transportEpoch === epoch && this.qualityConnection === quality;
+    try {
+      await this.link.offerFiles(sid, files);
+    } catch {
+      return false;
+    }
+    return current();
+  }
+
   /** 把对方复制的文件（remoteFiles）取下来 */
   async downloadRemoteFiles() {
     const offer = this.remoteFiles;

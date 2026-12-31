@@ -3,6 +3,7 @@ import { BrowserFileDrop, BrowserFileDropQueue } from "./BrowserFileDrop";
 import { hasSessionFileDropScope, sessionFileDropSource, type SessionFileDropBinding } from "../lib/session-file-drop";
 import { dropBlock, type DropAccess } from "../lib/drop-access";
 import type { RemoteSession } from "../lib/session";
+import type { LocalFiles } from "../lib/files";
 import type { TransferRow } from "../lib/transfer-queue";
 import { offerCompletedDrop, type DropOfferOutcome } from "../lib/transfer-session-offer";
 import { loadModuleEntry, type ClipboardFilesEntry } from "../modules/runtime";
@@ -102,7 +103,9 @@ export default function SessionFileDrop({ session, binding }: {
       session.qualityConnection === connection &&
       canOffer(capturedAccess, session);
     setSend("sending");
-    void offerCompletedDrop(queue, session, {
+    void offerCompletedDrop(queue, {
+      offerFiles: (files: LocalFiles) => session.offerStagedFiles(files),
+    }, {
       loadFiles: () => loadModuleEntry<ClipboardFilesEntry>("clipboard.files"),
       stillAllowed,
     }).then((outcome) => {

@@ -114,6 +114,148 @@ test("failed and unavailable offers report precisely and can be retried once", a
   }), "failed");
 });
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+}
+
+function asyncOfferFixture() {
+  const bytes = new Map<number, Uint8Array | undefined>([
+    [0, Uint8Array.from([1])],
+    [3, Uint8Array.from([2])],
+  ]);
+  const fixture = fakeQueue([dropRow(0, "file-1", "complete", 1)], bytes);
+  const pending = deferred<boolean>();
+  const offers: unknown[] = [];
+  return {
+    fixture,
+    pending,
+    offers,
+    session: { offerFiles: (files: unknown) => { offers.push(files); return pending.promise; } },
+  };
+}
+
+test("a delayed offer reports success only after the link resolves true", async () => {
+  const { fixture, pending, offers, session } = asyncOfferFixture();
+  const offering = offerCompletedDrop(fixture.queue, session, {
+    loadFiles: loader(), createTransfer: () => fakeTransfer().transfer,
+  });
+  await Promise.resolve();
+  assert.equal(offers.length, 1);
+  pending.resolve(true);
+  assert.equal(await offering, "sent");
+});
+
+test("a delayed false fails the current operation and allows retry, while stale false is not a failed current operation", async () => {
+  const { fixture, pending, session } = asyncOfferFixture();
+  const first = offerCompletedDrop(fixture.queue, session, {
+    loadFiles: loader(), createTransfer: () => fakeTransfer().transfer,
+  });
+  await Promise.resolve();
+  pending.resolve(false);
+  assert.equal(await first, "failed");
+
+  const retryPending = deferred<boolean>();
+  const retry = offerCompletedDrop(fixture.queue, {
+    offerFiles: () => retryPending.promise,
+  }, {
+    loadFiles: loader(), createTransfer: () => fakeTransfer().transfer,
+  });
+  await Promise.resolve();
+  retryPending.resolve(true);
+  assert.equal(await retry, "sent");
+
+  const stalePending = deferred<boolean>();
+  let allowed = true;
+  const stale = offerCompletedDrop(fixture.queue, {
+    offerFiles: () => stalePending.promise,
+  }, {
+    loadFiles: loader(), createTransfer: () => fakeTransfer().transfer,
+    stillAllowed: () => allowed,
+  });
+  await Promise.resolve();
+  allowed = false;
+  stalePending.resolve(false);
+  assert.equal(await stale, "stale");
+});
+
+test("a delayed rejection reports failure after the link rejects, not a synchronous sent", async () => {
+  const { fixture, pending, session } = asyncOfferFixture();
+  const offering = offerCompletedDrop(fixture.queue, session, {
+    loadFiles: loader(), createTransfer: () => fakeTransfer().transfer,
+  });
+  await Promise.resolve();
+  pending.reject(new Error("link rejected"));
+  assert.equal(await offering, "failed");
+
+  const retryPending = deferred<boolean>();
+  const retry = offerCompletedDrop(fixture.queue, {
+    offerFiles: () => retryPending.promise,
+  }, {
+    loadFiles: loader(), createTransfer: () => fakeTransfer().transfer,
+  });
+  await Promise.resolve();
+  retryPending.resolve(true);
+  assert.equal(await retry, "sent");
+});
+
+test("a revocation while the offer is pending makes even a resolved link result stale", async () => {
+  const { fixture, pending, session } = asyncOfferFixture();
+  let allowed = true;
+  const offering = offerCompletedDrop(fixture.queue, session, {
+    loadFiles: loader(), createTransfer: () => fakeTransfer().transfer,
+    stillAllowed: () => allowed,
+  });
+  await Promise.resolve();
+  allowed = false;
+  pending.resolve(true);
+  assert.equal(await offering, "stale");
+
+  const { fixture: rejectedFixture, pending: rejected, session: rejecting } = asyncOfferFixture();
+  let rejectedAllowed = true;
+  const rejectingOffer = offerCompletedDrop(rejectedFixture.queue, rejecting, {
+    loadFiles: loader(), createTransfer: () => fakeTransfer().transfer,
+    stillAllowed: () => rejectedAllowed,
+  });
+  await Promise.resolve();
+  rejectedAllowed = false;
+  rejected.reject(new Error("revoked"));
+  assert.equal(await rejectingOffer, "stale");
+});
+
+test("replaced rows while the offer is pending make the result stale for both success and failure", async () => {
+  const { fixture, pending, session } = asyncOfferFixture();
+  const offering = offerCompletedDrop(fixture.queue, session, {
+    loadFiles: loader(), createTransfer: () => fakeTransfer().transfer,
+  });
+  await Promise.resolve();
+  fixture.setRows([dropRow(2, "new-file", "complete", 1)]);
+  pending.resolve(true);
+  assert.equal(await offering, "stale");
+
+  const { fixture: failedFixture, pending: failedPending, session: failing } = asyncOfferFixture();
+  const failingOffer = offerCompletedDrop(failedFixture.queue, failing, {
+    loadFiles: loader(), createTransfer: () => fakeTransfer().transfer,
+  });
+  await Promise.resolve();
+  failedFixture.setRows([dropRow(3, "replacement", "complete", 1)]);
+  failedPending.resolve(false);
+  assert.equal(await failingOffer, "stale");
+
+  // The replacement batch itself can be offered afterwards.
+  const nextPending = deferred<boolean>();
+  const next = offerCompletedDrop(failedFixture.queue, {
+    offerFiles: () => nextPending.promise,
+  }, {
+    loadFiles: loader(), createTransfer: () => fakeTransfer().transfer,
+  });
+  await Promise.resolve();
+  nextPending.resolve(true);
+  assert.equal(await next, "sent");
+});
+
 test("a stillAllowed callback returning false aborts before offering any rows", async () => {
   const bytes = new Map<number, Uint8Array | undefined>([[0, Uint8Array.from([4])]]);
   const fixture = fakeQueue([dropRow(0, "file-1", "complete", 1)], bytes);
