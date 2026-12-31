@@ -317,6 +317,90 @@ describe("selectLiveSurface", () => {
     });
   });
 
+  it("requires a bound surfaceEpoch matching the current surfaceEpoch object", () => {
+    const { current, bound } = setup({
+      bound: {
+        minimap: dummyMinimap,
+        region: dummyRegion,
+        watermark: {
+          source: "host",
+          applied: true,
+          observedAt: NOW - 1_000,
+          expiresAt: NOW + 5_000,
+        },
+      },
+    });
+    const surfaceEpoch = {};
+    const currentWithEpoch = { ...current, surfaceEpoch };
+
+    assert.equal(selectLiveSurface(currentWithEpoch, bound, NOW), undefined);
+    assert.equal(
+      selectLiveSurface(currentWithEpoch, { ...bound, surfaceEpoch: {} }, NOW),
+      undefined,
+    );
+
+    const matchingBound = { ...bound, surfaceEpoch };
+    const result = selectLiveSurface(currentWithEpoch, matchingBound, NOW);
+    assert.ok(result);
+    assert.equal(result.minimap, dummyMinimap);
+    assert.equal(result.region, dummyRegion);
+    assert.deepEqual(watermarkOf(result), {
+      watermark: "applied",
+      expiresAt: NOW + 5_000,
+    });
+  });
+
+  it("rejects an old bound after A-B-A reuses the same screen and display objects with a new surfaceEpoch", () => {
+    const { current: currentA, bound: baseBoundA } = setup({
+      bound: {
+        minimap: dummyMinimap,
+        region: dummyRegion,
+        watermark: {
+          source: "host",
+          applied: true,
+          observedAt: NOW - 1_000,
+          expiresAt: NOW + 5_000,
+        },
+      },
+    });
+    const screenA = currentA.screen;
+    const displayA = currentA.displays[0];
+    const epochA = {};
+    const currentWithEpochA = { ...currentA, surfaceEpoch: epochA };
+    const boundA = { ...baseBoundA, surfaceEpoch: epochA };
+
+    const screenB = { id: "screen-b" };
+    const displayB = { id: "display-b" };
+    const epochB = {};
+    const currentB = { ...currentA, screen: screenB, displays: [displayB], surfaceEpoch: epochB };
+    const boundB = { ...baseBoundA, screen: screenB, display: displayB, surfaceEpoch: epochB };
+
+    assert.ok(selectLiveSurface(currentWithEpochA, boundA, NOW));
+    assert.ok(selectLiveSurface(currentB, boundB, NOW));
+
+    const epochReturn = {};
+    const currentReturnedToA = {
+      ...currentA,
+      screen: screenA,
+      displays: [displayA],
+      surfaceEpoch: epochReturn,
+    };
+    assert.equal(currentReturnedToA.screen, currentWithEpochA.screen);
+    assert.equal(currentReturnedToA.displays[0], currentWithEpochA.displays[0]);
+    assert.equal(selectLiveSurface(currentReturnedToA, boundA, NOW), undefined);
+    assert.equal(selectLiveSurface(currentReturnedToA, boundB, NOW), undefined);
+
+    const freshBoundA = { ...boundA, surfaceEpoch: epochReturn };
+    const freshResult = selectLiveSurface(currentReturnedToA, freshBoundA, NOW);
+    assert.ok(freshResult);
+    assert.equal(freshResult.minimap, dummyMinimap);
+    assert.equal(freshResult.region, dummyRegion);
+    assert.deepEqual(watermarkOf(freshResult), {
+      watermark: "applied",
+      expiresAt: NOW + 5_000,
+    });
+  });
+
   it("passes providers through without granting approval or mutating input", () => {
     const { current, bound } = setup({
       bound: { minimap: dummyMinimap, region: dummyRegion },

@@ -1,11 +1,17 @@
 import type { MinimapApprovalProvider } from "./minimap-session.ts";
 import type { RegionCaptureProvider } from "./region-capture-session.ts";
 
-/** Trusted in-process evidence for the currently bound live surface. */
+/**
+ * Trusted in-process evidence for the currently bound live surface.
+ * `surfaceEpoch` is an immutable token captured by the trusted provider when
+ * the surface was bound. The same token object must be observed on the live
+ * surface; providers must never relabel stale grants with a newer epoch.
+ */
 export type LiveSurfaceSnapshot = {
   screen: object;
   display: object;
   displayIndex: number;
+  surfaceEpoch?: object;
   minimap?: MinimapApprovalProvider;
   region?: RegionCaptureProvider;
   watermark?: {
@@ -38,6 +44,12 @@ function isSafeTimestamp(value: unknown): value is number {
  * Returns undefined unless the current surface is live, has exactly one shown
  * display, and is identical (by object identity and indices) to the bound
  * evidence. Never migrates or grants.
+ *
+ * When either `current.surfaceEpoch` or `bound.surfaceEpoch` is defined, both
+ * must be non-null objects that are identical by reference; otherwise no
+ * capabilities or status are granted. Legacy callers supplying neither keep
+ * the previous behavior. The trusted provider must capture the epoch token as
+ * an immutable object at bind time and never relabel stale grants with it.
  */
 export function selectLiveSurface(
   current: {
@@ -46,11 +58,16 @@ export function selectLiveSurface(
     currentDisplay: number;
     displays: readonly object[];
     shown: readonly number[];
+    surfaceEpoch?: object;
   },
   bound: LiveSurfaceSnapshot | undefined,
   now: number,
 ): LiveSurfaceSelection | undefined {
   if (!current || !bound) return undefined;
+  if (current.surfaceEpoch !== undefined || bound.surfaceEpoch !== undefined) {
+    if (!isObject(current.surfaceEpoch) || !isObject(bound.surfaceEpoch)) return undefined;
+    if (current.surfaceEpoch !== bound.surfaceEpoch) return undefined;
+  }
   if (current.state !== "live") return undefined;
   if (!isObject(current.screen) || !isObject(bound.screen)) return undefined;
   if (bound.screen !== current.screen) return undefined;
