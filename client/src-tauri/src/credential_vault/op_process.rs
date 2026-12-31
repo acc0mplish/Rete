@@ -125,12 +125,15 @@ fn is_canonical_uri(uri: &str) -> bool {
 pub(super) fn wait_for_exit(child: &mut Child, deadline: Instant) -> Option<ExitStatus> {
     loop {
         match child.try_wait() {
-            Ok(Some(status)) => return Some(status),
+            Ok(Some(status)) => {
+                return (Instant::now() < deadline).then_some(status);
+            }
             Ok(None) => {
-                if Instant::now() >= deadline {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
                     return None;
                 }
-                std::thread::sleep(Duration::from_millis(10));
+                std::thread::sleep(remaining.min(Duration::from_millis(10)));
             }
             Err(_) => return None,
         }
@@ -215,6 +218,20 @@ mod tests {
         let deadline = deadline_in(Duration::from_secs(2));
         let result = execute(command, deadline);
         assert_eq!(result.err(), Some(ProviderFailure::Unavailable));
+    }
+
+    #[test]
+    fn wait_for_exit_rejects_reaped_success_after_deadline() {
+        let mut child = Command::new("/usr/bin/true")
+            .stdout(Stdio::null())
+            .spawn()
+            .expect("spawn true");
+        let status = child.wait().expect("reap true");
+        assert!(status.success());
+        let deadline = Instant::now()
+            .checked_sub(Duration::from_millis(1))
+            .expect("expired deadline");
+        assert!(wait_for_exit(&mut child, deadline).is_none());
     }
 
     #[test]
