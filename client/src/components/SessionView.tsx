@@ -63,6 +63,7 @@ import { useLocalToolEnabled } from "../modules/local-tools";
 import type { MinimapApprovalProvider } from "../lib/minimap-session";
 import type { RegionCaptureProvider } from "../lib/region-capture-session";
 import { selectSessionServices, type SessionServicesProvider } from "../lib/session-services";
+import { selectLiveSurface } from "../lib/live-surface";
 import { loadSessionRegionCapture } from "../modules/region-capture-entry";
 import "./management/klic.css";
 const Capture = loadSessionRegionCapture && lazy(loadSessionRegionCapture);
@@ -85,6 +86,16 @@ function screenInstanceKey(screen: HTMLDivElement | null | undefined): number {
   screenInstanceKeys.set(screen, key);
   return key;
 }
+const providerInstanceKeys = new WeakMap<object, number>();
+let nextProviderInstanceKey = 0;
+function providerInstanceKey(provider: object | null | undefined): number {
+  if (!provider || typeof provider !== "object") return -1;
+  const existing = providerInstanceKeys.get(provider);
+  if (existing !== undefined) return existing;
+  const key = nextProviderInstanceKey++;
+  providerInstanceKeys.set(provider, key);
+  return key;
+}
 const ocrToolCopy = loadOcrEntry ? {
   en: {
     label: "Screen OCR", short: "OCR",
@@ -105,6 +116,21 @@ const printToolCopy = loadSessionPrint ? {
     unavailable: "이 세션의 승인된 문서 출력에서만 인쇄를 사용할 수 있습니다.",
   },
 } satisfies Record<"en" | "ko", Record<string, string>> : null;
+type LiveSurfaceStatus = "applied" | "inactive" | "unknown";
+const liveSurfaceCopy = {
+  en: {
+    label: "Host watermark status",
+    applied: "Watermark applied",
+    inactive: "Watermark not applied",
+    unknown: "Watermark status unavailable",
+  },
+  ko: {
+    label: "호스트 워터마크 상태",
+    applied: "워터마크 적용됨",
+    inactive: "워터마크 미적용",
+    unknown: "워터마크 확인 불가",
+  },
+} satisfies Record<"en" | "ko", Record<"label" | LiveSurfaceStatus, string>>;
 const ViewportMinimap = import.meta.env.VITE_RETE_MINIMAP === "1" ? lazy(async () => {
   const [{ default: Minimap }, { useMinimapApproval, minimapScreenKey }] = await Promise.all([import("./ViewportMinimap"), import("../lib/minimap-session")]);
   return { default: function SessionMinimap({ s, minimapApproval, hostRef }: SessionSurfaceProps & { hostRef: { current: HTMLDivElement | null } }) {
@@ -132,9 +158,9 @@ export function CanvasHost({ s, interactive, minimapApproval, regionCapture }: S
   const native = interactive && s.scaleMode === "native";
   return <><div ref={ref} className={`canvas-host ${native ? "native" : ""} ${native && !s.annotating && s.zoom === 1 && scrollStyle !== "bar" ? "auto-scroll" : ""}`} />
     {ViewportMinimap && minimapEnabled && !hidden && !s.application && native && s.zoom > 1 && !s.annotating && !s.pointerLocked && <Suspense fallback={null}>
-      <ViewportMinimap hostRef={ref} s={s} minimapApproval={minimapApproval} />
+      <ViewportMinimap key={`${providerInstanceKey(minimapApproval)}:${screenInstanceKey(s.screen)}`} hostRef={ref} s={s} minimapApproval={minimapApproval} />
     </Suspense>}{Capture && interactive && regionCapture && <Suspense fallback={null}>
-      <Capture session={s} hostRef={ref} provider={regionCapture} />
+      <Capture key={`${providerInstanceKey(regionCapture)}:${screenInstanceKey(s.screen)}`} session={s} hostRef={ref} provider={regionCapture} />
     </Suspense>}</>;
 }
 type Combo = { label: MsgKey; keys: string[] };
@@ -297,6 +323,16 @@ export function SessionView({ s, minimapApproval, regionCapture, ocr, print: sup
   const ocrToolAvailable = sessionOcrEntryVisible(!!loadOcrEntry, BUILD_PROFILE);
   const printToolAvailable = sessionPrintEntryVisible(!!loadSessionPrint, BUILD_PROFILE);
   const matchedServices = services?.session === s ? services : null;
+  const [, setSurfaceClock] = useState(0);
+  const surfaceSource = matchedServices?.surface;
+  const liveSurface = selectLiveSurface(s, matchedServices?.surface, Date.now());
+  const surfaceStatus: LiveSurfaceStatus | null = surfaceSource != null ? (liveSurface?.watermark ?? "unknown") : null;
+  const surfaceExpiresAt = liveSurface?.expiresAt ?? null;
+  useEffect(() => {
+    if (surfaceExpiresAt === null) return;
+    const timer = window.setTimeout(() => setSurfaceClock((n) => n + 1), Math.max(0, surfaceExpiresAt - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [surfaceExpiresAt, surfaceSource, s]);
   const ocrBinding = sessionOcrBindingFor(ocr ?? matchedServices?.ocr, s.id);
   const print = suppliedPrint ?? matchedServices?.print;
   const powerOwner = matchedServices?.powerOwner;
@@ -1024,6 +1060,12 @@ export function SessionView({ s, minimapApproval, regionCapture, ocr, print: sup
           {!gamepad && s.gamepadEnabled && s.gamepadState !== null && s.gamepadState !== "ready" && pads.length > 0 && (
             <span className="badge warn" role="status">{gamepadHint(s.gamepadState, s.hostPlatform, s.gamepadDetail)}</span>
           )}
+          {surfaceStatus && (
+            <span className={`badge live-surface ${surfaceStatus}`} role="status" aria-live="polite"
+              title={liveSurfaceCopy[lang].label}>
+              {liveSurfaceCopy[lang][surfaceStatus]}
+            </span>
+          )}
           <FullscreenControls fullscreen={immersive} target={s} onToggle={fullscreen} />
           <span className="tb-sep" />
           <button
@@ -1063,7 +1105,7 @@ export function SessionView({ s, minimapApproval, regionCapture, ocr, print: sup
         }}
       >
         {live && s.extension && s.extensionState !== "on" ? <ExtensionStatus s={s} />
-          : !s.application ? <CanvasHost s={s} interactive={live} minimapApproval={minimapApproval} regionCapture={regionCapture} /> : live && (
+          : !s.application ? <CanvasHost s={s} interactive={live} minimapApproval={minimapApproval ?? liveSurface?.minimap} regionCapture={regionCapture ?? liveSurface?.region} /> : live && (
           !s.appWindow ? <ApplicationPicker s={s} /> : detachedApp ? <DetachedApplication s={s} /> : (
             <>
               <CanvasHost s={s} interactive={s.appInteractive} />

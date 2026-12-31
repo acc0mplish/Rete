@@ -44,9 +44,9 @@ test("OCR binding requires the exact session scope and live screen inputs", () =
 test("SessionView wires current session providers and separate OCR/print tool entries", () => {
   const view = source("components/SessionView.tsx");
   assert.match(view, /type SessionSurfaceProps = \{[\s\S]{0,300}minimapApproval\?: MinimapApprovalProvider;[\s\S]{0,120}regionCapture\?: RegionCaptureProvider;/);
-  assert.match(view, /<CanvasHost s=\{s\} interactive=\{live\} minimapApproval=\{minimapApproval\} regionCapture=\{regionCapture\} \/>/);
-  assert.match(view, /<ViewportMinimap hostRef=\{ref\} s=\{s\} minimapApproval=\{minimapApproval\} \/>/);
-  assert.match(view, /<Capture session=\{s\} hostRef=\{ref\} provider=\{regionCapture\} \/>/);
+  assert.match(view, /<CanvasHost s=\{s\} interactive=\{live\} minimapApproval=\{minimapApproval \?\? liveSurface\?\.minimap\} regionCapture=\{regionCapture \?\? liveSurface\?\.region\} \/>/);
+  assert.match(view, /<ViewportMinimap key=\{`\$\{providerInstanceKey\(minimapApproval\)\}:\$\{screenInstanceKey\(s\.screen\)\}`\} hostRef=\{ref\} s=\{s\} minimapApproval=\{minimapApproval\} \/>/);
+  assert.match(view, /<Capture key=\{`\$\{providerInstanceKey\(regionCapture\)\}:\$\{screenInstanceKey\(s\.screen\)\}`\} session=\{s\} hostRef=\{ref\} provider=\{regionCapture\} \/>/);
   assert.match(view, /const ScreenOcrTool = loadOcrEntry && lazy\(loadOcrEntry\);/);
   assert.match(view, /const SessionPrintTool = loadSessionPrint && lazy\(loadSessionPrint\);/);
   assert.match(view, /const ocrToolAvailable = sessionOcrEntryVisible\(!!loadOcrEntry, BUILD_PROFILE\);/);

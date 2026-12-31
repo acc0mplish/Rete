@@ -1,6 +1,7 @@
 import type { SessionPowerOwner } from "./session-power-owner.ts";
 import type { SessionPrintBinding } from "./session-print-session.ts";
 import type { SessionOcrBinding } from "../components/ScreenOcrSession.ts";
+import type { LiveSurfaceSnapshot } from "./live-surface.ts";
 
 /** Structural session fields required to validate services for an active session. */
 export type SessionServicesSession = Readonly<{
@@ -22,6 +23,7 @@ export type SessionServicesSnapshot = Readonly<{
   ocr?: SessionOcrBinding;
   print?: SessionPrintBinding;
   powerOwner?: SessionPowerOwner;
+  surface?: LiveSurfaceSnapshot;
 }>;
 
 export type SessionServices = SessionServicesSnapshot;
