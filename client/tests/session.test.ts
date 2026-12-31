@@ -2140,7 +2140,7 @@ test("麦克风：对方说了能接、开关打开、正在查看时才告诉�
   assert.equal(mics().length, sent);
 });
 
-test("选中的麦克风被对方撤回后停止采集并关闭一次，迟到的 ready 不自动重开，需重新选择", () => {
+test("Capture stops and closes once when the selected microphone is withdrawn by the peer; a late ready does not auto-reopen and reselection is required", () => {
   for (const revoke of ["noDevice", "unsupported", "preparing"]) {
     const h = sessionHarness();
     const s = h.session;
@@ -2170,7 +2170,7 @@ test("选中的麦克风被对方撤回后停止采集并关闭一次，迟到�
     assert.deepEqual(capture, ["start:usb-mic", "stop"]);
     assert.deepEqual(mics(), [true, false]);
 
-    // 迟到的 ready 不能沿用已撤回的选择，也不再通知对方。
+    // A late ready must not reuse the withdrawn selection, nor notify the peer again.
     s.onEvent({ type: "mic", state: "ready", detail: null });
     assert.equal(s.micDeviceId, null);
     assert.equal(s.micEnabled, false);
@@ -2178,7 +2178,7 @@ test("选中的麦克风被对方撤回后停止采集并关闭一次，迟到�
     assert.deepEqual(capture, ["start:usb-mic", "stop"]);
     assert.deepEqual(mics(), [true, false]);
 
-    // 重新明确选择后才恢复。
+    // Restore only after selecting again explicitly.
     s.setMicDeviceId("usb-mic");
     s.setMicEnabled(true);
     assert.equal(s.micDeviceId, "usb-mic");
@@ -2188,8 +2188,8 @@ test("选中的麦克风被对方撤回后停止采集并关闭一次，迟到�
   }
 });
 
-test("选中的麦克风在 ready 前被撤回也清掉选择；初始 preparing 握手和默认设备行为不变", () => {
-  // 选中的设备：初始 preparing 握手只发一次打开；还没 ready 就被声明不支持，采集状态没变也要清掉选择。
+test("Selected microphone withdrawn before ready also clears selection; initial preparing handshake and default device behavior unchanged", () => {
+  // Selected device: initial preparing handshake sends open only once; declared unsupported before ready clears selection even if capture state did not change.
   {
     const h = sessionHarness();
     const s = h.session;
@@ -2222,7 +2222,7 @@ test("选中的麦克风在 ready 前被撤回也清掉选择；初始 preparing
     assert.deepEqual(capture, []);
     assert.deepEqual(mics(), [true, false]);
   }
-  // 选中的设备：准备中打开、ready 后按选中的设备开始采集，中间的 noDevice/preparing 不撤销初始握手。
+  // Selected device: opens while preparing and starts capturing with the selected device after ready; intermediate noDevice/preparing does not revoke the initial handshake.
   {
     const h = sessionHarness();
     const s = h.session;
@@ -2250,7 +2250,7 @@ test("选中的麦克风在 ready 前被撤回也清掉选择；初始 preparing
     assert.deepEqual(capture, ["start:usb-mic"]);
     assert.deepEqual(mics(), [true]);
   }
-  // 默认设备：ready 采集时对方 noDevice，恢复 ready 后自动继续，行为不变。
+  // Default device: peer sends noDevice while capturing on ready; auto-resumes after returning to ready, behavior unchanged.
   {
     const h = sessionHarness();
     const s = h.session;
