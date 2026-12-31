@@ -11,6 +11,9 @@ export VITE_RETE_HOME=1
 export VITE_RETE_LOCAL_HISTORY=1
 export VITE_RETE_PALETTE=1
 export VITE_RETE_TOOLBAR=1
+# Enable read-only color mode diagnostics for preview unless explicitly set.
+export VITE_RETE_COLOR_MODE="${VITE_RETE_COLOR_MODE-1}"
+export VITE_RETE_COLOR_MODE_POLICY="${VITE_RETE_COLOR_MODE_POLICY-allow}"
 export VITE_RETE_MINIMAP=1
 export VITE_RETE_LOCAL_POWER=1
 export VITE_RETE_WORKSPACE_LAYOUT=1
