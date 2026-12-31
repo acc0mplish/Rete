@@ -73,18 +73,35 @@ fn input_report(mut status: Privacy, required: bool) -> Privacy {
 }
 
 // dispatch emits ReleaseHeld only for a ticket that was admitted and then
-// lost. With no ticket, the caller releases input held from an earlier batch
-// before dispatching, and lets dispatch forward only unplugs.
-fn release_before_dispatch(
-    ticket: Option<&ProtectedInput>,
-    gamepad_active: bool,
-    state: PrivacyState,
-    events: &[InputEvent],
-) -> bool {
-    ticket.is_none()
-        && (gamepad_active
-            || state == PrivacyState::On
-            || events.contains(&InputEvent::ReleaseAll))
+// lost. With no ticket, the caller still releases input an earlier batch may
+// have left held, unless a lost epoch or in-flight release already did so.
+fn release_before_dispatch(ticket: Option<&ProtectedInput>, already_released: bool) -> bool {
+    ticket.is_none() && !already_released
+}
+
+// Remember only a confirmed On epoch. Any withdrawal of confirmed protection
+// releases held input once, even if the status did not advance the epoch.
+fn observed_input_epoch(previous: Option<u64>, status: &Privacy) -> (Option<u64>, bool) {
+    if status.state != PrivacyState::On {
+        return (None, previous.is_some());
+    }
+    let lost = previous.is_some_and(|epoch| epoch != status.input_epoch);
+    (Some(status.input_epoch), lost)
+}
+
+// A closed channel forgets the remembered epoch so a stale On never survives,
+// and never releases twice within the same dispatch.
+fn input_epoch_transition(
+    previous: Option<u64>,
+    status: &Privacy,
+    channel_closed: bool,
+    already_released: bool,
+) -> (Option<u64>, bool) {
+    if channel_closed {
+        return (None, !already_released);
+    }
+    let (epoch, lost) = observed_input_epoch(previous, status);
+    (epoch, lost && !already_released)
 }
 
 impl Desktop {
@@ -111,14 +128,19 @@ impl Desktop {
         Ok(())
     }
 
-    fn observe_input_epoch(&mut self, epoch: u64) {
-        if self
-            .input_epoch
-            .replace(epoch)
-            .is_some_and(|previous| previous != epoch)
-        {
+    fn observe_input_epoch(
+        &mut self,
+        status: &Privacy,
+        channel_closed: bool,
+        already_released: bool,
+    ) -> bool {
+        let (epoch, release) =
+            input_epoch_transition(self.input_epoch, status, channel_closed, already_released);
+        self.input_epoch = epoch;
+        if release {
             self.release_protected_input();
         }
+        release
     }
 
     pub(super) fn release_protected_gamepads(&mut self) {
@@ -135,13 +157,17 @@ impl Desktop {
     }
 
     pub(super) fn refresh_input_protection(&mut self) -> Result<()> {
+        self.refresh_input_protection_after(false)
+    }
+
+    fn refresh_input_protection_after(&mut self, already_released: bool) -> Result<()> {
         self.refresh_mic_protection()?;
         self.reconcile_clipboard();
         if self.requires_input_protection() {
             let mut status = self.privacy_changes.borrow().clone();
-            self.observe_input_epoch(status.input_epoch);
-            if self.privacy_changes.has_changed().is_err() {
-                self.release_protected_input();
+            let closed = self.privacy_changes.has_changed().is_err();
+            self.observe_input_epoch(&status, closed, already_released);
+            if closed {
                 status.state = PrivacyState::Unavailable;
             }
             self.send_privacy(status, true)?;
@@ -154,18 +180,15 @@ impl Desktop {
     pub(super) fn deliver_input(&mut self, mut events: Vec<InputEvent>) -> Result<()> {
         let protection = if self.requires_input_protection() {
             let status = self.privacy_changes.borrow().clone();
-            self.observe_input_epoch(status.input_epoch);
+            let mut released = self.observe_input_epoch(&status, false, false);
             let ticket = admit_input(&self.privacy_changes, &status);
-            if release_before_dispatch(
-                ticket.as_ref(),
-                self.protected_gamepad_active,
-                status.state,
-                &events,
-            ) {
+            if release_before_dispatch(ticket.as_ref(), released) {
                 self.release_protected_input();
+                released = true;
             }
             let admitted = protection_cleanup::dispatch(&events, ticket.as_ref(), |action| {
                 let Action::Gamepad(event) = action else {
+                    released = true;
                     return self.release_protected_input();
                 };
                 self.gamepads.handle(std::slice::from_ref(event));
@@ -176,7 +199,7 @@ impl Desktop {
                 }
             });
             if !admitted {
-                return self.refresh_input_protection();
+                return self.refresh_input_protection_after(released);
             }
             ticket
         } else {

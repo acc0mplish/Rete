@@ -115,34 +115,40 @@ fn denied_batch_only_dispatches_each_requested_unplug() {
 fn caller_dispatch(
     events: &[InputEvent],
     ticket: Option<&ProtectedInput>,
-    gamepad_active: bool,
-    state: PrivacyState,
-) -> (bool, Vec<InputEvent>) {
+    already_released: bool,
+) -> (bool, Vec<InputEvent>, bool) {
     let mut sent = Vec::new();
-    if release_before_dispatch(ticket, gamepad_active, state, events) {
+    let mut released = already_released;
+    if release_before_dispatch(ticket, released) {
         sent.push(InputEvent::ReleaseAll);
+        released = true;
     }
     let admitted = protection_cleanup::dispatch(events, ticket, |action| match action {
-        Action::ReleaseHeld => sent.push(InputEvent::ReleaseAll),
+        Action::ReleaseHeld => {
+            released = true;
+            sent.push(InputEvent::ReleaseAll);
+        }
         Action::Gamepad(event) => sent.push(event.clone()),
     });
-    (admitted, sent)
+    (admitted, sent, released)
+}
+
+fn releases(sent: &[InputEvent]) -> usize {
+    sent.iter()
+        .filter(|event| matches!(event, InputEvent::ReleaseAll))
+        .count()
 }
 
 #[test]
 fn missing_ticket_releases_held_input_once_before_dispatch() {
     let events = [pressed(0), InputEvent::GamepadRemoved { pad: 1 }];
-    for (gamepad_active, state) in [
-        (true, PrivacyState::Off),
-        (false, PrivacyState::On),
-    ] {
-        let (admitted, sent) = caller_dispatch(&events, None, gamepad_active, state);
-        assert!(!admitted);
-        assert_eq!(
-            sent,
-            [InputEvent::ReleaseAll, InputEvent::GamepadRemoved { pad: 1 }]
-        );
-    }
+    let (admitted, sent, released) = caller_dispatch(&events, None, false);
+    assert!(!admitted);
+    assert!(released);
+    assert_eq!(
+        sent,
+        [InputEvent::ReleaseAll, InputEvent::GamepadRemoved { pad: 1 }]
+    );
 }
 
 #[test]
@@ -153,7 +159,7 @@ fn missing_ticket_honors_release_all_once_without_duplicate_cleanup() {
         InputEvent::GamepadRemoved { pad: 1 },
         pressed(2),
     ];
-    let (admitted, sent) = caller_dispatch(&events, None, false, PrivacyState::Off);
+    let (admitted, sent, _) = caller_dispatch(&events, None, false);
     assert!(!admitted);
     assert_eq!(
         sent,
@@ -162,11 +168,14 @@ fn missing_ticket_honors_release_all_once_without_duplicate_cleanup() {
 }
 
 #[test]
-fn missing_ticket_without_held_input_skips_release() {
+fn missing_ticket_after_local_stop_releases_held_input_once() {
     let events = [pressed(0), InputEvent::GamepadRemoved { pad: 1 }];
-    let (admitted, sent) = caller_dispatch(&events, None, false, PrivacyState::Off);
+    let (admitted, sent, _) = caller_dispatch(&events, None, false);
     assert!(!admitted);
-    assert_eq!(sent, [InputEvent::GamepadRemoved { pad: 1 }]);
+    assert_eq!(
+        sent,
+        [InputEvent::ReleaseAll, InputEvent::GamepadRemoved { pad: 1 }]
+    );
 }
 
 #[test]
@@ -178,13 +187,148 @@ fn stale_ticket_releases_once_when_lost_before_dispatch() {
         update_input_protection(old, status(PrivacyState::ScreenOnly));
     });
     let events = [pressed(0), InputEvent::GamepadRemoved { pad: 1 }];
-    let (admitted, sent) =
-        caller_dispatch(&events, Some(&ticket), true, PrivacyState::ScreenOnly);
+    let (admitted, sent, released) = caller_dispatch(&events, Some(&ticket), false);
     assert!(!admitted);
+    assert!(released);
     assert_eq!(
         sent,
         [InputEvent::ReleaseAll, InputEvent::GamepadRemoved { pad: 1 }]
     );
+}
+
+#[test]
+fn withdrawn_epoch_and_missing_ticket_release_once_in_one_dispatch() {
+    let mut withdrawn = status(PrivacyState::Off);
+    withdrawn.input_epoch = 1;
+    let (epoch, released) = input_epoch_transition(Some(0), &withdrawn, false, false);
+    assert_eq!(epoch, None);
+    assert!(released);
+
+    let events = [pressed(0), InputEvent::GamepadRemoved { pad: 1 }];
+    let (admitted, sent, already_released) = caller_dispatch(&events, None, released);
+    assert!(!admitted);
+    assert!(already_released);
+    assert_eq!(releases(&sent), 0);
+    assert_eq!(sent, [InputEvent::GamepadRemoved { pad: 1 }]);
+    assert_eq!(releases(&sent) + usize::from(released), 1);
+}
+
+#[test]
+fn closed_channel_forgets_epoch_and_releases_at_most_once() {
+    let on = status(PrivacyState::On);
+    assert_eq!(
+        input_epoch_transition(Some(4), &on, true, false),
+        (None, true)
+    );
+    assert_eq!(
+        input_epoch_transition(Some(4), &on, true, true),
+        (None, false)
+    );
+    assert_eq!(input_epoch_transition(None, &on, true, false), (None, true));
+    assert_eq!(observed_input_epoch(None, &on), (Some(0), false));
+}
+
+#[test]
+fn late_withdrawal_during_dispatch_is_not_released_again_on_refresh() {
+    let snapshot = status(PrivacyState::On);
+    let (sender, changes) = watch::channel(snapshot.clone());
+    let ticket = admit_input(&changes, &snapshot).unwrap();
+    let events = [pressed(0), InputEvent::GamepadRemoved { pad: 1 }];
+    let mut sent = Vec::new();
+    let mut released = false;
+    let admitted = protection_cleanup::dispatch(&events, Some(&ticket), |action| match action {
+        Action::Gamepad(event) => {
+            sent.push(event.clone());
+            sender.send_modify(|old| {
+                update_input_protection(old, status(PrivacyState::ScreenOnly));
+            });
+        }
+        Action::ReleaseHeld => {
+            released = true;
+            sent.push(InputEvent::ReleaseAll);
+        }
+    });
+    assert!(!admitted);
+    assert!(released);
+    assert_eq!(releases(&sent), 1);
+
+    let current = changes.borrow().clone();
+    let (epoch, refresh_release) = input_epoch_transition(Some(0), &current, false, released);
+    assert_eq!(epoch, None);
+    assert!(!refresh_release);
+    assert_eq!(releases(&sent) + usize::from(refresh_release), 1);
+}
+
+#[test]
+fn stale_ticket_cleanup_runs_for_desktop_only_input_and_blocks_reuse() {
+    let snapshot = status(PrivacyState::On);
+    let (sender, changes) = watch::channel(snapshot.clone());
+    let stale = admit_input(&changes, &snapshot).unwrap();
+    sender.send_modify(|old| {
+        update_input_protection(old, status(PrivacyState::Off));
+    });
+    sender.send_modify(|old| {
+        update_input_protection(old, status(PrivacyState::On));
+    });
+
+    let mut releases = 0;
+    let admitted = protection_cleanup::dispatch(
+        &[InputEvent::Text { text: "sample".into() }],
+        Some(&stale),
+        |action| {
+            assert!(matches!(action, Action::ReleaseHeld));
+            releases += 1;
+        },
+    );
+    assert!(!admitted);
+    assert_eq!(releases, 1);
+
+    let fresh = {
+        let current = changes.borrow().clone();
+        admit_input(&changes, &current).unwrap()
+    };
+    let mut fresh_releases = 0;
+    let admitted = protection_cleanup::dispatch(
+        &[InputEvent::Text { text: "sample".into() }],
+        Some(&fresh),
+        |action| {
+            assert!(matches!(action, Action::ReleaseHeld));
+            fresh_releases += 1;
+        },
+    );
+    assert!(admitted);
+    assert_eq!(fresh_releases, 0);
+}
+
+#[test]
+fn observing_withdrawn_or_restored_protection_releases_once() {
+    let on = status(PrivacyState::On);
+    let (epoch, released) = observed_input_epoch(None, &on);
+    assert_eq!(epoch, Some(0));
+    assert!(!released);
+
+    let off = status(PrivacyState::Off);
+    let (epoch, released) = observed_input_epoch(epoch, &off);
+    assert_eq!(epoch, None);
+    assert!(released);
+
+    let (epoch, released) = observed_input_epoch(epoch, &off);
+    assert_eq!(epoch, None);
+    assert!(!released);
+
+    let mut restored = status(PrivacyState::On);
+    restored.input_epoch = 1;
+    let (epoch, released) = observed_input_epoch(Some(0), &restored);
+    assert_eq!(epoch, Some(1));
+    assert!(released);
+
+    let (epoch, released) = observed_input_epoch(epoch, &restored);
+    assert_eq!(epoch, Some(1));
+    assert!(!released);
+
+    let (epoch, released) = observed_input_epoch(None, &restored);
+    assert_eq!(epoch, Some(1));
+    assert!(!released);
 }
 
 #[test]
