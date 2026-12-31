@@ -332,6 +332,126 @@ fn observing_withdrawn_or_restored_protection_releases_once() {
 }
 
 #[test]
+fn repeated_denials_and_refreshes_release_once_until_fresh_admission() {
+    let snapshot = status(PrivacyState::On);
+    let (sender, changes) = watch::channel(snapshot.clone());
+    let mut cleanup = InputCleanup::default();
+    let mut epoch = None;
+
+    let ticket = admit_input(&changes, &snapshot).unwrap();
+    let (next, released) = cleanup.observe(epoch, &snapshot, false, false);
+    epoch = next;
+    assert!(!released);
+    assert!(!cleanup.missing_ticket(Some(&ticket), released));
+    cleanup.admitted();
+    assert_eq!(epoch, Some(0));
+
+    sender.send_modify(|old| {
+        update_input_protection(old, status(PrivacyState::Off));
+    });
+    let withdrawn = changes.borrow().clone();
+    let (next, released) = cleanup.observe(epoch, &withdrawn, false, false);
+    epoch = next;
+    assert!(released);
+    assert!(!cleanup.missing_ticket(None, released));
+    assert_eq!(epoch, None);
+
+    for _ in 0..3 {
+        let denied = changes.borrow().clone();
+        let (next, released) = cleanup.observe(epoch, &denied, false, false);
+        epoch = next;
+        assert!(!released);
+        assert!(!cleanup.missing_ticket(None, released));
+    }
+    for _ in 0..3 {
+        let (next, released) = cleanup.observe(epoch, &snapshot, true, false);
+        epoch = next;
+        assert!(!released);
+        assert!(!cleanup.missing_ticket(None, released));
+    }
+
+    sender.send_modify(|old| {
+        update_input_protection(old, status(PrivacyState::On));
+    });
+    let current = changes.borrow().clone();
+    assert_eq!(current.state, PrivacyState::On);
+    let fresh = admit_input(&changes, &current).unwrap();
+    let (next, released) = cleanup.observe(epoch, &current, false, false);
+    epoch = next;
+    assert!(!released);
+    assert!(!cleanup.missing_ticket(Some(&fresh), released));
+    cleanup.admitted();
+
+    sender.send_modify(|old| {
+        update_input_protection(old, status(PrivacyState::Off));
+    });
+    let withdrawn_again = changes.borrow().clone();
+    let (next, released) = cleanup.observe(epoch, &withdrawn_again, false, false);
+    assert!(released);
+    assert_eq!(next, None);
+    assert!(!cleanup.missing_ticket(None, released));
+}
+
+#[test]
+fn closed_channel_release_is_tracked_and_unprotected_control_resets_it() {
+    let on = status(PrivacyState::On);
+    let mut cleanup = InputCleanup::default();
+    let (epoch, released) = cleanup.observe(Some(0), &on, true, false);
+    assert_eq!((epoch, released), (None, true));
+    for _ in 0..2 {
+        let (epoch, released) = cleanup.observe(Some(0), &on, true, false);
+        assert_eq!((epoch, released), (None, false));
+    }
+    assert!(!cleanup.missing_ticket(None, false));
+
+    cleanup.unprotected();
+    assert!(cleanup.missing_ticket(None, false));
+    assert!(!cleanup.missing_ticket(None, false));
+}
+
+#[test]
+fn epoch_change_releases_once_with_cleanup_and_stale_ticket_stays_clean() {
+    let snapshot = status(PrivacyState::On);
+    let (sender, changes) = watch::channel(snapshot.clone());
+    let mut cleanup = InputCleanup::default();
+    let (epoch, released) = cleanup.observe(None, &snapshot, false, false);
+    assert_eq!((epoch, released), (Some(0), false));
+    let ticket = admit_input(&changes, &snapshot).unwrap();
+    assert!(protection_cleanup::dispatch(&[pressed(0)], Some(&ticket), |_| {}));
+    cleanup.admitted();
+
+    sender.send_modify(|old| {
+        update_input_protection(old, status(PrivacyState::ScreenOnly));
+    });
+    sender.send_modify(|old| {
+        update_input_protection(old, status(PrivacyState::On));
+    });
+    let changed = changes.borrow().clone();
+    let (next, released) = cleanup.observe(epoch, &changed, false, false);
+    assert!(next.is_some());
+    assert_eq!(next, Some(changed.input_epoch));
+    assert!(released);
+    assert!(!cleanup.missing_ticket(None, released));
+    let (_, released) = cleanup.observe(next, &changed, false, false);
+    assert!(!released);
+
+    let fresh = admit_input(&changes, &changed).unwrap();
+    sender.send_modify(|old| {
+        update_input_protection(old, status(PrivacyState::ScreenOnly));
+    });
+    let mut held_releases = 0;
+    let admitted = protection_cleanup::dispatch(&[pressed(1)], Some(&fresh), |action| {
+        if matches!(action, Action::ReleaseHeld) {
+            cleanup.released_here();
+            held_releases += 1;
+        }
+    });
+    assert!(!admitted);
+    assert_eq!(held_releases, 1);
+    assert!(!cleanup.missing_ticket(None, false));
+}
+
+#[test]
 fn loss_during_gamepad_write_requires_release_and_keeps_later_unplugs() {
     for trailing in [false, true] {
         let snapshot = status(PrivacyState::On);
