@@ -29,7 +29,7 @@ const { output } = await build({
       `;
     },
   }],
-  build: { write: false, rolldownOptions: {
+  build: { assetsInlineLimit: () => true, write: false, rolldownOptions: {
     input: "virtual:support-fixture", output: { codeSplitting: false },
   } },
 });
