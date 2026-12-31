@@ -56,6 +56,8 @@ async function verifySidebar(page) {
   let st = await resize(1240);
   assert.ok(st && !st.collapsed, `1240px #rete-side-scroll should be expanded: ${JSON.stringify(st)}`);
   const navIds = ['home', 'devices', 'multiview', 'sessions', 'terminal', 'support', 'history', 'modules'];
+  for (const hidden of ['title-lock', 'client-nav-otp-vault', 'tailscale-accounts'])
+    assert.equal(await page.getByTestId(hidden).count(), 0, `web should lack ${hidden}`);
   for (const id of navIds) {
     const navButton = page.getByTestId(`client-nav-${id}`);
     await navButton.waitFor({ state: 'visible', timeout: 10000 });
@@ -73,6 +75,21 @@ async function verifySidebar(page) {
     }
     if (id === 'multiview') await page.getByTestId('quad-desktop-workspace').waitFor({ state: 'visible', timeout: 10000 });
     if (id === 'terminal') await page.getByTestId('quad-terminal-workspace').waitFor({ state: 'visible', timeout: 10000 });
+    if (id === 'terminal' || id === 'multiview') for (const n of [1, 2, 4]) {
+      await page.getByTestId((id === 'terminal' ? 'terminal-layout-' : 'desktop-split-') + n).click();
+      await nextFrames(page);
+      assert.equal(await page.locator('.split-pane').count(), n, `${id} layout ${n} should render ${n} split panes`);
+    }
+    if (id === 'modules') await page.getByTestId('module-catalog').waitFor({ state: 'visible', timeout: 10000 });
+    if (id === 'support') {
+      await page.getByTestId('open-customer-portal-from-desk').click();
+      await page.getByTestId('customer-support-portal').waitFor({ state: 'visible', timeout: 10000 });
+      await page.getByTestId('open-customer-client').first().click();
+      await page.getByTestId('customer-client-view').waitFor({ state: 'visible', timeout: 10000 });
+      assert.ok(await page.getByTestId('customer-client-copy-code').isDisabled(), 'customer copy code should be disabled');
+      await page.getByTestId('customer-return-support').click();
+      await page.getByTestId('customer-support-portal').waitFor({ state: 'visible', timeout: 10000 });
+    }
   }
   for (const [testid, pageName] of [['client-sidebar-support-portal', 'portal'], ['client-sidebar-customer-client', 'customer']]) {
     const button = page.getByTestId(testid);
