@@ -51,7 +51,9 @@ test("SessionView wires current session providers and separate OCR/print tool en
   assert.match(view, /const SessionPrintTool = loadSessionPrint && lazy\(loadSessionPrint\);/);
   assert.match(view, /const ocrToolAvailable = sessionOcrEntryVisible\(!!loadOcrEntry, BUILD_PROFILE\);/);
   assert.match(view, /const printToolAvailable = sessionPrintEntryVisible\(!!loadSessionPrint, BUILD_PROFILE\);/);
-  assert.match(view, /<ScreenOcrTool key=\{toolKey\} \{\.\.\.ocrBinding\} lang=\{lang\} \/>/);
+  assert.match(view, /const ocrKey = `\$\{toolKey\}\\u0000\$\{screenInstanceKey\(s\.surfaceEpoch\)\}`;/);
+  assert.match(view, /<ScreenOcrTool key=\{ocrKey\} \{\.\.\.ocrBinding\} lang=\{lang\} \/>/);
+  assert.match(view, /const ocrBinding = sessionOcrBindingFor\(ocr \?\? \(liveSurface \? matchedServices\?\.ocr : undefined\), s\.id\);/);
   assert.match(view, /<SessionPrintTool key=\{toolKey\} lang=\{lang\} context=\{print\.context\} load=\{print\.load\} sink=\{print\.sink\} \/>/);
   assert.match(view, /if \(!live && \(menu === "ocr" \|\| menu === "print"\)\) setMenu\(null\);/);
   assert.doesNotMatch(view, /createSyntheticCaptureCapability|createMinimapApproval\(/, "SessionView must not fabricate approvals");
