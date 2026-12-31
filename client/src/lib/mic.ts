@@ -28,6 +28,8 @@ export class MicCapture {
   private node: AudioWorkletNode | null = null;
   /** 等待中的“选中设备被移除”监听；停止或换设备时清理 */
   private unwatch: (() => void) | null = null;
+  /** 当前轨道 ended 监听的清理函数；停止时移除 */
+  private untrack: (() => void) | null = null;
   /** 把采集到的声音接到 Worker 上；null = 停止 */
   private readonly attach: (port: MessagePort | null) => void;
 
@@ -43,6 +45,8 @@ export class MicCapture {
    *  失败时抛出 MicError；中途被 stop 了就什么也不做 */
   async start(deviceId?: string | null): Promise<void> {
     if (this.running) return;
+    // 没有在运行但可能有一次启动还挂在 await 上：取消旧尝试，旧尝试的 catch 不会再碰新状态
+    this.stop();
     const gen = ++this.gen;
     if (!navigator.mediaDevices?.getUserMedia || typeof AudioWorkletNode === "undefined" || typeof AudioContext === "undefined") {
       throw "unsupported" satisfies MicError;
@@ -66,17 +70,37 @@ export class MicCapture {
     if (selected !== null && !verifySelectedTrack(stream, "audio", selected)) {
       throw "noDevice" satisfies MicError;
     }
-    // 不指定采样率：有的浏览器不允许把麦克风接到采样率不一样的 AudioContext 上，换成 48 kHz 由音频线程做
-    let ctx: AudioContext | undefined;
+    // stream / ctx / 监听都在 await addModule 之前就归本次启动所有：pending 期间 stop() 或轨道 ended 能立即释放
     try {
-      ctx = new AudioContext({ latencyHint: "interactive" });
+      this.stream = stream;
+      // 不指定采样率：有的浏览器不允许把麦克风接到采样率不一样的 AudioContext 上，换成 48 kHz 由音频线程做
+      const ctx = new AudioContext({ latencyHint: "interactive" });
+      this.ctx = ctx;
+      const track = stream.getAudioTracks()[0];
+      if (track) {
+        const onEnded = () => {
+          if (gen !== this.gen) return;
+          this.stop();
+          this.onEnded?.("noDevice");
+        };
+        track.addEventListener("ended", onEnded);
+        this.untrack = () => track.removeEventListener("ended", onEnded);
+      }
+      if (selected !== null) {
+        this.unwatch = watchDeviceRemoval("audio", selected, () => {
+          if (gen !== this.gen) return;
+          this.stop();
+          this.onEnded?.("noDevice");
+        });
+      }
       await ctx.audioWorklet.addModule(workletUrl);
-      if (gen !== this.gen) throw new Error("stopped");
+      if (gen !== this.gen) return;
       const node = new AudioWorkletNode(ctx, "rete-mic", {
         numberOfInputs: 1,
         numberOfOutputs: 1,
         outputChannelCount: [1],
       });
+      this.node = node;
       ctx.createMediaStreamSource(stream).connect(node);
       // 输出的是静音：接上扬声器只是为了让音频线程一直处理它
       node.connect(ctx.destination);
@@ -88,31 +112,20 @@ export class MicCapture {
       };
       node.port.postMessage({ port: pipe.port2 } satisfies MicControl, [pipe.port2]);
       this.attach(pipe.port1);
-      this.stream = stream;
-      this.ctx = ctx;
-      this.node = node;
-      this.unwatch = selected === null ? null : watchDeviceRemoval("audio", selected, () => {
-        if (gen !== this.gen) return;
-        this.stop();
-        this.onEnded?.("noDevice");
-      });
       void ctx.resume().catch(() => {});
     } catch (e) {
-      stopStreamTracks(stream);
-      void ctx?.close().catch(() => {});
+      // 旧尝试的失败已经由 stop() 或新尝试接管，不能再清理当前资源
       if (gen !== this.gen) return;
+      this.stop();
       console.warn("can't start the microphone", e);
       throw "failed" satisfies MicError;
     }
-    stream.getAudioTracks()[0]?.addEventListener("ended", () => {
-      if (gen !== this.gen) return;
-      this.stop();
-      this.onEnded?.("noDevice");
-    });
   }
 
   stop() {
     this.gen++;
+    this.untrack?.();
+    this.untrack = null;
     this.unwatch?.();
     this.unwatch = null;
     if (this.node) {
@@ -121,9 +134,15 @@ export class MicCapture {
       this.node.disconnect();
       this.node = null;
     }
-    void this.ctx?.close().catch(() => {});
-    this.ctx = null;
-    for (const t of this.stream?.getTracks() ?? []) t.stop();
-    this.stream = null;
+    if (this.ctx) {
+      const ctx = this.ctx;
+      this.ctx = null;
+      void ctx.close().catch(() => {});
+    }
+    if (this.stream) {
+      const stream = this.stream;
+      this.stream = null;
+      stopStreamTracks(stream);
+    }
   }
 }

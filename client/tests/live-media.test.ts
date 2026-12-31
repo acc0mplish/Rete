@@ -603,3 +603,124 @@ test("camera selected track ending while live stops everything and clears the li
   assert.equal(md.listenerCount(), 0);
   assert.equal(attached[attached.length - 1][1], null);
 });
+
+// ---------- 麦克风：worklet 模块加载挂起 ----------
+
+function deferAudioWorklet() {
+  let resolveModule!: () => void;
+  let signalStarted!: () => void;
+  const moduleGate = new Promise<void>((resolve) => {
+    resolveModule = resolve;
+  });
+  const moduleStarted = new Promise<void>((resolve) => {
+    signalStarted = resolve;
+  });
+  const previous = (globalThis as Record<string, unknown>).AudioContext;
+  class DeferredAudioContext extends FakeAudioContext {
+    constructor() {
+      super();
+      this.audioWorklet.addModule = () => {
+        signalStarted();
+        return moduleGate;
+      };
+    }
+  }
+  (globalThis as Record<string, unknown>).AudioContext = DeferredAudioContext;
+  return {
+    started: moduleStarted,
+    resolve: () => resolveModule(),
+    restore: () => {
+      (globalThis as Record<string, unknown>).AudioContext = previous;
+    },
+  };
+}
+
+test("mic stop while audioWorklet.addModule is pending releases capture immediately and never attaches", async () => {
+  const track = new FakeTrack("audio", { deviceId: "default" });
+  md.gum = async () => fakeStream([track]);
+  const ports: Array<MessagePort | null> = [];
+  const mic = new MicCapture((port) => ports.push(port));
+  const ended: MicError[] = [];
+  mic.onEnded = (error) => ended.push(error);
+  const worklet = deferAudioWorklet();
+  let pending: Promise<void> | undefined;
+  try {
+    pending = mic.start();
+    await worklet.started;
+    assert.equal(track.stopCount, 0, "capture is held while the worklet loads");
+
+    mic.stop();
+
+    // 还没让 addModule 完成：轨道必须已经停掉
+    assert.equal(track.stopCount, 1);
+    assert.equal(mic.running, false);
+    assert.equal(md.listenerCount(), 0);
+    assert.equal(ports.filter((port) => port !== null).length, 0);
+    assert.deepEqual(ended, []);
+
+    worklet.resolve();
+    await pending;
+    await flush();
+
+    // 模块加载完成后也不能再接到旧的采集上
+    assert.ok(track.stopCount >= 1);
+    assert.equal(mic.running, false);
+    assert.equal(md.listenerCount(), 0);
+    assert.equal(ports.filter((port) => port !== null).length, 0);
+    assert.deepEqual(ended, []);
+  } finally {
+    mic.stop();
+    worklet.resolve();
+    await pending?.catch(() => {});
+    await flush();
+    worklet.restore();
+  }
+});
+
+test("mic selected track ending while audioWorklet.addModule is pending releases immediately, reports noDevice once, and never attaches", async () => {
+  md.devices = [{ kind: "audioinput", deviceId: "mic-1" }];
+  const track = new FakeTrack("audio", { deviceId: "mic-1" });
+  md.gum = async () => fakeStream([track]);
+  const ports: Array<MessagePort | null> = [];
+  const mic = new MicCapture((port) => ports.push(port));
+  const ended: MicError[] = [];
+  mic.onEnded = (error) => ended.push(error);
+  const worklet = deferAudioWorklet();
+  let pending: Promise<void> | undefined;
+  try {
+    pending = mic.start("mic-1");
+    await worklet.started;
+
+    track.emit("ended");
+
+    // 还没让 addModule 完成：立即释放、通知一次
+    assert.equal(track.stopCount, 1);
+    assert.equal(mic.running, false);
+    assert.equal(md.listenerCount(), 0);
+    assert.equal(ports.filter((port) => port !== null).length, 0);
+    assert.deepEqual(ended, ["noDevice"]);
+
+    worklet.resolve();
+    await pending;
+    await flush();
+
+    // 模块加载完成后依旧不连接
+    assert.ok(track.stopCount >= 1);
+    assert.equal(mic.running, false);
+    assert.equal(md.listenerCount(), 0);
+    assert.equal(ports.filter((port) => port !== null).length, 0);
+    assert.deepEqual(ended, ["noDevice"]);
+
+    // 再触发一次 ended 也不能重复通知
+    track.emit("ended");
+    await flush();
+    assert.deepEqual(ended, ["noDevice"]);
+    assert.equal(ports.filter((port) => port !== null).length, 0);
+  } finally {
+    mic.stop();
+    worklet.resolve();
+    await pending?.catch(() => {});
+    await flush();
+    worklet.restore();
+  }
+});
