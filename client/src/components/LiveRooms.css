@@ -406,6 +406,186 @@
   min-width: 0;
 }
 
+.live-rooms-control {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.24));
+  border-radius: 10px;
+  background: var(--surface-strong, rgba(127, 127, 127, 0.06));
+}
+
+.live-rooms-control-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.live-rooms-control-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.live-rooms-control-heading h4 {
+  margin: 0;
+}
+
+.live-rooms-control-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  min-width: 0;
+  max-width: 100%;
+  padding: 6px 9px;
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.28));
+  border-radius: 8px;
+  font-size: 0.82rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.live-rooms-control-status strong {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.live-rooms-control-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.live-rooms-requests-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.live-rooms-requests-title {
+  margin: 0;
+  font-size: 0.8rem;
+  font-weight: 600;
+  opacity: 0.85;
+}
+
+.live-rooms-requests {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.live-rooms-request {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 8px;
+  min-width: 0;
+  padding: 7px 9px;
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.2));
+  border-radius: 8px;
+}
+
+.live-rooms-request-name {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 0.86rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.live-rooms-request-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.live-rooms-board-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.live-rooms-board {
+  position: relative;
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 130px;
+  aspect-ratio: 16 / 9;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.38));
+  border-radius: 10px;
+  background-color: var(--surface, rgba(127, 127, 127, 0.05));
+  background-image:
+    linear-gradient(to right, rgba(127, 127, 127, 0.16) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(127, 127, 127, 0.16) 1px, transparent 1px);
+  background-size: 10% 10%;
+  color: inherit;
+  font: inherit;
+  cursor: crosshair;
+  touch-action: manipulation;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.live-rooms-board:hover:not(:disabled) {
+  border-color: var(--accent, #3b82f6);
+}
+
+.live-rooms-board:focus-visible {
+  outline: 2px solid var(--accent, #3b82f6);
+  outline-offset: 2px;
+}
+
+.live-rooms-board:disabled {
+  cursor: default;
+  opacity: 0.9;
+}
+
+.live-rooms-board-dot {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  border-radius: 50%;
+  border: 2px solid var(--accent-text, #fff);
+  background: var(--accent, #3b82f6);
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.35);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.live-rooms-board-readout {
+  font-variant-numeric: tabular-nums;
+}
+
 .live-rooms-messages {
   min-width: 0;
   max-height: 280px;
@@ -494,9 +674,23 @@
 
   .live-rooms-room-actions,
   .live-rooms-member-actions,
-  .live-rooms-invite-row {
+  .live-rooms-invite-row,
+  .live-rooms-control-actions,
+  .live-rooms-request,
+  .live-rooms-request-actions {
     flex-direction: column;
     align-items: stretch;
+  }
+
+  .live-rooms-control-actions,
+  .live-rooms-control-actions .live-rooms-btn,
+  .live-rooms-request-actions,
+  .live-rooms-request-actions .live-rooms-btn {
+    width: 100%;
+  }
+
+  .live-rooms-board {
+    aspect-ratio: 4 / 3;
   }
 
   .live-rooms-code {

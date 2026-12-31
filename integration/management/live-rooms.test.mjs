@@ -137,12 +137,18 @@ test('authenticated users create, invite, join, chat, leave, and end rooms', () 
   assert.equal(room.expiresAt, h.now() + ROOM_TTL_MS);
   assert.deepEqual(room.members, [{ id: 'user-alice', label: 'Alice', canChat: true }]);
   assert.deepEqual(room.messages, []);
+  assert.equal(room.controllerId, 'user-alice');
+  assert.deepEqual(room.requests, []);
+  assert.equal(room.pointer, null);
   assert.deepEqual(Object.keys(room).sort(), [
+    'controllerId',
     'expiresAt',
     'hostId',
     'id',
     'members',
     'messages',
+    'pointer',
+    'requests',
     'selfId',
     'title',
   ]);
@@ -660,6 +666,8 @@ test('returned room snapshots cannot mutate stored state', () => {
   listed.members.push({ id: 'user-intruder', label: 'Intruder', canChat: true });
   listed.messages[0].text = 'changed';
   listed.messages.push({ id: 'fake', memberId: 'user-intruder', text: 'fake', at: 0 });
+  listed.requests.push('user-bob');
+  listed.controllerId = 'user-bob';
 
   const again = h.rooms(alice, { action: 'list' }).rooms[0];
   assert.equal(again.title, 'Original');
@@ -668,6 +676,239 @@ test('returned room snapshots cannot mutate stored state', () => {
   assert.equal(again.members[0].canChat, true);
   assert.equal(again.messages.length, 1);
   assert.equal(again.messages[0].text, 'hello');
+  assert.deepEqual(again.requests, []);
+  assert.equal(again.controllerId, 'user-alice');
+});
+
+test('host-approved collaborative room control covers requests, grants, deny, reclaim, and cleanup', () => {
+  const h = createHarness();
+  const alice = h.as('alice');
+  const bob = h.as('bob');
+  const carol = h.as('carol');
+  const dave = h.as('dave');
+
+  const room = h.rooms(alice, { action: 'create', title: 'Board' }).room;
+  const inviteBob = h.rooms(alice, { action: 'invite', id: room.id });
+  const inviteCarol = h.rooms(alice, { action: 'invite', id: room.id });
+  h.rooms(bob, { action: 'join', invite: inviteBob.invite });
+  h.rooms(carol, { action: 'join', invite: inviteCarol.invite });
+
+  // Host controls by default and can point; guests cannot point without a grant.
+  const hostPoint = h.rooms(alice, { action: 'point', id: room.id, x: 10, y: 90 });
+  assert.deepEqual(hostPoint.room.pointer, { x: 10, y: 90 });
+  assert.deepEqual(hostPoint.room.requests, []);
+  assert.equal(hostPoint.room.controllerId, 'user-alice');
+  // Pointing is presentation board activity only: chat permissions and messages stay put.
+  assert.deepEqual(hostPoint.room.members.map((m) => m.canChat), [true, false, false]);
+  assert.equal(hostPoint.room.messages.length, 0);
+
+  expectStatus(() => h.rooms(bob, { action: 'point', id: room.id, x: 1, y: 1 }), 403, 'forbidden');
+  // Only the host may grant, deny, or reclaim.
+  expectStatus(
+    () => h.rooms(bob, { action: 'grant-control', id: room.id, memberId: 'user-bob' }),
+    403,
+    'forbidden',
+  );
+  expectStatus(() => h.rooms(bob, { action: 'reclaim-control', id: room.id }), 403, 'forbidden');
+  // Granting without a pending request is refused even for the host.
+  expectStatus(
+    () => h.rooms(alice, { action: 'grant-control', id: room.id, memberId: 'user-bob' }),
+    409,
+    'conflict',
+  );
+  expectStatus(
+    () => h.rooms(alice, { action: 'deny-control', id: room.id, memberId: 'user-bob' }),
+    409,
+    'conflict',
+  );
+  expectStatus(
+    () => h.rooms(alice, { action: 'grant-control', id: room.id, memberId: 'user-dave' }),
+    404,
+    'not_found',
+  );
+
+  // Two guests request; both are pending and deduplicated, and neither controls yet.
+  const bobRequest = h.rooms(bob, { action: 'request-control', id: room.id });
+  assert.deepEqual(bobRequest.room.requests, ['user-bob']);
+  const carolRequest = h.rooms(carol, { action: 'request-control', id: room.id });
+  assert.deepEqual(carolRequest.room.requests, ['user-bob', 'user-carol']);
+  const bobAgain = h.rooms(bob, { action: 'request-control', id: room.id });
+  assert.deepEqual(bobAgain.room.requests, ['user-bob', 'user-carol']);
+  expectStatus(() => h.rooms(bob, { action: 'point', id: room.id, x: 5, y: 5 }), 403, 'forbidden');
+  assert.equal(h.rooms(carol, { action: 'list' }).rooms[0].controllerId, 'user-alice');
+
+  // Host denies Carol's request; only Bob remains pending and still cannot point.
+  const denied = h.rooms(alice, {
+    action: 'deny-control',
+    id: room.id,
+    memberId: 'user-carol',
+  });
+  assert.deepEqual(denied.room.requests, ['user-bob']);
+  assert.equal(denied.room.controllerId, 'user-alice');
+  expectStatus(() => h.rooms(carol, { action: 'point', id: room.id, x: 5, y: 5 }), 403, 'forbidden');
+
+  // Granting after a pending request transfers control, clears the pointer, and
+  // everyone, including Carol, sees the latest approved state.
+  const granted = h.rooms(alice, {
+    action: 'grant-control',
+    id: room.id,
+    memberId: 'user-bob',
+  });
+  assert.equal(granted.room.controllerId, 'user-bob');
+  assert.deepEqual(granted.room.requests, []);
+  assert.equal(granted.room.pointer, null);
+  const carolView = h.rooms(carol, { action: 'list' }).rooms[0];
+  assert.equal(carolView.controllerId, 'user-bob');
+  assert.deepEqual(carolView.requests, []);
+  assert.equal(carolView.pointer, null);
+
+  // The new controller points; previous controller and other guests cannot point.
+  const bobPoint = h.rooms(bob, { action: 'point', id: room.id, x: 0, y: 100 });
+  assert.deepEqual(bobPoint.room.pointer, { x: 0, y: 100 });
+  assert.deepEqual(h.rooms(carol, { action: 'list' }).rooms[0].pointer, { x: 0, y: 100 });
+  expectStatus(
+    () => h.rooms(alice, { action: 'point', id: room.id, x: 50, y: 50 }),
+    403,
+    'forbidden',
+  );
+  expectStatus(() => h.rooms(carol, { action: 'point', id: room.id, x: 50, y: 50 }), 403, 'forbidden');
+
+  // Coordinates are integers from 0 through 100 inclusive.
+  expectStatus(() => h.rooms(bob, { action: 'point', id: room.id, x: -1, y: 0 }), 400, 'bad_request');
+  expectStatus(() => h.rooms(bob, { action: 'point', id: room.id, x: 101, y: 0 }), 400, 'bad_request');
+  expectStatus(() => h.rooms(bob, { action: 'point', id: room.id, x: 0, y: 1.5 }), 400, 'bad_request');
+  expectStatus(() => h.rooms(bob, { action: 'point', id: room.id, x: '1', y: 0 }), 400, 'bad_request');
+  expectStatus(
+    () => h.rooms(bob, { action: 'point', id: room.id, x: 1, y: 2, extra: true }),
+    400,
+    'bad_request',
+  );
+  assert.deepEqual(h.rooms(bob, { action: 'point', id: room.id, x: 100, y: 0 }).room.pointer, {
+    x: 100,
+    y: 0,
+  });
+
+  // A guest cancellation clears their own pending request without touching control.
+  h.rooms(carol, { action: 'request-control', id: room.id });
+  h.rooms(bob, { action: 'point', id: room.id, x: 42, y: 42 });
+  // Bob already controls; requesting again is a conflict, as is host requesting.
+  expectStatus(() => h.rooms(bob, { action: 'request-control', id: room.id }), 409, 'conflict');
+  expectStatus(() => h.rooms(alice, { action: 'request-control', id: room.id }), 409, 'conflict');
+  const carolCancel = h.rooms(carol, { action: 'cancel-control', id: room.id });
+  assert.deepEqual(carolCancel.room.requests, []);
+  assert.equal(carolCancel.room.controllerId, 'user-bob');
+  assert.deepEqual(carolCancel.room.pointer, { x: 42, y: 42 });
+  // Cancelling with nothing pending or controlled is a conflict.
+  expectStatus(() => h.rooms(carol, { action: 'cancel-control', id: room.id }), 409, 'conflict');
+
+  // A guest cancelling their own floor yields it back to the host and clears the pointer.
+  h.rooms(bob, { action: 'point', id: room.id, x: 7, y: 8 });
+  const yielded = h.rooms(bob, { action: 'cancel-control', id: room.id });
+  assert.equal(yielded.room.controllerId, 'user-alice');
+  assert.equal(yielded.room.pointer, null);
+  assert.deepEqual(yielded.room.requests, []);
+  assert.deepEqual(h.rooms(alice, { action: 'point', id: room.id, x: 1, y: 2 }).room.pointer, {
+    x: 1,
+    y: 2,
+  });
+
+  // Reclaim by the host from an active guest controller clears the pointer.
+  h.rooms(carol, { action: 'request-control', id: room.id });
+  h.rooms(alice, { action: 'grant-control', id: room.id, memberId: 'user-carol' });
+  h.rooms(carol, { action: 'point', id: room.id, x: 60, y: 70 });
+  // Reclaim also clears the host's own pointer state.
+  h.rooms(alice, { action: 'reclaim-control', id: room.id });
+  const reclaimed = h.rooms(alice, { action: 'point', id: room.id, x: 33, y: 44 });
+  assert.equal(reclaimed.room.controllerId, 'user-alice');
+  assert.deepEqual(reclaimed.room.pointer, { x: 33, y: 44 });
+  const reclaimedAgain = h.rooms(alice, { action: 'reclaim-control', id: room.id });
+  assert.equal(reclaimedAgain.room.controllerId, 'user-alice');
+  assert.equal(reclaimedAgain.room.pointer, null);
+
+  // Removal: pending request cleared, and control returns to the host with pointer cleared.
+  h.rooms(bob, { action: 'request-control', id: room.id });
+  h.rooms(alice, { action: 'grant-control', id: room.id, memberId: 'user-bob' });
+  h.rooms(bob, { action: 'point', id: room.id, x: 11, y: 22 });
+  h.rooms(carol, { action: 'request-control', id: room.id });
+  const removed = h.rooms(alice, { action: 'remove', id: room.id, memberId: 'user-bob' });
+  assert.equal(removed.room.controllerId, 'user-alice');
+  assert.equal(removed.room.pointer, null);
+  assert.deepEqual(removed.room.requests, ['user-carol']);
+
+  // Removal of a guest who only has a pending request clears that request.
+  const removedPending = h.rooms(alice, { action: 'remove', id: room.id, memberId: 'user-carol' });
+  assert.deepEqual(removedPending.room.requests, []);
+  assert.equal(removedPending.room.controllerId, 'user-alice');
+
+  // Leave: a pending guest leaving clears their request.
+  const room2 = h.rooms(alice, { action: 'create', title: 'Board Two' }).room;
+  const invB = h.rooms(alice, { action: 'invite', id: room2.id });
+  const invC = h.rooms(alice, { action: 'invite', id: room2.id });
+  h.rooms(bob, { action: 'join', invite: invB.invite });
+  h.rooms(carol, { action: 'join', invite: invC.invite });
+  h.rooms(bob, { action: 'request-control', id: room2.id });
+  h.rooms(carol, { action: 'request-control', id: room2.id });
+  h.rooms(bob, { action: 'leave', id: room2.id });
+  assert.deepEqual(h.rooms(alice, { action: 'list' }).rooms.find((r) => r.id === room2.id).requests, [
+    'user-carol',
+  ]);
+
+  // Leave while controlling: control returns to the host and the pointer is cleared.
+  h.rooms(alice, { action: 'grant-control', id: room2.id, memberId: 'user-carol' });
+  h.rooms(carol, { action: 'point', id: room2.id, x: 80, y: 80 });
+  h.rooms(carol, { action: 'leave', id: room2.id });
+  const afterLeave = h.rooms(alice, { action: 'list' }).rooms.find((r) => r.id === room2.id);
+  assert.equal(afterLeave.controllerId, 'user-alice');
+  assert.equal(afterLeave.pointer, null);
+  assert.deepEqual(afterLeave.requests, []);
+
+  // Non-members cannot use any control action.
+  expectStatus(() => h.rooms(dave, { action: 'request-control', id: room2.id }), 404, 'not_found');
+  expectStatus(() => h.rooms(dave, { action: 'cancel-control', id: room2.id }), 404, 'not_found');
+  expectStatus(() => h.rooms(dave, { action: 'point', id: room2.id, x: 1, y: 1 }), 404, 'not_found');
+  expectStatus(() => h.rooms(dave, { action: 'reclaim-control', id: room2.id }), 404, 'not_found');
+
+  // Missing or malformed bodies are rejected.
+  expectStatus(() => h.rooms(alice, { action: 'request-control' }), 400, 'bad_request');
+  expectStatus(() => h.rooms(alice, { action: 'cancel-control' }), 400, 'bad_request');
+  expectStatus(() => h.rooms(alice, { action: 'reclaim-control', id: room2.id, x: 1 }), 400, 'bad_request');
+  expectStatus(
+    () => h.rooms(alice, { action: 'grant-control', id: room2.id }),
+    400,
+    'bad_request',
+  );
+  expectStatus(
+    () => h.rooms(alice, { action: 'deny-control', id: room2.id }),
+    400,
+    'bad_request',
+  );
+  expectStatus(
+    () => h.rooms(alice, { action: 'point', id: room2.id, x: 1 }),
+    400,
+    'bad_request',
+  );
+
+  // Returned pointer snapshots cannot mutate stored state.
+  const snap = h.rooms(alice, { action: 'point', id: room2.id, x: 20, y: 30 }).room;
+  snap.pointer.x = 99;
+  snap.requests.push('user-bob');
+  snap.controllerId = 'user-carol';
+  const fresh = h.rooms(alice, { action: 'list' }).rooms.find((r) => r.id === room2.id);
+  assert.deepEqual(fresh.pointer, { x: 20, y: 30 });
+  assert.deepEqual(fresh.requests, []);
+  assert.equal(fresh.controllerId, 'user-alice');
+});
+
+test('requesting while already controller conflicts', () => {
+  const h = createHarness();
+  const alice = h.as('alice');
+  const bob = h.as('bob');
+  const room = h.rooms(alice, { action: 'create', title: 'Conflict' }).room;
+  const inv = h.rooms(alice, { action: 'invite', id: room.id });
+  h.rooms(bob, { action: 'join', invite: inv.invite });
+  h.rooms(bob, { action: 'request-control', id: room.id });
+  h.rooms(alice, { action: 'grant-control', id: room.id, memberId: 'user-bob' });
+  expectStatus(() => h.rooms(bob, { action: 'request-control', id: room.id }), 409, 'conflict');
 });
 
 test('state is ephemeral per instance and does not survive a restart', () => {

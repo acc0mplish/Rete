@@ -9,11 +9,14 @@ import {
   useRef,
   useState,
   type FormEvent,
+  type KeyboardEvent,
+  type MouseEvent,
 } from "react";
 import "./LiveRooms.css";
 
 type RoomMember = { id: string; label: string; canChat: boolean };
 type RoomMessage = { id: string; memberId: string; text: string; at: number };
+type RoomPointer = { x: number; y: number };
 type Room = {
   id: string;
   title: string;
@@ -22,6 +25,9 @@ type Room = {
   expiresAt: number;
   members: RoomMember[];
   messages: RoomMessage[];
+  controllerId: string;
+  requests: string[];
+  pointer: RoomPointer | null;
 };
 type Invite = { code: string; roomId: string; expiresAt: number };
 type ErrorCode =
@@ -126,14 +132,58 @@ function normalizeRoom(value: unknown): Room | null {
         .map(normalizeMessage)
         .filter((message): message is RoomMessage => message !== null)
     : [];
+  const memberIds = new Set(members.map((member) => member.id));
+  const hostId = value.hostId;
+  const controllerId =
+    typeof value.controllerId === "string" && memberIds.has(value.controllerId)
+      ? value.controllerId
+      : hostId;
+  const requests: string[] = [];
+  if (Array.isArray(value.requests)) {
+    const seen = new Set<string>();
+    for (const item of value.requests) {
+      if (
+        typeof item !== "string" ||
+        item.length === 0 ||
+        item === hostId ||
+        !memberIds.has(item) ||
+        seen.has(item)
+      ) {
+        continue;
+      }
+      seen.add(item);
+      requests.push(item);
+    }
+  }
+  let pointer: RoomPointer | null = null;
+  const rawPointer = value.pointer;
+  if (isRecord(rawPointer)) {
+    const x = rawPointer.x;
+    const y = rawPointer.y;
+    if (
+      typeof x === "number" &&
+      typeof y === "number" &&
+      Number.isInteger(x) &&
+      Number.isInteger(y) &&
+      x >= 0 &&
+      x <= 100 &&
+      y >= 0 &&
+      y <= 100
+    ) {
+      pointer = { x, y };
+    }
+  }
   return {
     id: value.id,
     title: typeof value.title === "string" ? value.title : "",
-    hostId: value.hostId,
+    hostId,
     selfId: value.selfId,
     expiresAt: finiteNumber(value.expiresAt, 0),
     members,
     messages,
+    controllerId,
+    requests,
+    pointer,
   };
 }
 
@@ -256,6 +306,7 @@ export function LiveRooms({
   const chatTextId = useId();
   const membersLabelId = useId();
   const chatLabelId = useId();
+  const controlLabelId = useId();
 
   const [discovered, setDiscovered] = useState<string | null>(null);
   const [discovery, setDiscovery] = useState<Discovery>("pending");
@@ -678,6 +729,82 @@ export function LiveRooms({
     void pollOnce();
   };
 
+  // Host-approved room control. These commands only move a pointer on the
+  // shared room board; they never grant device, screen, or input access.
+  const onControl = async (body: Record<string, unknown>) => {
+    const room = activeRef.current;
+    if (!room || busyRef.current) return;
+    const result = await mutate({ ...body, id: room.id });
+    if (result.ok) syncFromResponse(roomFromResult(result.data));
+    void pollOnce();
+  };
+
+  const onPoint = async (x: number, y: number) => {
+    const room = activeRef.current;
+    if (!room || busyRef.current) return;
+    if (room.controllerId !== room.selfId) return;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    const px = Math.max(0, Math.min(100, Math.round(x)));
+    const py = Math.max(0, Math.min(100, Math.round(y)));
+    const result = await mutate({
+      action: "point",
+      id: room.id,
+      x: px,
+      y: py,
+    });
+    if (result.ok) syncFromResponse(roomFromResult(result.data));
+    void pollOnce();
+  };
+
+  const onBoardClick = (event: MouseEvent<HTMLButtonElement>) => {
+    const room = activeRef.current;
+    if (!room || room.controllerId !== room.selfId || busyRef.current) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    let x = 50;
+    let y = 50;
+    if (rect.width > 0 && rect.height > 0) {
+      x = ((event.clientX - rect.left) / rect.width) * 100;
+      y = ((event.clientY - rect.top) / rect.height) * 100;
+    }
+    void onPoint(x, y);
+  };
+
+  const onBoardKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    const room = activeRef.current;
+    if (!room || room.controllerId !== room.selfId || busyRef.current) return;
+    const step = event.shiftKey ? 10 : 5;
+    const base = room.pointer ?? { x: 50, y: 50 };
+    let next: RoomPointer | null = null;
+    switch (event.key) {
+      case "ArrowLeft":
+        next = { x: base.x - step, y: base.y };
+        break;
+      case "ArrowRight":
+        next = { x: base.x + step, y: base.y };
+        break;
+      case "ArrowUp":
+        next = { x: base.x, y: base.y - step };
+        break;
+      case "ArrowDown":
+        next = { x: base.x, y: base.y + step };
+        break;
+      case "Home":
+        next = { x: 0, y: 0 };
+        break;
+      case "End":
+        next = { x: 100, y: 100 };
+        break;
+      case "Enter":
+      case " ":
+        next = { x: base.x, y: base.y };
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+    void onPoint(next.x, next.y);
+  };
+
   const onCopyInvite = async () => {
     if (!inviteLive) return;
     try {
@@ -750,6 +877,10 @@ export function LiveRooms({
     : null;
   const isHost = active ? active.hostId === active.selfId : false;
   const canChat = active ? isHost || selfMember?.canChat === true : false;
+  const controller = active
+    ? active.members.find((member) => member.id === active.controllerId) ?? null
+    : null;
+  const isController = active ? active.controllerId === active.selfId : false;
 
   return (
     <section
@@ -1013,6 +1144,231 @@ export function LiveRooms({
                   </p>
                 </div>
               )}
+
+              <div
+                className="live-rooms-control"
+                role="group"
+                aria-labelledby={controlLabelId}
+              >
+                <div className="live-rooms-control-top">
+                  <div className="live-rooms-control-heading">
+                    <h4 id={controlLabelId}>
+                      {t("공유 발표 보드 제어", "Shared board control")}
+                    </h4>
+                    <p className="live-rooms-hint">
+                      {t(
+                        "호스트가 승인한 컨트롤러 한 명만 이 룸의 공유 보드에 포인터를 표시할 수 있습니다. 보드 위 좌표만 공유되며 기기·화면·입력·파일 권한은 부여되지 않습니다.",
+                        "Only one controller approved by the host can place a pointer on this room's shared board. Only board coordinates are shared; no device, screen, input, or file access is granted.",
+                      )}
+                    </p>
+                  </div>
+                  <p
+                    className="live-rooms-control-status"
+                    data-testid="room-controller"
+                    aria-live="polite"
+                  >
+                    <span>{t("현재 컨트롤러", "Controller")}</span>
+                    <strong>
+                      {controller
+                        ? controller.label
+                        : t("알 수 없는 멤버", "Unknown member")}
+                    </strong>
+                    {isController && (
+                      <span className="live-rooms-badge">
+                        {t("나", "You")}
+                      </span>
+                    )}
+                  </p>
+                </div>
+
+                <div className="live-rooms-control-actions">
+                  {isHost ? (
+                    <button
+                      type="button"
+                      className="live-rooms-btn live-rooms-btn--small"
+                      data-testid="room-reclaim"
+                      onClick={() =>
+                        void onControl({ action: "reclaim-control" })
+                      }
+                      disabled={busy || active.controllerId === active.hostId}
+                    >
+                      {t("제어 회수", "Reclaim control")}
+                    </button>
+                  ) : isController ? (
+                    <button
+                      type="button"
+                      className="live-rooms-btn live-rooms-btn--small"
+                      data-testid="room-control-cancel"
+                      onClick={() =>
+                        void onControl({ action: "cancel-control" })
+                      }
+                      disabled={busy}
+                    >
+                      {t("제어 반납", "Yield control")}
+                    </button>
+                  ) : active.requests.includes(active.selfId) ? (
+                    <span
+                      className="live-rooms-hint"
+                      data-testid="room-control-pending"
+                    >
+                      {t(
+                        "제어 요청을 기다리는 중입니다.",
+                        "Waiting for the host to respond to your request.",
+                      )}
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="live-rooms-btn live-rooms-btn--small"
+                      data-testid="room-control-request"
+                      onClick={() =>
+                        void onControl({ action: "request-control" })
+                      }
+                      disabled={busy}
+                    >
+                      {t("제어 요청", "Request control")}
+                    </button>
+                  )}
+                </div>
+
+                {active.requests.length > 0 && (
+                  <div className="live-rooms-requests-wrap">
+                    <h5 className="live-rooms-requests-title">
+                      {t("제어 요청", "Control requests")}
+                    </h5>
+                    <ul className="live-rooms-requests">
+                      {active.requests.map((memberId) => {
+                        const member = active.members.find(
+                          (item) => item.id === memberId,
+                        );
+                        if (!member) return null;
+                        const isSelfRequest = memberId === active.selfId;
+                        return (
+                          <li key={memberId} className="live-rooms-request">
+                            <span className="live-rooms-request-name">
+                              {member.label}
+                              {isSelfRequest && (
+                                <span className="live-rooms-badge">
+                                  {t("나", "You")}
+                                </span>
+                              )}
+                            </span>
+                            <div className="live-rooms-request-actions">
+                              {isHost ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="live-rooms-btn live-rooms-btn--small live-rooms-btn--primary"
+                                    data-testid={`room-grant-${memberId}`}
+                                    aria-label={t(
+                                      `${member.label}에게 제어 승인`,
+                                      `Grant control to ${member.label}`,
+                                    )}
+                                    onClick={() =>
+                                      void onControl({
+                                        action: "grant-control",
+                                        memberId,
+                                      })
+                                    }
+                                    disabled={busy}
+                                  >
+                                    {t("승인", "Grant")}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="live-rooms-btn live-rooms-btn--small"
+                                    data-testid={`room-deny-${memberId}`}
+                                    aria-label={t(
+                                      `${member.label}의 제어 요청 거부`,
+                                      `Deny control request from ${member.label}`,
+                                    )}
+                                    onClick={() =>
+                                      void onControl({
+                                        action: "deny-control",
+                                        memberId,
+                                      })
+                                    }
+                                    disabled={busy}
+                                  >
+                                    {t("거부", "Deny")}
+                                  </button>
+                                </>
+                              ) : isSelfRequest && !isController ? (
+                                <>
+                                  <span className="live-rooms-badge">
+                                    {t("대기 중", "Pending")}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    className="live-rooms-btn live-rooms-btn--small"
+                                    data-testid="room-control-cancel"
+                                    onClick={() =>
+                                      void onControl({
+                                        action: "cancel-control",
+                                      })
+                                    }
+                                    disabled={busy}
+                                  >
+                                    {t("요청 취소", "Cancel request")}
+                                  </button>
+                                </>
+                              ) : (
+                                <span className="live-rooms-badge">
+                                  {t("대기 중", "Pending")}
+                                </span>
+                              )}
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                )}
+
+                <div className="live-rooms-board-wrap">
+                  <button
+                    type="button"
+                    className="live-rooms-board"
+                    data-testid="room-pointer"
+                    aria-label={
+                      isController
+                        ? t(
+                            `공유 발표 보드. 누르거나 화살표 키로 이 보드 위에만 포인터를 놓습니다. 현재 위치 ${active.pointer ? `${active.pointer.x}%, ${active.pointer.y}%` : "없음"}.`,
+                            `Shared presentation board. Click or use arrow keys to place the pointer on this board only. Current point ${active.pointer ? `${active.pointer.x}%, ${active.pointer.y}%` : "none"}.`,
+                          )
+                        : t(
+                            `공유 발표 보드 보기 전용. 현재 컨트롤러만 포인터를 놓을 수 있습니다. 현재 위치 ${active.pointer ? `${active.pointer.x}%, ${active.pointer.y}%` : "없음"}.`,
+                            `Shared presentation board, view only. Only the current controller can place the pointer. Current point ${active.pointer ? `${active.pointer.x}%, ${active.pointer.y}%` : "none"}.`,
+                          )
+                    }
+                    onClick={onBoardClick}
+                    onKeyDown={onBoardKeyDown}
+                    disabled={!isController || busy}
+                  >
+                    {active.pointer && (
+                      <span
+                        className="live-rooms-board-dot"
+                        style={{
+                          left: `${active.pointer.x}%`,
+                          top: `${active.pointer.y}%`,
+                        }}
+                        aria-hidden="true"
+                      />
+                    )}
+                  </button>
+                  <p className="live-rooms-hint live-rooms-board-readout">
+                    {active.pointer
+                      ? t(
+                          `공유 보드 포인터: 가로 ${active.pointer.x}%, 세로 ${active.pointer.y}% (이 보드 안에서만 표시)`,
+                          `Shared board pointer: ${active.pointer.x}% across, ${active.pointer.y}% down (this board only)`,
+                        )
+                      : t(
+                          "공유 보드에 표시된 포인터가 없습니다.",
+                          "No pointer has been placed on the shared board.",
+                        )}
+                  </p>
+                </div>
+              </div>
 
               <div className="live-rooms-columns">
                 <div className="live-rooms-members-wrap">

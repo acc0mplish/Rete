@@ -62,6 +62,14 @@ function parseBoolean(value, field) {
   return value;
 }
 
+function parseBoardCoordinate(value, field) {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 100) {
+    fail(400, 'bad_request', `${field} must be an integer from 0 through 100`);
+  }
+  // Normalise negative zero so the stored position is always a plain number.
+  return value + 0;
+}
+
 function publicRoom(room, selfId) {
   return {
     id: room.id,
@@ -69,6 +77,9 @@ function publicRoom(room, selfId) {
     hostId: room.hostId,
     selfId,
     expiresAt: room.expiresAt,
+    controllerId: room.controllerId,
+    requests: room.requests.slice(),
+    pointer: room.pointer ? { x: room.pointer.x, y: room.pointer.y } : null,
     members: room.members.map((member) => ({
       id: member.id,
       label: member.label,
@@ -238,6 +249,9 @@ export function createLiveRooms({
           title,
           hostId: who.id,
           expiresAt: time + ROOM_TTL_MS,
+          controllerId: who.id,
+          requests: [],
+          pointer: null,
           members: [{ id: who.id, label: who.label, canChat: true }],
           messages: [],
         };
@@ -325,6 +339,11 @@ export function createLiveRooms({
           removeRoom(room.id);
         } else {
           room.members = room.members.filter((entry) => entry.id !== who.id);
+          room.requests = room.requests.filter((id) => id !== who.id);
+          if (room.controllerId === who.id) {
+            room.controllerId = room.hostId;
+            room.pointer = null;
+          }
           revokeInvites(room.id);
         }
         return { room: null };
@@ -367,9 +386,107 @@ export function createLiveRooms({
         const target = findMember(room, targetId);
         if (!target) fail(404, 'not_found', 'Member not found');
         room.members = room.members.filter((entry) => entry.id !== targetId);
+        room.requests = room.requests.filter((id) => id !== targetId);
+        if (room.controllerId === targetId) {
+          room.controllerId = room.hostId;
+          room.pointer = null;
+        }
         // Outstanding invites belong to the room and must not let a removed
         // member (or anyone holding an old link) back in.
         revokeInvites(room.id);
+        return { room: publicRoom(room, who.id) };
+      }
+
+      case 'request-control': {
+        requireExactFields(body, ['action', 'id']);
+        const roomId = parseId(body.id);
+        const room = requireRoom(roomId);
+        requireMember(room, who);
+        if (who.id === room.hostId) {
+          fail(409, 'conflict', 'The host already controls or can reclaim the floor');
+        }
+        if (room.controllerId === who.id) {
+          fail(409, 'conflict', 'You already control the floor');
+        }
+        if (!room.requests.includes(who.id)) {
+          room.requests.push(who.id);
+        }
+        return { room: publicRoom(room, who.id) };
+      }
+
+      case 'cancel-control': {
+        requireExactFields(body, ['action', 'id']);
+        const roomId = parseId(body.id);
+        const room = requireRoom(roomId);
+        requireMember(room, who);
+        let changed = false;
+        if (room.requests.includes(who.id)) {
+          room.requests = room.requests.filter((id) => id !== who.id);
+          changed = true;
+        }
+        if (room.controllerId === who.id && who.id !== room.hostId) {
+          room.controllerId = room.hostId;
+          room.pointer = null;
+          changed = true;
+        }
+        if (!changed) {
+          fail(409, 'conflict', 'No pending request or control to cancel');
+        }
+        return { room: publicRoom(room, who.id) };
+      }
+
+      case 'grant-control': {
+        requireExactFields(body, ['action', 'id', 'memberId']);
+        const roomId = parseId(body.id);
+        const targetId = parseId(body.memberId, 'memberId');
+        const room = requireRoom(roomId);
+        requireHost(room, who);
+        if (!findMember(room, targetId)) fail(404, 'not_found', 'Member not found');
+        if (targetId === room.hostId || !room.requests.includes(targetId)) {
+          fail(409, 'conflict', 'Member has no pending control request');
+        }
+        room.requests = room.requests.filter((id) => id !== targetId);
+        room.controllerId = targetId;
+        room.pointer = null;
+        return { room: publicRoom(room, who.id) };
+      }
+
+      case 'deny-control': {
+        requireExactFields(body, ['action', 'id', 'memberId']);
+        const roomId = parseId(body.id);
+        const targetId = parseId(body.memberId, 'memberId');
+        const room = requireRoom(roomId);
+        requireHost(room, who);
+        if (!findMember(room, targetId)) fail(404, 'not_found', 'Member not found');
+        if (!room.requests.includes(targetId)) {
+          fail(409, 'conflict', 'Member has no pending control request');
+        }
+        room.requests = room.requests.filter((id) => id !== targetId);
+        return { room: publicRoom(room, who.id) };
+      }
+
+      case 'reclaim-control': {
+        requireExactFields(body, ['action', 'id']);
+        const roomId = parseId(body.id);
+        const room = requireRoom(roomId);
+        requireHost(room, who);
+        room.requests = room.requests.filter((id) => id !== room.hostId);
+        room.controllerId = room.hostId;
+        room.pointer = null;
+        return { room: publicRoom(room, who.id) };
+      }
+
+      case 'point': {
+        requireExactFields(body, ['action', 'id', 'x', 'y']);
+        const roomId = parseId(body.id);
+        const x = parseBoardCoordinate(body.x, 'x');
+        const y = parseBoardCoordinate(body.y, 'y');
+        const room = requireRoom(roomId);
+        requireMember(room, who);
+        if (room.controllerId !== who.id) {
+          fail(403, 'forbidden', 'Only the active controller can point');
+        }
+        room.pointer = { x, y };
         return { room: publicRoom(room, who.id) };
       }
 
