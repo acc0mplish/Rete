@@ -6,6 +6,7 @@
 // 不会再被麦克风录回去。
 import workletUrl from "./mic-worklet?worker&url";
 import type { MicControl } from "./mic-worklet";
+import { exactDeviceConstraint, stopStreamTracks, verifySelectedTrack, watchDeviceRemoval } from "./selected-media";
 
 /** 本机为什么采集不了：浏览器不支持、没允许、没有麦克风、别的原因 */
 export type MicError = "unsupported" | "denied" | "noDevice" | "failed";
@@ -25,6 +26,8 @@ export class MicCapture {
   private stream: MediaStream | null = null;
   private ctx: AudioContext | null = null;
   private node: AudioWorkletNode | null = null;
+  /** 等待中的“选中设备被移除”监听；停止或换设备时清理 */
+  private unwatch: (() => void) | null = null;
   /** 把采集到的声音接到 Worker 上；null = 停止 */
   private readonly attach: (port: MessagePort | null) => void;
 
@@ -36,25 +39,32 @@ export class MicCapture {
     return this.node !== null;
   }
 
-  /** 开始采集（第一次会请用户允许使用麦克风）。失败时抛出 MicError；中途被 stop 了就什么也不做 */
-  async start(): Promise<void> {
+  /** 开始采集（第一次会请用户允许使用麦克风）。deviceId 为选中的具体设备；null/缺省 = 原来的默认设备。
+   *  失败时抛出 MicError；中途被 stop 了就什么也不做 */
+  async start(deviceId?: string | null): Promise<void> {
     if (this.running) return;
     const gen = ++this.gen;
     if (!navigator.mediaDevices?.getUserMedia || typeof AudioWorkletNode === "undefined" || typeof AudioContext === "undefined") {
       throw "unsupported" satisfies MicError;
     }
+    const selected = typeof deviceId === "string" && deviceId.length > 0 ? deviceId : null;
+    const audio: MediaTrackConstraints = { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 };
+    const exact = exactDeviceConstraint(selected);
+    if (exact) audio.deviceId = exact.deviceId;
     let stream: MediaStream;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
-      });
+      stream = await navigator.mediaDevices.getUserMedia({ audio });
     } catch (e) {
       if (gen !== this.gen) return;
       throw errorOf(e);
     }
     if (gen !== this.gen) {
-      for (const t of stream.getTracks()) t.stop();
+      stopStreamTracks(stream);
       return;
+    }
+    // 选中的设备必须在任何处理之前确认：缺失或不匹配就停掉整个流，绝不回退到默认设备
+    if (selected !== null && !verifySelectedTrack(stream, "audio", selected)) {
+      throw "noDevice" satisfies MicError;
     }
     // 不指定采样率：有的浏览器不允许把麦克风接到采样率不一样的 AudioContext 上，换成 48 kHz 由音频线程做
     let ctx: AudioContext | undefined;
@@ -81,9 +91,14 @@ export class MicCapture {
       this.stream = stream;
       this.ctx = ctx;
       this.node = node;
+      this.unwatch = selected === null ? null : watchDeviceRemoval("audio", selected, () => {
+        if (gen !== this.gen) return;
+        this.stop();
+        this.onEnded?.("noDevice");
+      });
       void ctx.resume().catch(() => {});
     } catch (e) {
-      for (const t of stream.getTracks()) t.stop();
+      stopStreamTracks(stream);
       void ctx?.close().catch(() => {});
       if (gen !== this.gen) return;
       console.warn("can't start the microphone", e);
@@ -98,6 +113,8 @@ export class MicCapture {
 
   stop() {
     this.gen++;
+    this.unwatch?.();
+    this.unwatch = null;
     if (this.node) {
       this.attach(null);
       this.node.port.postMessage({ port: null } satisfies MicControl);

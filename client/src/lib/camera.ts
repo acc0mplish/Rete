@@ -1,10 +1,14 @@
 // 只有用户已主动打开转发、对方又正在读摄像头，才打开本机摄像头。网页版由浏览器处理授权。
 // 主线程只移交 VideoFrame；等到 Worker 处理完才取下一帧，既不排队也不读回像素。
+import { exactDeviceConstraint, stopStreamTracks, verifySelectedTrack, watchDeviceRemoval } from "./selected-media";
+
 export type CameraError = "unsupported" | "denied" | "noDevice" | "failed";
 
 export class CameraCapture {
   private generation = 0;
   private release: (() => void) | null = null;
+  /** 选中的摄像头被移除的监听；停止或换设备时清理 */
+  private unwatch: (() => void) | null = null;
   private attach: (generation: number, port: MessagePort | null) => void;
   private failed: (error: CameraError) => void;
 
@@ -15,11 +19,14 @@ export class CameraCapture {
 
   stop() {
     ++this.generation;
+    this.unwatch?.();
+    this.unwatch = null;
     this.release?.();
     this.release = null;
   }
 
-  async start(request: number) {
+  /** deviceId 为选中的具体摄像头；null/缺省 = 原来的默认设备。 */
+  async start(request: number, deviceId?: string | null) {
     this.stop();
     const gen = this.generation;
     const fail = (error: CameraError) => {
@@ -32,14 +39,20 @@ export class CameraCapture {
       fail("unsupported");
       return;
     }
+    const selected = typeof deviceId === "string" && deviceId.length > 0 ? deviceId : null;
+    const videoConstraints: MediaTrackConstraints = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 } };
+    const exact = exactDeviceConstraint(selected);
+    if (exact) videoConstraints.deviceId = exact.deviceId;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: false,
-        video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 } },
-      });
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: videoConstraints });
       const tracks = stream.getTracks();
       if (gen !== this.generation) {
-        for (const track of tracks) track.stop();
+        stopStreamTracks(stream);
+        return;
+      }
+      // 选中的设备必须在任何处理之前确认：缺失或不匹配就停掉整个流，绝不回退到默认设备
+      if (selected !== null && !verifySelectedTrack(stream, "video", selected)) {
+        fail("noDevice");
         return;
       }
       const track = stream.getVideoTracks()[0];
@@ -69,6 +82,12 @@ export class CameraCapture {
         this.attach(request, null);
       };
       for (const track of tracks) track.onended = () => fail("noDevice");
+      if (selected !== null) {
+        this.unwatch = watchDeviceRemoval("video", selected, () => {
+          if (gen !== this.generation) return;
+          fail("noDevice");
+        });
+      }
       if (Processor) {
         reader = new Processor({ track, maxBufferSize: 1 }).readable.getReader();
         const read = async () => {
