@@ -21,7 +21,7 @@ export default function SessionPowerControl({ controller }: { controller: Sessio
   useLayoutEffect(() => () => { void controller.cancel(); }, [controller]);
 
   return (
-    <div className="menu-anchor session-power-control">
+    <div className="menu-anchor session-power-control" data-power-scope="remote">
       <style>{styles}</style>
       <button ref={button} className="session-power-trigger" type="button"
         aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}>

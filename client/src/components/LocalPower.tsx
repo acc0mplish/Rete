@@ -39,7 +39,7 @@ export default function LocalPower({ toolbar }: { toolbar: RefObject<HTMLElement
   if (!reading) return null;
   const percent = `${reading.percent}%`;
   return (
-    <div className="menu-anchor local-power">
+    <div className="menu-anchor local-power" data-power-scope="local">
       <style>{styles}</style>
       <button
         type="button"

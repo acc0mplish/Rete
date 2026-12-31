@@ -4,6 +4,7 @@ import { useLang, useT } from "../lib/i18n";
 import type { SessionPowerOwner as LegacyPowerOwner } from "../lib/session-power-binding";
 import type { SessionPowerOwner } from "../lib/session-power-owner";
 import type { SessionPowerController } from "../lib/session-power";
+import { isActiveSessionPowerSession } from "../lib/session-power-scope";
 import powerControlStyles from "./sessionPowerControl.css?inline";
 import { store, useStore } from "../lib/store";
 import { TOOLBAR_EDGES, watchToolbarEdge } from "../lib/toolbar";
@@ -31,9 +32,8 @@ function OwnedPowerControl({ controller }: { controller: SessionPowerController 
     if (trigger?.parentElement?.contains(trigger.ownerDocument.activeElement)) trigger.focus();
     setOpen(false);
   }, []);
-
   return (
-    <div className="menu-anchor session-power-control">
+    <div className="menu-anchor session-power-control" data-power-scope="remote">
       <style>{powerControlStyles}</style>
       <button ref={button} className="session-power-trigger" type="button"
         aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}>
@@ -73,9 +73,11 @@ export function SessionToolbar({ fullscreen, popout = false, application = false
   const ownedBinding = currentBinding;
   const powerVisible = powerStateEnabled && !popout && !application;
   const direct = sessionPower ?? powerOwner;
-  const binding = powerVisible && !owner ? direct?.binding : undefined;
+  // Never keep remote host controls for a supplied session that is explicitly not live.
+  const remoteSessionActive = isActiveSessionPowerSession(sessionPower?.session ?? powerOwner?.session);
+  const binding = powerVisible && remoteSessionActive && !owner ? direct?.binding : undefined;
   const controller = binding && direct ? binding.controllerFor(direct.session) : undefined;
-  const ownedController = powerVisible && sessionPower ? ownedBinding?.controllerFor(sessionPower.session) : undefined;
+  const ownedController = powerVisible && remoteSessionActive && sessionPower ? ownedBinding?.controllerFor(sessionPower.session) : undefined;
   const pinned = fullscreen && preferences?.autoHide === false;
   const bar = useRef<HTMLElement>(null);
   // When switching sessions in fullscreen the pointer is still over the toolbar, so show the new toolbar first.

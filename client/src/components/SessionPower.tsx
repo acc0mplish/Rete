@@ -1,6 +1,7 @@
 import { useId, useSyncExternalStore } from "react";
 import { useLang } from "../lib/i18n";
 import { createSessionPower, type SessionPowerController } from "../lib/session-power";
+import { remotePowerControlState } from "../lib/session-power-scope";
 import styles from "./localPower.css?inline";
 
 const unavailable = createSessionPower();
@@ -61,27 +62,28 @@ export default function SessionPower({ controller }: { controller?: SessionPower
   const { availability, phase, hostPower } = useSyncExternalStore(
     source.subscribe, source.getSnapshot, source.getSnapshot,
   );
-  const canRequest = availability === "allowed" && (phase === "idle" || phase === "acquireFailed");
+  const controls = remotePowerControlState({ availability, phase, hostPower });
 
   return (
-    <section className="session-power-panel" aria-labelledby={id}>
+    <section className="session-power-panel" aria-labelledby={id}
+      data-power-scope="remote" data-availability={availability} data-phase={phase}>
       <style>{styles}</style>
       <strong id={id}>{copy.title}</strong>
       <div>{copy.setting}</div>
-      {hostPower && <div>{copy[hostPower.state]} · {hostPower.percent}%</div>}
+      {controls.hostPowerVisible && hostPower && <div>{copy[hostPower.state]} · {hostPower.percent}%</div>}
       <div role="status">
         <div>{copy[availability]}</div>
         {phase !== "idle" && <div>{copy[phase]}</div>}
       </div>
-      {availability !== "disconnected" && phase !== "held" && (
-        <button type="button" disabled={!canRequest} onClick={() => void source.request()}>{copy.request}</button>
+      {controls.requestVisible && (
+        <button type="button" disabled={!controls.requestEnabled} onClick={() => void source.request()}>{copy.request}</button>
       )}
-      {(phase === "requesting" || phase === "held") && (
+      {controls.cancelVisible && (
         <button type="button" onClick={() => void source.cancel()}>
           {phase === "requesting" ? copy.cancelRequest : copy.cancel}
         </button>
       )}
-      {phase === "releaseFailed" && (
+      {controls.retryReleaseVisible && (
         <button type="button" onClick={() => void source.retryRelease()}>{copy.retryRelease}</button>
       )}
     </section>
