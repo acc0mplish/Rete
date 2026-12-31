@@ -19,6 +19,7 @@ import { entitlementView } from "./lib/entitlement";
 import { setLang, useLang } from "./lib/i18n";
 import type { MinimapApprovalProvider } from "./lib/minimap-session";
 import type { RegionCaptureProvider } from "./lib/region-capture-session";
+import type { SessionServicesProvider } from "./lib/session-services";
 import type { SessionFileDropBinding } from "./lib/session-file-drop";
 import type { SessionChatLiveBinding } from "./lib/session-chat-surface";
 import { markPlatform } from "./lib/platform";
@@ -38,7 +39,7 @@ const WorkspaceLayout = import.meta.env.VITE_RETE_WORKSPACE_LAYOUT === "1"
   ? lazy(() => import("./components/WorkspaceLayout")) : null;
 /** 远程终端的标签页（和 xterm.js 一起用到时才加载，见 lib/actions.ts 的 openTerminal） */
 const TerminalView = lazy(() => loadModuleEntry<TerminalEntry>("terminal").then((m) => ({ default: m.View })));
-type AppContentProps = { sessionChat?: SessionChatLiveBinding; minimapApproval?: MinimapApprovalProvider; browserFileDrop?: SessionFileDropBinding; regionCapture?: RegionCaptureProvider };
+type AppContentProps = { sessionChat?: SessionChatLiveBinding; minimapApproval?: MinimapApprovalProvider; browserFileDrop?: SessionFileDropBinding; regionCapture?: RegionCaptureProvider; sessionServices?: SessionServicesProvider };
 export function App({ children, ...content }: AppContentProps & { children?: ReactNode } = {}) {
   // Keep native close confirmation active even when the lock unmounts the session UI.
   useLayoutEffect(() => api.frame?.onCloseRequested(allowClose), []);
@@ -80,7 +81,7 @@ function shortcut(e: KeyboardEvent): boolean {
   return true;
 }
 
-function Main({ sessionChat, minimapApproval, browserFileDrop, regionCapture }: AppContentProps) {
+function Main({ sessionChat, minimapApproval, browserFileDrop, regionCapture, sessionServices }: AppContentProps) {
   const lang = useLang();
   const [parkedTargets, setParkedTargets] = useState<readonly Session[] | null>(null);
   const view = useStore((s) => s.view);
@@ -205,7 +206,7 @@ function Main({ sessionChat, minimapApproval, browserFileDrop, regionCapture }: 
           <main className="main">
             {splitReturn && active
               ? <SplitWorkspace terminal lang={lang} activeTerminal={active} onDevices={store.goHome} />
-              : renderMainView(view, sessions, active, workspaceEnabled, minimapApproval, browserFileDrop, regionCapture)}
+              : renderMainView(view, sessions, active, workspaceEnabled, minimapApproval, browserFileDrop, regionCapture, sessionServices)}
           </main>
         </SplitReturn.Provider>
         {ChatHost && sessionChat && <Suspense fallback={null}><ChatHost binding={sessionChat} lang={lang} /></Suspense>}
@@ -222,11 +223,11 @@ function Main({ sessionChat, minimapApproval, browserFileDrop, regionCapture }: 
     </div>
   );
 }
-function renderMainView(view: string, sessions: Session[], active: Session | undefined, workspaceEnabled: boolean, minimapApproval?: MinimapApprovalProvider, browserFileDrop?: SessionFileDropBinding, regionCapture?: RegionCaptureProvider) {
+function renderMainView(view: string, sessions: Session[], active: Session | undefined, workspaceEnabled: boolean, minimapApproval?: MinimapApprovalProvider, browserFileDrop?: SessionFileDropBinding, regionCapture?: RegionCaptureProvider, sessionServices?: SessionServicesProvider) {
   if (view === "settings") return <SettingsView />;
   if (view === "grid" && sessions.some(isDesktop)) return <GridView />;
   if (active?.kind === "terminal") return <Suspense fallback={null}><TerminalView key={active.id} s={active} /></Suspense>;
-  if (active) return <SessionView key={active.id} s={active} minimapApproval={minimapApproval} regionCapture={regionCapture}>
+  if (active) return <SessionView key={active.id} s={active} minimapApproval={minimapApproval} regionCapture={regionCapture} sessionServices={sessionServices}>
     {FileDrop && api.kind === "web" && browserFileDrop && <Suspense fallback={null}><FileDrop session={active} binding={browserFileDrop} /></Suspense>}
   </SessionView>;
   return <>

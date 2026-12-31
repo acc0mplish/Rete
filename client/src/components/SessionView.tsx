@@ -62,6 +62,7 @@ import { toolbarModuleEnabled } from "./toolbarModules";
 import { useLocalToolEnabled } from "../modules/local-tools";
 import type { MinimapApprovalProvider } from "../lib/minimap-session";
 import type { RegionCaptureProvider } from "../lib/region-capture-session";
+import { selectSessionServices, type SessionServicesProvider } from "../lib/session-services";
 import { loadSessionRegionCapture } from "../modules/region-capture-entry";
 import "./management/klic.css";
 const Capture = loadSessionRegionCapture && lazy(loadSessionRegionCapture);
@@ -196,12 +197,17 @@ type Menu =
   | "sessions";
 /** 鼠标模式的图标（工具栏的鼠标按钮显示现在的） */
 const MOUSE_ICONS: Record<MouseMode, typeof IconMouse> = { auto: IconMouse, desktop: IconPointer, game: IconGamepad };
-export function SessionView({ s, minimapApproval, regionCapture, ocr, print, children }: SessionSurfaceProps & { children?: ReactNode }) {
+export function SessionView({ s, minimapApproval, regionCapture, ocr, print: suppliedPrint, sessionServices, children }: SessionSurfaceProps & { sessionServices?: SessionServicesProvider; children?: ReactNode }) {
   const hostMuteId = useId();
   // 订阅语言切换（文案直接用导入的 t）
   useT();
   const lang = useLang();
   useSession(s);
+  const subscribeSessionServices = useCallback((listener: () => void) =>
+    sessionServices ? sessionServices.subscribe(listener) : () => {}, [sessionServices]);
+  const getSessionServices = useCallback(() =>
+    sessionServices ? selectSessionServices(s, sessionServices.getSnapshot()) : null, [sessionServices, s]);
+  const services = useSyncExternalStore(subscribeSessionServices, getSessionServices);
   const immersive = useStore((st) => st.immersive);
   const multi = useStore((st) => st.sessions.length > 1);
   const title = useSessionTitle(s);
@@ -290,7 +296,10 @@ export function SessionView({ s, minimapApproval, regionCapture, ocr, print, chi
   const live = s.state === "live";
   const ocrToolAvailable = sessionOcrEntryVisible(!!loadOcrEntry, BUILD_PROFILE);
   const printToolAvailable = sessionPrintEntryVisible(!!loadSessionPrint, BUILD_PROFILE);
-  const ocrBinding = sessionOcrBindingFor(ocr, s.id);
+  const matchedServices = services?.session === s ? services : null;
+  const ocrBinding = sessionOcrBindingFor(ocr ?? matchedServices?.ocr, s.id);
+  const print = suppliedPrint ?? matchedServices?.print;
+  const powerOwner = matchedServices?.powerOwner;
   const toolKey = `${s.id}\u0000${s.qualityConnection ?? ""}\u0000${s.transportEpoch ?? ""}\u0000${screenInstanceKey(s.screen)}`;
   const ocrCopy = ocrToolCopy?.[lang];
   const printCopy = printToolCopy?.[lang];
@@ -328,7 +337,7 @@ export function SessionView({ s, minimapApproval, regionCapture, ocr, print, chi
   const rttClass = rtt == null ? "" : rtt < 60 ? "good" : rtt < 150 ? "ok" : "bad";
   return (
     <div className={`session-view ${immersive ? "immersive" : ""}`}>
-      <SessionToolbar fullscreen={immersive}>
+      <SessionToolbar fullscreen={immersive} sessionPower={powerOwner ? { session: s, owner: powerOwner } : undefined}>
         {/* 像浏览器的地址栏：连的是哪台、现在怎么样 */}
         <div className="addr">
           {immersive && multi ? (
