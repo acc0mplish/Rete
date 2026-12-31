@@ -45,8 +45,23 @@ export type HostCaptureSessionServicesOptions = Readonly<{
   clipboard?: CaptureClipboard;
 }>;
 
+/** Host-approved capture capability for the exact current surface. */
+export type HostCaptureGrant = Readonly<{
+  scope: CaptureScope;
+  capability: CaptureCapability;
+  canvas: HTMLCanvasElement;
+}>;
+
+/** Read-only notification source for the currently approved host capture grant. */
+export type HostCaptureGrantSource = Readonly<{
+  getSnapshot(): HostCaptureGrant | undefined;
+  subscribe(listener: () => void): () => void;
+}>;
+
 export type HostCaptureSessionServices = Readonly<{
   services: SessionServicesProvider;
+  /** Current host-approved grant, withdrawn synchronously with the surface approval. */
+  approval: HostCaptureGrantSource;
   dispose: () => void;
 }>;
 
@@ -68,6 +83,7 @@ type Bundle = {
   candidate: Candidate;
   capability: CaptureCapability;
   grantListeners: Set<() => void>;
+  hostGrant: HostCaptureGrant;
   minimap: SessionMinimapApproval;
   region: SessionRegionCaptureApproval;
   approval: LiveSurfaceApproval;
@@ -241,6 +257,17 @@ export function createHostCaptureServices(options: HostCaptureSessionServicesOpt
     },
   });
 
+  const approvalProvider: HostCaptureGrantSource = Object.freeze({
+    getSnapshot: () => {
+      refresh(false);
+      return current?.hostGrant;
+    },
+    subscribe: (changed: () => void) => {
+      listeners.add(changed);
+      return () => { listeners.delete(changed); };
+    },
+  });
+
   const source = Object.freeze({
     getSnapshot: () => {
       refresh(false);
@@ -300,6 +327,11 @@ export function createHostCaptureServices(options: HostCaptureSessionServicesOpt
       capability,
       clipboard,
     });
+    const hostGrant: HostCaptureGrant = Object.freeze({
+      scope,
+      capability,
+      canvas: candidate.canvas as HTMLCanvasElement,
+    });
     const approval: LiveSurfaceApproval = Object.freeze({
       session: session as object,
       screen: candidate.screen,
@@ -311,7 +343,7 @@ export function createHostCaptureServices(options: HostCaptureSessionServicesOpt
       minimap: minimapProvider,
       region: regionProvider,
     });
-    const created: Bundle = { candidate, capability, grantListeners, minimap, region, approval };
+    const created: Bundle = { candidate, capability, grantListeners, hostGrant, minimap, region, approval };
     bundle = created;
     return created;
   }
@@ -366,6 +398,7 @@ export function createHostCaptureServices(options: HostCaptureSessionServicesOpt
 
   return {
     services: provider,
+    approval: approvalProvider,
     dispose() {
       if (disposed) return;
       disposed = true;

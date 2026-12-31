@@ -9,7 +9,7 @@ import { FILE_ERRORS, LocalFiles } from "../src/lib/files.ts";
 
 const source = readFileSync(new URL("../src/lib/console.ts", import.meta.url), "utf8")
   .replace(/^import[\s\S]*?from "[^"]+";\r?\n/gm, "");
-const script = stripTypeScriptTypes(source).replace(/\bexport\s+/g, "").replace(/import\.meta\.env\.DEV/g, "false").replace(/import\.meta\.env\.RETE_REGION_CAPTURE_INCLUDED/g, "false");
+const script = stripTypeScriptTypes(source).replace(/\bexport\s+/g, "").replace(/import\.meta\.env\.DEV/g, "false").replace(/import\.meta\.env\.RETE_REGION_CAPTURE_INCLUDED/g, "false").replace(/import\.meta\.env\.VITE_RETE_SCREEN_OCR/g, "false").replace(/import\.meta\.env\.VITE_RETE_LOCAL_PRINT/g, "false");
 const ConsoleLink = vm.runInNewContext(script + "\nConsoleLink", { FILE_ERRORS, DOMException, crypto });
 
 function fixture() {

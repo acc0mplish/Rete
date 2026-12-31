@@ -27,8 +27,10 @@ import { validControlCode } from "./connection-form";
 import { FILE_ERRORS } from "./file-protocol";
 import type { LocalFiles } from "./files";
 import type { SessionProviderSet, SessionProviderSource } from "./session-provider-entry.ts";
-import type { SessionServicesProvider, SessionServicesSnapshot } from "./session-services.ts";
+import { composeSessionServices, type SessionServicesProvider, type SessionServicesSnapshot } from "./session-services.ts";
 import { createHostCaptureServices } from "./session-capture-approval.ts";
+import { createSessionOcrToolProvider } from "./session-ocr-product.ts";
+import { createSessionPrintToolProvider } from "./session-print-product.ts";
 import {
   createSessionFileDropBinding,
   type SessionClipboardFilesNegotiation,
@@ -143,6 +145,16 @@ const PING_MS = 2000;
 const CALL_TIMEOUT_MS = 30_000;
 const MAX_PENDING = 128;
 
+
+function combineSessionToolServices(
+  base: SessionServicesProvider | undefined,
+  tools: readonly SessionServicesProvider[],
+): SessionServicesProvider | undefined {
+  const providers = base ? [base, ...tools] : [...tools];
+  if (providers.length === 0) return undefined;
+  if (providers.length === 1) return providers[0];
+  return composeSessionServices(...providers);
+}
 
 function combineSurfaceServices(
   watermark: SessionServicesProvider | undefined,
@@ -321,7 +333,12 @@ export class ConsoleLink {
       // Bind the host-issued per-display capture approval to this exact channel
       // and session connection. The guarded lookup keeps light host fixtures
       // that only exercise file drop free of the optional capture module.
-      if (import.meta.env.RETE_REGION_CAPTURE_INCLUDED === true && typeof createHostCaptureServices === "function") {
+      // OCR consumes the same approved surface capability, so its opt-in build
+      // also includes the capture approval source.
+      const captureRequested =
+        import.meta.env.RETE_REGION_CAPTURE_INCLUDED === true ||
+        import.meta.env.VITE_RETE_SCREEN_OCR === "1";
+      if (captureRequested && typeof createHostCaptureServices === "function") {
         try {
           capture = createHostCaptureServices({
             session,
@@ -343,26 +360,63 @@ export class ConsoleLink {
           });
         } catch { /* Capture approval is optional; file drop still works. */ }
       }
+      const toolProviders: SessionServicesProvider[] = [];
+      const toolDisposers: (() => void)[] = [];
       try {
         const providers: SessionProviderSet = {
-          fileDrop: createSessionFileDropBinding({
-            session,
-            channel,
-            uploadAuthorization,
-            clipboardFilesNegotiation,
-          }),
+        fileDrop: createSessionFileDropBinding({
+          session,
+          channel,
+          uploadAuthorization,
+          clipboardFilesNegotiation,
+        }),
         };
-        const services = combineSurfaceServices(watermark, capture?.services);
-        if (services) providers.services = services;
-        if (capture) {
-          const owned = capture;
-          providers.dispose = () => owned.dispose();
-        }
+        if (import.meta.env.VITE_RETE_SCREEN_OCR === "1" && typeof createSessionOcrToolProvider === "function") {
+        try {
+          const ocr = createSessionOcrToolProvider({ session, approval: capture?.approval });
+          if (ocr) {
+            toolProviders.push(ocr);
+            toolDisposers.push(() => ocr.dispose());
+          }
+        } catch { /* OCR stays unavailable when its product binding fails closed. */ }
+      }
+      if (import.meta.env.VITE_RETE_LOCAL_PRINT === "1" && typeof createSessionPrintToolProvider === "function") {
+        try {
+          const print = createSessionPrintToolProvider({ session });
+          if (print) {
+            toolProviders.push(print);
+            toolDisposers.push(() => print.dispose());
+          }
+        } catch { /* Print stays unavailable when its host path fails closed. */ }
+      }
+      const services = combineSessionToolServices(
+        combineSurfaceServices(watermark, capture?.services),
+        toolProviders,
+      );
+      if (services) providers.services = services;
+      if (capture || toolDisposers.length > 0) {
+        providers.dispose = () => {
+          for (const dispose of toolDisposers.splice(0).reverse()) {
+            try {
+              dispose();
+            } catch {
+              // Tool teardown is best effort.
+            }
+          }
+          try {
+            capture?.dispose();
+          } catch {
+            // Capture teardown is best effort.
+          }
+        };
+      }
         return providers;
       } catch (error) {
-        // Binding construction failed after capture services were created:
-        // release their subscriptions before reporting the provider as absent.
-        try { capture?.dispose(); } catch { /* best effort */ }
+        // Release any tool/capture subscriptions created before the failure.
+        for (const dispose of toolDisposers.splice(0).reverse()) {
+          try { dispose(); } catch { /* Tool teardown is best effort. */ }
+        }
+        try { capture?.dispose(); } catch { /* Capture teardown is best effort. */ }
         throw error;
       }
     } catch {

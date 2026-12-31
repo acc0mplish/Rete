@@ -8,9 +8,16 @@ export type PrintResponse = Readonly<{ request: PrintRequest; pdf: Uint8Array }>
 export type PrintBridge = (request: PrintRequest, signal: AbortSignal) => Promise<PrintResponse | null>;
 
 export const PRINT_EXCHANGE_TIMEOUT_MS = 5000;
-const typedArray = Object.getPrototypeOf(Uint8Array.prototype);
-const readBuffer = Object.getOwnPropertyDescriptor(typedArray, "buffer")!.get!;
-const readByteLength = Object.getOwnPropertyDescriptor(typedArray, "byteLength")!.get!;
+let readBuffer: (this: Uint8Array) => ArrayBufferLike | undefined;
+let readByteLength: (this: Uint8Array) => number;
+function typedArrayReaders() {
+  if (readBuffer === undefined) {
+    const typedArray = Object.getPrototypeOf(Uint8Array.prototype);
+    readBuffer = Object.getOwnPropertyDescriptor(typedArray, "buffer")!.get!;
+    readByteLength = Object.getOwnPropertyDescriptor(typedArray, "byteLength")!.get!;
+  }
+  return { readBuffer, readByteLength };
+}
 
 export function readPrintAuthority(read: PrintAuthority): PrintScope | null {
   try {
@@ -21,8 +28,10 @@ export function readPrintAuthority(read: PrintAuthority): PrintScope | null {
 }
 
 export function copyPrintPdf(pdf: Uint8Array): Uint8Array | null {
-  if (!(pdf instanceof Uint8Array) || !(readBuffer.call(pdf) instanceof ArrayBuffer)) return null;
-  const size = readByteLength.call(pdf);
+  if (!(pdf instanceof Uint8Array)) return null;
+  const { readBuffer: buffer, readByteLength: byteLength } = typedArrayReaders();
+  if (!(buffer.call(pdf) instanceof ArrayBuffer)) return null;
+  const size = byteLength.call(pdf);
   if (size === 0 || size > MAX_PRINT_BYTES) return null;
   const copy = new Uint8Array(pdf);
   if (hasPrintEnvelope(copy)) return copy;

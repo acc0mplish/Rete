@@ -29,7 +29,7 @@ const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
 
 const consoleSource = readFileSync(new URL("../src/lib/console.ts", import.meta.url), "utf8")
   .replace(/^import[\s\S]*?from "[^"]+";\r?\n/gm, "");
-const consoleScript = stripTypeScriptTypes(consoleSource).replace(/\bexport\s+/g, "").replace(/import\.meta\.env\.DEV/g, "false").replace(/import\.meta\.env\.RETE_REGION_CAPTURE_INCLUDED/g, "true");
+const consoleScript = stripTypeScriptTypes(consoleSource).replace(/\bexport\s+/g, "").replace(/import\.meta\.env\.DEV/g, "false").replace(/import\.meta\.env\.RETE_REGION_CAPTURE_INCLUDED/g, "true").replace(/import\.meta\.env\.VITE_RETE_SCREEN_OCR/g, "false").replace(/import\.meta\.env\.VITE_RETE_LOCAL_PRINT/g, "false");
 const ConsoleLink = vm.runInNewContext(consoleScript + "\nConsoleLink", {
   FILE_ERRORS, DOMException, crypto, createSessionFileDropBinding, createHostCaptureServices,
 });

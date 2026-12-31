@@ -344,6 +344,11 @@ export default defineConfig({
   define: {
     "import.meta.env.RETE_DESKTOP": desktop,
     "import.meta.env.RETE_REGION_CAPTURE_INCLUDED": regionCaptureIncluded,
+    // Keep opt-in session tool gates compile-time constants so disabled tools emit no implementation chunks.
+    "import.meta.env.VITE_RETE_SCREEN_OCR":
+      process.env.VITE_RETE_SCREEN_OCR === undefined ? "undefined" : JSON.stringify(process.env.VITE_RETE_SCREEN_OCR),
+    "import.meta.env.VITE_RETE_LOCAL_PRINT":
+      process.env.VITE_RETE_LOCAL_PRINT === undefined ? "undefined" : JSON.stringify(process.env.VITE_RETE_LOCAL_PRINT),
     __RETE_APP_LOCK_MS__: JSON.stringify(appLockMs),
     __RETE_OTP_POLICY__: JSON.stringify(otpPolicy),
     __RETE_MANAGED_QUALITY__: JSON.stringify(managedQuality),

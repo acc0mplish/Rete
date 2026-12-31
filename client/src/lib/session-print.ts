@@ -24,8 +24,8 @@ type Job = {
   terminal?: PrintReceipt;
 };
 
-const owners = new WeakMap<PrintJobToken, Job>();
-const claimed = new WeakSet<PrintJobToken>();
+const owners = /* @__PURE__ */ new WeakMap<PrintJobToken, Job>();
+const claimed = /* @__PURE__ */ new WeakSet<PrintJobToken>();
 
 export function claimPrintJob(token: PrintJobToken, scope: PrintScope): boolean {
   const job = owners.get(token);
@@ -39,9 +39,16 @@ export function releasingPrintJob(token: PrintJobToken): boolean {
 }
 
 const MAX_PRINT_JOBS = 8;
-const typedArray = Object.getPrototypeOf(Uint8Array.prototype);
-const readBuffer = Object.getOwnPropertyDescriptor(typedArray, "buffer")!.get!;
-const readByteLength = Object.getOwnPropertyDescriptor(typedArray, "byteLength")!.get!;
+let readBufferReader: (this: Uint8Array) => ArrayBufferLike | undefined;
+let readByteLengthReader: (this: Uint8Array) => number;
+function typedArrayReaders() {
+  if (readBufferReader === undefined) {
+    const typedArray = Object.getPrototypeOf(Uint8Array.prototype);
+    readBufferReader = Object.getOwnPropertyDescriptor(typedArray, "buffer")!.get!;
+    readByteLengthReader = Object.getOwnPropertyDescriptor(typedArray, "byteLength")!.get!;
+  }
+  return { readBuffer: readBufferReader, readByteLength: readByteLengthReader };
+}
 
 /**
  * Trusted synchronous adapters must expose coherent scope and gate records per read.
@@ -58,7 +65,7 @@ export function createPrintQueue(sink?: PrintSink) {
   function remove(job: Job, receipt: PrintReceipt): PrintReceipt {
     owners.delete(job.token);
     jobs.delete(job.id);
-    if (job.bytes && readByteLength.call(job.bytes)) Uint8Array.prototype.fill.call(job.bytes, 0);
+    if (job.bytes && typedArrayReaders().readByteLength.call(job.bytes)) Uint8Array.prototype.fill.call(job.bytes, 0);
     job.bytes = undefined;
     job.settle?.(receipt);
     job.settle = undefined;
@@ -140,10 +147,10 @@ export function createPrintQueue(sink?: PrintSink) {
         const allowed = recheck();
         if (!allowed || !samePrintScope(allowed, job.scope)) return;
         if (source == null) return remove(job, { status: "missing-content", jobId: job.id });
-        if (!(source instanceof Uint8Array) || !(readBuffer.call(source) instanceof ArrayBuffer)) {
+        if (!(source instanceof Uint8Array) || !(typedArrayReaders().readBuffer.call(source) instanceof ArrayBuffer)) {
           return remove(job, { status: "invalid-content", jobId: job.id });
         }
-        const size = readByteLength.call(source);
+        const size = typedArrayReaders().readByteLength.call(source);
         if (size === 0) return remove(job, { status: "invalid-content", jobId: job.id });
         if (size > MAX_PRINT_BYTES) return remove(job, { status: "too-large", jobId: job.id });
 
@@ -196,7 +203,7 @@ export function createPrintQueue(sink?: PrintSink) {
         // Only the sink can report an output failure.
       } finally {
         // A reentrant withdrawal may already have removed the job and cleared its bytes.
-        if (readByteLength.call(borrowed)) Uint8Array.prototype.fill.call(borrowed, 0);
+        if (typedArrayReaders().readByteLength.call(borrowed)) Uint8Array.prototype.fill.call(borrowed, 0);
         else output = false;
         job.bytes = undefined;
       }
