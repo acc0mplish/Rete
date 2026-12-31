@@ -113,6 +113,7 @@ function activate(store, actor, key) {
 function makeSession(overrides = {}) {
   const listeners = new Set();
   const presentations = new Set();
+  let subscribeCalls = 0;
   return {
     id: 'session-1',
     state: 'live',
@@ -131,6 +132,7 @@ function makeSession(overrides = {}) {
     },
     ...overrides,
     subscribe(listener) {
+      subscribeCalls += 1;
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
@@ -144,6 +146,9 @@ function makeSession(overrides = {}) {
     },
     listenerCount() {
       return listeners.size + presentations.size;
+    },
+    subscribeCalls() {
+      return subscribeCalls;
     },
   };
 }
@@ -590,6 +595,155 @@ test('store errors, duplicate or malformed tickets and missing session ids fail 
     (sample) => sample !== null && sample.fps === 29,
     'sample republished after session id returns'
   );
+});
+
+test('ticketId pins authority to one active ticket among several owned tickets', async (t) => {
+  const c = setup(t);
+  const first = c.activate('customer-key-a');
+  const second = c.activate('customer-key-b');
+  assert.equal(first.state, 'active');
+  assert.equal(second.state, 'active');
+
+  // Without a pinned ticketId, two qualifying active tickets stay fail-closed.
+  const unpinned = c.startHandle();
+  await new Promise((resolve) => setTimeout(resolve, RUN_POLL_MS * 4));
+  c.session.emit();
+  assert.equal(c.cleared(), true, 'ambiguous active tickets stay fail-closed');
+  assert.equal(c.session.listenerCount(), 1, 'no monitor attaches while ambiguous');
+  await unpinned.stop();
+
+  // A pinned ticketId ignores both the other active ticket and malformed siblings.
+  const controlled = makeControlledStore(c.store);
+  controlled.setTransform((items) => [
+    ...items,
+    {
+      id: 'malformed-sibling',
+      state: 'active',
+      ownerId: c.actor.id,
+      site: c.site,
+      permissions: VIEW_ONLY,
+      version: 'not-a-version',
+    },
+  ]);
+  c.startHandle({ store: controlled, ticketId: second.id });
+  await waitAttached(c.session);
+  c.session.emit();
+
+  const sample = await waitFor(
+    () => c.readSample(second),
+    (value) => value !== null && value.fps === 29,
+    'sample for the pinned ticket'
+  );
+  assert.equal(sample.sessionId, 'session-1');
+  assert.equal(c.entry(second.id).version, second.version);
+  assert.equal(c.entry(first.id), null, 'other active ticket is not published');
+  assert.equal(c.snapshot().length, 1);
+
+  // Closing the pinned ticket fails closed even though the sibling stays active.
+  const closed = c.store.advisor(c.actor, {
+    action: 'close',
+    id: second.id,
+    version: second.version,
+  }).ticket;
+  assert.equal(closed.state, 'closed');
+  await waitFor(() => c.cleared(), (ok) => ok === true, 'closing pinned ticket clears snapshot');
+  await waitDetached(c.session, 'monitor detachment after pinned ticket closes');
+  assert.equal(c.entry(second.id), null);
+  assert.equal(c.readSample(second), null);
+});
+
+test('ticketId option is validated at creation', (t) => {
+  const c = setup(t);
+  const base = { store: c.store, actor: c.actor, session: c.session, dbPath: c.dbPath };
+  for (const bad of ['', 'x'.repeat(1025), 42, null, {}]) {
+    assert.throws(() => createTicketQualitySession({ ...base, ticketId: bad }), TypeError);
+  }
+  assert.equal(c.session.listenerCount(), 0, 'invalid options do not subscribe to the session');
+});
+
+test('polling detects missed session liveness and connection identity changes', async (t) => {
+  const c = setup(t);
+  const active = c.activate();
+  c.startHandle();
+  await waitAttached(c.session);
+  c.session.emit();
+  await waitFor(
+    () => c.readSample(active),
+    (sample) => sample !== null && sample.fps === 29,
+    'initial sample before polled disconnect'
+  );
+
+  // Disconnect without emitting a session notification: polling notices.
+  c.session.state = 'reconnecting';
+  await waitFor(() => c.cleared(), (ok) => ok === true, 'polled disconnect clears snapshot');
+  await waitDetached(c.session, 'monitor detachment on polled disconnect');
+  assert.equal(c.entry(active.id), null);
+
+  // Reconnect without emitting: polling reattaches the monitor.
+  c.session.state = 'live';
+  await waitAttached(c.session, 'monitor reattachment after polled reconnect');
+  c.session.emit();
+  await waitFor(
+    () => c.readSample(active),
+    (sample) => sample !== null && sample.fps === 29,
+    'sample republished after polled reconnect'
+  );
+
+  // New connection identity without emitting: polling replaces the child.
+  const subscribesBefore = c.session.subscribeCalls();
+  c.session.sid = 2;
+  c.session.transportEpoch = 2;
+  c.session.qualityConnection = 2;
+  await waitFor(
+    () => c.session.subscribeCalls(),
+    (count) => count > subscribesBefore,
+    'child replacement on polled connection change'
+  );
+  c.session.emit();
+  await waitFor(
+    () => c.readSample(active),
+    (sample) => sample !== null && sample.fps === 29,
+    'sample continues after polled connection change'
+  );
+});
+
+test('unrelated session events do not re-read the ticket store', async (t) => {
+  const c = setup(t);
+  const active = c.activate();
+  const controlled = makeControlledStore(c.store);
+  c.startHandle({ store: controlled, pollMs: 600000 });
+  await waitAttached(c.session);
+  c.session.emit();
+  await waitFor(
+    () => c.readSample(active),
+    (sample) => sample !== null && sample.fps === 29,
+    'initial sample before unrelated session events'
+  );
+
+  const before = controlled.calls;
+  for (let i = 0; i < 5; i += 1) {
+    c.session.stats.rttMs = 10 + i;
+    c.session.qualityEvidence.presentedFps = 29;
+    c.session.emit();
+  }
+  // The existing monitor rechecks authority through its own session and
+  // presentation subscriptions (four store reads per event here). The
+  // composition must not add a fifth ticket scan for unchanged session identity.
+  assert.equal(
+    controlled.calls - before,
+    5 * 4,
+    'unchanged session identity must not trigger an extra composition ticket scan'
+  );
+  const afterEvents = controlled.calls;
+  await new Promise((resolve) => setTimeout(resolve, RUN_POLL_MS * 3));
+  assert.equal(controlled.calls, afterEvents, 'no poll store reads before the poll interval elapses');
+
+  // A connection identity change notifies and does re-read the store.
+  c.session.sid = 2;
+  c.session.transportEpoch = 2;
+  c.session.qualityConnection = 2;
+  c.session.emit();
+  assert.ok(controlled.calls > before, 'connection identity change re-reads the store');
 });
 
 test('dispose clears the snapshot, stops polling and listeners, and settles after the child exits', async (t) => {

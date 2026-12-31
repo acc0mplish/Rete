@@ -3,7 +3,19 @@
 // Connects one real desktop session and the real support ticket store to the
 // streaming quality runtime. Authority is re-derived from the store on every
 // read; the store has no change feed, so polling detects assignment, version,
-// consent, and scope changes and notifies the runtime.
+// consent, scope, session liveness, and connection identity changes and
+// notifies the runtime.
+//
+// Trusted assumptions and limits:
+// - There is a single writer per snapshot: the runtime serializes child
+//   transitions and each child is torn down before its successor attaches.
+// - A stored ticket binds to this session through ticket.sessionId when that
+//   field is present; tickets without sessionId are treated as unbound and rely
+//   on the actor/site/owner checks.
+// - The runtime exposes no failure signal for a child that exits unexpectedly
+//   for an unchanged identity, so such a child is not restarted until the
+//   ticket scope, session, or connection identity changes. The store and session
+//   are re-read on every poll/read rather than caching authority true.
 
 import { watchTicketQuality } from './ticket-quality-runtime.mjs';
 
@@ -56,6 +68,17 @@ export function createTicketQualitySession(options = {}) {
   if (typeof dbPath !== 'string' || dbPath.length === 0) {
     throw new TypeError('dbPath is required');
   }
+  let pinnedTicketId = null;
+  if (options.ticketId !== undefined) {
+    if (
+      typeof options.ticketId !== 'string' ||
+      options.ticketId.length === 0 ||
+      options.ticketId.length > 1024
+    ) {
+      throw new TypeError('ticketId must be a non-empty string of at most 1024 characters');
+    }
+    pinnedTicketId = options.ticketId;
+  }
 
   // Capture immutable actor identity and the session binding at creation.
   const actorCopy = Object.freeze({ id: actor.id, site: actor.site });
@@ -96,16 +119,49 @@ export function createTicketQualitySession(options = {}) {
     };
   }
 
-  // The active ticket is derived from the store on every call. Exactly one
-  // active ticket owned by the captured actor, with a valid version, screen
-  // consent, matching site (when present), and matching session binding (when
-  // present) authorizes the session. Errors, malformed matches, and duplicate
-  // matches fail closed.
+  function qualifies(item) {
+    if (item.state !== 'active') return false;
+    if (item.ownerId !== actorCopy.id) return false;
+    if (!isObject(item.permissions) || item.permissions.allowViewScreen !== true) return false;
+    if (item.site !== undefined && item.site !== actorCopy.site) return false;
+    if (item.sessionId !== undefined && item.sessionId !== sessionId) return false;
+    return true;
+  }
+
+  function ticketFromItem(item) {
+    if (!validIdentifier(item.id) || !validVersion(item.version)) return null;
+    return Object.freeze({
+      ticketId: item.id,
+      version: item.version,
+      ownerId: actorCopy.id,
+      site: actorCopy.site,
+    });
+  }
+
+  // The active ticket is derived from the store on every call. When a ticketId
+  // is pinned, only that exact ticket is evaluated; unrelated tickets (even
+  // malformed ones) are ignored, and duplicate entries for the same id fail
+  // closed. Without a pinned id, exactly one qualifying active ticket owned by
+  // the captured actor, with a valid version, screen consent, matching site
+  // (when present), and matching session binding (when present) authorizes the
+  // session; errors, malformed matches, and duplicate matches fail closed.
   function resolveTicket() {
     try {
       const result = store.advisor(actorCopy, { action: 'list' });
       const items = result && Array.isArray(result.items) ? result.items : null;
       if (items === null) return null;
+
+      if (pinnedTicketId !== null) {
+        let match = null;
+        for (const item of items) {
+          if (!isObject(item) || item.id !== pinnedTicketId) continue;
+          if (match !== null) return null; // Duplicate entries for the pinned id.
+          match = item;
+        }
+        if (match === null) return null;
+        if (!qualifies(match)) return null;
+        return ticketFromItem(match);
+      }
 
       let found = null;
       for (const item of items) {
@@ -156,6 +212,27 @@ export function createTicketQualitySession(options = {}) {
     }
   }
 
+  // Lightweight session key: live eligibility plus the pinned connection
+  // identity. It never touches the ticket store, so session events for
+  // unrelated fields (stats, quality evidence, etc.) stay store-free.
+  function readSessionKey() {
+    if (disposed) return 'invalid';
+    try {
+      if (!sessionLive()) return 'invalid';
+      return JSON.stringify([
+        session.id,
+        session.state,
+        session.mode,
+        session.sid,
+        session.transportEpoch,
+        session.qualityConnection,
+        session.closed === true,
+      ]);
+    } catch {
+      return null;
+    }
+  }
+
   function authoritySnapshot() {
     if (disposed || !sessionLive()) return false;
     return resolveTicket() !== null;
@@ -200,18 +277,37 @@ export function createTicketQualitySession(options = {}) {
     if (typeof timer.unref === 'function') timer.unref();
   }
 
-  // Compare resolved authority identity across polls and notify only on a
-  // change between invalid and valid, or on a different ticket scope. Timer
-  // callbacks must never throw.
-  let lastKey = readTicketKey();
+  // Combined poll key: session eligibility/connection identity plus resolved
+  // ticket identity. Returns the session key separately so session events can
+  // detect changes without reading the store. When the session is not live the
+  // store is not read, since authority is false regardless of ticket state.
+  function observeKey() {
+    const sessionKey = readSessionKey();
+    if (sessionKey === null) return { sessionKey: null, key: null };
+    if (sessionKey === 'invalid') return { sessionKey, key: JSON.stringify(['invalid']) };
+    const ticketKey = readTicketKey();
+    return {
+      sessionKey,
+      key: JSON.stringify(['live', sessionKey, ticketKey]),
+    };
+  }
+
+  // Compare combined keys across polls and notify only on a change between
+  // invalid and valid session/ticket state, a different ticket scope, or a
+  // different session connection identity. Timer callbacks must never throw.
+  let initial = observeKey();
+  let lastSessionKey = initial.sessionKey;
+  let lastKey = initial.key;
+  initial = null;
 
   function poll() {
     timer = null;
     if (disposed) return;
     try {
-      const key = readTicketKey();
-      if (key !== lastKey) {
-        lastKey = key;
+      const next = observeKey();
+      lastSessionKey = next.sessionKey;
+      if (next.key !== lastKey) {
+        lastKey = next.key;
         notify();
       }
     } catch {
@@ -221,9 +317,25 @@ export function createTicketQualitySession(options = {}) {
     }
   }
 
+  // Session events notify only when eligibility or connection identity moved,
+  // so missed session notifications are still caught by polling and unrelated
+  // session field ticks do not re-read the ticket store.
   function onSessionChange() {
     if (disposed) return;
-    notify();
+    try {
+      // Compare the cheap session identity first; avoid reading the ticket
+      // store for unrelated session emissions that cannot change authority.
+      const sessionKey = readSessionKey();
+      if (sessionKey === lastSessionKey) return;
+      const next = observeKey();
+      lastSessionKey = next.sessionKey;
+      if (next.key !== lastKey) {
+        lastKey = next.key;
+        notify();
+      }
+    } catch {
+      // Session listener failures must not propagate into the session emitter.
+    }
   }
 
   function cleanup() {
@@ -273,7 +385,13 @@ export function createTicketQualitySession(options = {}) {
 
   function refresh() {
     if (disposed) return;
-    lastKey = readTicketKey();
+    try {
+      const next = observeKey();
+      lastSessionKey = next.sessionKey;
+      lastKey = next.key;
+    } catch {
+      lastKey = null;
+    }
     notify();
   }
 
