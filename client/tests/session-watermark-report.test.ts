@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import vm from "node:vm";
-import { selectLiveSurface } from "../src/lib/live-surface.ts";
+import { reconcileWatermarkLifecycle, selectLiveSurface } from "../src/lib/live-surface.ts";
 import { selectSessionServices } from "../src/lib/session-services.ts";
 import { createSessionWatermarkProvider } from "../src/lib/session-watermark-provider.ts";
 import { viewerFitSessionSource } from "./viewer-fit-session.ts";
@@ -10,7 +10,23 @@ import { viewerFitSessionSource } from "./viewer-fit-session.ts";
 const NOW = 1_700_000_000_000;
 const noop = () => {};
 
-function report(overrides: Record<string, unknown> = {}) {
+function eventReport(overrides: Record<string, unknown> = {}) {
+  return {
+    organization: 1,
+    sessionReference: 7,
+    display: 0,
+    generation: 1,
+    frame: 1,
+    trace: 12,
+    applied: true,
+    observedAt: NOW,
+    ttlMs: 10_000,
+    proof: "encoderAccepted",
+    ...overrides,
+  };
+}
+
+function evidenceReport(overrides: Record<string, unknown> = {}) {
   return {
     source: "host",
     organization: 1,
@@ -40,6 +56,7 @@ function sessionHarness() {
     sid: 7, qualityConnectionId: 5, qualityHello: true, link: { transportEpoch: 2 },
     surfaceEpochValue: {}, displays: [first, second], currentDisplay: 0, shown: [0],
     viewOnlyPending: false, viewOnlyLocked: false,
+    watermarkReceiptWallNow: () => NOW,
     reconcileViewerFit: noop, syncPopoutInput: noop, clearLiveChat: noop,
     emit() { this.emitted = (this.emitted ?? 0) + 1; },
     invalidateFrameRates: noop, invalidateMonitorConnection: noop,
@@ -58,7 +75,7 @@ function sessionHarness() {
 function providerSession(overrides: Record<string, unknown> = {}) {
   const screen = { id: "screen" };
   const displays = [{ index: 0, name: "left" }, { index: 1, name: "right" }];
-  let evidence: unknown = report();
+  let evidence: unknown = evidenceReport();
   const listeners = new Set<() => void>();
   const session = {
     kind: "desktop", mode: "desktop", state: "live",
@@ -83,11 +100,12 @@ test("watermark session event is parsed, bound to its display, and reset on life
   const { session, first, second } = sessionHarness();
   assert.equal(session.hostWatermark, null);
 
-  session.onEvent({ type: "watermark", report: report() });
+  session.onEvent({ type: "watermark", report: eventReport() });
   const evidence = session.hostWatermark;
   assert.ok(evidence);
   assert.equal(evidence.applied, true);
   assert.equal(evidence.observedAt, NOW);
+  assert.equal(evidence.receivedAt, NOW);
   assert.equal(evidence.expiresAt, NOW + 10_000);
   assert.equal(evidence.organization, 1);
   assert.equal(evidence.trace, 12);
@@ -96,27 +114,41 @@ test("watermark session event is parsed, bound to its display, and reset on life
   assert.equal(session.hostWatermark, evidence);
 
   // Malformed or wrong-display reports fail closed instead of keeping stale proof.
-  session.onEvent({ type: "watermark", report: report({ display: 1 }) });
+  session.onEvent({ type: "watermark", report: eventReport({ display: 1 }) });
   assert.equal(session.hostWatermark, null);
-  session.onEvent({ type: "watermark", report: report({ proof: "previewEncoderAccepted" }) });
+  session.onEvent({ type: "watermark", report: eventReport({ proof: "previewEncoderAccepted" }) });
   assert.equal(session.hostWatermark, null);
-  session.onEvent({ type: "watermark", report: report({ applied: true, trace: 0 }) });
+  session.onEvent({ type: "watermark", report: eventReport({ applied: true, trace: 0 }) });
   assert.equal(session.hostWatermark, null);
-  session.onEvent({ type: "watermark", report: report({ expiresAt: NOW + 15_001 }) });
+  session.onEvent({ type: "watermark", report: eventReport({ ttlMs: 15_001 }) });
+  assert.equal(session.hostWatermark, null);
+  session.onEvent({ type: "watermark", report: eventReport({ ttlMs: 0 }) });
   assert.equal(session.hostWatermark, null);
 
+  // Host clock skew is preserved as observedAt, but expiry is bound to the
+  // client receipt clock instead of Date.now vs host timestamps.
+  session.onEvent({
+    type: "watermark",
+    report: eventReport({ observedAt: NOW - 86_400_000, ttlMs: 5_000 }),
+  });
+  const skewed = session.hostWatermark;
+  assert.ok(skewed);
+  assert.equal(skewed.observedAt, NOW - 86_400_000);
+  assert.equal(skewed.receivedAt, NOW);
+  assert.equal(skewed.expiresAt, NOW + 5_000);
+
   // A valid report is withdrawn by an explicit null report.
-  session.onEvent({ type: "watermark", report: report() });
+  session.onEvent({ type: "watermark", report: eventReport() });
   assert.ok(session.hostWatermark);
   session.onEvent({ type: "watermark", report: null });
   assert.equal(session.hostWatermark, null);
 
   // Display selection change clears the previous display's evidence.
-  session.onEvent({ type: "watermark", report: report() });
+  session.onEvent({ type: "watermark", report: eventReport() });
   assert.ok(session.hostWatermark);
   session.setShown([first, second], 1, [1]);
   assert.equal(session.hostWatermark, null);
-  session.onEvent({ type: "watermark", report: report({ display: 1 }) });
+  session.onEvent({ type: "watermark", report: eventReport({ display: 1 }) });
   assert.ok(session.hostWatermark);
   assert.equal(session.hostWatermark?.display, 1);
 
@@ -125,7 +157,7 @@ test("watermark session event is parsed, bound to its display, and reset on life
   assert.equal(session.hostWatermark, null);
 
   // Reconnect / close resets quality connection and its host evidence.
-  session.onEvent({ type: "watermark", report: report({ display: 1 }) });
+  session.onEvent({ type: "watermark", report: eventReport({ display: 1 }) });
   assert.ok(session.hostWatermark);
   session.clearQualityConnection();
   assert.equal(session.qualityConnection, null);
@@ -136,7 +168,7 @@ test("watermark session event is parsed, bound to its display, and reset on life
   session.qualityHello = true;
   session.currentDisplay = 0;
   session.shown = [0];
-  session.onEvent({ type: "watermark", report: report() });
+  session.onEvent({ type: "watermark", report: eventReport() });
   assert.ok(session.hostWatermark);
   session.mode = "viewOnly";
   assert.equal(session.hostWatermark, null);
@@ -162,7 +194,7 @@ test("session watermark provider exposes applied, not-applied and unknown only f
     minimap: undefined, region: undefined, watermark: "unknown", expiresAt: null,
   });
 
-  session.setEvidence(report({ applied: false, trace: 0 }));
+  session.setEvidence(evidenceReport({ applied: false, trace: 0 }));
   const notApplied = provider.getSnapshot();
   assert.notEqual(notApplied, snapshot);
   assert.deepEqual(selectLiveSurface(session, notApplied?.surface, NOW + 1), {
@@ -173,10 +205,10 @@ test("session watermark provider exposes applied, not-applied and unknown only f
   for (const next of [
     null,
     undefined,
-    report({ proof: "synthetic" }),
-    report({ display: 1 }),
-    report({ organization: 0 }),
-    report({ expiresAt: NOW }),
+    evidenceReport({ proof: "synthetic" }),
+    evidenceReport({ display: 1 }),
+    evidenceReport({ organization: 0 }),
+    evidenceReport({ expiresAt: NOW }),
   ]) {
     session.setEvidence(next);
     const current = provider.getSnapshot();
@@ -187,7 +219,7 @@ test("session watermark provider exposes applied, not-applied and unknown only f
   }
 
   // Display switch and reconnect reject stale evidence through the provider.
-  session.setEvidence(report());
+  session.setEvidence(evidenceReport());
   assert.equal(selectLiveSurface(session, provider.getSnapshot()?.surface, NOW + 1)?.watermark, "applied");
   session.currentDisplay = 1;
   session.shown = [1];
@@ -197,7 +229,7 @@ test("session watermark provider exposes applied, not-applied and unknown only f
   assert.equal(selectLiveSurface(session, switched.surface, NOW + 1)?.watermark, "unknown");
   session.currentDisplay = 0;
   session.shown = [0];
-  session.setEvidence(report());
+  session.setEvidence(evidenceReport());
   session.qualityConnection = 6;
   const reconnected = provider.getSnapshot();
   assert.ok(reconnected);
@@ -209,6 +241,35 @@ test("session watermark provider exposes applied, not-applied and unknown only f
   session.state = "live";
   session.viewOnlyLocked = true;
   assert.equal(provider.getSnapshot(), null);
+});
+
+test("client receipt binding isolates host clock skew from local expiry", () => {
+  const { session } = providerSession();
+  const provider = createSessionWatermarkProvider(session);
+  // Host clock is a day ahead of the browser's receipt clock.
+  const skewed = evidenceReport({
+    observedAt: NOW + 86_400_000,
+    receivedAt: NOW,
+    expiresAt: NOW + 10_000,
+  });
+  session.setEvidence(skewed);
+  const snapshot = provider.getSnapshot();
+  assert.ok(snapshot);
+  assert.deepEqual(selectLiveSurface(session, snapshot.surface, NOW + 500), {
+    minimap: undefined, region: undefined, watermark: "applied", expiresAt: NOW + 10_000,
+  });
+  assert.equal(selectLiveSurface(session, snapshot.surface, NOW + 10_000)?.watermark, "unknown");
+  const lifecycle = reconcileWatermarkLifecycle(undefined, skewed, NOW, 100);
+  assert.equal(lifecycle.status, "active");
+  assert.equal(lifecycle.remainingMs, 10_000);
+
+  // Receipt window is bounded by the relative TTL, not host timestamps.
+  session.setEvidence({ ...skewed, expiresAt: NOW + 20_000 });
+  const malformed = provider.getSnapshot();
+  assert.ok(malformed);
+  assert.deepEqual(selectLiveSurface(session, malformed.surface, NOW + 1), {
+    minimap: undefined, region: undefined, watermark: "unknown", expiresAt: null,
+  });
 });
 
 test("live-surface gating validates host report identity, proof and display", () => {
@@ -239,6 +300,16 @@ test("live-surface gating validates host report identity, proof and display", ()
     );
   }
   assert.equal(selectLiveSurface(current, { ...bound, watermark: { ...evidence, applied: false, trace: 0 } }, NOW)?.watermark, "inactive");
+
+  // Received evidence is fresh from local receipt time even if host observedAt
+  // is far in the future relative to the browser clock.
+  const received = {
+    ...evidence,
+    observedAt: NOW + 60_000,
+    receivedAt: NOW,
+    expiresAt: NOW + 5_000,
+  };
+  assert.equal(selectLiveSurface(current, { ...bound, watermark: received }, NOW + 1_000)?.watermark, "applied");
 });
 
 test("SessionView displays host watermark status without loading the preview entry", () => {
@@ -246,7 +317,10 @@ test("SessionView displays host watermark status without loading the preview ent
   const consoleSource = readFileSync(new URL("../src/lib/console.ts", import.meta.url), "utf8");
   const provider = readFileSync(new URL("../src/lib/session-watermark-provider.ts", import.meta.url), "utf8");
   assert.match(view, /liveSurfaceCopy\[lang\]\[surfaceStatus\]/);
-  assert.match(view, /surfaceStatus: LiveSurfaceStatus \| null = surfaceSource != null \? \(liveSurface\?\.watermark \?\? "unknown"\) : null;/);
+  // Status is only shown when host evidence context exists; legacy hosts do
+  // not show a permanent unavailable badge.
+  assert.match(view, /surfaceSource != null && surfaceEvidence !== undefined/);
+  assert.doesNotMatch(view, /surfaceSource != null \? \(liveSurface\?\.watermark/);
   assert.doesNotMatch(view, /WatermarkStatus|watermark-entry/);
   assert.match(consoleSource, /createSessionWatermarkProvider\(session\)/);
   assert.match(provider, /source: "host"/);

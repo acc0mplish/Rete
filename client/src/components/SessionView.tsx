@@ -352,7 +352,13 @@ export function SessionView({ s, minimapApproval, regionCapture, ocr, print: sup
       )
     : undefined;
   const liveSurface = applyWatermarkLifecycle(rawLiveSurface, surfaceLifecycle);
-  const surfaceStatus: LiveSurfaceStatus | null = surfaceSource != null ? (liveSurface?.watermark ?? "unknown") : null;
+  // Only show watermark status when this host actually provides watermark
+  // evidence context; legacy hosts and sessions without a configured policy
+  // should not display a permanent "unavailable" badge.
+  const surfaceStatus: LiveSurfaceStatus | null =
+    surfaceSource != null && surfaceEvidence !== undefined
+      ? (liveSurface?.watermark ?? "unknown")
+      : null;
   const rawSurfaceExpiresAt = rawLiveSurface?.expiresAt ?? null;
   useEffect(() => {
     if (!surfaceBinding) return;

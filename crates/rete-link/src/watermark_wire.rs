@@ -1,23 +1,29 @@
 //! Real host watermark application report carried over SESSION 2's existing
-//! `ModuleControl` envelope (extension 1015).
+//! `ModuleBulk` envelope with the core-owned extension id 0.
 //!
-//! The wire message stays inside the existing `HostMsg::ModuleControl` variant;
-//! no frozen `HostMsg`/`ControllerMsg` variant or field number changes. Hosts
-//! that do not implement watermarks never send it, and controllers ignore it
-//! when console support is not compiled.
+//! PRD-410 says watermark does not get its own session extension number. The
+//! frozen PRD-2 allocation table has no free row for it and must not be edited,
+//! so this message uses the same core-owned `extension_id = 0` convention as
+//! host-issued capture approval notices (no module owns them). Report frames
+//! are `EnvelopeKind::Data` on `ModuleBulk` so the bulk-lane kind rule holds;
+//! the host-opened subsession id is a fixed high even value that does not
+//! collide with session chat's sequential low ids. The controller decodes these
+//! idempotent, generation-ordered report frames directly without an
+//! Open/Accept subsession handshake.
 
 #[cfg(feature = "client")]
 mod imp {
     use rete_proto::envelope::{EnvelopeHeader, EnvelopeKind};
     use serde::{Deserialize, Serialize};
 
-    /// Extension id reserved for the host watermark application report.
-    /// 1012 is session chat; 1013/1014 are reserved by RND protocol candidates.
-    pub const EXTENSION_ID: u16 = 1015;
+    /// Core-owned extension id (no module owns watermark; PRD-410 assigns it
+    /// no session extension number). 1012-1014 are reserved for RND modules.
+    pub const EXTENSION_ID: u16 = 0;
     pub const WIRE_VERSION: u16 = 1;
-    /// Host-opened subsession id (must be non-zero and even).
-    pub const SUBSESSION_ID: u32 = 2;
-    /// Maximum accepted age of a report before the UI must treat it as unknown.
+    /// Host-opened subsession id (non-zero and even). The high value avoids
+    /// colliding with session chat's sequential host-opened ids starting at 2.
+    pub const SUBSESSION_ID: u32 = 0x574D_0002;
+    /// Maximum accepted lifetime of a report before the UI treats it as unknown.
     pub const TTL_MS: u64 = 10_000;
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,7 +49,11 @@ mod imp {
             frame: u64,
             trace: u64,
             applied: bool,
+            /// Host wall-clock observation time (host timestamp, never compared
+            /// against controller/browser clocks).
             observed_at: u64,
+            /// Host wall-clock expiry (`observed_at + host TTL`).
+            expires_at: u64,
             proof: Proof,
         },
         Withdraw {
@@ -53,7 +63,7 @@ mod imp {
     }
 
     impl Frame {
-        /// Wrap one JSON payload in the existing control-lane envelope variant.
+        /// Wrap one JSON payload in the existing bulk-lane envelope variant.
         pub fn header_for(payload: Vec<u8>) -> EnvelopeHeader {
             EnvelopeHeader {
                 extension_id: EXTENSION_ID,
@@ -97,16 +107,21 @@ mod imp {
                 trace: 12,
                 applied: true,
                 observed_at: 100,
+                expires_at: 10_100,
                 proof: Proof::EncoderAccepted,
             }
         }
 
         #[test]
-        fn report_roundtrips_through_the_existing_module_control_envelope() {
+        fn report_roundtrips_through_the_core_owned_bulk_envelope() {
             let payload = serde_json::to_vec(&report()).unwrap();
             let header = Frame::header_for(payload.clone());
+            assert_eq!(header.extension_id, 0);
             assert_eq!(header.extension_id, EXTENSION_ID);
             assert_eq!(header.kind, EnvelopeKind::Data);
+            assert_ne!(header.subsession_id, 0);
+            assert_eq!(header.subsession_id % 2, 0);
+            assert_ne!(header.subsession_id, 2, "must not collide with session chat");
             assert_eq!(Frame::payload(&header), Some(payload.as_slice()));
             let decoded: Frame = serde_json::from_slice(Frame::payload(&header).unwrap()).unwrap();
             assert_eq!(decoded, report());
@@ -114,7 +129,11 @@ mod imp {
             assert_eq!(json["kind"], "report");
             assert_eq!(json["sessionReference"], 3);
             assert_eq!(json["observedAt"], 100);
+            assert_eq!(json["expiresAt"], 10_100);
             assert_eq!(json["proof"], "encoderAccepted");
+            // Data frames travel through the existing bulk envelope variant.
+            let bulk = rete_proto::session::HostMsg::ModuleBulk(header.clone());
+            assert_eq!(bulk.lane(), rete_proto::SessionLane::Bulk);
         }
 
         #[test]
@@ -129,22 +148,19 @@ mod imp {
                 serde_json::from_slice::<Frame>(Frame::payload(&header).unwrap()).unwrap(),
                 withdraw
             );
-            let mut foreign = header;
+            let mut foreign = header.clone();
             foreign.extension_id = 1012;
             assert_eq!(Frame::payload(&foreign), None);
-            foreign = Frame::header_for(serde_json::to_vec(&withdraw).unwrap());
+            foreign = header.clone();
             foreign.wire_version = WIRE_VERSION + 1;
             assert_eq!(Frame::payload(&foreign), None);
-            foreign = Frame::header_for(serde_json::to_vec(&withdraw).unwrap());
-            foreign.subsession_id = 4;
+            foreign = header.clone();
+            foreign.subsession_id = 2;
             assert_eq!(Frame::payload(&foreign), None);
-            foreign = Frame::header_for(serde_json::to_vec(&withdraw).unwrap());
+            foreign = header.clone();
             foreign.payload = None;
             assert_eq!(Frame::payload(&foreign), None);
-            assert_eq!(
-                Frame::header_for(vec![0]),
-                Frame::header_for(vec![0])
-            );
+            assert_eq!(header, Frame::header_for(serde_json::to_vec(&withdraw).unwrap()));
         }
     }
 }
@@ -154,9 +170,9 @@ pub use imp::*;
 
 #[cfg(not(feature = "client"))]
 mod imp {
-    pub const EXTENSION_ID: u16 = 1015;
+    pub const EXTENSION_ID: u16 = 0;
     pub const WIRE_VERSION: u16 = 1;
-    pub const SUBSESSION_ID: u32 = 2;
+    pub const SUBSESSION_ID: u32 = 0x574D_0002;
     pub const TTL_MS: u64 = 10_000;
 }
 

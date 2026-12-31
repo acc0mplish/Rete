@@ -343,17 +343,24 @@ export class ConsoleLink {
           });
         } catch { /* Capture approval is optional; file drop still works. */ }
       }
-      const providers: SessionProviderSet = {
-        fileDrop: createSessionFileDropBinding({
-          session,
-          channel,
-          uploadAuthorization,
-          clipboardFilesNegotiation,
-        }),
-      };
-      const services = combineSurfaceServices(watermark, capture?.services);
-      if (services) providers.services = services;
-      if (capture) providers.dispose = () => capture.dispose();
+      let providers: SessionProviderSet;
+      try {
+        providers = {
+          fileDrop: createSessionFileDropBinding({
+            session,
+            channel,
+            uploadAuthorization,
+            clipboardFilesNegotiation,
+          }),
+        };
+        const services = combineSurfaceServices(watermark, capture?.services);
+        if (services) providers.services = services;
+        if (capture) providers.dispose = () => capture.dispose();
+      } catch (error) {
+        // Do not leak the capture provider if later provider setup throws.
+        try { capture?.dispose(); } catch { /* best effort */ }
+        throw error;
+      }
       return providers;
     } catch {
       return null;

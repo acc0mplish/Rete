@@ -215,7 +215,7 @@ function validWatermarkReport(raw: unknown): WatermarkReport | null {
   if (typeof raw !== "object" || raw === null) return null;
   const {
     organization, sessionReference, display, generation, frame, trace,
-    applied, observedAt, expiresAt, proof,
+    applied, observedAt, ttlMs, proof,
   } = raw as Record<string, unknown>;
   const index = (value: unknown): value is number =>
     typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
@@ -223,12 +223,12 @@ function validWatermarkReport(raw: unknown): WatermarkReport | null {
   if (proof !== "encoderAccepted" || typeof applied !== "boolean") return null;
   if (!index(organization) || !positive(sessionReference) || !index(display) ||
       !positive(generation) || !positive(frame) || !index(trace) ||
-      !index(observedAt) || !positive(expiresAt)) return null;
-  if (expiresAt <= observedAt || expiresAt - observedAt > WATERMARK_REPORT_MAX_WINDOW_MS) return null;
+      !index(observedAt) || !positive(ttlMs)) return null;
+  if (ttlMs > WATERMARK_REPORT_MAX_WINDOW_MS) return null;
   if (applied && (organization === 0 || trace === 0)) return null;
   return {
     organization, sessionReference, display, generation, frame, trace,
-    applied, observedAt, expiresAt, proof: "encoderAccepted",
+    applied, observedAt, ttlMs, proof: "encoderAccepted",
   };
 }
 
@@ -388,6 +388,14 @@ export class RemoteSession implements GamepadTarget {
     return !this.disposed && this.kind === "desktop" && this.mode === "desktop" &&
       this.state === "live" && this.sid !== null && this.qualityConnection !== null &&
       !this.viewOnly && !this.viewOnlyPending && !this.viewOnlyLocked;
+  }
+
+  /**
+   * Local wall-clock receipt time used to bind a host-relative watermark TTL.
+   * Host timestamps may be skewed and are never compared to this clock.
+   */
+  private watermarkReceiptWallNow(): number {
+    return Date.now();
   }
 
   get qualityEvidence(): QualityReports & { videoMode: VideoMode } {
@@ -1540,13 +1548,23 @@ export class RemoteSession implements GamepadTarget {
           this.watermarkBinding = null;
           break;
         }
+        const receivedAt = this.watermarkReceiptWallNow();
+        const expiresAt = receivedAt + report.ttlMs;
+        if (!Number.isSafeInteger(receivedAt) || receivedAt < 0 || !Number.isSafeInteger(expiresAt)) {
+          this.watermarkBinding = null;
+          break;
+        }
         this.watermarkBinding = {
           report,
           evidence: Object.freeze({
             source: "host",
             applied: report.applied,
+            // Preserve host observation time for display, but bind expiry to
+            // the client's own receipt clock so host skew cannot expire or
+            // invalidate a fresh report.
             observedAt: report.observedAt,
-            expiresAt: report.expiresAt,
+            receivedAt,
+            expiresAt,
             organization: report.organization,
             sessionReference: report.sessionReference,
             display: report.display,

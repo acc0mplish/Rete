@@ -579,7 +579,12 @@ fn run(
                     ctrl.flow.discard(seq);
                     break;
                 }
-                if let Some(session) = &watermark {
+                // Reports are gated on an opted-in watermark policy and
+                // coalesced inside WatermarkSession; ordinary sessions emit
+                // nothing here.
+                if let Some(session) = &watermark
+                    && session.policy_trace().is_some()
+                {
                     session.accepted(
                         display_index,
                         applied_trace,

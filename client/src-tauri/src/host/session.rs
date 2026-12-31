@@ -79,6 +79,9 @@ const WAKE_WAIT: Duration = Duration::from_secs(3);
 const AWDL_CHECK: Duration = Duration::from_secs(5);
 /// 接不了手柄（缺驱动、没有权限）时隔多久再看一次，例如对方刚装好 usbip-win2
 const GAMEPAD_CHECK: Duration = Duration::from_secs(5);
+/// How often to retry watermark reports and refresh active proof heartbeats.
+/// Emission itself is coalesced inside WatermarkSession (TTL / 3).
+const WATERMARK_POLL: Duration = Duration::from_secs(1);
 
 /// 显示器列表变了之后，每一路画面看的显示器在新列表里的序号：按名字找（插拔别的显示器时序号可能变），
 /// 找不到（被拔掉了）的那一路不要了；一路都不剩就改看主显示器（新列表的第一个，见 [`resolve_view`]）。
@@ -360,6 +363,8 @@ struct Desktop {
     clip_generation: Option<Arc<()>>,
     clipboard_stopped: bool,
     clip_tick: Interval,
+    /// Retries queued watermark publications and emits low-rate heartbeats.
+    watermark_tick: Interval,
     /// 剪贴板里的文件（见 `rete_link::files`）。
     files: Option<rete_link::files::Files>,
     permission_tick: Interval,
@@ -476,6 +481,8 @@ enum Tick {
     Gamepad,
     /// 该再看一下能不能接手柄了（装好驱动了没有）
     GamepadCheck,
+    /// Retry pending watermark withdrawals/reports and refresh proof heartbeats.
+    Watermark,
 }
 
 impl Desktop {
@@ -536,6 +543,7 @@ impl Desktop {
             clip_generation: None,
             clipboard_stopped: false,
             clip_tick: ticker(clipboard::POLL),
+            watermark_tick: ticker(WATERMARK_POLL),
             files: senders.files,
             permission_tick: ticker(PERMISSION_CHECK),
             display_tick: ticker(DISPLAY_CHECK),
@@ -1484,6 +1492,7 @@ impl Platform for Desktop {
             muted = audio::mute::Lease::changed(&mut self.host_mute) => Tick::HostMute(muted),
             _ = self.permission_tick.tick() => Tick::Permissions,
             _ = self.display_tick.tick() => Tick::Displays,
+            _ = self.watermark_tick.tick() => Tick::Watermark,
             status = mic_changed(&mut self.mic.lease) => Tick::Mic(status),
             state = camera::changed(&mut self.camera) => Tick::Camera(state),
             // 只关心别的会话放开了麦克风：自己打开、放开的时候不在等
@@ -1604,6 +1613,10 @@ impl Platform for Desktop {
             // 装好了驱动的话，状态随之变成能接（Tick::Gamepad 再告诉控制端）
             Tick::GamepadCheck => {
                 let _ = tokio::task::spawn_blocking(gamepad::probe).await;
+            }
+            Tick::Watermark => {
+                self.watermark
+                    .poll(super::session_watermark_report::now_ms());
             }
             // 插上 / 拔掉网线、暂停 / 恢复了 AWDL：提示控制端，或者撤下提示
             Tick::Awdl => {

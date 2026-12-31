@@ -70,6 +70,10 @@ impl ApplicationReport {
     pub fn is_valid_at(&self, now: u64) -> bool {
         now >= self.observed_at && now < self.expires_at
     }
+    /// Host-relative lifetime of this report (`expires_at - observed_at`).
+    pub fn ttl(&self) -> u64 {
+        self.expires_at.saturating_sub(self.observed_at)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -174,6 +178,29 @@ impl ApplicationBook {
             return None;
         }
         Some(report)
+    }
+
+    /// Refresh the observation window of the current report before a heartbeat
+    /// or delayed delivery without changing its generation, frame or trace.
+    /// Invalid/expired reports are withdrawn and advance the generation.
+    pub fn touch(&mut self, display: u32, now: u64) -> Option<ApplicationReport> {
+        let ttl = self.ttl;
+        let track = self.displays.get_mut(&display)?;
+        let mut report = track.report?;
+        if !report.is_valid_at(now) {
+            track.invalidate();
+            return None;
+        }
+        report.observed_at = now;
+        report.expires_at = now.saturating_add(ttl);
+        track.report = Some(report);
+        Some(report)
+    }
+
+    /// Current generation for a display, including tracks whose report was
+    /// withdrawn or expired. Used to reject stale queued publications.
+    pub fn generation(&self, display: u32) -> Option<u64> {
+        self.displays.get(&display).map(|track| track.generation)
     }
 
     /// Withdraw one display (display change, encoder rebuild or policy revoke).
@@ -322,11 +349,53 @@ pub fn paint_trace(bytes: &mut [u8], width: usize, height: usize, trace: u64) ->
     true
 }
 
+/// Latest outbound watermark state queued for one display. Only one desired
+/// state is kept per display so per-frame encoding never floods the queue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Desired {
+    Report { display: u32, generation: u64 },
+    Withdraw { display: u32, generation: u64 },
+}
+
+/// State last verified as queued to the session writer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sent {
+    Report {
+        generation: u64,
+        applied: bool,
+        trace: u64,
+        sent_at: u64,
+    },
+    Withdraw {
+        generation: u64,
+    },
+}
+
+#[derive(Default)]
+struct Link {
+    pending: Option<Desired>,
+    sent: Option<Sent>,
+}
+
+struct State {
+    policy: Option<WatermarkPolicy>,
+    book: ApplicationBook,
+    ttl: u64,
+    links: HashMap<u32, Link>,
+    closed: bool,
+}
+
+impl State {
+    /// Heartbeat interval is strictly below half the report TTL.
+    fn heartbeat_interval(&self) -> u64 {
+        (self.ttl / 3).max(1)
+    }
+}
+
 struct Inner {
     out: Outbox,
     session_reference: u64,
-    policy: Mutex<Option<WatermarkPolicy>>,
-    book: Mutex<ApplicationBook>,
+    state: Mutex<State>,
 }
 
 /// Per-session host watermark runtime shared with every encoding pipeline.
@@ -351,17 +420,28 @@ impl WatermarkSession {
             inner: Arc::new(Inner {
                 out,
                 session_reference,
-                policy: Mutex::new(policy),
-                book: Mutex::new(ApplicationBook::new(ttl)),
+                state: Mutex::new(State {
+                    policy,
+                    book: ApplicationBook::new(ttl),
+                    ttl,
+                    links: HashMap::new(),
+                    closed: false,
+                }),
             }),
         }
     }
 
+    /// Reference for diagnostics/tests; reports use the trusted policy value.
+    pub fn session_reference(&self) -> u64 {
+        self.inner.session_reference
+    }
+
     pub fn policy_trace(&self) -> Option<u64> {
         self.inner
-            .policy
+            .state
             .lock()
             .unwrap()
+            .policy
             .as_ref()
             .map(WatermarkPolicy::trace)
     }
@@ -382,72 +462,324 @@ impl WatermarkSession {
         paint_trace(&mut bytes, width, height, trace).then_some((bytes, trace))
     }
 
-    /// Record a frame that the real encoder accepted and publish the report.
+    /// Record a frame that the real encoder accepted. Reports are emitted only
+    /// when a watermark policy is configured and only on state/trace/generation
+    /// change (or heartbeat/retry), all serialized under one lock with publish.
     pub fn accepted(&self, display: u32, applied_trace: Option<u64>, now: u64) {
-        let report = {
-            let policy = *self.inner.policy.lock().unwrap();
-            let mut book = self.inner.book.lock().unwrap();
-            let (organization, session_reference, trace) = match policy {
-                Some(policy) => (
-                    policy.organization(),
-                    policy.session_reference(),
-                    applied_trace.filter(|trace| *trace == policy.trace()),
-                ),
-                None => (0, self.inner.session_reference, None),
-            };
-            book.encoded(display, organization, session_reference, trace, now)
+        let mut state = self.inner.state.lock().unwrap();
+        if state.closed {
+            return;
+        }
+        let Some(policy) = state.policy else {
+            // No configured policy: still flush pending withdrawals, never
+            // create per-frame "not applied" chatter for ordinary sessions.
+            flush(&self.inner.out, &mut state, now);
+            return;
         };
-        self.publish(&watermark_wire::Frame::Report {
-            organization: report.organization(),
-            session_reference: report.session_reference(),
-            display: report.display(),
-            generation: report.generation(),
-            frame: report.frame(),
-            trace: report.trace(),
-            applied: report.applied(),
-            observed_at: report.observed_at(),
-            proof: watermark_wire::Proof::EncoderAccepted,
-        });
+        let trace = applied_trace.filter(|trace| *trace == policy.trace());
+        let report = state.book.encoded(
+            display,
+            policy.organization(),
+            policy.session_reference(),
+            trace,
+            now,
+        );
+        let link = state.links.entry(display).or_default();
+        let same_state = matches!(
+            link.sent,
+            Some(Sent::Report {
+                generation,
+                applied,
+                trace,
+                ..
+            }) if generation == report.generation()
+                && applied == report.applied()
+                && trace == report.trace()
+        );
+        let pending_report = matches!(link.pending, Some(Desired::Report { .. }));
+        if !same_state || pending_report {
+            link.pending = Some(Desired::Report {
+                display,
+                generation: report.generation(),
+            });
+        }
+        flush(&self.inner.out, &mut state, now);
     }
 
+    /// Periodic host heartbeat and retry. Emits a refreshed report at most once
+    /// per `TTL / 3` while a proof is active and retries any publication whose
+    /// queue enqueue previously failed.
+    pub fn poll(&self, now: u64) {
+        let mut state = self.inner.state.lock().unwrap();
+        if state.closed {
+            return;
+        }
+        let interval = state.heartbeat_interval();
+        let mut displays: Vec<u32> = state.links.keys().copied().collect();
+        displays.sort_unstable();
+        for display in displays {
+            let due = match state.links.get(&display).and_then(|link| link.sent) {
+                Some(Sent::Report {
+                    generation,
+                    applied,
+                    trace,
+                    sent_at,
+                }) if now.saturating_sub(sent_at) >= interval => Some((generation, applied, trace)),
+                _ => None,
+            };
+            let Some((generation, applied, trace)) = due else {
+                continue;
+            };
+            match state.book.report(display, now) {
+                Some(report)
+                    if report.generation() == generation
+                        && report.applied() == applied
+                        && report.trace() == trace =>
+                {
+                    state.links.get_mut(&display).unwrap().pending = Some(Desired::Report {
+                        display,
+                        generation,
+                    });
+                }
+                Some(report) => {
+                    state.links.get_mut(&display).unwrap().pending = Some(Desired::Report {
+                        display,
+                        generation: report.generation(),
+                    });
+                }
+                None => {
+                    if let Some(generation) = state.book.generation(display) {
+                        state.links.get_mut(&display).unwrap().pending =
+                            Some(Desired::Withdraw { display, generation });
+                    }
+                }
+            }
+        }
+        flush(&self.inner.out, &mut state, now);
+    }
+
+    /// Withdraw one display (display change, encoder rebuild or policy revoke).
     pub fn invalidate(&self, display: u32) {
-        let withdrawn = self.inner.book.lock().unwrap().withdraw(display);
-        if let Some((display, generation)) = withdrawn {
-            self.publish(&watermark_wire::Frame::Withdraw { display, generation });
+        let mut state = self.inner.state.lock().unwrap();
+        if state.closed {
+            return;
+        }
+        if let Some((display, generation)) = state.book.withdraw(display) {
+            state.links.entry(display).or_default().pending =
+                Some(Desired::Withdraw { display, generation });
+            flush(&self.inner.out, &mut state, now_ms());
         }
     }
 
+    /// Withdraw every display (session end, display topology change, view-only).
     pub fn withdraw_all(&self) {
-        let withdrawn = self.inner.book.lock().unwrap().withdraw_all();
-        for (display, generation) in withdrawn {
-            self.publish(&watermark_wire::Frame::Withdraw { display, generation });
+        let mut state = self.inner.state.lock().unwrap();
+        if state.closed {
+            return;
         }
+        queue_withdraw_all(&mut state);
+        flush(&self.inner.out, &mut state, now_ms());
     }
 
     /// Policy revocation (for example entering view-only) withdraws every mark
-    /// and makes subsequent real frames report as not applied.
+    /// and stops new reports until a policy is configured again.
     pub fn revoke_policy(&self) {
-        *self.inner.policy.lock().unwrap() = None;
-        self.withdraw_all();
+        self.set_policy(None);
     }
 
+    /// Changing policy invalidates/withdraws the previous proof under the same
+    /// lock as report publication so a late acceptance cannot resurrect it.
     pub fn set_policy(&self, policy: Option<WatermarkPolicy>) {
-        *self.inner.policy.lock().unwrap() = policy;
+        let mut state = self.inner.state.lock().unwrap();
+        if state.policy == policy {
+            return;
+        }
+        state.policy = policy;
+        if state.closed {
+            return;
+        }
+        let withdrawn = queue_withdraw_all(&mut state);
+        if !withdrawn {
+            return;
+        }
+        flush(&self.inner.out, &mut state, now_ms());
     }
 
     pub fn begin_session(&self) {
-        self.inner.book.lock().unwrap().end();
+        let mut state = self.inner.state.lock().unwrap();
+        state.book.end();
+        state.links.clear();
     }
 
     pub fn end_session(&self) {
-        self.withdraw_all();
-        self.inner.book.lock().unwrap().end();
+        let mut state = self.inner.state.lock().unwrap();
+        if !state.closed {
+            queue_withdraw_all(&mut state);
+            flush(&self.inner.out, &mut state, now_ms());
+        }
+        state.book.end();
     }
+}
 
-    fn publish(&self, frame: &watermark_wire::Frame) {
-        if let Ok(payload) = serde_json::to_vec(frame) {
-            let header = watermark_wire::Frame::header_for(payload);
-            let _ = self.inner.out.send(&HostMsg::ModuleControl(header));
+/// Queue withdrawal for every display currently tracked by the book. Returns
+/// true when at least one withdrawal was queued.
+fn queue_withdraw_all(state: &mut State) -> bool {
+    let withdrawn = state.book.withdraw_all();
+    for (display, generation) in &withdrawn {
+        state.links.entry(*display).or_default().pending = Some(Desired::Withdraw {
+            display: *display,
+            generation: *generation,
+        });
+    }
+    !withdrawn.is_empty()
+}
+
+fn report_frame(report: &ApplicationReport) -> watermark_wire::Frame {
+    watermark_wire::Frame::Report {
+        organization: report.organization(),
+        session_reference: report.session_reference(),
+        display: report.display(),
+        generation: report.generation(),
+        frame: report.frame(),
+        trace: report.trace(),
+        applied: report.applied(),
+        observed_at: report.observed_at(),
+        expires_at: report.expires_at(),
+        proof: watermark_wire::Proof::EncoderAccepted,
+    }
+}
+
+fn publish(out: &Outbox, frame: &watermark_wire::Frame) -> Result<(), rete_link::host::SendError> {
+    let payload = serde_json::to_vec(frame).map_err(|_| rete_link::host::SendError::TooLarge)?;
+    let header = watermark_wire::Frame::header_for(payload);
+    out.send(&HostMsg::ModuleBulk(header))
+}
+
+/// Publish every pending state under the already held state lock. A failed
+/// enqueue leaves the desired state pending and never marks it as sent.
+fn flush(out: &Outbox, state: &mut State, now: u64) {
+    if state.closed {
+        return;
+    }
+    let mut displays: Vec<u32> = state.links.keys().copied().collect();
+    displays.sort_unstable();
+    for display in displays {
+        let Some(pending) = state.links.get(&display).and_then(|link| link.pending) else {
+            continue;
+        };
+        let (frame, sent) = match pending {
+            Desired::Report {
+                display,
+                generation,
+            } => {
+                if state.policy.is_none() {
+                    let generation = state.book.generation(display).unwrap_or(generation);
+                    state.links.get_mut(&display).unwrap().pending =
+                        Some(Desired::Withdraw { display, generation });
+                    (
+                        watermark_wire::Frame::Withdraw {
+                            display,
+                            generation,
+                        },
+                        Sent::Withdraw { generation },
+                    )
+                } else {
+                    match state.book.touch(display, now) {
+                        Some(report)
+                            if report.generation() == generation
+                                && state.book.generation(display) == Some(generation) =>
+                        {
+                            (
+                                report_frame(&report),
+                                Sent::Report {
+                                    generation: report.generation(),
+                                    applied: report.applied(),
+                                    trace: report.trace(),
+                                    sent_at: now,
+                                },
+                            )
+                        }
+                        Some(report) => {
+                            // A queued report for an older generation is stale;
+                            // replace it with the current book state.
+                            let generation = report.generation();
+                            state.links.get_mut(&display).unwrap().pending =
+                                Some(Desired::Report { display, generation });
+                            (
+                                report_frame(&report),
+                                Sent::Report {
+                                    generation,
+                                    applied: report.applied(),
+                                    trace: report.trace(),
+                                    sent_at: now,
+                                },
+                            )
+                        }
+                        None => {
+                            let generation = state
+                                .book
+                                .generation(display)
+                                .unwrap_or(generation.saturating_add(1));
+                            state.links.get_mut(&display).unwrap().pending =
+                                Some(Desired::Withdraw { display, generation });
+                            (
+                                watermark_wire::Frame::Withdraw {
+                                    display,
+                                    generation,
+                                },
+                                Sent::Withdraw { generation },
+                            )
+                        }
+                    }
+                }
+            }
+            Desired::Withdraw {
+                display,
+                generation,
+            } => {
+                let generation = state
+                    .book
+                    .generation(display)
+                    .map_or(generation, |current| current.max(generation));
+                if state.links.get(&display).and_then(|link| link.pending)
+                    != Some(Desired::Withdraw {
+                        display,
+                        generation,
+                    })
+                {
+                    state.links.get_mut(&display).unwrap().pending = Some(Desired::Withdraw {
+                        display,
+                        generation,
+                    });
+                }
+                (
+                    watermark_wire::Frame::Withdraw {
+                        display,
+                        generation,
+                    },
+                    Sent::Withdraw { generation },
+                )
+            }
+        };
+        match publish(out, &frame) {
+            Ok(()) => {
+                let link = state.links.get_mut(&display).unwrap();
+                link.pending = None;
+                link.sent = Some(sent);
+            }
+            // Queue full: keep the desired state and retry on the next poll or
+            // acceptance. `sent` is intentionally unchanged.
+            Err(rete_link::host::SendError::Full) => {}
+            Err(rete_link::host::SendError::TooLarge) => {
+                state.links.get_mut(&display).unwrap().pending = None;
+            }
+            Err(rete_link::host::SendError::Closed) => {
+                state.closed = true;
+                for link in state.links.values_mut() {
+                    link.pending = None;
+                }
+                break;
+            }
         }
     }
 }

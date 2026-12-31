@@ -4,7 +4,7 @@
 //! 画面可能有好几路（多屏同时显示，见 `rete_proto::session` 的"多屏"）：确认、等不到帧、报告、要关键帧都按路分开，
 //! 画面包头里写着是第几路，界面据此交给那一路的解码器。
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -21,6 +21,7 @@ use bytes::Bytes;
 use quinn::SendStream;
 use rete_proto::media::{self, VideoHeader};
 use rete_proto::capability::CaptureApprovalNotice;
+use rete_proto::envelope::EnvelopeHeader;
 use rete_proto::session::{
     AppWindow, ApplicationState, ByeReason, Codec, ControllerDatagram, ControllerMsg, DirectOffer,
     DisplayInfo, ExtensionState, GamepadSupport, HostMsg, MAX_GAMEPADS, MicState, Notice, Platform,
@@ -492,8 +493,12 @@ pub struct WatermarkReportView {
     pub frame: u64,
     pub trace: u64,
     pub applied: bool,
+    /// Host wall-clock observation time (preserved, not re-stamped by the
+    /// controller). Browsers must not compare it against `Date.now()`.
     pub observed_at: u64,
-    pub expires_at: u64,
+    /// Host-relative remaining lifetime (`expires_at - observed_at` from the
+    /// host report), so client expiry is bound to local receipt time.
+    pub ttl_ms: u64,
     pub proof: String,
 }
 
@@ -1040,6 +1045,9 @@ pub(super) async fn run(
         let mut path_announced = false;
         let mut file_transfer_approvals = FileTransferApprovals::default();
         let mut capture_approvals = CaptureApprovals::default();
+        // `session_id` is the grant session id shared with the host session;
+        // the host uses the same value as the report session reference.
+        let mut watermark = WatermarkReceiver::new(session_id);
         // 每个终端被拆开的半个 UTF-8 字符（见 utf8_chunk）
         let mut partial: std::collections::HashMap<u32, Vec<u8>> = Default::default();
         loop {
@@ -1443,7 +1451,7 @@ pub(super) async fn run(
                 HostMsg::Terminal(None) => {}
                 HostMsg::ModuleControl(header) => {
                     if header.extension_id == super::SESSION_CHAT_EXTENSION_ID {
-                        let frame = chat_wire.lock().unwrap().incoming(header);
+                        let frame = chat_wire.lock().unwrap().incoming(header.clone());
                         if let Some(frame) = frame
                             && chat
                             && super::session_chat_enabled()
@@ -1451,8 +1459,16 @@ pub(super) async fn run(
                         {
                             let _ = out.event(SessionEvent::SessionChat { frame });
                         }
-                    } else if header.extension_id == crate::watermark_wire::EXTENSION_ID
-                        && let Some(event) = watermark_report_event(&header)
+                    }
+                    if header.extension_id == crate::watermark_wire::EXTENSION_ID
+                        && let Some(event) = watermark.incoming(&header)
+                    {
+                        let _ = out.event(event);
+                    }
+                }
+                HostMsg::ModuleBulk(header) => {
+                    if header.extension_id == crate::watermark_wire::EXTENSION_ID
+                        && let Some(event) = watermark.incoming(&header)
                     {
                         let _ = out.event(event);
                     }
@@ -1474,9 +1490,7 @@ pub(super) async fn run(
                         let _ = out.event(event);
                     }
                 }
-                HostMsg::ModuleBulk(_)
-                | HostMsg::CapabilityUpdate(_)
-                | HostMsg::ApprovalCancel(_) => {}
+                HostMsg::CapabilityUpdate(_) | HostMsg::ApprovalCancel(_) => {}
             }
         }
         #[allow(unreachable_code)]
@@ -1647,70 +1661,134 @@ pub(super) async fn run(
     }
 }
 
-/// Convert one watermark report envelope into a UI-only session event.
-/// Without console support there is no JSON parser, so the frame is ignored.
-fn watermark_report_event(
-    header: &rete_proto::envelope::EnvelopeHeader,
-) -> Option<SessionEvent> {
-    #[cfg(feature = "console")]
-    {
-        let payload = crate::watermark_wire::Frame::payload(header)?;
-        let frame: crate::watermark_wire::Frame = serde_json::from_slice(payload).ok()?;
-        let observed_at = watermark_wall_now();
-        match frame {
-            crate::watermark_wire::Frame::Report {
-                organization,
-                session_reference,
-                display,
-                generation,
-                frame,
-                trace,
-                applied,
-                observed_at: _host_observed_at,
-                proof,
-            } => {
-                if proof != crate::watermark_wire::Proof::EncoderAccepted
-                    || session_reference == 0
-                    || generation == 0
-                    || frame == 0
-                    || (applied && (organization == 0 || trace == 0))
-                {
-                    return None;
-                }
-                Some(SessionEvent::Watermark {
-                    report: Some(WatermarkReportView {
-                        organization,
-                        session_reference,
-                        display,
-                        generation,
-                        frame,
-                        trace,
-                        applied,
-                        observed_at,
-                        expires_at: observed_at
-                            .saturating_add(crate::watermark_wire::TTL_MS),
-                        proof: "encoderAccepted".to_owned(),
-                    }),
-                })
-            }
-            crate::watermark_wire::Frame::Withdraw { .. } => {
-                Some(SessionEvent::Watermark { report: None })
-            }
-        }
-    }
-    #[cfg(not(feature = "console"))]
-    {
-        let _ = header;
-        None
-    }
+/// Validate real host watermark frames for one controller session.
+///
+/// The host session id (grant session reference) is threaded in so a report
+/// from another session cannot be applied. Generations are tracked per display
+/// and non-monotonic regressions are rejected; malformed frames clear the
+/// currently presented proof (fail closed) instead of retaining stale applied
+/// state. Host observation timestamps are preserved and only their difference
+/// (the host TTL) is forwarded as a relative `ttl_ms`.
+struct WatermarkReceiver {
+    session_reference: u64,
+    last_generation: HashMap<u32, u64>,
+    active_display: Option<u32>,
 }
 
-#[cfg(feature = "console")]
-fn watermark_wall_now() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_millis().min(u128::from(u64::MAX)) as u64)
-        .unwrap_or(0)
+impl WatermarkReceiver {
+    fn new(session_reference: u64) -> Self {
+        Self {
+            session_reference,
+            last_generation: HashMap::new(),
+            active_display: None,
+        }
+    }
+
+    fn clear_active(&mut self) -> Option<SessionEvent> {
+        self.active_display
+            .take()
+            .map(|_| SessionEvent::Watermark { report: None })
+    }
+
+    fn fail_closed(&mut self) -> Option<SessionEvent> {
+        self.clear_active()
+    }
+
+    fn incoming(&mut self, header: &EnvelopeHeader) -> Option<SessionEvent> {
+        #[cfg(feature = "console")]
+        {
+            let decoded = crate::watermark_wire::Frame::payload(header).and_then(|payload| {
+                serde_json::from_slice::<crate::watermark_wire::Frame>(payload).ok()
+            });
+            let Some(frame) = decoded else {
+                return self.fail_closed();
+            };
+            match frame {
+                crate::watermark_wire::Frame::Report {
+                    organization,
+                    session_reference,
+                    display,
+                    generation,
+                    frame,
+                    trace,
+                    applied,
+                    observed_at,
+                    expires_at,
+                    proof,
+                } => {
+                    if self.session_reference == 0
+                        || session_reference != self.session_reference
+                        || proof != crate::watermark_wire::Proof::EncoderAccepted
+                        || display > u8::MAX as u32
+                        || generation == 0
+                        || frame == 0
+                        || trace > u32::MAX as u64
+                        || (applied && (organization == 0 || trace == 0))
+                        || (!applied && trace != 0)
+                        || expires_at <= observed_at
+                    {
+                        return self.fail_closed();
+                    }
+                    let ttl_ms = expires_at - observed_at;
+                    if ttl_ms > crate::watermark_wire::TTL_MS {
+                        return self.fail_closed();
+                    }
+                    if let Some(&last) = self.last_generation.get(&display)
+                        && generation < last
+                    {
+                        // Late older generation: reject without clearing newer proof.
+                        return None;
+                    }
+                    self.last_generation.insert(display, generation);
+                    self.active_display = Some(display);
+                    Some(SessionEvent::Watermark {
+                        report: Some(WatermarkReportView {
+                            organization,
+                            session_reference,
+                            display,
+                            generation,
+                            frame,
+                            trace,
+                            applied,
+                            observed_at,
+                            ttl_ms,
+                            proof: "encoderAccepted".to_owned(),
+                        }),
+                    })
+                }
+                crate::watermark_wire::Frame::Withdraw {
+                    display,
+                    generation,
+                } => {
+                    if display > u8::MAX as u32 || generation == 0 {
+                        return self.fail_closed();
+                    }
+                    if let Some(&last) = self.last_generation.get(&display)
+                        && generation < last
+                    {
+                        return None;
+                    }
+                    let entry = self.last_generation.entry(display).or_insert(generation);
+                    if generation > *entry {
+                        *entry = generation;
+                    }
+                    // Only clear the UI when the withdrawn display is the one
+                    // whose proof is currently presented.
+                    if self.active_display == Some(display) {
+                        self.active_display = None;
+                        Some(SessionEvent::Watermark { report: None })
+                    } else {
+                        None
+                    }
+                }
+            }
+        }
+        #[cfg(not(feature = "console"))]
+        {
+            let _ = header;
+            None
+        }
+    }
 }
 
 /// 终端的一段输出解成文字：`pending` 是上一段末尾被拆开的半个字符（最多 3 个字节），这一段末尾被拆开的留在里面。
@@ -2389,5 +2467,138 @@ mod tests {
             let event = approvals.handle(&revoke).expect("withdrawal emits an event");
             assert_eq!(serde_json::to_value(event).unwrap()["approved"], json!(false));
         }
+    }
+
+    #[cfg(feature = "console")]
+    fn watermark_header(frame: &crate::watermark_wire::Frame) -> EnvelopeHeader {
+        let payload = serde_json::to_vec(frame).unwrap();
+        crate::watermark_wire::Frame::header_for(payload)
+    }
+
+    #[cfg(feature = "console")]
+    fn watermark_report_frame(
+        session_reference: u64,
+        display: u32,
+        generation: u64,
+        applied: bool,
+        trace: u64,
+        observed_at: u64,
+        expires_at: u64,
+    ) -> crate::watermark_wire::Frame {
+        crate::watermark_wire::Frame::Report {
+            organization: 1,
+            session_reference,
+            display,
+            generation,
+            frame: 5,
+            trace,
+            applied,
+            observed_at,
+            expires_at,
+            proof: crate::watermark_wire::Proof::EncoderAccepted,
+        }
+    }
+
+    #[cfg(feature = "console")]
+    #[test]
+    fn watermark_receiver_preserves_host_time_and_derives_relative_ttl() {
+        use serde_json::json;
+
+        let mut receiver = WatermarkReceiver::new(7);
+        let header = watermark_header(&watermark_report_frame(7, 0, 1, true, 12, 100, 10_100));
+        let Some(SessionEvent::Watermark { report: Some(view) }) = receiver.incoming(&header)
+        else {
+            panic!("valid watermark report must emit an applied view");
+        };
+        // Host timestamp is preserved, not replaced with controller receipt time.
+        assert_eq!(view.observed_at, 100);
+        assert_eq!(view.ttl_ms, 10_000);
+        assert_eq!(view.session_reference, 7);
+        assert_eq!(view.proof, "encoderAccepted");
+        let value = serde_json::to_value(SessionEvent::Watermark {
+            report: Some(view),
+        })
+        .unwrap();
+        assert_eq!(value["report"]["observedAt"], json!(100));
+        assert_eq!(value["report"]["ttlMs"], json!(10_000));
+    }
+
+    #[cfg(feature = "console")]
+    #[test]
+    fn watermark_receiver_validates_session_display_generation_and_malformed_frames() {
+        let mut receiver = WatermarkReceiver::new(7);
+        let applied = watermark_report_frame(7, 1, 2, true, 12, 100, 10_100);
+        let event = receiver.incoming(&watermark_header(&applied)).unwrap();
+        assert!(matches!(event, SessionEvent::Watermark { report: Some(_) }));
+
+        // Wrong session reference fails closed and clears the active proof.
+        let wrong_session = watermark_report_frame(8, 1, 3, true, 12, 200, 10_200);
+        assert!(matches!(
+            receiver.incoming(&watermark_header(&wrong_session)),
+            Some(SessionEvent::Watermark { report: None })
+        ));
+        // Re-present a valid proof, then reject a non-monotonic generation
+        // regression without clearing the newer proof.
+        let newer = watermark_report_frame(7, 1, 4, true, 12, 300, 10_300);
+        assert!(matches!(
+            receiver.incoming(&watermark_header(&newer)),
+            Some(SessionEvent::Watermark { report: Some(_) })
+        ));
+        let stale = watermark_report_frame(7, 1, 3, true, 12, 250, 10_250);
+        assert!(receiver.incoming(&watermark_header(&stale)).is_none());
+
+        // A withdraw for an unrelated display does not clear the active display.
+        let other_withdraw = crate::watermark_wire::Frame::Withdraw {
+            display: 2,
+            generation: 1,
+        };
+        assert!(receiver
+            .incoming(&watermark_header(&other_withdraw))
+            .is_none());
+        // Matching withdraw requires a non-zero, non-regressing generation.
+        let stale_withdraw = crate::watermark_wire::Frame::Withdraw {
+            display: 1,
+            generation: 1,
+        };
+        assert!(receiver
+            .incoming(&watermark_header(&stale_withdraw))
+            .is_none());
+        let withdraw = crate::watermark_wire::Frame::Withdraw {
+            display: 1,
+            generation: 5,
+        };
+        assert!(matches!(
+            receiver.incoming(&watermark_header(&withdraw)),
+            Some(SessionEvent::Watermark { report: None })
+        ));
+
+        // Malformed JSON and invalid TTL fail closed after an applied report.
+        let again = watermark_report_frame(7, 1, 5, true, 12, 400, 10_400);
+        assert!(matches!(
+            receiver.incoming(&watermark_header(&again)),
+            Some(SessionEvent::Watermark { report: Some(_) })
+        ));
+        let malformed = crate::watermark_wire::Frame::header_for(b"not json".to_vec());
+        assert!(matches!(
+            receiver.incoming(&malformed),
+            Some(SessionEvent::Watermark { report: None })
+        ));
+        let again = watermark_report_frame(7, 1, 6, true, 12, 500, 10_500);
+        assert!(matches!(
+            receiver.incoming(&watermark_header(&again)),
+            Some(SessionEvent::Watermark { report: Some(_) })
+        ));
+        let over_ttl = watermark_report_frame(7, 1, 6, true, 12, 500, 20_000);
+        assert!(matches!(
+            receiver.incoming(&watermark_header(&over_ttl)),
+            Some(SessionEvent::Watermark { report: None })
+        ));
+        let bad_proof = crate::watermark_wire::Frame::Withdraw {
+            display: 1,
+            generation: 0,
+        };
+        assert!(receiver
+            .incoming(&watermark_header(&bad_proof))
+            .is_none());
     }
 }
