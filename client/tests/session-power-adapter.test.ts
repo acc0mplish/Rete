@@ -3,7 +3,10 @@ import { test } from "node:test";
 import {
   createTransportSessionPower, type SessionPowerTransport,
 } from "../src/lib/session-power-adapter.ts";
-import type { SessionPowerAuthorityState } from "../src/lib/session-power-policy.ts";
+import {
+  authorizedPowerContext, hostPowerReading, type HostPowerReading,
+  type SessionPowerAuthorityState,
+} from "../src/lib/session-power-policy.ts";
 
 const allowed = {
   scope: { ownerId: "synthetic-owner", sessionId: "synthetic-session", deviceId: "synthetic-host", connectionEpoch: 1 },
@@ -29,6 +32,50 @@ function authority(initial: SessionPowerAuthorityState | null = allowed) {
     subscriptions: () => listeners.size,
   };
 }
+
+test("host power policy keeps legacy untimed readings and rejects invalid timed readings", () => {
+  const now = 1_800_000_000_000;
+  const base = { percent: 42.6, state: "charging" } as const;
+  assert.deepEqual(hostPowerReading(base, now), { percent: 43, state: "charging" });
+  assert.deepEqual(
+    hostPowerReading({ ...base, observedAt: now - 5_000, expiresAt: now + 1_000 }, now),
+    { percent: 43, state: "charging", observedAt: now - 5_000, expiresAt: now + 1_000 },
+  );
+  assert.ok(hostPowerReading({ ...base, observedAt: now - 59_000, expiresAt: now + 1_000 }, now));
+  for (const reading of [
+    { ...base, observedAt: now - 10_000, expiresAt: now },
+    { ...base, observedAt: now - 20_000, expiresAt: now - 1 },
+    { ...base, observedAt: now + 1, expiresAt: now + 1_000 },
+    { ...base, observedAt: now - 1_000, expiresAt: now + 60_001 },
+    { ...base, observedAt: now - 1_000, expiresAt: now - 1_000 },
+    { ...base, observedAt: now - 1_000 },
+    { ...base, expiresAt: now + 1_000 },
+    { ...base, observedAt: NaN, expiresAt: now + 1_000 },
+    { ...base, observedAt: now - 1_000, expiresAt: Infinity },
+    { ...base, observedAt: now - 0.5, expiresAt: now + 1_000 },
+  ] satisfies readonly HostPowerReading[]) {
+    assert.equal(hostPowerReading(reading, now), undefined);
+  }
+});
+
+test("policy expires timed host power and strips readings on denied or invalid scope", () => {
+  const now = 1_800_000_000_000;
+  const hostPower = { percent: 55, state: "battery", observedAt: now - 1_000, expiresAt: now + 1_000 } as const;
+  const timed = { ...allowed, hostPower };
+  assert.deepEqual(authorizedPowerContext(timed, now)?.hostPower, hostPower);
+  const expired = authorizedPowerContext(timed, now + 1_000);
+  assert.equal(expired?.access, "allowed");
+  assert.equal(expired?.hostPower, undefined);
+
+  const denied = authorizedPowerContext({ ...timed, access: "denied" }, now);
+  assert.equal(denied?.access, "denied");
+  assert.equal(denied?.hostPower, undefined);
+  assert.deepEqual(denied?.scope, allowed.scope);
+
+  assert.equal(authorizedPowerContext({ ...timed, scope: { ...allowed.scope, sessionId: " " } }, now), null);
+  assert.equal(authorizedPowerContext({ ...timed, scope: { ...allowed.scope, connectionEpoch: -1 } }, now), null);
+  assert.equal(authorizedPowerContext({ ...timed, scope: { ...allowed.scope, ownerId: "" } }, now), null);
+});
 
 test("fails closed without a transport, affirmative negotiation or supported host", async () => {
   const source = authority();
