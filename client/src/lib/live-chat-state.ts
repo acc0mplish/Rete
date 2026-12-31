@@ -1,5 +1,5 @@
-// 本次桌面会话里的文字聊天：被控端先邀请，控制端明确接受、收到 ready 之后才能发消息。
-// 只保存在内存里：不写设置、不记日志，连接结束就清掉。
+// Text chat for the current desktop session: the controlled side invites first; the controller sends only after explicitly accepting and receiving ready.
+// Kept in memory only: no settings, no logs, cleared when the connection ends.
 
 export const LIVE_CHAT_BUILD_ENABLED = typeof import.meta.env !== "undefined" && import.meta.env.VITE_RETE_SESSION_CHAT === "1";
 
@@ -16,11 +16,11 @@ export interface LiveChatSnapshot {
 }
 
 export interface LiveChatTransport {
-  /** 会话在线、桌面模式、功能开关打开并绑定在当前连接上时才允许收发 */
+  /** Sending and receiving are allowed only when the session is online, in desktop mode, the feature flag is on, and bound to the current connection. */
   allowed(): boolean;
-  /** 通过当前 sid 的 sessionChat 命令发出一个帧；没能发出时返回 false */
+  /** Send one frame through the current sid's sessionChat command; returns false if it could not be sent. */
   send(frame: string): boolean;
-  /** 可选：等对端确认收到原样发出的帧后才返回 true；未提供时回退到同步 send */
+  /** Optional: return true only after the peer confirms receipt of the frame as sent; falls back to synchronous send when absent. */
   sendConfirmed?(frame: string): Promise<boolean>;
 }
 
@@ -94,21 +94,21 @@ export class LiveChatState {
     return () => { this.listeners.delete(fn); };
   };
 
-  /** 明确接受当前邀请；等被控端回 ready 之后才进入 active。帧确实发出才返回 true。 */
+  /** Explicitly accept the current invite; becomes active only after the controlled side sends ready. Returns true only if the frame was actually sent. */
   accept(): boolean {
     if (!this.transport.allowed()) { this.reset(); return false; }
     if (this.status !== "invited" || this.epoch === null || this.accepted) return false;
     const epoch = this.epoch;
     const frame = JSON.stringify({ kind: "accept", epoch });
     if (!this.emitFrame(frame)) return false;
-    // 同步回调用新邀请/重置顶替了当前会话时，不能把新 epoch 标成已接受。
+    // A synchronous callback may replace the session with a new invite or reset; do not mark the new epoch as accepted.
     if (this.epoch === epoch && this.status === "invited" && !this.accepted) {
       this.accepted = true;
     }
     return true;
   }
 
-  /** 结束当前聊天（邀请中或进行中），并清掉本次历史。 */
+  /** End the current chat (invited or active) and clear its history. */
   close(): void {
     if (this.status === "idle" || this.epoch === null) return;
     if (this.transport.allowed()) {
@@ -117,7 +117,7 @@ export class LiveChatState {
     this.clear(false);
   }
 
-  /** 只有 active 之后、且去掉首尾空白后非空并不超过 1024 个 UTF-8 字节时才发送；帧确实发出才返回 true。 */
+  /** Send only when active, and when trimmed text is non-empty and at most 1024 UTF-8 bytes; returns true only if the frame was actually sent. */
   send(text: string): boolean {
     if (!this.transport.allowed()) { this.reset(); return false; }
     if (this.sendLock !== null) return false;
@@ -129,7 +129,7 @@ export class LiveChatState {
     const epoch = this.epoch;
     const frame = JSON.stringify({ kind: "text", epoch, seq, text: clean });
     if (!this.emitFrame(frame)) return false;
-    // 同步回调切换 epoch 或重置会话后，不能把旧消息追加进新会话。
+    // A synchronous callback may switch epoch or reset the session; do not append the old message to the new session.
     if (this.epoch === epoch && this.status === "active") {
       this.sendSeq = seq;
       this.appendMessage(true, clean);
@@ -138,9 +138,9 @@ export class LiveChatState {
   }
 
   /**
-   * 等对端确认原样发出的帧之后再占用序号并追加本地历史；确认失败、被拒或会话已被替换时不追加。
-   * 等待确认期间拒绝其他发送（包括同步 send），重置或新邀请会释放锁并让迟到的确认失效。
-   * transport 没有 sendConfirmed 时回退到同步 send。
+   * Wait for the peer to confirm the frame as sent before consuming the sequence number and appending local history; do not append if confirmation fails, is rejected, or the session was replaced.
+   * Reject other sends (including synchronous send) while awaiting confirmation; reset or a new invite releases the lock and invalidates late confirmations.
+   * Falls back to synchronous send when transport has no sendConfirmed.
    */
   async sendConfirmed(text: string): Promise<boolean> {
     if (!this.transport.allowed()) { this.reset(); return false; }
@@ -163,7 +163,7 @@ export class LiveChatState {
         confirmed = (await sendConfirmed.call(this.transport, frame)) === true;
       } else {
         confirmed = this.emitFrame(frame);
-        // 回退到同步 send 时也等一个微任务，让并发的第二次点击看到锁。
+        // Even when falling back to synchronous send, await a microtask so a concurrent second click sees the lock.
         await Promise.resolve();
       }
     } catch {
@@ -173,14 +173,14 @@ export class LiveChatState {
     }
     if (!confirmed) return false;
     if (!this.transport.allowed()) return false;
-    // 迟到的确认不能写进重置后或新邀请顶替的会话。
+    // A late confirmation must not be written into a session that was reset or replaced by a new invite.
     if (this.identity !== identity || this.epoch !== epoch || this.status !== "active") return false;
     this.sendSeq = seq;
     this.appendMessage(true, clean);
     return true;
   }
 
-  /** 处理被控端发来的 sessionChat 帧；格式不对、过期或重复的帧都忽略。 */
+  /** Handle sessionChat frames from the controlled side; ignore malformed, stale, or duplicate frames. */
   receive(frame: string): void {
     if (!this.transport.allowed()) { this.reset(); return; }
     if (typeof frame !== "string" || utf8Length(frame) > MAX_FRAME_BYTES) return;
@@ -230,7 +230,7 @@ export class LiveChatState {
     }
   }
 
-  /** 会话断开、重连、切换只读或销毁时调用：丢掉当前状态、全部历史和已见过的 epoch。 */
+  /** Called on session disconnect, reconnect, switch to read-only, or disposal: drop current state, all history, and seen epochs. */
   reset(): void {
     this.clear(true);
   }

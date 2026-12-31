@@ -210,7 +210,7 @@ describe("createLiveSurfaceProvider", () => {
   });
 
   it("withdraws on session lifecycle and connection changes", () => {
-    const { session, approvalSource, minimap, region, minimapSnapshot, regionSnapshot } = setup();
+    const { session, baseApproval, approvalSource, setApproval, minimap, region, minimapSnapshot, regionSnapshot } = setup();
     const services = createLiveSurfaceProvider({ session, approval: approvalSource });
     let calls = 0;
     services.subscribe(() => { calls++; });
@@ -224,22 +224,126 @@ describe("createLiveSurfaceProvider", () => {
     session.state = "live";
     session.qualityConnection = 2;
     session.emit();
+    assert.equal(services.getSnapshot(), null);
+    assert.equal(calls, before);
+    minimap.set({ ...(minimapSnapshot as object), epoch: 2 });
+    assert.equal(services.getSnapshot(), null);
+    setApproval({ ...baseApproval });
     const changed = services.getSnapshot();
     assert.ok(changed);
-    assert.equal(changed.qualityConnection, 2);
-    assert.equal(changed.surface?.minimap?.getSnapshot(), undefined);
     assert.ok(calls > before);
-    minimap.set({ ...(minimapSnapshot as object), epoch: 2 });
-    assert.ok(services.getSnapshot()?.surface?.minimap?.getSnapshot());
+    assert.equal(changed.qualityConnection, 2);
+    assert.ok(changed.surface?.minimap?.getSnapshot());
+
     session.transportEpoch = 8;
     session.emit();
-    assert.equal(services.getSnapshot()?.transportEpoch, 8);
-    assert.equal(services.getSnapshot()?.surface?.region?.getSnapshot(), undefined);
+    assert.equal(services.getSnapshot(), null);
     region.set({ ...(regionSnapshot as object), epoch: 2, transportEpoch: 8 });
-    assert.ok(services.getSnapshot()?.surface?.region?.getSnapshot());
+    assert.equal(services.getSnapshot(), null);
+    setApproval({ ...baseApproval });
+    const reconnected = services.getSnapshot();
+    assert.ok(reconnected);
+    assert.equal(reconnected.transportEpoch, 8);
+    assert.ok(reconnected.surface?.region?.getSnapshot());
     session.viewOnly = true;
     session.emit();
     assert.equal(services.getSnapshot(), null);
+    services.dispose();
+  });
+
+  it("pins connection and transport per approval and rejects stale approvals until replaced", () => {
+    const { session, baseApproval, approvalSource, setApproval, minimap, region, minimapSnapshot, regionSnapshot } = setup();
+    const services = createLiveSurfaceProvider({ session, approval: approvalSource });
+    assert.equal(services.getSnapshot()?.qualityConnection, 1);
+    assert.equal(services.getSnapshot()?.transportEpoch, 7);
+
+    session.qualityConnection = 2;
+    session.emit();
+    assert.equal(services.getSnapshot(), null);
+    assert.equal(services.getSnapshot(), null);
+    session.qualityConnection = 1;
+    session.emit();
+    assert.equal(services.getSnapshot(), null);
+    setApproval(baseApproval);
+    assert.equal(services.getSnapshot(), null);
+
+    minimap.set({ ...(minimapSnapshot as object), epoch: 2 });
+    session.qualityConnection = 2;
+    session.emit();
+    setApproval({ ...baseApproval });
+    assert.deepEqual(services.getSnapshot()?.surface?.minimap?.getSnapshot(), { ...(minimapSnapshot as object), epoch: 2 });
+
+    session.transportEpoch = 8;
+    session.emit();
+    assert.equal(services.getSnapshot(), null);
+    region.set({ ...(regionSnapshot as object), epoch: 2, transportEpoch: 8 });
+    assert.equal(services.getSnapshot(), null);
+    setApproval({ ...baseApproval });
+    const reconnected = services.getSnapshot();
+    assert.ok(reconnected);
+    assert.equal(reconnected.transportEpoch, 8);
+    assert.deepEqual(reconnected.surface?.region?.getSnapshot(), { ...(regionSnapshot as object), epoch: 2, transportEpoch: 8 });
+
+    session.transportEpoch = 7;
+    session.emit();
+    assert.equal(services.getSnapshot(), null);
+    setApproval(baseApproval);
+    assert.equal(services.getSnapshot(), null);
+    setApproval({ ...baseApproval });
+    const rebound = services.getSnapshot();
+    assert.ok(rebound);
+    assert.equal(rebound.qualityConnection, 2);
+    assert.equal(rebound.transportEpoch, 7);
+    services.dispose();
+  });
+
+  it("drains reentrant approval revocation requested by a services listener", () => {
+    const { session, baseApproval, approvalSource, setApproval } = setup();
+    const services = createLiveSurfaceProvider({ session, approval: approvalSource });
+    const seen: (number | null)[] = [];
+    let reentered = false;
+    let freshWrapperRevoked = 0;
+    services.subscribe(() => {
+      const snapshot = services.getSnapshot();
+      seen.push(snapshot ? (snapshot.qualityConnection as number) : null);
+      snapshot?.surface?.minimap?.getSnapshot();
+      if (snapshot && !reentered) {
+        reentered = true;
+        snapshot.surface?.minimap?.subscribe(() => { freshWrapperRevoked++; });
+        setApproval(null);
+      }
+    });
+    assert.ok(services.getSnapshot());
+    setApproval({ ...baseApproval });
+    assert.equal(reentered, true);
+    assert.deepEqual(seen, [1, null]);
+    assert.equal(services.getSnapshot(), null);
+    assert.equal(freshWrapperRevoked, 1);
+    services.dispose();
+  });
+
+  it("delivers revocation when a slot listener revokes during refresh", () => {
+    const { session, approvalSource, setApproval, minimap, minimapSnapshot } = setup();
+    const services = createLiveSurfaceProvider({ session, approval: approvalSource });
+    let revoked = 0;
+    let wrapperCalls = 0;
+    services.subscribe(() => {
+      if (services.getSnapshot() === null) revoked++;
+    });
+    const wrapper = services.getSnapshot()!.surface!.minimap!;
+    wrapper.subscribe(() => {
+      wrapperCalls++;
+      assert.equal(wrapper.getSnapshot(), undefined);
+      setApproval(null);
+    });
+    const otherCanvas = { id: "canvas-4" };
+    minimap.set({
+      ...(minimapSnapshot as object), canvas: otherCanvas,
+      approval: { sessionId: "s1", surfaceId: "surface-1", capability: capability(otherCanvas) },
+    });
+    assert.equal(services.getSnapshot(), null);
+    assert.equal(revoked, 1);
+    assert.equal(wrapperCalls, 2);
     services.dispose();
   });
 

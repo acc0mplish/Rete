@@ -44,6 +44,7 @@ type Binding = {
   region?: Slot<RegionCaptureProvider, SessionRegionCaptureApproval>;
   snapshot: SessionServicesSnapshot; revoked: boolean;
 };
+type ConnectionPin = { qualityConnection: unknown; transportEpoch: unknown; stale: boolean };
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;
@@ -139,9 +140,24 @@ export function createLiveSurfaceProvider(options: LiveSurfaceProviderOptions): 
   }
   const listeners = new Set<() => void>();
   const releases: (() => void)[] = [];
+  const pins = new WeakMap<object, ConnectionPin>();
   let active: Binding | undefined;
   let disposed = false;
   let refreshing = false;
+  let pendingRefresh = false;
+
+  /** Pin connection and transport epochs to an approval the first time it is accepted. */
+  function connectionCurrent(value: LiveSurfaceApproval): boolean {
+    let pin = pins.get(value);
+    if (!pin) {
+      pin = { qualityConnection: session.qualityConnection, transportEpoch: session.transportEpoch, stale: false };
+      pins.set(value, pin);
+    } else if (session.qualityConnection !== pin.qualityConnection || session.transportEpoch !== pin.transportEpoch) {
+      pin.stale = true;
+    }
+    return !pin.stale && session.qualityConnection === pin.qualityConnection &&
+      session.transportEpoch === pin.transportEpoch;
+  }
 
   function bindingCurrent(binding: Binding, known?: LiveSurfaceApproval): boolean {
     if (disposed || binding.revoked || active !== binding) return false;
@@ -149,6 +165,7 @@ export function createLiveSurfaceProvider(options: LiveSurfaceProviderOptions): 
       if (!validSession(session)) return false;
       const approval = known ?? source.getSnapshot();
       if (approval !== binding.approval || !validApproval(session, approval)) return false;
+      if (!connectionCurrent(binding.approval)) return false;
       if (approval.screen !== binding.screen || approval.display !== binding.display ||
           approval.displayIndex !== binding.displayIndex || approval.canvas !== binding.canvas ||
           approval.grant !== binding.grant || session.screen !== binding.screen ||
@@ -247,31 +264,46 @@ export function createLiveSurfaceProvider(options: LiveSurfaceProviderOptions): 
     if (shouldNotify) notify(slot.listeners);
   }
 
+  function reconcile(shouldNotify: boolean) {
+    let approval: LiveSurfaceApproval | undefined;
+    try {
+      const value = source.getSnapshot();
+      if (validSession(session) && validApproval(session, value) && connectionCurrent(value)) approval = value;
+    } catch { approval = undefined; }
+    const previous = active;
+    if (approval && previous && bindingCurrent(previous, approval)) {
+      syncSlot(previous.minimap, previous.minimap
+        ? readMinimap(previous, read(previous.minimap.provider)) : undefined, shouldNotify);
+      syncSlot(previous.region, previous.region
+        ? readRegion(previous, read(previous.region.provider)) : undefined, shouldNotify);
+      return;
+    }
+    let next: Binding | undefined;
+    if (approval) {
+      try { next = createBinding(approval); } catch { next = undefined; }
+    }
+    active = next;
+    if (previous) revoke(previous);
+    if (next && !disposed) attach(next);
+    if (shouldNotify && (previous?.snapshot ?? null) !== (next?.snapshot ?? null)) notify(listeners);
+  }
+
   function refresh(shouldNotify: boolean) {
-    if (disposed || refreshing) return;
+    if (disposed) return;
+    if (refreshing) {
+      // Queue reentrant change notifications; reads during refresh stay recursive-free.
+      if (shouldNotify) pendingRefresh = true;
+      return;
+    }
     refreshing = true;
     try {
-      let approval: LiveSurfaceApproval | undefined;
-      try {
-        const value = source.getSnapshot();
-        if (validSession(session) && validApproval(session, value)) approval = value;
-      } catch { approval = undefined; }
-      const previous = active;
-      if (approval && previous && bindingCurrent(previous, approval)) {
-        syncSlot(previous.minimap, previous.minimap
-          ? readMinimap(previous, read(previous.minimap.provider)) : undefined, shouldNotify);
-        syncSlot(previous.region, previous.region
-          ? readRegion(previous, read(previous.region.provider)) : undefined, shouldNotify);
-        return;
+      let notifyNow = shouldNotify;
+      for (;;) {
+        pendingRefresh = false;
+        reconcile(notifyNow);
+        if (!pendingRefresh || disposed) break;
+        notifyNow = true;
       }
-      let next: Binding | undefined;
-      if (approval) {
-        try { next = createBinding(approval); } catch { next = undefined; }
-      }
-      active = next;
-      if (previous) revoke(previous);
-      if (next) attach(next);
-      if (shouldNotify && (previous?.snapshot ?? null) !== (next?.snapshot ?? null)) notify(listeners);
     } finally {
       refreshing = false;
     }
