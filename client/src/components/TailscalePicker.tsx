@@ -12,7 +12,12 @@ const messages = {
     empty: "No Tailscale devices found.",
     truncated: "Only some devices are shown. You can also enter the address manually.",
     unavailable: "Tailscale is unavailable on this device.",
+    unavailableWindows: "Tailscale is unavailable on this device. Install Tailscale for Windows, then refresh.",
+    unavailableLinux: "Tailscale is unavailable on this device. Install Tailscale for Linux, then refresh.",
     signedOut: "Tailscale is signed out. Sign in from the Tailscale app.",
+    signedOutWindows: "Tailscale is signed out. Open the Tailscale tray menu and choose Log in, then refresh.",
+    signedOutLinux: "Tailscale is signed out. Log in with the Tailscale client, then return here and refresh.",
+    refresh: "Refresh",
     signIn: "Sign in to Tailscale",
     signingIn: "Signing in to Tailscale…",
     signedIn: "Signed in. Search again to load Tailscale devices.",
@@ -33,7 +38,12 @@ const messages = {
     empty: "Tailscale 기기를 찾지 못했습니다.",
     truncated: "일부 기기만 표시됩니다. 주소를 직접 입력할 수도 있습니다.",
     unavailable: "이 기기에서 Tailscale을 사용할 수 없습니다.",
+    unavailableWindows: "이 기기에서 Tailscale을 사용할 수 없습니다. Windows용 Tailscale을 설치한 후 다시 조회하세요.",
+    unavailableLinux: "이 기기에서 Tailscale을 사용할 수 없습니다. Linux용 Tailscale을 설치한 후 다시 조회하세요.",
     signedOut: "Tailscale에서 로그아웃된 상태입니다. Tailscale 앱에서 로그인하세요.",
+    signedOutWindows: "Tailscale에서 로그아웃된 상태입니다. Tailscale 트레이 메뉴에서 로그인을 선택한 후 다시 조회하세요.",
+    signedOutLinux: "Tailscale에서 로그아웃된 상태입니다. Tailscale 클라이언트에서 로그인한 후 돌아와서 다시 조회하세요.",
+    refresh: "다시 조회",
     signIn: "Tailscale 로그인",
     signingIn: "Tailscale 로그인 중…",
     signedIn: "로그인했습니다. Tailscale 기기를 다시 찾아보세요.",
@@ -103,7 +113,19 @@ export function TailscalePicker({ address, lang, lookup, onApply }: {
     opener.current?.focus();
   }
 
-  const canSignIn = Boolean(import.meta.env.RETE_DESKTOP) && typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
+  const platform = typeof navigator !== "undefined" ? navigator.platform : "";
+  const isDesktop = Boolean(import.meta.env.RETE_DESKTOP);
+  const isMac = /Mac/.test(platform);
+  const isWindows = /Win/.test(platform);
+  const isLinux = /Linux/.test(platform);
+  const canSignIn = isDesktop && isMac;
+
+  function refresh() {
+    request.current?.abort();
+    request.current = null;
+    setHost("");
+    void open();
+  }
 
   async function signIn() {
     if (loginBusy.current) return;
@@ -138,9 +160,18 @@ export function TailscalePicker({ address, lang, lookup, onApply }: {
   }
   const preview = host && hosts.has(host) ? tailscaleDraftAddress(host, port) : null;
   const portInvalid = tailscaleDraftAddress(host || "device", port) === null;
+  const signedOutText = isDesktop && isWindows ? copy.signedOutWindows
+    : isDesktop && isLinux ? copy.signedOutLinux
+    : copy.signedOut;
+  const unavailableText = isDesktop && isWindows ? copy.unavailableWindows
+    : isDesktop && isLinux ? copy.unavailableLinux
+    : copy.unavailable;
   const status = result === "loading" ? copy.loading
     : result === null ? ""
-    : result.status !== "ok" ? (result.status === "signedOut" && (login === "pending" || login === "success") ? "" : copy[result.status])
+    : result.status !== "ok" ? (result.status === "signedOut" && (login === "pending" || login === "success") ? ""
+      : result.status === "signedOut" ? signedOutText
+      : result.status === "unavailable" ? unavailableText
+      : copy[result.status])
     : [hosts.size === 0 ? copy.empty : "", result.truncated ? copy.truncated : ""].filter(Boolean).join(" ");
 
   return (
@@ -186,6 +217,11 @@ export function TailscalePicker({ address, lang, lookup, onApply }: {
               <button type="button" className="ghost-btn small" data-testid="tailscale-login"
                 disabled={login === "pending"} onClick={event => { if (event.nativeEvent.isTrusted) void signIn(); }}>
                 {copy.signIn}
+              </button>}
+            {isDesktop && login !== "pending" &&
+              <button type="button" className="ghost-btn small" data-testid="tailscale-refresh"
+                onClick={() => refresh()}>
+                {copy.refresh}
               </button>}
             {hosts.size > 0 && <button type="button" className="ghost-btn small" disabled={!preview}
               data-testid="tailscale-apply" onClick={() => {
