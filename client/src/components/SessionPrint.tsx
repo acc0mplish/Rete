@@ -37,6 +37,10 @@ type Copy = (typeof labels)[keyof typeof labels];
 type Phase = "idle" | "loading" | "ready" | "released" | "cancelled" | "failed";
 type Attempt = { id: number };
 
+function receiptPhase(receipt: PrintReceipt): Phase {
+  return receipt.status === "cancelled" || receipt.status === "released" ? receipt.status : "failed";
+}
+
 export default function SessionPrint({ lang, context, load, sink }: SessionPrintProps) {
   const heading = useId();
   const copy = labels[lang];
@@ -59,6 +63,7 @@ function PrintAttempt({ copy, context, scope, load, sink, lang }: {
   const queue = useMemo(() => createPrintQueue(sink), [sink]);
   const attempt = useRef<Attempt | null>(null);
   const consent = useRef(false);
+  const lifecycle = useRef(0);
   const [checked, setChecked] = useState(false);
   const [phase, setPhase] = useState<Phase>("idle");
   const [size, setSize] = useState<number>();
@@ -66,10 +71,35 @@ function PrintAttempt({ copy, context, scope, load, sink, lang }: {
   useLayoutEffect(() => {
     setPhase("idle");
     setChecked(false);
+    setSize(undefined);
     return () => {
       attempt.current = null;
       consent.current = false;
       queue.update(null);
+    };
+  }, [queue]);
+
+  useLayoutEffect(() => {
+    if (typeof document === "undefined") return;
+    const dispose = () => {
+      lifecycle.current += 1;
+      consent.current = false;
+      setChecked(false);
+      setSize(undefined);
+      const current = attempt.current;
+      if (!current) return;
+      attempt.current = null;
+      setPhase(receiptPhase(queue.cancel(current.id)));
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden" || document.hidden) dispose();
+    };
+    const onPageHide = () => dispose();
+    document.addEventListener("visibilitychange", onVisibility);
+    if (typeof window !== "undefined") window.addEventListener("pagehide", onPageHide);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      if (typeof window !== "undefined") window.removeEventListener("pagehide", onPageHide);
     };
   }, [queue]);
 
@@ -85,13 +115,16 @@ function PrintAttempt({ copy, context, scope, load, sink, lang }: {
 
   function finish(receipt: PrintReceipt) {
     attempt.current = null;
-    setPhase(receipt.status === "cancelled" || receipt.status === "released" ? receipt.status : "failed");
+    setSize(undefined);
+    setPhase(receiptPhase(receipt));
   }
 
   async function request() {
     if (!consent.current || attempt.current) return;
+    const generation = lifecycle.current;
     consent.current = false;
     setChecked(false);
+    setSize(undefined);
     queue.update(context);
     const pending = queue.enqueue(scope, true, load);
     const job = queue.getSnapshot().jobs[0];
@@ -101,9 +134,14 @@ function PrintAttempt({ copy, context, scope, load, sink, lang }: {
     }
     const current = { id: job.id };
     attempt.current = current;
+    if (lifecycle.current !== generation) {
+      attempt.current = null;
+      setPhase(receiptPhase(queue.cancel(current.id)));
+      return;
+    }
     setPhase("loading");
     const receipt = await pending;
-    if (attempt.current !== current) return;
+    if (attempt.current !== current || lifecycle.current !== generation) return;
     const head = queue.getSnapshot().jobs[0];
     if (receipt.status === "ready" && head?.id === receipt.jobId && head.phase === "ready") {
       setSize(head.byteLength);
