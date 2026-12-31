@@ -1128,10 +1128,34 @@ def simulate_lifecycle_checks(root: Path, oracle: dict, manifests: dict[str, dic
     return problems
 
 
+def _is_canonical_stage_relpath(rel: str) -> bool:
+    if not rel or rel in {".", ".."} or "\\" in rel or "\x00" in rel:
+        return False
+    if rel.startswith("/") or rel.endswith("/"):
+        return False
+    parts = rel.split("/")
+    if any(part in {"", ".", ".."} for part in parts):
+        return False
+    if len(parts[0]) >= 2 and parts[0][1] == ":":
+        return False
+    return True
+
+
 def manifest_file_index(manifest: dict, manifest_path: Path) -> list[str]:
     problems: list[str] = []
-    stage_dir = resolve_stage_dir(manifest_path, manifest)
-    package = manifest.get("package", {})
+    if not isinstance(manifest, dict):
+        return ["build manifest must be an object"]
+    package = manifest.get("package")
+    if isinstance(package, dict):
+        try:
+            stage_dir = resolve_stage_dir(manifest_path, manifest)
+        except (OSError, TypeError, ValueError):
+            problems.append("staged package directory path is invalid")
+            return problems
+    else:
+        problems.append("build manifest package must be an object")
+        package = {}
+        stage_dir = None
     if package.get("mode") == "seed-only":
         if stage_dir is not None:
             problems.append("seed-only manifest must not stage package files")
@@ -1139,37 +1163,97 @@ def manifest_file_index(manifest: dict, manifest_path: Path) -> list[str]:
     if stage_dir is None or not stage_dir.exists():
         problems.append("staged package directory is missing")
         return problems
-    listed = {item.get("path"): item for item in manifest.get("included", {}).get("files", [])}
-    if not listed:
-        problems.append("build manifest has no staged files")
-    for rel, item in listed.items():
-        if not rel or ".." in Path(rel).parts or Path(rel).is_absolute():
-            problems.append(f"unsafe staged file path: {rel}")
+    included = manifest.get("included")
+    if not isinstance(included, dict):
+        problems.append("build manifest included must be an object")
+        included = {}
+    raw_files = included.get("files", [])
+    listed: list[tuple[str, dict]] = []
+    seen: set[str] = set()
+    files_is_list = isinstance(raw_files, list)
+    if not files_is_list:
+        problems.append("build manifest included.files must be a list")
+    else:
+        for index, item in enumerate(raw_files):
+            if not isinstance(item, dict):
+                problems.append(f"staged file entry at index {index} must be an object")
+                continue
+            rel = item.get("path")
+            if not isinstance(rel, str) or not rel:
+                problems.append(f"staged file entry at index {index} has invalid path")
+                continue
+            if not _is_canonical_stage_relpath(rel):
+                problems.append(f"unsafe staged file path: {rel}")
+                continue
+            if rel in seen:
+                problems.append(f"duplicate staged file path: {rel}")
+                continue
+            seen.add(rel)
+            listed.append((rel, item))
+        if not raw_files:
+            problems.append("build manifest has no staged files")
+    for rel, item in listed:
+        size = item.get("bytes")
+        if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+            problems.append(f"invalid staged file size: {rel}")
+            continue
+        expected_sha = item.get("sha256")
+        if not isinstance(expected_sha, str) or not expected_sha:
+            problems.append(f"invalid staged file sha256: {rel}")
             continue
         path = stage_dir / rel
-        if not path.is_file():
-            problems.append(f"staged file is missing: {rel}")
+        try:
+            if not path.is_file():
+                problems.append(f"staged file is missing: {rel}")
+                continue
+            actual_size = path.stat().st_size
+            actual_sha = sha256_file(path)
+        except OSError:
+            problems.append(f"staged file is unreadable: {rel}")
             continue
-        if path.stat().st_size != item.get("bytes"):
+        if actual_size != size:
             problems.append(f"staged file size drift: {rel}")
-        if sha256_file(path) != item.get("sha256"):
+        if actual_sha != expected_sha:
             problems.append(f"staged file sha256 drift: {rel}")
     for key in ("binary", "frontend", "icons", "platform_files"):
-        value = manifest.get("included", {}).get(key)
+        value = included.get(key)
         if key in {"binary", "frontend"} and not value:
             problems.append(f"build manifest missing included.{key}")
         if key == "icons" and not value:
             problems.append("build manifest missing included.icons")
-    binary = manifest.get("included", {}).get("binary") or {}
+    binary = included.get("binary")
     if binary:
-        path = stage_dir / binary.get("path", "")
-        if not path.is_file() or path.stat().st_size <= 0:
-            problems.append("staged binary is missing or empty")
-    frontend = manifest.get("included", {}).get("frontend") or {}
+        if not isinstance(binary, dict):
+            problems.append("build manifest included.binary must be an object")
+        else:
+            binary_rel = binary.get("path")
+            if not isinstance(binary_rel, str) or not _is_canonical_stage_relpath(binary_rel):
+                problems.append("staged binary path is unsafe")
+            else:
+                try:
+                    path = stage_dir / binary_rel
+                    if not path.is_file() or path.stat().st_size <= 0:
+                        problems.append("staged binary is missing or empty")
+                except OSError:
+                    problems.append("staged binary is missing or empty")
+    frontend = included.get("frontend")
     if frontend:
-        for rel in frontend.get("files", []):
-            if not (stage_dir / rel).is_file():
-                problems.append(f"staged frontend file missing: {rel}")
+        if not isinstance(frontend, dict):
+            problems.append("build manifest included.frontend must be an object")
+        else:
+            frontend_files = frontend.get("files")
+            if not isinstance(frontend_files, list):
+                problems.append("build manifest included.frontend.files must be a list")
+            else:
+                for rel in frontend_files:
+                    if not isinstance(rel, str) or not _is_canonical_stage_relpath(rel):
+                        problems.append("staged frontend file path is unsafe")
+                        continue
+                    try:
+                        if not (stage_dir / rel).is_file():
+                            problems.append(f"staged frontend file missing: {rel}")
+                    except OSError:
+                        problems.append(f"staged frontend file missing: {rel}")
     return problems
 
 
