@@ -2299,7 +2299,7 @@ export class RemoteSession implements GamepadTarget {
   private stopUsbVideo() {
     this.cameraDevice = null;
     if (this.cameraEnabled) this.setCameraEnabled(false);
-    else {
+    else if (this.cameraActive) {
       this.cameraActive = false;
       this.camera?.stop();
     }
@@ -3318,7 +3318,7 @@ export class RemoteSession implements GamepadTarget {
       this.annotating = false;
       this.cameraDevice = null;
       if (this.cameraEnabled) this.setCameraEnabled(false);
-      else {
+      else if (this.cameraActive) {
         this.cameraActive = false;
         this.camera?.stop();
       }

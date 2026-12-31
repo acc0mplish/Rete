@@ -141,6 +141,7 @@ export function sessionHarness(connect?: (code: string, resume: any, opts: any, 
     input: { reset() {} },
     cursorSlots: new Map(), resume: null, hostKey: null, safety: null, pairing: null,
     onlineAt: -1, attemptAt: 0, retries: 0, dismissedTips: new Set(),
+    micDevice: null, cameraDevice: null, cameraActive: false,
     emit() {}, syncAudio() {}, syncMic() {}, applySyncState() {}, onConnected() { calls.push("connected"); },
   });
   session.input.cursor = new LocalCursor(session.screen);
