@@ -24,7 +24,7 @@ import { composeSessionServices, type SessionServicesProvider } from "./lib/sess
 import type { SessionFileDropBinding } from "./lib/session-file-drop";
 import type { SessionChatLiveBinding } from "./lib/session-chat-surface";
 import { markPlatform } from "./lib/platform";
-import { isDesktop, observeServer, store, useStore, type Session } from "./lib/store";
+import { isDesktop, observeServer, store, useSession, useStore, type Session } from "./lib/store";
 import { requestTabClose, tabsEnabled } from "./lib/tab-close";
 import { setEntitlementFallback } from "./lib/theme";
 import { watchVisibility } from "./lib/visibility";
@@ -197,6 +197,7 @@ function Main({ sessionChat, minimapApproval, browserFileDrop, regionCapture, se
     wasImmersive.current = immersive;
   }, [immersive]);
   const active = sessions.find((s) => s.id === view);
+  useSession(active);
   const host = useStore((s) => s.host);
   // Normal application views only (Main is the unlocked surface): controller chat for the
   // active live desktop session, otherwise host-side invitations for connected controllers.
