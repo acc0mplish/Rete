@@ -149,8 +149,7 @@ test("PRD-908 checks every child completion combination and preserves the M3 gat
   assert.equal(issues.get("GH-115").github, "115");
   assert.deepEqual(issues.get("GH-115").hard, ["CMP-24"]);
 
-  function verifyProgress(snapshot, state, remaining) {
-    const graph = graphFor(snapshot);
+  function verifyProgress(graph, state, remaining) {
     const parent = graph.get(epic);
     const closed = state === "CLOSED";
     assert.equal(parent.githubState, state);
@@ -171,19 +170,77 @@ test("PRD-908 checks every child completion combination and preserves the M3 gat
     assert.ok(lacks(graph, graph.get("GH-115")).includes("CMP-24"));
   }
 
-  const snapshot = structuredClone(list);
-  for (let mask = 0; mask < 2 ** entries.length; mask++) {
-    snapshot.githubStates["54"] = "OPEN";
-    const remaining = new Set();
+  // Apply a completion mask using the same catalog mutation as the original snapshot loop.
+  const applyMask = (snapshot, state, mask) => {
+    snapshot.githubStates["54"] = state;
     for (const [index, [letter]] of entries.entries()) {
       const done = Boolean(mask & (1 << index));
       const definition = snapshot.issues[epic].parts[letter];
       if (done || !omitWhenIncomplete.has(letter)) definition.done = done;
       else delete definition.done;
-      if (!done) remaining.add(ids[index]);
     }
-    verifyProgress(snapshot, "OPEN", remaining);
-    snapshot.githubStates["54"] = "CLOSED";
-    verifyProgress(snapshot, "CLOSED", new Set());
+  };
+  const fullMask = 2 ** entries.length - 1;
+  const states = ["OPEN", "CLOSED"];
+  // Real full-graph projections for every part incomplete and every part done, per state.
+  const variants = {};
+  for (const state of states) {
+    variants[state] = {};
+    for (const done of [false, true]) {
+      const snapshot = structuredClone(list);
+      applyMask(snapshot, state, done ? fullMask : 0);
+      variants[state][done] = graphFor(snapshot);
+    }
+  }
+  // All non-part nodes must be invariant to per-part flags in both states.
+  const partIds = new Set(ids);
+  for (const state of states) {
+    const incomplete = variants[state][false];
+    const complete = variants[state][true];
+    assert.equal(complete.size, incomplete.size, `${state}: issue count drift`);
+    for (const [id, node] of incomplete) {
+      if (!partIds.has(id)) assert.deepEqual(complete.get(id), node, `${state}: non-part ${id} changed with part flags`);
+    }
+  }
+  const cachedProjection = (state, mask) => {
+    const graph = new Map(variants[state][false]);
+    for (const [index, id] of ids.entries()) {
+      graph.set(id, variants[state][Boolean(mask & (1 << index))].get(id));
+    }
+    return graph;
+  };
+  const masks = new Set([0, fullMask]);
+  for (let index = 0; index < entries.length; index++) {
+    masks.add(1 << index);
+    masks.add(fullMask ^ (1 << index));
+  }
+  const alternating = entries.reduce((mask, _, index) => mask | (index % 2 ? 1 << index : 0), 0);
+  masks.add(alternating);
+  masks.add(fullMask ^ alternating);
+  // Compare cached projections against full graphFor results and fail on any drift.
+  const validationSnapshot = structuredClone(list);
+  for (const state of states) {
+    for (const mask of masks) {
+      applyMask(validationSnapshot, state, mask);
+      const actual = graphFor(validationSnapshot);
+      const cached = cachedProjection(state, mask);
+      assert.equal(cached.size, actual.size, `${state} mask ${mask}: issue count drift`);
+      for (const [id, node] of actual) {
+        assert.deepEqual(cached.get(id), node, `${state} mask ${mask}: ${id} drift`);
+      }
+    }
+  }
+  const openGraph = cachedProjection("OPEN", 0);
+  const closedGraph = cachedProjection("CLOSED", 0);
+  for (let mask = 0; mask < 2 ** entries.length; mask++) {
+    const remaining = new Set();
+    for (const [index, id] of ids.entries()) {
+      const done = Boolean(mask & (1 << index));
+      openGraph.set(id, variants.OPEN[done].get(id));
+      closedGraph.set(id, variants.CLOSED[done].get(id));
+      if (!done) remaining.add(id);
+    }
+    verifyProgress(openGraph, "OPEN", remaining);
+    verifyProgress(closedGraph, "CLOSED", new Set());
   }
 });
