@@ -6,6 +6,8 @@ import type {
 import { deviceReaderTarget } from "./MemberScopes.tsx";
 import { DeviceShareFilters } from "./DeviceShareFilters.tsx";
 import { TeamBookSearch } from "./TeamBookSearch.tsx";
+import { TeamBookTrash } from "./TeamBookTrash.tsx";
+import { addressBookTrashReader, type AddressBookTrashInventory } from "../../../management/addressBookTrash.ts";
 import { ShareReaders } from "./ShareReaders.tsx";
 import { deviceExpiryLabel } from "./deviceExpiryLabel.ts";
 import { filterDeviceShares, isShareDue } from "./deviceShares.ts";
@@ -47,7 +49,7 @@ export function teamBookTarget(id: string, detail: LoadState<DeviceRecord> | und
 }
 
 type Props = {
-  inventory: Pick<Inventory, "teamBook" | "listMemberScopes">;
+  inventory: Pick<Inventory, "teamBook" | "listMemberScopes"> & Partial<AddressBookTrashInventory>;
   session: ManagementSession;
   id: string | null;
   detail?: LoadState<DeviceRecord>;
@@ -57,13 +59,25 @@ type Props = {
 };
 
 export function TeamBook({ inventory, session, id, detail, checking, onAccessError, onReaderAccessError }: Props) {
-  if (checking || session.teamBookSupported !== true || !session.permissions.clients || !inventory.teamBook) return null;
+  // Only an actual scoped reader exposes deletion recovery; the active
+  // team-book lookup alone cannot list retained rows or restore them.
+  const trashReader = addressBookTrashReader(inventory);
+  const trash = !checking && id === null && trashReader &&
+    session.principal.role === "admin" && session.permissions.organization && session.permissions.clients
+    ? <TeamBookTrash key={JSON.stringify(["TeamBookTrash", session.organization.id, session.principal.id,
+      session.scopeRevision, session.scope.sites.map(site => site.id)])}
+      inventory={trashReader} session={session} onAccessError={onAccessError} />
+    : null;
+  if (checking || session.teamBookSupported !== true || !session.permissions.clients || !inventory.teamBook) return trash;
   const target = id === null ? null : teamBookTarget(id, detail, session);
   if (id !== null && !target) return null;
   const key = JSON.stringify([session.organization.id, session.principal.id, session.principal.role,
     session.scopeRevision, session.scope.sites.map(site => site.id), target]);
-  return <TeamBookPanel key={key} inventory={inventory} session={session} target={target}
-    onAccessError={onAccessError} onReaderAccessError={onReaderAccessError ?? onAccessError} />;
+  return <>
+    <TeamBookPanel key={key} inventory={inventory} session={session} target={target}
+      onAccessError={onAccessError} onReaderAccessError={onReaderAccessError ?? onAccessError} />
+    {trash}
+  </>;
 }
 
 function TeamBookPanel({ inventory, session, target, onAccessError, onReaderAccessError }: Pick<Props, "inventory" | "session" | "onAccessError"> & {

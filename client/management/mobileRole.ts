@@ -95,6 +95,77 @@ export function projectMobileRole(value: unknown, scope: MobileRoleScope): Mobil
   });
 }
 
+export type MobileRoleDetail = Readonly<{
+  readonly dto: unknown;
+  readonly scope: MobileRoleScope;
+}>;
+
+function detailGeneration(device: Record<string, unknown>, dto: unknown): number {
+  const enrollment = isRecord(device.enrollment) ? device.enrollment.generation : undefined;
+  const control = isRecord(device.reportControl) ? device.reportControl.generation : undefined;
+  const reported = isRecord(dto) ? dto.generation : undefined;
+  if (isRecord(device.enrollment)) {
+    // A present enrollment is authoritative; conflicting generations cannot bind.
+    return !isGeneration(enrollment) ? 0
+      : isGeneration(control) && control !== enrollment ? 0 : enrollment;
+  }
+  return isGeneration(control) ? control : isGeneration(reported) ? reported : 1;
+}
+
+function detailScope(device: Record<string, unknown>, dto: unknown, wrapper: unknown): MobileRoleScope {
+  const scope = isRecord(wrapper) ? wrapper : null;
+  const deviceId = typeof device.id === "string" ? device.id : "";
+  const siteId = isRecord(device.site) && typeof device.site.id === "string" ? device.site.id : "";
+  const deviceOrganizationId = isIdentifier(device.organizationId) ? device.organizationId : null;
+  const scopeOrganizationId = scope && isIdentifier(scope.organizationId) ? scope.organizationId : null;
+  const dtoOrganizationId = isRecord(dto) && isIdentifier(dto.organizationId) ? dto.organizationId : null;
+  // The carried device record is authoritative over the observation DTO.
+  const organizationId = deviceOrganizationId ?? scopeOrganizationId ?? dtoOrganizationId ?? "";
+  const observationEpoch = scope && isGeneration(scope.observationEpoch) ? scope.observationEpoch
+    : isRecord(dto) && isGeneration(dto.observationEpoch) ? dto.observationEpoch : 1;
+  const generation = detailGeneration(device, dto);
+  // An explicit wrapper scope that disagrees with the target can never allow the role.
+  const scopeMismatch = scope !== null && (
+    (Object.hasOwn(scope, "organizationId") && scope.organizationId !== organizationId) ||
+    (Object.hasOwn(scope, "siteId") && scope.siteId !== siteId) ||
+    (Object.hasOwn(scope, "deviceId") && scope.deviceId !== deviceId) ||
+    (Object.hasOwn(scope, "generation") && scope.generation !== generation)
+  );
+  return {
+    organizationId,
+    siteId,
+    deviceId,
+    generation,
+    observationEpoch,
+    allowed: scope ? scope.allowed === true && !scopeMismatch : true,
+  };
+}
+
+/**
+ * Reads a mobile role observation carried by an authorized device detail.
+ * Returns null when the response has no mobile reporting field at all so
+ * older responses do not claim mobile support. A carried null stays visible
+ * as an uncollected observation instead of being treated as allowed input.
+ */
+export function mobileRoleDetailFromDevice(device: unknown): MobileRoleDetail | null {
+  if (!isRecord(device)) return null;
+  for (const key of ["mobileRole", "mobileReport", "mobileRoleReport"] as const) {
+    if (Object.hasOwn(device, key) && device[key] !== undefined) {
+      return mobileRoleDetailFromValue(device, device[key]);
+    }
+  }
+  return null;
+}
+
+/** Same projection for a host-supplied mobile role value (DTO or { dto, scope }). */
+export function mobileRoleDetailFromValue(device: unknown, value: unknown): MobileRoleDetail | null {
+  if (!isRecord(device)) return null;
+  const wrapper = isRecord(value) && Object.hasOwn(value, "dto") && Object.hasOwn(value, "scope");
+  const dto = wrapper ? (value as Record<string, unknown>).dto : value;
+  const scopeValue = wrapper ? (value as Record<string, unknown>).scope : null;
+  return { dto, scope: detailScope(device, dto, scopeValue) };
+}
+
 type Watermark = Pick<MobileRoleDto, "generation" | "observationEpoch" | "sequence">;
 export type MobileRoleHistory = {
   readonly marks: ReadonlyMap<string, Watermark>;

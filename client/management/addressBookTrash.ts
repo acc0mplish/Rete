@@ -1,6 +1,7 @@
 import { addressBookScopeKey, type AddressBookScope } from "./addressBookAccess.ts";
+import type { InventoryResult } from "../src/components/management/contracts.ts";
 
-type Target = Readonly<{
+export type Target = Readonly<{
   relayId: string;
   code: string;
   binding: string;
@@ -19,8 +20,12 @@ export type AddressBookTrashSnapshot = Readonly<{
   verifiedLabels?: WeakMap<object, string>;
 }>;
 
+export type AddressBookRestoreCommand = Readonly<{
+  action: "restore"; target: Target; editVersion: string; scopeRevision: string;
+}>;
+
 export type AddressBookRestore = (
-  command: Readonly<{ action: "restore"; target: Target; editVersion: string; scopeRevision: string }>,
+  command: AddressBookRestoreCommand,
   context: Readonly<{
     accountInstance: string;
     organizationId: string;
@@ -28,6 +33,73 @@ export type AddressBookRestore = (
     signal: AbortSignal;
   }>,
 ) => Promise<Readonly<{ scopeEpoch: number; editVersion: string }>>;
+
+/**
+ * Optional scoped reader supplied by the management inventory. The host owns
+ * login verification and returns the current recovery scope; TeamBook only
+ * offers deletion recovery when both operations are actually available.
+ */
+export interface AddressBookTrashInventory {
+  readonly addressBookTrash?: (request: Readonly<{
+    scopeRevision: string;
+    signal: AbortSignal;
+    admin: true;
+  }>) => Promise<InventoryResult<AddressBookTrashSnapshot>>;
+  readonly restoreAddressBook?: AddressBookRestore;
+}
+
+export type AddressBookTrashReader = Readonly<{
+  addressBookTrash: NonNullable<AddressBookTrashInventory["addressBookTrash"]>;
+  restoreAddressBook: AddressBookRestore;
+}>;
+
+/** Returns a reader only when the inventory actually implements both operations. */
+export function addressBookTrashReader(inventory: unknown): AddressBookTrashReader | null {
+  if (!inventory || typeof inventory !== "object") return null;
+  const candidate = inventory as Partial<AddressBookTrashInventory>;
+  return typeof candidate.addressBookTrash === "function" && typeof candidate.restoreAddressBook === "function"
+    ? { addressBookTrash: candidate.addressBookTrash, restoreAddressBook: candidate.restoreAddressBook }
+    : null;
+}
+
+export type AddressBookTrashScopeCheck = Readonly<{
+  organizationId: string;
+  memberId: string;
+  scopeRevision: string;
+  siteIds: readonly string[];
+}>;
+
+/**
+ * Accepts a reader snapshot only when it belongs to the current verified
+ * administrator session and every returned site is inside the session scope.
+ */
+export function scopedAddressBookTrash(
+  snapshot: unknown,
+  expected: AddressBookTrashScopeCheck,
+): AddressBookTrashSnapshot | null {
+  if (!snapshot || typeof snapshot !== "object") return null;
+  const value = snapshot as Record<string, unknown>;
+  const scope = value.scope;
+  if (!scope || typeof scope !== "object") return null;
+  const { accountInstance, organizationId, memberId, scopeRevision, siteIds } = scope as Record<string, unknown>;
+  if (typeof accountInstance !== "string" || !accountInstance.trim() ||
+      organizationId !== expected.organizationId || memberId !== expected.memberId ||
+      scopeRevision !== expected.scopeRevision || !Array.isArray(siteIds) ||
+      !siteIds.every(id => typeof id === "string" && id !== "" && expected.siteIds.includes(id)) ||
+      !Array.isArray(value.records)) return null;
+  if (value.verifiedLabels !== undefined && !(value.verifiedLabels instanceof WeakMap)) return null;
+  return snapshot as AddressBookTrashSnapshot;
+}
+
+export function validAddressBookRestoreReceipt(
+  command: AddressBookRestoreCommand,
+  receipt: unknown,
+): receipt is Readonly<{ scopeEpoch: number; editVersion: string }> {
+  if (!receipt || typeof receipt !== "object") return false;
+  const { scopeEpoch, editVersion } = receipt as Record<string, unknown>;
+  return scopeEpoch === command.target.scopeEpoch + 1 &&
+    version(editVersion) && editVersion !== command.editVersion;
+}
 
 type RecordData = { target: Target; editVersion: string; recoverUntil: number; source: object };
 declare const reviewBrand: unique symbol;
@@ -122,14 +194,14 @@ export async function restoreAddressBookRecord(
   if (!(now() < row.recoverUntil)) return "expired";
 
   const { accountInstance, organizationId, memberId, scopeRevision } = snapshot.scope;
+  const command: AddressBookRestoreCommand = {
+    action: "restore", target: row.target, editVersion: row.editVersion, scopeRevision,
+  };
   let outcome: Outcome;
   try {
-    const receipt = await restore(
-      { action: "restore", target: row.target, editVersion: row.editVersion, scopeRevision },
-      { accountInstance, organizationId, memberId, signal },
-    );
-    outcome = receipt?.scopeEpoch === row.target.scopeEpoch + 1 &&
-      version(receipt.editVersion) && receipt.editVersion !== row.editVersion ? "restored" : "unavailable";
+    const receipt = await restore(command,
+      { accountInstance, organizationId, memberId, signal });
+    outcome = validAddressBookRestoreReceipt(command, receipt) ? "restored" : "unavailable";
   } catch (error) {
     const status = (error as { status?: number } | null)?.status;
     outcome = status === 401 || status === 403 ? "denied"

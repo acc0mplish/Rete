@@ -23,6 +23,8 @@ import { DesktopHistory } from "./DesktopHistory.tsx";
 import { ReportCertificatePanel } from "./ReportCertificatePanel.tsx";
 import { RegistrationEvidence } from "./RegistrationEvidence.tsx";
 import { SupportRecheck } from "./SupportRecheck.tsx";
+import { MobileRole } from "./MobileRole.tsx";
+import { mobileRoleDetailFromDevice, mobileRoleDetailFromValue } from "../../../management/mobileRole.ts";
 import "./detail.css";
 
 const missingLabels: Record<Extract<Observation<unknown>, { kind: "missing" }>["reason"], string> = {
@@ -209,9 +211,16 @@ function RecentReports({ reports, device }: { reports: readonly RecentReport[]; 
   );
 }
 
+type DeviceDetailViewProps = DeviceDetailProps & {
+  /** Optional host-supplied mobile observation for this device. */
+  readonly mobileRole?: unknown;
+  readonly language?: "ko" | "en";
+};
+
 export function DeviceDetail({
   id, detail, layout, onClose, onRetry, onRegisterHeading, assignmentEditor, assignmentReceipt, canComparePreflight,
-}: DeviceDetailProps) {
+  mobileRole, language = "ko",
+}: DeviceDetailViewProps) {
   const reportHeading = createRef<HTMLHeadingElement>();
   const versionHeading = createRef<HTMLHeadingElement>();
   const featureHeading = createRef<HTMLHeadingElement>();
@@ -237,6 +246,13 @@ export function DeviceDetail({
   const classificationHistory = recentReports !== undefined || Boolean(device?.editVersion);
   const history = device?.history;
   const showHistory = history && !(recentReports !== undefined && history.kind === "missing" && history.reason === "forbidden");
+  // Mobile role observations are separate from installation report state.
+  // Render only when the detail response or host actually carries them.
+  const mobileDetail = device
+    ? mobileRole !== undefined
+      ? mobileRoleDetailFromValue(device, mobileRole)
+      : mobileRoleDetailFromDevice(device)
+    : null;
   return (
     <section
       className={`mgmt-detail mgmt-detail--${layout}`}
@@ -357,6 +373,17 @@ export function DeviceDetail({
                 lastReportAt={device.lastReportAt} />
             )}
             {!refreshing && <RegistrationEvidence device={device} />}
+            {!refreshing && mobileDetail && (
+              <section className="mgmt-detail__mobile-role" data-testid="device-mobile-role"
+                aria-label="모바일 역할">
+                <p className="mgmt-detail__muted">
+                  모바일 앱이 별도로 보고한 역할입니다. 설치본의 보고 상태와 구분되며, 입력 표시는 관측된 준비 상태입니다.
+                </p>
+                <MobileRole key={JSON.stringify([mobileDetail.scope.organizationId, mobileDetail.scope.siteId,
+                  mobileDetail.scope.deviceId, mobileDetail.scope.generation])}
+                  dto={mobileDetail.dto} scope={mobileDetail.scope} language={language} />
+              </section>
+            )}
             <SupportRecheck key={id} device={device} refreshing={refreshing} onRefresh={onRetry} />
 
             {!refreshing && device.preflight && (

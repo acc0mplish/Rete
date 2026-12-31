@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { observeMobileRole, projectMobileRole, type MobileRoleHistory } from "../../../management/mobileRole.ts";
 import type {
-  MobileRoleDisplay, MobileRoleDto, MobileRoleInput, MobileRoleKind, MobileRolePlatform, MobileRoleScope,
+  MobileRoleDisplay, MobileRoleInput, MobileRoleKind, MobileRolePlatform, MobileRoleScope,
 } from "../../../management/mobileRole.ts";
 import "./mobileRole.css";
 
@@ -85,7 +85,7 @@ function utc(ms: number): string {
 }
 
 type Props = {
-  readonly dto: MobileRoleDto | null;
+  readonly dto: unknown;
   readonly scope: MobileRoleScope;
   readonly language?: Language;
 };
