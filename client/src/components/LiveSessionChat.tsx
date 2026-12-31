@@ -20,7 +20,10 @@ export interface LiveChatBinding {
   subscribe(fn: () => void): () => void;
   accept(): void;
   close(): void;
-  send(text: string): void;
+  /** Returns false when the chat could not accept the message; older bindings may return void. */
+  send(text: string): boolean | void;
+  /** Optional async send that resolves to whether the message was accepted. */
+  sendConfirmed?(text: string): Promise<boolean>;
 }
 
 export interface LiveChatSession {
@@ -265,13 +268,32 @@ function ControllerChat({ session, t }: { session: LiveChatSession; t: ChatStrin
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const state = snap.state;
+  const lifeRef = useRef(0);
+  const busyRef = useRef(false);
+  const epochRef = useRef<{ id: string; state: LiveChatSnapshot["state"]; binding: LiveChatBinding | null | undefined }>({
+    id: session.id,
+    state,
+    binding,
+  });
+
+  // Invalidate in-flight sends as soon as the chat, binding, or state changes,
+  // before a stale completion can touch the next epoch's draft or errors.
+  if (epochRef.current.id !== session.id || epochRef.current.state !== state || epochRef.current.binding !== binding) {
+    epochRef.current = { id: session.id, state, binding };
+    lifeRef.current++;
+  }
 
   // A different session (or the same session going idle) starts clean.
   useEffect(() => {
+    lifeRef.current++;
+    busyRef.current = false;
     setDraft("");
     setError(null);
     setBusy(false);
-  }, [state, session.id]);
+    return () => {
+      lifeRef.current++;
+    };
+  }, [state, session.id, binding]);
 
   if (!binding || state === "idle") return null;
 
@@ -287,6 +309,10 @@ function ControllerChat({ session, t }: { session: LiveChatSession; t: ChatStrin
     }
   };
   const close = () => {
+    // Any in-flight send belongs to the chat being closed.
+    lifeRef.current++;
+    busyRef.current = false;
+    setBusy(false);
     setError(null);
     try {
       binding.close();
@@ -296,10 +322,53 @@ function ControllerChat({ session, t }: { session: LiveChatSession; t: ChatStrin
   };
   const send = () => {
     const text = draft.trim();
-    if (!text || utf8Bytes(text) > MAX_TEXT_BYTES) return;
+    if (!text || utf8Bytes(text) > MAX_TEXT_BYTES || busyRef.current) return;
+    const sentDraft = draft;
+    const confirmed = binding.sendConfirmed;
+    if (typeof confirmed === "function") {
+      busyRef.current = true;
+      setBusy(true);
+      setError(null);
+      const epoch = lifeRef.current;
+      let pending: Promise<boolean>;
+      try {
+        pending = Promise.resolve(confirmed.call(binding, text));
+      } catch {
+        if (lifeRef.current === epoch) {
+          busyRef.current = false;
+          setBusy(false);
+          setError(t.sendFailed);
+        }
+        return;
+      }
+      pending.then(
+        (accepted) => {
+          if (lifeRef.current !== epoch) return;
+          busyRef.current = false;
+          setBusy(false);
+          if (!accepted) {
+            setError(t.sendFailed);
+            return;
+          }
+          setError(null);
+          setDraft((prev) => (prev === sentDraft ? "" : prev));
+        },
+        () => {
+          if (lifeRef.current !== epoch) return;
+          busyRef.current = false;
+          setBusy(false);
+          setError(t.sendFailed);
+        },
+      );
+      return;
+    }
     try {
-      binding.send(text);
-      setDraft("");
+      const accepted: unknown = binding.send(text);
+      if (accepted === false) {
+        setError(t.sendFailed);
+        return;
+      }
+      setDraft((prev) => (prev === sentDraft ? "" : prev));
       setError(null);
     } catch {
       setError(t.sendFailed);
@@ -339,7 +408,7 @@ function ControllerChat({ session, t }: { session: LiveChatSession; t: ChatStrin
         </div>
         <ChatMessages t={t} messages={snap.messages} />
         {error && <p className="live-chat__error" role="alert">{error}</p>}
-        <Composer t={t} draft={draft} onDraft={setDraft} onSend={send} busy={false} />
+        <Composer t={t} draft={draft} onDraft={setDraft} onSend={send} busy={busy} />
       </div>
     </div>
   );
@@ -407,109 +476,238 @@ function controllerLabel(controller: HostChatController, index: number, t: ChatS
   return name ?? `${t.controller} ${index + 1}`;
 }
 
+const HOST_READ_RETRY_BASE_MS = 500;
+const HOST_READ_RETRY_MAX_MS = 8000;
+const HOST_READ_MAX_ATTEMPTS = 4;
+
+function hostErrorText(err: unknown): string {
+  if (typeof err === "string") return err;
+  if (err && typeof err === "object") {
+    const message = (err as { message?: unknown }).message;
+    if (typeof message === "string") return message;
+  }
+  return "";
+}
+
+/** Missing/unsupported commands will not start working by polling again. */
+function isPermanentHostError(err: unknown): boolean {
+  const text = hostErrorText(err).toLowerCase();
+  if (!text) return false;
+  return (
+    text.includes("unknown command") ||
+    text.includes("unsupported") ||
+    text.includes("not supported") ||
+    text.includes("not implemented") ||
+    text.includes("no such command") ||
+    text.includes("invalid command") ||
+    /command\s+.*not found/.test(text) ||
+    (text.includes("session_chat") && text.includes("not found"))
+  );
+}
+
+function hostReadRetryDelayMs(failures: number): number {
+  return Math.min(HOST_READ_RETRY_BASE_MS * 2 ** Math.max(0, failures - 1), HOST_READ_RETRY_MAX_MS);
+}
+
 function HostChat({ controllers, t }: { controllers: readonly HostChatController[]; t: ChatStrings }) {
   const eligible = controllers.filter(isInvitableController);
   const [pickedId, setPickedId] = useState<number | null>(null);
-  const selectedId = pickedId !== null && eligible.some((c) => c.id === pickedId)
-    ? pickedId
-    : eligible[0]?.id ?? null;
+  const [unavailableIds, setUnavailableIds] = useState<ReadonlySet<number>>(() => new Set<number>());
+  const pickedEligible = pickedId !== null && eligible.some((c) => c.id === pickedId) ? pickedId : null;
+  const availableEligible = eligible.filter((c) => !unavailableIds.has(c.id));
+  const selectedId = ((): number | null => {
+    if (pickedEligible !== null && !unavailableIds.has(pickedEligible)) return pickedEligible;
+    if (availableEligible.length > 0) return availableEligible[0].id;
+    if (pickedEligible !== null) return pickedEligible;
+    return eligible[0]?.id ?? null;
+  })();
+  const selectedAvailable = selectedId !== null && !unavailableIds.has(selectedId);
   const selectedRef = useRef<number | null>(selectedId);
   selectedRef.current = selectedId;
 
   const [chat, setChat] = useState<{ sessionId: number; data: HostChatReply } | null>(null);
-  const [disabled, setDisabled] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const genRef = useRef(0);
   const actionRevRef = useRef(0);
+  const seqRef = useRef(0);
+  const appliedSeqRef = useRef(0);
   const busyRef = useRef(false);
+
+  // Forget unavailable markers for controllers that were disconnected, so a
+  // later reconnection gets a fresh bounded attempt.
+  useEffect(() => {
+    const present = new Set<number>();
+    controllers.forEach((c) => present.add(c.id));
+    setUnavailableIds((prev) => {
+      if (prev.size === 0) return prev;
+      let changed = false;
+      const next = new Set<number>();
+      prev.forEach((id) => {
+        if (present.has(id)) next.add(id);
+        else changed = true;
+      });
+      return changed ? next : prev;
+    });
+  }, [controllers]);
+
+  const markUnavailable = useCallback((id: number) => {
+    genRef.current++;
+    actionRevRef.current++;
+    busyRef.current = false;
+    setBusy(false);
+    setUnavailableIds((prev) => {
+      if (prev.has(id)) return prev;
+      const next = new Set<number>();
+      prev.forEach((v) => next.add(v));
+      next.add(id);
+      return next;
+    });
+    setChat((prev) => (prev && prev.sessionId === id ? null : prev));
+    setDraft("");
+    setError(null);
+  }, []);
 
   // Selecting another connected user, or losing the last one, wipes the previous history at once.
   useEffect(() => {
+    genRef.current++;
+    actionRevRef.current++;
+    busyRef.current = false;
+    setBusy(false);
     setChat((prev) => (prev && prev.sessionId === selectedId ? prev : null));
     setDraft("");
     setError(null);
-    busyRef.current = false;
-    setBusy(false);
     if (selectedId === null) setExpanded(false);
   }, [selectedId]);
 
   useEffect(() => {
-    if (selectedId === null || disabled) return;
+    if (selectedId === null || !selectedAvailable) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const gen = ++genRef.current;
     const id = selectedId;
-    const poll = () => {
+
+    function schedule(delay: number, failures: number) {
+      if (stopped) return;
+      if (timer !== null) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        poll(failures);
+      }, delay);
+    }
+
+    function loseEvidence() {
+      setChat((prev) => (prev && prev.sessionId === id ? null : prev));
+      setDraft("");
+    }
+
+    function poll(failures: number) {
+      if (stopped) return;
+      if (busyRef.current) {
+        // Never race a poll against an action's newer response.
+        schedule(POLL_MS, failures);
+        return;
+      }
       const rev = actionRevRef.current;
+      const seq = ++seqRef.current;
       void invokeSessionChat({ sessionId: String(id), action: "read", epoch: null, text: null }).then(
         (value) => {
           if (stopped || genRef.current !== gen || selectedRef.current !== id) return;
-          if (rev !== actionRevRef.current) return;
-          const next = parseHostReply(value);
-          if (!next) {
-            setDisabled(true);
+          if (rev !== actionRevRef.current) {
+            schedule(POLL_MS, 0);
             return;
           }
+          if (seq <= appliedSeqRef.current) {
+            schedule(POLL_MS, 0);
+            return;
+          }
+          const next = parseHostReply(value);
+          if (!next) {
+            markUnavailable(id);
+            return;
+          }
+          appliedSeqRef.current = seq;
           setChat({ sessionId: id, data: next });
           if (next.state === "idle") setDraft("");
+          schedule(POLL_MS, 0);
         },
-        () => {
+        (err) => {
           if (stopped || genRef.current !== gen || selectedRef.current !== id) return;
-          if (rev !== actionRevRef.current) return;
-          setDisabled(true);
+          if (rev !== actionRevRef.current) {
+            schedule(POLL_MS, 0);
+            return;
+          }
+          if (isPermanentHostError(err)) {
+            markUnavailable(id);
+            return;
+          }
+          // The conversation state is no longer known: drop stale messages and draft.
+          loseEvidence();
+          const nextFailures = failures + 1;
+          if (nextFailures >= HOST_READ_MAX_ATTEMPTS) {
+            markUnavailable(id);
+            return;
+          }
+          schedule(hostReadRetryDelayMs(nextFailures), nextFailures);
         },
-      ).finally(() => {
-        if (!stopped && genRef.current === gen && selectedRef.current === id) {
-          timer = setTimeout(poll, POLL_MS);
-        }
-      });
-    };
-    poll();
+      );
+    }
+
+    poll(0);
     return () => {
       stopped = true;
       if (timer !== null) clearTimeout(timer);
       genRef.current++;
     };
-  }, [selectedId, disabled]);
+  }, [selectedId, selectedAvailable, markUnavailable]);
 
   const runAction = useCallback(
     (action: "invite" | "send" | "close", epoch: string | null, text: string | null, clearDraft: boolean) => {
-      if (selectedId === null || disabled || busyRef.current) return;
+      if (selectedId === null || !selectedAvailable || busyRef.current) return;
       const id = selectedId;
       const gen = genRef.current;
-      actionRevRef.current++;
+      const rev = ++actionRevRef.current;
+      const seq = ++seqRef.current;
       busyRef.current = true;
       setBusy(true);
       setError(null);
       void invokeSessionChat({ sessionId: String(id), action, epoch, text }).then(
         (value) => {
           if (genRef.current !== gen || selectedRef.current !== id) return;
+          if (rev !== actionRevRef.current) return;
+          if (seq <= appliedSeqRef.current) return;
           const next = parseHostReply(value);
           if (!next) {
-            setDisabled(true);
+            markUnavailable(id);
             return;
           }
+          appliedSeqRef.current = seq;
           setChat({ sessionId: id, data: next });
           if (clearDraft || next.state === "idle") setDraft("");
         },
-        () => {
+        (err) => {
           if (genRef.current !== gen || selectedRef.current !== id) return;
+          if (rev !== actionRevRef.current) return;
+          if (isPermanentHostError(err)) {
+            markUnavailable(id);
+            return;
+          }
           setError(t.actionFailed);
         },
       ).finally(() => {
         if (genRef.current !== gen || selectedRef.current !== id) return;
+        if (rev !== actionRevRef.current) return;
         busyRef.current = false;
         setBusy(false);
       });
     },
-    [selectedId, disabled, t],
+    [selectedId, selectedAvailable, markUnavailable, t],
   );
 
   const data = chat && chat.sessionId === selectedId ? chat.data : null;
-  if (selectedId === null || disabled || data === null) return null;
+  if (selectedId === null || !selectedAvailable || data === null) return null;
 
   const selectedIndex = Math.max(0, eligible.findIndex((c) => c.id === selectedId));
   const current = eligible[selectedIndex] ?? { id: selectedId };
@@ -526,7 +724,7 @@ function HostChat({ controllers, t }: { controllers: readonly HostChatController
         >
           <span className="live-chat__dot" aria-hidden="true" />
           <span>{t.hostChip}</span>
-          {eligible.length > 1 && <span className="live-chat__badge">{eligible.length}</span>}
+          {availableEligible.length > 1 && <span className="live-chat__badge">{availableEligible.length}</span>}
         </button>
       </div>
     );
@@ -569,7 +767,7 @@ function HostChat({ controllers, t }: { controllers: readonly HostChatController
                       if (Number.isSafeInteger(id)) setPickedId(id);
                     }}
                   >
-                    {eligible.map((c, i) => (
+                    {availableEligible.map((c, i) => (
                       <option key={c.id} value={String(c.id)}>{controllerLabel(c, i, t)}</option>
                     ))}
                   </select>
