@@ -5,6 +5,15 @@ import { portalLink } from "../lib/portalHandoff";
 import { brandDisplayName, brandIconSrc } from "../lib/branding";
 import { FALLBACK_PRODUCT_NAME } from "../lib/app-info";
 import { FruitIllustration } from "../customer/FruitIllustrations";
+import {
+  RELEASE_ARCHES,
+  RELEASE_CHANNELS,
+  selectCustomerRelease,
+  type ReleaseArch,
+  type ReleaseCatalog,
+  type ReleaseChannel,
+  type ReleaseUnavailableReason,
+} from "./releaseMetadata";
 
 type Lang = "ko" | "en";
 type Theme = "dark" | "light";
@@ -89,6 +98,17 @@ interface PortalCopy {
     noteBody: string;
     recommended: string;
     buttonPending: string;
+    buttonAvailable: string;
+    archLabel: string;
+    channelLabel: string;
+    archNames: Record<ReleaseArch, string>;
+    channelNames: Record<ReleaseChannel, string>;
+    versionLabel: string;
+    signatureLabel: string;
+    shaLabel: string;
+    noteAvailableTitle: string;
+    noteAvailableBody: string;
+    reasons: Record<ReleaseUnavailableReason, string>;
     platforms: Record<PlatformId, PlatformCopy>;
   };
   footer: {
@@ -168,10 +188,11 @@ const COPY: Record<Lang, PortalCopy> = {
       clearInputs: "입력 지우기",
       inputsCleared: "입력한 내용을 모두 지웠습니다.",
       discardConfirm: "작성 중인 입력 내용이 있습니다. 저장되지 않은 내용을 버리고 이동할까요?",
-      backendNote: "현재 접수 서버가 연결되지 않아 제출해도 실제로 전송·저장되지 않습니다.",
+      backendNote:
+        "접수 서버(고객 요청 생성 API)가 연결되지 않아 제출해도 실제로 전송·저장되지 않습니다. 입력한 내용은 이 탭의 메모리에만 남아 다시 시도할 수 있습니다.",
       unavailableTitle: "접수 서버가 아직 연결되지 않았습니다",
       unavailableBody:
-        "입력한 내용은 검증을 통과했지만 전송·접수되지는 않았습니다. 접수 번호가 발급되지 않으며, 화면을 떠나면 작성 내용이 사라집니다.",
+        "입력한 내용은 검증을 통과했지만 전송·접수되지는 않았습니다. 접수 번호가 발급되지 않았으며, 입력 내용은 이 탭의 메모리에만 남아 다시 시도할 수 있고 화면을 떠나면 사라집니다.",
       errors: {
         nameTooLong: "성함 또는 부서는 40자 이하로 입력해 주세요.",
         agentCodeInvalid: "상담원 지원 코드는 숫자 6자리로 입력해 주세요. (예: 482917)",
@@ -182,13 +203,33 @@ const COPY: Record<Lang, PortalCopy> = {
       kicker: "고객용 앱",
       heading: `${BRAND_NAME} 고객용 클라이언트`,
       description:
-        "상담원과 화면을 공유할 때 쓰는 데스크톱 클라이언트입니다. 설치 파일 제공 경로가 아직 연결되지 않아 지금은 내려받을 수 없습니다.",
+        "상담원과 화면을 공유할 때 쓰는 데스크톱 클라이언트입니다. 게시된 고객용 패키지가 있는 경우에만 해당 운영체제·아키텍처·채널의 설치 파일을 내려받을 수 있습니다.",
       openClient: "고객 클라이언트 열기",
       noteTitle: "다운로드는 준비 중입니다",
       noteBody:
-        "설치 파일과 서명 정보가 아직 게시되지 않았습니다. 파일이 준비되면 아래 버튼이 활성화됩니다.",
+        "고객용 배포 정보가 아직 게시되지 않았습니다. 설치 파일과 서명 정보가 게시되면 해당 조합의 버튼이 활성화됩니다.",
       recommended: "이 기기용",
       buttonPending: "다운로드 준비 중",
+      buttonAvailable: "설치 파일 내려받기",
+      archLabel: "아키텍처",
+      channelLabel: "배포 채널",
+      archNames: { x64: "64비트 (x64)", arm64: "ARM64" },
+      channelNames: { stable: "안정 (stable)", beta: "베타 (beta)" },
+      versionLabel: "버전",
+      signatureLabel: "서명",
+      shaLabel: "SHA-256",
+      noteAvailableTitle: "게시된 고객용 패키지만 표시합니다",
+      noteAvailableBody:
+        "운영체제·아키텍처·채널·버전·서명이 모두 일치하는 고객용 설치본만 연결되며, 없는 조합은 다른 역할의 설치본으로 대체하지 않습니다. 여기에는 게시자가 제공한 서명 정보가 표시되며, 패키지 검증은 별도로 수행됩니다.",
+      reasons: {
+        "no-metadata": "고객용 배포 정보가 게시되지 않았습니다.",
+        "unsupported-environment": "지원하지 않는 운영체제·아키텍처 조합입니다.",
+        "invalid-version": "요청한 버전 형식이 올바르지 않습니다.",
+        "no-package": "이 조합의 고객용 설치 파일이 없습니다.",
+        "version-not-found": "요청한 버전의 고객용 설치 파일이 없습니다.",
+        "not-customer": "다른 역할의 설치본만 있어 대체하지 않았습니다.",
+        "ambiguous-package": "조건이 같은 설치 파일이 여러 개여서 선택할 수 없습니다.",
+      },
       platforms: {
         windows: {
           name: "Windows",
@@ -282,10 +323,11 @@ const COPY: Record<Lang, PortalCopy> = {
       clearInputs: "Clear inputs",
       inputsCleared: "All inputs cleared.",
       discardConfirm: "You have unsaved input. Discard it and leave this page?",
-      backendNote: "The intake server isn't connected yet, so submitting won't actually send or store anything.",
+      backendNote:
+        "The intake server (customer request creation API) isn't connected yet, so submitting won't send or store anything. Your details stay only in this tab's memory for a retry.",
       unavailableTitle: "The intake server isn't connected yet",
       unavailableBody:
-        "Your details passed validation, but nothing was sent or filed. No ticket number was issued, and your text will disappear when you leave this page.",
+        "Your details passed validation, but nothing was sent or filed. No ticket number was issued; your text stays only in this tab's memory for a retry and disappears when you leave this page.",
       errors: {
         nameTooLong: "Keep your name or team at 40 characters or fewer.",
         agentCodeInvalid: "Enter the agent support code as 6 digits (e.g. 482917).",
@@ -296,13 +338,33 @@ const COPY: Record<Lang, PortalCopy> = {
       kicker: "Customer app",
       heading: `${BRAND_NAME} customer client`,
       description:
-        "The desktop client used to share your screen with an agent. The download location isn't wired up yet, so files can't be downloaded right now.",
+        "The desktop client used to share your screen with an agent. An installer can be downloaded only when published customer packages are listed for that OS, architecture, and channel.",
       openClient: "Open customer client",
       noteTitle: "Downloads are being prepared",
       noteBody:
-        "Installer files and signatures haven't been published yet. The buttons below will be enabled once the files are available.",
+        "Customer release metadata hasn't been published yet. Once installer files and signature details are published, buttons for matching combinations become available.",
       recommended: "For this device",
       buttonPending: "Download coming soon",
+      buttonAvailable: "Download installer",
+      archLabel: "Architecture",
+      channelLabel: "Release channel",
+      archNames: { x64: "64-bit (x64)", arm64: "ARM64" },
+      channelNames: { stable: "Stable", beta: "Beta" },
+      versionLabel: "Version",
+      signatureLabel: "Signature",
+      shaLabel: "SHA-256",
+      noteAvailableTitle: "Only published customer packages are shown",
+      noteAvailableBody:
+        "Only customer installers matching OS, architecture, channel, version, and signature are linked. Missing combinations are not substituted with another role's installer. Publisher signature info is displayed here; package verification happens separately.",
+      reasons: {
+        "no-metadata": "Customer release metadata hasn't been published.",
+        "unsupported-environment": "This OS and architecture combination isn't supported.",
+        "invalid-version": "The requested version is not a valid version.",
+        "no-package": "No customer installer exists for this combination.",
+        "version-not-found": "No customer installer exists for the requested version.",
+        "not-customer": "Only another role's installer exists, so it was not substituted.",
+        "ambiguous-package": "Multiple installers match the same conditions, so none was selected.",
+      },
       platforms: {
         windows: {
           name: "Windows",
@@ -367,6 +429,13 @@ function detectPlatform(): PlatformId {
   }
   if (ua.includes("linux") && !ua.includes("android")) return "linux";
   return "windows";
+}
+
+function detectArchitecture(): ReleaseArch {
+  if (typeof navigator === "undefined") return "x64";
+  const ua = navigator.userAgent.toLowerCase();
+  if (ua.includes("arm64") || ua.includes("aarch64") || ua.includes("armv8")) return "arm64";
+  return "x64";
 }
 
 function validateRequest(values: FormValues): FieldErrors {
@@ -480,9 +549,10 @@ function PlatformIcon({ platform, className }: IconProps & { platform: PlatformI
 interface SupportPortalProps {
   handoff?: { topic: FruitId; lang: Lang } | null;
   onCustomer?: (topic: FruitId, lang: Lang) => void;
+  releaseCatalog?: ReleaseCatalog | null;
 }
 
-export function SupportPortal({ handoff, onCustomer }: SupportPortalProps) {
+export function SupportPortal({ handoff, onCustomer, releaseCatalog = null }: SupportPortalProps) {
   const embedded = onCustomer !== undefined;
   const [lang, setLang] = useState<Lang>(() => handoff?.lang ?? detectInitialLanguage());
   const [theme, setTheme] = useState<Theme>("dark");
@@ -492,6 +562,8 @@ export function SupportPortal({ handoff, onCustomer }: SupportPortalProps) {
   const [status, setStatus] = useState<SubmitStatus>("idle");
   const [clearedNotice, setClearedNotice] = useState(false);
   const [platform] = useState<PlatformId>(detectPlatform);
+  const [arch, setArch] = useState<ReleaseArch>(detectArchitecture);
+  const [channel, setChannel] = useState<ReleaseChannel>("stable");
   const nameRef = useRef<HTMLInputElement>(null);
   const agentCodeRef = useRef<HTMLInputElement>(null);
   const noteRef = useRef<HTMLTextAreaElement>(null);
@@ -905,10 +977,42 @@ export function SupportPortal({ handoff, onCustomer }: SupportPortalProps) {
 
           <p className="rp-download-desc">{copy.download.description}</p>
 
+          <div className="rp-download-controls">
+            <label className="rp-download-control">
+              <span>{copy.download.archLabel}</span>
+              <select
+                data-testid="download-arch-select"
+                value={arch}
+                onChange={(event) => setArch(event.target.value as ReleaseArch)}
+              >
+                {RELEASE_ARCHES.map((option) => (
+                  <option key={option} value={option}>
+                    {copy.download.archNames[option]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="rp-download-control">
+              <span>{copy.download.channelLabel}</span>
+              <select
+                data-testid="download-channel-select"
+                value={channel}
+                onChange={(event) => setChannel(event.target.value as ReleaseChannel)}
+              >
+                {RELEASE_CHANNELS.map((option) => (
+                  <option key={option} value={option}>
+                    {copy.download.channelNames[option]}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
           <div className="rp-platforms">
             {PLATFORMS.map((platformId) => {
               const info = copy.download.platforms[platformId];
               const isRecommended = platform === platformId;
+              const selection = selectCustomerRelease(releaseCatalog, { platform: platformId, arch, channel });
               return (
                 <article
                   key={platformId}
@@ -927,17 +1031,59 @@ export function SupportPortal({ handoff, onCustomer }: SupportPortalProps) {
                   <div className="rp-platform-body">
                     <p className="rp-platform-detail">{info.detail}</p>
                     <p className="rp-platform-req">{info.requirement}</p>
+                    {selection.status === "available" ? (
+                      <dl className="rp-release-meta" data-testid={`download-release-${platformId}`}>
+                        <div>
+                          <dt>{copy.download.versionLabel}</dt>
+                          <dd>{selection.release.version}</dd>
+                        </div>
+                        <div>
+                          <dt>{copy.download.signatureLabel}</dt>
+                          <dd title={selection.release.signature.value}>
+                            {selection.release.signature.algorithm} · {selection.release.signature.keyId} ·{" "}
+                            {selection.release.signature.value.slice(0, 12)}…
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>{copy.download.shaLabel}</dt>
+                          <dd>
+                            <code>{selection.release.sha256.slice(0, 16)}…</code>
+                          </dd>
+                        </div>
+                      </dl>
+                    ) : (
+                      <p
+                        id={`rp-download-reason-${platformId}`}
+                        className="rp-platform-reason"
+                        data-testid={`download-reason-${platformId}`}
+                      >
+                        {copy.download.reasons[selection.reason]}
+                      </p>
+                    )}
                   </div>
-                  <button
-                    type="button"
-                    className="rp-btn rp-btn-pending"
-                    data-testid={`download-btn-${platformId}`}
-                    disabled
-                    aria-describedby="rp-download-note"
-                  >
-                    <IconDownload />
-                    <span>{copy.download.buttonPending}</span>
-                  </button>
+                  {selection.status === "available" ? (
+                    <a
+                      className="rp-btn rp-btn-primary rp-download-action"
+                      href={selection.release.href}
+                      download={selection.release.fileName}
+                      data-testid={`download-btn-${platformId}`}
+                      aria-describedby="rp-download-note"
+                    >
+                      <IconDownload />
+                      <span>{copy.download.buttonAvailable}</span>
+                    </a>
+                  ) : (
+                    <button
+                      type="button"
+                      className="rp-btn rp-btn-pending"
+                      data-testid={`download-btn-${platformId}`}
+                      disabled
+                      aria-describedby={`rp-download-reason-${platformId} rp-download-note`}
+                    >
+                      <IconDownload />
+                      <span>{copy.download.buttonPending}</span>
+                    </button>
+                  )}
                 </article>
               );
             })}
@@ -946,7 +1092,10 @@ export function SupportPortal({ handoff, onCustomer }: SupportPortalProps) {
           <p id="rp-download-note" className="rp-download-note" data-testid="download-unavailable-note" role="note">
             <IconInfo />
             <span>
-              <strong>{copy.download.noteTitle}</strong> — {copy.download.noteBody}
+              <strong>
+                {releaseCatalog ? copy.download.noteAvailableTitle : copy.download.noteTitle}
+              </strong>{" "}
+              — {releaseCatalog ? copy.download.noteAvailableBody : copy.download.noteBody}
             </span>
           </p>
         </section>

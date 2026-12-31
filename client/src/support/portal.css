@@ -830,6 +830,74 @@ textarea.rp-input {
   line-height: 1.6;
 }
 
+.rp-download-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  margin-top: 16px;
+}
+
+.rp-download-control {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  color: var(--rp-muted);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.rp-download-control select {
+  min-width: 160px;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--rp-line);
+  border-radius: 8px;
+  background: rgba(9, 17, 28, 0.75);
+  color: #eef3fb;
+  font: inherit;
+  font-size: 12.5px;
+}
+
+.rp-release-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 9px 10px;
+  border: 1px solid var(--rp-line);
+  border-radius: 8px;
+  background: rgba(50, 118, 221, 0.08);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.rp-release-meta > div {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+}
+
+.rp-release-meta dt {
+  flex: none;
+  color: var(--rp-muted);
+  font-weight: 700;
+}
+
+.rp-release-meta dd {
+  margin: 0;
+  min-width: 0;
+  color: var(--rp-text-2);
+  overflow-wrap: anywhere;
+}
+
+.rp-platform-reason {
+  margin: 0;
+  color: var(--rp-yellow);
+  font-size: 11.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
 .rp-platforms {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1239,5 +1307,16 @@ textarea.rp-input {
     color: #164a9e;
   }
   :where(.rete-public[data-theme="light"]) .rp-download-note strong { color: #1b2a42; }
+  :where(.rete-public[data-theme="light"]) .rp-download-control select {
+    border-color: rgba(23, 43, 77, 0.22);
+    background: #ffffff;
+    color: #18212f;
+  }
+  :where(.rete-public[data-theme="light"]) .rp-release-meta {
+    border-color: rgba(31, 99, 214, 0.24);
+    background: #ffffff;
+  }
+  :where(.rete-public[data-theme="light"]) .rp-release-meta dd { color: #24334d; }
+  :where(.rete-public[data-theme="light"]) .rp-platform-reason { color: #7a4d00; }
   :where(.rete-public[data-theme="light"]) .rp-footer { background: #edf2f8; }
 }
