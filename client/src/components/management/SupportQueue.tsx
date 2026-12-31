@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useId, useRef, useState } from "react";
 import {
-  supportCommand, supportStatus,
+  supportCommand,
   type ReviewedAssignment, type SupportAction, type SupportQueueCallbacks, type SupportReview,
 } from "../../../management/supportQueue.ts";
+import { advisorQueueView, supportMutationAccepted, type AdvisorQueuePhase } from "../../../management/supportAdvisor.ts";
 import "./supportQueue.css";
 
 const copy = {
@@ -16,6 +17,7 @@ const copy = {
     "consent-requested": "사용자 동의 요청", "consent-approved": "사용자 동의 승인",
     "consent-denied": "사용자 동의 거절", "consent-consumed": "사용자 동의 사용",
     actions: { claim: "담당 맡기", "controller-ack": "제어기 확인 기록", revoke: "배정 회수", offboard: "담당자 제외" },
+    phases: { waiting: "대기", "in-progress": "진행 중", completed: "완료" },
   },
   en: {
     title: "Support queue", refresh: "Refresh", loading: "Loading support history",
@@ -31,6 +33,7 @@ const copy = {
     "consent-denied": "User consent declined", "consent-consumed": "User consent used",
     actions: { claim: "Claim assignment", "controller-ack": "Record controller acknowledgment",
       revoke: "Revoke assignment", offboard: "Offboard operator" },
+    phases: { waiting: "Waiting", "in-progress": "In progress", completed: "Completed" },
   },
 };
 
@@ -42,6 +45,8 @@ interface Props {
 }
 
 type State = { kind: "loading" | "error" } | { kind: "ready"; review: SupportReview };
+
+const phases: readonly AdvisorQueuePhase[] = ["waiting", "in-progress", "completed"];
 
 export function SupportQueue({ access, callbacks, language }: Props) {
   return access && <ScopedQueue key={JSON.stringify([access.viewerRevision, access.site])}
@@ -56,7 +61,10 @@ function ScopedQueue({ site, callbacks, language }: Omit<Props, "access"> & { si
   const [state, setState] = useState<State>({ kind: "loading" });
   const [selection, select] = useState<{ item: ReviewedAssignment; action: SupportAction } | null>(null);
 
-  const run = useCallback(async (operation: (signal: AbortSignal) => Promise<SupportReview>) => {
+  const run = useCallback(async (
+    operation: (signal: AbortSignal) => Promise<SupportReview>,
+    validate?: (review: SupportReview) => boolean,
+  ) => {
     request.current?.abort();
     const current = new AbortController();
     request.current = current;
@@ -65,7 +73,7 @@ function ScopedQueue({ site, callbacks, language }: Omit<Props, "access"> & { si
     try {
       const review = await operation(current.signal);
       if (!current.signal.aborted) {
-        setState(review.site === site && review.items.every(item => item.site === site)
+        setState(advisorQueueView(review, site) && (!validate || validate(review))
           ? { kind: "ready", review } : { kind: "error" });
       }
     } catch {
@@ -80,42 +88,51 @@ function ScopedQueue({ site, callbacks, language }: Omit<Props, "access"> & { si
 
   function submit() {
     if (!selection || state.kind !== "ready") return;
-    const command = supportCommand(state.review, selection.item, selection.action);
+    const previous = state.review;
+    const command = supportCommand(previous, selection.item, selection.action);
     if (command) {
       refresh.current?.focus();
-      void run(signal => callbacks.mutate(command, signal));
+      void run(signal => callbacks.mutate(command, signal),
+        review => supportMutationAccepted(previous, command, review));
     }
   }
 
+  const view = state.kind === "ready" ? advisorQueueView(state.review, site) : null;
   return <section className="mgmt-support-queue" aria-labelledby={heading} lang={language}>
     <h2 id={heading}>{labels.title}</h2>
     <button ref={refresh} type="button" onClick={() => void run(signal => callbacks.list(site, signal))}>
       {labels.refresh}
     </button>
     <p role="status">{state.kind === "loading" ? labels.loading :
-      state.kind === "ready" && state.review.items.length === 0 ? labels.empty : ""}</p>
+      view && view.items.length === 0 ? labels.empty : ""}</p>
     {state.kind === "error" && <p role="alert">{labels.error}</p>}
-    {state.kind === "ready" && state.review.items.map(item => <article key={item.revision}>
-      <h3>{item.deviceId} · {labels.generation} {item.generation}</h3>
-      <p>{labels[supportStatus(item)]}{item.assignedToYou && !item.historical ? ` · ${labels.yours}` : ""}</p>
-      <details>
-        <summary>{labels.history}</summary>
-        <ol>{item.events.map(({ action, at }, index) => <li key={index}>
-          {labels[action]} <time dateTime={at}>{at}</time>
-        </li>)}</ol>
-      </details>
-      <div className="mgmt-support-queue-actions">
-        {item.actions.map(action => <button key={action} type="button"
-          aria-pressed={selection?.item === item && selection.action === action}
-          onClick={() => select({ item, action })}>{labels.actions[action]}</button>)}
-        {selection?.item === item && <div role="group" aria-label={labels.actions[selection.action]}>
-          <button type="button" onClick={submit}>{labels.confirm}</button>
-          <button type="button" onClick={() => {
-            refresh.current?.focus();
-            select(null);
-          }}>{labels.cancel}</button>
-        </div>}
-      </div>
-    </article>)}
+    {view && phases.map(phase => {
+      const entries = view.phases[phase];
+      return entries.length === 0 ? null : <Fragment key={phase}>
+        <h3 data-phase={phase}>{labels.phases[phase]}</h3>
+        {entries.map(({ item, status, owned }) => <article key={item.revision} data-phase={phase}>
+          <h3>{item.deviceId} · {labels.generation} {item.generation}</h3>
+          <p>{labels[status]}{owned ? ` · ${labels.yours}` : ""}</p>
+          <details>
+            <summary>{labels.history}</summary>
+            <ol>{item.events.map(({ action, at }, index) => <li key={index}>
+              {labels[action]} <time dateTime={at}>{at}</time>
+            </li>)}</ol>
+          </details>
+          <div className="mgmt-support-queue-actions">
+            {item.actions.map(action => <button key={action} type="button"
+              aria-pressed={selection?.item === item && selection.action === action}
+              onClick={() => select({ item, action })}>{labels.actions[action]}</button>)}
+            {selection?.item === item && <div role="group" aria-label={labels.actions[selection.action]}>
+              <button type="button" onClick={submit}>{labels.confirm}</button>
+              <button type="button" onClick={() => {
+                refresh.current?.focus();
+                select(null);
+              }}>{labels.cancel}</button>
+            </div>}
+          </div>
+        </article>)}
+      </Fragment>;
+    })}
   </section>;
 }

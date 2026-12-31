@@ -1,5 +1,11 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { QualitySettings } from "../../lib/api.ts";
+import type { CodecObservationReader } from "../../../management/codecObservation.ts";
+import type {
+  SessionQualityAuthority, SessionQualityPrincipal, SessionQualityReader,
+} from "../../../management/sessionQuality.ts";
 import { createSupportApi, SupportAccessError, type SupportPreviewRow } from "../../../management/supportApi.ts";
+import { SupportSessionDetail } from "./SupportSessionDetail.tsx";
 import { SupportTermination } from "./SupportTermination.tsx";
 import { useWorkspaceLanguage } from "./workspaceLanguage.ts";
 import "./supportDashboardFilter.css";
@@ -26,6 +32,7 @@ const copy = {
     confirmStop: "종료 요청 확인",
     cancel: "취소",
     stop: "종료 요청",
+    detail: "세션 상세",
   },
   en: {
     synthetic: "Synthetic support sessions",
@@ -43,6 +50,7 @@ const copy = {
     confirmStop: "Confirm stop request",
     cancel: "Cancel",
     stop: "Request stop",
+    detail: "Session detail",
   },
 } as const;
 
@@ -52,15 +60,30 @@ function matchesFilter(row: SupportPreviewRow, filter: Filter) {
   return row.state === filter;
 }
 
-export function SupportDashboard({ scopeRevision, sessionRevision }: {
+export interface SupportAdvisorDetail {
+  target?: QualitySettings | null;
+  quality?: (session: SupportPreviewRow) => {
+    principal: SessionQualityPrincipal;
+    authority: SessionQualityAuthority | null;
+    readSessionQuality: SessionQualityReader;
+  } | null;
+  codec?: (session: SupportPreviewRow) => {
+    scopeRevision: number;
+    reader: CodecObservationReader;
+  } | null;
+}
+
+export function SupportDashboard({ scopeRevision, sessionRevision, detail }: {
   scopeRevision: string;
   sessionRevision: string;
+  detail?: SupportAdvisorDetail;
 }) {
   const workspaceLanguage = useWorkspaceLanguage();
   const api = useMemo(() => createSupportApi(scopeRevision, sessionRevision), [scopeRevision, sessionRevision]);
   const request = useRef<AbortController | null>(null);
   const [rows, setRows] = useState<SupportPreviewRow[] | null>(null);
   const [target, setTarget] = useState<SupportPreviewRow | null>(null);
+  const [detailRow, setDetailRow] = useState<SupportPreviewRow | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<"access" | "unavailable" | null>(null);
   const [language, setLanguage] = useState<Language>("ko");
@@ -68,6 +91,7 @@ export function SupportDashboard({ scopeRevision, sessionRevision }: {
   const [search, setSearch] = useState("");
   useLayoutEffect(() => {
     setTarget(null);
+    setDetailRow(null);
     setRows(null);
     setError(null);
     setBusy(false);
@@ -84,6 +108,7 @@ export function SupportDashboard({ scopeRevision, sessionRevision }: {
     const controller = new AbortController();
     request.current = controller;
     setTarget(null);
+    setDetailRow(null);
     setRows(null);
     setError(null);
     setBusy(true);
@@ -115,6 +140,14 @@ export function SupportDashboard({ scopeRevision, sessionRevision }: {
     matchesFilter(item, filter) &&
     (!query || item.id.toLowerCase().includes(query) || item.siteId.toLowerCase().includes(query)));
   const noMatch = redesign && rows !== null && rows.length > 0 && visible?.length === 0;
+  const detailItem = detail && visible
+    ? visible.find(item => detailRow?.id === item.id && detailRow.revision === item.revision) ?? null
+    : null;
+  const detailSources = useMemo(() => detailItem && detail ? {
+    target: detail.target,
+    quality: detail.quality?.(detailItem) ?? null,
+    codec: detail.codec?.(detailItem) ?? null,
+  } : null, [detail, detailItem]);
 
   return <section className="mgmt-support-termination" aria-label={labels.synthetic} data-testid="support-dashboard">
     {redesign && workspaceLanguage === null && <div className="mgmt-support-dashboard__toolbar" role="group" aria-label={labels.language}>
@@ -131,6 +164,7 @@ export function SupportDashboard({ scopeRevision, sessionRevision }: {
           data-testid={`support-filter-${value}`} onClick={() => {
             setFilter(value);
             setTarget(null);
+            setDetailRow(null);
           }}>
           {labels.filters[value]} <span data-testid={`support-count-${value}`}>{counts[value]}</span>
         </button>)}
@@ -141,6 +175,7 @@ export function SupportDashboard({ scopeRevision, sessionRevision }: {
           onChange={event => {
             setSearch(event.target.value);
             setTarget(null);
+            setDetailRow(null);
           }} />
       </label>
     </div>}
@@ -149,11 +184,30 @@ export function SupportDashboard({ scopeRevision, sessionRevision }: {
     {noMatch && <p role="status">{labels.noMatch}</p>}
     <SupportTermination rows={noMatch ? null : visible} language={redesign ? activeLanguage : "ko"} renderAction={row => {
       const item = rows?.find(candidate => candidate.id === row.id);
-      if (!item?.canStop) return null;
-      return target === item ? <div className="mgmt-support-termination__actions">
-        <button type="button" data-testid="support-stop-confirm" onClick={() => void update(item)}>{labels.confirmStop}</button>
-        <button type="button" onClick={() => setTarget(null)}>{labels.cancel}</button>
-      </div> : <button type="button" data-testid="support-stop" onClick={() => setTarget(item)}>{labels.stop}</button>;
+      const stop = item?.canStop
+        ? target === item ? <div className="mgmt-support-termination__actions">
+          <button type="button" data-testid="support-stop-confirm" onClick={() => void update(item)}>{labels.confirmStop}</button>
+          <button type="button" onClick={() => setTarget(null)}>{labels.cancel}</button>
+        </div> : <button type="button" data-testid="support-stop" onClick={() => setTarget(item)}>{labels.stop}</button>
+        : null;
+      if (!detail && !stop) return null;
+      return <>
+        {stop}
+        {detail && item && <button type="button" data-testid="support-detail"
+          aria-expanded={detailRow?.id === item.id && detailRow.revision === item.revision}
+          onClick={() => setDetailRow(current =>
+            current?.id === item.id && current.revision === item.revision ? null : item)}>
+          {labels.detail}
+        </button>}
+      </>;
     }} />
+    {detailItem && detailSources && <SupportSessionDetail
+      key={detailItem.id + ":" + detailItem.revision}
+      language={redesign ? activeLanguage : "ko"}
+      session={detailItem}
+      target={detailSources.target}
+      quality={detailSources.quality}
+      codec={detailSources.codec}
+    />}
   </section>;
 }
