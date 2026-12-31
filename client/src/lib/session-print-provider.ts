@@ -151,7 +151,7 @@ export function createSessionPrintProvider(
 
   const binding: SessionPrintBinding = Object.freeze({
     get context() {
-      return disposed ? null : observedContext;
+      return update();
     },
     load,
     get sink() {

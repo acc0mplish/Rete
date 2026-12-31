@@ -295,3 +295,17 @@ test("changes seen by guardedRead, load and sink invalidate and notify once", as
   assert.equal(notified, 4);
   assert.equal(provider.update()?.scope.connectionEpoch, 1); assert.equal(notified, 4);
 });
+
+test("context getter observes revocation without a prior update and notifies once", () => {
+  let authority: PrintContext | null = controller;
+  let notified = 0;
+  const provider = createSessionPrintProvider(
+    () => authority,
+    async (request) => ({ request, pdf: pdf() }),
+    noOutput,
+  );
+  provider.subscribe(() => { notified++; });
+  authority = null;
+  assert.equal(provider.binding.context, null);
+  assert.equal(notified, 1);
+});
