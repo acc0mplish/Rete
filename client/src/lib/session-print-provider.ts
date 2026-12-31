@@ -22,6 +22,8 @@ export type SessionPrintProvider = Readonly<{
  * local approved output sink. The host calls update() on session, gate or teardown
  * transitions (including transient withdrawals) and dispose() when abandoning review.
  * Authority is also rechecked before every load, release and transport reply.
+ * Every observed authority change synchronously invalidates the handoff and notifies
+ * subscribers once; an operation whose preflight was invalidated is not issued.
  */
 export function createSessionPrintProvider(
   authority: PrintAuthority,
@@ -32,8 +34,14 @@ export function createSessionPrintProvider(
   let observedScope: PrintScope | null = null;
   let observedContext: PrintContext | null = null;
   const listeners = new Set<() => void>();
+  let handoff: ReturnType<typeof createPrintHandoff> | undefined;
+  let invalidating = false;
+  let notifying = false;
+  let pendingInvalidations = 0;
+  let pendingNotifications = 0;
+  let transitionEpoch = 0;
 
-  function snapshot(): { context: PrintContext | null; changed: boolean } {
+  function readAuthority(): { scope: PrintScope | null; context: PrintContext | null } {
     let raw: PrintContext | null = null;
     try {
       raw = authority();
@@ -41,58 +49,104 @@ export function createSessionPrintProvider(
       raw = null;
     }
     const scope = allowedPrintScope(raw);
-    const context = scope ? raw : null;
-    const changed = observedScope === null
-      ? scope !== null
-      : scope === null || !samePrintScope(observedScope, scope);
-    observedScope = scope;
-    observedContext = context;
-    return { context, changed };
+    return { scope, context: scope ? raw : null };
   }
 
-  let handoff: ReturnType<typeof createPrintHandoff>;
+  function flushNotifications() {
+    if (notifying || invalidating || !handoff) return;
+    if (pendingInvalidations > 0) return;
+    notifying = true;
+    try {
+      while (pendingNotifications > 0 && pendingInvalidations === 0 && !invalidating) {
+        pendingNotifications--;
+        for (const listener of [...listeners]) {
+          try {
+            listener();
+          } catch {
+            // One failed listener must not block the rest.
+          }
+        }
+      }
+    } finally {
+      notifying = false;
+      if (disposed) listeners.clear();
+    }
+  }
+
+  function flushInvalidations() {
+    if (invalidating) return;
+    while (pendingInvalidations > 0) {
+      if (!handoff) return;
+      pendingInvalidations--;
+      invalidating = true;
+      try {
+        handoff.invalidate();
+      } finally {
+        invalidating = false;
+      }
+    }
+    flushNotifications();
+  }
+
+  function requestInvalidate() {
+    pendingInvalidations++;
+    flushInvalidations();
+  }
+
+  function observeSnapshot(): { context: PrintContext | null; changed: boolean } {
+    const next = readAuthority();
+    const changed = observedScope === null
+      ? next.scope !== null
+      : next.scope === null || !samePrintScope(observedScope, next.scope);
+    observedScope = next.scope;
+    observedContext = next.context;
+    if (changed) {
+      transitionEpoch++;
+      pendingNotifications++;
+      requestInvalidate();
+    }
+    return { context: next.context, changed };
+  }
+
+  const initial = readAuthority();
+  observedScope = initial.scope;
+  observedContext = initial.context;
+
   function guardedRead(): PrintContext | null {
-    const next = snapshot();
-    if (next.changed) handoff.invalidate();
-    return next.context;
+    if (disposed) return null;
+    const next = observeSnapshot();
+    if (disposed) return null;
+    // A change invalidates the operation that invoked this guard, so fail it closed.
+    return next.changed ? null : observedContext;
   }
 
   handoff = createPrintHandoff(guardedRead, transport, output);
-
-  function notify() {
-    for (const listener of [...listeners]) {
-      try {
-        listener();
-      } catch {
-        // One failed listener must not block the rest.
-      }
-    }
-  }
+  if (pendingInvalidations > 0) flushInvalidations();
 
   function update(): PrintContext | null {
     if (disposed) return null;
-    const next = snapshot();
-    if (next.changed) {
-      handoff.invalidate();
-      notify();
-    }
-    return next.context;
+    observeSnapshot();
+    return disposed ? null : observedContext;
   }
 
   function load(token: PrintJobToken) {
     if (disposed) return null;
-    const next = snapshot();
-    if (next.changed) handoff.invalidate();
-    if (!next.context) return null;
-    return handoff.load(token);
+    const epoch = transitionEpoch;
+    observeSnapshot();
+    const active = handoff;
+    if (disposed || transitionEpoch !== epoch || !observedContext || !active) return null;
+    return active.load(token);
   }
 
   const sink: PrintSink = (pdf, token) => {
     if (disposed) throw new Error("Print exchange permission lost");
-    const next = snapshot();
-    if (next.changed) handoff.invalidate();
-    if (!next.context) throw new Error("Print exchange permission lost");
-    return handoff.sink(pdf, token);
+    const epoch = transitionEpoch;
+    observeSnapshot();
+    const active = handoff;
+    if (disposed || transitionEpoch !== epoch || !observedContext || !active) {
+      throw new Error("Print exchange permission lost");
+    }
+    return active.sink(pdf, token);
   };
 
   const binding: SessionPrintBinding = Object.freeze({
@@ -104,8 +158,6 @@ export function createSessionPrintProvider(
       return disposed ? undefined : sink;
     },
   });
-
-  snapshot();
 
   return Object.freeze({
     binding,
@@ -122,9 +174,10 @@ export function createSessionPrintProvider(
       disposed = true;
       observedScope = null;
       observedContext = null;
-      handoff.invalidate();
-      notify();
-      listeners.clear();
+      transitionEpoch++;
+      pendingNotifications++;
+      requestInvalidate();
+      flushNotifications();
     },
   });
 }

@@ -262,3 +262,36 @@ test("synthetic-only authority, transport validation and subscribers fail closed
   provider.dispose();
   assert.deepEqual(calls, ["throws", "observed", "throws"]);
 });
+
+test("changes seen by guardedRead, load and sink invalidate and notify once", async () => {
+  let authority: PrintContext | null = controller, notified = 0, calls = 0;
+  const pending = Promise.withResolvers<Uint8Array>();
+  const provider = createSessionPrintProvider(
+    () => authority,
+    async (request) => {
+      calls++;
+      return { request, pdf: await pending.promise };
+    },
+    noOutput,
+  );
+  const binding = provider.binding, sink = binding.sink;
+  assert.ok(sink);
+  const queue = createPrintQueue(sink); queue.update(binding.context);
+  provider.subscribe(() => { notified++; queue.update(binding.context); });
+  const job = queue.enqueue(scope, true, binding.load); await Promise.resolve();
+  authority = null; pending.resolve(pdf());
+  assert.equal((await job).status, "permission-lost");
+  assert.equal(notified, 1);
+  assert.equal(provider.update(), null); assert.equal(notified, 1);
+  authority = controller;
+  assert.equal(provider.update(), controller);
+  assert.equal(notified, 2);
+  authority = { ...controller, scope: { ...scope, connectionEpoch: 2 } };
+  assert.equal(binding.load({}), null);
+  assert.equal(calls, 1);
+  assert.equal(notified, 3);
+  assert.equal(provider.update()?.scope.connectionEpoch, 2); assert.equal(notified, 3);
+  authority = controller; assert.throws(() => sink(pdf()), /permission lost/);
+  assert.equal(notified, 4);
+  assert.equal(provider.update()?.scope.connectionEpoch, 1); assert.equal(notified, 4);
+});
