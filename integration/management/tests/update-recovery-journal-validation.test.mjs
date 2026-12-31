@@ -48,6 +48,18 @@ const mutations = [
   ['handoff-window', (handoff) => ({
     handoff: JSON.stringify({ ...handoff, validUntil: handoff.expiresAt + 1 }), report: null,
   })],
+  ['handoff-policy-value', (handoff) => {
+    const policy = { ...handoff.policy }
+    const [key] = Object.keys(policy)
+    policy[key] = `${policy[key]}-altered`
+    return { handoff: JSON.stringify({ ...handoff, policy }), report: null }
+  }],
+  ['handoff-generation', (handoff) => ({
+    handoff: JSON.stringify({ ...handoff, generation: handoff.generation + 1 }), report: null,
+  })],
+  ['handoff-cutoff', (handoff) => ({
+    handoff: JSON.stringify({ ...handoff, cutoffAt: handoff.cutoffAt - 1 }), report: null,
+  })],
   ['report-not-json', (handoff, report) => ({ handoff, report: '{broken' })],
   ['report-duplicate-key', (handoff, report) => ({
     handoff, report: JSON.stringify(report).replace('{',
@@ -110,4 +122,28 @@ test('restart rejects corrupt, malformed or inconsistent recovery records and re
     assert.equal(recovery.report(fixture.id, target.id, report, 16), false)
     assert.deepEqual(recovery.read(fixture.id, target.id), { handoff, report })
   }
+})
+
+test('restart preserves a completed recovery report after approval authority expires', t => {
+  const root = mkdtempSync(join(tmpdir(), 'rete-recovery-journal-history-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const file = join(root, 'history.sqlite')
+  let fixture, target, handoff, report
+  {
+    using db = new DatabaseSync(file)
+    fixture = failedUpdateFixture(db, 16)
+    target = fixture.targets[0]
+    const recovery = openSyntheticUpdateRecovery(db)
+    handoff = recovery.begin(fixture.id, target.id, fixture.live(14), 14,
+      () => recoveryPreflight(fixture.id, target, 'rollforward', 14), true)
+    assert.ok(handoff)
+    assert.equal(handoff.validUntil, 16)
+    report = recoveryReport(handoff, 15)
+    assert.equal(recovery.report(fixture.id, target.id, report, 15), true)
+  }
+  using db = new DatabaseSync(file)
+  const recovery = openSyntheticUpdateRecovery(db)
+  assert.deepEqual(recovery.read(fixture.id, target.id), { handoff, report })
+  assert.equal(recovery.begin(fixture.id, fixture.targets[1].id, fixture.live(20), 20,
+    () => assert.fail('expired approval authority must not begin recovery'), true), null)
 })

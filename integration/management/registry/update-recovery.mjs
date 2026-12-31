@@ -314,5 +314,33 @@ export function openSyntheticUpdateRecovery(db) {
     return journal.complete(handoff, expected, now)
   }
 
-  return { begin, report, read: journal.get }
+  function savedTarget(attempt, handoff) {
+    if (!plainObject(attempt) || !plainObject(handoff) || !plainObject(attempt.cutoff) ||
+        !plainObject(attempt.confirmation) || !Array.isArray(attempt.confirmation.targets) ||
+        !updateTime(attempt.cutoff.at) || attempt.cutoff.at !== handoff.cutoffAt ||
+        !validRecoveryRecord(handoff, null)) return false
+    return attempt.confirmation.targets.some(entry => {
+      if (!plainObject(entry) || entry.id !== handoff.targetId ||
+          entry.generation !== handoff.generation) return false
+      const policy = updateArtifactPolicy(entry)
+      return Boolean(policy) && isDeepStrictEqual(handoff.policy, policy)
+    })
+  }
+
+  function read(attemptId, targetId) {
+    const record = journal.get(attemptId, targetId)
+    if (record === undefined) return undefined
+    let attempt
+    try {
+      attempt = campaign.readAttempt(attemptId)
+    } catch {
+      throw new Error('update-recovery-journal-unavailable')
+    }
+    if (!savedTarget(attempt, record.handoff)) {
+      throw new Error('update-recovery-journal-unavailable')
+    }
+    return record
+  }
+
+  return { begin, report, read }
 }
