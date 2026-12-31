@@ -244,6 +244,7 @@ let state: State = {
   scrollStyle: loadScrollStyle(),
 };
 const listeners = new Set<() => void>();
+let splitDesktops = new Set<RemoteSession>();
 const supportBindings = new WeakMap<Session, NonNullable<ReturnType<typeof bindSessionSupport>>>();
 // Retain previous owners for their receipts only, even if the replacement closes first.
 const superseded = new WeakSet<Session>();
@@ -275,12 +276,23 @@ function syncVisibility() {
         ? { ...restoreState(), view: "home" } : restoreState(), () => store.parkTab(s));
       continue;
     }
-    if (isDesktop(s)) s.setVisible(visible && (foreground || state.view === "grid"), state.consoleHidden);
+    if (isDesktop(s)) s.setVisible(visible && (foreground || state.view === "grid" || (state.view === "home" && splitDesktops.has(s))), state.consoleHidden);
     const canFocus = () => foreground && (!support || (support.canEnter() && !state.consoleHidden &&
       !state.parkedTabs.includes(s) && state.view === s.id && viewSession(state.view) === s));
     s.setForeground(canFocus());
     if (canFocus()) s.setTabHidden?.(false);
   }
+}
+
+export function watchSplitDesktops(selected: readonly RemoteSession[]): () => void {
+  const owned = new Set(selected.slice(0, 4));
+  splitDesktops = owned;
+  syncVisibility();
+  return () => {
+    if (splitDesktops !== owned) return;
+    splitDesktops.clear();
+    syncVisibility();
+  };
 }
 
 function visibleSessions(sessions: Session[], parkedTabs: readonly Session[]): Session[] {

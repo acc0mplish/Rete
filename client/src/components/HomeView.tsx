@@ -1,5 +1,6 @@
 // 桌面端把本机和连接表单并列；控制端没有被控服务，用相同位置展示最近连接。
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { lazy, Suspense, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { SplitReturn } from "./SplitReturn";
 import { createPortal } from "react-dom";
 import { connectionModeAvailable } from "../modules/connectionModes";
 import { api, type HostState } from "../lib/api";
@@ -62,9 +63,19 @@ export function HomeView() {
   const gridAvailable = useStore(showGrid);
   const root = useRef<HTMLDivElement>(null);
   const [uiMode, setUiMode] = useState<UiMode>(() => (REDESIGN ? readUiMode() : "pro"));
-  const [page, setPage] = useState<ProPage>("home");
+  const splitBridge = useContext(SplitReturn);
+  const [page, setPage] = useState<ProPage>(() => {
+    const resume = splitBridge?.resume;
+    if (!resume) return "home";
+    return (resume.terminal ? "terminal" : "multiview") as ProPage;
+  });
   const homeFocus = useStore((s) => s.homeFocus);
-  useEffect(() => { setPage("home"); }, [homeFocus]);
+  const prevHomeFocus = useRef(homeFocus);
+  useEffect(() => {
+    if (prevHomeFocus.current === homeFocus) return;
+    prevHomeFocus.current = homeFocus;
+    setPage("home");
+  }, [homeFocus]);
   // Desktop and narrow-screen collapse choices stay independent so resizing preserves each.
   const [desktopCollapsed, setDesktopCollapsed] = useState(false);
   const [narrowCollapsed, setNarrowCollapsed] = useState(true);

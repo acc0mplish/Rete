@@ -110,7 +110,7 @@ function usePaletteKeyboard(device: DeviceId, openDesktop: (event: KeyboardEvent
 const useDeviceSearch = import.meta.env.VITE_RETE_PALETTE === "1" ? usePaletteSearch : usePlainSearch;
 const useDeviceKeyboard = import.meta.env.VITE_RETE_PALETTE === "1" ? usePaletteKeyboard : () => undefined;
 
-function savedDeviceDispatch(profiles: boolean): SavedDeviceDispatch {
+export function savedDeviceDispatch(profiles: boolean): SavedDeviceDispatch {
   return {
     get: store.get,
     openSession,

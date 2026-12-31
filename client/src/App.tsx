@@ -5,6 +5,8 @@ import { HomeView } from "./components/HomeView";
 import { Popouts } from "./components/PopoutView";
 import { SessionView } from "./components/SessionView";
 import { SettingsView } from "./components/SettingsView";
+import { SplitReturn, type SplitBridge } from "./components/SplitReturn";
+import { SplitWorkspace } from "./components/SplitWorkspace";
 import { ParkedTabs } from "./components/ParkedTabs";
 import { TabCloseDialog } from "./components/TabCloseDialog";
 import { TitleBar } from "./components/TitleBar";
@@ -178,11 +180,34 @@ function Main({ sessionChat, minimapApproval, browserFileDrop, regionCapture }: 
     wasImmersive.current = immersive;
   }, [immersive]);
   const active = sessions.find((s) => s.id === view);
+  const [bridge] = useState<SplitBridge>(() => ({ resume: null, active: null, alive: false }));
+  useLayoutEffect(() => {
+    bridge.alive = true;
+    return () => {
+      bridge.resume = null;
+      bridge.active = null;
+      bridge.alive = false;
+    };
+  }, [bridge]);
+  // 通过标题栏或其它标签页离开当前终端时清掉桥接状态（显式返回由 SplitWorkspace 自己先置空 active）
+  useLayoutEffect(() => {
+    if (bridge.active && bridge.active !== active) {
+      bridge.active = null;
+      bridge.resume = null;
+    }
+  }, [active, bridge]);
+  const splitReturn = bridge.active === active && active?.kind === "terminal" && view === active.id && bridge.resume?.terminal;
   return (
     <div className={`app ${immersive ? "immersive" : ""}`}>
       <WallpaperProvider visible={!active && !immersive}>
         {!immersive && <TitleBar onOpenParkedTabs={import.meta.env.VITE_RETE_TABS === "1" ? setParkedTargets : undefined} />}
-        <main className="main">{renderMainView(view, sessions, active, workspaceEnabled, minimapApproval, browserFileDrop, regionCapture)}</main>
+        <SplitReturn.Provider value={bridge}>
+          <main className="main">
+            {splitReturn && active
+              ? <SplitWorkspace terminal lang={lang} activeTerminal={active} onDevices={store.goHome} />
+              : renderMainView(view, sessions, active, workspaceEnabled, minimapApproval, browserFileDrop, regionCapture)}
+          </main>
+        </SplitReturn.Provider>
         {ChatHost && sessionChat && <Suspense fallback={null}><ChatHost binding={sessionChat} lang={lang} /></Suspense>}
       </WallpaperProvider>
       <ConfirmDialog />
