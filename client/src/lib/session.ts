@@ -120,6 +120,30 @@ export type HostCaptureApproval = Readonly<{
   grant: number;
   surfaceEpoch: object;
 }>;
+
+/** Real host-issued peripheral module (mic, camera, gamepad) identifiers. */
+export type PeripheralModule = "media.mic" | "media.camera" | "input.gamepad";
+export type PeripheralApproval = "none" | "pending" | "approved" | "denied" | "expired" | "revoked";
+export type PeripheralOccupancy = "free" | "self" | "other";
+/** Real host-issued approximation of peripheral approval and occupancy for one module. */
+export type PeripheralState = Readonly<{
+  module: PeripheralModule;
+  approval: PeripheralApproval;
+  occupancy: PeripheralOccupancy;
+  revoked: boolean;
+}>;
+export type PeripheralStateMap = Readonly<Partial<Record<PeripheralModule, PeripheralState>>>;
+
+function peripheralEventState(ev: SessionEvent): PeripheralState | undefined {
+  if (ev.type !== "peripheral") return undefined;
+  const { module, approval, occupancy, revoked } = ev;
+  if (module !== "media.mic" && module !== "media.camera" && module !== "input.gamepad") return undefined;
+  if (approval !== "none" && approval !== "pending" && approval !== "approved" &&
+      approval !== "denied" && approval !== "expired" && approval !== "revoked") return undefined;
+  if (occupancy !== "free" && occupancy !== "self" && occupancy !== "other") return undefined;
+  if (typeof revoked !== "boolean") return undefined;
+  return Object.freeze({ module, approval, occupancy, revoked });
+}
 type VideoMode = "active" | "background" | "paused";
 
 type QualityReports = {
@@ -346,6 +370,9 @@ export class RemoteSession implements GamepadTarget {
   private fileTransferState: FileTransferState | null = null;
   /** Host capture approval for the current connection/surface; cleared on reset, display change, mode change, or revocation. */
   private captureApprovalState: HostCaptureApproval | null = null;
+  /** Real host-issued peripheral approval/occupancy state; cleared on reset, disconnect, or malformed events. */
+  private peripheralStates: Partial<Record<PeripheralModule, PeripheralState>> = {};
+  private peripheralSnapshotValue: PeripheralStateMap | null = null;
   /** Real host watermark report bound to this connection and shown display. */
   private watermarkBinding: {
     report: WatermarkReport;
@@ -382,6 +409,91 @@ export class RemoteSession implements GamepadTarget {
     this.surfaceEpochValue = {};
     this.captureApprovalState = null;
     this.watermarkBinding = null;
+  }
+
+  /** Latest real host-issued peripheral state for this connection, or null when none was reported. */
+  get peripheral(): PeripheralStateMap | null {
+    return this.peripheralSnapshotValue ?? null;
+  }
+
+  private peripheralApproved(module: PeripheralModule): boolean {
+    const state = this.peripheralStates?.[module];
+    return state?.approval === "approved" && !state.revoked && state.occupancy !== "other";
+  }
+
+  private resetPeripheralStates() {
+    const current = this.peripheralStates;
+    if ((this.peripheralSnapshotValue ?? null) === null && (!current || Object.keys(current).length === 0)) return;
+    this.peripheralStates = {};
+    this.peripheralSnapshotValue = null;
+  }
+
+  private setPeripheralStates(next: Partial<Record<PeripheralModule, PeripheralState>>) {
+    const previous = this.peripheralStates ?? {};
+    this.peripheralStates = next;
+    this.peripheralSnapshotValue = Object.keys(next).length ? Object.freeze({ ...next }) : null;
+    for (const module of ["media.mic", "media.camera", "input.gamepad"] as const) {
+      if (previous[module] !== next[module]) {
+        this.reconcilePeripheralDevice(module, previous[module], next[module]);
+      }
+    }
+  }
+
+  private reconcilePeripheralDevice(
+    module: PeripheralModule,
+    before: PeripheralState | undefined,
+    after: PeripheralState | undefined,
+  ) {
+    const approved = (state: PeripheralState | undefined) =>
+      !!state && state.approval === "approved" && !state.revoked && state.occupancy !== "other";
+    const wasApproved = approved(before);
+    const nowApproved = approved(after);
+    // Pending keeps the user's request alive (mic/camera command stays enabled)
+    // while local capture/send waits for approval. Denial, expiry, revocation,
+    // busy ownership, a returned device, or a cleared state releases it.
+    const released = !after || after.revoked ||
+      after.approval === "denied" || after.approval === "expired" || after.approval === "revoked" ||
+      after.occupancy === "other" ||
+      (before?.occupancy === "self" && after.occupancy !== "self");
+    if (module === "media.mic") {
+      if (released) {
+        const active = this.micEnabled || this.micCapturing || this.micOn;
+        this.micEnabled = false;
+        this.micDevice = null;
+        if (this.micCapturing) {
+          this.micCapturing = false;
+          this.micCaptureAttempt = undefined;
+          this.mic?.stop();
+        }
+        if (active || this.micOn) this.syncMic();
+      } else {
+        // Start capture on approval, and stop it if capture was active when a
+        // new pending request replaced the previous approval.
+        this.syncMic();
+      }
+      return;
+    }
+    if (module === "media.camera") {
+      if (released) {
+        if (this.cameraEnabled) this.setCameraEnabled(false);
+        else if (this.cameraActive) {
+          this.cameraActive = false;
+          this.camera?.stop();
+        }
+      } else if (nowApproved) {
+        if (this.cameraEnabled && this.cameraState === "streaming" && !this.cameraActive) {
+          this.startCamera(this.cameraGeneration);
+        }
+      } else if (this.cameraActive) {
+        this.cameraActive = false;
+        this.camera?.stop();
+      }
+      return;
+    }
+    if (wasApproved !== nowApproved || !nowApproved) {
+      this.syncGamepads();
+      if (nowApproved && this.gamepadClaimed) gamepads.resync(this);
+    }
   }
 
   /** Received canvas for the primary stream; the host capture approval is bound to this exact element. */
@@ -808,7 +920,8 @@ export class RemoteSession implements GamepadTarget {
 
   private startCamera(generation: number): void {
     const run = (camera: CameraCapture) => {
-      if (!this.cameraEnabled || generation !== this.cameraGeneration || !this.foreground || this.sid === null) return;
+      if (!this.cameraEnabled || generation !== this.cameraGeneration || !this.foreground || this.sid === null ||
+          !this.peripheralApproved("media.camera")) return;
       const deviceId = this.cameraDevice;
       if (deviceId !== null && (!this.selectedCaptureAllowed() || this.cameraState !== "streaming")) return;
       this.cameraActive = true;
@@ -1518,6 +1631,20 @@ export class RemoteSession implements GamepadTarget {
         this.captureApprovalState = valid
           ? Object.freeze({ display: ev.display, surface: ev.surface, grant: ev.grant, surfaceEpoch: this.surfaceEpochValue })
           : null;
+        break;
+      }
+      case "peripheral": {
+        const parsed = peripheralEventState(ev);
+        if (!parsed) {
+          // Malformed peripheral state fails closed and releases local devices.
+          this.setPeripheralStates({});
+          break;
+        }
+        if (this.peripheralStates?.[parsed.module] !== parsed) {
+          const next: Partial<Record<PeripheralModule, PeripheralState>> = { ...(this.peripheralStates ?? {}) };
+          next[parsed.module] = parsed;
+          this.setPeripheralStates(next);
+        }
         break;
       }
       case "notice": {
@@ -2426,9 +2553,10 @@ export class RemoteSession implements GamepadTarget {
     this.emit();
   }
 
-  /** 本机的手柄发得过去：开关打开着，对方能接（插不上的也发：对方在用到时再试） */
+  /** 本机的手柄发得过去：开关打开着，对方能接（插不上的也发：对方在用到时再试），且主机已批准附近设备 */
   get gamepadSendable(): boolean {
-    return this.gamepadEnabled && (this.gamepadState === "ready" || this.gamepadState === "failed");
+    return this.gamepadEnabled && this.peripheralApproved("input.gamepad") &&
+      (this.gamepadState === "ready" || this.gamepadState === "failed");
   }
 
   /**
@@ -2436,7 +2564,7 @@ export class RemoteSession implements GamepadTarget {
    * 不再交给它时，GamepadHub 先让对方把按着的手柄放回原位
    */
   private syncGamepads() {
-    const want = !this.viewOnly && !this.annotating && this.foreground && this.interactive && this.sid !== null && !this.disposed && this.gamepadState !== null;
+    const want = !this.viewOnly && !this.annotating && this.foreground && this.interactive && this.sid !== null && !this.disposed && this.gamepadState !== null && this.peripheralApproved("input.gamepad");
     if (want === this.gamepadClaimed) return;
     this.gamepadClaimed = want;
     if (want) gamepads.claim(this);
@@ -2451,7 +2579,8 @@ export class RemoteSession implements GamepadTarget {
     }
     // 对方接不了：第一次按下按钮时说一声为什么（不盖住别的提示）
     const pressed = events.some((e) => e.type === "gamepad" && (e.buttons ?? 0) !== 0);
-    if (pressed && this.gamepadEnabled && this.gamepadState !== null && !this.gamepadTold) {
+    if (pressed && this.gamepadEnabled && this.gamepadState !== null &&
+        this.gamepadState !== "ready" && this.gamepadState !== "failed" && !this.gamepadTold) {
       this.gamepadTold = true;
       if (!this.notice) {
         this.notice = { kind: "gamepadUnavailable", state: this.gamepadState, platform: this.hostPlatform, detail: this.gamepadDetail };
@@ -2750,7 +2879,7 @@ export class RemoteSession implements GamepadTarget {
       && this.micState !== null && this.micState !== "unsupported" && allowed;
     if (want !== this.micOn && this.sid !== null) this.command({ cmd: "mic", sid: this.sid, enabled: want });
     this.micOn = want;
-    const capture = want && this.micState === "ready";
+    const capture = want && this.micState === "ready" && this.peripheralApproved("media.mic");
     if (capture === this.micCapturing) return;
     this.micCapturing = capture;
     if (!capture) {
@@ -2894,6 +3023,7 @@ export class RemoteSession implements GamepadTarget {
   private clearQualityConnection() {
     this.fileTransferState = null;
     this.captureApprovalState = null;
+    this.resetPeripheralStates();
     this.watermarkBinding = null;
     this.invalidateFrameRates(false);
     this.rateBoundary = undefined;

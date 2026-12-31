@@ -90,15 +90,25 @@ pub(super) async fn start_pending_mic_after_approval<P: Platform>(
         mic.open(session_id, expected, None, exclusive, platform, incoming)
             .await?
     };
+    let generation = mic
+        .notice
+        .and_then(|(notice_id, generation)| (notice_id == request_id).then_some(generation))
+        .map(crate::peripheral::next_generation)
+        .unwrap_or(2);
     send_approval_notice(
         out,
         "media.mic",
         0,
         0,
         request_id,
-        2,
+        generation,
         if result.is_ok() { 1 } else { 2 },
     );
+    if result.is_ok() {
+        mic.notice = Some((request_id, generation));
+    } else {
+        mic.notice = None;
+    }
     if let Err(reason) = result {
         snapshots.release("media.mic", 0);
         mic.stop(platform, incoming).await?;

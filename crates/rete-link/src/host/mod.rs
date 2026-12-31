@@ -57,6 +57,7 @@ use crate::net::{self, LinkConfig, Reconnect, Report};
 use crate::tasks::OwnedTask;
 use crate::wire::{read_msg, write_msg};
 
+pub use crate::peripheral::PeripheralOccupancy;
 pub use crate::secure::{Admission, Gate};
 pub use clock::InputClock;
 pub use cursor::CursorCache;

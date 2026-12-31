@@ -198,6 +198,7 @@ impl Desktop {
 
     pub(super) fn release_protected_gamepads(&mut self) {
         if std::mem::take(&mut self.protected_gamepad_active) {
+            self.gamepad_claimed = false;
             self.gamepads.handle(&[InputEvent::ReleaseAll]);
         }
     }

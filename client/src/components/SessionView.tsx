@@ -1,5 +1,5 @@
 import { lazy, Suspense, type ReactNode,
-  useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+  useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { closeTab, fmtCode, openSession, toggleFullscreen } from "../lib/actions";
 import { watchLocalScreen } from "../lib/local-screen";
 import { ORIENTATIONS } from "../lib/connection-form";
@@ -50,6 +50,8 @@ import {
 import { Popover } from "./Popover";
 import { RouteIndicator } from "./Route";
 import { SessionOverlay } from "./SessionOverlay";
+import SessionPeripherals from "./SessionPeripherals";
+import { createSessionPeripheralProvider, selectSessionPeripheral } from "../lib/session-peripheral";
 import { ShortcutPicker, SystemShortcuts } from "./SystemShortcuts";
 import { FullscreenControls, SessionToolbar } from "./SessionToolbar";
 import { useToolbarPreferences } from "./ToolbarPreferences";
@@ -248,6 +250,10 @@ export function SessionView({ s, minimapApproval, regionCapture, ocr, print: sup
   const getSessionServices = useCallback(() =>
     sessionServices ? selectSessionServices(s, sessionServices.getSnapshot()) : null, [sessionServices, s]);
   const services = useSyncExternalStore(subscribeSessionServices, getSessionServices);
+  const peripheralProvider = useMemo(() => createSessionPeripheralProvider(s as never), [s]);
+  const peripheralSnapshot = useSyncExternalStore(
+    peripheralProvider.subscribe, peripheralProvider.getSnapshot, peripheralProvider.getSnapshot);
+  const peripheralState = selectSessionPeripheral(s as never, peripheralSnapshot);
   const immersive = useStore((st) => st.immersive);
   const multi = useStore((st) => st.sessions.length > 1);
   const title = useSessionTitle(s);
@@ -1191,6 +1197,7 @@ export function SessionView({ s, minimapApproval, regionCapture, ocr, print: sup
           )
         )}
         {live && s.annotating && <AnnotationPanel s={s} screen={s.screen} />}
+        {live && <SessionPeripherals lang={lang} snapshot={peripheralState} />}
         {dropping && <div className="drop-hint">{t("session.dropFiles")}</div>}
         {!live && <SessionOverlay key={s.state} s={s} />}
         {s.inputProtectionWarning ? (

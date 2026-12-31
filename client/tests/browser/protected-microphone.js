@@ -64,6 +64,7 @@ window.protectedMicrophone = {
     session = makeSession();
     if (!delayed) adapter.resolve({ MicCapture: FakeMicrophone });
     session.onEvent({ type: "mic", state: "ready", detail: null });
+    session.onEvent({ type: "peripheral", module: "media.mic", approval: "approved", occupancy: "free", revoked: false });
     flushSync(() => root.render(createElement(SessionView, { s: session, key: ++mount })));
   },
   report(event) {

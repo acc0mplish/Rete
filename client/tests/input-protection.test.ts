@@ -23,6 +23,8 @@ test("input protection recognizes only the exact marker on a non-On state", () =
 });
 
 export function registerInputProtectionSessionTests(harness: typeof sessionHarness, granted: object) {
+  const approveMic = (h: { event: (ev: unknown) => void }) =>
+    h.event({ type: "peripheral", module: "media.mic", approval: "approved", occupancy: "self", revoked: false });
   test("input protection warns without sending a mic command when mic state is uninitialized", async () => {
     const h = harness(async () => granted);
     const s = h.create("desktop");
@@ -42,6 +44,7 @@ export function registerInputProtectionSessionTests(harness: typeof sessionHarne
     const s = h.create("desktop");
     await s.start();
     s.setForeground(true);
+    approveMic(h);
     const capture: string[] = [];
     s.mic = { async start() { capture.push("start"); }, stop() { capture.push("stop"); } };
     h.event(privacy("on", null));
@@ -69,6 +72,7 @@ export function registerInputProtectionSessionTests(harness: typeof sessionHarne
     const s = h.create("desktop");
     await s.start();
     s.setForeground(true);
+    approveMic(h);
     let rejectOldStart = (_error: string) => {};
     const capture: string[] = [];
     s.mic = {
@@ -113,6 +117,7 @@ export function registerInputProtectionSessionTests(harness: typeof sessionHarne
     const s = h.create("desktop");
     await s.start();
     s.setForeground(true);
+    approveMic(h);
     s.mic = null;
     let finishLoading = (_entry: { MicCapture: new () => object }) => {};
     const pending = new Promise<{ MicCapture: new () => object }>((resolve) => { finishLoading = resolve; });
