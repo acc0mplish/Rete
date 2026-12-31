@@ -17,12 +17,12 @@ const copy = {
     verification: "패치 검증 실패",
     "approved-version": "준수 · 승인된 버전",
     "version-not-approved": "미준수 · 승인되지 않은 버전",
-    "not-allowed": "미확인 · 제품 보고 거절",
+    "not-allowed": "미지원 · 제품 보고가 허용되지 않음",
     "baseline-unapproved": "미확인 · 승인 기준 없음",
-    "not-reported": "미확인 · 미보고",
+    "not-reported": "수집 전 · 제품 보고 없음",
     "invalid-report": "미확인 · 보고 검증 실패",
     "generation-mismatch": "미확인 · 등록 세대 불일치",
-    "stale-report": "미확인 · 보고 만료",
+    "stale-report": "지연 · 보고 만료",
   },
   en: {
     title: "Synthetic software and patch compliance preview", open: "Open synthetic inventory",
@@ -32,12 +32,12 @@ const copy = {
     verification: "Patch verification failed",
     "approved-version": "Compliant · approved version",
     "version-not-approved": "Noncompliant · version is unapproved",
-    "not-allowed": "Unknown · product report denied",
+    "not-allowed": "Unsupported · product reporting disallowed",
     "baseline-unapproved": "Unknown · approved baseline unavailable",
-    "not-reported": "Unknown · unreported",
+    "not-reported": "Not collected · no product report",
     "invalid-report": "Unknown · report verification failed",
     "generation-mismatch": "Unknown · enrollment generation mismatch",
-    "stale-report": "Unknown · report expired",
+    "stale-report": "Delayed · report expired",
   },
 };
 
@@ -68,11 +68,12 @@ function PatchPreview({ deviceId, snapshot, read, labels }: {
     return { ok: true, data: result };
   }, [deviceId, productId, read, snapshot]);
   const state = useLoad(String(attempt), attempt > 0 ? load : null);
+  const products = snapshot?.software.map(item => item.productId) ?? [fixtureProduct];
   return <div className="software-preview-patch">
     <label>{labels.product}
       <select value={productId} onChange={event => { setAttempt(0); setProductId(event.target.value); }}>
         <option value="">{labels.select}</option>
-        <option value={fixtureProduct}>{fixtureProduct}</option>
+        {products.map(product => <option key={product} value={product}>{product}</option>)}
       </select>
     </label>
     <button type="button" className="org-button" data-testid="software-posture-open" disabled={!productId}

@@ -12,6 +12,8 @@ const copy = {
     invalid: "테스트 제품 ID와 숫자 버전을 함께 입력하세요.",
     loading: "조회 중입니다.", failed: "조회할 수 없습니다. 다시 시도하세요.", empty: "조회 결과가 없습니다.",
     os: "운영체제", arch: "아키텍처", memory: "메모리 구간", observed: "관측 시각", generation: "등록 세대",
+    unreportedNote: "수집 전이거나 아직 보고가 도착하지 않아 설치 여부를 확인할 수 없습니다.",
+    rejectedNote: "보고가 거절되어 사용할 수 있는 설치 근거가 없습니다.",
   },
   en: {
     title: "Software inventory", product: "Product ID", version: "Version", search: "Search", detail: "Device details",
@@ -21,6 +23,8 @@ const copy = {
     loading: "Loading inventory.", failed: "Inventory unavailable. Try again.", empty: "No results.",
     os: "Operating system", arch: "Architecture", memory: "Memory band", observed: "Observed at",
     generation: "Enrollment generation",
+    unreportedNote: "Not yet collected or no report has arrived, so installation cannot be confirmed.",
+    rejectedNote: "The report was rejected, so there is no usable installation evidence.",
   },
 };
 
@@ -53,6 +57,7 @@ function InventoryPanel({ locale, scopeRevision, reader, renderSnapshot, renderR
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<"invalid" | "failed" | null>(null);
   const current = useRef<AbortController | null>(null);
+  const activeReader = useRef(reader);
 
   useLayoutEffect(() => () => current.current?.abort(), []);
 
@@ -64,6 +69,19 @@ function InventoryPanel({ locale, scopeRevision, reader, renderSnapshot, renderR
     setLoading(false);
     setError(null);
   }
+
+  useLayoutEffect(() => {
+    if (activeReader.current === reader) return;
+    activeReader.current = reader;
+    current.current?.abort();
+    current.current = null;
+    setProduct("");
+    setVersion("");
+    setItems(null);
+    setDetail(null);
+    setLoading(false);
+    setError(null);
+  }, [reader]);
 
   async function request(operation: (signal: AbortSignal) => Promise<() => void>) {
     current.current?.abort();
@@ -112,6 +130,8 @@ function InventoryPanel({ locale, scopeRevision, reader, renderSnapshot, renderR
   }
 
   const snapshot = detail?.snapshot;
+  const detailNote = detail?.status === "unreported" ? labels.unreportedNote
+    : detail?.status === "rejected" ? labels.rejectedNote : null;
   return (
     <section className="software-inventory org-card" lang={locale} aria-labelledby={heading}>
       <h2 id={heading}>{labels.title}</h2>
@@ -143,6 +163,7 @@ function InventoryPanel({ locale, scopeRevision, reader, renderSnapshot, renderR
         {loading && <p>{labels.loading}</p>}
         {items?.length === 0 && <p>{labels.empty}</p>}
         {detail && <h3>{labels.detail} · {detail.deviceId} · {labels[detail.status]}</h3>}
+        {detailNote && <p data-testid="software-detail-note">{detailNote}</p>}
         {snapshot && (
           <>
             <dl>
