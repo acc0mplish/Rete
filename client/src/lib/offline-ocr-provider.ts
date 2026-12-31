@@ -30,6 +30,7 @@ export type OfflineOcrProvider = Readonly<{
 }>;
 
 type Grants = NonNullable<ReturnType<typeof syntheticCaptureGrant>>;
+type GrantCandidate = Readonly<{ approval: OfflineOcrApproval; grant: Grants }>;
 type Active = Readonly<{
   approval: OfflineOcrApproval; binding: SessionOcrBinding;
   alive: () => boolean; dispose: () => void;
@@ -169,6 +170,7 @@ export function createOfflineOcrProvider(
   let sourceOff: (() => void) | undefined, profileOff: (() => void) | undefined;
   let subscribedProfile: OcrProfileSource | undefined;
   let active: Active | undefined, published: SessionOcrBinding | undefined;
+  let waitingGrant: Grants | undefined, waitingOff: (() => void) | undefined;
   let refreshing = false, dirty = false;
 
   function release(off: (() => void) | undefined) {
@@ -195,7 +197,7 @@ export function createOfflineOcrProvider(
       if (typeof off === "function") { profileOff = off; profileReady = true; }
     } catch { /* A closed profile boundary keeps OCR unavailable. */ }
   }
-  function grantFor(next: OfflineOcrApproval | undefined): Grants | undefined {
+  function grantCandidate(next: OfflineOcrApproval | undefined): GrantCandidate | undefined {
     if (!next || !profileReady || next.profile !== subscribedProfile) return;
     try {
       const { scope, capability, profile } = next;
@@ -204,11 +206,30 @@ export function createOfflineOcrProvider(
           !profileAllowed(profile)) return;
       const grant = syntheticCaptureGrant(capability);
       if (!grant || !grant.canvas || !validScope(grant.scope) || !sameScope(scope, grant.scope)) return;
+      return { approval: next, grant };
+    } catch { return; }
+  }
+  function grantFor(candidate: GrantCandidate | undefined): Grants | undefined {
+    if (!candidate) return;
+    try {
+      const { approval: next, grant } = candidate;
       const state = grant.current();
       if (!state) return;
-      return captureDenial(scope, grant.canvas, { ...state, copyModule: "allow", copyPolicy: "allow" })
+      return captureDenial(next.scope, grant.canvas, { ...state, copyModule: "allow", copyPolicy: "allow" })
         ? undefined : grant;
     } catch { return; }
+  }
+  function syncGrantWatch(candidate: GrantCandidate | undefined) {
+    const grant = active ? undefined : candidate?.grant;
+    if (grant === waitingGrant) return;
+    release(waitingOff);
+    waitingOff = undefined;
+    waitingGrant = grant;
+    if (!grant) return;
+    try {
+      const off = grant.subscribe(refresh);
+      if (typeof off === "function") waitingOff = off;
+    } catch { /* An unobservable grant still refreshes on approval updates. */ }
   }
   function discard() {
     const previous = active;
@@ -216,12 +237,14 @@ export function createOfflineOcrProvider(
     try { previous?.dispose(); } catch { /* Already closed. */ }
   }
   function reconcile() {
-    if (!sourceReady) { discard(); publish(undefined); return; }
+    if (!sourceReady) { discard(); syncGrantWatch(undefined); publish(undefined); return; }
     let next: OfflineOcrApproval | undefined;
     try { next = source.getSnapshot(); } catch { next = undefined; }
     syncProfile(next);
-    const grant = grantFor(next);
+    const candidate = grantCandidate(next);
+    const grant = grantFor(candidate);
     if (active && next && grant && active.approval === next && active.alive()) {
+      syncGrantWatch(undefined);
       publish(active.binding);
       return;
     }
@@ -231,8 +254,9 @@ export function createOfflineOcrProvider(
       created = createActive(next, grant, adapter, () => {
         if (created && active === created) refresh();
       });
-      if (created) { active = created; publish(created.binding); return; }
+      if (created) { active = created; syncGrantWatch(undefined); publish(created.binding); return; }
     }
+    syncGrantWatch(candidate);
     publish(undefined);
   }
   function refresh() {
@@ -258,6 +282,9 @@ export function createOfflineOcrProvider(
       if (disposed) return;
       disposed = true;
       discard();
+      release(waitingOff);
+      waitingOff = undefined;
+      waitingGrant = undefined;
       release(profileOff);
       profileOff = undefined;
       subscribedProfile = undefined;
