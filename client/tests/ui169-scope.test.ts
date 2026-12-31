@@ -90,12 +90,12 @@ test("ending a session controller clears its snapshot so stale requests are not 
   assert.equal(releases, 1);
 });
 
-test("toolbar marks local and remote scopes distinctly and cleans up owned controls on unmount", () => {
+test("toolbar marks local and remote scopes distinctly and keeps an owned power lease alive across unmount", () => {
   const source = (path: string) => readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8");
   const toolbar = source("components/SessionToolbar.tsx");
   assert.match(toolbar, /isActiveSessionPowerSession\(/);
   assert.match(toolbar, /data-power-scope="remote"/);
-  assert.match(toolbar, /useLayoutEffect\(\(\) => \(\) => \{ void controller\.cancel\(\); \}, \[controller\]\)/);
+  assert.doesNotMatch(toolbar, /useLayoutEffect\(\(\) => \(\) => \{[^}]*controller\.cancel\(\)/);
   assert.match(source("components/SessionPowerControl.tsx"), /data-power-scope="remote"/);
   assert.match(source("components/LocalPower.tsx"), /data-power-scope="local"/);
   assert.match(source("components/SessionPower.tsx"), /remotePowerControlState\(/);
