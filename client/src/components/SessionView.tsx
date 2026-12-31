@@ -64,7 +64,12 @@ import { useLocalToolEnabled } from "../modules/local-tools";
 import type { MinimapApprovalProvider } from "../lib/minimap-session";
 import type { RegionCaptureProvider } from "../lib/region-capture-session";
 import { selectSessionServices, type SessionServicesProvider } from "../lib/session-services";
-import { selectLiveSurface } from "../lib/live-surface";
+import {
+  applyWatermarkLifecycle,
+  reconcileWatermarkLifecycle,
+  selectLiveSurface,
+  type LiveSurfaceWatermarkLifecycle,
+} from "../lib/live-surface";
 import { loadSessionRegionCapture } from "../modules/region-capture-entry";
 import "./management/klic.css";
 const Capture = loadSessionRegionCapture && lazy(loadSessionRegionCapture);
@@ -118,6 +123,14 @@ const printToolCopy = loadSessionPrint ? {
   },
 } satisfies Record<"en" | "ko", Record<string, string>> : null;
 type LiveSurfaceStatus = "applied" | "inactive" | "unknown";
+function surfaceMonotonicNow(): number {
+  return typeof performance !== "undefined" && typeof performance.now === "function"
+    ? performance.now()
+    : Date.now();
+}
+// Host watermark evidence outlives a mounted view (e.g. tab switch or remount), so keep
+// expiry state at module scope without strongly retaining the evidence object itself.
+const surfaceLifecycles = new WeakMap<object, LiveSurfaceWatermarkLifecycle>();
 const liveSurfaceCopy = {
   en: {
     label: "Host watermark status",
@@ -326,14 +339,52 @@ export function SessionView({ s, minimapApproval, regionCapture, ocr, print: sup
   const matchedServices = services?.session === s ? services : null;
   const [, setSurfaceClock] = useState(0);
   const surfaceSource = matchedServices?.surface;
-  const liveSurface = selectLiveSurface(s, matchedServices?.surface, Date.now());
+  const surfaceWallNow = Date.now();
+  const rawLiveSurface = selectLiveSurface(s, surfaceSource, surfaceWallNow);
+  const surfaceEvidence = rawLiveSurface !== undefined ? surfaceSource?.watermark : undefined;
+  const surfaceBinding = surfaceEvidence && typeof surfaceEvidence === "object" ? surfaceEvidence : undefined;
+  const surfaceLifecycle = surfaceBinding
+    ? reconcileWatermarkLifecycle(
+        surfaceLifecycles.get(surfaceBinding),
+        surfaceBinding,
+        surfaceWallNow,
+        surfaceMonotonicNow(),
+      )
+    : undefined;
+  const liveSurface = applyWatermarkLifecycle(rawLiveSurface, surfaceLifecycle);
   const surfaceStatus: LiveSurfaceStatus | null = surfaceSource != null ? (liveSurface?.watermark ?? "unknown") : null;
-  const surfaceExpiresAt = liveSurface?.expiresAt ?? null;
+  const rawSurfaceExpiresAt = rawLiveSurface?.expiresAt ?? null;
   useEffect(() => {
-    if (surfaceExpiresAt === null) return;
-    const timer = window.setTimeout(() => setSurfaceClock((n) => n + 1), Math.max(0, surfaceExpiresAt - Date.now()));
-    return () => window.clearTimeout(timer);
-  }, [surfaceExpiresAt, surfaceSource, s]);
+    if (!surfaceBinding) return;
+    const binding = surfaceBinding;
+    let timer: number | undefined;
+    const refresh = () => {
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+        timer = undefined;
+      }
+      const observed = reconcileWatermarkLifecycle(
+        surfaceLifecycles.get(binding),
+        binding,
+        Date.now(),
+        surfaceMonotonicNow(),
+      );
+      if (observed.lifecycle) surfaceLifecycles.set(binding, observed.lifecycle);
+      else surfaceLifecycles.delete(binding);
+      if (observed.status === "active" && observed.remainingMs > 0) {
+        timer = window.setTimeout(refresh, Math.max(0, Math.ceil(observed.remainingMs)));
+      }
+      setSurfaceClock((n) => n + 1);
+    };
+    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("pageshow", refresh);
+    refresh();
+    return () => {
+      if (timer !== undefined) window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("pageshow", refresh);
+    };
+  }, [surfaceBinding, rawSurfaceExpiresAt]);
   const ocrBinding = sessionOcrBindingFor(ocr ?? (liveSurface ? matchedServices?.ocr : undefined), s.id);
   const print = suppliedPrint ?? matchedServices?.print;
   const powerOwner = matchedServices?.powerOwner;
