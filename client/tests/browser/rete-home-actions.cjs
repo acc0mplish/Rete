@@ -7,6 +7,14 @@ const app = new URL(APP_URL);
 assert.ok(app.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(app.hostname),
   `APP_URL must be loopback http://127.0.0.1 or http://localhost, got ${APP_URL}`);
 const LOCALES = ['ko-KR', 'en-US'], MOBILE_WIDTHS = [390, 759];
+// Opt-in negative control used by tests/browser/rete-home-contract.cjs.
+// It injects a desktop-only web control after DOMContentLoaded so the
+// "web should lack ..." assertions must fail for the selected reason.
+const NEGATIVE = process.env.RETE_HOME_ACTIONS_NEGATIVE || '';
+const NEGATIVES = ['unsupported-web-control'];
+if (NEGATIVE && !NEGATIVES.includes(NEGATIVE)) {
+  throw new Error(`unknown RETE_HOME_ACTIONS_NEGATIVE: ${NEGATIVE}`);
+}
 const nextFrames = page => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
 const isLocal = url => { try { return ['127.0.0.1', 'localhost'].includes(new URL(url).hostname); } catch { return false; } };
 const modeBtn = (page, mode) => page.locator(`[data-testid="app-ui-mode-${mode}"]`);
@@ -122,6 +130,17 @@ async function runLocale(browser, lang) {
   const context = await browser.newContext({ locale: lang, viewport: { width: 1240, height: 900 }, serviceWorkers: 'block' });
   try {
     await context.route('**/*', route => { const url = route.request().url(); return /^https?:/i.test(url) && !isLocal(url) ? route.abort() : route.continue(); });
+    if (NEGATIVE === 'unsupported-web-control') {
+      await context.addInitScript(() => {
+        document.addEventListener('DOMContentLoaded', () => {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.dataset.testid = 'tailscale-accounts';
+          button.textContent = 'Tailscale accounts';
+          document.body.appendChild(button);
+        });
+      });
+    }
     const page = await context.newPage();
     await page.goto(APP_URL, { waitUntil: 'domcontentloaded' });
     await modeBtn(page, 'pro').waitFor({ state: 'visible', timeout: 30000 });

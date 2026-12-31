@@ -14,6 +14,15 @@ const tcp443Address = 'tcp443://relay.example.invalid:443';
 const udp443Address = 'relay.example.invalid:443';
 const validPin = '0123456789abcdef'.repeat(4);
 const malformedPins = ['g'.repeat(64), 'b'.repeat(63), 'b'.repeat(65)];
+// Opt-in in-memory pre-transform used by tests/browser/rete-home-contract.cjs.
+// "drop-on-saved" removes the SettingsView primary-server commit so the
+// contract test can prove the save assertions actually fail.
+const NEGATIVE = process.env.RETE_RELAY_REVIEW_NEGATIVE || '';
+const NEGATIVE_TARGET = 'onSaved(await settings.set(server, fp));';
+const NEGATIVES = ['drop-on-saved'];
+if (NEGATIVE && !NEGATIVES.includes(NEGATIVE)) {
+  throw new Error(`unknown RETE_RELAY_REVIEW_NEGATIVE: ${NEGATIVE}`);
+}
 
 const fixtureSource = `
 import { createRoot as fixtureRoot } from 'react-dom/client';
@@ -72,7 +81,19 @@ import './lib/theme';
         name: 'relay-review-fixture',
         enforce: 'pre',
         transform(code, id) {
-          if (id.endsWith('/components/SettingsView.tsx')) return code + '\nexport {ServerForm};';
+          if (id.endsWith('/components/SettingsView.tsx')) {
+            let next = code;
+            if (NEGATIVE === 'drop-on-saved') {
+              if (!next.includes(NEGATIVE_TARGET)) {
+                throw new Error(`relay-review negative control target not found: ${NEGATIVE_TARGET}`);
+              }
+              next = next.replace(NEGATIVE_TARGET, '');
+              if (next.includes(NEGATIVE_TARGET)) {
+                throw new Error(`relay-review negative control left target in place: ${NEGATIVE_TARGET}`);
+              }
+            }
+            return next + '\nexport {ServerForm};';
+          }
           if (id === path.join(clientRoot, 'src/main.tsx')) return code + '\n' + fixtureSource;
         },
       }],
@@ -129,11 +150,17 @@ import './lib/theme';
               if (state.confirm !== undefined && (!box || box.checked !== state.confirm)) return false;
               return true;
             }, expected);
-            const waitSaved = count => page.waitForFunction(expected => (
-              window.saved.length === expected &&
-              window.calls.filter(call => call === 'saved').length === expected &&
-              !document.querySelector('input[name=server]').disabled
-            ), count);
+            const waitSaved = async count => {
+              try {
+                await page.waitForFunction(expected => (
+                  window.saved.length === expected &&
+                  window.calls.filter(call => call === 'saved').length === expected &&
+                  !document.querySelector('input[name=server]').disabled
+                ), count);
+              } catch (error) {
+                throw new Error(`waitSaved(${count}) failed: saved settings were not committed or acknowledged (${error && error.message ? error.message : error})`);
+              }
+            };
             const attemptBlockedSave = async () => {
               await serverInput.press('Enter');
               await fingerprint.press('Enter');

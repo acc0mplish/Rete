@@ -66,6 +66,7 @@ COPY = {
         "unavailableWindows": "Tailscale is unavailable on this device. Install Tailscale for Windows, then refresh.",
         "unavailableLinux": "Tailscale is unavailable on this device. Install Tailscale for Linux, then refresh.",
         "signIn": "Sign in to Tailscale",
+        "truncated": "Only some devices are shown. You can also enter the address manually.",
     },
     "ko": {
         "open": "Tailscale 기기 찾기",
@@ -76,6 +77,7 @@ COPY = {
         "unavailableWindows": "이 기기에서 Tailscale을 사용할 수 없습니다. Windows용 Tailscale을 설치한 후 다시 조회하세요.",
         "unavailableLinux": "이 기기에서 Tailscale을 사용할 수 없습니다. Linux용 Tailscale을 설치한 후 다시 조회하세요.",
         "signIn": "Tailscale 로그인",
+        "truncated": "일부 기기만 표시됩니다. 주소를 직접 입력할 수도 있습니다.",
     },
 }
 PLATFORMS = [
@@ -85,7 +87,9 @@ PLATFORMS = [
 ]
 
 
-def platform_text(copy, kind, state):
+def platform_text(copy, kind, state, desktop=True):
+    if not desktop:
+        return copy[state]
     if kind == "windows":
         return copy[state + "Windows"]
     if kind == "linux":
@@ -101,7 +105,7 @@ def platform_script(platform):
     )
 
 
-async def exercise(browser, files, locale, kind, platform):
+async def exercise(browser, files, locale, kind, platform, desktop=True):
     lang = "ko" if locale == "ko-KR" else "en"
     copy = COPY[lang]
     context = await browser.new_context(
@@ -141,19 +145,26 @@ async def exercise(browser, files, locale, kind, platform):
         cancel = page.get_by_test_id("tailscale-cancel")
         refresh_button = page.get_by_test_id("tailscale-refresh")
         login = page.get_by_test_id("tailscale-login")
+        login_hint = page.get_by_test_id("tailscale-login-hint")
         await expect(find).to_have_text(copy["open"])
+        await expect(login_hint).to_have_count(1 if kind == "mac" and desktop else 0)
         assert await page.evaluate("fixture.calls.lookup") == 0
 
         await manual.fill("manual.invalid:443")
         await find.click()
         await page.evaluate("result => fixture.resolve(result)", SIGNED_OUT)
         await expect(page.get_by_role("status")).to_have_text(
-            platform_text(copy, kind, "signedOut")
+            platform_text(copy, kind, "signedOut", desktop)
         )
-        await expect(refresh_button).to_have_text(
-            "다시 조회" if lang == "ko" else "Refresh"
-        )
-        if kind == "mac":
+        if desktop:
+            await expect(refresh_button).to_have_text(
+                "다시 조회" if lang == "ko" else "Refresh"
+            )
+        else:
+            # Web has no native Tailscale controls to expose.
+            await expect(refresh_button).to_have_count(0)
+            await expect(login_hint).to_have_count(0)
+        if kind == "mac" and desktop:
             # The native login button exists only on macOS desktop; leave it unclicked.
             await expect(login).to_have_count(1)
             await expect(login).to_have_text(copy["signIn"])
@@ -161,7 +172,14 @@ async def exercise(browser, files, locale, kind, platform):
         else:
             await expect(login).to_have_count(0)
 
-        await refresh_button.click()
+        if desktop:
+            await refresh_button.click()
+        else:
+            # Web cannot refresh natively: cancel and reopen performs a fresh lookup.
+            await cancel.click()
+            await expect(find).to_have_attribute("aria-expanded", "false")
+            await expect(page.get_by_role("status")).to_have_text("")
+            await find.click()
         await page.evaluate("result => fixture.resolve(result)", PEERS)
         await expect(host.locator("option")).to_have_count(4)
         await expect(host).to_have_value("")
@@ -179,16 +197,40 @@ async def exercise(browser, files, locale, kind, platform):
             assert await page.evaluate("fixture.calls.apply") == 0
         await expect(page.locator("body")).not_to_contain_text("private fixture")
 
-        await refresh_button.click()
+        if desktop:
+            await refresh_button.click()
+        else:
+            await expect(refresh_button).to_have_count(0)
+            await cancel.click()
+            await expect(find).to_have_attribute("aria-expanded", "false")
+            await find.click()
         await page.evaluate("result => fixture.resolve(result)", UNAVAILABLE)
         await expect(page.get_by_role("status")).to_have_text(
-            platform_text(copy, kind, "unavailable")
+            platform_text(copy, kind, "unavailable", desktop)
         )
         await expect(host).to_have_count(0)
         await expect(apply).to_have_count(0)
         await expect(login).to_have_count(0)
+        if not desktop:
+            await expect(refresh_button).to_have_count(0)
         await expect(manual).to_have_value("manual.invalid:443")
         assert await page.evaluate("fixture.calls") == {"lookup": 3, "apply": 0, "submit": 0}
+        await cancel.click()
+        await expect(find).to_have_attribute("aria-expanded", "false")
+        await expect(page.get_by_role("status")).to_have_text("")
+        for test_id in (
+            "tailscale-host", "tailscale-port", "tailscale-preview",
+            "tailscale-apply", "tailscale-cancel", "tailscale-refresh", "tailscale-login",
+        ):
+            await expect(page.get_by_test_id(test_id)).to_have_count(0)
+        # Cancel must discard previous results; reopening starts one fresh lookup.
+        await find.click()
+        await page.evaluate("result => fixture.resolve(result)", PEERS)
+        await expect(host).to_have_value("")
+        await expect(port).to_have_value("443")
+        await expect(apply).to_be_disabled()
+        await expect(page.get_by_role("status")).to_have_text(copy["truncated"])
+        assert await page.evaluate("fixture.calls") == {"lookup": 4, "apply": 0, "submit": 0}
         await cancel.click()
         await expect(find).to_have_attribute("aria-expanded", "false")
         assert not failures, failures
@@ -196,26 +238,37 @@ async def exercise(browser, files, locale, kind, platform):
         await context.close()
 
 
+async def fixture_files(directory, name, desktop):
+    cache = Path(directory, name)
+    cache.mkdir()
+    environment = {var: str(cache) for var in ("HOME", "USERPROFILE", "TMPDIR")}
+    environment["PATH"] = os.environ.get("PATH", os.defpath)
+    process = await asyncio.create_subprocess_exec(
+        "node", "--input-type=module", "--eval", VITE_BUNDLE, str(cache), "true" if desktop else "false",
+        cwd=CLIENT, env=environment, stdout=asyncio.subprocess.PIPE,
+    )
+    try:
+        stdout, _ = await asyncio.wait_for(process.communicate(), 30)
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+    assert process.returncode == 0, f"{name} fixture bundle failed"
+    bundle = json.loads(stdout)
+    return {
+        ORIGIN + "/": (HTML, "text/html; charset=utf-8"),
+        ORIGIN + "/fixture.js": (bundle["/fixture.js"], "text/javascript; charset=utf-8"),
+        ORIGIN + "/fixture.css": (bundle["/fixture.css"], "text/css; charset=utf-8"),
+    }
+
+
 async def run():
     with TemporaryDirectory(prefix="rete-tailscale-platforms-") as directory:
-        environment = {name: directory for name in ("HOME", "USERPROFILE", "TMPDIR")}
+        environment = {var: directory for var in ("HOME", "USERPROFILE", "TMPDIR")}
         environment["PATH"] = os.environ.get("PATH", os.defpath)
-        process = await asyncio.create_subprocess_exec(
-            "node", "--input-type=module", "--eval", VITE_BUNDLE, directory, "true",
-            cwd=CLIENT, env=environment, stdout=asyncio.subprocess.PIPE,
-        )
-        try:
-            stdout, _ = await asyncio.wait_for(process.communicate(), 30)
-        finally:
-            if process.returncode is None:
-                process.kill()
-                await process.wait()
-        assert process.returncode == 0, "Fixture bundle failed"
-        bundle = json.loads(stdout)
-        files = {
-            ORIGIN + "/": (HTML, "text/html; charset=utf-8"),
-            ORIGIN + "/fixture.js": (bundle["/fixture.js"], "text/javascript; charset=utf-8"),
-            ORIGIN + "/fixture.css": (bundle["/fixture.css"], "text/css; charset=utf-8"),
+        bundles = {
+            True: await fixture_files(directory, "desktop", True),
+            False: await fixture_files(directory, "web", False),
         }
         async with async_playwright() as playwright:
             browser = await playwright.chromium.launch(
@@ -226,9 +279,10 @@ async def run():
             try:
                 for locale in ("ko-KR", "en-US"):
                     for kind, platform in PLATFORMS:
-                        await asyncio.wait_for(
-                            exercise(browser, files, locale, kind, platform), 30
-                        )
+                        for desktop in (True, False):
+                            await asyncio.wait_for(
+                                exercise(browser, bundles[desktop], locale, kind, platform, desktop), 30
+                            )
             finally:
                 await browser.close()
 
