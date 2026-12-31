@@ -1,18 +1,27 @@
-//! Default-off local proof for external credential-vault integration (#115).
+//! Default-off credential-vault boundary for external integration (#115).
 //!
 //! Catalog inspection (#148): the frozen 61-module catalog has no
 //! credential-vault module; `crates/rete-module/seeds/rnd-catalog.json` maps
-//! GH-115 to the existing `core.identity` parent. This module is therefore
-//! compiled only under `#[cfg(test)]` from `lib.rs`; production artifacts
-//! contain no vault code or provider implementation.
+//! GH-115 to the existing `core.identity` parent. The synthetic vault proof is
+//! compiled under `#[cfg(test)]` from `lib.rs`. The explicit local 1Password
+//! desktop integration is compiled only when the default-off
+//! `vault-one-password` feature is enabled on macOS for non-agent full or
+//! controller profiles; default non-test builds contain neither the synthetic
+//! proof nor the 1Password modules.
 //!
-//! The boundary is local and synthetic: typed vault references, a five-layer
-//! `core.identity` gate evaluated by the frozen decision engine, and ephemeral
-//! credentials fetched fresh per request from strictly synthetic in-memory
-//! 1Password/OpenBao providers for an authorized consumer. No network, CLI,
-//! subprocess, disk credential read, OS typing, real token or real
-//! authentication is used. The synthetic providers are local proof fixtures,
-//! never a production fallback.
+//! The vault boundary is local and in-memory: typed vault references, a
+//! five-layer `core.identity` gate evaluated by the frozen decision engine, and
+//! ephemeral credentials fetched fresh per request for an authorized consumer.
+//! Under `#[cfg(test)]` the boundary is exercised with strictly synthetic
+//! in-memory 1Password/OpenBao providers: no network, CLI, subprocess, disk
+//! credential read, OS typing, real token or real authentication is used, and
+//! those providers are local proof fixtures, never a production fallback.
+//!
+//! The 1Password integration is an authorized native adapter for an explicit
+//! authorized local 1Password desktop user only, compiled behind the feature
+//! cfg above and covered by feature-gated tests. Raw credentials never cross
+//! IPC, logs, files or remote input, and no production activation or real
+//! accounts are used.
 //!
 //! Missing catalog/runtime integration is deliberate and recorded here:
 //! there is no manifest seed, generated registry binding, profile-seed entry,
@@ -30,11 +39,60 @@ mod secret;
 #[cfg(test)]
 mod tests;
 
+macro_rules! declare_op_modules {
+    ($($module:ident),+ $(,)?) => {
+        $(
+            #[cfg(all(
+                feature = "vault-one-password",
+                target_os = "macos",
+                not(feature = "profile-agent"),
+                any(feature = "profile-full", feature = "profile-controller")
+            ))]
+            mod $module;
+        )+
+    };
+}
+
+declare_op_modules!(
+    op_binding,
+    op_connect,
+    op_pairing,
+    op_process,
+    op_provider,
+    op_reader,
+    op_reference,
+    op_trust,
+);
+
+#[cfg(all(
+    feature = "vault-one-password",
+    target_os = "macos",
+    not(feature = "profile-agent"),
+    any(feature = "profile-full", feature = "profile-controller"),
+    test
+))]
+mod op_pairing_tests;
+
+#[cfg(all(
+    feature = "vault-one-password",
+    target_os = "macos",
+    not(feature = "profile-agent"),
+    any(feature = "profile-full", feature = "profile-controller")
+))]
+pub use op_binding::OnePasswordBinding;
+#[cfg(all(
+    feature = "vault-one-password",
+    target_os = "macos",
+    not(feature = "profile-agent"),
+    any(feature = "profile-full", feature = "profile-controller")
+))]
+pub use op_pairing::PairingError;
+
 pub use audit::{VaultAuditOutcome, VaultAuditRecord};
 pub use gate::{VAULT_PARENT_MODULE, VaultGate};
-pub use provider::{
-    CredentialProvider, FetchedCredential, ProviderFailure, SyntheticProvider,
-};
+pub use provider::{CredentialProvider, FetchedCredential, ProviderFailure};
+#[cfg(test)]
+pub use provider::SyntheticProvider;
 pub use reference::{
     Consumer, ConsumerId, IdentifierError, MAX_IDENTIFIER_BYTES, Privileges, Provider,
     VaultReference,
@@ -281,12 +339,16 @@ impl Authority {
     }
 }
 
-/// Local synthetic vault boundary.
+/// Local credential-vault boundary.
 ///
 /// Providers never store credential bytes between requests. Each authorized
-/// request fetches a freshly rotated synthetic value and returns a one-use
-/// ephemeral lease that zeroizes on consumption, rejection or drop. Refusals
-/// are explicit and never substitute a previous or built-in plaintext value.
+/// request fetches a fresh value and returns a one-use ephemeral lease that
+/// zeroizes on consumption, rejection or drop. Tests use strictly synthetic
+/// in-memory providers; the optional `vault-one-password` build adds the
+/// authorized native 1Password desktop adapter for an explicit authorized
+/// local 1Password desktop user, never sending raw credentials over IPC, logs,
+/// files or remote input. Refusals are explicit and never substitute a
+/// previous or built-in plaintext value.
 pub struct Vault {
     authority: Arc<Mutex<Authority>>,
     providers: BTreeMap<Provider, Box<dyn CredentialProvider>>,
@@ -309,9 +371,11 @@ impl Vault {
         }
     }
 
-    /// Registers a synthetic provider for its declared provider kind.
+    /// Registers a credential provider for its declared provider kind.
     ///
-    /// Registering a second provider of the same kind replaces the first and
+    /// This accepts a synthetic in-memory provider in tests or the optional
+    /// authorized native 1Password desktop adapter when its feature cfg is
+    /// enabled. Registering a second provider of the same kind replaces the first and
     /// revokes the existing grants for that kind before switching, so leases
     /// issued by the replaced provider become stale and a fresh grant is
     /// required. Grants for other provider kinds are left untouched.

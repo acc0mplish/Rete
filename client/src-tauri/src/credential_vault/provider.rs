@@ -1,6 +1,9 @@
+#[cfg(test)]
 use std::collections::BTreeSet;
 use std::fmt;
+#[cfg(test)]
 use std::io::Write;
+#[cfg(test)]
 use std::sync::{Arc, Mutex};
 
 use zeroize::Zeroizing;
@@ -46,6 +49,7 @@ pub trait CredentialProvider {
     fn fetch(&mut self, reference: &VaultReference) -> Result<FetchedCredential, ProviderFailure>;
 }
 
+#[cfg(test)]
 struct SyntheticState {
     references: BTreeSet<VaultReference>,
     online: bool,
@@ -60,12 +64,14 @@ struct SyntheticState {
 /// no secret bytes are stored between requests. The cloneable handle shares
 /// that state with the vault so tests can simulate provider unavailability and
 /// observe rotation count without exposing any credential material.
+#[cfg(test)]
 #[derive(Clone)]
 pub struct SyntheticProvider {
     kind: Provider,
     state: Arc<Mutex<SyntheticState>>,
 }
 
+#[cfg(test)]
 impl fmt::Debug for SyntheticProvider {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("SyntheticProvider")
@@ -75,6 +81,7 @@ impl fmt::Debug for SyntheticProvider {
     }
 }
 
+#[cfg(test)]
 impl SyntheticProvider {
     /// Synthetic 1Password provider containing the supplied references.
     pub fn one_password(references: impl IntoIterator<Item = VaultReference>) -> Self {
@@ -146,6 +153,7 @@ impl SyntheticProvider {
     }
 }
 
+#[cfg(test)]
 impl CredentialProvider for SyntheticProvider {
     fn provider(&self) -> Provider {
         self.kind
@@ -187,6 +195,7 @@ impl CredentialProvider for SyntheticProvider {
 /// Builds a clearly synthetic value in a zeroizing buffer.
 ///
 /// This is a local proof fixture, not a format for real credentials.
+#[cfg(test)]
 pub(super) fn synthetic_secret(
     kind: Provider,
     reference: &VaultReference,

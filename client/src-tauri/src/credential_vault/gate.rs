@@ -44,6 +44,7 @@ impl Default for VaultGate {
 
 impl VaultGate {
     /// Compiled local proof with runtime enable turned on.
+    #[cfg(test)]
     pub fn local_proof() -> Self {
         Self {
             runtime_enabled: true,
@@ -53,6 +54,7 @@ impl VaultGate {
 
     /// Explicit compile-out state with the other layers healthy, for the
     /// layer-1 refusal proof.
+    #[cfg(test)]
     pub fn compile_out() -> Self {
         Self {
             included: false,

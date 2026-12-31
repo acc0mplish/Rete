@@ -52,10 +52,20 @@ mod clipboard;
 #[cfg(not(feature = "profile-agent"))]
 mod clipfiles;
 mod config;
-/// Local-proof credential vault boundary (#115). GH-115 is an existing
-/// `core.identity` parent item in the frozen catalog, not a registered module;
-/// compiled only for tests so production artifacts contain no vault code.
-#[cfg(test)]
+/// Credential vault boundary (#115). GH-115 is an existing `core.identity`
+/// parent item in the frozen catalog, not a registered module. The synthetic
+/// proof compiles only for tests; the explicit local 1Password desktop
+/// integration compiles only with the default-off `vault-one-password`
+/// feature on macOS non-agent full/controller profiles.
+#[cfg(any(
+    test,
+    all(
+        feature = "vault-one-password",
+        target_os = "macos",
+        not(feature = "profile-agent"),
+        any(feature = "profile-full", feature = "profile-controller")
+    )
+))]
 pub mod credential_vault;
 #[cfg(not(feature = "profile-agent"))]
 mod console;

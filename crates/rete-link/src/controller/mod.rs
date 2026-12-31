@@ -675,6 +675,72 @@ impl ControllerService {
         )
     }
 
+    /// First pairing: connect once through the desktop frontend without a saved host key,
+    /// resume token or pairing code. The callback builds the handshake's first message and
+    /// is called exactly once, synchronously; it may block (for example while waiting for
+    /// local 1Password authorization), so the caller must run it on a dedicated blocking lane.
+    #[cfg(all(
+        feature = "local-vault-pairing",
+        target_os = "macos",
+        not(feature = "profile-agent")
+    ))]
+    pub async fn connect_first_pairing<E>(
+        &self,
+        code: &str,
+        opts: ConnectOptions,
+        ui: Arc<dyn SessionUi>,
+        frontend: Frontend,
+        initiate: impl FnOnce(secure::InitiatorParams<'_>) -> Result<(secure::Initiator, Vec<u8>), E>,
+    ) -> Result<Result<SessionInfo, Problem>, E> {
+        if !matches!(&frontend, Frontend::Desktop { .. }) {
+            return Ok(Err(Problem::failed(
+                "first pairing is only available in the desktop frontend",
+            )));
+        }
+        let code = match rete_proto::parse_code(code) {
+            Some(code) => code,
+            None => return Ok(Err(Problem::InvalidCode)),
+        };
+        if opts.host_key.is_some() || opts.resume.is_some() || opts.pairing.is_some() {
+            return Ok(Err(Problem::failed(
+                "first pairing does not accept a host key, resume token or pairing code",
+            )));
+        }
+        if opts.terminal || opts.application || opts.extension.is_some() || opts.privacy {
+            return Ok(Err(Problem::failed(
+                "first pairing only supports desktop and view-only sessions",
+            )));
+        }
+        let mut intro = secure::controller_intro(
+            &self.inner.cfg.name,
+            &self.inner.cfg.os,
+            opts.settings,
+            opts.audio,
+            opts.view,
+            false,
+        );
+        intro.route = (opts.route != RoutePolicy::Auto).then_some(opts.route);
+        intro.mode = if opts.view_only {
+            SessionMode::ViewOnly
+        } else {
+            SessionMode::Desktop
+        };
+        let (initiator, init) = initiate(InitiatorParams {
+            code,
+            me: &self.inner.identity,
+            host_key: None,
+            pairing: None,
+            intro: &intro,
+        })?;
+        let (live, grant, link) = match self.open_initiated(code, None, initiator, init).await {
+            Ok(opened) => opened,
+            Err(problem) => return Ok(Err(problem)),
+        };
+        Ok(self.start_session(
+            code, live, grant, link, ui, frontend, intro.mode, opts.route,
+        ))
+    }
+
     /// 只连已配对的设备一次。不建可重连的会话，不接入剪贴板；断线时不能推断成功，也不能重发。
     pub async fn device_action(
         &self,
@@ -725,6 +791,17 @@ impl ControllerService {
             intro,
         })
         .map_err(Problem::failed)?;
+        self.open_initiated(code, resume, initiator, init).await
+    }
+
+    /// The remainder of opening a link after the handshake's first message is initiated.
+    async fn open_initiated(
+        &self,
+        code: u32,
+        resume: Option<ResumeToken>,
+        initiator: secure::Initiator,
+        init: Vec<u8>,
+    ) -> Result<(Live, SessionGrant, Established), Problem> {
         let live = self
             .inner
             .live
