@@ -891,10 +891,19 @@ def package_cell(
 
 
 def resolve_stage_dir(manifest_path: Path, manifest: dict) -> Path | None:
-    stage_path = manifest.get("package", {}).get("stage_path")
-    if not stage_path:
+    if not isinstance(manifest, dict):
         return None
-    path = Path(str(stage_path).replace("\\", "/"))
+    package = manifest.get("package")
+    if not isinstance(package, dict):
+        return None
+    stage_path = package.get("stage_path")
+    if stage_path is None or stage_path == "":
+        return None
+    if not isinstance(stage_path, str):
+        raise TypeError("package.stage_path must be a string")
+    if "\x00" in stage_path:
+        raise ValueError("package.stage_path contains a null byte")
+    path = Path(stage_path.replace("\\", "/"))
     if not path.is_absolute():
         path = (manifest_path.parent / path).resolve()
     return path
@@ -1145,8 +1154,9 @@ def manifest_file_index(manifest: dict, manifest_path: Path) -> list[str]:
     problems: list[str] = []
     if not isinstance(manifest, dict):
         return ["build manifest must be an object"]
-    package = manifest.get("package")
-    if isinstance(package, dict):
+    package_value = manifest.get("package")
+    if isinstance(package_value, dict):
+        package = package_value
         try:
             stage_dir = resolve_stage_dir(manifest_path, manifest)
         except (OSError, TypeError, ValueError):
@@ -1160,18 +1170,20 @@ def manifest_file_index(manifest: dict, manifest_path: Path) -> list[str]:
         if stage_dir is not None:
             problems.append("seed-only manifest must not stage package files")
         return problems
-    if stage_dir is None or not stage_dir.exists():
+    if stage_dir is None or not stage_dir.is_dir():
         problems.append("staged package directory is missing")
         return problems
-    included = manifest.get("included")
-    if not isinstance(included, dict):
+    included_value = manifest.get("included")
+    if isinstance(included_value, dict):
+        included = included_value
+    else:
         problems.append("build manifest included must be an object")
         included = {}
     raw_files = included.get("files", [])
     listed: list[tuple[str, dict]] = []
+    validated: set[str] = set()
     seen: set[str] = set()
-    files_is_list = isinstance(raw_files, list)
-    if not files_is_list:
+    if not isinstance(raw_files, list):
         problems.append("build manifest included.files must be a list")
     else:
         for index, item in enumerate(raw_files):
@@ -1211,18 +1223,22 @@ def manifest_file_index(manifest: dict, manifest_path: Path) -> list[str]:
         except OSError:
             problems.append(f"staged file is unreadable: {rel}")
             continue
+        matched = True
         if actual_size != size:
             problems.append(f"staged file size drift: {rel}")
+            matched = False
         if actual_sha != expected_sha:
             problems.append(f"staged file sha256 drift: {rel}")
-    for key in ("binary", "frontend", "icons", "platform_files"):
-        value = included.get(key)
-        if key in {"binary", "frontend"} and not value:
+            matched = False
+        if matched:
+            validated.add(rel)
+    for key in ("binary", "frontend"):
+        if key not in included or included.get(key) is None:
             problems.append(f"build manifest missing included.{key}")
-        if key == "icons" and not value:
-            problems.append("build manifest missing included.icons")
+    if not included.get("icons"):
+        problems.append("build manifest missing included.icons")
     binary = included.get("binary")
-    if binary:
+    if "binary" in included and binary is not None:
         if not isinstance(binary, dict):
             problems.append("build manifest included.binary must be an object")
         else:
@@ -1234,10 +1250,14 @@ def manifest_file_index(manifest: dict, manifest_path: Path) -> list[str]:
                     path = stage_dir / binary_rel
                     if not path.is_file() or path.stat().st_size <= 0:
                         problems.append("staged binary is missing or empty")
+                    elif binary_rel not in validated:
+                        problems.append(
+                            f"staged binary path is not indexed in included.files: {binary_rel}"
+                        )
                 except OSError:
                     problems.append("staged binary is missing or empty")
     frontend = included.get("frontend")
-    if frontend:
+    if "frontend" in included and frontend is not None:
         if not isinstance(frontend, dict):
             problems.append("build manifest included.frontend must be an object")
         else:
@@ -1252,6 +1272,10 @@ def manifest_file_index(manifest: dict, manifest_path: Path) -> list[str]:
                     try:
                         if not (stage_dir / rel).is_file():
                             problems.append(f"staged frontend file missing: {rel}")
+                        elif rel not in validated:
+                            problems.append(
+                                f"staged frontend file path is not indexed in included.files: {rel}"
+                            )
                     except OSError:
                         problems.append(f"staged frontend file missing: {rel}")
     return problems
@@ -1267,11 +1291,16 @@ def validate_manifest(
     identity: dict,
     harness,
 ) -> list[str]:
+    if not isinstance(manifest, dict):
+        return ["build manifest must be an object"]
     problems: list[str] = []
 
     def require(condition: bool, message: str) -> None:
         if not condition:
             problems.append(message)
+
+    def as_dict(value) -> dict:
+        return value if isinstance(value, dict) else {}
 
     require(manifest.get("schema_version") == SCHEMA_VERSION, "schema_version must be 1")
     require(manifest.get("manifest_kind") == MANIFEST_KIND, "manifest_kind mismatch")
@@ -1282,24 +1311,43 @@ def validate_manifest(
     require(manifest.get("strength") == cell["strength"], "strength mismatch")
     require(manifest.get("gate") == (cell["strength"] == "gate"), "gate flag mismatch")
 
-    version, _ = package_version(root)
-    package = manifest.get("package", {})
     expected_mode = "build" if cell.get("group") == "build" else "seed-only"
-    require(package.get("mode") == expected_mode, f"package.mode must be {expected_mode}")
-    require(package.get("version") == version, "package.version differs from repository version")
-    asset_name = package.get("asset_name", "")
-    require(asset_name == render_asset_name(identity["update_asset_name"], version, cell["profile"], package.get("target", "")), "asset_name does not match update asset template")
-    require(f"_{cell['profile']}_" in asset_name, "asset_name must include profile ID")
-    require(package.get("asset_name_template") == identity["update_asset_name"], "asset_name_template mismatch")
-    require(package.get("format") == "+".join(PACKAGE_FORMATS.get(item, "unknown") for item in cell["platforms"]), "package format mismatch")
-    require(package.get("directory") == f"{cell['profile']}/{cell['id']}", "package directory must be profile/cell scoped")
-    if expected_mode == "build":
-        require(package.get("artifact_status") == "staged_profile_build_output", "artifact_status mismatch")
-        require(package.get("native_installer_built") is False, "staging must not claim native installer evidence")
-    else:
-        require(package.get("artifact_status") == "seed_only_requires_platform_build", "seed-only artifact_status mismatch")
+    package_value = manifest.get("package")
+    if isinstance(package_value, dict):
+        package = package_value
+        version, _ = package_version(root)
+        require(package.get("mode") == expected_mode, f"package.mode must be {expected_mode}")
+        require(package.get("version") == version, "package.version differs from repository version")
+        asset_name = package.get("asset_name")
+        target = package.get("target")
+        if isinstance(target, str):
+            try:
+                expected_asset_name = render_asset_name(
+                    identity["update_asset_name"], version, cell["profile"], target
+                )
+            except PackagingError as error:
+                require(False, f"package asset_name is invalid: {error}")
+            else:
+                require(
+                    asset_name == expected_asset_name,
+                    "asset_name does not match update asset template",
+                )
+        else:
+            require(False, "package.target must be a string")
+        if isinstance(asset_name, str):
+            require(f"_{cell['profile']}_" in asset_name, "asset_name must include profile ID")
+        else:
+            require(False, "package.asset_name must be a string")
+        require(package.get("asset_name_template") == identity["update_asset_name"], "asset_name_template mismatch")
+        require(package.get("format") == "+".join(PACKAGE_FORMATS.get(item, "unknown") for item in cell["platforms"]), "package format mismatch")
+        require(package.get("directory") == f"{cell['profile']}/{cell['id']}", "package directory must be profile/cell scoped")
+        if expected_mode == "build":
+            require(package.get("artifact_status") == "staged_profile_build_output", "artifact_status mismatch")
+            require(package.get("native_installer_built") is False, "staging must not claim native installer evidence")
+        else:
+            require(package.get("artifact_status") == "seed_only_requires_platform_build", "seed-only artifact_status mismatch")
 
-    identifier = manifest.get("identifier_source", {})
+    identifier = as_dict(manifest.get("identifier_source"))
     require(identifier.get("path") == identity["path"], "identifier source path mismatch")
     require(identifier.get("sha256") == identity["sha256"], "identifier source sha256 drift")
     for field in (
@@ -1308,18 +1356,20 @@ def validate_manifest(
         "update_channel_prefix", "update_asset_name",
     ):
         require(identifier.get(field) == identity[field], f"identifier_source.{field} mismatch")
-    require(identifier.get("tauri_config", {}).get("product_name_matches") is True, "tauri productName mismatch")
-    require(identifier.get("tauri_config", {}).get("identifier_matches") is True, "tauri identifier mismatch")
+    tauri_config = as_dict(identifier.get("tauri_config"))
+    require(tauri_config.get("product_name_matches") is True, "tauri productName mismatch")
+    require(tauri_config.get("identifier_matches") is True, "tauri identifier mismatch")
 
-    seed = manifest.get("seed", {})
+    seed = as_dict(manifest.get("seed"))
     expected_units = [list(unit) for unit in cell["expected_units"]]
     require(seed.get("stage") == cell["stage"], "seed.stage mismatch")
     require(seed.get("profile_stage") == oracle.get("profile_stages", {}).get(cell["profile"]), "seed.profile_stage mismatch")
     require(seed.get("units") == expected_units, "seed units differ from independent oracle")
     require(seed.get("unit_count") == len(expected_units), "seed unit_count mismatch")
     require(seed.get("oracle_match") is True, "seed.oracle_match must be true")
-    require(seed.get("source", {}).get("independent_of_rust_implementation") is True, "seed source must be independent oracle")
-    require(seed.get("source", {}).get("path") == "crates/rete-module/seeds/profile_matrix.json", "seed source path mismatch")
+    seed_source = as_dict(seed.get("source"))
+    require(seed_source.get("independent_of_rust_implementation") is True, "seed source must be independent oracle")
+    require(seed_source.get("path") == "crates/rete-module/seeds/profile_matrix.json", "seed source path mismatch")
     require(seed.get("shared_retained") == cell.get("shared_retained", []), "seed shared_retained mismatch")
     require(seed.get("excluded_modules") == cell.get("excluded_modules", []), "seed excluded_modules mismatch")
     require(seed.get("build_features") == cell.get("build_definition", {}).get("features", []), "seed build_features mismatch")
@@ -1328,16 +1378,19 @@ def validate_manifest(
         require(seed.get("expected_diff_from_full") == cell["expected_diff_from_full"], "seed expected_diff_from_full mismatch")
 
     expected_assets, expected_services = module_assets_services(root, cell, manifests, identity)
-    included = manifest.get("included", {})
-    require(included.get("assets") == expected_assets, "included assets differ from seed-derived packaging assets")
-    require(included.get("services") == expected_services, "included services differ from seed-derived packaging services")
+    included_value = manifest.get("included")
+    if isinstance(included_value, dict):
+        require(included_value.get("assets") == expected_assets, "included assets differ from seed-derived packaging assets")
+        require(included_value.get("services") == expected_services, "included services differ from seed-derived packaging services")
 
-    lifecycle = manifest.get("lifecycle", {})
-    require(lifecycle.get("managed_entries", {}).get("assets") == [item["name"] for item in expected_assets], "lifecycle managed assets mismatch")
-    require(lifecycle.get("managed_entries", {}).get("services") == [item["name"] for item in expected_services], "lifecycle managed services mismatch")
-    require(lifecycle.get("profile_switch", {}).get("removes_stale_assets") is True, "profile switch must remove stale assets")
-    require(lifecycle.get("profile_switch", {}).get("removes_stale_services") is True, "profile switch must remove stale services")
-    require(lifecycle.get("profile_switch", {}).get("preserves_user_data") is True, "profile switch must preserve user data")
+    lifecycle = as_dict(manifest.get("lifecycle"))
+    managed_entries = as_dict(lifecycle.get("managed_entries"))
+    profile_switch = as_dict(lifecycle.get("profile_switch"))
+    require(managed_entries.get("assets") == [item["name"] for item in expected_assets], "lifecycle managed assets mismatch")
+    require(managed_entries.get("services") == [item["name"] for item in expected_services], "lifecycle managed services mismatch")
+    require(profile_switch.get("removes_stale_assets") is True, "profile switch must remove stale assets")
+    require(profile_switch.get("removes_stale_services") is True, "profile switch must remove stale services")
+    require(profile_switch.get("preserves_user_data") is True, "profile switch must preserve user data")
     expected_lifecycle = lifecycle_plan(cell["platforms"], expected_assets, expected_services)
     require(lifecycle.get("installer_hooks") == expected_lifecycle["installer_hooks"], "installer_hooks mismatch")
     require(lifecycle.get("install_actions") == expected_lifecycle["install_actions"], "install_actions mismatch")
@@ -1347,37 +1400,50 @@ def validate_manifest(
         require(not expected_assets and not expected_services, f"{cell['profile']} profile must not carry host-only lifecycle entries")
 
     expected_permissions = permission_summary(root, cell, manifests, harness)
-    permissions = manifest.get("permissions", {})
+    permissions = as_dict(manifest.get("permissions"))
+    store = as_dict(permissions.get("store"))
     require(permissions.get("store_platform") == expected_permissions["store_platform"], "store_platform flag mismatch")
-    require(permissions.get("store", {}).get("expected") == expected_permissions["store"]["expected"], "store expected permissions mismatch")
-    require(permissions.get("store", {}).get("actual") == expected_permissions["store"]["actual"], "store actual permissions mismatch")
+    require(store.get("expected") == expected_permissions["store"]["expected"], "store expected permissions mismatch")
+    require(store.get("actual") == expected_permissions["store"]["actual"], "store actual permissions mismatch")
     require(permissions.get("module_expected") == expected_permissions["module_expected"], "module expected permissions mismatch")
     if cell["strength"] == "gate":
-        require(permissions.get("store", {}).get("ok") == expected_permissions["store"]["ok"], "gate store permission comparison mismatch")
-        require(not permissions.get("store", {}).get("missing") and not permissions.get("store", {}).get("extra"), "gate store permissions must match declarations")
+        require(store.get("ok") == expected_permissions["store"]["ok"], "gate store permission comparison mismatch")
+        require(not store.get("missing") and not store.get("extra"), "gate store permissions must match declarations")
 
     for key, allowed in (("signing", SIGNING_STATUSES), ("notarization", NOTARIZATION_STATUSES)):
-        record = manifest.get(key, {})
-        require(record.get("status") in allowed, f"{key}.status invalid")
+        record = as_dict(manifest.get(key))
+        status = record.get("status")
+        require(isinstance(status, str) and status in allowed, f"{key}.status invalid")
         require(bool(record.get("scope")), f"{key}.scope missing")
         require(bool(record.get("evidence")), f"{key}.evidence missing")
         require(bool(record.get("handoff")), f"{key}.handoff missing")
 
-    inspection = manifest.get("artifact_inspection", {})
+    inspection = as_dict(manifest.get("artifact_inspection"))
     if expected_mode == "build":
         require(inspection.get("status") == "pass", "build artifact inspection must pass")
-        require(inspection.get("binary_bytes", 0) > 0, "build inspection binary_bytes must be positive")
-        require(inspection.get("artifact_count", 0) > 0, "build inspection artifact_count must be positive")
+        binary_bytes = inspection.get("binary_bytes")
+        require(
+            isinstance(binary_bytes, int) and not isinstance(binary_bytes, bool) and binary_bytes > 0,
+            "build inspection binary_bytes must be positive",
+        )
+        artifact_count = inspection.get("artifact_count")
+        require(
+            isinstance(artifact_count, int) and not isinstance(artifact_count, bool) and artifact_count > 0,
+            "build inspection artifact_count must be positive",
+        )
         require(inspection.get("excluded_artifact_violations") == 0, "build inspection violations must be 0")
         require(inspection.get("positive_include") is True, "build inspection positive include must pass")
         require(inspection.get("expected_unit_count") == len(expected_units), "build inspection expected unit count mismatch")
         require(inspection.get("observed_unit_count") == len(expected_units), "build inspection observed unit count mismatch")
         bundle_rel = inspection.get("bundle_path")
-        require(
-            isinstance(bundle_rel, str) and (manifest_path.parent / bundle_rel).is_file(),
-            "build inspection bundle path missing",
-        )
-        avoid_false_gate = manifest.get("platform_build_evidence", {})
+        bundle_ok = False
+        if isinstance(bundle_rel, str) and bundle_rel:
+            try:
+                bundle_ok = (manifest_path.parent / bundle_rel).is_file()
+            except (OSError, ValueError):
+                bundle_ok = False
+        require(bundle_ok, "build inspection bundle path missing")
+        avoid_false_gate = as_dict(manifest.get("platform_build_evidence"))
         require(avoid_false_gate.get("native_installer_built") is False, "staging must not claim native installer built")
         require(avoid_false_gate.get("signing_or_notarization_performed") is False, "staging must not claim signing evidence")
     else:
@@ -1393,14 +1459,25 @@ def check_collisions(manifests: list[tuple[Path, dict]]) -> list[str]:
     directories: dict[str, str] = {}
     profile_targets: dict[tuple[str, str], str] = {}
     for _path, manifest in manifests:
-        cell_id = manifest.get("cell_id", "")
-        package = manifest.get("package", {})
-        directory = package.get("directory", "")
+        if not isinstance(manifest, dict):
+            continue
+        package = manifest.get("package")
+        if not isinstance(package, dict):
+            continue
+        cell_id = manifest.get("cell_id")
+        profile = manifest.get("profile")
+        directory = package.get("directory")
+        target = package.get("target")
+        asset_name = package.get("asset_name")
+        if not all(
+            isinstance(value, str)
+            for value in (cell_id, profile, directory, target, asset_name)
+        ):
+            continue
         if directory in directories and directories[directory] != cell_id:
             problems.append(f"package directory collision: {directory} ({directories[directory]} vs {cell_id})")
         directories[directory] = cell_id
-        key = (manifest.get("profile", ""), package.get("target", ""))
-        asset_name = package.get("asset_name", "")
+        key = (profile, target)
         if key in profile_targets and profile_targets[key] != asset_name:
             problems.append(f"profile/target asset name collision: {key}")
         profile_targets[key] = asset_name
