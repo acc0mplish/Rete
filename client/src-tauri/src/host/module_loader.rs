@@ -38,9 +38,10 @@ mod migration_lock;
 mod deletion;
 
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::fs;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -68,6 +69,9 @@ const PENDING_TMP_FILE: &str = "pending.json.tmp";
 const RESTORE_DIR: &str = "restore";
 const RETIRED_DIR: &str = "retired";
 const DOWNGRADE_BACKUP_DIR: &str = ".backups";
+const DOWNGRADE_STATE_DIR: &str = ".downgrade-state";
+const DOWNGRADE_RESET_DIR: &str = "reset";
+const DOWNGRADE_RETIRED_DIR: &str = "retired";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct StoredVersions {
@@ -103,6 +107,16 @@ struct RetentionMarker {
 struct PendingMigration {
     from: StoredVersions,
     to: StoredVersions,
+}
+
+/// Marker written before a backup-and-reset downgrade swaps the live tree so
+/// an interrupted reset can be finished without reading a partial live tree as
+/// revision zero.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct PendingDowngrade {
+    from: StoredVersions,
+    to: StoredVersions,
+    backup: String,
 }
 
 /// One migration request handed to a host [`MigrationExecutor`].
@@ -374,6 +388,12 @@ impl ModuleLoader {
             return self.mark_unavailable(
                 &manifest.id,
                 format!("migration recovery failed: {error}"),
+            );
+        }
+        if let Err(error) = self.recover_interrupted_downgrade(&manifest.id, &dir) {
+            return self.mark_unavailable(
+                &manifest.id,
+                format!("downgrade recovery failed: {error}"),
             );
         }
         let stored = match read_versions(&dir) {
@@ -690,6 +710,161 @@ impl ModuleLoader {
         Ok(())
     }
 
+    /// Finishes an interrupted backup-and-reset downgrade using the durable
+    /// marker so a partially torn-down live tree is never read as revision 0.
+    /// The persistent backup is validated against the pending source before
+    /// any live tree is retired, so a wrong-version backup fails closed.
+    fn recover_interrupted_downgrade(
+        &self,
+        module: &ModuleId,
+        dir: &Path,
+    ) -> Result<(), String> {
+        inspect_actual_directory(dir)
+            .map_err(|error| format!("unsafe live module path: {error}"))?;
+        validate_real_dir_or_absent(
+            &self.root.join(DOWNGRADE_STATE_DIR),
+            "downgrade state root",
+        )?;
+        let state_dir = self.downgrade_state_dir(module);
+        validate_real_dir_or_absent(&state_dir, "downgrade state")?;
+        let pending_path = self.downgrade_pending_path(module);
+        let Some(pending) = read_pending_downgrade(&pending_path)? else {
+            let tmp = state_dir.join(PENDING_TMP_FILE);
+            if is_symlink(&tmp)? {
+                return Err(format!(
+                    "unsafe downgrade marker temporary symlink at {}",
+                    tmp.display()
+                ));
+            }
+            if entry_exists(dir)? {
+                cleanup_downgrade_state_dir(&state_dir);
+            }
+            return Ok(());
+        };
+        let from = ModuleVersions::from(pending.from.clone());
+        let to = ModuleVersions::from(pending.to.clone());
+        if to == from
+            || to.settings_version > from.settings_version
+            || to.data_version > from.data_version
+        {
+            return Err(format!(
+                "invalid pending downgrade revisions ({from:?} -> {to:?})"
+            ));
+        }
+        let stored = read_versions(dir)?;
+        if stored.as_ref() == Some(&to) {
+            remove_path(&pending_path)
+                .map_err(|error| format!("downgrade marker cleanup failed: {error}"))?;
+            cleanup_downgrade_state_dir(&state_dir);
+            return Ok(());
+        }
+        if !is_single_normal_file_name(&pending.backup) {
+            return Err(format!(
+                "invalid pending downgrade backup name {:?}",
+                pending.backup
+            ));
+        }
+        let backup_root = self.root.join(DOWNGRADE_BACKUP_DIR);
+        validate_real_dir_or_absent(&backup_root, "downgrade backup root")?;
+        let backup = backup_root.join(&pending.backup);
+        if is_symlink(&backup)? {
+            return Err(format!(
+                "unsafe downgrade backup symlink at {}",
+                backup.display()
+            ));
+        }
+        if !entry_exists(&backup)? {
+            return Err(format!(
+                "pending downgrade backup is missing at {}",
+                backup.display()
+            ));
+        }
+        let metadata = fs::symlink_metadata(&backup)
+            .map_err(|error| format!("{}: {error}", backup.display()))?;
+        if !metadata.is_dir() {
+            return Err(format!(
+                "pending downgrade backup {} is not a directory",
+                backup.display()
+            ));
+        }
+        validate_snapshot_tree(&backup)?;
+        let snapshot = read_versions(&backup)?.ok_or_else(|| {
+            format!(
+                "pending downgrade backup {} is missing",
+                backup.display()
+            )
+        })?;
+        if snapshot != from {
+            return Err(format!(
+                "pending downgrade backup version {snapshot:?} does not match source {from:?}"
+            ));
+        }
+        match &stored {
+            Some(current) if *current == from || *current == ModuleVersions::ZERO => {}
+            None => {}
+            Some(current) => {
+                return Err(format!(
+                    "live state {current:?} is neither pending downgrade source {from:?} nor target {to:?}"
+                ));
+            }
+        }
+        self.finish_downgrade_reset(module, dir, to)
+    }
+
+    /// Installs the empty target-revision tree through a validated same-volume
+    /// staging directory and an atomic retirement swap. Leftover staging and
+    /// retired trees are discardable because the persistent backup holds the
+    /// original downgraded data.
+    fn finish_downgrade_reset(
+        &self,
+        module: &ModuleId,
+        dir: &Path,
+        to: ModuleVersions,
+    ) -> Result<(), String> {
+        let state_dir = self.downgrade_state_dir(module);
+        let pending_path = self.downgrade_pending_path(module);
+        let staging = self.downgrade_reset_path(module);
+        let retired = self.downgrade_retired_path(module);
+        remove_path(&staging)
+            .map_err(|error| format!("downgrade staging cleanup failed: {error}"))?;
+        remove_path(&retired)
+            .map_err(|error| format!("downgrade retired cleanup failed: {error}"))?;
+        write_versions(&staging, to)
+            .map_err(|error| format!("downgrade reset staging failed: {error}"))?;
+        if entry_exists(dir)? {
+            fs::rename(dir, &retired)
+                .map_err(|error| format!("downgrade live retirement failed: {error}"))?;
+        }
+        if let Err(rename_error) = fs::rename(&staging, dir) {
+            let _ = fs::rename(&retired, dir);
+            return Err(format!("downgrade reset rename failed: {rename_error}"));
+        }
+        remove_path(&retired)
+            .map_err(|error| format!("downgrade retired cleanup failed: {error}"))?;
+        remove_path(&pending_path)
+            .map_err(|error| format!("downgrade marker cleanup failed: {error}"))?;
+        cleanup_downgrade_state_dir(&state_dir);
+        Ok(())
+    }
+
+    fn validate_downgrade_layout(&self, module: &ModuleId) -> Result<(), String> {
+        validate_real_dir_or_absent(&self.root.join(DOWNGRADE_BACKUP_DIR), "downgrade backup root")?;
+        validate_real_dir_or_absent(
+            &self.root.join(DOWNGRADE_STATE_DIR),
+            "downgrade state root",
+        )?;
+        let state_dir = self.downgrade_state_dir(module);
+        validate_real_dir_or_absent(&state_dir, "downgrade state")?;
+        let tmp = state_dir.join(PENDING_TMP_FILE);
+        if is_symlink(&tmp)? {
+            return Err(format!(
+                "unsafe downgrade marker temporary symlink at {}",
+                tmp.display()
+            ));
+        }
+        Ok(())
+    }
+
     fn rollback_unavailable(
         &self,
         module: &ModuleId,
@@ -736,26 +911,79 @@ impl ModuleLoader {
         match policy {
             DowngradePolicy::ReadOnly => ModuleLoadStatus::DowngradeReadOnly { from, to },
             DowngradePolicy::BackupAndReset => {
-                let backup = self.backup_dir(DOWNGRADE_BACKUP_DIR, &manifest.id);
-                if let Err(error) = copy_tree(dir, &backup) {
+                let module = &manifest.id;
+                if let Err(error) = self.validate_downgrade_layout(module) {
                     return self.mark_unavailable(
-                        &manifest.id,
+                        module,
+                        format!("downgrade state unsafe: {error}"),
+                    );
+                }
+                let state_dir = self.downgrade_state_dir(module);
+                let pending_path = self.downgrade_pending_path(module);
+                let backup = self.backup_dir(DOWNGRADE_BACKUP_DIR, module);
+                if let Err(error) = copy_tree(dir, &backup) {
+                    let _ = remove_path(&backup);
+                    cleanup_downgrade_state_dir(&state_dir);
+                    return self.mark_unavailable(
+                        module,
                         format!("downgrade backup failed: {error}"),
                     );
                 }
-                let reset = (|| -> Result<(), String> {
-                    remove_path(dir)?;
-                    write_versions(dir, to)?;
-                    Ok(())
-                })();
-                if let Err(error) = reset {
-                    let _ = remove_path(dir);
-                    let _ = copy_tree(&backup, dir);
+                let backup_name = match backup.file_name().and_then(|name| name.to_str()) {
+                    Some(name) => name.to_owned(),
+                    None => {
+                        let _ = remove_path(&backup);
+                        cleanup_downgrade_state_dir(&state_dir);
+                        return self.mark_unavailable(
+                            module,
+                            format!("invalid downgrade backup name {}", backup.display()),
+                        );
+                    }
+                };
+                let pending = PendingDowngrade {
+                    from: from.into(),
+                    to: to.into(),
+                    backup: backup_name,
+                };
+                if let Err(error) = write_pending_downgrade(&pending_path, &pending) {
                     let _ = remove_path(&backup);
+                    cleanup_downgrade_state_dir(&state_dir);
                     return self.mark_unavailable(
-                        &manifest.id,
-                        format!("downgrade reset failed: {error}"),
+                        module,
+                        format!("downgrade marker failed: {error}"),
                     );
+                }
+                if let Err(error) = self.finish_downgrade_reset(module, dir, to) {
+                    let already_reset =
+                        matches!(read_versions(dir), Ok(Some(current)) if current == to);
+                    if already_reset {
+                        return self.mark_unavailable(
+                            module,
+                            format!("downgrade reset cleanup failed: {error}"),
+                        );
+                    }
+                    let staging = self.downgrade_reset_path(module);
+                    let retired = self.downgrade_retired_path(module);
+                    let detail = match restore_from_snapshot(&backup, dir, &staging, &retired) {
+                        Ok(()) => match remove_path(&pending_path) {
+                            Ok(()) => match remove_path(&backup) {
+                                Ok(()) => {
+                                    cleanup_downgrade_state_dir(&state_dir);
+                                    format!("downgrade reset failed: {error}")
+                                }
+                                Err(cleanup) => format!(
+                                    "downgrade reset failed: {error}; backup cleanup failed: {cleanup}"
+                                ),
+                            },
+                            Err(cleanup) => format!(
+                                "downgrade reset failed: {error}; marker cleanup failed: {cleanup}"
+                            ),
+                        },
+                        Err(rollback) => format!(
+                            "downgrade reset failed: {error}; rollback failed: {rollback}"
+                        ),
+                    };
+                    return self.mark_unavailable(module, detail);
                 }
                 ModuleLoadStatus::DowngradeReset { from, to, backup }
             }
@@ -823,6 +1051,22 @@ impl ModuleLoader {
         self.migration_state_dir(module).join(RETIRED_DIR)
     }
 
+    fn downgrade_state_dir(&self, module: &ModuleId) -> PathBuf {
+        self.root.join(DOWNGRADE_STATE_DIR).join(module.as_str())
+    }
+
+    fn downgrade_pending_path(&self, module: &ModuleId) -> PathBuf {
+        self.downgrade_state_dir(module).join(PENDING_FILE)
+    }
+
+    fn downgrade_reset_path(&self, module: &ModuleId) -> PathBuf {
+        self.downgrade_state_dir(module).join(DOWNGRADE_RESET_DIR)
+    }
+
+    fn downgrade_retired_path(&self, module: &ModuleId) -> PathBuf {
+        self.downgrade_state_dir(module).join(DOWNGRADE_RETIRED_DIR)
+    }
+
     /// Invalidates and removes all module-specific migration recovery state so
     /// a later load cannot restore deleted data from an interrupted migration
     /// snapshot. The marker is dropped before the snapshot so an interruption
@@ -844,6 +1088,24 @@ impl ModuleLoader {
                 backup_root.display()
             ));
         }
+        validate_real_dir_or_absent(
+            &self.root.join(DOWNGRADE_STATE_DIR),
+            "downgrade state root",
+        )?;
+        let downgrade_state = self.downgrade_state_dir(module);
+        let downgrade_existed = if is_symlink(&downgrade_state)? {
+            remove_path(&downgrade_state)?;
+            true
+        } else if let Ok(metadata) = fs::symlink_metadata(&downgrade_state)
+            && !metadata.is_dir()
+        {
+            remove_path(&downgrade_state)?;
+            true
+        } else {
+            let existed = entry_exists(&downgrade_state)?;
+            remove_path(&downgrade_state)?;
+            existed
+        };
         let state_dir = self.migration_state_dir(module);
         if is_symlink(&state_dir)? {
             // Never traverse a symlinked recovery directory; unlinking the
@@ -869,7 +1131,7 @@ impl ModuleLoader {
         remove_path(&pending_tmp)?;
         remove_path(&backup)?;
         remove_path(&state_dir)?;
-        Ok(existed)
+        Ok(existed || downgrade_existed)
     }
 
     /// Deletes live module data together with its migration recovery state
@@ -898,6 +1160,7 @@ impl ModuleLoader {
             }
             DisableRetention::KeepDays(days) => {
                 self.recover_interrupted_migration(&manifest.id, &dir)?;
+                self.recover_interrupted_downgrade(&manifest.id, &dir)?;
                 let deadline = keep_deadline(manifest, now).unwrap_or(now);
                 if dir.exists() {
                     let marker = RetentionMarker {
@@ -1175,6 +1438,120 @@ fn read_pending_migration(path: &Path) -> Result<Option<PendingMigration>, Strin
             path.display()
         )),
     }
+}
+
+fn write_pending_downgrade(path: &Path, pending: &PendingDowngrade) -> Result<(), String> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| format!("invalid downgrade marker path {}", path.display()))?;
+    fs::create_dir_all(parent)
+        .map_err(|error| format!("downgrade marker directory create failed: {error}"))?;
+    let bytes = serde_json::to_vec_pretty(pending).map_err(|error| error.to_string())?;
+    let tmp = parent.join(PENDING_TMP_FILE);
+    match fs::symlink_metadata(&tmp) {
+        Ok(metadata) if is_link_like(&metadata) => {
+            return Err(format!(
+                "unsafe downgrade marker temporary symlink at {}",
+                tmp.display()
+            ));
+        }
+        Ok(metadata) if !metadata.is_file() => {
+            return Err(format!(
+                "invalid downgrade marker temporary {}: not a regular file",
+                tmp.display()
+            ));
+        }
+        Ok(_) => {
+            fs::remove_file(&tmp).map_err(|error| {
+                format!("downgrade marker temporary removal failed: {error}")
+            })?;
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(format!(
+                "cannot inspect downgrade marker temporary {}: {error}",
+                tmp.display()
+            ));
+        }
+    }
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .map_err(|error| format!("downgrade marker write failed: {error}"))?;
+    if let Err(error) = file.write_all(&bytes).and_then(|()| file.flush()) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("downgrade marker write failed: {error}"));
+    }
+    drop(file);
+    fs::rename(&tmp, path).map_err(|error| format!("downgrade marker replace failed: {error}"))
+}
+
+fn read_pending_downgrade(path: &Path) -> Result<Option<PendingDowngrade>, String> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if is_link_like(&metadata) => {
+            return Err(format!(
+                "unsafe pending downgrade marker symlink at {}",
+                path.display()
+            ));
+        }
+        Ok(metadata) if !metadata.is_file() => {
+            return Err(format!(
+                "invalid pending downgrade marker {}: not a regular file",
+                path.display()
+            ));
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(format!(
+                "cannot inspect pending downgrade marker {}: {error}",
+                path.display()
+            ));
+        }
+    }
+    match fs::read_to_string(path) {
+        Ok(text) => serde_json::from_str(&text).map(Some).map_err(|error| {
+            format!(
+                "invalid pending downgrade marker {}: {error}",
+                path.display()
+            )
+        }),
+        Err(error) => Err(format!(
+            "cannot read pending downgrade marker {}: {error}",
+            path.display()
+        )),
+    }
+}
+
+fn cleanup_downgrade_state_dir(state_dir: &Path) {
+    let _ = remove_path(&state_dir.join(PENDING_TMP_FILE));
+    let _ = remove_path(&state_dir.join(DOWNGRADE_RESET_DIR));
+    let _ = remove_path(&state_dir.join(DOWNGRADE_RETIRED_DIR));
+    let _ = fs::remove_dir(state_dir);
+    if let Some(parent) = state_dir.parent() {
+        let _ = fs::remove_dir(parent);
+    }
+}
+
+fn validate_real_dir_or_absent(path: &Path, what: &str) -> Result<(), String> {
+    if is_symlink(path)? {
+        return Err(format!("unsafe {what} symlink at {}", path.display()));
+    }
+    if let Ok(metadata) = fs::symlink_metadata(path)
+        && !metadata.is_dir()
+    {
+        return Err(format!("unsafe {what} {} is not a directory", path.display()));
+    }
+    Ok(())
+}
+
+fn is_single_normal_file_name(name: &str) -> bool {
+    let mut components = Path::new(name).components();
+    matches!(
+        components.next(),
+        Some(Component::Normal(part)) if part == OsStr::new(name)
+    ) && components.next().is_none()
 }
 
 fn cleanup_migration_state_dir(state_dir: &Path) {
