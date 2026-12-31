@@ -139,7 +139,19 @@ function historicalTarget(attempt, attemptId, targetId, handoff) {
       !plainObject(attempt.cutoff)) return false
   const { confirmation, cutoff } = attempt
   if (confirmation.id !== attemptId || !updateTime(cutoff.at) ||
-      cutoff.at !== handoff.cutoffAt) return false
+      cutoff.at !== handoff.cutoffAt ||
+      confirmation.campaignId !== updateCampaignId ||
+      confirmation.approval?.campaignId !== updateCampaignId ||
+      !updateTime(confirmation.approvedAt) || confirmation.approvedAt > cutoff.at) return false
+  const { stage, parentId } = confirmation
+  if (!Number.isInteger(stage) || stage < 1 || stage > 4) return false
+  const base = `stage-${stage}`
+  if (typeof attemptId !== 'string' || !attemptId.startsWith(base)) return false
+  const remainder = attemptId.slice(base.length)
+  if (remainder !== '' && !/^(?:\/retry)+$/.test(remainder)) return false
+  if (remainder === '') {
+    if (parentId !== null) return false
+  } else if (parentId !== attemptId.slice(0, -'/retry'.length)) return false
   const indexed = strictCutoff(attempt)
   if (!indexed) return false
   const target = indexed.targets.get(targetId)

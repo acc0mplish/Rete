@@ -211,6 +211,21 @@ test('historical recovery lookup rejects mismatched or ambiguous persisted confi
       const entry = cutoff.outcomes.find(item => item.id === target.id)
       cutoff.outcomes = [...cutoff.outcomes, { ...entry }]
     }],
+    ['confirmation-campaign-id', ({ confirmation }) => {
+      confirmation.campaignId = 'campaign-other'
+    }],
+    ['approval-campaign-id', ({ confirmation }) => {
+      confirmation.approval.campaignId = 'campaign-other'
+    }],
+    ['confirmation-stage', ({ confirmation }) => {
+      confirmation.stage += 1
+    }],
+    ['confirmation-parent-id', ({ confirmation }) => {
+      confirmation.parentId = 'stage-other'
+    }],
+    ['confirmation-approved-at', ({ confirmation }) => {
+      confirmation.approvedAt = 'not-a-time'
+    }],
   ]
   for (const [label, mutate] of mutations) {
     {
