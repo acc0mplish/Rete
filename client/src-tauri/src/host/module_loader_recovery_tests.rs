@@ -517,6 +517,55 @@ fn interrupted_downgrade_partial_live_zero_tree_fails_closed_and_preserves_data_
 }
 
 #[test]
+fn interrupted_downgrade_to_zero_with_absent_state_json_fails_closed() {
+    let temp = TempDir::new("downgrade-interrupted-zero-target");
+    let manifest = seed("terminal");
+    let loader = ModuleLoader::new(temp.path());
+    let dir = loader.module_dir(&manifest.id).unwrap();
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("data.bin"), b"newer-format").unwrap();
+    let backup = loader.backup_dir(DOWNGRADE_BACKUP_DIR, &manifest.id);
+    copy_tree(&dir, &backup).unwrap();
+    write_state(&backup, ModuleVersions::new(2, 0));
+    write_pending_downgrade(
+        &loader.downgrade_pending_path(&manifest.id),
+        &PendingDowngrade {
+            from: ModuleVersions::new(2, 0).into(),
+            to: ModuleVersions::ZERO.into(),
+            backup: backup.file_name().unwrap().to_str().unwrap().to_owned(),
+        },
+    )
+    .unwrap();
+    // The live directory exists but its state.json is gone, so it reads as
+    // revision zero; with an explicit zero target this must still fail closed.
+    assert_eq!(read_versions(&dir).unwrap(), Some(ModuleVersions::ZERO));
+    let pending = loader.downgrade_pending_path(&manifest.id);
+    assert!(pending.exists());
+
+    let next = ModuleLoader::new(temp.path());
+    let outcome = next.load_module(
+        &manifest,
+        true,
+        DowngradePolicy::BackupAndReset,
+        &PanicExecutor,
+    );
+    assert!(
+        outcome.status.temporarily_unavailable(),
+        "absent state.json with explicit zero target must fail closed, got {:?}",
+        outcome.status
+    );
+    assert_eq!(read_versions(&dir).unwrap(), Some(ModuleVersions::ZERO));
+    assert_eq!(fs::read(dir.join("data.bin")).unwrap(), b"newer-format");
+    assert!(pending.exists());
+    assert_eq!(fs::read(backup.join("data.bin")).unwrap(), b"newer-format");
+    assert_eq!(
+        read_versions(&backup).unwrap(),
+        Some(ModuleVersions::new(2, 0))
+    );
+    assert!(!next.downgrade_retired_path(&manifest.id).exists());
+}
+
+#[test]
 fn interrupted_downgrade_with_live_directory_absent_after_retirement_completes_and_keeps_backup() {
     let temp = TempDir::new("downgrade-retired-live-absent");
     let manifest = bumped_manifest(1, 0);
