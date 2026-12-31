@@ -210,6 +210,9 @@ export class RemoteSession implements GamepadTarget {
   viewOnlyPending = false;
   /** 由被控端确认的本次桌面布局。换屏、失去控制权、重连后旧笔画作废。 */
   annotationGeneration = 0;
+  /** 显示选择的代号：重连、显示选择变化或进入只看模式时换成新对象，让旧的 OCR 和缩略图审批作废。 */
+  private surfaceEpochValue: object = {};
+  get surfaceEpoch(): object { return this.surfaceEpochValue; }
   annotating = false;
   private resumeClipboard = false;
   get application() { return this.mode === "application"; }
@@ -1933,6 +1936,9 @@ export class RemoteSession implements GamepadTarget {
   /** 对方说了现在的显示器列表和每一路画面是哪个显示器（对方没说的时候只有第 0 路） */
   private setShown(displays: DisplayInfo[], current: number, shown: number[] | undefined, newConnection = false) {
     const next = shown?.length ? shown : [current];
+    const selectionChanged = this.currentDisplay !== current || this.shown.length !== next.length ||
+      next.some((index, i) => this.shown[i] !== index || this.displays[this.shown[i]] !== displays[index]);
+    if (newConnection || selectionChanged) this.surfaceEpochValue = {};
     if (this.currentDisplay !== current || this.shown.length !== next.length || next.some((index, i) =>
       this.shown[i] !== index || this.displays[index]?.name !== displays[index]?.name ||
       this.displays[index]?.index !== displays[index]?.index)) {
@@ -3313,6 +3319,7 @@ export class RemoteSession implements GamepadTarget {
     this.invalidateFrameRates(!newConnection);
     this.mode = on ? "viewOnly" : "desktop";
     if (on) {
+      this.surfaceEpochValue = {};
       this.clearLiveChat();
       this.annotationGeneration = 0;
       this.annotating = false;

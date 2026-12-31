@@ -27,7 +27,12 @@ export function createSessionPowerOwner() {
     function observe() {
       if (watched !== session) return;
       if (session.state === "closed") void end();
-      else if (session.state !== "live" && current) void replace(null);
+      else if (current && (
+        session.state !== "live"
+        || session.qualityConnection !== current.qualityConnection
+        || session.transportEpoch !== current.transportEpoch
+        || session.viewOnly || session.viewOnlyPending || session.viewOnlyLocked
+      )) void replace(null);
     }
     if (watched !== session) {
       detach();

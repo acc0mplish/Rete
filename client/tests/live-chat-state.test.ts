@@ -9,6 +9,7 @@ import {
 const EPOCH_A = "0123456789abcdef0123456789abcdef";
 const EPOCH_B = "fedcba9876543210fedcba9876543210";
 const EPOCH_MISMATCH = "ffffffffffffffffffffffffffffffff";
+const EPOCH_C = "00112233445566778899aabbccddeeff";
 
 class FakeTransport implements LiveChatTransport {
   isAllowed = true;
@@ -441,4 +442,159 @@ test("failed local frame retries do not consume sequence numbers or duplicate me
     { local: true, text: "second" },
     { local: true, text: "will succeed" },
   ]);
+});
+
+test("caps mixed incoming and outgoing history to the latest 100 with immutable snapshots", () => {
+  const { chat, transport } = setup();
+  const seen: LiveChatSnapshot[] = [];
+  const unsubscribe = chat.subscribe(() => {
+    seen.push(chat.getSnapshot());
+  });
+
+  const initial = chat.getSnapshot();
+  activate(chat);
+
+  for (let i = 1; i <= 55; i++) chat.send(`local-${i}`);
+  const beforeRemote = chat.getSnapshot();
+  assert.equal(beforeRemote.messages.length, 55);
+
+  for (let i = 1; i <= 60; i++) remoteText(chat, EPOCH_A, i, `remote-${i}`);
+  const capped = chat.getSnapshot();
+  assert.equal(capped.state, "active");
+  assert.equal(capped.messages.length, 100);
+
+  const expected: { local: boolean; text: string }[] = [];
+  for (let i = 16; i <= 55; i++) expected.push({ local: true, text: `local-${i}` });
+  for (let i = 1; i <= 60; i++) expected.push({ local: false, text: `remote-${i}` });
+  assert.deepEqual(capped.messages, expected);
+
+  // Snapshots and their message arrays/entries are frozen, and older snapshots never change.
+  assert.equal(Object.isFrozen(capped), true);
+  assert.equal(Object.isFrozen(capped.messages), true);
+  assert.equal(Object.isFrozen(capped.messages[0]), true);
+  assert.equal(Object.isFrozen(capped.messages[capped.messages.length - 1]), true);
+  assert.deepEqual(initial, { state: "idle", messages: [] });
+  assert.equal(beforeRemote.messages.length, 55);
+  assert.deepEqual(beforeRemote.messages[0], { local: true, text: "local-1" });
+  assert.deepEqual(beforeRemote.messages[54], { local: true, text: "local-55" });
+  assert.notEqual(capped.messages, beforeRemote.messages);
+  const historical = seen.find((snapshot) => snapshot.messages.length === 55);
+  assert.ok(historical);
+  assert.deepEqual(historical.messages[54], { local: true, text: "local-55" });
+
+  // Outgoing messages share the same 100-message cap and evict the oldest entry.
+  chat.send("local-last");
+  const afterSend = chat.getSnapshot();
+  assert.equal(afterSend.messages.length, 100);
+  assert.deepEqual(afterSend.messages[0], { local: true, text: "local-17" });
+  assert.deepEqual(afterSend.messages[99], { local: true, text: "local-last" });
+  assert.deepEqual(transport.frames().slice(-1), [
+    { kind: "text", epoch: EPOCH_A, seq: 56, text: "local-last" },
+  ]);
+  assert.deepEqual(capped.messages[0], { local: true, text: "local-16" });
+  assert.equal(capped.messages.length, 100);
+  unsubscribe();
+});
+
+test("keeps duplicate suppression after messages are evicted from the capped history", () => {
+  const { chat } = setup();
+  activate(chat);
+
+  for (let i = 1; i <= 105; i++) remoteText(chat, EPOCH_A, i, `remote-${i}`);
+  assert.equal(chat.getSnapshot().messages.length, 100);
+  assert.deepEqual(chat.getSnapshot().messages[0], { local: false, text: "remote-6" });
+  assert.deepEqual(chat.getSnapshot().messages[99], { local: false, text: "remote-105" });
+
+  // Replays of already-accepted sequences remain ignored even after eviction.
+  remoteText(chat, EPOCH_A, 1, "replayed one");
+  remoteText(chat, EPOCH_A, 5, "replayed five");
+  remoteText(chat, EPOCH_A, 50, "replayed fifty");
+  remoteText(chat, EPOCH_A, 105, "replayed last");
+  assert.equal(chat.getSnapshot().messages.length, 100);
+  assert.deepEqual(chat.getSnapshot().messages[0], { local: false, text: "remote-6" });
+  assert.deepEqual(chat.getSnapshot().messages[99], { local: false, text: "remote-105" });
+  assert.equal(
+    chat.getSnapshot().messages.some((message) => message.text.startsWith("replayed")),
+    false,
+  );
+
+  // The next fresh sequence is still accepted and evicts the oldest retained message.
+  remoteText(chat, EPOCH_A, 106, "remote-106");
+  assert.equal(chat.getSnapshot().messages.length, 100);
+  assert.deepEqual(chat.getSnapshot().messages[0], { local: false, text: "remote-7" });
+  assert.deepEqual(chat.getSnapshot().messages[99], { local: false, text: "remote-106" });
+});
+
+test("replayed invitations for a closed epoch cannot reopen or replace a newer epoch", () => {
+  const { chat, transport } = setup();
+
+  activate(chat, EPOCH_A);
+  chat.send("a");
+  remoteClose(chat, EPOCH_A);
+  assert.deepEqual(chat.getSnapshot(), { state: "idle", messages: [] });
+
+  // Replaying the closed epoch after remote close cannot reopen an invitation.
+  invite(chat, EPOCH_A);
+  assert.deepEqual(chat.getSnapshot(), { state: "idle", messages: [] });
+  chat.accept();
+  ready(chat, EPOCH_A);
+  remoteText(chat, EPOCH_A, 1, "late");
+  assert.deepEqual(chat.getSnapshot(), { state: "idle", messages: [] });
+
+  // A genuine new epoch works after the close.
+  activate(chat, EPOCH_B);
+  chat.send("b");
+  remoteText(chat, EPOCH_B, 1, "remote b");
+  const activeB = chat.getSnapshot();
+  assert.deepEqual(activeB, {
+    state: "active",
+    messages: [
+      { local: true, text: "b" },
+      { local: false, text: "remote b" },
+    ],
+  });
+
+  // Replaying the older closed epoch must not replace the newer active epoch.
+  invite(chat, EPOCH_A);
+  assert.deepEqual(chat.getSnapshot(), activeB);
+  assert.equal(chat.getSnapshot().state, "active");
+  chat.send("b2");
+  assert.deepEqual(transport.frames().slice(-1), [
+    { kind: "text", epoch: EPOCH_B, seq: 2, text: "b2" },
+  ]);
+
+  // Locally closing epoch B also makes replays of B unable to reopen it.
+  chat.close();
+  assert.deepEqual(chat.getSnapshot(), { state: "idle", messages: [] });
+  const sentAfterClose = transport.sent.length;
+  invite(chat, EPOCH_B);
+  invite(chat, EPOCH_A);
+  chat.accept();
+  assert.deepEqual(chat.getSnapshot(), { state: "idle", messages: [] });
+  assert.equal(transport.sent.length, sentAfterClose);
+
+  // Another legitimate new epoch can still be invited, accepted, and activated.
+  activate(chat, EPOCH_C);
+  chat.send("c");
+  remoteText(chat, EPOCH_C, 1, "remote c");
+  assert.deepEqual(chat.getSnapshot(), {
+    state: "active",
+    messages: [
+      { local: true, text: "c" },
+      { local: false, text: "remote c" },
+    ],
+  });
+
+  // Replays of either previously closed epoch cannot replace epoch C.
+  invite(chat, EPOCH_A);
+  invite(chat, EPOCH_B);
+  assert.equal(chat.getSnapshot().state, "active");
+  chat.send("c2");
+  assert.deepEqual(transport.frames().slice(-1), [
+    { kind: "text", epoch: EPOCH_C, seq: 2, text: "c2" },
+  ]);
+  assert.deepEqual(
+    chat.getSnapshot().messages.map((message) => message.text),
+    ["c", "remote c", "c2"],
+  );
 });

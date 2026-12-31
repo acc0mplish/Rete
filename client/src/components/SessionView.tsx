@@ -79,12 +79,12 @@ type SessionSurfaceProps = {
 };
 const screenInstanceKeys = new WeakMap<object, number>();
 let nextScreenInstanceKey = 0;
-function screenInstanceKey(screen: HTMLDivElement | null | undefined): number {
-  if (!screen || typeof screen !== "object") return -1;
-  const existing = screenInstanceKeys.get(screen);
+function screenInstanceKey(value: object | null | undefined): number {
+  if (!value || typeof value !== "object") return -1;
+  const existing = screenInstanceKeys.get(value);
   if (existing !== undefined) return existing;
   const key = nextScreenInstanceKey++;
-  screenInstanceKeys.set(screen, key);
+  screenInstanceKeys.set(value, key);
   return key;
 }
 const providerInstanceKeys = new WeakMap<object, number>();
@@ -334,10 +334,11 @@ export function SessionView({ s, minimapApproval, regionCapture, ocr, print: sup
     const timer = window.setTimeout(() => setSurfaceClock((n) => n + 1), Math.max(0, surfaceExpiresAt - Date.now()));
     return () => window.clearTimeout(timer);
   }, [surfaceExpiresAt, surfaceSource, s]);
-  const ocrBinding = sessionOcrBindingFor(ocr ?? matchedServices?.ocr, s.id);
+  const ocrBinding = sessionOcrBindingFor(ocr ?? (liveSurface ? matchedServices?.ocr : undefined), s.id);
   const print = suppliedPrint ?? matchedServices?.print;
   const powerOwner = matchedServices?.powerOwner;
   const toolKey = `${s.id}\u0000${s.qualityConnection ?? ""}\u0000${s.transportEpoch ?? ""}\u0000${screenInstanceKey(s.screen)}`;
+  const ocrKey = `${toolKey}\u0000${screenInstanceKey(s.surfaceEpoch)}`;
   const ocrCopy = ocrToolCopy?.[lang];
   const printCopy = printToolCopy?.[lang];
   useEffect(() => {
@@ -675,7 +676,7 @@ export function SessionView({ s, minimapApproval, regionCapture, ocr, print: sup
                 <Dropdown onClose={closeMenu} className="session-tool-menu">
                   {ocrBinding ? (
                     <Suspense fallback={null}>
-                      <ScreenOcrTool key={toolKey} {...ocrBinding} lang={lang} />
+                      <ScreenOcrTool key={ocrKey} {...ocrBinding} lang={lang} />
                     </Suspense>
                   ) : <p role="status">{ocrCopy.unavailable}</p>}
                 </Dropdown>

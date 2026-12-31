@@ -33,6 +33,11 @@ function isStillAllowed(options: OfferOptions): boolean {
   }
 }
 
+// Rows currently being offered or already acknowledged, per queue. Rows are
+// tracked by identity so replacement batches are independent, and no file
+// bytes are retained.
+const claimedRows = new WeakMap<DropOfferQueue, WeakSet<object>>();
+
 // Offers the already approved, fully staged files through the existing file
 // transfer link, only after an explicit user action. Completed buffers are
 // consumed once; a changed batch or a withdrawn grant makes the operation
@@ -44,40 +49,96 @@ export async function offerCompletedDrop(
   if (!rows.length || !rows.every((row) => row.state === "complete")) return "stale";
   if (!isStillAllowed(options)) return "stale";
 
+  const existing = claimedRows.get(queue);
+  const claimed = existing ?? new WeakSet<object>();
+  if (!existing) claimedRows.set(queue, claimed);
+  // Claim synchronously before any await so a concurrent duplicate is stale.
+  for (const row of rows) {
+    if (claimed.has(row)) return "stale";
+  }
+  for (const row of rows) claimed.add(row);
+
+  const release = () => {
+    for (const row of rows) claimed.delete(row);
+  };
+  const failureOutcome = (): DropOfferOutcome =>
+    !isStillAllowed(options) || queue.snapshot().rows !== rows ? "stale" : "failed";
+
   let files: Readonly<{ LocalFiles: LocalFilesFactory }>;
   try {
     files = await options.loadFiles();
   } catch {
+    release();
     return "unavailable";
   }
-  if (!isStillAllowed(options) || queue.snapshot().rows !== rows) return "stale";
-
-  const transfer = options.createTransfer ? options.createTransfer() : new DataTransfer();
-  for (const row of rows) {
-    const bytes = queue.completed(row.id);
-    if (!bytes) return queue.snapshot().rows === rows ? "failed" : "stale";
-    const name = safeName(row.path[0]);
-    if (!name) return queue.snapshot().rows === rows ? "failed" : "stale";
-    const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-    transfer.items.add(new File([buffer], name, { lastModified: 0 }));
+  if (!isStillAllowed(options) || queue.snapshot().rows !== rows) {
+    release();
+    return "stale";
   }
-  if (!isStillAllowed(options) || queue.snapshot().rows !== rows) return "stale";
+
+  let transfer: DataTransfer;
+  try {
+    transfer = options.createTransfer ? options.createTransfer() : new DataTransfer();
+    for (const row of rows) {
+      const bytes = queue.completed(row.id);
+      if (!bytes || bytes.byteLength !== row.size) {
+        release();
+        return failureOutcome();
+      }
+      const name = safeName(row.path[0]);
+      if (!name) {
+        release();
+        return failureOutcome();
+      }
+      const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+      const file = new File([buffer], name, { lastModified: 0 });
+      const added = transfer.items.add(file);
+      // Existing test doubles return undefined from add(); only null rejects.
+      if (added === null) {
+        release();
+        return failureOutcome();
+      }
+    }
+  } catch {
+    release();
+    return failureOutcome();
+  }
+  if (!isStillAllowed(options) || queue.snapshot().rows !== rows) {
+    release();
+    return "stale";
+  }
 
   let offered: unknown;
   try {
     offered = files.LocalFiles.fromDataTransfer(transfer);
   } catch {
-    return "failed";
+    release();
+    return failureOutcome();
   }
-  if (!offered) return "failed";
-  if (!isStillAllowed(options) || queue.snapshot().rows !== rows) return "stale";
+  if (!offered) {
+    release();
+    return failureOutcome();
+  }
+  if (!isStillAllowed(options) || queue.snapshot().rows !== rows) {
+    release();
+    return "stale";
+  }
 
   let accepted: boolean;
   try {
     accepted = await session.offerFiles(offered);
   } catch {
-    return !isStillAllowed(options) || queue.snapshot().rows !== rows ? "stale" : "failed";
+    release();
+    return failureOutcome();
   }
+  if (accepted) {
+    // A truthy acknowledgement is permanent for these rows, even if the
+    // scope changed while the link was resolving; only the reported outcome
+    // becomes stale.
+    if (!isStillAllowed(options) || queue.snapshot().rows !== rows) return "stale";
+    return "sent";
+  }
+  release();
   if (!isStillAllowed(options) || queue.snapshot().rows !== rows) return "stale";
-  return accepted ? "sent" : "failed";
+  return "failed";
 }
