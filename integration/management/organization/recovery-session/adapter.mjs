@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { types } from 'node:util'
 import { fail } from '../../registry/validation.mjs'
 import { createRecoveryReview } from '../recovery.mjs'
@@ -15,6 +15,10 @@ function sessionCookie(req) {
   return pairs[0]
 }
 
+function sessionKey(cookie) {
+  return createHash('sha256').update(cookie).digest('hex')
+}
+
 export function createSessionRecovery({
   directory, clock, authenticate, recoveryAudit, recoveryProvider,
 }) {
@@ -23,6 +27,8 @@ export function createSessionRecovery({
     fail(400, 'invalid-recovery-provider')
   }
   const pending = new Map()
+  const statuses = new Map()
+  let order = 0
   let busy = false
   let reentered = false
   let suspended = false
@@ -109,6 +115,56 @@ export function createSessionRecovery({
     if (!target || target.issuer !== login.issuer || target.subject !== login.subject) deny()
   }
 
+  function writeStatus(key, seq, state, expiresAt, role, targetId) {
+    const existing = statuses.get(key)
+    if (existing && existing.seq > seq) return
+    if (existing) statuses.delete(key)
+    statuses.set(key, Object.freeze({ seq, state, expiresAt, role, targetId }))
+    while (statuses.size > capacity) {
+      const oldest = statuses.keys().next().value
+      statuses.delete(oldest)
+    }
+  }
+
+  function readStatus(req) {
+    const cookie = sessionCookie(req)
+    const login = liveLogin(cookie)
+    if (login?.mfa !== true) deny()
+    const { issuer, subject } = login
+    if (typeof issuer !== 'string' || issuer.trim().length === 0 ||
+        typeof subject !== 'string' || subject.trim().length === 0) deny()
+    checkReentry()
+    const roster = directorySnapshot(directory.list())
+    checkReentry()
+    const resolved = directory.resolve({ issuer, subject })
+    if (!resolved) deny()
+    const actor = principalSnapshot(resolved)
+    if (actor.issuer !== issuer || actor.subject !== subject ||
+        !samePrincipal(actor, roster.get(actor.id))) deny()
+    const record = statuses.get(sessionKey(cookie))
+    if (!record) return Object.freeze({ state: 'none' })
+    const target = roster.get(record.targetId)
+    if (!target) deny()
+    let now
+    try {
+      now = clock()
+    } catch {
+      deny()
+    }
+    if (!Number.isSafeInteger(now) || now <= 0) deny()
+    if (record.role === 'target') {
+      if (target.issuer !== issuer || target.subject !== subject) deny()
+    } else {
+      if (record.role !== 'requester' && record.role !== 'reviewer') deny()
+      if (identityKey(actor) === identityKey(target) ||
+          !canManage(actor, target, now)) deny()
+    }
+    if (!['confirmed', 'cancelled'].includes(record.state) && now >= record.expiresAt) {
+      return Object.freeze({ state: 'expired' })
+    }
+    return Object.freeze({ state: record.state })
+  }
+
   function lookup(handle, approved) {
     const entry = pending.get(handle)
     if (!entry || (approved !== undefined && entry.approved !== approved)) deny()
@@ -135,7 +191,12 @@ export function createSessionRecovery({
       checkReentry()
       pending.set(token.handle, Object.freeze({
         cookie: entry.cookie, ticket: entry.ticket, approved: true, confirmation: true, token,
+        requesterKey: entry.requesterKey, reviewerKey: entry.reviewerKey, seq: entry.seq,
       }))
+      writeStatus(entry.requesterKey, entry.seq, 'delivered', entry.ticket.expiresAt, 'requester', entry.ticket.targetId)
+      if (entry.reviewerKey) {
+        writeStatus(entry.reviewerKey, entry.seq, 'delivered', entry.ticket.expiresAt, 'reviewer', entry.ticket.targetId)
+      }
       checkReentry()
       return token
     })
@@ -152,6 +213,11 @@ export function createSessionRecovery({
       checkReentry()
       const result = review.confirm(entry.token, cookie)
       checkReentry()
+      writeStatus(entry.requesterKey, entry.seq, 'confirmed', entry.ticket.expiresAt, 'requester', entry.ticket.targetId)
+      if (entry.reviewerKey) {
+        writeStatus(entry.reviewerKey, entry.seq, 'confirmed', entry.ticket.expiresAt, 'reviewer', entry.ticket.targetId)
+      }
+      writeStatus(sessionKey(cookie), entry.seq, 'confirmed', entry.ticket.expiresAt, 'target', entry.ticket.targetId)
       return result
     })
   }
@@ -169,7 +235,10 @@ export function createSessionRecovery({
         }
         if (pending.size >= capacity) deny()
         const handle = randomUUID()
-        pending.set(handle, Object.freeze({ cookie, ticket, approved: false }))
+        const seq = ++order
+        const requesterKey = sessionKey(cookie)
+        pending.set(handle, Object.freeze({ cookie, ticket, approved: false, requesterKey, seq }))
+        writeStatus(requesterKey, seq, 'pending', expiresAt, 'requester', ticket.targetId)
         return Object.freeze({ handle, requestedAt, expiresAt })
       })
     },
@@ -182,7 +251,10 @@ export function createSessionRecovery({
         pending.delete(handle)
         checkReentry()
         const approvedHandle = randomUUID()
-        pending.set(approvedHandle, Object.freeze({ ...entry, ticket, approved: true }))
+        const reviewerKey = sessionKey(cookie)
+        pending.set(approvedHandle, Object.freeze({ ...entry, ticket, approved: true, reviewerKey }))
+        writeStatus(entry.requesterKey, entry.seq, 'approved', ticket.expiresAt, 'requester', ticket.targetId)
+        writeStatus(reviewerKey, entry.seq, 'approved', ticket.expiresAt, 'reviewer', ticket.targetId)
         return Object.freeze({ handle: approvedHandle, approvedAt: ticket.approvedAt, expiresAt: ticket.expiresAt })
       })
     },
@@ -207,7 +279,14 @@ export function createSessionRecovery({
         review.cancel(entry.ticket, cookie)
         pending.delete(handle)
         checkReentry()
+        writeStatus(entry.requesterKey, entry.seq, 'cancelled', entry.ticket.expiresAt, 'requester', entry.ticket.targetId)
+        if (entry.reviewerKey) {
+          writeStatus(entry.reviewerKey, entry.seq, 'cancelled', entry.ticket.expiresAt, 'reviewer', entry.ticket.targetId)
+        }
       })
+    },
+    status(req) {
+      return operation(() => readStatus(req))
     },
     ...(providerConfigured && { deliver, confirm }),
   })

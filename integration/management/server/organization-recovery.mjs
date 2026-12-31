@@ -4,6 +4,7 @@ import { serveRecoveryOperator } from './recovery-page.mjs';
 const RECOVERY_FIELDS = ['directory', 'inventory', 'recoveryAudit', 'accessToken'];
 const RECOVERY_PATH = '/organization/recovery';
 const RECOVERY_PREFIX = `${RECOVERY_PATH}/`;
+const RECOVERY_STATUS = `${RECOVERY_PREFIX}status`;
 
 function invalid(code = 'invalid-organization-recovery') {
   return Object.assign(new Error(code), { status: 400, code });
@@ -84,7 +85,9 @@ export function mountOrganizationRecovery(handleRecovery, route) {
   if (typeof handleRecovery !== 'function') throw invalid();
   return async (req, res, address) => {
     const path = requestedPath(req, address);
-    if (path === RECOVERY_PATH || (typeof path === 'string' && path.startsWith(RECOVERY_PREFIX))) {
+    if (path === RECOVERY_STATUS) {
+      if (await handleRecovery(req, res)) return;
+    } else if (path === RECOVERY_PATH || (typeof path === 'string' && path.startsWith(RECOVERY_PREFIX))) {
       if (await serveRecoveryOperator(req, res, address)) return;
       if (await handleRecovery(req, res)) return;
     }

@@ -46,6 +46,10 @@ button:disabled { cursor: progress; opacity: .65; }
 .recovery-handle { display: block; padding: .5rem .625rem; border: 1px dashed var(--klic-component-block-color-border, #767676); border-radius: var(--klic-component-block-surface-radius, .25rem); background: var(--klic-component-block-color-soft, #e8eaef); color: var(--klic-component-block-color-text, CanvasText); font: var(--klic-component-block-typography-code-font-size, .9375rem)/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; white-space: pre-wrap; user-select: all; }
 .recovery-error { color: var(--klic-component-block-color-error, #b3261e); font-weight: 600; }
 .recovery-error:empty { display: none; }
+.recovery-status-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; }
+.recovery-status-text { margin: 0; font-size: var(--klic-component-block-typography-label-font-size, .875rem); overflow-wrap: anywhere; }
+.recovery-status-text[data-state="unavailable"] { color: var(--klic-component-block-color-error, #b3261e); font-weight: 600; }
+.recovery-status-text[data-state="signed-out"] { font-weight: 600; }
 </style>
 <script src="/organization/recovery/page.js" defer></script>
 </head>
@@ -61,6 +65,13 @@ button:disabled { cursor: progress; opacity: .65; }
 <li><strong>요청자:</strong> 승인된 핸들로 이메일 전송을 실행하고, 반환된 핸들을 대상 관리자에게 이메일로 보냅니다.</li>
 <li><strong>대상 관리자:</strong> 새 비밀번호를 설정하고 MFA로 새로 로그인한 뒤, 전달받은 핸들로 확인합니다.</li>
 </ol>
+</section>
+<section class="recovery-panel recovery-status-panel" aria-labelledby="recovery-status-title">
+<h2 id="recovery-status-title">마지막 복구 상태</h2>
+<div class="recovery-status-row">
+<p id="recovery-status" class="recovery-status-text" data-testid="recovery-status" data-state="loading" role="status" aria-live="polite" aria-atomic="true">상태를 확인하는 중입니다.</p>
+<button id="recovery-status-refresh" type="button" class="recovery-status-refresh" aria-controls="recovery-status">상태 새로고침</button>
+</div>
 </section>
 <section id="recovery-output" class="recovery-result" aria-labelledby="recovery-output-title" aria-live="polite" hidden>
 <h2 id="recovery-output-title">처리 결과</h2>

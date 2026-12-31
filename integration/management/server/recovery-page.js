@@ -5,6 +5,17 @@
   var MAX_HANDLE = 512;
   var NETWORK_ERROR = '네트워크 연결을 확인한 뒤 다시 시도하세요.';
   var GENERIC_ERROR = '처리하지 못했습니다. 잠시 후 다시 시도하세요.';
+  var STATUS_STATES = {
+    none: '진행 중인 복구 요청이 없습니다.',
+    pending: '복구 요청이 접수되어 승인을 기다리고 있습니다.',
+    approved: '복구 요청이 승인되어 이메일 전송을 기다리고 있습니다.',
+    delivered: '이메일 전송이 완료되어 대상 관리자의 확인을 기다리고 있습니다.',
+    confirmed: '대상 관리자 확인이 완료되었습니다.',
+    cancelled: '복구 요청이 취소되었습니다.',
+    expired: '복구 요청이 만료되었습니다.'
+  };
+  var STATUS_SIGNED_OUT = '로그인이 필요합니다. 새 MFA로 로그인한 뒤 상태를 새로고침하세요.';
+  var STATUS_UNAVAILABLE = '상태를 확인하지 못했습니다. 잠시 후 다시 시도하세요.';
   var STATUS_MESSAGES = {
     400: '입력값을 확인하세요.',
     401: '로그인이 필요합니다. 새 MFA로 로그인한 뒤 다시 시도하세요.',
@@ -143,6 +154,8 @@
     var handleLabel = document.getElementById('recovery-handle-label');
     var handleOutput = document.getElementById('recovery-handle');
     var errorOutput = document.getElementById('recovery-error');
+    var statusOutput = document.getElementById('recovery-status');
+    var refreshButton = document.getElementById('recovery-status-refresh');
     if (!output || !message || !handleLabel || !handleOutput || !errorOutput) return;
 
     var forms = root.querySelectorAll('form[data-action]');
@@ -181,6 +194,46 @@
         handleOutput.hidden = false;
       }
       output.hidden = false;
+    }
+
+    var statusSeq = 0;
+
+    async function refreshStatus() {
+      if (!statusOutput) return;
+      var seq = ++statusSeq;
+      if (refreshButton) refreshButton.disabled = true;
+      statusOutput.setAttribute('aria-busy', 'true');
+      var state = 'unavailable';
+      var text = STATUS_UNAVAILABLE;
+      try {
+        var response = await postJson('status', {});
+        if (seq !== statusSeq) return;
+        if (response && !response.error) {
+          if (Object.prototype.hasOwnProperty.call(response, 'failure')) {
+            if (response.failure === 401) {
+              state = 'signed-out';
+              text = STATUS_SIGNED_OUT;
+            }
+          } else if (isRecord(response.data) && typeof response.data.state === 'string' &&
+              Object.prototype.hasOwnProperty.call(STATUS_STATES, response.data.state)) {
+            state = response.data.state;
+            text = STATUS_STATES[response.data.state];
+          }
+        }
+      } catch (error) {
+        if (seq !== statusSeq) return;
+      }
+      if (seq !== statusSeq) return;
+      statusOutput.setAttribute('data-state', state);
+      statusOutput.textContent = text;
+      statusOutput.setAttribute('aria-busy', 'false');
+      if (refreshButton) refreshButton.disabled = false;
+    }
+
+    if (refreshButton) {
+      refreshButton.addEventListener('click', function () {
+        refreshStatus();
+      });
     }
 
     function setDisabled(value) {
@@ -222,6 +275,7 @@
         return;
       }
       showSuccess(result);
+      refreshStatus();
     }
 
     entries.forEach(function (entry) {
@@ -235,6 +289,8 @@
         });
       });
     });
+
+    refreshStatus();
   }
 
   if (document.readyState === 'loading') {

@@ -3,9 +3,10 @@ import { bodyLength, readBody, reply } from '../teams/https-handler.mjs'
 
 const root = '/organization/recovery'
 const prefix = root + '/'
-const routes = new Set(['request', 'approve', 'deliver', 'confirm', 'cancel', 'login'])
+const routes = new Set(['request', 'approve', 'deliver', 'confirm', 'cancel', 'status', 'login'])
 const handlePattern = /^[A-Za-z0-9_-]{1,128}$/
 const responseKeys = Object.freeze(['handle', 'requestedAt', 'approvedAt', 'expiresAt', 'confirmed'])
+const statusStates = new Set(['none', 'pending', 'approved', 'delivered', 'confirmed', 'cancelled', 'expired'])
 const allowedHeaders = new Set([
   'host', 'connection', 'content-length', 'content-type', 'cookie', 'origin', 'referer',
   'accept', 'accept-encoding', 'accept-language', 'cache-control', 'pragma', 'priority',
@@ -124,7 +125,7 @@ function sameOrigin(req, headers, authority) {
 }
 
 function requestBody(action, body) {
-  if (action === 'login') return exactKeys(body, [])
+  if (action === 'login' || action === 'status') return exactKeys(body, [])
   if (action === 'request') {
     return exactKeys(body, ['targetId', 'reason']) && isDeviceId(body.targetId) &&
       typeof body.reason === 'string' && body.reason.length <= 256 &&
@@ -136,6 +137,12 @@ function requestBody(action, body) {
 function canonicalResponse(action, result) {
   if (result === undefined) return action === 'cancel' ? {} : undefined
   if (!plainObject(result)) return undefined
+
+  if (action === 'status') {
+    if (!Object.hasOwn(result, 'state')) return undefined
+    const state = result.state
+    return typeof state === 'string' && statusStates.has(state) ? { state } : undefined
+  }
 
   const output = {}
   for (const key of responseKeys) {
@@ -310,6 +317,12 @@ export function createRecoveryHandler({ recovery, origin, loginFresh } = {}) {
         if (action === 'approve') return recovery.approve(req, body.handle)
         if (action === 'deliver') return recovery.deliver(req, body.handle)
         if (action === 'confirm') return recovery.confirm(req, body.handle)
+        if (action === 'status') {
+          if (typeof recovery.status !== 'function') {
+            throw Object.assign(new Error('recovery-unavailable'), { status: 503 })
+          }
+          return recovery.status(req)
+        }
         return recovery.cancel(req, body.handle)
       })
       if (outcome.failure !== undefined) {

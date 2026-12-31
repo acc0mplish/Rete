@@ -73,7 +73,7 @@ function fixture({ provider = false } = {}) {
 
 test('provider is optional and advisory finish is preserved', () => {
   const f = fixture()
-  assert.deepEqual(Object.keys(f.recovery), ['request', 'approve', 'finish', 'cancel'])
+  assert.deepEqual(Object.keys(f.recovery), ['request', 'approve', 'finish', 'cancel', 'status'])
   const { requester, approval } = f.approve()
   assert.deepEqual(f.recovery.finish(requester.req, approval.handle), { advisory: true, checkedAt: start })
 })
@@ -322,4 +322,144 @@ test('confirmation handles expire and share the pending handle capacity', async 
   const freshTarget = f.signIn('target')
   assert.deepEqual(f.recovery.confirm(freshTarget.req, handle.handle), { confirmed: true })
   assert.ok(f.recovery.request(requester.req, 'target', 'replacement').handle)
+})
+
+test('status tracks requester, reviewer and target through the session lifecycle', async () => {
+  const f = fixture({ provider: true })
+  const requester = f.signIn('requester')
+  const reviewer = f.signIn('reviewer')
+  const initial = f.recovery.status(requester.req)
+  assert.deepEqual(initial, { state: 'none' })
+  assert.ok(Object.isFrozen(initial))
+  const pending = f.recovery.request(requester.req, 'target', reason)
+  assert.deepEqual(f.recovery.status(requester.req), { state: 'pending' })
+  assert.deepEqual(f.recovery.status(reviewer.req), { state: 'none' })
+  const approval = f.recovery.approve(reviewer.req, pending.handle)
+  assert.deepEqual(f.recovery.status(requester.req), { state: 'approved' })
+  assert.deepEqual(f.recovery.status(reviewer.req), { state: 'approved' })
+  const delivery = await f.recovery.deliver(requester.req, approval.handle)
+  assert.deepEqual(f.recovery.status(requester.req), { state: 'delivered' })
+  assert.deepEqual(f.recovery.status(reviewer.req), { state: 'delivered' })
+  f.advance(1)
+  const target = f.signIn('target')
+  assert.deepEqual(f.recovery.status(target.req), { state: 'none' })
+  assert.deepEqual(f.recovery.confirm(target.req, delivery.handle), { confirmed: true })
+  for (const session of [requester, reviewer, target]) {
+    const result = f.recovery.status(session.req)
+    assert.deepEqual(result, { state: 'confirmed' })
+    assert.ok(Object.isFrozen(result))
+  }
+})
+
+test('status is isolated per fresh session', async () => {
+  const f = fixture({ provider: true })
+  const { requester, reviewer, approval } = f.approve()
+  const delivery = await f.recovery.deliver(requester.req, approval.handle)
+  assert.deepEqual(f.recovery.status(requester.req), { state: 'delivered' })
+  assert.deepEqual(f.recovery.status(reviewer.req), { state: 'delivered' })
+  for (const id of ['requester', 'reviewer']) {
+    for (const fresh of [f.signIn(id), f.signIn(id)]) {
+      assert.deepEqual(f.recovery.status(fresh.req), { state: 'none' })
+    }
+  }
+  assert.deepEqual(f.recovery.status(requester.req), { state: 'delivered' })
+  assert.deepEqual(f.recovery.status(reviewer.req), { state: 'delivered' })
+  f.advance(1)
+  const target = f.signIn('target')
+  assert.deepEqual(f.recovery.confirm(target.req, delivery.handle), { confirmed: true })
+  assert.deepEqual(f.recovery.status(target.req), { state: 'confirmed' })
+  for (const fresh of [f.signIn('target'), f.signIn('target')]) {
+    assert.deepEqual(f.recovery.status(fresh.req), { state: 'none' })
+  }
+  assert.deepEqual(f.recovery.status(target.req), { state: 'confirmed' })
+  assert.deepEqual(f.recovery.status(requester.req), { state: 'confirmed' })
+  assert.deepEqual(f.recovery.status(reviewer.req), { state: 'confirmed' })
+})
+
+test('status reports cancellation for pending and approved requests', () => {
+  const pending = fixture()
+  const pendingRequester = pending.signIn('requester')
+  const pendingReviewer = pending.signIn('reviewer')
+  const requested = pending.recovery.request(pendingRequester.req, 'target', reason)
+  pending.recovery.cancel(pendingRequester.req, requested.handle)
+  assert.deepEqual(pending.recovery.status(pendingRequester.req), { state: 'cancelled' })
+  assert.deepEqual(pending.recovery.status(pendingReviewer.req), { state: 'none' })
+  assert.deepEqual(pending.recovery.status(pending.signIn('requester').req), { state: 'none' })
+
+  const approved = fixture()
+  const flow = approved.approve()
+  assert.deepEqual(approved.recovery.status(flow.requester.req), { state: 'approved' })
+  assert.deepEqual(approved.recovery.status(flow.reviewer.req), { state: 'approved' })
+  approved.recovery.cancel(flow.requester.req, flow.approval.handle)
+  assert.deepEqual(approved.recovery.status(flow.requester.req), { state: 'cancelled' })
+  assert.deepEqual(approved.recovery.status(flow.reviewer.req), { state: 'cancelled' })
+  assert.deepEqual(approved.recovery.status(approved.signIn('requester').req), { state: 'none' })
+  approved.advance(600_000)
+  approved.sync()
+  assert.deepEqual(approved.recovery.status(flow.requester.req), { state: 'cancelled' })
+  assert.deepEqual(approved.recovery.status(flow.reviewer.req), { state: 'cancelled' })
+})
+
+test('status expires unconfirmed states', () => {
+  const f = fixture({ provider: true })
+  const { requester, reviewer } = f.approve()
+  assert.deepEqual(f.recovery.status(requester.req), { state: 'approved' })
+  assert.deepEqual(f.recovery.status(reviewer.req), { state: 'approved' })
+  f.advance(600_000)
+  f.sync()
+  assert.deepEqual(f.recovery.status(requester.req), { state: 'expired' })
+  assert.deepEqual(f.recovery.status(reviewer.req), { state: 'expired' })
+})
+
+test('status denies revoked or unauthenticated sessions', async () => {
+  for (const mutate of [
+    (f, { requester }) => f.log(requester),
+    f => f.update('requester', { enabled: false }),
+    f => f.update('requester', { role: 'viewer' }),
+    f => f.update('requester', { groups: [] }),
+    f => f.update('requester', { subject: 'gone' }),
+  ]) {
+    const f = fixture()
+    const flow = f.approve()
+    mutate(f, flow)
+    assert.throws(() => f.recovery.status(flow.requester.req), denied)
+    assert.deepEqual(f.recovery.status(flow.reviewer.req), { state: 'approved' })
+  }
+  for (const mutate of [
+    (f, { reviewer }) => f.log(reviewer),
+    f => f.update('reviewer', { enabled: false }),
+    f => f.update('reviewer', { role: 'viewer' }),
+    f => f.update('reviewer', { sites: [] }),
+    f => f.update('reviewer', { subject: 'gone' }),
+  ]) {
+    const f = fixture()
+    const flow = f.approve()
+    mutate(f, flow)
+    assert.throws(() => f.recovery.status(flow.reviewer.req), denied)
+    assert.deepEqual(f.recovery.status(flow.requester.req), { state: 'approved' })
+  }
+
+  const targetFlow = fixture({ provider: true })
+  const { requester, approval } = targetFlow.approve()
+  const delivery = await targetFlow.recovery.deliver(requester.req, approval.handle)
+  targetFlow.advance(1)
+  const target = targetFlow.signIn('target')
+  assert.deepEqual(targetFlow.recovery.confirm(target.req, delivery.handle), { confirmed: true })
+  targetFlow.update('target', { subject: 'moved' })
+  assert.throws(() => targetFlow.recovery.status(target.req), denied)
+
+  const loggedOut = fixture({ provider: true })
+  const loggedOutFlow = loggedOut.approve()
+  const loggedOutDelivery = await loggedOut.recovery.deliver(loggedOutFlow.requester.req, loggedOutFlow.approval.handle)
+  loggedOut.advance(1)
+  const loggedOutTarget = loggedOut.signIn('target')
+  assert.deepEqual(loggedOut.recovery.confirm(loggedOutTarget.req, loggedOutDelivery.handle), { confirmed: true })
+  loggedOut.log(loggedOutTarget)
+  assert.throws(() => loggedOut.recovery.status(loggedOutTarget.req), denied)
+
+  const noMfa = fixture()
+  const mfaSession = noMfa.signIn('requester', { mfa: false })
+  assert.throws(() => noMfa.recovery.status(mfaSession.req), denied)
+  assert.throws(() => noMfa.recovery.status({ headers: { cookie: mfaSession.cookie }, socket: {} }), denied)
+  assert.throws(() => noMfa.recovery.status({ headers: {}, socket: { encrypted: true } }), denied)
 })
