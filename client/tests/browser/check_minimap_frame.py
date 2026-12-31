@@ -80,6 +80,18 @@ async def exercise(context, files):
     page = await context.new_page()
     page.set_default_timeout(5_000)
     page.on("pageerror", lambda error: violations.append(str(error)))
+
+    async def wait_for_visibility(expected):
+        async def poll():
+            while await page.evaluate("minimapFixture.inspect().visible") is not expected:
+                await asyncio.sleep(0.01)
+
+        try:
+            await asyncio.wait_for(poll(), 5)
+        except asyncio.TimeoutError as error:
+            raise AssertionError(
+                f"Timed out waiting for minimap visibility to become {expected}") from error
+
     await page.goto(ORIGIN)
     await page.evaluate("minimapFixture.prepare('geometry', 2, true, 'ko')")
     control = page.get_by_role("group", name="뷰포트 미니맵")
@@ -103,21 +115,21 @@ async def exercise(context, files):
             "Drag navigation did not pan")
 
     await page.evaluate("minimapFixture.prepare('approved')")
-    await page.wait_for_function("minimapFixture.inspect().visible")
+    await wait_for_visibility(True)
     require(await page.evaluate("minimapFixture.inspect()") ==
             {"draws": 1, "visible": True, "size": [144, 81]}, "Wrong scaled overview")
     require(await page.evaluate("minimapFixture.withdraw()") ==
             {"draws": 1, "visible": False, "size": [0, 0]}, "Withdrawal did not clear immediately")
     await page.evaluate("minimapFixture.prepare('approved')")
-    await page.wait_for_function("minimapFixture.inspect().visible")
+    await wait_for_visibility(True)
     await page.evaluate("minimapFixture.replace()")
-    await page.wait_for_function("!minimapFixture.inspect().visible")
+    await wait_for_visibility(False)
     require(await page.evaluate("minimapFixture.inspect()") ==
             {"draws": 2, "visible": False, "size": [0, 0]}, "Replacement retained or redrew pixels")
 
     for zoom, active in ((1, True), (0.75, True), (2, False)):
         await page.evaluate("minimapFixture.prepare('approved')")
-        await page.wait_for_function("minimapFixture.inspect().visible")
+        await wait_for_visibility(True)
         draws = await page.evaluate("minimapFixture.inspect().draws")
         await page.evaluate("([zoom, active]) => minimapFixture.deactivate(zoom, active)", [zoom, active])
         require(await page.evaluate("minimapFixture.inspect()") ==
