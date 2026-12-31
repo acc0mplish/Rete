@@ -3,25 +3,31 @@ import { FruitIllustration } from "./FruitIllustrations.tsx";
 import { portalLink } from "../lib/portalHandoff.ts";
 import { brandDisplayName, brandIconSrc } from "../lib/branding.ts";
 import { FALLBACK_PRODUCT_NAME } from "../lib/app-info.ts";
+import {
+  beginCustomerRequest,
+  cancelCustomerRequest,
+  changeCustomerTopic,
+  CUSTOMER_CONSENT_LIFETIME_MS,
+  CUSTOMER_PERMISSION_KEYS,
+  createCustomerConsentState,
+  expireCustomerConsent,
+  invalidateCustomerConsent,
+  isCustomerRequestExpired,
+  toggleCustomerPermission,
+  type CustomerConsentRequest,
+  type CustomerConsentState,
+  type CustomerPermissionKey,
+} from "./customerConsent.ts";
 
 const BRAND_NAME = brandDisplayName(FALLBACK_PRODUCT_NAME);
 
 type Lang = "ko" | "en";
 type FruitId = "apple" | "banana" | "peach" | "grape" | "pineapple";
-type PermissionKey =
-  | "allowViewScreen"
-  | "allowMouseKeyboard"
-  | "allowFileClipboard"
-  | "enablePrivacyScreen";
-type Permissions = Record<PermissionKey, boolean>;
+type PermissionKey = CustomerPermissionKey;
+type RequestNotice = "expired" | "cancelled" | "changed" | null;
 
 const FRUIT_IDS: readonly FruitId[] = ["apple", "banana", "peach", "grape", "pineapple"];
-const PERMISSION_KEYS: readonly PermissionKey[] = [
-  "allowViewScreen",
-  "allowMouseKeyboard",
-  "allowFileClipboard",
-  "enablePrivacyScreen",
-];
+const PERMISSION_KEYS = CUSTOMER_PERMISSION_KEYS;
 
 const FRUIT_ACCENTS: Record<FruitId, string> = {
   apple: "#f26b6b",
@@ -29,13 +35,6 @@ const FRUIT_ACCENTS: Record<FruitId, string> = {
   peach: "#ff9d86",
   grape: "#9b7cf2",
   pineapple: "#f3b84b",
-};
-
-const NO_PERMISSIONS: Permissions = {
-  allowViewScreen: false,
-  allowMouseKeyboard: false,
-  allowFileClipboard: false,
-  enablePrivacyScreen: false,
 };
 
 interface FruitCopy {
@@ -80,6 +79,13 @@ interface Copy {
   selectedTopicPrefix: string;
   requestButton: (fruitName: string) => string;
   requestNotSent: string;
+  requestAttachedPrefix: string;
+  requestNoPermissionsAttached: string;
+  requestLocalExpiry: string;
+  requestCancelLabel: string;
+  requestCancelledLocal: string;
+  requestExpiredLocal: string;
+  requestChangedLocal: string;
   privacyNote: string;
   permissionsTitle: string;
   permissionsBadge: string;
@@ -153,6 +159,16 @@ const COPY: Record<Lang, Copy> = {
     selectedTopicPrefix: "선택한 도움 유형",
     requestButton: (fruitName) => `${fruitName} · 사용 가능 여부 확인`,
     requestNotSent: "요청이 전송되지 않았습니다. 신뢰할 수 있는 백엔드가 아직 연결되지 않았습니다.",
+    requestAttachedPrefix: "이 요청에 연결된 권한",
+    requestNoPermissionsAttached: "이 요청에 연결된 권한 없음",
+    requestLocalExpiry: `화면의 선택은 ${CUSTOMER_CONSENT_LIFETIME_MS / 1000}초 후 만료되며, 만료되면 권한이 초기화됩니다.`,
+    requestCancelLabel: "선택 취소",
+    requestCancelledLocal:
+      "선택한 권한과 화면의 요청 초안을 지웠습니다. 요청은 전송되지 않았습니다.",
+    requestExpiredLocal:
+      "선택한 권한이 만료되어 초기화되었습니다. 요청은 전송되지 않았습니다.",
+    requestChangedLocal:
+      "권한 선택이 바뀌어 화면의 요청 초안을 초기화했습니다. 요청은 전송되지 않았습니다.",
     privacyNote:
       "연결 전까지 선택 내용은 이 화면에만 머뭅니다. 비밀번호나 인증 코드는 요청하지 않습니다.",
     permissionsTitle: "요청할 권한 선택",
@@ -247,6 +263,16 @@ const COPY: Record<Lang, Copy> = {
     selectedTopicPrefix: "Selected topic",
     requestButton: (fruitName) => `${fruitName} · Check availability`,
     requestNotSent: "Request not sent. No trusted backend is connected yet.",
+    requestAttachedPrefix: "Permissions attached to this request",
+    requestNoPermissionsAttached: "No permissions attached to this request",
+    requestLocalExpiry: `Local selections expire after ${CUSTOMER_CONSENT_LIFETIME_MS / 1000} seconds and reset your permissions.`,
+    requestCancelLabel: "Cancel selection",
+    requestCancelledLocal:
+      "Cleared your selected permissions and local request draft. No request was sent.",
+    requestExpiredLocal:
+      "Your selected permissions expired and were cleared. No request was sent.",
+    requestChangedLocal:
+      "Your permission selection changed, so the local request draft was reset. No request was sent.",
     privacyNote:
       "Until connected, your choices stay on this screen only. We never ask for passwords or verification codes.",
     permissionsTitle: "Permissions to request",
@@ -525,15 +551,29 @@ export function CustomerClient({
   const [selectedFruit, setSelectedFruit] = useState<FruitId>(
     () => portalHandoff?.topic ?? "apple",
   );
-  const [permissions, setPermissions] = useState<Permissions>(NO_PERMISSIONS);
+  const [consent, setConsent] = useState<CustomerConsentState>(createCustomerConsentState);
   const [requestDetailsOpen, setRequestDetailsOpen] = useState(false);
+  const [requestNotice, setRequestNotice] = useState<RequestNotice>(null);
   const embedded = onSupport != null;
 
   const copy = COPY[lang];
   const topic = copy.fruits[selectedFruit];
+  const permissions = consent.permissions;
+  const activeRequest: CustomerConsentRequest | null = consent.request;
   const selectedPermissionLabels = PERMISSION_KEYS.filter((key) => permissions[key]).map(
     (key) => copy.permissions[key].shortLabel,
   );
+  const attachedPermissionLabels =
+    activeRequest?.permissions.map((key) => copy.permissions[key].shortLabel) ?? [];
+  const requestAlertMessage =
+    requestNotice === "expired"
+      ? copy.requestExpiredLocal
+      : requestNotice === "cancelled"
+        ? copy.requestCancelledLocal
+        : requestNotice === "changed"
+          ? copy.requestChangedLocal
+          : copy.requestNotSent;
+  const requestAlertVisible = requestDetailsOpen || requestNotice !== null;
 
   useEffect(() => {
     if (embedded) return;
@@ -541,43 +581,109 @@ export function CustomerClient({
     document.title = COPY[lang].docTitle;
   }, [embedded, lang]);
 
+  // Leaving the client (page hide, restore, history navigation, background
+  // tab or unmount) ends the request scope and clears every selected permission.
   useEffect(() => {
-    const clearPermissions = () => {
-      setPermissions((current) =>
-        PERMISSION_KEYS.some((key) => current[key]) ? { ...NO_PERMISSIONS } : current,
-      );
+    const clearOnLeave = () => {
+      setConsent((current) => invalidateCustomerConsent(current));
+      setRequestDetailsOpen(false);
+      setRequestNotice(null);
     };
-    window.addEventListener("pagehide", clearPermissions);
-    window.addEventListener("pageshow", clearPermissions);
-    window.addEventListener("popstate", clearPermissions);
+    const handleVisibility = () => {
+      if (document.visibilityState === "hidden") clearOnLeave();
+    };
+    window.addEventListener("pagehide", clearOnLeave);
+    window.addEventListener("pageshow", clearOnLeave);
+    window.addEventListener("popstate", clearOnLeave);
+    document.addEventListener("visibilitychange", handleVisibility);
     return () => {
-      window.removeEventListener("pagehide", clearPermissions);
-      window.removeEventListener("pageshow", clearPermissions);
-      window.removeEventListener("popstate", clearPermissions);
+      window.removeEventListener("pagehide", clearOnLeave);
+      window.removeEventListener("pageshow", clearOnLeave);
+      window.removeEventListener("popstate", clearOnLeave);
+      document.removeEventListener("visibilitychange", handleVisibility);
+      setConsent((current) => invalidateCustomerConsent(current));
+      setRequestDetailsOpen(false);
+      setRequestNotice(null);
     };
   }, []);
+
+  // A local request draft only lives for CUSTOMER_CONSENT_LIFETIME_MS.
+  useEffect(() => {
+    if (!activeRequest) return;
+    let timer: number | undefined;
+    const checkExpiry = () => {
+      const now = Date.now();
+      if (!isCustomerRequestExpired(activeRequest, now)) {
+        timer = window.setTimeout(checkExpiry, Math.max(1, activeRequest.expiresAt - now));
+        return;
+      }
+      setConsent((current) =>
+        current.request?.id === activeRequest.id
+          ? expireCustomerConsent(current, now)
+          : current,
+      );
+      setRequestDetailsOpen(false);
+      setRequestNotice("expired");
+    };
+    const remaining = activeRequest.expiresAt - Date.now();
+    if (remaining <= 0) checkExpiry();
+    else timer = window.setTimeout(checkExpiry, remaining);
+    return () => {
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [activeRequest]);
 
   const selectFruit = (fruitId: FruitId) => {
     if (fruitId === selectedFruit) return;
     setSelectedFruit(fruitId);
-    setPermissions({ ...NO_PERMISSIONS });
+    setConsent((current) => changeCustomerTopic(current, selectedFruit, fruitId));
     setRequestDetailsOpen(false);
+    setRequestNotice(null);
   };
 
   const togglePermission = (key: PermissionKey) => {
-    setPermissions((current) => {
-      const next = { ...current, [key]: !current[key] };
-      if (key === "allowMouseKeyboard" && next.allowMouseKeyboard) {
-        next.allowViewScreen = true;
-      }
-      if (key === "allowViewScreen" && !next.allowViewScreen) {
-        next.allowMouseKeyboard = false;
-      }
-      return next;
+    setConsent((current) => toggleCustomerPermission(current, key));
+    if (activeRequest) {
+      setRequestDetailsOpen(false);
+      setRequestNotice("changed");
+    } else {
+      setRequestNotice(null);
+    }
+  };
+
+  const handleRequestClick = () => {
+    const now = Date.now();
+    if (activeRequest && requestDetailsOpen) {
+      setRequestDetailsOpen(false);
+      return;
+    }
+    setRequestNotice(null);
+    setConsent((current) => {
+      const base =
+        current.request && isCustomerRequestExpired(current.request, now)
+          ? expireCustomerConsent(current, now)
+          : current;
+      return base.request ? base : beginCustomerRequest(base, selectedFruit, now);
     });
+    setRequestDetailsOpen(true);
+  };
+
+  const handleCancelRequest = () => {
+    setConsent((current) => cancelCustomerRequest(current));
+    setRequestDetailsOpen(false);
+    setRequestNotice("cancelled");
+  };
+
+  const handleResetPermissions = () => {
+    setConsent((current) => invalidateCustomerConsent(current));
+    setRequestDetailsOpen(false);
+    setRequestNotice(null);
   };
 
   const handlePortalLink = (event: MouseEvent<HTMLAnchorElement>) => {
+    setConsent((current) => invalidateCustomerConsent(current));
+    setRequestDetailsOpen(false);
+    setRequestNotice(null);
     if (!onSupport) return;
     event.preventDefault();
     onSupport(selectedFruit, lang);
@@ -794,24 +900,51 @@ export function CustomerClient({
                   className="cc-request-btn"
                   data-testid="customer-client-submit-ticket"
                   data-available="false"
-                  aria-expanded={requestDetailsOpen}
+                  aria-expanded={requestAlertVisible}
                   aria-controls="cc-request-details"
                   aria-describedby="cc-request-desc"
-                  onClick={() => setRequestDetailsOpen((open) => !open)}
+                  onClick={handleRequestClick}
                 >
                   <span>{copy.requestButton(topic.name)}</span>
                   <ArrowRightIcon />
                 </button>
-                {requestDetailsOpen && (
-                  <p
+                {requestAlertVisible && (
+                  <div
                     className="cc-request-alert"
                     id="cc-request-details"
                     role="status"
                     data-testid="customer-client-request-status"
+                    data-notice={requestNotice ?? (activeRequest ? "draft" : "idle")}
                   >
                     <UnplugIcon />
-                    <span>{copy.requestNotSent}</span>
-                  </p>
+                    <div className="cc-request-alert-body">
+                      <span>{requestAlertMessage}</span>
+                      {activeRequest && (
+                        <>
+                          <span
+                            className="cc-request-consent"
+                            data-testid="customer-client-request-consent"
+                          >
+                            {copy.requestAttachedPrefix}:{" "}
+                            <strong>
+                              {attachedPermissionLabels.length > 0
+                                ? attachedPermissionLabels.join(" · ")
+                                : copy.requestNoPermissionsAttached}
+                            </strong>
+                          </span>
+                          <span className="cc-request-expiry">{copy.requestLocalExpiry}</span>
+                          <button
+                            type="button"
+                            className="cc-request-cancel"
+                            data-testid="customer-request-cancel"
+                            onClick={handleCancelRequest}
+                          >
+                            {copy.requestCancelLabel}
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
                 )}
               </section>
 
@@ -874,7 +1007,7 @@ export function CustomerClient({
                     type="button"
                     className="cc-perm-reset"
                     data-testid="customer-perm-reset"
-                    onClick={() => setPermissions({ ...NO_PERMISSIONS })}
+                    onClick={handleResetPermissions}
                   >
                     <RefreshIcon />
                     <span>{copy.resetPermissions}</span>

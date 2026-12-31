@@ -840,6 +840,43 @@ body {
   flex: none;
 }
 
+.customer-client .cc-request-alert-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.customer-client .cc-request-consent {
+  color: #fff3b0;
+}
+
+.customer-client .cc-request-expiry {
+  color: var(--cc-text-3);
+  font-size: 10.5px;
+}
+
+.customer-client .cc-request-cancel {
+  align-self: flex-start;
+  margin-top: 2px;
+  padding: 3px 8px;
+  border: 1px solid rgba(255, 227, 68, 0.3);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.customer-client .cc-request-cancel:hover {
+  background: rgba(255, 227, 68, 0.12);
+}
+
+.customer-client .cc-request-cancel:focus-visible {
+  outline: 2px solid #ffe344;
+  outline-offset: 2px;
+}
+
 .customer-client .cc-privacy-note {
   margin: 0;
   padding: 0 2px;
