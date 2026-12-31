@@ -519,8 +519,9 @@ mod tests {
         })
     }
 
-    /// 排着的审批通知（包括按显示序号批准的截屏审批与文件传输审批）不能被之后更新的显示器列表越过；
-    /// 相反的先后也照常保留：更早的显示器列表先发，审批通知在中间，更新的列表最后
+    /// Queued approval notices (capture approvals keyed by display index and file-transfer approvals)
+    /// must not be overtaken by a newer display list.
+    /// The opposite order is preserved too: older display list, approval notice, newer list.
     #[test]
     fn approval_notices_never_overtake_displays() {
         for approval in [capture_approval(1, true), file_transfer_approval()] {
