@@ -24,6 +24,8 @@ export interface LiveChatTransport {
 
 const MAX_FRAME_BYTES = 3072;
 const MAX_TEXT_BYTES = 1024;
+const MAX_MESSAGES = 100;
+const MAX_SEEN_EPOCHS = 64;
 const EPOCH_HEX = /^[0-9a-f]{32}$/;
 const EMPTY_MESSAGES: readonly LiveChatMessage[] = Object.freeze([]);
 
@@ -75,6 +77,7 @@ export class LiveChatState {
   private sendSeq = 0;
   private recvSeq = 0;
   private messages: readonly LiveChatMessage[] = EMPTY_MESSAGES;
+  private readonly seenEpochs = new Set<string>();
 
   constructor(transport: LiveChatTransport) {
     this.transport = transport;
@@ -102,7 +105,7 @@ export class LiveChatState {
     if (this.transport.allowed()) {
       this.emitFrame(JSON.stringify({ kind: "close", epoch: this.epoch }));
     }
-    this.reset();
+    this.clear(false);
   }
 
   /** 只有 active 之后、且去掉首尾空白后非空并不超过 1024 个 UTF-8 字节时才发送。 */
@@ -116,8 +119,7 @@ export class LiveChatState {
     const frame = JSON.stringify({ kind: "text", epoch: this.epoch, seq, text: clean });
     if (!this.emitFrame(frame)) return;
     this.sendSeq = seq;
-    this.messages = Object.freeze([...this.messages, Object.freeze({ local: true, text: clean })]);
-    this.publish();
+    this.appendMessage(true, clean);
   }
 
   /** 处理被控端发来的 sessionChat 帧；格式不对、过期或重复的帧都忽略。 */
@@ -135,7 +137,9 @@ export class LiveChatState {
     if (kind === "invite") {
       const epoch = parsed.epoch;
       if (!validEpoch(epoch)) return;
-      if (this.status !== "idle" && this.epoch === epoch) return;
+      if (this.seenEpochs.has(epoch)) return;
+      if (this.seenEpochs.size >= MAX_SEEN_EPOCHS) return;
+      this.seenEpochs.add(epoch);
       this.startInvitation(epoch);
       return;
     }
@@ -152,7 +156,7 @@ export class LiveChatState {
     if (kind === "close") {
       const epoch = parsed.epoch;
       if (!validEpoch(epoch) || epoch !== this.epoch || this.status === "idle") return;
-      this.reset();
+      this.clear(false);
       return;
     }
     if (kind === "text") {
@@ -164,13 +168,16 @@ export class LiveChatState {
       const clean = normalizedText(parsed.text);
       if (clean === null) return;
       this.recvSeq = seq;
-      this.messages = Object.freeze([...this.messages, Object.freeze({ local: false, text: clean })]);
-      this.publish();
+      this.appendMessage(false, clean);
     }
   }
 
-  /** 会话断开、重连、切换只读或销毁时调用：丢掉当前状态和全部历史。 */
+  /** 会话断开、重连、切换只读或销毁时调用：丢掉当前状态、全部历史和已见过的 epoch。 */
   reset(): void {
+    this.clear(true);
+  }
+
+  private clear(clearSeen: boolean): void {
     const changed = this.status !== "idle" || this.messages !== EMPTY_MESSAGES;
     this.status = "idle";
     this.epoch = null;
@@ -178,7 +185,14 @@ export class LiveChatState {
     this.sendSeq = 0;
     this.recvSeq = 0;
     this.messages = EMPTY_MESSAGES;
+    if (clearSeen) this.seenEpochs.clear();
     if (changed) this.publish();
+  }
+
+  private appendMessage(local: boolean, text: string): void {
+    const next = [...this.messages, Object.freeze({ local, text })];
+    this.messages = Object.freeze(next.length > MAX_MESSAGES ? next.slice(next.length - MAX_MESSAGES) : next);
+    this.publish();
   }
 
   private startInvitation(epoch: string): void {
