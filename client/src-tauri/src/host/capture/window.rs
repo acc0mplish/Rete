@@ -5,7 +5,7 @@ mod frame;
 mod helper;
 #[path = "../application/frame_guard.rs"]
 mod frame_guard;
-use frame_guard::{FrameDecision, FrameGuard};
+use frame_guard::{FrameDecision, FrameGuard, FrameToken};
 use std::sync::{Arc, LazyLock, mpsc};
 use std::time::Duration;
 
@@ -241,13 +241,16 @@ impl Target {
     pub(crate) fn ready(&self) -> bool {
         self.frames.ready()
     }
-    fn commit_frame(&self) -> Result<bool> {
+    fn begin_copy(&self) -> FrameToken {
+        self.frames.begin_copy()
+    }
+    fn commit_frame(&self, token: FrameToken) -> Result<bool> {
         let minimized = match self.state() {
             ApplicationState::Active | ApplicationState::Inactive => false,
             ApplicationState::Minimized => true,
             _ => anyhow::bail!("window is unavailable"),
         };
-        match self.frames.after_copy(minimized) {
+        match self.frames.after_copy_at(token, minimized) {
             FrameDecision::Publish => Ok(true),
             FrameDecision::Pause => Ok(false),
             FrameDecision::Stop => anyhow::bail!("window is unavailable"),
@@ -515,8 +518,9 @@ fn copy_frame(
 
 impl Capturer for WindowCapture {
     fn next(&mut self, timeout: Duration, pool: &mut FramePool, _: bool) -> Result<CaptureUpdate> {
+        let token = self.target.begin_copy();
         let frame = self.copy_next(timeout, |src, tex, w, h| copy_frame(pool, src, tex, w, h))?;
-        if frame.is_some() && !self.target.commit_frame()? {
+        if frame.is_some() && !self.target.commit_frame(token)? {
             return Ok(CaptureUpdate::default());
         }
         Ok(CaptureUpdate {

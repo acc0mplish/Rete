@@ -1,4 +1,6 @@
 use super::{FrameDecision, FrameGuard};
+use std::sync::Barrier;
+use std::thread;
 
 #[test]
 fn minimized_during_copy_skips_publication_until_a_fresh_copy() {
@@ -160,4 +162,83 @@ fn replacement_never_inherits_the_previous_windows_readiness() {
     assert!(!old.1.ready());
     assert_eq!(replacement.1.after_copy(true), FrameDecision::Pause);
     assert!(!replacement.1.ready());
+}
+
+#[test]
+fn stale_copy_after_minimize_and_restore_pauses_until_a_fresh_copy_publishes() {
+    let target = FrameGuard::default();
+    assert_eq!(target.after_copy(false), FrameDecision::Publish);
+    let token = target.begin_copy();
+
+    target.minimize();
+    assert!(!target.ready());
+
+    // The window has been restored, but this frame was copied before minimize.
+    assert_eq!(target.after_copy_at(token, false), FrameDecision::Pause);
+    assert!(!target.ready());
+    assert!(!target.retired());
+    assert!(!target.failed());
+
+    let fresh = target.begin_copy();
+    assert_eq!(target.after_copy_at(fresh, false), FrameDecision::Publish);
+    assert!(target.ready());
+}
+
+#[test]
+fn stale_copy_does_not_replace_a_fresh_frame_already_published() {
+    let target = FrameGuard::default();
+    let stale = target.begin_copy();
+    target.minimize();
+    let fresh = target.begin_copy();
+    assert_eq!(target.after_copy_at(fresh, false), FrameDecision::Publish);
+    assert!(target.ready());
+
+    assert_eq!(target.after_copy_at(stale, false), FrameDecision::Pause);
+    assert!(target.ready());
+}
+
+#[test]
+fn stale_copy_completion_concurrent_with_minimize_then_fresh_frame_publishes() {
+    for _ in 0..200 {
+        let target = FrameGuard::default();
+        assert_eq!(target.after_copy(false), FrameDecision::Publish);
+        let token = target.begin_copy();
+        let barrier = Barrier::new(2);
+        thread::scope(|scope| {
+            let minimize = scope.spawn(|| {
+                barrier.wait();
+                target.minimize();
+            });
+            barrier.wait();
+            let decision = target.after_copy_at(token, false);
+            assert!(matches!(
+                decision,
+                FrameDecision::Publish | FrameDecision::Pause
+            ));
+            minimize.join().unwrap();
+        });
+        assert!(!target.ready());
+        assert!(!target.retired());
+        assert!(!target.failed());
+
+        let fresh = target.begin_copy();
+        assert_eq!(target.after_copy_at(fresh, false), FrameDecision::Publish);
+        assert!(target.ready());
+    }
+}
+
+#[test]
+fn terminal_state_overrides_a_stale_copy_token() {
+    let retired = FrameGuard::default();
+    let token = retired.begin_copy();
+    retired.retire();
+    assert_eq!(retired.after_copy_at(token, false), FrameDecision::Stop);
+    assert!(!retired.ready());
+
+    let failed = FrameGuard::default();
+    let token = failed.begin_copy();
+    failed.fail();
+    failed.minimize();
+    assert_eq!(failed.after_copy_at(token, false), FrameDecision::Stop);
+    assert!(!failed.ready());
 }
