@@ -56,6 +56,7 @@ import { ToolbarPositionPicker } from "./SessionToolbar";
 import { TailAddressDraft } from "./TailAddressDraft";
 import { TailscaleAccounts } from "./TailscaleAccounts";
 import { TailscalePicker } from "./TailscalePicker";
+import { TailscalePlatformStatus } from "./TailscalePlatformStatus";
 import { ToolbarPreferencesRows, toolbarPositionHint, toolbarPreferencesAvailable } from "./ToolbarPreferences";
 import { RoutePreference } from "./Route";
 import { WallpaperPicker } from "./Wallpaper";
@@ -1005,10 +1006,16 @@ function TailscalePage() {
   const ko = lang === "ko";
   const tailscaleAvailable = !!app && !!api.serverSettings?.tailscalePeers;
   const [accountEpoch, setAccountEpoch] = useState(0);
+  const settings = api.kind === "desktop" ? api.serverSettings : undefined;
+  const tailscalePeers = settings?.tailscalePeers;
+  const platform = typeof navigator !== "undefined" ? navigator.platform : "";
   return (
     <>
       <h1 className="page-title">Tailscale</h1>
       {import.meta.env.RETE_DESKTOP && api.kind === "desktop" && /Mac/.test(navigator.platform) && <TailscaleAccounts lang={lang} onChanged={() => setAccountEpoch((n) => n + 1)} />}
+      {import.meta.env.RETE_DESKTOP && api.kind === "desktop" && (/Win/.test(platform) || /Linux/.test(platform)) && tailscalePeers && settings && (
+        <TailscalePlatformStatus lang={lang} lookup={() => tailscalePeers.call(settings)} onRefreshed={() => setAccountEpoch((n) => n + 1)} />
+      )}
       <h2 className="settings-heading">{ko ? "중계 서버 추가" : "Add relay"}</h2>
       <p className="row-desc">{ko
         ? "‘Tailscale 기기 찾기’에서 Rete 중계 서버가 실행 중인 기기를 선택하세요. 주소를 검토한 후 저장하세요."
