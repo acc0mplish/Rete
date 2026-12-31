@@ -29,7 +29,7 @@ const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
 
 const consoleSource = readFileSync(new URL("../src/lib/console.ts", import.meta.url), "utf8")
   .replace(/^import[\s\S]*?from "[^"]+";\r?\n/gm, "");
-const consoleScript = stripTypeScriptTypes(consoleSource).replace(/\bexport\s+/g, "").replace(/import\.meta\.env\.DEV/g, "false");
+const consoleScript = stripTypeScriptTypes(consoleSource).replace(/\bexport\s+/g, "").replace(/import\.meta\.env\.DEV/g, "false").replace(/import\.meta\.env\.RETE_REGION_CAPTURE_INCLUDED/g, "true");
 const ConsoleLink = vm.runInNewContext(consoleScript + "\nConsoleLink", {
   FILE_ERRORS, DOMException, crypto, createSessionFileDropBinding, createHostCaptureServices,
 });

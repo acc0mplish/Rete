@@ -14,7 +14,7 @@ function load(file: string, sandbox: object, exports: string[]) {
   const source = fs.readFileSync(new URL(`../src/lib/${file}`, import.meta.url), "utf8")
     .replace(/^import[\s\S]*?from "[^"]+";\r?\n/gm, "");
   // 沙箱跑的是脚本不是模块，没有 import.meta（这里当成发布构建）
-  const js = stripTypeScriptTypes(source).replace(/\bexport\s+/g, "").replace(/import\.meta\.env\.DEV/g, "false")
+  const js = stripTypeScriptTypes(source).replace(/\bexport\s+/g, "").replace(/import\.meta\.env\.DEV/g, "false").replace(/import\.meta\.env\.RETE_REGION_CAPTURE_INCLUDED/g, "false")
     + exports.map((e) => `\nglobalThis.${e} = ${e};`).join("");
   vm.runInNewContext(js, sandbox);
 }

@@ -18,7 +18,7 @@ export function registerApplicationOwnerSessionTests(harness: Harness, fakePopou
     const commands: any[] = [];
     const source = readFileSync(new URL("../../src/lib/console.ts", import.meta.url), "utf8")
       .replace(/^import[\s\S]*?from "[^"]+";\r?\n/gm, "").replace(/\bexport\s+/g, "")
-      .replace(/import\.meta\.env\.DEV/g, "false");
+      .replace(/import\.meta\.env\.DEV/g, "false").replace(/import\.meta\.env\.RETE_REGION_CAPTURE_INCLUDED/g, "false");
     const Link = runInNewContext(stripTypeScriptTypes(source) + "\nConsoleLink", {});
     const media = Object.assign(Object.create(Link.prototype), {
       views: new Map(), nextView: 1, primarySizeRevision: new Map(),

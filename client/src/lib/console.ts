@@ -27,6 +27,7 @@ import { validControlCode } from "./connection-form";
 import { FILE_ERRORS } from "./file-protocol";
 import type { LocalFiles } from "./files";
 import type { SessionProviderSet, SessionProviderSource } from "./session-provider-entry.ts";
+import type { SessionServicesProvider, SessionServicesSnapshot } from "./session-services.ts";
 import { createHostCaptureServices } from "./session-capture-approval.ts";
 import {
   createSessionFileDropBinding,
@@ -35,6 +36,7 @@ import {
   type SessionFileUploadAuthority,
   type SessionFileUploadAuthorization,
 } from "./session-file-drop-provider.ts";
+import { createSessionWatermarkProvider } from "./session-watermark-provider.ts";
 
 /** 读文件时抛出来的东西变成 FileError（不认识的当作读不了） */
 function fileError(e: unknown): FileError {
@@ -140,6 +142,45 @@ const RECONNECT_MAX_MS = 5000;
 const PING_MS = 2000;
 const CALL_TIMEOUT_MS = 30_000;
 const MAX_PENDING = 128;
+
+
+function combineSurfaceServices(
+  watermark: SessionServicesProvider | undefined,
+  capture: SessionServicesProvider | undefined,
+): SessionServicesProvider | undefined {
+  if (!capture) return watermark;
+  if (!watermark) return capture;
+  let cached: { base: SessionServicesSnapshot; wm: SessionServicesSnapshot | null; out: SessionServicesSnapshot } | null = null;
+  return {
+    getSnapshot(): SessionServicesSnapshot | null {
+      const base = capture.getSnapshot();
+      const wm = watermark.getSnapshot();
+      if (!base) return wm;
+      const watermarkEvidence = wm?.surface?.watermark;
+      if (!base.surface || watermarkEvidence === undefined) return base;
+      if (cached && cached.base === base && cached.wm === wm) return cached.out;
+      const out: SessionServicesSnapshot = Object.freeze({
+        ...base,
+        surface: Object.freeze({ ...base.surface, watermark: watermarkEvidence }),
+      });
+      cached = { base, wm: wm ?? null, out };
+      return out;
+    },
+    subscribe(listener: () => void): () => void {
+      const offCapture = capture.subscribe(listener);
+      try {
+        const offWatermark = watermark.subscribe(listener);
+        return () => {
+          try { offWatermark?.(); } catch { /* best effort */ }
+          try { offCapture?.(); } catch { /* best effort */ }
+        };
+      } catch (error) {
+        try { offCapture?.(); } catch { /* best effort */ }
+        throw error;
+      }
+    },
+  };
+}
 
 export class ConsoleLink {
   private readonly url: () => Promise<string>;
@@ -270,27 +311,26 @@ export class ConsoleLink {
         subscribe: (listener) => session.subscribe(listener),
       };
 
-      const providers: SessionProviderSet = {
-        fileDrop: createSessionFileDropBinding({
-          session,
-          channel,
-          uploadAuthorization,
-          clipboardFilesNegotiation,
-        }),
-      };
+      let watermark: SessionServicesProvider | undefined;
+      try {
+        watermark = createSessionWatermarkProvider(session);
+      } catch {
+        watermark = undefined;
+      }
+      let capture: ReturnType<typeof createHostCaptureServices> | undefined;
       // Bind the host-issued per-display capture approval to this exact channel
       // and session connection. The guarded lookup keeps light host fixtures
       // that only exercise file drop free of the optional capture module.
-      if (typeof createHostCaptureServices === "function") {
+      if (import.meta.env.RETE_REGION_CAPTURE_INCLUDED === true && typeof createHostCaptureServices === "function") {
         try {
-          const capture = createHostCaptureServices({
+          capture = createHostCaptureServices({
             session,
             channelCurrent: () => {
               try {
                 const currentKind = (session as { kind?: unknown }).kind;
                 if (currentKind !== undefined && currentKind !== null && currentKind !== "desktop") return false;
                 const currentMode = (session as { mode?: unknown }).mode;
-                if (currentMode !== undefined && currentMode !== "desktop") return false;
+                if (currentMode !== undefined && currentMode !== null && currentMode !== "desktop") return false;
                 if (session.state !== "live" || session.closedReason != null) return false;
                 if (this.chans.get(chanKey) !== channel || channel.sid !== sid) return false;
                 if (session.sid !== sid || session.qualityConnection !== qualityConnection ||
@@ -301,10 +341,19 @@ export class ConsoleLink {
               }
             },
           });
-          providers.services = capture.services;
-          providers.dispose = capture.dispose;
         } catch { /* Capture approval is optional; file drop still works. */ }
       }
+      const providers: SessionProviderSet = {
+        fileDrop: createSessionFileDropBinding({
+          session,
+          channel,
+          uploadAuthorization,
+          clipboardFilesNegotiation,
+        }),
+      };
+      const services = combineSurfaceServices(watermark, capture?.services);
+      if (services) providers.services = services;
+      if (capture) providers.dispose = () => capture.dispose();
       return providers;
     } catch {
       return null;

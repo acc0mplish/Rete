@@ -51,9 +51,30 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 const isIndex = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value);
 function copyWatermark(value: unknown): Watermark | undefined {
-  if (!isObject(value) || value.source !== "host" || typeof value.applied !== "boolean" ||
-      !isIndex(value.observedAt) || !isIndex(value.expiresAt)) return undefined;
-  return { source: "host", applied: value.applied, observedAt: value.observedAt, expiresAt: value.expiresAt };
+  if (!isObject(value) || value.source !== "host") return undefined;
+  const { applied, observedAt, expiresAt, organization, sessionReference, display, generation, frame, trace, proof } = value;
+  if (typeof applied !== "boolean" || !isIndex(observedAt) || !isIndex(expiresAt)) return undefined;
+  const base: Watermark = { source: "host", applied, observedAt, expiresAt };
+  const hasIdentity = organization !== undefined || sessionReference !== undefined ||
+    display !== undefined || generation !== undefined || frame !== undefined ||
+    trace !== undefined || proof !== undefined;
+  if (!hasIdentity) return base;
+  const nonNegative = (v: unknown): v is number => isIndex(v) && v >= 0;
+  const positive = (v: unknown): v is number => isIndex(v) && v >= 1;
+  if (!nonNegative(organization) || !positive(sessionReference) ||
+      !nonNegative(display) || !positive(generation) || !positive(frame) ||
+      !nonNegative(trace) || proof !== "encoderAccepted") return undefined;
+  if (applied && (organization === 0 || trace === 0)) return undefined;
+  return {
+    ...base,
+    organization,
+    sessionReference,
+    display,
+    generation,
+    frame,
+    trace,
+    proof: "encoderAccepted",
+  };
 }
 
 /** Both absent, or the exact same non-null reference; one-sided or primitive tokens never match. */
@@ -62,7 +83,10 @@ const surfaceEpochMatches = (a: unknown, b: unknown): boolean =>
 
 const sameWatermark = (a: Watermark | undefined, b: Watermark | undefined) =>
   a === b || (!!a && !!b && a.source === b.source && a.applied === b.applied &&
-    a.observedAt === b.observedAt && a.expiresAt === b.expiresAt);
+    a.observedAt === b.observedAt && a.expiresAt === b.expiresAt &&
+    a.organization === b.organization && a.sessionReference === b.sessionReference &&
+    a.display === b.display && a.generation === b.generation && a.frame === b.frame &&
+    a.trace === b.trace && a.proof === b.proof);
 
 function validSession(session: LiveSurfaceSession): boolean {
   if (!isObject(session)) return false;

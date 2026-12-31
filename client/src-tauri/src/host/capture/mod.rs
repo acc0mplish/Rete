@@ -874,6 +874,8 @@ mod tests {
                 out: out.clone(),
                 flow: flow.clone(),
                 cursor: Arc::default(),
+                display_index: 0,
+                watermark: None,
             })
         };
         for color in [0, 255] {

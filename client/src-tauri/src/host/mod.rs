@@ -84,6 +84,8 @@ mod session;
 pub(crate) mod live_chat;
 #[cfg(all(feature = "session-watermark-preview", not(feature = "profile-agent")))]
 pub mod session_watermark;
+#[cfg(not(feature = "profile-agent"))]
+pub mod session_watermark_report;
 #[cfg(feature = "profile-agent")]
 #[path = "module_gate/agent_session.rs"]
 mod session;

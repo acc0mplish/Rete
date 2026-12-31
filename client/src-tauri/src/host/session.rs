@@ -40,6 +40,7 @@ use super::{
     cursor::SharedCursor, ending, gamepad::{self, Gamepads}, gate::DesktopGate,
     input::InjectorThread, mic::{self, MicInput, MicLease, MicSession},
     pipeline::{self, Pipeline}, power::{self, Awake},
+    session_watermark_report::{WatermarkPolicy, WatermarkSession},
     virtual_display::{self, Lease, Privacy, VirtualScreen},
 };
 #[cfg(target_os = "linux")]
@@ -328,6 +329,10 @@ struct Desktop {
         rete_link::host::Admitted,
     )>,
     out: Outbox,
+    /// Real host watermark application report for this session/connection.
+    watermark: WatermarkSession,
+    /// Trusted policy restored after view-only revocation.
+    watermark_policy: Option<WatermarkPolicy>,
     /// 每一路画面的发送队列（第 `i` 项是第 `i` 路）
     video: Vec<mpsc::Sender<Bytes>>,
     audio: mpsc::Sender<Bytes>,
@@ -486,9 +491,17 @@ impl Desktop {
             &mode,
             SessionMode::Desktop | SessionMode::Extension(_)
         );
+        let view_only = mode == SessionMode::ViewOnly;
+        let watermark_policy = WatermarkPolicy::from_env(session_id);
+        let watermark = WatermarkSession::new(
+            senders.out.clone(),
+            session_id,
+            if view_only { None } else { watermark_policy },
+            rete_link::watermark_wire::TTL_MS,
+        );
         Self {
             session_id,
-            view_only: mode == SessionMode::ViewOnly,
+            view_only,
             chat_allowed,
             chat: None,
             controller,
@@ -503,6 +516,8 @@ impl Desktop {
             gamepad_sent: None,
             gamepad_tick: ticker(GAMEPAD_CHECK),
             out: senders.out,
+            watermark,
+            watermark_policy,
             video: senders.video,
             audio: senders.audio,
             displays: Vec::new(),
@@ -625,6 +640,7 @@ impl Desktop {
             let next: Vec<_> = extension.into_iter().map(StreamView::display).collect();
             if now != self.displays || next != self.view {
                 self.displays = now;
+                self.watermark.withdraw_all();
                 self.apply_view(next).await;
                 self.out.send(&self.displays_msg())?;
             }
@@ -643,6 +659,7 @@ impl Desktop {
             );
             info!(session_id = self.session_id, ?now, view = ?next, ?state, "displays changed");
             self.displays = now;
+            self.watermark.withdraw_all();
             self.apply_view(next).await;
             self.out.send(&self.displays_msg())?;
         }
@@ -742,6 +759,7 @@ impl Desktop {
                     p.stop().await;
                 }
             }
+            self.watermark.withdraw_all();
             info!(session_id = self.session_id, view = ?self.view, "showing displays");
         }
         self.sync_video().await;
@@ -777,6 +795,8 @@ impl Desktop {
                         .expect("one per stream")
                         .clone(),
                     cursor: self.cursor.clone(),
+                    display_index: self.view[stream].display as u32,
+                    watermark: Some(self.watermark.clone()),
                 }));
             }
         }
@@ -925,6 +945,11 @@ impl Desktop {
             self.mic.set_control(false);
         }
         self.view_only = on;
+        if on {
+            self.watermark.revoke_policy();
+        } else {
+            self.watermark.set_policy(self.watermark_policy);
+        }
         if on {
             if let Some(chat) = self.chat.as_mut() {
                 chat.revoke();
@@ -1101,6 +1126,7 @@ impl Platform for Desktop {
         }
     }
     async fn start(&mut self, start: Start) -> Result<()> {
+        self.watermark.begin_session();
         // 不熄屏。屏幕已经熄了的话叫醒它（不然没有新画面）。Windows 要防窥的先不叫：隔离会撤屏，屏保盖好后自己叫；
         // macOS 的防窥采集的还是本机的显示器（调黑了，见 virtual_display），睡着的采集不了，照样叫
         self._awake = Some(power::keep_awake());
@@ -1630,6 +1656,7 @@ impl Platform for Desktop {
         for p in self.pipelines.iter_mut().filter_map(Option::take) {
             p.stop().await;
         }
+        self.watermark.end_session();
         self.sound = None;
     }
 }
@@ -1640,6 +1667,7 @@ impl Drop for Desktop {
             chat.revoke();
         }
         self.chat = None;
+        self.watermark.end_session();
     }
 }
 
