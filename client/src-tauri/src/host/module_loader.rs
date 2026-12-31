@@ -807,6 +807,24 @@ impl ModuleLoader {
             ));
         }
         let stored = read_versions(dir)?;
+        if stored.is_some() {
+            let state_file = dir.join(STATE_FILE);
+            match fs::symlink_metadata(&state_file) {
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    return Err(format!(
+                        "pending downgrade live state file is missing at {}",
+                        state_file.display()
+                    ));
+                }
+                Err(error) => {
+                    return Err(format!(
+                        "cannot inspect pending downgrade state file {}: {error}",
+                        state_file.display()
+                    ));
+                }
+            }
+        }
         match &stored {
             None => {}
             Some(current) if *current == from || *current == to => {}
