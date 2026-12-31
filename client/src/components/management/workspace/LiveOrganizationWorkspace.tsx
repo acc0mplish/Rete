@@ -13,6 +13,7 @@ import { SupportTickets } from "./SupportTickets.tsx";
 import { Monitoring } from './Monitoring.tsx';
 import { TeamDirectory } from './TeamDirectory.tsx';
 import { LiveRooms } from "../../LiveRooms.tsx";
+import { LiveReportSummary, LiveDeviceStatus } from "./LiveDeviceStatus.tsx";
 import "../klic.css";
 import "./workspace.css";
 
@@ -62,23 +63,49 @@ function WorkspaceBody({ inventory, session, duty, sessionRevision, sessionExpir
   const [input, setInput] = useState("");
   const [submitted, setSubmitted] = useState("");
   const [reloadVersion, setReloadVersion] = useState(0);
+  const [pageVersion, setPageVersion] = useState(0);
+  // Opaque cursor history; index 0 is page 1 (no cursor), each push advances one page.
+  const [cursorStack, setCursorStack] = useState<string[]>([]);
   const [pageState, setPageState] = useState<PageState>({ kind: "loading" });
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detailVersion, setDetailVersion] = useState(0);
   const [detailState, setDetailState] = useState<DetailState>({ kind: "idle" });
   const canControl = canControlReports(session);
+  const cursor = cursorStack.length > 0 ? cursorStack[cursorStack.length - 1] : null;
+  const pageNumber = cursorStack.length + 1;
+
+  function resetPaging() {
+    setSelectedId(null);
+    setCursorStack([]);
+    setPageVersion(value => value + 1);
+  }
 
   function refreshAll() {
+    resetPaging();
     setReloadVersion(value => value + 1);
     setDetailVersion(value => value + 1);
     onRefresh();
+  }
+
+  function goNext() {
+    if (pageState.kind !== "ready") return;
+    const next = pageState.page.nextCursor;
+    if (!next || next.trim().length === 0 || cursorStack.includes(next)) return;
+    setSelectedId(null);
+    setCursorStack([...cursorStack, next]);
+  }
+
+  function goPrevious() {
+    if (pageState.kind === "loading" || cursorStack.length === 0) return;
+    setSelectedId(null);
+    setCursorStack(cursorStack.slice(0, -1));
   }
 
   useLayoutEffect(() => {
     const controller = new AbortController();
     setPageState({ kind: "loading" });
     const filters: ClientFilters = { ...DEFAULT_FILTERS, q: submitted };
-    void inventory.listClients(clientQuery(filters, null, DEFAULT_PAGE_SIZE), {
+    void inventory.listClients(clientQuery(filters, cursor, DEFAULT_PAGE_SIZE), {
       scopeRevision: session.scopeRevision,
       signal: controller.signal,
     }).then(result => {
@@ -99,7 +126,7 @@ function WorkspaceBody({ inventory, session, duty, sessionRevision, sessionExpir
       }
     });
     return () => controller.abort();
-  }, [inventory, onRefresh, reloadVersion, session.scopeRevision, submitted]);
+  }, [cursor, inventory, onRefresh, pageVersion, reloadVersion, session.scopeRevision, submitted]);
 
   useLayoutEffect(() => {
     if (!selectedId || !canControl) {
@@ -133,6 +160,13 @@ function WorkspaceBody({ inventory, session, duty, sessionRevision, sessionExpir
 
   const rows: readonly DeviceRow[] = pageState.kind === "ready" ? pageState.page.items : [];
   const total = pageState.kind === "ready" ? pageState.page.total : 0;
+  const totalPages = pageState.kind === "ready"
+    ? Math.max(1, Math.ceil(total / DEFAULT_PAGE_SIZE)) : null;
+  const nextCursor = pageState.kind === "ready" ? pageState.page.nextCursor : null;
+  const loading = pageState.kind === "loading";
+  const canGoPrevious = !loading && cursorStack.length > 0;
+  const canGoNext = !loading && pageState.kind === "ready" && nextCursor !== null
+    && nextCursor.trim().length > 0 && !cursorStack.includes(nextCursor);
   const heading = duty === "admin" ? "조직 관리" : "내 담당 기기";
 
   return (
@@ -166,8 +200,8 @@ function WorkspaceBody({ inventory, session, duty, sessionRevision, sessionExpir
             </div>
             <form className="org-devices__search" role="search" aria-label="기기 검색" onSubmit={event => {
               event.preventDefault();
-              setSelectedId(null);
               setSubmitted(input.trim());
+              resetPaging();
             }}>
               <label className="org-devices__field">
                 기기 이름 또는 ID 검색
@@ -176,7 +210,7 @@ function WorkspaceBody({ inventory, session, duty, sessionRevision, sessionExpir
               </label>
               <button type="submit" className="org-button" data-testid="scoped-submit">검색</button>
               <button type="button" className="org-button" data-testid="scoped-reload"
-                onClick={() => { setSelectedId(null); refreshAll(); }}>다시 불러오기</button>
+                onClick={() => { refreshAll(); }}>다시 불러오기</button>
             </form>
             <p className="org-devices__status" data-testid="scoped-status"
               data-state={pageState.kind === "ready" ? "ready" : pageState.kind}
@@ -189,6 +223,16 @@ function WorkspaceBody({ inventory, session, duty, sessionRevision, sessionExpir
               {pageErrorText(pageState.error)}{" "}
               <button type="button" className="org-button" onClick={refreshAll}>다시 시도</button>
             </p>}
+            <nav className="org-workspace__pager" aria-label="기기 목록 페이지">
+              <button type="button" className="org-button" data-testid="workspace-page-prev"
+                disabled={!canGoPrevious} onClick={goPrevious}>이전</button>
+              <span aria-live="polite">
+                {pageNumber}{totalPages !== null ? ` / ${totalPages}` : ""}
+              </span>
+              <button type="button" className="org-button" data-testid="workspace-page-next"
+                disabled={!canGoNext} onClick={goNext}>다음</button>
+            </nav>
+            {pageState.kind === "ready" && <LiveReportSummary page={pageState.page} />}
             {rows.length > 0 && <ul className="org-devices__list" role="list">
               {rows.map(row => <li key={row.id} className="org-devices__row" data-testid={`scoped-row-${row.id}`}>
                 <div className="org-devices__identity"><strong>{row.name}</strong><span>ID {row.id}</span></div>
@@ -196,6 +240,7 @@ function WorkspaceBody({ inventory, session, duty, sessionRevision, sessionExpir
                   <span>사업장 {row.site.label}</span>
                   <span>그룹 {row.group?.label ?? "-"}</span>
                 </div>
+                <LiveDeviceStatus row={row} />
                 {canControl && <button type="button" className="org-button" data-testid={`scoped-open-${row.id}`}
                   aria-label={`보고 제어 · ${row.name} (${row.id})`}
                   onClick={() => setSelectedId(row.id)}>보고 제어</button>}
