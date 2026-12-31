@@ -27,12 +27,15 @@ const pointerEvents = [
 // Button 2 is the pen barrel; releasing it while contact remains is a move,
 // not the end of the stroke. Some hosts also report a contact lift as a move
 // carrying only non-contact buttons with the tip (0) or eraser (5) released.
+// Pointer Events specifies button -1 for every pointermove, so a contactless
+// move with no button change is also a lift and must end the stroke as "up"
+// rather than falling through to invalid-sample cancellation.
 function endsContact(event: PointerEvent): boolean {
   if (event.type === "pointercancel") return true;
   const contact = (event.buttons & stylusContactButtons) !== 0;
   if (event.type === "pointerup") return !contact || event.button !== 2;
   return event.type === "pointermove" && !contact
-    && (event.button === 0 || event.button === 5);
+    && (event.button === -1 || event.button === 0 || event.button === 5);
 }
 
 // Lifting the tip or eraser can leave the barrel (2) pressed. The pointer is
