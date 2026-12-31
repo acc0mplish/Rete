@@ -12,7 +12,6 @@ import {
   bindConnectedProviders,
   installSessionProviderRegistration,
 } from "../../src/lib/session-provider-entry.ts";
-import { createSessionFileDropBinding } from "../../src/lib/session-file-drop-provider.ts";
 import { createSessionProviderRegistry } from "../../src/lib/session-provider-registry.ts";
 import { store } from "../../src/lib/store.ts";
 import "../../src/styles.css";
@@ -20,18 +19,8 @@ import "../../src/glass.css";
 import "../../src/home.css";
 
 const noop = () => {};
-const listeners = new Set();
-const channel = {};
-let grant;
+const channel = { sid: 1 };
 let stagedPath;
-
-const uploadAuthorization = {
-  getSnapshot: () => grant,
-  subscribe(changed) {
-    listeners.add(changed);
-    return () => { listeners.delete(changed); };
-  },
-};
 
 function generatedSession(epoch) {
   const media = {
@@ -45,10 +34,11 @@ function generatedSession(epoch) {
     dispose: noop,
   };
   const link = {
+    kind: "web",
     transportEpoch: 1,
     connected: true,
     disposed: false,
-    chans: new Map([[1, { sid: 1 }]]),
+    chans: new Map([[1, channel]]),
     local: [],
     view: () => media,
     command: async () => {},
@@ -69,6 +59,7 @@ function generatedSession(epoch) {
       stagedPath = args.items[0].path;
     },
   };
+  link.sessionProviders = ConsoleLink.prototype.sessionProviders.bind(link);
   const session = new RemoteSession(
     { server: "synthetic", link },
     "123456",
@@ -82,6 +73,7 @@ function generatedSession(epoch) {
     qualityHello: true,
     qualityConnectionId: epoch,
     viewOnlyLocked: false,
+    stats: { ...session.stats, direct: true },
   });
   return session;
 }
@@ -92,43 +84,16 @@ store.add(session);
 const registry = createSessionProviderRegistry(store);
 installSessionProviderRegistration(registry.register);
 
-function currentPin() {
-  return {
-    session,
-    channel,
-    sid: session.sid,
-    qualityConnection: session.qualityConnection,
-    transportEpoch: session.transportEpoch,
-  };
-}
-
 session.clipboardSync = true;
-session.link.sessionProviders = () => ({
-  fileDrop: createSessionFileDropBinding({
-    session,
-    channel,
-    uploadAuthorization,
-    clipboardFilesNegotiation: {
-      getSnapshot: () => ({
-        ...currentPin(),
-        platform: "web",
-        negotiated: { independent: true, clipboard: true },
-      }),
-      subscribe: () => noop,
-    },
-  }),
-});
 bindConnectedProviders(session, session.link);
 
 window.allow = (flag) => {
-  grant = flag ? {
-    ...currentPin(),
-    authorized: true,
-    route: "direct",
-    filePolicy: "allow",
-    directions: { upload: true, download: false },
-  } : undefined;
-  for (const listener of [...listeners]) listener();
+  const allowed = flag === true;
+  session.onEvent({
+    type: "fileTransfer",
+    filesManager: allowed,
+    clipboardFiles: allowed,
+  });
 };
 
 window.drop = () => {

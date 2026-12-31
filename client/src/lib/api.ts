@@ -730,6 +730,8 @@ export type SessionEvent =
   | { type: "rumble"; pad: number; large: number; small: number }
   /** 被控端复制了文件（只有网页版会收到；桌面版直接放进本机剪贴板）：要内容时用 remoteList / remoteRead 取 */
   | { type: "clipboardFiles"; clip: number; items: FileEntry[] }
+  /** Host file-transfer capabilities for this connection; missing means both modules are denied. */
+  | { type: "fileTransfer"; filesManager: boolean; clipboardFiles: boolean }
   /** 剪贴板里的文件传不了（被控端那边的、这边的）：哪个文件、为什么 */
   | { type: "fileError"; name: string; error: FileError }
   /** 新标签可以接回的终端，只包含属于本控制端且已断开的终端。 */

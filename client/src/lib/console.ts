@@ -26,6 +26,14 @@ import type {
 import { validControlCode } from "./connection-form";
 import { FILE_ERRORS } from "./file-protocol";
 import type { LocalFiles } from "./files";
+import type { SessionProviderSet, SessionProviderSource } from "./session-provider-entry.ts";
+import {
+  createSessionFileDropBinding,
+  type SessionClipboardFilesNegotiation,
+  type SessionClipboardFilesNegotiationSource,
+  type SessionFileUploadAuthority,
+  type SessionFileUploadAuthorization,
+} from "./session-file-drop-provider.ts";
 
 /** 读文件时抛出来的东西变成 FileError（不认识的当作读不了） */
 function fileError(e: unknown): FileError {
@@ -162,6 +170,113 @@ export class ConsoleLink {
   /** 在等的被控端的文件的一块 */
   private reads = new Map<number, { resolve: (d: Uint8Array) => void; reject: (e: FileError) => void; timer: ReturnType<typeof setTimeout> }>();
   private nextRead = 1;
+
+  /**
+   * Trusted provider source for one live desktop session. File-drop grants stay
+   * pinned to the exact channel and connection identity captured here, and read
+   * only the host-reported fileTransfer event on that session.
+   */
+  sessionProviders(session: Parameters<SessionProviderSource>[0]): SessionProviderSet | null {
+    try {
+      const kind = (session as { kind?: unknown }).kind;
+      if (kind !== undefined && kind !== null && kind !== "desktop") return null;
+      if (session.state !== "live") return null;
+      const mode = (session as { mode?: unknown }).mode;
+      if (mode !== undefined && mode !== "desktop") return null;
+      const sid = session.sid;
+      if (typeof sid !== "number" || !Number.isSafeInteger(sid) || sid < 0) return null;
+
+      // Capture the exact channel object registered for this session SID.
+      let entry: { key: number; chan: Chan } | undefined;
+      for (const [key, chan] of this.chans) {
+        if (chan && chan.sid === sid) { entry = { key, chan }; break; }
+      }
+      if (!entry) return null;
+      const channel = entry.chan;
+      const chanKey = entry.key;
+      const qualityConnection = session.qualityConnection;
+      const transportEpoch = session.transportEpoch;
+      const platform: SessionClipboardFilesNegotiation["platform"] =
+        (this as { kind?: unknown }).kind === "web" ? "web" : "desktop";
+
+      const live = (): {
+        sid: number;
+        qualityConnection: number;
+        transportEpoch: number;
+        state: { filesManager: boolean; clipboardFiles: boolean };
+      } | null => {
+        try {
+          const currentKind = (session as { kind?: unknown }).kind;
+          if (currentKind !== undefined && currentKind !== null && currentKind !== "desktop") return null;
+          const currentMode = (session as { mode?: unknown }).mode;
+          if (currentMode !== undefined && currentMode !== "desktop") return null;
+          if (session.state !== "live" || session.closedReason != null) return null;
+          if (typeof sid !== "number" || !Number.isSafeInteger(sid) || sid < 0) return null;
+          if (typeof qualityConnection !== "number" || !Number.isSafeInteger(qualityConnection) || qualityConnection < 0) return null;
+          if (typeof transportEpoch !== "number" || !Number.isSafeInteger(transportEpoch) || transportEpoch < 0) return null;
+          if (session.sid !== sid || session.qualityConnection !== qualityConnection ||
+              session.transportEpoch !== transportEpoch) return null;
+          if (this.chans.get(chanKey) !== channel || channel.sid !== sid) return null;
+          const state = session.fileTransfer;
+          if (!state || typeof state.filesManager !== "boolean" || typeof state.clipboardFiles !== "boolean") return null;
+          return { sid, qualityConnection, transportEpoch, state };
+        } catch {
+          return null;
+        }
+      };
+
+      const uploadAuthorization: SessionFileUploadAuthority = {
+        getSnapshot: (): SessionFileUploadAuthorization | undefined => {
+          const current = live();
+          if (!current) return undefined;
+          const allowed = current.state.filesManager === true;
+          return {
+            session,
+            channel,
+            sid: current.sid,
+            qualityConnection: current.qualityConnection,
+            transportEpoch: current.transportEpoch,
+            authorized: allowed,
+            route: session.stats?.direct === true ? "direct" : "relay",
+            filePolicy: allowed ? "allow" : "deny",
+            directions: { upload: allowed, download: allowed },
+          };
+        },
+        subscribe: (listener) => session.subscribe(listener),
+      };
+
+      const clipboardFilesNegotiation: SessionClipboardFilesNegotiationSource = {
+        getSnapshot: (): SessionClipboardFilesNegotiation | undefined => {
+          const current = live();
+          if (!current) return undefined;
+          return {
+            session,
+            channel,
+            sid: current.sid,
+            qualityConnection: current.qualityConnection,
+            transportEpoch: current.transportEpoch,
+            platform,
+            negotiated: {
+              independent: current.state.filesManager === true,
+              clipboard: current.state.clipboardFiles === true,
+            },
+          };
+        },
+        subscribe: (listener) => session.subscribe(listener),
+      };
+
+      return {
+        fileDrop: createSessionFileDropBinding({
+          session,
+          channel,
+          uploadAuthorization,
+          clipboardFilesNegotiation,
+        }),
+      };
+    } catch {
+      return null;
+    }
+  }
 
   /** `url`：控制端服务的 WebSocket 地址（每次连接前取一次） */
   constructor(url: () => Promise<string>) {

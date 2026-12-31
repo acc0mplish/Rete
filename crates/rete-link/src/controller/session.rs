@@ -47,6 +47,10 @@ const HOST_TIMEOUT: Duration = Duration::from_secs(20);
 const ACK_REPEAT: Duration = Duration::from_millis(30);
 const ACK_REPEATS: u8 = 3;
 
+/// Deterministic request_id for host-issued file transfer policy notices.
+/// Shared with crates/rete-link/src/host/session.rs.
+pub(crate) const FILE_TRANSFER_REQUEST_ID: [u8; 16] = [0x46; 16];
+
 /// 发给被控端的控制数据报：每秒的 Ping、画面确认（`ControllerDatagram`）。丢了的确认怎么补见 [`AckState`]，
 /// 画面的每一路各补各的
 pub(super) struct Feedback {
@@ -323,6 +327,12 @@ pub enum SessionEvent {
     FileError {
         name: String,
         error: FileError,
+    },
+    /// Host-issued file transfer policy: `true` means uploads are allowed for that
+    /// module, `false` means denied, pending, or unknown. Defaults to both `false`.
+    FileTransfer {
+        files_manager: bool,
+        clipboard_files: bool,
     },
     /// 被控端现在能不能接本机的麦克风（见 [`super`] 的"麦克风"）：会话开始时一次，之后有变化再来。
     /// 被控端不支持（版本旧）时不会有。`detail`：出错时给排查问题用的技术信息（英文）
@@ -714,6 +724,53 @@ fn media_camera_extension_id() -> Option<u16> {
     rete_module::manifest::catalog::extension_id("media.camera")
 }
 
+fn files_manager_extension_id() -> Option<u16> {
+    rete_module::manifest::catalog::extension_id("files.manager")
+}
+
+fn clipboard_files_extension_id() -> Option<u16> {
+    rete_module::manifest::catalog::extension_id("clipboard.files")
+}
+
+/// Tracks host-issued file transfer upload approvals for one session.
+/// Both flags start false and change only from host approval notices.
+#[derive(Default)]
+struct FileTransferApprovals {
+    files_manager: bool,
+    clipboard_files: bool,
+}
+
+impl FileTransferApprovals {
+    /// Applies one host approval notice and returns the UI event when either
+    /// upload approval bit changed.
+    fn handle(
+        &mut self,
+        notice: &rete_proto::session::ApprovalNotice,
+    ) -> Option<SessionEvent> {
+        if notice.request_id != FILE_TRANSFER_REQUEST_ID {
+            return None;
+        }
+        let allowed = notice.state == 1;
+        if Some(notice.extension_id) == files_manager_extension_id() {
+            if self.files_manager == allowed {
+                return None;
+            }
+            self.files_manager = allowed;
+        } else if Some(notice.extension_id) == clipboard_files_extension_id() {
+            if self.clipboard_files == allowed {
+                return None;
+            }
+            self.clipboard_files = allowed;
+        } else {
+            return None;
+        }
+        Some(SessionEvent::FileTransfer {
+            files_manager: self.files_manager,
+            clipboard_files: self.clipboard_files,
+        })
+    }
+}
+
 /// Manifest-declared datagram rate cap for `media.mic`, in datagrams per second.
 fn media_mic_datagram_rate_cap() -> Option<u32> {
     rete_module::manifest::catalog::max_datagram_rate_per_sec("media.mic")
@@ -875,6 +932,7 @@ pub(super) async fn run(
         let mut cursor = super::cursor::CursorReceiver::default();
         // 没有选路通知的被控端只能按帧推断。收到首次通知后，旧路的在途帧（包括其他屏）不能再改选路。
         let mut path_announced = false;
+        let mut file_transfer_approvals = FileTransferApprovals::default();
         // 每个终端被拆开的半个 UTF-8 字符（见 utf8_chunk）
         let mut partial: std::collections::HashMap<u32, Vec<u8>> = Default::default();
         loop {
@@ -1279,9 +1337,13 @@ pub(super) async fn run(
                         camera.request(0);
                     }
                 }
+                HostMsg::ApprovalNotice(notice) => {
+                    if let Some(event) = file_transfer_approvals.handle(&notice) {
+                        let _ = out.event(event);
+                    }
+                }
                 HostMsg::ModuleBulk(_)
                 | HostMsg::CapabilityUpdate(_)
-                | HostMsg::ApprovalNotice(_)
                 | HostMsg::ApprovalCancel(_) => {}
             }
         }
@@ -1974,5 +2036,69 @@ mod tests {
         let recovered = (0..150).filter(|_| limiter.allow(recovered_at)).count();
         assert_eq!(recovered, cap as usize);
         assert!(!limiter.allow(recovered_at));
+    }
+
+    fn file_transfer_notice(extension_id: u16, state: u8) -> rete_proto::session::ApprovalNotice {
+        rete_proto::session::ApprovalNotice {
+            request_id: FILE_TRANSFER_REQUEST_ID,
+            extension_id,
+            subsession_id: 0,
+            approval_generation: 1,
+            terminal_id: 0,
+            state,
+        }
+    }
+
+    /// Host file transfer notices drive the UI-only FileTransfer event:
+    /// approvals emit true, and states 0/2/3 revoke.
+    #[test]
+    fn file_transfer_notices_emit_events_only_when_state_changes() {
+        use serde_json::json;
+
+        let mut other_request = file_transfer_notice(1003, 1);
+        other_request.request_id = [7; 16];
+        let mut approvals = FileTransferApprovals::default();
+        assert!(approvals.handle(&other_request).is_none());
+        assert!(approvals.handle(&file_transfer_notice(999, 1)).is_none());
+
+        // Both flags default to false; pending (0) on the initial pair is silent.
+        assert!(approvals.handle(&file_transfer_notice(1003, 0)).is_none());
+        assert!(approvals.handle(&file_transfer_notice(11, 0)).is_none());
+
+        let event = approvals
+            .handle(&file_transfer_notice(1003, 1))
+            .expect("files.manager approval emits an event");
+        assert_eq!(
+            serde_json::to_value(event).unwrap(),
+            json!({"type": "fileTransfer", "filesManager": true, "clipboardFiles": false})
+        );
+        assert!(approvals.handle(&file_transfer_notice(1003, 1)).is_none());
+
+        let event = approvals
+            .handle(&file_transfer_notice(11, 1))
+            .expect("clipboard.files approval emits an event");
+        assert_eq!(
+            serde_json::to_value(event).unwrap(),
+            json!({"type": "fileTransfer", "filesManager": true, "clipboardFiles": true})
+        );
+
+        for (extension_id, field) in [(11, "clipboardFiles"), (1003, "filesManager")] {
+            for revoke in [0u8, 2, 3] {
+                let mut approvals = FileTransferApprovals::default();
+                let issue = approvals
+                    .handle(&file_transfer_notice(extension_id, 1))
+                    .expect("approval emits an event");
+                assert_eq!(serde_json::to_value(issue).unwrap()[field], json!(true));
+                assert!(approvals.handle(&file_transfer_notice(extension_id, 1)).is_none());
+
+                let event = approvals
+                    .handle(&file_transfer_notice(extension_id, revoke))
+                    .expect("revocation emits an event");
+                let value = serde_json::to_value(event).unwrap();
+                assert_eq!(value["type"], "fileTransfer");
+                assert_eq!(value[field], json!(false), "state {revoke} must revoke");
+                assert!(approvals.handle(&file_transfer_notice(extension_id, revoke)).is_none());
+            }
+        }
     }
 }

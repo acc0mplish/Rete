@@ -50,9 +50,9 @@ async fn delayed_file_grant_requires_original_live_clipboard() {
         h.settle().await;
         let (offer, mut peer) = test_remote_offer(71).await;
         h.to_host.send(Request::ClipboardFiles(offer)).await.unwrap();
-        let messages = h.until(|m| matches!(m, HostMsg::ApprovalNotice(_))).await;
+        let messages = h.until(|m| matches!(m, HostMsg::ApprovalNotice(n) if n.request_id != FILE_TRANSFER_REQUEST_ID && n.state == 0)).await;
         let id = messages.iter().find_map(|m| match m {
-            HostMsg::ApprovalNotice(n) if n.state == 0 => Some(n.request_id),
+            HostMsg::ApprovalNotice(n) if n.request_id != FILE_TRANSFER_REQUEST_ID && n.state == 0 => Some(n.request_id),
             _ => None,
         }).expect("pending approval");
         assert!(!has_file_ready(&mut peer, 71));
@@ -81,7 +81,7 @@ async fn delayed_file_grant_requires_original_live_clipboard() {
         });
         let approved = matches!(case, Plain | Current);
         let messages = h.until(|m| match m {
-            HostMsg::ApprovalNotice(_) => approved,
+            HostMsg::ApprovalNotice(n) if n.request_id != FILE_TRANSFER_REQUEST_ID => approved,
             HostMsg::ModuleRefusal(_) => !approved,
             _ => false,
         }).await;

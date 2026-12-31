@@ -109,6 +109,8 @@ declare const __RETE_OTP_POLICY__: unknown;
 /** waiting = 对方掉线了，等它重新上线（服务器会通知，见 hostOnline） */
 export type SessionState = "connecting" | "live" | "reconnecting" | "waiting" | "closed";
 export type DesktopMode = "desktop" | "viewOnly" | "application" | "extension";
+/** Host-reported file-transfer approval for the current connection; missing event denies both. */
+export type FileTransferState = Readonly<{ filesManager: boolean; clipboardFiles: boolean }>;
 type VideoMode = "active" | "background" | "paused";
 
 type QualityReports = {
@@ -309,6 +311,14 @@ export class RemoteSession implements GamepadTarget {
 
   private qualityReports: QualityReports | null = null;
   private nativeQualityReports: QualityReports | null = null;
+  /** Host file-transfer approval; cleared whenever the connection identity resets. */
+  private fileTransferState: FileTransferState | null = null;
+
+  /** Latest host file-transfer approval snapshot, or null when none was reported for this connection. */
+  get fileTransfer(): FileTransferState | null {
+    const state = this.fileTransferState;
+    return state ? { filesManager: state.filesManager, clipboardFiles: state.clipboardFiles } : null;
+  }
 
   get qualityEvidence(): QualityReports & { videoMode: VideoMode } {
     const reports = this.qualityReports;
@@ -961,6 +971,7 @@ export class RemoteSession implements GamepadTarget {
       if (!this.attempt.accepts(gen) || this.disposed) return;
       this.invalidateFrameRates();
       this.qualityReports = null;
+      this.fileTransferState = null;
       throw e;
     } finally {
       this.attempt.finish(gen);
@@ -1198,6 +1209,7 @@ export class RemoteSession implements GamepadTarget {
     switch (ev.type) {
       case "hello": {
         const newConnection = this.state !== "live";
+        if (newConnection) this.fileTransferState = null;
         this.qualityHello = true;
         if (this.qualityReports) this.qualityReports.hostCodecs = ev.codecs?.slice();
         this.state = "live";
@@ -1386,6 +1398,11 @@ export class RemoteSession implements GamepadTarget {
       case "fileError":
         this.notice = { kind: "fileError", name: ev.name, error: ev.error };
         break;
+      case "fileTransfer": {
+        if (typeof ev.filesManager !== "boolean" || typeof ev.clipboardFiles !== "boolean") return;
+        this.fileTransferState = { filesManager: ev.filesManager, clipboardFiles: ev.clipboardFiles };
+        break;
+      }
       case "notice": {
         const n = ev.notice;
         if (this.viewOnly && n.kind === "missingPermissions" && n.input && !n.screen) return;
@@ -2708,6 +2725,7 @@ export class RemoteSession implements GamepadTarget {
   }
 
   private clearQualityConnection() {
+    this.fileTransferState = null;
     this.invalidateFrameRates(false);
     this.rateBoundary = undefined;
     this.qualityConnectionId = null;
