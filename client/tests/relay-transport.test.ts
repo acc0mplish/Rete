@@ -59,15 +59,28 @@ after(async () => {
 
 test("transport fixture matches the native scheme rejection exactly", () => {
   const rust = readFileSync(new URL("../../crates/rete-link/src/net.rs", import.meta.url), "utf8");
+  const nativeDetail = "전송 방식이 포함된 중계 주소는 지원하지 않습니다. TCP 443 전용 모드는 tcp443://호스트:443 형식으로 입력하세요. UDP가 허용된 환경에서 중계 주소를 호스트:포트 형식으로 입력하세요.";
+  const guidance = rust.match(/^const UNSUPPORTED_SCHEME_GUIDANCE: &str = "(.*)";$/m);
+  assert.equal(guidance?.[1], nativeDetail, "native unsupported scheme guidance differs from the client fixture");
+
   const source = rust.split("\n").map((line) => line.trim()).join("\n");
-  const rejection = [
-    'if cfg.server.contains("://") {',
-    "return Err(Problem::Failed {",
-    `detail: ${JSON.stringify(detail)}.into(),`,
-    "});",
-    "}",
-  ].join("\n");
-  assert.ok(source.includes(rejection), "relay transport fixture differs from the Rust scheme rejection");
+  const parseStart = source.indexOf("fn parse(server: &str) -> std::result::Result<Self, String> {");
+  const parseEnd = source.indexOf("fn address<'a>(self, server: &'a str) -> &'a str {");
+  assert.ok(parseStart >= 0 && parseEnd > parseStart, "Transport::parse not found in native source");
+  const parse = source.slice(parseStart, parseEnd);
+  assert.ok(parse.includes("server.strip_prefix(TCP443_PREFIX)"), "Transport::parse lost explicit tcp443 support");
+  assert.ok(
+    parse.includes([
+      'if server.contains("://") {',
+      "return Err(UNSUPPORTED_SCHEME_GUIDANCE.to_string());",
+      "}",
+    ].join("\n")),
+    "Transport::parse no longer rejects unsupported schemes with UNSUPPORTED_SCHEME_GUIDANCE",
+  );
+  assert.equal(
+    diagnostics.relayDiagnosis({ kind: "failed", detail: nativeDetail }),
+    "transport",
+  );
 });
 
 test("only the exact failed detail receives transport guidance and leaves no relay failure", () => {

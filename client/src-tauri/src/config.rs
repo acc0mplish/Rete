@@ -556,6 +556,31 @@ static LINK: LazyLock<watch::Sender<Arc<LinkConfig>>> = LazyLock::new(|| {
 
 fn new_link(server: &str, fp: &str) -> Arc<LinkConfig> {
     let (name, os) = crate::sysinfo::host_identity();
+    // A tcp443:// relay must never fall back to first-use trust. A manually
+    // edited config with an empty or invalid fingerprint stays unpinned with an
+    // inert in-memory store: net::connect_signal rejects tcp443:// while
+    // !pinned() before DNS or any store access.
+    if is_tcp443(server) {
+        let trust = match parse_fingerprint(fp) {
+            Ok(Some(fp)) => Trust::Pinned(fp),
+            Ok(None) => {
+                error!(
+                    "config.toml: tcp443:// server needs an explicit fingerprint, refusing to connect"
+                );
+                Trust::FirstUse(Arc::new(MemoryTrust::default()))
+            }
+            Err(e) => {
+                error!("config.toml: invalid server_fp ({e:#}), refusing to connect");
+                Trust::FirstUse(Arc::new(MemoryTrust::default()))
+            }
+        };
+        return Arc::new(LinkConfig {
+            server: server.to_string(),
+            trust,
+            name,
+            os,
+        });
+    }
     Arc::new(
         LinkConfig::new(server, fp, name.clone(), os.clone())
             .map(|l| l.with_store(Arc::new(FileTrust::default())))
@@ -599,9 +624,13 @@ impl ServerChoice {
     pub fn new(server: &str, fingerprint: &str) -> Result<Self> {
         let server = server.trim();
         check_server(server)?;
-        let fingerprint = parse_fingerprint(fingerprint)?
-            .map(|fp| format_fingerprint(&fp))
-            .unwrap_or_default();
+        let parsed = parse_fingerprint(fingerprint)?;
+        // tcp443:// is TCP 443 only and requires an explicitly pinned certificate
+        // (no first-use trust and no fallback to UDP).
+        if is_tcp443(server) && parsed.is_none() {
+            bail!("a tcp443:// server requires a nonempty certificate fingerprint");
+        }
+        let fingerprint = parsed.map(|fp| format_fingerprint(&fp)).unwrap_or_default();
         Ok(Self {
             server: server.to_string(),
             fingerprint,
@@ -620,9 +649,27 @@ impl ServerChoice {
     }
 }
 
+fn is_tcp443(s: &str) -> bool {
+    s.starts_with("tcp443://")
+}
+
 /// 服务器地址要写成 `host:port`：端口 1~65535，主机名里不能有空白，IPv6 地址写在方括号里
 /// （和 Android 的设置、控制台的 `validServer` 一样）
 fn check_server(s: &str) -> Result<()> {
+    if let Some(rest) = s.strip_prefix("tcp443://") {
+        let exact_port = rest
+            .rsplit_once(':')
+            .is_some_and(|(_, port)| port == "443");
+        if !exact_port || !valid_stored_relay_address(rest) {
+            bail!(
+                "a tcp443:// server address must be tcp443://host:443 (bracket IPv6 literals), got {s:?}"
+            );
+        }
+        return Ok(());
+    }
+    if s.contains("://") {
+        bail!("unsupported server address scheme, only tcp443:// is accepted, got {s:?}");
+    }
     let Some((host, port)) = s.rsplit_once(':') else {
         bail!("the server address must be host:port, got {s:?}");
     };
@@ -2983,6 +3030,92 @@ mod tests {
         assert!(ServerChoice::new("relay:4433", ":").is_err());
         assert!(ServerChoice::new("relay:4433", " \t::\r\n").is_err());
         assert!(ServerChoice::new("relay", "").is_err());
+    }
+
+    #[test]
+    fn tcp443_server_choice_requires_pin_and_exact_address() {
+        let fp = "cd".repeat(32);
+        let pin = ["CD"; 32].join(":");
+        let choice = ServerChoice::new(" tcp443://relay.example.com:443 ", &pin).unwrap();
+        assert_eq!(choice.server, "tcp443://relay.example.com:443");
+        assert_eq!(choice.fingerprint, fp);
+        for ok in [
+            "tcp443://Relay-2.example.com.:443",
+            "tcp443://192.0.2.1:443",
+            "tcp443://[2001:db8::1]:443",
+            "tcp443://[fe80::1%en0]:443",
+        ] {
+            assert!(ServerChoice::new(ok, &fp).is_ok(), "{ok}");
+        }
+        for bad in [
+            "tcp443://",
+            "tcp443://:443",
+            "tcp443://relay.example.com",
+            "tcp443://relay.example.com:80",
+            "tcp443://relay.example.com:4430",
+            "tcp443://relay.example.com:0443",
+            "tcp443://relay.example.com:443/",
+            "tcp443://relay..example.com:443",
+            "tcp443://-relay.example.com:443",
+            "tcp443://2001:db8::1:443",
+            "tcp443://user@relay.example.com:443",
+            "TCP443://relay.example.com:443",
+            "udp://relay.example.com:4433",
+        ] {
+            assert!(ServerChoice::new(bad, &fp).is_err(), "{bad}");
+        }
+        for empty in ["", " \t\r\n"] {
+            assert!(
+                ServerChoice::new("tcp443://relay.example.com:443", empty).is_err(),
+                "{empty:?}"
+            );
+        }
+        assert!(ServerChoice::new("tcp443://relay.example.com:443", "abcd").is_err());
+        // UDP addresses keep the legacy optional fingerprint.
+        let udp = ServerChoice::new(" relay.example.com:7383 ", " \t").unwrap();
+        assert_eq!(udp.server, "relay.example.com:7383");
+        assert_eq!(udp.fingerprint, "");
+    }
+
+    #[test]
+    fn tcp443_primary_roundtrips_and_never_selects_tofu() {
+        let fp = "ab".repeat(32);
+        let choice = ServerChoice::new("tcp443://relay.example.com:443", &fp).unwrap();
+        let mut doc: DocumentMut = template().parse().unwrap();
+        put_server(&mut doc, &choice);
+        let text = doc.to_string();
+        let saved = parse(&text).unwrap();
+        assert_eq!(saved.server, "tcp443://relay.example.com:443");
+        assert_eq!(
+            parse_fingerprint(&saved.server_fp).unwrap(),
+            Some([0xab; 32])
+        );
+        let again = parse(&regenerate(Some(&text)).unwrap().to_string()).unwrap();
+        assert_eq!(
+            (again.server.as_str(), again.server_fp.as_str()),
+            (saved.server.as_str(), saved.server_fp.as_str())
+        );
+        let link = new_link(&saved.server, &saved.server_fp);
+        assert_eq!(link.server, "tcp443://relay.example.com:443");
+        assert!(link.pinned());
+        // A hand-edited tcp443 primary with no pin stays unpinned; the tcp443
+        // gate in net::connect_signal refuses it before any store access.
+        let bare = new_link("tcp443://relay.example.com:443", "");
+        assert!(!bare.pinned());
+        assert!(matches!(bare.trust, Trust::FirstUse(_)));
+        assert_eq!(ServerChoice::of(&bare).fingerprint, "");
+        assert_eq!(ServerChoice::of(&bare).server, "tcp443://relay.example.com:443");
+        // A malformed pin is likewise unpinned, with no fingerprint reported.
+        let bad = new_link("tcp443://relay.example.com:443", "not-a-fingerprint");
+        assert!(!bad.pinned());
+        assert!(matches!(bad.trust, Trust::FirstUse(_)));
+        assert_eq!(ServerChoice::of(&bad).fingerprint, "");
+        assert_eq!(ServerChoice::of(&bad).server, "tcp443://relay.example.com:443");
+        // Legacy UDP without a pin still uses first-use trust.
+        assert!(matches!(
+            new_link("relay.example.com:7383", "").trust,
+            Trust::FirstUse(_)
+        ));
     }
 
     /// 控制台里改的服务器设置：写在开头的设置里、带说明，读得回来；再改只改值；改回编译进程序的就去掉这一项，

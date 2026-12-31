@@ -85,6 +85,8 @@ pub mod standalone;
 pub mod tasks;
 #[cfg(feature = "client")]
 pub mod transport;
+#[cfg(feature = "tcp443")]
+pub mod tcp443;
 pub mod udp;
 #[cfg(feature = "usb-serial-preview")]
 pub mod usb;

@@ -1,17 +1,26 @@
 import type { Problem } from "./api";
 import type { OverlayPath, Symptom } from "./private-relay.ts";
 import { relayCompatibility, type RelayCompatibilityObservation } from "./relay-compatibility.ts";
-import { hasRelayUrlParts, validServer } from "./server-config.ts";
+import { hasRelayUrlParts, isTcp443Address, validServer } from "./server-config.ts";
 
 const UNSUPPORTED_RELAY_TRANSPORT_DETAIL =
   "전송 방식이 포함된 중계 주소는 지원하지 않습니다. TCP 443 전용 모드는 호환성 검토 전까지 사용할 수 없습니다. UDP가 허용된 환경에서 중계 주소를 호스트:포트 형식으로 입력하세요.";
+const UNSUPPORTED_RELAY_TRANSPORT_PREFIX =
+  "전송 방식이 포함된 중계 주소는 지원하지 않습니다.";
+
+/** Accepts the legacy exact error and newer errors with the same leading sentence (but not legacy text with junk appended). */
+function isUnsupportedRelayTransport(detail: string): boolean {
+  if (detail === UNSUPPORTED_RELAY_TRANSPORT_DETAIL) return true;
+  return detail.startsWith(UNSUPPORTED_RELAY_TRANSPORT_PREFIX)
+    && !detail.startsWith(UNSUPPORTED_RELAY_TRANSPORT_DETAIL);
+}
 
 export function relayDiagnosis(
   problem: Problem | null | undefined,
 ): "dns" | "udp" | "trust" | "version" | "response" | "lost" | "transport" | "unknown" | null {
   switch (problem?.kind) {
     case "failed":
-      return problem.detail === UNSUPPORTED_RELAY_TRANSPORT_DETAIL ? "transport" : null;
+      return isUnsupportedRelayTransport(problem.detail) ? "transport" : null;
     case "certMismatch":
       return "trust";
     case "incompatible":
@@ -25,9 +34,13 @@ export function relayDiagnosis(
       if (detail.startsWith("중계 UDP/QUIC 연결 시간 초과 (")) return "udp";
       if (
         detail.startsWith("중계 인증서를 확인할 수 없습니다 (") ||
-        detail.startsWith("중계 QUIC/TLS 보안 연결 실패.")
+        detail.startsWith("중계 QUIC/TLS 보안 연결 실패.") ||
+        detail.startsWith("중계 TCP/QUIC/TLS 보안 연결 실패.")
       ) return "trust";
-      if (detail.startsWith("중계 QUIC 연결 후 Rete 응답 시간 초과.")) return "response";
+      if (
+        detail.startsWith("중계 QUIC 연결 후 Rete 응답 시간 초과.") ||
+        detail.startsWith("중계 TCP/QUIC 연결 후 Rete 응답 시간 초과.")
+      ) return "response";
       return "unknown";
     }
     default:
@@ -50,6 +63,7 @@ export function relayFollowUp(
 }
 
 export function relayDraftHint(address: string): "scheme" | "urlParts" | "port443" | null {
+  if (isTcp443Address(address)) return null;
   if (address.includes("://")) return "scheme";
   if (hasRelayUrlParts(address)) return "urlParts";
   if (!validServer(address)) return null;

@@ -16,7 +16,7 @@ import { problemText, updateProblemText } from "../lib/messages";
 import { localImage } from "../lib/local-image";
 import { OS } from "../lib/platform";
 import { relayReview } from "../lib/relay-trust-review";
-import { normalizeFingerprint, validServer } from "../lib/server-config";
+import { isTcp443Address, normalizeFingerprint, validRelayPin, validServer } from "../lib/server-config";
 import { serverStatus, store, useStore, type SettingsSection } from "../lib/store";
 import { THEMES, setThemePref, useResolvedTheme, useThemePref, type ThemePref } from "../lib/theme";
 import {
@@ -1239,12 +1239,15 @@ function ServerForm({ original, onCancel, onSaved, accountEpoch = 0 }: {
   const addressOk = validServer(address) && !duplicate;
   const addressError = address.trim() && !addressOk ? `${addressId}-error` : null;
   const fp = normalizeFingerprint(fingerprint);
+  const pinRequired = isTcp443Address(address);
+  const pinOk = validRelayPin(address, fingerprint);
+  const fpInvalid = fp === null || (pinRequired && fp === "");
   const changed = server !== original || fp !== previous?.fingerprint || name.trim() !== previous?.name;
   const isDefault = server === cfg.defaultServer && fp === cfg.defaultFingerprint;
   // 没有固定指纹、还是这个服务器时，给看第一次连接时记住的证书（可以和服务器日志对一下，一键固定）
   const remembered = !fp && server === original ? previous?.remembered : null;
   const review = addressOk ? relayReview(original, previous, server, fp) : null;
-  const canSave = addressOk && fp !== null && changed && !busy && (!review || reviewConfirmed);
+  const canSave = addressOk && pinOk && changed && !busy && (!review || reviewConfirmed);
 
   const changeAddress = (next: string) => {
     if (next.trim() !== server) {
@@ -1255,7 +1258,7 @@ function ServerForm({ original, onCancel, onSaved, accountEpoch = 0 }: {
   };
 
   const save = async (remove = false) => {
-    if (store.get().savingServers || (!remove && !canSave)) return;
+    if (store.get().savingServers || (!remove && (!canSave || !validRelayPin(server, fingerprint)))) return;
     store.setSavingServers(true);
     setError(null);
     try {
@@ -1340,15 +1343,15 @@ function ServerForm({ original, onCancel, onSaved, accountEpoch = 0 }: {
       <div className="field">
         <label className="field-label" htmlFor={fpId}>
           <span>
-            {t("server.fingerprint")} <span className="field-optional">{t("server.optional")}</span>
+            {t("server.fingerprint")} {!pinRequired && <span className="field-optional">{t("server.optional")}</span>}
           </span>
         </label>
         <textarea
           id={fpId}
           name="fingerprint"
-          aria-invalid={fp === null}
+          aria-invalid={fpInvalid}
           aria-describedby={`${fpId}-hint`}
-          className={`text-input mono ${fp === null ? "invalid" : ""}`}
+          className={`text-input mono ${fpInvalid ? "invalid" : ""}`}
           rows={2}
           value={fingerprint}
           placeholder={t("server.fingerprintPlaceholder")}
@@ -1370,6 +1373,8 @@ function ServerForm({ original, onCancel, onSaved, accountEpoch = 0 }: {
         />
         {fp === null ? (
           <div id={`${fpId}-hint`} className="field-error">{t("server.invalidFingerprint")}</div>
+        ) : pinRequired && fp === "" ? (
+          <div id={`${fpId}-hint`} className="field-error">{t("server.fingerprintRequired")}</div>
         ) : (
           <div id={`${fpId}-hint`} className="field-hint">{t(fp ? "server.pinnedHint" : "server.unpinnedEditHint")}</div>
         )}
