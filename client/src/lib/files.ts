@@ -38,22 +38,72 @@ function entryOf(n: Node): FileEntry {
     : { path: [n.name], kind: "dir", size: 0, mtime: null };
 }
 
+type StagedAccess = {
+  sid: number;
+  stillAllowed: () => boolean;
+  revoked: boolean;
+};
+
+function requireStagedAccess(staged: StagedAccess) {
+  if (staged.revoked) throw new DOMException("Staged drop is no longer valid", "AbortError");
+  let allowed = false;
+  try {
+    allowed = staged.stillAllowed() === true;
+  } catch {
+    allowed = false;
+  }
+  if (!allowed) {
+    staged.revoked = true;
+    throw new DOMException("Staged drop approval is no longer valid", "AbortError");
+  }
+}
+
+function captureRoots(dt: DataTransfer): Map<string, Node> {
+  const roots = new Map<string, Node>();
+  for (const item of Array.from(dt.items)) {
+    if (item.kind !== "file") continue;
+    const entry = item.webkitGetAsEntry?.() ?? null;
+    if (entry?.isDirectory) {
+      if (validName(entry.name) && !roots.has(entry.name)) {
+        roots.set(entry.name, { kind: "dir", name: entry.name, entry: entry as FileSystemDirectoryEntry, children: null });
+      }
+      continue;
+    }
+    const file = item.getAsFile();
+    if (file && validName(file.name) && !roots.has(file.name)) {
+      roots.set(file.name, { kind: "file", name: file.name, file, entry: null, size: file.size, mtime: file.lastModified });
+    }
+  }
+  return roots;
+}
+
 export class LocalFiles {
   private readonly roots: Map<string, Node>;
   private readonly approval?: ClipboardApproval;
+  private readonly staged?: StagedAccess;
   #channel?: object;
 
   bindChannel(sid: number, channel: object | undefined, current: () => boolean) {
-    if (!this.approval) return;
-    this.checkAccess(sid, current);
-    if (!channel || (this.#channel && this.#channel !== channel)) {
-      throw new DOMException("Clipboard channel changed", "AbortError");
+    if (this.approval) {
+      this.checkAccess(sid, current);
+      if (!channel || (this.#channel && this.#channel !== channel)) {
+        throw new DOMException("Clipboard channel changed", "AbortError");
+      }
+      this.#channel ??= channel;
+      return;
+    }
+    if (!this.staged) return;
+    this.checkStaged(sid, current, false);
+    if (!channel) throw new DOMException("Drop channel missing", "AbortError");
+    if (this.#channel && this.#channel !== channel) {
+      throw new DOMException("Drop channel changed", "AbortError");
     }
     this.#channel ??= channel;
   }
 
-  private constructor(roots: Map<string, Node>, approval?: ClipboardApproval) {
+  private constructor(roots: Map<string, Node>, approval?: ClipboardApproval, staged?: StagedAccess) {
     this.approval = approval;
+    this.staged = staged;
     this.roots = roots;
   }
 
@@ -62,22 +112,20 @@ export class LocalFiles {
     if (approval === null) return null;
     approval?.check("paste-files");
     if (!dt) return null;
-    const roots = new Map<string, Node>();
-    for (const item of Array.from(dt.items)) {
-      if (item.kind !== "file") continue;
-      const entry = item.webkitGetAsEntry?.() ?? null;
-      if (entry?.isDirectory) {
-        if (validName(entry.name) && !roots.has(entry.name)) {
-          roots.set(entry.name, { kind: "dir", name: entry.name, entry: entry as FileSystemDirectoryEntry, children: null });
-        }
-        continue;
-      }
-      const file = item.getAsFile();
-      if (file && validName(file.name) && !roots.has(file.name)) {
-        roots.set(file.name, { kind: "file", name: file.name, file, entry: null, size: file.size, mtime: file.lastModified });
-      }
-    }
+    const roots = captureRoots(dt);
     return roots.size > 0 ? new LocalFiles(roots, approval) : null;
+  }
+
+  // Staged drops have no clipboard approval: their lifetime is the captured
+  // user-intent callback and the exact session it was started for.
+  static fromStagedDrop(dt: DataTransfer, sid: number, stillAllowed: () => boolean): LocalFiles | null {
+    if (typeof stillAllowed !== "function") throw new TypeError("stillAllowed must be a function");
+    const staged: StagedAccess = { sid, stillAllowed, revoked: false };
+    requireStagedAccess(staged);
+    if (!dt) return null;
+    const roots = captureRoots(dt);
+    requireStagedAccess(staged);
+    return roots.size > 0 ? new LocalFiles(roots, undefined, staged) : null;
   }
 
   // Personal captures cannot be promoted to governed offers.
@@ -88,12 +136,39 @@ export class LocalFiles {
     return this;
   }
 
-  get governed() { return this.approval !== undefined; }
+  get governed() { return this.approval !== undefined || this.staged !== undefined; }
+
+  private checkStaged(sid: number | undefined, current: (() => boolean) | undefined, requireChannel: boolean) {
+    const staged = this.staged;
+    if (!staged) return;
+    requireStagedAccess(staged);
+    if (sid !== undefined && !Object.is(sid, staged.sid)) {
+      throw new DOMException("Staged drop session changed", "AbortError");
+    }
+    if (current) {
+      let valid = false;
+      try {
+        valid = current() === true;
+      } catch {
+        valid = false;
+      }
+      if (!valid) {
+        staged.revoked = true;
+        throw new DOMException("Staged drop epoch changed", "AbortError");
+      }
+    }
+    if (requireChannel && !this.#channel) {
+      throw new DOMException("Drop channel missing", "AbortError");
+    }
+  }
 
   checkAccess(sid?: number, current?: () => boolean) {
-    if (!this.approval) return;
-    if (current && !current()) throw new DOMException("Clipboard channel expired", "AbortError");
-    this.approval.check("paste-files", sid === undefined ? this.approval.sessionId : String(sid));
+    if (this.approval) {
+      if (current && !current()) throw new DOMException("Clipboard channel expired", "AbortError");
+      this.approval.check("paste-files", sid === undefined ? this.approval.sessionId : String(sid));
+      return;
+    }
+    this.checkStaged(sid, current, true);
   }
 
   items(sid?: number): FileEntry[] {

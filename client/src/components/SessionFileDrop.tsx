@@ -93,20 +93,29 @@ export default function SessionFileDrop({ session, binding }: {
     const capturedAccess = queue.source.snapshot();
     if (capturedAccess !== access) return;
     const connection = session.qualityConnection;
-    if (!canOffer(capturedAccess, session)) return;
+    const sid = session.sid;
+    if (sid === null || !canOffer(capturedAccess, session)) return;
 
     inFlight.current = true;
     const token = ++request.current;
     const stillAllowed = () => mounted.current && request.current === token &&
       queue.snapshot().rows === rows &&
       queue.source.snapshot() === capturedAccess &&
+      session.sid === sid &&
       session.qualityConnection === connection &&
       canOffer(capturedAccess, session);
     setSend("sending");
     void offerCompletedDrop(queue, {
       offerFiles: (files: LocalFiles) => session.offerStagedFiles(files),
     }, {
-      loadFiles: () => loadModuleEntry<ClipboardFilesEntry>("clipboard.files"),
+      loadFiles: async () => {
+        const loaded = await loadModuleEntry<ClipboardFilesEntry>("clipboard.files");
+        return {
+          LocalFiles: {
+            fromDataTransfer: (dt: DataTransfer) => loaded.LocalFiles.fromStagedDrop(dt, sid, stillAllowed),
+          },
+        };
+      },
       stillAllowed,
     }).then((outcome) => {
       if (!mounted.current || request.current !== token) return;
