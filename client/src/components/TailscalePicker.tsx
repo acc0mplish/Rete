@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import type { TailscaleResult } from "../lib/api";
 import type { Lang } from "../lib/i18n";
+import { tailscaleCapabilities, type TailscaleCapabilities } from "../lib/tailscale-platform";
 import { tailscaleDraftAddress, tailscalePortForDraft } from "../lib/tailscale-address";
 import { sanitizeTailscaleResult } from "../lib/tailscale";
 import "./tailscalePicker.css";
@@ -60,14 +61,17 @@ const messages = {
   },
 };
 
-export function TailscalePicker({ address, lang, lookup, onApply }: {
+export function TailscalePicker({ address, lang, lookup, onApply, capabilities }: {
   address: string;
   lang: Lang;
   lookup: () => Promise<TailscaleResult>;
   onApply: (address: string) => void;
+  capabilities?: TailscaleCapabilities;
 }) {
   const id = useId();
   const copy = messages[lang];
+  // Missing capabilities fail closed; SettingsView passes trusted desktop/api detection.
+  const caps = capabilities ?? tailscaleCapabilities();
   const opener = useRef<HTMLButtonElement>(null);
   const request = useRef<AbortController | null>(null);
   const [result, setResult] = useState<TailscaleResult | "loading" | null>(null);
@@ -113,13 +117,6 @@ export function TailscalePicker({ address, lang, lookup, onApply }: {
     opener.current?.focus();
   }
 
-  const platform = typeof navigator !== "undefined" ? navigator.platform : "";
-  const isDesktop = Boolean(import.meta.env.RETE_DESKTOP);
-  const isMac = /Mac/.test(platform);
-  const isWindows = /Win/.test(platform);
-  const isLinux = /Linux/.test(platform);
-  const canSignIn = isDesktop && isMac;
-
   function refresh() {
     request.current?.abort();
     request.current = null;
@@ -128,7 +125,7 @@ export function TailscalePicker({ address, lang, lookup, onApply }: {
   }
 
   async function signIn() {
-    if (loginBusy.current) return;
+    if (!caps.accounts || loginBusy.current) return;
     loginBusy.current = true;
     const token = ++loginToken.current;
     setLogin("pending");
@@ -160,11 +157,11 @@ export function TailscalePicker({ address, lang, lookup, onApply }: {
   }
   const preview = host && hosts.has(host) ? tailscaleDraftAddress(host, port) : null;
   const portInvalid = tailscaleDraftAddress(host || "device", port) === null;
-  const signedOutText = isDesktop && isWindows ? copy.signedOutWindows
-    : isDesktop && isLinux ? copy.signedOutLinux
+  const signedOutText = caps.discovery && caps.platform === "windows" ? copy.signedOutWindows
+    : caps.discovery && caps.platform === "linux" ? copy.signedOutLinux
     : copy.signedOut;
-  const unavailableText = isDesktop && isWindows ? copy.unavailableWindows
-    : isDesktop && isLinux ? copy.unavailableLinux
+  const unavailableText = caps.discovery && caps.platform === "windows" ? copy.unavailableWindows
+    : caps.discovery && caps.platform === "linux" ? copy.unavailableLinux
     : copy.unavailable;
   const status = result === "loading" ? copy.loading
     : result === null ? ""
@@ -190,7 +187,7 @@ export function TailscalePicker({ address, lang, lookup, onApply }: {
         {copy.open}
       </button>
       <div className="field-hint" role="status">{status}</div>
-      {canSignIn && result === null && (
+      {caps.accounts && result === null && (
         <div className="field-hint" data-testid="tailscale-login-hint">
           {lang === "ko" ? "로그인이 필요하면 기기 찾기 후 Tailscale 로그인을 선택하세요." : "If signed out, choose Sign in to Tailscale after searching."}
         </div>
@@ -213,12 +210,12 @@ export function TailscalePicker({ address, lang, lookup, onApply }: {
             {preview && <code data-testid="tailscale-preview">{preview}</code>}
           </>}
           <div className="tailscale-picker-actions">
-            {canSignIn && result !== "loading" && result.status === "signedOut" && login !== "success" &&
+            {caps.accounts && result !== "loading" && result.status === "signedOut" && login !== "success" &&
               <button type="button" className="ghost-btn small" data-testid="tailscale-login"
                 disabled={login === "pending"} onClick={event => { if (event.nativeEvent.isTrusted) void signIn(); }}>
                 {copy.signIn}
               </button>}
-            {isDesktop && login !== "pending" &&
+            {caps.discovery && login !== "pending" &&
               <button type="button" className="ghost-btn small" data-testid="tailscale-refresh"
                 onClick={() => refresh()}>
                 {copy.refresh}

@@ -30,6 +30,10 @@ Upgrade the clients, web console service and relay together. All use signaling v
 
 Tailscale Serve의 사설 HTTPS는 웹 관리 콘솔 경로입니다. Rete 중계의 UDP 포트와 실제 미디어 경로는 각각 별도로 확인하세요. 웹 콘솔에는 로컬 Tailscale 기기 조회 기능이 없으며, 기존 웹 접근 범위와 인증 정책이 적용됩니다.
 
+지원 범위: macOS 데스크톱은 기기 찾기와 계정 관리(목록·추가·전환·로그인)를 지원합니다. Windows와 Linux 데스크톱은 기기 찾기와 상태 표시만 지원하며, 계정 로그인·변경은 Tailscale 앱이나 클라이언트에서 한 뒤 다시 조회하세요. 웹 콘솔은 수동 중계 주소 입력만 지원합니다.
+
+Platform scope: macOS desktop supports device discovery and account management (list/add/switch/sign-in). Windows and Linux desktop support device discovery and status only; sign in or change accounts in the Tailscale app or client, then refresh. The web console supports manual relay address entry only.
+
 On its first start a newer server upgrades the database to a new format when needed (a table of retired control codes was added in schema v3); older servers then refuse to open the upgraded schema. Back up the `data/` directory before upgrading, and restore the backup if you need to go back (and pin the old version with `RETE_VERSION`, see [Images and upgrades](#images-and-upgrades)). All server versions and tools use the `rete.db` filename; see [Migration helper](../server/DB_MIGRATION.md#rollback) for rollback.
 
 Environment variables (see `docker-compose.yml`): all settings use the `RETE_*` names; there are no legacy aliases or fallbacks.

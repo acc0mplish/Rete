@@ -17,6 +17,7 @@ import { localImage } from "../lib/local-image";
 import { OS } from "../lib/platform";
 import { relayReview } from "../lib/relay-trust-review";
 import { isTcp443Address, normalizeFingerprint, validRelayPin, validServer } from "../lib/server-config";
+import { tailscaleCapabilities } from "../lib/tailscale-platform";
 import { serverStatus, store, useStore, type SettingsSection } from "../lib/store";
 import { THEMES, setThemePref, useResolvedTheme, useThemePref, type ThemePref } from "../lib/theme";
 import {
@@ -1010,12 +1011,17 @@ function TailscalePage() {
   const [accountEpoch, setAccountEpoch] = useState(0);
   const settings = api.kind === "desktop" ? api.serverSettings : undefined;
   const tailscalePeers = settings?.tailscalePeers;
-  const platform = typeof navigator !== "undefined" ? navigator.platform : "";
+  const tailscale = tailscaleCapabilities({
+    desktopBuild: import.meta.env.RETE_DESKTOP === true,
+    apiKind: api.kind,
+    platform: typeof navigator !== "undefined" ? navigator.platform : "",
+    hasLookup: !!(settings && tailscalePeers),
+  });
   return (
     <>
       <h1 className="page-title">Tailscale</h1>
-      {import.meta.env.RETE_DESKTOP && api.kind === "desktop" && /Mac/.test(navigator.platform) && <TailscaleAccounts lang={lang} onChanged={() => setAccountEpoch((n) => n + 1)} />}
-      {import.meta.env.RETE_DESKTOP && api.kind === "desktop" && (/Win/.test(platform) || /Linux/.test(platform)) && tailscalePeers && settings && (
+      {tailscale.accounts && <TailscaleAccounts lang={lang} onChanged={() => setAccountEpoch((n) => n + 1)} />}
+      {tailscale.platformStatus && settings && tailscalePeers && (
         <TailscalePlatformStatus lang={lang} lookup={() => tailscalePeers.call(settings)} onRefreshed={() => setAccountEpoch((n) => n + 1)} />
       )}
       <h2 className="settings-heading">{ko ? "중계 서버 추가" : "Add relay"}</h2>
@@ -1190,6 +1196,12 @@ function ServerForm({ original, onCancel, onSaved, accountEpoch = 0 }: {
   const lang = useLang();
   const settings = api.serverSettings!;
   const tailscalePeers = api.kind === "desktop" ? settings.tailscalePeers : undefined;
+  const tailscale = tailscaleCapabilities({
+    desktopBuild: import.meta.env.RETE_DESKTOP === true,
+    apiKind: api.kind,
+    platform: typeof navigator !== "undefined" ? navigator.platform : "",
+    hasLookup: !!tailscalePeers,
+  });
   const [cfg, setCfg] = useState<ServerConfig | null>(null);
   const [name, setName] = useState("");
   const [removing, setRemoving] = useState(false);
@@ -1340,6 +1352,7 @@ function ServerForm({ original, onCancel, onSaved, accountEpoch = 0 }: {
           key={`${accountEpoch}:${address}`}
           address={address}
           lang={lang}
+          capabilities={tailscale}
           lookup={() => tailscalePeers.call(settings)}
           onApply={(next) => {
             changeAddress(next);
