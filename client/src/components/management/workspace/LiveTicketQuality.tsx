@@ -19,6 +19,7 @@ export type LiveTicketQualityProps = {
 const QUALITY_ENDPOINT = "/api/management/support-tickets";
 const STALE_MS = 15000;
 const POLL_MS = 2000;
+const FETCH_TIMEOUT_MS = 5000;
 const CODECS: readonly string[] = ["av1", "h265", "h264", "av1High", "riv"];
 
 type QualitySample = {
@@ -47,7 +48,7 @@ type EnvelopeResult =
   | { readonly kind: "invalid" };
 
 function qualityKey(scopeRevision: string, ticket: LiveTicketQualityTicket, principalId: string): string {
-  return `${scopeRevision}|${principalId}|${ticket.id}|${ticket.version}`;
+  return JSON.stringify([scopeRevision, principalId, ticket.id, ticket.version]);
 }
 
 function isFiniteNumber(value: unknown): value is number {
@@ -109,7 +110,8 @@ function parseEnvelope(payload: unknown): EnvelopeResult {
 }
 
 function isFresh(sample: QualitySample, now: number): boolean {
-  return now - sample.observedAt < STALE_MS;
+  const age = now - sample.observedAt;
+  return age >= 0 && age < STALE_MS;
 }
 
 function formatMetric(value: number): string {
@@ -162,12 +164,14 @@ export function LiveTicketQuality({ session, ticket, onDenied }: LiveTicketQuali
     const ticketId = ticket.id;
     const ticketVersion = ticket.version;
     const scopeRevision = session.scopeRevision;
-    const controller = new AbortController();
     let live = true;
     let inFlight = false;
     let stopped = false;
     let pollId: number | null = null;
     let expiryId: number | null = null;
+    let activeController: AbortController | null = null;
+    let activeTimeoutId: number | null = null;
+    let generation = 0;
     let shown: QualitySample | null = null;
 
     const clearExpiry = () => {
@@ -181,6 +185,13 @@ export function LiveTicketQuality({ session, ticket, onDenied }: LiveTicketQuali
       if (pollId !== null) {
         window.clearInterval(pollId);
         pollId = null;
+      }
+    };
+
+    const clearRequestTimeout = () => {
+      if (activeTimeoutId !== null) {
+        window.clearTimeout(activeTimeoutId);
+        activeTimeoutId = null;
       }
     };
 
@@ -210,6 +221,15 @@ export function LiveTicketQuality({ session, ticket, onDenied }: LiveTicketQuali
         clearAll("stale");
       }
       inFlight = true;
+      const myGeneration = ++generation;
+      const controller = new AbortController();
+      activeController = controller;
+      let timedOut = false;
+      activeTimeoutId = window.setTimeout(() => {
+        if (!live || stopped) return;
+        timedOut = true;
+        controller.abort();
+      }, FETCH_TIMEOUT_MS);
       try {
         const response = await fetch(QUALITY_ENDPOINT, {
           method: "POST",
@@ -223,7 +243,7 @@ export function LiveTicketQuality({ session, ticket, onDenied }: LiveTicketQuali
           body: JSON.stringify({ action: "quality", id: ticketId, version: ticketVersion }),
           signal: controller.signal,
         });
-        if (!live || stopped) return;
+        if (!live || stopped || myGeneration !== generation) return;
         if (response.status === 401 || response.status === 403) {
           stopped = true;
           stopPolling();
@@ -232,15 +252,18 @@ export function LiveTicketQuality({ session, ticket, onDenied }: LiveTicketQuali
           return;
         }
         if (!response.ok) {
-          if (shown) {
-            if (!isFresh(shown, Date.now())) clearAll("stale");
-          } else {
-            setView({ key, sample: null, status: "unavailable" });
-          }
+          clearAll("error");
           return;
         }
-        const payload: unknown = await response.json().catch(() => undefined);
-        if (!live || stopped) return;
+        let payload: unknown;
+        try {
+          payload = await response.json();
+        } catch {
+          if (!live || stopped || myGeneration !== generation) return;
+          clearAll(timedOut || controller.signal.aborted ? "error" : "invalid");
+          return;
+        }
+        if (!live || stopped || myGeneration !== generation) return;
         if (payload === undefined) {
           clearAll("invalid");
           return;
@@ -262,14 +285,14 @@ export function LiveTicketQuality({ session, ticket, onDenied }: LiveTicketQuali
         setView({ key, sample: parsed.sample, status: "ready" });
         armExpiry(parsed.sample);
       } catch {
-        if (!live || stopped || controller.signal.aborted) return;
-        if (shown) {
-          if (!isFresh(shown, Date.now())) clearAll("stale");
-        } else {
-          setView({ key, sample: null, status: "error" });
-        }
+        if (!live || stopped || myGeneration !== generation) return;
+        clearAll("error");
       } finally {
-        inFlight = false;
+        if (myGeneration === generation) {
+          clearRequestTimeout();
+          if (activeController === controller) activeController = null;
+          inFlight = false;
+        }
       }
     };
 
@@ -282,7 +305,11 @@ export function LiveTicketQuality({ session, ticket, onDenied }: LiveTicketQuali
     return () => {
       live = false;
       stopped = true;
-      controller.abort();
+      generation += 1;
+      clearRequestTimeout();
+      const controller = activeController;
+      activeController = null;
+      controller?.abort();
       stopPolling();
       clearExpiry();
     };
