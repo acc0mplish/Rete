@@ -6,7 +6,7 @@
 // 不会再被麦克风录回去。
 import workletUrl from "./mic-worklet?worker&url";
 import type { MicControl } from "./mic-worklet";
-import { exactDeviceConstraint, stopStreamTracks, verifySelectedTrack, watchDeviceRemoval } from "./selected-media";
+import { exactDeviceConstraint, stopStreamTracks, verifySelectedTrack, watchDeviceRemoval } from "./selected-media.ts";
 
 /** 本机为什么采集不了：浏览器不支持、没允许、没有麦克风、别的原因 */
 export type MicError = "unsupported" | "denied" | "noDevice" | "failed";

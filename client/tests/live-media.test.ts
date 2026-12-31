@@ -10,11 +10,6 @@ async function loadCaptures() {
     resolve(specifier, context, next) {
       if (specifier === "./mic-worklet?worker&url" && context.parentURL?.endsWith("/src/lib/mic.ts"))
         return { shortCircuit: true, url: 'data:text/javascript,export default "mock-worklet"' };
-      if (
-        specifier === "./selected-media" &&
-        (context.parentURL?.endsWith("/src/lib/mic.ts") || context.parentURL?.endsWith("/src/lib/camera.ts"))
-      )
-        return next("./selected-media.ts", context);
       return next(specifier, context);
     },
   });
