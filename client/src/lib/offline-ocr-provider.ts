@@ -8,7 +8,7 @@ import type { SessionOcrBinding } from "../components/ScreenOcrSession.ts";
 
 /** Native detector injected by a trusted host only when it can attest offline operation. */
 export type PlatformOfflineTextDetector = Readonly<{
-  detect(image: ImageData): Promise<readonly { rawValue: string }[]>;
+  detect(image: ImageData, signal?: AbortSignal): Promise<readonly { rawValue: string }[]>;
 }>;
 
 /** Approved capture scope and profile supplied by the trusted session owner. */

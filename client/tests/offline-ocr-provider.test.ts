@@ -297,3 +297,31 @@ test("replacing and replaying an approval rejects the previous binding's stale r
     first.ocr.dispose();
   } finally { f.provider.dispose(); }
 });
+
+test("trusted detector receives an abort signal that fires on in-flight approval withdrawal", async () => {
+  let resolveLines!: (lines: readonly { rawValue: string }[]) => void;
+  const signals: (AbortSignal | undefined)[] = [];
+  const f = fixture({
+    detector: {
+      detect(_image: ImageData, signal?: AbortSignal) {
+        signals.push(signal);
+        return new Promise<readonly { rawValue: string }[]>((resolve) => { resolveLines = resolve; });
+      },
+    },
+  });
+  try {
+    const run = f.bindOcr();
+    const pending = run.ocr.recognize(region);
+    assert.equal(signals.length, 1);
+    assert.ok(signals[0] instanceof AbortSignal);
+    assert.equal(signals[0]!.aborted, false);
+    f.setApproval(undefined);
+    assert.equal(signals[0]!.aborted, true);
+    assert.equal(await pending, "inactive");
+    assert.equal(run.view()?.text, "");
+    resolveLines([{ rawValue: sampleText }]);
+    await Promise.resolve();
+    assert.equal(run.view()?.text, "");
+    run.ocr.dispose();
+  } finally { f.provider.dispose(); }
+});

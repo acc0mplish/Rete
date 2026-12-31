@@ -9,7 +9,7 @@ export type LocalRecognizer = Readonly<{
 }>;
 
 type PlatformTextDetector = {
-  detect(image: ImageData): Promise<readonly { rawValue: string }[]>;
+  detect(image: ImageData, signal?: AbortSignal): Promise<readonly { rawValue: string }[]>;
 };
 
 // The trusted host supplies a native detector only when it can attest offline operation.
@@ -19,7 +19,7 @@ export function platformOcrAdapter(detector?: PlatformTextDetector): LocalRecogn
   return {
     async recognize(image, signal) {
       signal.throwIfAborted();
-      const lines = await detector.detect(image);
+      const lines = await detector.detect(image, signal);
       signal.throwIfAborted();
       return lines.map(({ rawValue }) => rawValue).join("\n");
     },
