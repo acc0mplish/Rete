@@ -64,7 +64,7 @@ session2 = ["rete-proto/session2"]
 usb-serial-preview = []
 session-collab = ["dep:loro"]
 # Default-off local vault pairing hook for the desktop 1Password first-pairing flow.
-local-vault-pairing = []
+local-vault-pairing = ["tokio/rt-multi-thread"]
 
 [dependencies]
 # wire、udp 用的（总是有）

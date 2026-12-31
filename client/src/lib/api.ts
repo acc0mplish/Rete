@@ -865,7 +865,8 @@ export interface Backend {
   view(canvas: HTMLCanvasElement, out: ViewOutput): MediaView;
   /**
    * 连接。`opts`：重连凭证、记下的对方公钥、配对码、开始时的画质和声音（见 ConnectOptions）；
-   * `view`：画面和声音交给它（终端会话没有）；`onEvent`：会话事件；`clipboard`：开始时是否同步剪贴板
+   * `view`: receives the view and audio (absent for terminal sessions); `onEvent`: session events; `clipboard`: whether to sync the clipboard initially;
+   * `vault`: desktop-only first pairing; uses the separate vaultConnect RPC and is not placed in the session options
    */
   connect(
     code: string,
@@ -873,6 +874,7 @@ export interface Backend {
     view: MediaView | null,
     onEvent: (ev: SessionEvent) => void,
     clipboard: boolean,
+    vault?: boolean,
   ): Promise<SessionInfo>;
   /** 在等的被控端（connect 返回过 hostOffline）重新上线了，参数是控制码（数字）。返回取消订阅的函数 */
   onHostOnline(cb: (code: number) => void): () => void;

@@ -55,6 +55,7 @@ import { ToolbarPositionPicker } from "./SessionToolbar";
 import { TailAddressDraft } from "./TailAddressDraft";
 import { TailscalePicker } from "./TailscalePicker";
 import { ToolbarPreferencesRows, toolbarPositionHint, toolbarPreferencesAvailable } from "./ToolbarPreferences";
+import { VaultSettings } from "./VaultSettings";
 import { RoutePreference } from "./Route";
 import { WallpaperPicker } from "./Wallpaper";
 import { WindowsLocalReadinessPanel } from "./WindowsLocalReadiness";
@@ -337,6 +338,7 @@ function GeneralPage() {
           </span>
         </Row>
       </Group>
+      {!web && <VaultSettings />}
       {LocalSnippets && snippetsEnabled && <Suspense fallback={null}><LocalSnippets /></Suspense>}
     </>
   );

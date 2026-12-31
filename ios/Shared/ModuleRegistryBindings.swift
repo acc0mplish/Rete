@@ -788,7 +788,7 @@ enum ModuleRegistryBindings {
             protocolSpec: nil,
             tombstoneExtensionId: nil,
             protocolVariants: ["Refusal::PairingRequired"],
-            commands: [],
+            commands: ["vault_settings"],
             configKeys: ["code", "controller", "host", "paired"],
             actions: ["NewCode", "NewPairing", "ForgetPaired"],
             advertisedActions: AdvertisedActions(host: [], controller: []),

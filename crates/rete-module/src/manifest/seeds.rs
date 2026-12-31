@@ -518,7 +518,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             protocol: None,
             tombstone_extension_id: None,
             protocol_variants: vec!["Refusal::PairingRequired".to_owned()],
-            commands: Vec::new(),
+            commands: vec!["vault_settings".to_owned()],
             config_keys: vec![
                 "code".to_owned(),
                 "controller".to_owned(),

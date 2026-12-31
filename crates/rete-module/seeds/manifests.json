@@ -600,7 +600,9 @@
       "protocol_variants": [
         "Refusal::PairingRequired"
       ],
-      "commands": [],
+      "commands": [
+        "vault_settings"
+      ],
       "config_keys": [
         "code",
         "controller",

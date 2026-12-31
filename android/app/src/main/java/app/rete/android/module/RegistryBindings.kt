@@ -835,7 +835,7 @@ object ModuleRegistryBindings {
             protocolSpec = null,
             tombstoneExtensionId = null,
             protocolVariants = listOf("Refusal::PairingRequired"),
-            commands = emptyList(),
+            commands = listOf("vault_settings"),
             configKeys = listOf("code", "controller", "host", "paired"),
             actions = listOf("NewCode", "NewPairing", "ForgetPaired"),
             advertisedActions = AdvertisedActions(host = emptyList(), controller = emptyList()),

@@ -48,12 +48,22 @@ macro_rules! declare_shared_op_modules {
                 not(feature = "profile-agent"),
                 any(feature = "profile-full", feature = "profile-controller")
             ))]
-            mod $module;
+            pub(crate) mod $module;
         )+
     };
 }
 
-declare_shared_op_modules!(op_connect, op_pairing, op_process, op_reader, op_trust);
+declare_shared_op_modules!(
+    desktop,
+    desktop_policy,
+    desktop_store,
+    desktop_use,
+    op_connect,
+    op_pairing,
+    op_process,
+    op_reader,
+    op_trust,
+);
 
 macro_rules! declare_one_password_modules {
     ($($module:ident),+ $(,)?) => {

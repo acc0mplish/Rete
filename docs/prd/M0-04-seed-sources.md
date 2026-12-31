@@ -37,7 +37,7 @@
 | `protocol` | value source | PRD-2 appendix C and appendix G protocol number table | Some for the 18 advertised modules; None for the 14 tombstones and 29 unassigned modules. | 18/61 Some, 43/61 None |
 | `tombstone_extension_id` | value source | PRD-2 appendix C | Some assigned id for the 14 tombstones only; None for the other 47 seeds. | 14/61 Some, 47/61 None |
 | `protocol_variants` | value source | INVENTORY sections 3, 4 and 7 | Qualified identifiers (X::Y) owned by each existing module. New modules keep the pre-entry empty list, with one M0-05 exception: files.manager and net.port-forward jointly declare SessionMode::ModuleStandalone. | 93 declared entries (92 unique) in 26/61 modules |
-| `commands` | value source | INVENTORY section 5 Tauri commands | 38 Tauri command names owned by existing modules; new modules keep the pre-entry empty list. | 38 identifiers in 10/61 modules |
+| `commands` | value source | INVENTORY section 5 Tauri commands | 39 Tauri command names owned by existing modules; new modules keep the pre-entry empty list. | 39 identifiers in 11/61 modules |
 | `config_keys` | value source | INVENTORY section 6 config keys and sections | 25 scalar keys plus 7 sections owned by existing modules; new modules keep the pre-entry empty list. | 32 identifiers in 18/61 modules |
 | `actions` | value source | INVENTORY section 5 Action variants | 24 Action variant names owned by existing modules; new modules keep the pre-entry empty list. | 24 identifiers in 14/61 modules |
 | `advertised_actions` | value source | PRD-2 appendix I | Host and controller arrays with global bit positions for the 18 advertised modules; empty lists for tombstones and non-advertised modules. | 18/61 non-empty |
@@ -64,7 +64,7 @@
 | `lifecycle_hooks` | value source + E-03 default | PRD-1 section 7 consumer table; M2-03 decision D7; PRD-3 section 10 | Real M1 consumers declare OnEnable/OnDisable/OnPolicyDeny (terminal, session.view-only, display.privacy) or OnEnable/OnDisable (usb.dock, system.power); ui.branding declares [OnEntitlementExpire] for the M4 product checker; all other seeds keep the empty E-03 default. | 6/61 non-empty (usb.dock=OnEnable,OnDisable, display.privacy=OnEnable,OnDisable,OnPolicyDeny, terminal=OnEnable,OnDisable,OnPolicyDeny, session.view-only=OnEnable,OnDisable,OnPolicyDeny, system.power=OnEnable,OnDisable, ui.branding=OnEntitlementExpire) |
 | `max_datagram_rate_per_sec` | value source | PRD-1 section 7 residual table; PRD-3 section 15.2 errata | Only media.mic declares Some(100); the other 60 seeds are None. Unit is datagrams per second; 100 is 2x the nominal 50 datagrams/s from 20 ms audio frames (AUDIO_FRAME_MS=20) and bounds wire traffic at 100 kB/s using datagram::MAX=1000 bytes. | 1/61 Some, 60/61 None |
 
-표의 40필드와 시드 40필드는 양방향 차집합 0건이다(생성기 `--check`가 필드 집합·선언 합집합·빈 선언을 대조한다). 선언 합계: protocol_variants 93 declared entries (92 unique), commands 38, config_keys 32, actions 24, notice_kinds 9, shared_fields 16, provisional_declarations 4, depends_on 38, permissions 20.
+표의 40필드와 시드 40필드는 양방향 차집합 0건이다(생성기 `--check`가 필드 집합·선언 합집합·빈 선언을 대조한다). 선언 합계: protocol_variants 93 declared entries (92 unique), commands 39, config_keys 32, actions 24, notice_kinds 9, shared_fields 16, provisional_declarations 4, depends_on 38, permissions 20.
 
 ## 선언 값별 원본 대조
 
@@ -95,6 +95,7 @@
 | `core.controller` | `settings_schema` | software_cursor:Bool | PRD-1 settings schema + config.rs |
 | `core.controller` | `shared_data` | layout | PRD-1 section 7 consumer table + M2-03 |
 | `core.identity` | `protocol_variants` | Refusal::PairingRequired | INVENTORY sections 3, 4, 7 |
+| `core.identity` | `commands` | vault_settings | INVENTORY section 5 |
 | `core.identity` | `config_keys` | code, controller, host, paired | INVENTORY section 6 |
 | `core.identity` | `actions` | NewCode, NewPairing, ForgetPaired | INVENTORY section 5 |
 | `core.identity` | `role_code_paths` | host=[client/src-tauri/src/config.rs,client/src-tauri/src/config/,client/src-tauri/src/host/gate.rs,crates/rete-link/src/host/pairing.rs]; controller=[client/src-tauri/src/config.rs,client/src-tauri/src/config/]; agent=[client/src-tauri/src/config.rs,client/src-tauri/src/config/,client/src-tauri/src/host/gate.rs] | PRD-1 section 7 + INVENTORY section 2 |

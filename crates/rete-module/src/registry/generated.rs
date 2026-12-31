@@ -789,7 +789,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         protocol: None,
         tombstone_extension_id: None,
         protocol_variants: &["Refusal::PairingRequired"],
-        commands: &[],
+        commands: &["vault_settings"],
         config_keys: &["code", "controller", "host", "paired"],
         actions: &["NewCode", "NewPairing", "ForgetPaired"],
         advertised_actions: RegistryAdvertisedActions { host: &[], controller: &[] },
