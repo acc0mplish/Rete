@@ -15,11 +15,13 @@ const device = (id, binding, overrides = {}) => ({ id, site: 'site-a', generatio
 function harness({
   env = '1', devices = [device('dev-1', BINDING_A), device('dev-2', BINDING_B)],
   admin = true, allowed = ['site-a'], revision = 'a'.repeat(64), grants = false,
+  checkActiveBinding: check,
 } = {}) {
   process.env.RETE_TEAM_DIRECTORY = env
   const db = new DatabaseSync(':memory:')
   const store = new Map(devices.map(saved => [saved.id, { ...saved }]))
   const active = new Set(store.values().map(saved => saved.binding))
+  const checkActiveBinding = check ?? (saved => active.has(saved.binding))
   const member = { admin, allowed: new Set(allowed), revision, configured: { id: 'org-1' } }
   const scope = value => value
   const transact = callback => {
@@ -35,7 +37,6 @@ function harness({
   }
   const readScopedDevices = sites => [...store.values()]
     .filter(saved => sites.has(saved.site)).map(saved => ({ ...saved }))
-  const checkActiveBinding = saved => active.has(saved.binding)
   if (grants) {
     db.exec(`
       CREATE TEMP TABLE team_book_grant (
@@ -293,6 +294,35 @@ test('current binding, scope membership, and command shape are enforced', () => 
   ]) {
     assertFail(() => h.directory(h.member, body), 400, 'invalid-query')
   }
+})
+
+test('active binding guard: void success writes, explicit false and throws reject without writing', () => {
+  let voidCalls = 0
+  const ok = harness({ checkActiveBinding: () => { voidCalls++ } })
+  const okVersion = item(ok.directory(ok.member, undefined), 'dev-1').version
+  const deleted = ok.directory(ok.member, { action: 'delete', id: 'dev-1', version: okVersion })
+  assert.equal(voidCalls, 1)
+  assert.equal(item(deleted, 'dev-1').deleted, true)
+  assert.equal(deleted.audit.length, 1)
+  assert.equal(deleted.audit[0].id, 'dev-1')
+  assert.equal(deleted.audit[0].action, 'delete')
+
+  const rejecting = harness({ checkActiveBinding: () => false })
+  const rejectVersion = item(rejecting.directory(rejecting.member, undefined), 'dev-1').version
+  assertFail(() => rejecting.directory(rejecting.member,
+    { action: 'delete', id: 'dev-1', version: rejectVersion }), 409, 'stale-team-directory')
+  assert.equal(item(rejecting.directory(rejecting.member, undefined), 'dev-1').deleted, false)
+  assert.deepEqual(rejecting.directory(rejecting.member, undefined).audit, [])
+  assert.equal(isDirectoryDeleted(rejecting.db, rejecting.store.get('dev-1')), false)
+
+  const boom = new Error('binding lookup failed')
+  const throwing = harness({ checkActiveBinding: () => { throw boom } })
+  const throwVersion = item(throwing.directory(throwing.member, undefined), 'dev-1').version
+  assert.throws(() => throwing.directory(throwing.member,
+    { action: 'delete', id: 'dev-1', version: throwVersion }), error => error === boom)
+  assert.equal(item(throwing.directory(throwing.member, undefined), 'dev-1').deleted, false)
+  assert.deepEqual(throwing.directory(throwing.member, undefined).audit, [])
+  assert.equal(isDirectoryDeleted(throwing.db, throwing.store.get('dev-1')), false)
 })
 
 test('tombstones and audit persist across directory instances', () => {

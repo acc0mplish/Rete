@@ -173,10 +173,7 @@ export function createTeamDirectory({
         if (typeof saved.binding !== 'string' || saved.binding === '') {
           throw new Error('team directory binding missing')
         }
-        const stillBound = checkActiveBinding.length >= 2
-          ? checkActiveBinding(saved.id, saved.binding)
-          : checkActiveBinding(saved)
-        if (!stillBound) stale()
+        if (checkActiveBinding(saved) === false) stale()
         const state = db.prepare(`
           SELECT id, site_id, generation, deleted, recover_until, seq
           FROM ${TOMBSTONE_TABLE} WHERE organization_id = ? AND binding = ?

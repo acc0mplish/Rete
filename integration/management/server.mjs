@@ -395,6 +395,34 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
         ? registry.memberScopes(member, params, true)
         : registry.memberScopes(member, params));
     }
+    if (path === `${API}/team-directory`) {
+      if (req.method !== 'GET' && req.method !== 'POST') return rejectRequest(res, 404, 'not-found');
+      const write = req.method === 'POST';
+      const member = authorizedMember(auth, registry, req, true);
+      const revision = req.headersDistinct['x-rete-scope-revision'];
+      if (revision?.length !== 1 || revision[0] !== registry.me(member).scopeRevision) {
+        return fail(res, 403, 'forbidden');
+      }
+      if (req.url !== path || (!write && hasBody(req))) {
+        return rejectRequest(res, 400, write ? 'invalid-team-directory' : 'invalid-query');
+      }
+      if (!write) return json(res, 200, registry.teamDirectory(member));
+      const origins = req.headersDistinct.origin;
+      if (origins?.length !== 1 || origins[0] !== origin) return rejectRequest(res, 403, 'forbidden');
+      if (req.headersDistinct['content-type']?.length !== 1 || !hasJsonType(req)) {
+        return rejectRequest(res, 415, 'unsupported-media-type');
+      }
+      requireCurrentSession(auth, req);
+      let body;
+      let current;
+      try {
+        body = await readJson(req, BODY_LIMIT, 'invalid-team-directory', 3);
+      } finally {
+        current = authorizedMember(auth, registry, req, true);
+        requireCurrentSession(auth, req);
+      }
+      return json(res, 200, registry.teamDirectory(current, body));
+    }
     if (path === `${API}/team-book-audit`) {
       if (req.method !== 'GET') return rejectRequest(res, 404, 'not-found');
       const member = authorizedMember(auth, registry, req, true);

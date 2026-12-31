@@ -11,6 +11,7 @@ import { LoginView } from "../LoginView.tsx";
 import { ReportReview } from "../organizationReportControl/ReportReview.tsx";
 import { SupportTickets } from "./SupportTickets.tsx";
 import { Monitoring } from './Monitoring.tsx';
+import { TeamDirectory } from './TeamDirectory.tsx';
 import { LiveRooms } from "../../LiveRooms.tsx";
 import "../klic.css";
 import "./workspace.css";
@@ -48,10 +49,11 @@ function pageErrorText(error: InventoryError): string {
   return "기기 목록을 불러오지 못했습니다.";
 }
 
-function WorkspaceBody({ inventory, session, duty, sessionExpiryWarning, onLogout, onRefresh }: {
+function WorkspaceBody({ inventory, session, duty, sessionRevision, sessionExpiryWarning, onLogout, onRefresh }: {
   readonly inventory: InventorySlice;
   readonly session: ManagementSession;
   readonly duty: WorkspaceDuty;
+  readonly sessionRevision?: string;
   readonly sessionExpiryWarning?: boolean;
   readonly onLogout: () => void;
   readonly onRefresh: () => void;
@@ -233,6 +235,7 @@ function WorkspaceBody({ inventory, session, duty, sessionExpiryWarning, onLogou
           </div>
         </section>
         <SupportTickets session={session} onSessionLost={onRefresh} />
+        {session.permissions.organization && <TeamDirectory session={session} sessionRevision={sessionRevision} />}
         {session.permissions.organization && <Monitoring session={session} />}
         <LiveRooms key={session.scopeRevision} ko={true} revision={session.scopeRevision} />
       </div>
@@ -241,7 +244,7 @@ function WorkspaceBody({ inventory, session, duty, sessionExpiryWarning, onLogou
 }
 
 export function LiveOrganizationWorkspace({
-  inventory, liveSession, sessionExpiryWarning, blocked, onSignIn, onLogout, onRefresh,
+  inventory, liveSession, sessionRevision, sessionExpiryWarning, blocked, onSignIn, onLogout, onRefresh,
 }: LiveOrganizationWorkspaceProps) {
   const [contact, setContact] = useState(false);
   const error = liveSession.kind === "error" ? liveSession.error : null;
@@ -271,7 +274,7 @@ export function LiveOrganizationWorkspace({
 
   // Remount on any role or scope change so the list and report buttons are re-read.
   const sessionKey = JSON.stringify([account.organization.id, account.principal.id, account.principal.role,
-    account.scopeRevision, account.permissions.clients, account.permissions.organization]);
+    account.scopeRevision, sessionRevision ?? null, account.permissions.clients, account.permissions.organization]);
   return <WorkspaceBody key={sessionKey} inventory={inventory} session={account} duty={duty}
-    sessionExpiryWarning={sessionExpiryWarning} onLogout={onLogout} onRefresh={onRefresh} />;
+    sessionRevision={sessionRevision} sessionExpiryWarning={sessionExpiryWarning} onLogout={onLogout} onRefresh={onRefresh} />;
 }

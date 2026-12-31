@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ManagementSession } from "../contracts.ts";
+import { SESSION_REVISION_HEADER, validSessionRevision } from "../../../../management/sessionIdentity.ts";
 import "./teamDirectory.css";
 
 const TEAM_DIRECTORY_PATH = "/api/management/team-directory";
@@ -29,6 +30,7 @@ interface DirectoryPayload {
 interface DirectoryRequest {
   readonly method: "GET" | "POST";
   readonly scopeRevision: string;
+  readonly sessionRevision?: string;
   readonly signal: AbortSignal;
   readonly body?: {
     readonly action: DirectoryAction;
@@ -57,6 +59,7 @@ type DirectoryPhase =
 interface PendingAction {
   readonly action: DirectoryAction;
   readonly item: DirectoryItem;
+  readonly sessionRevision: string | null;
 }
 
 const DATE_TIME_FORMATTER = new Intl.DateTimeFormat("ko-KR", {
@@ -136,6 +139,9 @@ async function requestDirectory(request: DirectoryRequest): Promise<DirectoryRes
   };
 
   if (request.body !== undefined) {
+    if (validSessionRevision(request.sessionRevision)) {
+      headers[SESSION_REVISION_HEADER] = request.sessionRevision;
+    }
     headers["Content-Type"] = "application/json";
     init.body = JSON.stringify(request.body);
   }
@@ -185,12 +191,19 @@ function epochToIso(value: number): string | undefined {
   return Number.isFinite(value) && !Number.isNaN(date.getTime()) ? date.toISOString() : undefined;
 }
 
-export function TeamDirectory({ session }: { session: ManagementSession }) {
+export function TeamDirectory({
+  session,
+  sessionRevision,
+}: {
+  session: ManagementSession;
+  sessionRevision?: string;
+}) {
   const isAdmin = session.permissions.organization === true;
   const scopeRevision = session.scopeRevision;
   const organizationId = session.organization.id;
   const principalId = session.principal.id;
   const principalRole = session.principal.role;
+  const validRevision = validSessionRevision(sessionRevision) ? sessionRevision : null;
 
   const [refreshKey, setRefreshKey] = useState(0);
   const [phase, setPhase] = useState<DirectoryPhase>(isAdmin ? "loading" : "forbidden");
@@ -301,7 +314,7 @@ export function TeamDirectory({ session }: { session: ManagementSession }) {
       actionAbortRef.current = null;
       actionInFlightRef.current = false;
     };
-  }, [isAdmin, organizationId, principalId, principalRole, refreshKey, scopeRevision]);
+  }, [isAdmin, organizationId, principalId, principalRole, refreshKey, scopeRevision, sessionRevision]);
 
   const activeItems = useMemo(() => items.filter(item => !item.deleted), [items]);
   const deletedItems = useMemo(() => items.filter(item => item.deleted), [items]);
@@ -310,7 +323,7 @@ export function TeamDirectory({ session }: { session: ManagementSession }) {
     if (actionInFlightRef.current || phase !== "ready") return;
     setActionError(null);
     setNotice(null);
-    setPending({ action, item });
+    setPending({ action, item, sessionRevision: validRevision });
   };
 
   const cancelPending = () => {
@@ -323,6 +336,12 @@ export function TeamDirectory({ session }: { session: ManagementSession }) {
     if (pending === null || actionInFlightRef.current || phase !== "ready") return;
 
     const { action, item } = pending;
+    if (!validSessionRevision(pending.sessionRevision)) {
+      setPending(null);
+      setActionError("세션 정보를 확인할 수 없습니다. 다시 로그인한 뒤 시도해 주세요.");
+      return;
+    }
+    const actionSessionRevision = pending.sessionRevision;
     actionAbortRef.current?.abort();
     const controller = new AbortController();
     actionAbortRef.current = controller;
@@ -336,6 +355,7 @@ export function TeamDirectory({ session }: { session: ManagementSession }) {
       const result = await requestDirectory({
         method: "POST",
         scopeRevision,
+        sessionRevision: actionSessionRevision,
         signal: controller.signal,
         body: { action, id: item.id, version: item.version },
       });

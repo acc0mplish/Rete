@@ -80,6 +80,7 @@ import { createLiveSoftware } from './registry/software-live.mjs'
 import { createSupportPreviewAccess } from './registry/support-preview.mjs'
 import { createTeamBook, reconcileTeamBook } from './registry/team-book.mjs'
 import { createTeamBookAudit, reconcileTeamBookAudit } from './registry/team-book-audit.mjs'
+import { createTeamDirectory } from './registry/team-directory.mjs'
 import { createLiveRooms } from './registry/live-rooms.mjs'
 import { parseTrustRollout } from './registry/trust-rollout-config.mjs'
 import { readTrustCheckpoint } from './registry/trust-checkpoint.mjs'
@@ -503,6 +504,9 @@ export function createRegistry(config, dependencies = {}) {
       ...relayAlerts.readers,
       trustRollout: trustRollout.read,
       teamBookAudit: createTeamBookAudit({ db, organizationId: organization.id, scope, transact }),
+      teamDirectory: createTeamDirectory({
+        db, scope, transact, organizationId: organization.id, readScopedDevices, checkActiveBinding,
+      }),
       ...createLiveSoftware({ db, organizationId: organization.id, requireReportBinding, scope, readScopedDevices, transact }),
       serviceAuditSummary: createServiceAuditSummary({ db, organizationId: organization.id, scope, transact }),
       ...createServiceInventory({ ...serviceScope, targets, readStatuses: features.readStatuses }),
