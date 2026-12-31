@@ -26,7 +26,7 @@ type QualitySample = {
   readonly observedAt: number;
   readonly codec: string;
   readonly rttMs: number;
-  readonly lossPermille: number;
+  readonly lossPermille: number | null;
   readonly fps: number;
   readonly width: number;
   readonly height: number;
@@ -73,7 +73,9 @@ function parseSample(value: unknown): QualitySample | null {
   if (!isFiniteNumber(raw.observedAt) || raw.observedAt <= 0) return null;
   if (!isCodec(raw.codec)) return null;
   if (!isNonNegative(raw.rttMs)) return null;
-  if (!isFiniteNumber(raw.lossPermille) || raw.lossPermille < 0 || raw.lossPermille > 1000) return null;
+  if (raw.lossPermille !== null) {
+    if (!isFiniteNumber(raw.lossPermille) || raw.lossPermille < 0 || raw.lossPermille > 1000) return null;
+  }
   if (!isNonNegative(raw.fps)) return null;
   if (!isPositiveInt(raw.width) || !isPositiveInt(raw.height)) return null;
 
@@ -314,7 +316,11 @@ export function LiveTicketQuality({ session, ticket, onDenied }: LiveTicketQuali
               <div><dt>RTT</dt><dd>{formatMetric(sample.rttMs)} ms</dd></div>
               <div>
                 <dt>손실률</dt>
-                <dd>{formatMetric(sample.lossPermille)}‰ ({formatMetric(sample.lossPermille / 10)}%)</dd>
+                <dd>
+                  {sample.lossPermille === null
+                    ? "측정 불가 · unavailable"
+                    : `${formatMetric(sample.lossPermille)}‰ (${formatMetric(sample.lossPermille / 10)}%)`}
+                </dd>
               </div>
               <div>
                 <dt>관측 시각</dt>

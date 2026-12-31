@@ -524,16 +524,61 @@ pub fn stay_up() -> StayUp {
     }
 }
 
+/// Acquire the real stay-up hold, treating a failed platform request as absent.
+#[cfg(any(windows, target_os = "macos"))]
+fn acquire_stay_up() -> Option<StayUp> {
+    let hold = stay_up();
+    hold._request.acquired().then_some(hold)
+}
+
 /// Construct a denied-by-default hold for a trusted local session lifecycle.
 #[cfg(any(windows, target_os = "macos"))]
 #[allow(dead_code)]
 pub(super) fn new_session_hold(
     binding: session_hold::Binding,
-) -> session_hold::SessionHold<StayUp, impl FnMut() -> Option<StayUp>> {
-    session_hold::SessionHold::new(binding, || {
-        let hold = stay_up();
-        hold._request.acquired().then_some(hold)
-    })
+) -> session_hold::SessionHold<StayUp, fn() -> Option<StayUp>> {
+    session_hold::SessionHold::new(binding, acquire_stay_up as fn() -> Option<StayUp>)
+}
+
+/// Live host power facts for status reporting, read through existing power helpers.
+#[cfg(any(windows, target_os = "macos"))]
+pub(super) fn live_power_status() -> session_hold::HostPowerStatus {
+    session_hold::HostPowerStatus {
+        #[cfg(target_os = "macos")]
+        on_ac: Some(imp::on_ac()),
+        #[cfg(not(target_os = "macos"))]
+        on_ac: None,
+        prevent_sleep: prevent_sleep(),
+    }
+}
+
+/// Scoped manager backed by the real platform session hold and live power status.
+#[cfg(any(windows, target_os = "macos"))]
+#[allow(dead_code)]
+pub(super) type SessionPowerManager<R> = session_hold::Manager<
+    StayUp,
+    fn() -> Option<StayUp>,
+    fn(session_hold::Binding) -> session_hold::SessionHold<StayUp, fn() -> Option<StayUp>>,
+    R,
+    fn() -> session_hold::HostPowerStatus,
+>;
+
+/// Build a session power manager for a trusted local lifecycle. No hold is
+/// acquired until the lifecycle reports an approved binding and requests it.
+#[cfg(any(windows, target_os = "macos"))]
+#[allow(dead_code)]
+pub(super) fn new_session_power_manager<R: FnMut(&session_hold::Status)>(
+    on_status: R,
+) -> SessionPowerManager<R> {
+    type Make = fn(
+        session_hold::Binding,
+    ) -> session_hold::SessionHold<StayUp, fn() -> Option<StayUp>>;
+    session_hold::Manager::new(
+        new_session_hold as Make,
+        true,
+        live_power_status as fn() -> session_hold::HostPowerStatus,
+        on_status,
+    )
 }
 
 /// 有虚拟显示器期间（macOS，见 `virtual_display`）：接着外接电源时合上盖子也不睡眠（见模块说明）。丢掉时放开

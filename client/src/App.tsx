@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { GridView } from "./components/GridView";
@@ -20,7 +20,7 @@ import { entitlementView } from "./lib/entitlement";
 import { setLang, useLang } from "./lib/i18n";
 import type { MinimapApprovalProvider } from "./lib/minimap-session";
 import type { RegionCaptureProvider } from "./lib/region-capture-session";
-import type { SessionServicesProvider } from "./lib/session-services";
+import { composeSessionServices, type SessionServicesProvider } from "./lib/session-services";
 import type { SessionFileDropBinding } from "./lib/session-file-drop";
 import type { SessionChatLiveBinding } from "./lib/session-chat-surface";
 import { markPlatform } from "./lib/platform";
@@ -51,15 +51,19 @@ function liveChatRole(s: Session): "controller" | "host" | "hidden" {
 }
 /** 远程终端的标签页（和 xterm.js 一起用到时才加载，见 lib/actions.ts 的 openTerminal） */
 const TerminalView = lazy(() => loadModuleEntry<TerminalEntry>("terminal").then((m) => ({ default: m.View })));
-type AppContentProps = { sessionChat?: SessionChatLiveBinding; minimapApproval?: MinimapApprovalProvider; browserFileDrop?: SessionFileDropBinding; regionCapture?: RegionCaptureProvider; sessionServices?: SessionServicesProvider };
+type AppContentProps = { sessionChat?: SessionChatLiveBinding; minimapApproval?: MinimapApprovalProvider; browserFileDrop?: SessionFileDropBinding; regionCapture?: RegionCaptureProvider; sessionServices?: SessionServicesProvider; sessionServiceProviders?: readonly SessionServicesProvider[] };
 export function App({ children, ...content }: AppContentProps & { children?: ReactNode } = {}) {
   // Keep native close confirmation active even when the lock unmounts the session UI.
   useLayoutEffect(() => api.frame?.onCloseRequested(allowClose), []);
   return children === undefined ? <AppContent {...content} /> : children;
 }
 export function AppContent(content: AppContentProps = {}) {
+  const { sessionServices, sessionServiceProviders } = content;
+  const services = useMemo(() => sessionServiceProviders?.length
+    ? composeSessionServices(...(sessionServices ? [sessionServices, ...sessionServiceProviders] : sessionServiceProviders))
+    : sessionServices, [sessionServices, sessionServiceProviders]);
   const unsupported = import.meta.env.RETE_DESKTOP ? null : webUnsupported();
-  return unsupported ? <WebUnsupported reason={unsupported} /> : <Main {...content} />;
+  return unsupported ? <WebUnsupported reason={unsupported} /> : <Main {...content} sessionServices={services} />;
 }
 
 /**

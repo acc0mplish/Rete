@@ -79,9 +79,19 @@ impl<H, F: FnMut() -> Option<H>> SessionHold<H, F> {
     }
 }
 
+#[path = "session_hold_manager.rs"]
+mod manager;
+pub(crate) use manager::{
+    Access, Availability, HostPowerStatus, Manager, Phase, RequestError, Status,
+};
+
 #[cfg(test)]
 #[path = "session_hold_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "session_hold_manager_tests.rs"]
+mod manager_tests;
 
 #[cfg(all(test, target_os = "macos"))]
 #[path = "session_hold_platform_tests.rs"]

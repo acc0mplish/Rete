@@ -131,6 +131,9 @@ mod render;
 #[path = "session_watermark_pipeline.rs"]
 pub mod pipeline;
 
+#[path = "session_watermark_receipt.rs"]
+pub mod receipt;
+
 /// An error leaves the frame untouched. Required policy callers must discard it.
 /// This routine neither applies nor verifies OS capture protection.
 pub fn compose(
