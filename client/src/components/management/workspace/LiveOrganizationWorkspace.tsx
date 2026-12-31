@@ -9,6 +9,9 @@ import type {
 } from "../contracts.ts";
 import { LoginView } from "../LoginView.tsx";
 import { ReportReview } from "../organizationReportControl/ReportReview.tsx";
+import { SupportTickets } from "./SupportTickets.tsx";
+import { Monitoring } from './Monitoring.tsx';
+import { LiveRooms } from "../../LiveRooms.tsx";
 import "../klic.css";
 import "./workspace.css";
 
@@ -229,6 +232,9 @@ function WorkspaceBody({ inventory, session, duty, sessionExpiryWarning, onLogou
             </section>}
           </div>
         </section>
+        <SupportTickets session={session} onSessionLost={onRefresh} />
+        {session.permissions.organization && <Monitoring session={session} />}
+        <LiveRooms key={session.scopeRevision} ko={true} revision={session.scopeRevision} />
       </div>
     </main>
   );

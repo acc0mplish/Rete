@@ -13,9 +13,9 @@ import { createPolicyFreshnessDetailRoute } from './server/policy-freshness-rout
 import { DEVICE_AUDIT_PATH, deviceAuditBody } from './server/device-audit.mjs';
 import { mobileReportBody } from './server/mobile-body.mjs';
 import {
-  assignmentBody, assignmentOperationId, decodeSiteId, enrollmentExceptionBody, enrollmentProofBody, enrollmentReviewBody,
-  fail, fieldRecoveryBody, headers, json,
-  policyPreviewBody, preflightPreviewBody,
+  assignmentBody, assignmentOperationId, BODY_LIMIT, decodeSiteId, enrollmentExceptionBody, enrollmentProofBody,
+  enrollmentReviewBody, fail, fieldRecoveryBody, hasJsonType, headers, json,
+  policyPreviewBody, preflightPreviewBody, readJson,
   rejectRequest, reportBody,
   reportControlBody, reportLeaseBody, reportReadinessBody, reportWatchBody, RequestError, serveStatic, siteReviewBody, target, teamBookBody,
   validClientQuery, validOperationId, watchBatchBody, watchRetryBody,
@@ -27,6 +27,8 @@ import {
 } from './server/service-readers.mjs';
 import { authorizedMember, TRUST_ROLLOUT_PATH, trustRolloutRoute } from './server/trust-rollout-route.mjs';
 import { createOrganizationRecovery, mountOrganizationRecovery, parseOrganizationRecovery } from './server/organization-recovery.mjs';
+import { createSupportPortals, createSupportRoutes } from './server/ticket-routes.mjs';
+import { openTicketStore } from './server/ticket-store.mjs';
 
 const API = '/api/management';
 const REPORT_COMMANDS = new Map([
@@ -89,6 +91,7 @@ function handleFailure(res, error) {
     case 404: return fail(res, 404, 'not-found');
     case 400:
     case 409:
+    case 429:
       if (typeof error.code === 'string' && /^[a-z][a-z0-9-]{0,63}$/.test(error.code)) {
         return fail(res, error.status, error.code);
       }
@@ -254,6 +257,28 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
     const relayRoute = relayRouteFor(path);
     if (relayRoute) return relayRoute(registry, () => authorizedMember(auth, registry, req, true),
       req, res, path, params, origin);
+    if (path === `${API}/rooms`) {
+      if (req.method !== 'POST') return rejectRequest(res, 404, 'not-found');
+      const origins = req.headersDistinct.origin;
+      if (origins?.length !== 1 || origins[0] !== origin) return rejectRequest(res, 403, 'forbidden');
+      authorizedMember(auth, registry, req);
+      if (req.url !== path) return rejectRequest(res, 400, 'invalid-room');
+      if (req.headersDistinct['content-type']?.length !== 1 || !hasJsonType(req)) {
+        return rejectRequest(res, 400, 'invalid-room');
+      }
+      let member;
+      let body;
+      try {
+        body = await readJson(req, BODY_LIMIT, 'invalid-room');
+      } finally {
+        member = authorizedMember(auth, registry, req);
+      }
+      if (!body || typeof body !== 'object' || Array.isArray(body) ||
+          Object.keys(body).length < 1 || Object.keys(body).length > 4) {
+        return rejectRequest(res, 400, 'invalid-room');
+      }
+      return json(res, 200, registry.rooms(member, body));
+    }
     if (path === `${API}/my-logins`) {
       if (req.method !== 'GET' && req.method !== 'POST') return rejectRequest(res, 404, 'not-found');
       const member = authorizedMember(auth, registry, req);
@@ -647,6 +672,18 @@ export async function startServer(config, dependencies = {}) {
     members: config.members.map(member => ({ ...member, sites: [...member.sites] })),
     sites: config.sites.map(site => ({ ...site })),
   };
+  const supportSite = process.env.RETE_SUPPORT_SITE || null;
+  const supportPublicDir = supportSite !== null && process.env.RETE_SUPPORT_PUBLIC_DIR
+    ? process.env.RETE_SUPPORT_PUBLIC_DIR : null;
+  if (supportSite !== null && !config.sites.some(site => site?.id === supportSite)) {
+    throw new Error('Invalid support site');
+  }
+  const supportMembers = supportSite === null ? null : new Set(
+    config.members
+      .filter(member => member.admin === true || member.isAdmin === true || member.permissions?.admin === true ||
+        (Array.isArray(member.roles) ? member.roles : [member.role]).some(role => role === 'admin' || role === 'administrator') ||
+        member.sites.includes(supportSite))
+      .map(member => member.id));
   const serviceReaders = Object.freeze((config.serviceReaders ?? []).map(reader => Object.freeze({ ...reader })));
   const memberTeams = config.memberTeams?.map(({ id, label, memberIds }) => ({ id, label, memberIds: [...memberIds] }));
   const [cert, key, ca, ui] = await Promise.all([
@@ -668,6 +705,8 @@ export async function startServer(config, dependencies = {}) {
   let registry;
   let handleRecovery;
   let enrollmentLimit;
+  let ticketStore;
+  let ticketRoutes = null;
   let ready = false;
   let browser;
   let report;
@@ -677,7 +716,11 @@ export async function startServer(config, dependencies = {}) {
     try {
       enrollmentLimit?.close();
     } finally {
-      registry?.close();
+      try {
+        ticketStore?.close();
+      } finally {
+        registry?.close();
+      }
     }
   }
   try {
@@ -716,9 +759,25 @@ export async function startServer(config, dependencies = {}) {
       [SERVICE_WATCHES_PATH, serviceWatchesRoute(registry, serviceReaders)],
       [SERVICE_POLICY_PATH, servicePolicyRoute(registry, serviceReaders)],
     ]);
-    browser.on('request', listener(browserHost, mountOrganizationRecovery(handleRecovery,
+    if (supportSite !== null) {
+      ticketStore = openTicketStore({
+        filename: `${config.db}.tickets.sqlite`, site: supportSite, members: [...supportMembers],
+      });
+      let publicPortals = null;
+      if (supportPublicDir !== null) publicPortals = await createSupportPortals(supportPublicDir);
+      ticketRoutes = createSupportRoutes({
+        auth, registry, store: ticketStore, site: supportSite, origin: config.origin,
+        memberIds: supportMembers, publicPortals,
+      });
+    }
+    const browserRequest = mountOrganizationRecovery(handleRecovery,
       browserRoutes(auth, registry, ui, config.origin, serviceRoutes, enrollmentLimit, createSoftwareReader(dependencies),
-        createPolicyFreshnessDetailRoute(auth, registry, dependencies.policyFreshness)))));
+        createPolicyFreshnessDetailRoute(auth, registry, dependencies.policyFreshness)));
+    browser.on('request', listener(browserHost, ticketRoutes === null ? browserRequest
+      : async (req, res, address) => {
+          if (await ticketRoutes(req, res, address)) return;
+          return browserRequest(req, res, address);
+        }));
     report.on('request', listener(reportHost, reportRoutes(registry, syntheticDeviceAudits)));
     ready = true;
   } catch (error) {

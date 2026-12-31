@@ -702,6 +702,30 @@ body {
   overflow-wrap: anywhere;
 }
 
+.customer-client .cc-code-digits {
+  color: var(--cc-text);
+  letter-spacing: 0.14em;
+  word-break: break-all;
+}
+
+.customer-client .cc-code-digits--expired {
+  color: var(--cc-text-3);
+  text-decoration: line-through;
+  text-decoration-color: rgba(148, 164, 188, 0.55);
+}
+
+.customer-client .cc-code-expiry {
+  margin: 6px 0 0;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: #bcd6ff;
+}
+
+.customer-client .cc-code-expiry[data-expired="true"] {
+  color: var(--cc-yellow);
+}
+
 .customer-client .cc-request {
   padding: 16px;
   border: 1px solid var(--cc-line);
@@ -808,6 +832,15 @@ body {
   transform: translateY(0);
 }
 
+.customer-client .cc-request-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  transform: none;
+  background: linear-gradient(180deg, #2f4a74, #253d63);
+  border-color: rgba(140, 181, 255, 0.24);
+  box-shadow: none;
+}
+
 .customer-client .cc-request-btn .cc-icon {
   width: 16px;
   height: 16px;
@@ -877,6 +910,112 @@ body {
   outline-offset: 2px;
 }
 
+.customer-client .cc-ticket {
+  margin-top: 10px;
+  padding: 10px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border: 1px solid rgba(50, 118, 221, 0.3);
+  border-radius: 10px;
+  background: rgba(50, 118, 221, 0.08);
+  color: var(--cc-text-2);
+  font-size: 11.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.customer-client .cc-ticket[data-state="none"] {
+  border-color: var(--cc-line);
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.customer-client .cc-ticket[data-state="cancelled"],
+.customer-client .cc-ticket[data-state="closed"],
+.customer-client .cc-ticket[data-state="expired"] {
+  border-color: var(--cc-line);
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.customer-client .cc-ticket-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 8px;
+}
+
+.customer-client .cc-ticket-title {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--cc-text);
+}
+
+.customer-client .cc-ticket-detail {
+  margin: 0;
+  color: var(--cc-text-2);
+  word-break: keep-all;
+}
+
+.customer-client .cc-ticket-expiry {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: #bcd6ff;
+}
+
+.customer-client .cc-ticket-expiry[data-expired="true"] {
+  color: var(--cc-yellow);
+}
+
+.customer-client .cc-ticket-idle,
+.customer-client .cc-ticket-hint {
+  margin: 0;
+  font-size: 11px;
+  color: var(--cc-text-3);
+  word-break: keep-all;
+}
+
+.customer-client .cc-ticket-cancel {
+  align-self: flex-start;
+  min-height: 28px;
+  margin-top: 2px;
+  padding: 4px 10px;
+  border: 1px solid rgba(255, 227, 68, 0.34);
+  border-radius: 7px;
+  background: rgba(255, 227, 68, 0.07);
+  color: #ffe98a;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.customer-client .cc-ticket-cancel:hover {
+  background: rgba(255, 227, 68, 0.15);
+  border-color: rgba(255, 227, 68, 0.55);
+}
+
+.customer-client .cc-ticket-cancel:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.customer-client .cc-ticket-error {
+  margin: 0;
+  padding: 7px 9px;
+  border: 1px solid rgba(242, 107, 107, 0.42);
+  border-radius: 8px;
+  background: rgba(242, 107, 107, 0.12);
+  color: #ffc2c2;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  word-break: keep-all;
+}
+
 .customer-client .cc-privacy-note {
   margin: 0;
   padding: 0 2px;
@@ -931,6 +1070,11 @@ body {
   flex: none;
   border-radius: 50%;
   background: var(--cc-text-3);
+}
+
+.customer-client .cc-granted-dot--on {
+  background: #6fb0ff;
+  box-shadow: 0 0 0 3px rgba(50, 118, 221, 0.22);
 }
 
 .customer-client .cc-perm-list {

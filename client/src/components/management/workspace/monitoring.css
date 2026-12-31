@@ -1,0 +1,209 @@
+.rm-monitoring {
+  display: grid;
+  gap: 1rem;
+  margin-top: 1.5rem;
+}
+
+.rm-monitoring-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.rm-monitoring-header h2 {
+  margin: 0;
+  font-size: 1.25rem;
+}
+
+.rm-monitoring-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.5rem;
+}
+
+.rm-monitoring-search {
+  display: grid;
+  gap: 0.25rem;
+  font-size: 0.875rem;
+}
+
+.rm-monitoring-search input {
+  min-width: 14rem;
+  padding: 0.375rem 0.5rem;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+  font: inherit;
+}
+
+.rm-monitoring-refresh {
+  padding: 0.375rem 0.75rem;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+  background: #f6f8fa;
+  font: inherit;
+  cursor: pointer;
+}
+
+.rm-monitoring-refresh:hover {
+  background: #eaeef2;
+}
+
+.rm-monitoring-refresh:focus-visible,
+.rm-monitoring-search input:focus-visible {
+  outline: 2px solid #0969da;
+  outline-offset: 2px;
+}
+
+.rm-monitoring-panels {
+  display: grid;
+  gap: 1rem;
+}
+
+.rm-monitoring-panel {
+  border: 1px solid #d0d7de;
+  border-radius: 8px;
+  padding: 1rem;
+  background: #ffffff;
+}
+
+.rm-monitoring-panel > h3 {
+  margin: 0 0 0.75rem;
+  font-size: 1.05rem;
+}
+
+.rm-monitoring-status {
+  margin: 0;
+  color: #57606a;
+}
+
+.rm-monitoring-list {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rm-monitoring-list > li {
+  border-top: 1px solid #d8dee4;
+  padding-top: 0.75rem;
+}
+
+.rm-monitoring-list > li:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.rm-monitoring-item-id {
+  margin: 0 0 0.375rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.8125rem;
+  color: #57606a;
+  overflow-wrap: anywhere;
+}
+
+.rm-monitoring-panel .rm-incident-delivery h3 {
+  font-size: 1rem;
+}
+
+.rm-software-device > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.rm-software-device h4 {
+  margin: 0;
+  font-size: 0.95rem;
+  overflow-wrap: anywhere;
+}
+
+.rm-software-generation {
+  font-size: 0.8125rem;
+  color: #57606a;
+}
+
+.rm-software-device dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: 0.5rem;
+  margin: 0.5rem 0;
+}
+
+.rm-software-device dl > div {
+  display: grid;
+  gap: 0.125rem;
+}
+
+.rm-software-device dt {
+  font-size: 0.75rem;
+  color: #57606a;
+}
+
+.rm-software-device dd {
+  margin: 0;
+}
+
+.rm-software-device h5 {
+  margin: 0.75rem 0 0.25rem;
+  font-size: 0.8125rem;
+  color: #57606a;
+}
+
+.rm-software-products {
+  display: grid;
+  gap: 0.375rem;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rm-software-products > li {
+  display: grid;
+  grid-template-columns: minmax(6rem, 1.5fr) minmax(5rem, 1fr) auto;
+  gap: 0.5rem;
+  align-items: center;
+  padding: 0.375rem 0.5rem;
+  border: 1px solid #d8dee4;
+  border-radius: 6px;
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.rm-software-patch {
+  justify-self: start;
+  padding: 0.125rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  border: 1px solid transparent;
+}
+
+.rm-software-patch-approved {
+  background: #dafbe1;
+  color: #116329;
+  border-color: #aceebb;
+}
+
+.rm-software-patch-update-required {
+  background: #fff8c5;
+  color: #7d4e00;
+  border-color: #f2cc60;
+}
+
+.rm-software-patch-unknown {
+  background: #eaeef2;
+  color: #57606a;
+  border-color: #d0d7de;
+}
+
+@media (max-width: 40rem) {
+  .rm-software-products > li {
+    grid-template-columns: 1fr;
+  }
+}

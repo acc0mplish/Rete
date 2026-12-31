@@ -79,6 +79,7 @@ import { createServiceWatches, reconcileServiceWatches } from './registry/servic
 import { createSupportPreviewAccess } from './registry/support-preview.mjs'
 import { createTeamBook, reconcileTeamBook } from './registry/team-book.mjs'
 import { createTeamBookAudit, reconcileTeamBookAudit } from './registry/team-book-audit.mjs'
+import { createLiveRooms } from './registry/live-rooms.mjs'
 import { parseTrustRollout } from './registry/trust-rollout-config.mjs'
 import { readTrustCheckpoint } from './registry/trust-checkpoint.mjs'
 import { createTrustRollout, reconcileTrustRollout, verifyTrustRolloutCheckpoint } from './registry/trust-rollout.mjs'
@@ -481,6 +482,7 @@ export function createRegistry(config, dependencies = {}) {
     })
     return bindPolicyAuditWrite({
       auditQueries, supportPreview,
+      rooms: createLiveRooms({ scope }),
       fieldRecovery: createFieldRecovery({
         db, scope, transact, findBound, inScope, reportControl, authorize: authorizeFieldRecovery,
       }),

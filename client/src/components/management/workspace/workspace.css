@@ -217,3 +217,16 @@ body.rete-org-workspace-page {
 .org-workspace-live :is(p, h2, h3, span, strong) {
   overflow-wrap: anywhere;
 }
+
+.rete-ms.org-workspace.org-workspace-live {
+  display: block;
+  grid-template-columns: minmax(0, 1fr);
+  inline-size: 100%;
+  min-inline-size: 0;
+  box-sizing: border-box;
+}
+
+.org-workspace-live > .org-workspace__shell {
+  width: 100%;
+  min-width: 0;
+}

@@ -6,6 +6,17 @@ import { brandDisplayName, brandIconSrc } from "../lib/branding";
 import { FALLBACK_PRODUCT_NAME } from "../lib/app-info";
 import { FruitIllustration } from "../customer/FruitIllustrations";
 import {
+  SupportTicketError,
+  available as supportAvailable,
+  clearKey as clearTicketKey,
+  ensureKey as ensureTicketKey,
+  readKey as readTicketKey,
+  ticket as sendTicket,
+  type Permissions,
+  type Ticket,
+  type TicketState,
+} from "../lib/supportTicket";
+import {
   RELEASE_ARCHES,
   RELEASE_CHANNELS,
   selectCustomerRelease,
@@ -22,7 +33,13 @@ type PlatformId = "windows" | "macos" | "linux";
 type FieldKey = "name" | "agentCode" | "note";
 type ErrorCode = "nameTooLong" | "agentCodeInvalid" | "noteTooLong";
 type SubmitStatus = "idle" | "unavailable";
+type ServiceState = "checking" | "enabled" | "disabled";
+type BusyAction = "none" | "submit" | "refresh" | "cancel";
+type FlowErrorKind = "invalid" | "missing" | "conflict" | "limited" | "generic" | "network" | "refresh" | "cancel" | "restore";
+type NoticeKind = "restored" | "refreshed" | "cancelled";
+type PermissionKey = keyof Permissions;
 
+const TERMINAL_STATES: readonly TicketState[] = ["cancelled", "closed", "expired"];
 const LANG_KEY = "rete.support.lang";
 const FRUITS: readonly FruitId[] = ["apple", "banana", "peach", "grape", "pineapple"];
 const PLATFORMS: readonly PlatformId[] = ["windows", "macos", "linux"];
@@ -46,6 +63,33 @@ interface PlatformCopy {
   detail: string;
 }
 
+interface ReceiptCopy {
+  title: string;
+  ticketIdLabel: string;
+  stateLabel: string;
+  topicLabel: string;
+  createdLabel: string;
+  expiresLabel: string;
+  codeLabel: string;
+  codeHint: string;
+  codeExpiresLabel: string;
+  permissionsTitle: string;
+  permissionNames: Record<PermissionKey, string>;
+  permissionOff: string;
+  noPermissions: string;
+  noAccessNote: string;
+  states: Record<TicketState, string>;
+  hints: Record<TicketState, string>;
+  refresh: string;
+  refreshing: string;
+  cancel: string;
+  cancelling: string;
+  newRequest: string;
+  restored: string;
+  refreshed: string;
+  cancelled: string;
+}
+
 interface PortalCopy {
   htmlTitle: string;
   brandSuffix: string;
@@ -60,6 +104,8 @@ interface PortalCopy {
     eyebrow: string;
     title: string;
     lead: string;
+    enabledEyebrow: string;
+    enabledLead: string;
   };
   topics: {
     step: string;
@@ -87,6 +133,11 @@ interface PortalCopy {
     backendNote: string;
     unavailableTitle: string;
     unavailableBody: string;
+    enabledIntro: string;
+    submitting: string;
+    retrySubmit: string;
+    flowErrors: Record<FlowErrorKind, string>;
+    receipt: ReceiptCopy;
     errors: Record<ErrorCode, string>;
   };
   download: {
@@ -118,6 +169,7 @@ interface PortalCopy {
   footer: {
     rights: string;
     privacy: string;
+    privacyEnabled: string;
     clientLink: string;
   };
 }
@@ -137,6 +189,8 @@ const COPY: Record<Lang, PortalCopy> = {
       eyebrow: `${BRAND_NAME} 고객지원 미리보기 · 접수 서버 연결 전`,
       title: "어떤 도움이 필요하신가요?",
       lead: "다섯 가지 과일 중 지금 상황과 가장 가까운 항목을 고르세요. 현재는 미리보기 화면이며, 접수 서버가 아직 연결되지 않아 입력한 내용이 전송되거나 저장되지 않습니다.",
+      enabledEyebrow: `${BRAND_NAME} 고객지원 · 접수 서버 연결됨`,
+      enabledLead: "다섯 가지 과일 중 지금 상황과 가장 가까운 항목을 고르세요. 요청을 보내면 이 탭에서 접수 번호와 진행 상태를 확인할 수 있으며, 상담원이 상담을 시작해 내가 허용하기 전까지는 아무도 내 기기를 제어할 수 없습니다.",
     },
     topics: {
       step: "01",
@@ -197,6 +251,65 @@ const COPY: Record<Lang, PortalCopy> = {
       unavailableTitle: "접수 서버가 아직 연결되지 않았습니다",
       unavailableBody:
         "입력한 내용은 검증을 통과했지만 전송·접수되지는 않았습니다. 접수 번호가 발급되지 않았으며, 입력 내용은 이 탭의 메모리에만 남아 다시 시도할 수 있고 화면을 떠나면 사라집니다.",
+      enabledIntro: "모든 항목은 선택 사항입니다. 접수 번호와 진행 상태는 이 탭에서만 확인할 수 있으니 접수 후에는 이 탭을 닫지 마세요.",
+      submitting: "보내는 중…",
+      retrySubmit: "같은 요청 다시 보내기",
+      flowErrors: {
+        invalid: "입력 내용을 확인한 뒤 다시 시도해 주세요.",
+        missing: "이 탭의 접수 정보를 찾을 수 없습니다. 새 요청을 시작해 주세요.",
+        conflict: "요청이 이미 처리되어 상태가 바뀌었습니다. 상태를 새로고침해 주세요.",
+        limited: "요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.",
+        generic: "요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.",
+        network: "네트워크 응답을 확인할 수 없습니다. 요청이 이미 접수되었을 수 있으니, 버튼을 눌러 같은 요청을 다시 보내 안전하게 확인해 주세요.",
+        refresh: "상태를 새로고침하지 못했습니다. 잠시 후 다시 시도해 주세요.",
+        cancel: "요청을 취소하지 못했습니다. 상태를 새로고침한 뒤 다시 시도해 주세요.",
+        restore: "이전 접수 상태를 불러오지 못했습니다. 상태 새로고침으로 다시 확인해 주세요.",
+      },
+      receipt: {
+        title: "접수 현황",
+        ticketIdLabel: "접수 번호",
+        stateLabel: "진행 상태",
+        topicLabel: "선택한 주제",
+        createdLabel: "접수 시각",
+        expiresLabel: "만료 시각",
+        codeLabel: "상담원 지원 코드 (8자리)",
+        codeHint: "상담원에게 알려주는 8자리 지원 코드입니다. 원격 제어 코드나 비밀번호와는 별개이며, 표시된 유효 시각까지만 사용할 수 있습니다.",
+        codeExpiresLabel: "지원 코드 유효 시각",
+        permissionsTitle: "내가 허용한 항목",
+        permissionNames: {
+          allowViewScreen: "화면 보기",
+          allowMouseKeyboard: "마우스·키보드 조작",
+          allowFileClipboard: "파일·클립보드",
+          enablePrivacyScreen: "개인정보 보호 화면",
+        },
+        permissionOff: "허용 안 함",
+        noPermissions: "아직 허용한 항목이 없습니다. 기본값은 아무 권한도 허용하지 않는 것입니다.",
+        noAccessNote: "접수만으로 원격 기기 제어 권한이 자동으로 부여되지는 않습니다. 상담원이 상담을 시작할 때 내가 허용한 항목만 적용됩니다.",
+        states: {
+          waiting: "대기 중",
+          assigned: "상담원 배정됨",
+          active: "상담 진행 중",
+          cancelled: "취소됨",
+          closed: "종료됨",
+          expired: "만료됨",
+        },
+        hints: {
+          waiting: "상담원 배정을 기다리고 있습니다. 이 화면에서 상태를 새로고침할 수 있습니다.",
+          assigned: "상담원이 배정되었습니다. 지원 코드를 알려주고, 상담을 시작할 때 허용 항목을 확인하세요.",
+          active: "상담이 진행 중입니다. 내가 허용한 항목만 상담원과 공유됩니다.",
+          cancelled: "이 요청은 취소되었습니다. 새 요청을 시작할 수 있습니다.",
+          closed: "이 요청은 종료되었습니다. 새 요청을 시작할 수 있습니다.",
+          expired: "이 요청은 만료되었습니다. 새 요청을 시작할 수 있습니다.",
+        },
+        refresh: "상태 새로고침",
+        refreshing: "새로고침 중…",
+        cancel: "요청 취소",
+        cancelling: "취소 중…",
+        newRequest: "새 요청 시작",
+        restored: "이 탭의 접수 현황을 불러왔습니다.",
+        refreshed: "최신 상태로 새로고침했습니다.",
+        cancelled: "요청을 취소했습니다.",
+      },
       errors: {
         nameTooLong: "성함 또는 부서는 40자 이하로 입력해 주세요.",
         agentCodeInvalid: "상담원 지원 코드는 숫자 6자리로 입력해 주세요. (예: 482917)",
@@ -259,6 +372,7 @@ const COPY: Record<Lang, PortalCopy> = {
     footer: {
       rights: `${BRAND_NAME} 고객지원 포털`,
       privacy: "미리보기 화면에서는 입력한 내용이 전송·저장되지 않습니다.",
+      privacyEnabled: "입력한 이름과 내용은 접수 요청에만 사용되며, 이 탭에는 접수 키만 남습니다.",
       clientLink: "고객 클라이언트",
     },
   },
@@ -276,6 +390,8 @@ const COPY: Record<Lang, PortalCopy> = {
       eyebrow: `${BRAND_NAME} Support preview · intake server not connected yet`,
       title: "What can we help you with?",
       lead: "Pick the fruit that best matches your situation. This is a preview: the intake server isn't connected yet, so anything you enter isn't sent or saved.",
+      enabledEyebrow: `${BRAND_NAME} Support · intake server connected`,
+      enabledLead: "Pick the fruit that best matches your situation. After you send a request, you can check your ticket number and status in this tab. Nobody can control your device until an agent starts a session with your consent.",
     },
     topics: {
       step: "01",
@@ -336,6 +452,65 @@ const COPY: Record<Lang, PortalCopy> = {
       unavailableTitle: "The intake server isn't connected yet",
       unavailableBody:
         "Your details passed validation, but nothing was sent or filed. No ticket number was issued; your text stays only in this tab's memory for a retry and disappears when you leave this page.",
+      enabledIntro: "All fields are optional. Your ticket number and status are shown only in this tab, so keep it open after submitting.",
+      submitting: "Sending…",
+      retrySubmit: "Retry the same request",
+      flowErrors: {
+        invalid: "Check your details and try again.",
+        missing: "We couldn't find the ticket from this tab. Start a new request.",
+        conflict: "This request was already handled elsewhere. Refresh its status.",
+        limited: "Too many requests. Please try again shortly.",
+        generic: "We couldn't process the request. Please try again shortly.",
+        network: "We couldn't confirm the network response. Your request may already be filed, so press the button again to safely retry the same request.",
+        refresh: "Couldn't refresh the status. Please try again shortly.",
+        cancel: "Couldn't cancel the request. Refresh the status, then try again.",
+        restore: "Couldn't load the earlier ticket status. Use Refresh status to check again.",
+      },
+      receipt: {
+        title: "Ticket status",
+        ticketIdLabel: "Ticket number",
+        stateLabel: "Status",
+        topicLabel: "Selected topic",
+        createdLabel: "Filed at",
+        expiresLabel: "Expires at",
+        codeLabel: "Agent support code (8 digits)",
+        codeHint: "This 8-digit support code is what you give an agent. It is separate from any remote-control code or password, and is valid only until the shown expiry time.",
+        codeExpiresLabel: "Support code valid until",
+        permissionsTitle: "What you've allowed",
+        permissionNames: {
+          allowViewScreen: "View screen",
+          allowMouseKeyboard: "Mouse and keyboard control",
+          allowFileClipboard: "Files and clipboard",
+          enablePrivacyScreen: "Privacy screen",
+        },
+        permissionOff: "Not allowed",
+        noPermissions: "You haven't allowed anything yet. By default, no permissions are granted.",
+        noAccessNote: "A ticket alone never grants remote access to your device. Only the items you consent to apply when an agent starts the session.",
+        states: {
+          waiting: "Waiting",
+          assigned: "Agent assigned",
+          active: "Session active",
+          cancelled: "Cancelled",
+          closed: "Closed",
+          expired: "Expired",
+        },
+        hints: {
+          waiting: "Waiting for an agent to be assigned. You can refresh the status on this screen.",
+          assigned: "An agent has been assigned. Share the support code and review the allowed items when the session starts.",
+          active: "A session is in progress. Only the permissions you allowed are shared with the agent.",
+          cancelled: "This request was cancelled. You can start a new request.",
+          closed: "This request was closed. You can start a new request.",
+          expired: "This request expired. You can start a new request.",
+        },
+        refresh: "Refresh status",
+        refreshing: "Refreshing…",
+        cancel: "Cancel request",
+        cancelling: "Cancelling…",
+        newRequest: "Start a new request",
+        restored: "Loaded the ticket status for this tab.",
+        refreshed: "Refreshed to the latest status.",
+        cancelled: "Request cancelled.",
+      },
       errors: {
         nameTooLong: "Keep your name or team at 40 characters or fewer.",
         agentCodeInvalid: "Enter the agent support code as 6 digits (e.g. 482917).",
@@ -398,6 +573,7 @@ const COPY: Record<Lang, PortalCopy> = {
     footer: {
       rights: `${BRAND_NAME} Support Portal`,
       privacy: "In this preview, nothing you enter is sent or stored.",
+      privacyEnabled: "Your name and message are used only for this request; only the ticket key stays in this tab.",
       clientLink: "Customer client",
     },
   },
@@ -459,6 +635,46 @@ function validateRequest(values: FormValues): FieldErrors {
   if (agentCode.length > 0 && !AGENT_CODE_PATTERN.test(agentCode)) errors.agentCode = "agentCodeInvalid";
   if (note.length > MAX_NOTE) errors.note = "noteTooLong";
   return errors;
+}
+
+const PERMISSION_ORDER: readonly PermissionKey[] = [
+  "allowViewScreen",
+  "allowMouseKeyboard",
+  "allowFileClipboard",
+  "enablePrivacyScreen",
+];
+
+function classifyTicketError(error: unknown): { kind: FlowErrorKind; agentCode?: boolean } {
+  if (error instanceof SupportTicketError) {
+    if (error.uncertain || error.code === "network") return { kind: "network" };
+    if (error.status === 400 || error.status === 422) {
+      return { kind: "invalid", agentCode: /agent/i.test(error.code) };
+    }
+    if (error.status === 404 || error.status === 410) return { kind: "missing" };
+    if (error.status === 409) return { kind: "conflict" };
+    if (error.status === 429) return { kind: "limited" };
+    return { kind: "generic" };
+  }
+  return { kind: "generic" };
+}
+
+function isoOrUndefined(epochMs: number): string | undefined {
+  try {
+    return new Date(epochMs).toISOString();
+  } catch {
+    return undefined;
+  }
+}
+
+function formatMoment(epochMs: number, lang: Lang): string {
+  try {
+    return new Intl.DateTimeFormat(lang === "ko" ? "ko-KR" : "en-US", {
+      dateStyle: "medium",
+      timeStyle: "short",
+    }).format(new Date(epochMs));
+  } catch {
+    return new Date(epochMs).toISOString();
+  }
 }
 
 interface IconProps {
@@ -576,6 +792,12 @@ export function SupportPortal({ handoff, onCustomer, releaseCatalog = null }: Su
   const [platform] = useState<PlatformId>(detectPlatform);
   const [arch, setArch] = useState<ReleaseArch>(detectArchitecture);
   const [channel, setChannel] = useState<ReleaseChannel>("stable");
+  const [service, setService] = useState<ServiceState>("checking");
+  const [ticketRecord, setTicketRecord] = useState<Ticket | null>(null);
+  const [busy, setBusy] = useState<BusyAction>("none");
+  const [flowError, setFlowError] = useState<FlowErrorKind | null>(null);
+  const [notice, setNotice] = useState<NoticeKind | null>(null);
+  const busyRef = useRef(false);
   const nameRef = useRef<HTMLInputElement>(null);
   const agentCodeRef = useRef<HTMLInputElement>(null);
   const noteRef = useRef<HTMLTextAreaElement>(null);
@@ -585,6 +807,49 @@ export function SupportPortal({ handoff, onCustomer, releaseCatalog = null }: Su
   const noteLength = values.note.length;
   const noteOver = noteLength > MAX_NOTE;
   const isDirty = values.name !== "" || values.agentCode !== "" || values.note !== "";
+  const serviceEnabled = service === "enabled";
+  const isTerminal = ticketRecord !== null && TERMINAL_STATES.includes(ticketRecord.state);
+  const isBusy = busy !== "none";
+
+  useEffect(() => {
+    let cancelled = false;
+    const probe = async () => {
+      const ok = await supportAvailable();
+      if (cancelled) return;
+      if (!ok) {
+        setService("disabled");
+        return;
+      }
+      setService("enabled");
+      const key = readTicketKey();
+      if (!key) return;
+      busyRef.current = true;
+      setBusy("refresh");
+      try {
+        const restored = await sendTicket({ action: "status", key });
+        if (cancelled) return;
+        setTicketRecord(restored);
+        setNotice("restored");
+        setFlowError(null);
+      } catch (error) {
+        if (cancelled) return;
+        const classified = classifyTicketError(error);
+        if (classified.kind === "missing") {
+          // The key no longer maps to a ticket for this site; drop it so the form starts clean.
+          clearTicketKey();
+        } else {
+          setFlowError("restore");
+        }
+      } finally {
+        busyRef.current = false;
+        if (!cancelled) setBusy("none");
+      }
+    };
+    void probe();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (embedded) return;
@@ -666,7 +931,7 @@ export function SupportPortal({ handoff, onCustomer, releaseCatalog = null }: Su
     handlePortalLink(event, true);
   };
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setClearedNotice(false);
     const nextErrors = validateRequest(values);
@@ -681,8 +946,124 @@ export function SupportPortal({ handoff, onCustomer, releaseCatalog = null }: Su
       return;
     }
 
-    // No intake backend contract exists yet: never fabricate a ticket or a success receipt.
-    setStatus("unavailable");
+    if (service !== "enabled") {
+      // Fail closed: without an explicit enabled capability, never fabricate a ticket or receipt.
+      setStatus("unavailable");
+      return;
+    }
+
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy("submit");
+    setFlowError(null);
+    setNotice(null);
+    setStatus("idle");
+
+    try {
+      // Persist the per-ticket key before sending so an uncertain failure can be retried safely.
+      const key = ensureTicketKey();
+      const created = await sendTicket({
+        action: "create",
+        key,
+        topic: fruit,
+        name: values.name.trim(),
+        note: values.note.trim(),
+        agentCode: values.agentCode.trim(),
+      });
+      // The server now holds the ticket; drop the private draft text from page memory.
+      setTicketRecord(created);
+      setValues(EMPTY_VALUES);
+      setErrors({});
+    } catch (error) {
+      const classified = classifyTicketError(error);
+      if (classified.agentCode) {
+        setErrors((prev) => ({ ...prev, agentCode: "agentCodeInvalid" }));
+        setFlowError(null);
+        agentCodeRef.current?.focus();
+      } else {
+        setFlowError(classified.kind);
+        if (classified.kind === "network" || classified.kind === "limited" || classified.kind === "generic") {
+          setStatus("idle");
+        }
+      }
+    } finally {
+      busyRef.current = false;
+      setBusy("none");
+    }
+  };
+
+  const handleRefresh = async () => {
+    if (busyRef.current) return;
+    const key = readTicketKey();
+    if (!key) {
+      setFlowError("missing");
+      return;
+    }
+    busyRef.current = true;
+    setBusy("refresh");
+    setFlowError(null);
+    setNotice(null);
+    try {
+      const updated = await sendTicket({ action: "status", key });
+      setTicketRecord(updated);
+      setNotice("refreshed");
+    } catch (error) {
+      const classified = classifyTicketError(error);
+      if (classified.kind === "missing") {
+        clearTicketKey();
+        setTicketRecord(null);
+        setFlowError("missing");
+      } else {
+        setFlowError("refresh");
+      }
+    } finally {
+      busyRef.current = false;
+      setBusy("none");
+    }
+  };
+
+  const handleCancel = async () => {
+    if (busyRef.current) return;
+    const key = readTicketKey();
+    if (!key) {
+      setFlowError("missing");
+      return;
+    }
+    busyRef.current = true;
+    setBusy("cancel");
+    setFlowError(null);
+    setNotice(null);
+    try {
+      const updated = await sendTicket({ action: "cancel", key });
+      setTicketRecord(updated);
+      setNotice("cancelled");
+    } catch (error) {
+      const classified = classifyTicketError(error);
+      if (classified.kind === "missing") {
+        clearTicketKey();
+        setTicketRecord(null);
+        setFlowError("missing");
+      } else if (classified.kind === "conflict") {
+        setFlowError("conflict");
+      } else {
+        setFlowError("cancel");
+      }
+    } finally {
+      busyRef.current = false;
+      setBusy("none");
+    }
+  };
+
+  const handleNewRequest = () => {
+    if (busyRef.current) return;
+    clearTicketKey();
+    setTicketRecord(null);
+    setNotice(null);
+    setFlowError(null);
+    setValues(EMPTY_VALUES);
+    setErrors({});
+    setStatus("idle");
+    setClearedNotice(false);
   };
 
   return (
@@ -692,7 +1073,12 @@ export function SupportPortal({ handoff, onCustomer, releaseCatalog = null }: Su
           <a className="rp-brand" href="./" aria-label={copy.brandHomeLabel} onClick={handleBrandNavigation}>
             <img
               className="rp-brand-icon"
-              src={brandIconSrc("../icon.svg")}
+              src={brandIconSrc(
+                typeof document !== "undefined" &&
+                  document.querySelector('link[rel="icon"]')?.getAttribute("href") === "/support-icon.svg"
+                  ? "/support-icon.svg"
+                  : "../icon.svg",
+              )}
               alt=""
               width={26}
               height={26}
@@ -757,10 +1143,10 @@ export function SupportPortal({ handoff, onCustomer, releaseCatalog = null }: Su
         <section className="rp-hero" aria-labelledby="rp-hero-title">
           <p className="rp-eyebrow">
             <span className="rp-eyebrow-dot" aria-hidden="true" />
-            {copy.hero.eyebrow}
+            {serviceEnabled ? copy.hero.enabledEyebrow : copy.hero.eyebrow}
           </p>
           <h1 id="rp-hero-title">{copy.hero.title}</h1>
-          <p className="rp-hero-lead">{copy.hero.lead}</p>
+          <p className="rp-hero-lead">{serviceEnabled ? copy.hero.enabledLead : copy.hero.lead}</p>
         </section>
 
         <section className="rp-section" aria-labelledby="rp-topics-title">
@@ -809,13 +1195,15 @@ export function SupportPortal({ handoff, onCustomer, releaseCatalog = null }: Su
         </section>
 
         <section className="rp-panel" aria-labelledby="rp-request-title">
-          <div className="rp-notice" role="note" data-testid="offline-submission-warning">
-            <IconInfo />
-            <div>
-              <strong>{copy.request.unavailableTitle}</strong>
-              <p>{copy.request.backendNote}</p>
+          {service === "disabled" ? (
+            <div className="rp-notice" role="note" data-testid="offline-submission-warning">
+              <IconInfo />
+              <div>
+                <strong>{copy.request.unavailableTitle}</strong>
+                <p>{copy.request.backendNote}</p>
+              </div>
             </div>
-          </div>
+          ) : null}
           <div className="rp-request-grid">
             <div className="rp-summary">
               <span className="rp-art-frame">
@@ -828,10 +1216,143 @@ export function SupportPortal({ handoff, onCustomer, releaseCatalog = null }: Su
               <p>{topic.description}</p>
             </div>
 
-            <form className="rp-form" noValidate onSubmit={handleSubmit} aria-label={copy.request.formLabel}>
+            <form
+              className="rp-form"
+              noValidate
+              onSubmit={handleSubmit}
+              aria-label={copy.request.formLabel}
+              aria-busy={isBusy ? true : undefined}
+            >
+              {serviceEnabled && ticketRecord ? (
+                <div className="rp-ticket-receipt" data-testid="support-ticket-receipt">
+                  <div className="rp-form-head">
+                    <h3>{copy.request.receipt.title}</h3>
+                    <p>{copy.request.receipt.hints[ticketRecord.state]}</p>
+                  </div>
+                  <dl
+                    className="rp-ticket-facts"
+                    style={{ display: "grid", gridTemplateColumns: "max-content 1fr", gap: "0.35rem 0.9rem" }}
+                  >
+                    <dt>{copy.request.receipt.ticketIdLabel}</dt>
+                    <dd data-testid="support-ticket-id">
+                      <code>{ticketRecord.id}</code>
+                    </dd>
+                    <dt>{copy.request.receipt.stateLabel}</dt>
+                    <dd data-testid="support-ticket-state" data-state={ticketRecord.state}>
+                      <strong>{copy.request.receipt.states[ticketRecord.state]}</strong>
+                    </dd>
+                    <dt>{copy.request.receipt.topicLabel}</dt>
+                    <dd>{copy.topics.items[ticketRecord.topic as FruitId]?.name ?? ticketRecord.topic}</dd>
+                    <dt>{copy.request.receipt.createdLabel}</dt>
+                    <dd>
+                      <time dateTime={isoOrUndefined(ticketRecord.createdAt)}>
+                        {formatMoment(ticketRecord.createdAt, lang)}
+                      </time>
+                    </dd>
+                    <dt>{copy.request.receipt.expiresLabel}</dt>
+                    <dd>
+                      <time dateTime={isoOrUndefined(ticketRecord.expiresAt)}>
+                        {formatMoment(ticketRecord.expiresAt, lang)}
+                      </time>
+                    </dd>
+                  </dl>
+
+                  {ticketRecord.code ? (
+                    <div className="rp-notice" role="note" data-testid="support-ticket-code-box">
+                      <IconInfo />
+                      <div>
+                        <strong>{copy.request.receipt.codeLabel}</strong>
+                        <p>
+                          <code
+                            data-testid="support-ticket-code"
+                            style={{ fontSize: "1.5em", letterSpacing: "0.14em", fontWeight: 700 }}
+                          >
+                            {ticketRecord.code}
+                          </code>
+                        </p>
+                        {ticketRecord.codeExpiresAt !== null ? (
+                          <p>
+                            {copy.request.receipt.codeExpiresLabel}:{" "}
+                            <time dateTime={isoOrUndefined(ticketRecord.codeExpiresAt)}>
+                              {formatMoment(ticketRecord.codeExpiresAt, lang)}
+                            </time>
+                          </p>
+                        ) : null}
+                        <p>{copy.request.receipt.codeHint}</p>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  <div className="rp-ticket-permissions" data-testid="support-ticket-permissions">
+                    <h4>{copy.request.receipt.permissionsTitle}</h4>
+                    <ul style={{ listStyle: "none", padding: 0, margin: "0.4rem 0", display: "grid", gap: "0.3rem" }}>
+                      {PERMISSION_ORDER.map((permission) => {
+                        const allowed = ticketRecord.permissions[permission];
+                        return (
+                          <li key={permission} data-testid={`support-permission-${permission}`} data-allowed={allowed}>
+                            <span>{copy.request.receipt.permissionNames[permission]}</span>
+                            {": "}
+                            <strong>{allowed ? (lang === "ko" ? "허용됨" : "Allowed") : copy.request.receipt.permissionOff}</strong>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                    <p>{copy.request.receipt.noAccessNote}</p>
+                  </div>
+
+                  {flowError ? (
+                    <div className="rp-notice" role="alert" data-testid="ticket-error">
+                      <IconInfo />
+                      <div>
+                        <p>{copy.request.flowErrors[flowError]}</p>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  <p className="rp-form-status" role="status" aria-live="polite" data-testid="ticket-status-notice">
+                    {notice ? copy.request.receipt[notice] : ""}
+                  </p>
+
+                  <div className="rp-form-actions">
+                    <div className="rp-form-buttons">
+                      <button
+                        type="button"
+                        className="rp-btn rp-btn-primary"
+                        data-testid="refresh-ticket-btn"
+                        disabled={isBusy}
+                        onClick={handleRefresh}
+                      >
+                        <span>{busy === "refresh" ? copy.request.receipt.refreshing : copy.request.receipt.refresh}</span>
+                      </button>
+                      {!isTerminal ? (
+                        <button
+                          type="button"
+                          className="rp-btn rp-btn-secondary"
+                          data-testid="cancel-ticket-btn"
+                          disabled={isBusy}
+                          onClick={handleCancel}
+                        >
+                          <span>{busy === "cancel" ? copy.request.receipt.cancelling : copy.request.receipt.cancel}</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="rp-btn rp-btn-secondary"
+                          data-testid="new-ticket-btn"
+                          disabled={isBusy}
+                          onClick={handleNewRequest}
+                        >
+                          <span>{copy.request.receipt.newRequest}</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <>
               <div className="rp-form-head">
                 <h3>{copy.request.title}</h3>
-                <p>{copy.request.intro}</p>
+                <p>{serviceEnabled ? copy.request.enabledIntro : copy.request.intro}</p>
               </div>
 
               <div className="rp-fields">
@@ -922,6 +1443,15 @@ export function SupportPortal({ handoff, onCustomer, releaseCatalog = null }: Su
                 </div>
               </div>
 
+              {serviceEnabled && flowError ? (
+                <div className="rp-notice" role="alert" data-testid="ticket-error">
+                  <IconInfo />
+                  <div>
+                    <p>{copy.request.flowErrors[flowError]}</p>
+                  </div>
+                </div>
+              ) : null}
+
               {status === "unavailable" ? (
                 <div className="rp-notice" role="alert" data-testid="submission-unavailable">
                   <IconInfo />
@@ -934,14 +1464,27 @@ export function SupportPortal({ handoff, onCustomer, releaseCatalog = null }: Su
 
               <div className="rp-form-actions">
                 <div className="rp-form-buttons">
-                  <button type="submit" className="rp-btn rp-btn-primary" data-testid="submit-customer-support-btn">
-                    <span>{copy.request.submit}</span>
+                  <button
+                    type="submit"
+                    className="rp-btn rp-btn-primary"
+                    data-testid="submit-customer-support-btn"
+                    disabled={busy === "submit"}
+                    aria-busy={busy === "submit" ? true : undefined}
+                  >
+                    <span>
+                      {busy === "submit"
+                        ? copy.request.submitting
+                        : serviceEnabled && flowError === "network"
+                          ? copy.request.retrySubmit
+                          : copy.request.submit}
+                    </span>
                     <IconArrowRight />
                   </button>
                   <button
                     type="button"
                     className="rp-btn rp-btn-secondary"
                     data-testid="clear-inputs-btn"
+                    disabled={busy === "submit"}
                     onClick={clearInputs}
                   >
                     <span>{copy.request.clearInputs}</span>
@@ -956,6 +1499,8 @@ export function SupportPortal({ handoff, onCustomer, releaseCatalog = null }: Su
                   {clearedNotice ? copy.request.inputsCleared : ""}
                 </p>
               </div>
+                </>
+              )}
             </form>
           </div>
         </section>
@@ -1142,7 +1687,7 @@ export function SupportPortal({ handoff, onCustomer, releaseCatalog = null }: Su
       <footer className="rp-footer">
         <div className="rp-footer-inner">
           <span>
-            <strong>{copy.footer.rights}</strong> · {copy.footer.privacy}
+            <strong>{copy.footer.rights}</strong> · {serviceEnabled ? copy.footer.privacyEnabled : copy.footer.privacy}
           </span>
           <a
             className="rp-btn rp-btn-ghost rp-handoff"
