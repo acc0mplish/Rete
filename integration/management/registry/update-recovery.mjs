@@ -1,6 +1,6 @@
 import { createPublicKey, verify } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { updateArtifactPin } from './update-artifact.mjs'
+import { updateArtifactPin, updateArtifactPolicy } from './update-artifact.mjs'
 import { recheckUpdateBinding, syntheticUpdateAuthority } from './update-binding.mjs'
 import { openSyntheticUpdateCampaign } from './update-decision.mjs'
 import { verifiedUpdatePreflight } from './update-preflight.mjs'
@@ -43,6 +43,51 @@ function approvedPackage(attempt, target, row, now) {
   })
   const bytes = Buffer.from(proof.bytes)
   return verify(null, updateRecoveryMessage(scope, bytes), key, proof.signature) ? scope : null
+}
+
+const handoffFields = new Set([
+  'attemptId', 'cutoffAt', 'targetId', 'generation', 'policy', 'direction', 'packageName',
+  'version', 'installedVersion', 'allowDowngrade', 'approvedAt', 'expiresAt', 'validUntil',
+  'startedAt', 'channel',
+])
+
+function plainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function validRecoveryRecord(handoff, report) {
+  if (!plainObject(handoff)) return false
+  const keys = Object.keys(handoff)
+  if (keys.length !== handoffFields.size || keys.some(key => !handoffFields.has(key))) return false
+  const {
+    attemptId, targetId, cutoffAt, generation, policy, direction, packageName,
+    version, installedVersion, allowDowngrade, approvedAt, expiresAt, validUntil,
+    startedAt, channel,
+  } = handoff
+  if (typeof attemptId !== 'string' || attemptId.length === 0 ||
+      typeof targetId !== 'string' || targetId.length === 0 ||
+      !updateTime(cutoffAt) || !updateTime(generation) ||
+      !updateTime(approvedAt) || !updateTime(expiresAt) || !updateTime(validUntil) ||
+      !updateTime(startedAt)) return false
+  if (!plainObject(policy) || Object.keys(policy).length === 0 ||
+      Object.values(policy).some(value => typeof value !== 'string' || value.length === 0)) return false
+  if (typeof direction !== 'string' || !Object.hasOwn(choices, direction) ||
+      version !== choices[direction] || packageName !== recoveryPackageName) return false
+  if (!(installedVersion === '2' ||
+      (direction === 'rollforward' && installedVersion === '1'))) return false
+  if (allowDowngrade !== (direction === 'rollback')) return false
+  if (channel !== 'package' && channel !== 'manual') return false
+  if (approvedAt < cutoffAt || startedAt <= cutoffAt || approvedAt > startedAt ||
+      startedAt >= expiresAt || validUntil > expiresAt || startedAt >= validUntil) return false
+  if (report === null) return true
+  if (!plainObject(report)) return false
+  const expected = {
+    attemptId, targetId, generation, startedAt, observedAt: report.observedAt, status: 'healthy',
+    packageName, version, marker: recoveryMarker(version),
+  }
+  return updateTime(report.observedAt) && report.observedAt > startedAt &&
+    report.observedAt < expiresAt && report.observedAt < validUntil &&
+    isDeepStrictEqual(report, expected)
 }
 
 function indexRows(rows) {
@@ -177,7 +222,10 @@ export function openSyntheticUpdateRecovery(db) {
       return null
     }
     const target = attemptTarget(attempt, attemptId, targetId, roster)
-    if (!target || handoff.generation !== target.generation) return null
+    const policy = target && updateArtifactPolicy(target)
+    if (!target || !policy || handoff.generation !== target.generation ||
+        !isDeepStrictEqual(handoff.policy, policy) ||
+        !validRecoveryRecord(handoff, null)) return null
     return target
   }
   function authorized(handoff, now) {
@@ -195,21 +243,22 @@ export function openSyntheticUpdateRecovery(db) {
     }
     return Boolean(resolveTarget(attempt, handoff.attemptId, handoff.targetId, handoff))
   }
-  const journal = openUpdateRecoveryJournal(db, authorized)
+  const journal = openUpdateRecoveryJournal(db, authorized, validRecoveryRecord)
 
   function begin(attemptId, targetId, live, now, readPreflight, channelAvailable = false) {
     let attempt
     let roster
+    let persisted
     try {
       attempt = campaign.readAttempt(attemptId)
       roster = campaign.roster()
+      persisted = journal.get(attemptId, targetId)
     } catch {
       return null
     }
     const target = attemptTarget(attempt, attemptId, targetId, roster)
-    if (!target || !updateTime(now) || now <= attempt.cutoff.at ||
-        !recheckUpdateBinding(attempt.confirmation, roster, live, now) ||
-        journal.get(attemptId, targetId)) return null
+    if (!target || !updateTime(now) || now <= attempt.cutoff.at || persisted ||
+        !recheckUpdateBinding(attempt.confirmation, roster, live, now)) return null
 
     const saved = campaign.approvedExpiry(attemptId)
     const limit = live.expiresAt
@@ -242,9 +291,10 @@ export function openSyntheticUpdateRecovery(db) {
   }
 
   function report(attemptId, targetId, evidence, now) {
-    const record = journal.get(attemptId, targetId)
+    let record
     let attempt
     try {
+      record = journal.get(attemptId, targetId)
       attempt = campaign.readAttempt(attemptId)
     } catch {
       return false
