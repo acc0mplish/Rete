@@ -31,6 +31,7 @@ type Options = {
     publish(entry: Entry): boolean;
     withdraw(scope: TicketQualityScope): boolean;
   };
+  onRetire?: () => void;
 };
 
 function validCodec(value: unknown): value is string {
@@ -74,7 +75,14 @@ export function createTicketQualityMonitor(options: Options): { dispose(): void 
   let epoch: number | undefined;
   let connection: number | null;
   let publishedTarget: Target = null;
+  let retired = false;
+  let publishing = 0;
 
+  const notifyRetire = () => {
+    if (retired) return;
+    retired = true;
+    try { options.onRetire?.(); } catch { /* Retire callback failures are ignored. */ }
+  };
   const release = () => {
     for (const off of releases.splice(0).reverse()) {
       try { off(); } catch { /* Continue releasing independent subscriptions. */ }
@@ -87,8 +95,10 @@ export function createTicketQualityMonitor(options: Options): { dispose(): void 
     published = false;
     publishedTarget = null;
     release();
-    if (!shouldWithdraw) return;
-    try { publisher.withdraw(scope); } catch { /* Withdrawal is best effort during teardown. */ }
+    if (shouldWithdraw) {
+      try { publisher.withdraw(scope); } catch { /* Withdrawal is best effort during teardown. */ }
+    }
+    if (publishing === 0) notifyRetire();
   };
   const withdrawSample = () => {
     if (!published) {
@@ -134,12 +144,19 @@ export function createTicketQualityMonitor(options: Options): { dispose(): void 
   };
 
   try {
-    if (session.id !== scope.sessionId || session.state !== "live" || session.mode !== "desktop") return inert;
+    if (session.id !== scope.sessionId || session.state !== "live" || session.mode !== "desktop") {
+      notifyRetire();
+      return inert;
+    }
     sid = session.sid;
     epoch = session.transportEpoch;
     connection = session.qualityConnection;
-    if (sid == null || epoch == null || connection == null) return inert;
+    if (sid == null || epoch == null || connection == null) {
+      notifyRetire();
+      return inert;
+    }
   } catch {
+    notifyRetire();
     return inert;
   }
 
@@ -167,16 +184,21 @@ export function createTicketQualityMonitor(options: Options): { dispose(): void 
     if (sample === null) { withdrawSample(); return; }
     if (published && !sameTarget(sample.target, publishedTarget)) withdrawSample();
     let accepted = false;
+    publishing += 1;
     try {
       accepted = publisher.publish(sample) === true;
     } catch {
+      publishing -= 1;
       withdrawSample();
+      if (!active && publishing === 0) notifyRetire();
       return;
     }
+    publishing -= 1;
     if (!active) {
       if (accepted) {
         try { publisher.withdraw(scope); } catch { /* Late withdrawal is best effort. */ }
       }
+      if (publishing === 0) notifyRetire();
       return;
     }
     if (!accepted) { withdrawSample(); return; }

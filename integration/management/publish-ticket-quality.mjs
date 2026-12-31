@@ -1,19 +1,24 @@
 #!/usr/bin/env node
-// Single-shot trusted monitor CLI for support ticket quality telemetry (#166).
+// Trusted monitor CLI for support ticket quality telemetry (#166).
 //
-// Usage:
+// One-shot usage:
 //   node publish-ticket-quality.mjs <absolute-existing-ticket-db> <site> <owner-id>
 //
-// Reads one JSON array of complete observations from stdin (<= 1 MiB), opens
-// the ticket store, and synchronously publishes the snapshot for the given
-// actor scope through createTicketQualityPublisher(). The snapshot path is
-// taken from RETE_SUPPORT_QUALITY_FILE. No auth tokens are read or written.
+// Stream usage:
+//   node publish-ticket-quality.mjs --stream <absolute-existing-ticket-db> <site> <owner-id> <ticket-id> <version> <session-id>
+//
+// One-shot reads one JSON array of complete observations from stdin (<= 1 MiB).
+// Stream reads LF-delimited JSON lines ("[entry]" or "[]") from stdin, each
+// scoped to one actor and one fixed session. Both open the ticket store and
+// publish through createTicketQualityPublisher(). The snapshot path is taken
+// from RETE_SUPPORT_QUALITY_FILE. No auth tokens are read or written.
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openTicketStore } from './server/ticket-store.mjs';
 import { createTicketQualityPublisher } from './server/ticket-quality.mjs';
+import { consumeQualityStream } from './server/ticket-quality-stream.mjs';
 
 const MAX_INPUT_BYTES = 1024 * 1024;
 const FILE_WRITE_MASK = 0o022; // group/other write bits
@@ -220,6 +225,92 @@ function main() {
   return 0;
 }
 
+// Canonical decimal non-negative safe integer, e.g. "4" but not "04", "+4",
+// "4.0", "4e0" or whitespace-padded input.
+function parseCanonicalVersion(raw) {
+  if (typeof raw !== 'string' || !/^(0|[1-9][0-9]*)$/.test(raw)) return null;
+  const value = Number(raw);
+  return Number.isSafeInteger(value) ? value : null;
+}
+
+function isValidScopeArg(value) {
+  return typeof value === 'string' && value.trim().length > 0 && value.length <= 1024;
+}
+
+// Stream mode: one process per single actor and single fixed session. The
+// snapshot is cleared on start and again on EOF, error or signal; lines are
+// validated and published by consumeQualityStream() through the batch
+// publisher, which enforces current assignment on every publish.
+async function runStream() {
+  const args = process.argv.slice(3);
+  if (args.length !== 6) return reportFailure('usage');
+  const [dbArg, site, ownerId, ticketId, versionArg, sessionId] = args;
+  if (![site, ownerId, ticketId, sessionId].every(isValidScopeArg)) {
+    return reportFailure('usage');
+  }
+  const version = parseCanonicalVersion(versionArg);
+  if (version === null) return reportFailure('usage');
+
+  let paths;
+  try {
+    paths = validatePaths(dbArg);
+  } catch {
+    paths = null;
+  }
+  if (paths === null) return reportFailure('invalid-paths');
+
+  let store;
+  try {
+    store = openTicketStore({ filename: paths.dbPath, site });
+  } catch {
+    return reportFailure('store-unavailable');
+  }
+
+  let failure = null;
+  let interrupted = false;
+  let publisher = null;
+  const input = process.stdin;
+  const onSignal = () => {
+    interrupted = true;
+    try {
+      input.destroy();
+    } catch {
+      // Stream teardown is best effort; cleanup still runs below.
+    }
+  };
+  process.on('SIGINT', onSignal);
+  process.on('SIGTERM', onSignal);
+
+  try {
+    publisher = createTicketQualityPublisher(store, { id: ownerId, site });
+    const scope = Object.freeze({ ticketId, version, ownerId, site, sessionId });
+    let consumed = false;
+    try {
+      consumed = await consumeQualityStream({ input, publisher, scope }) === true;
+    } catch {
+      consumed = false;
+    }
+    if (interrupted) {
+      failure = 'interrupted';
+    } else if (!consumed) {
+      failure = 'invalid-input';
+    }
+  } catch {
+    if (failure === null) failure = 'error';
+  } finally {
+    process.removeListener('SIGINT', onSignal);
+    process.removeListener('SIGTERM', onSignal);
+    try {
+      store.close();
+    } catch {
+      if (failure === null) failure = 'close-failed';
+    }
+  }
+
+  if (failure !== null) return reportFailure(failure);
+  return 0;
+}
+
 function isMainModule() {
   if (typeof process.argv[1] !== 'string' || process.argv[1].length === 0) return false;
   try {
@@ -232,5 +323,16 @@ function isMainModule() {
 }
 
 if (isMainModule()) {
-  process.exitCode = main();
+  if (process.argv[2] === '--stream') {
+    runStream().then(
+      (code) => {
+        process.exitCode = code;
+      },
+      () => {
+        process.exitCode = reportFailure('error');
+      },
+    );
+  } else {
+    process.exitCode = main();
+  }
 }
