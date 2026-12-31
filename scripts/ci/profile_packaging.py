@@ -1315,12 +1315,21 @@ def validate_manifest(
     package_value = manifest.get("package")
     if isinstance(package_value, dict):
         package = package_value
-        version, _ = package_version(root)
+        version_ok = True
+        try:
+            version, _ = package_version(root)
+        except (OSError, PackagingError, ValueError):
+            require(False, "package version could not be resolved")
+            version_ok = False
+            version = ""
         require(package.get("mode") == expected_mode, f"package.mode must be {expected_mode}")
-        require(package.get("version") == version, "package.version differs from repository version")
+        if version_ok:
+            require(package.get("version") == version, "package.version differs from repository version")
         asset_name = package.get("asset_name")
         target = package.get("target")
-        if isinstance(target, str):
+        if not isinstance(target, str):
+            require(False, "package.target must be a string")
+        elif version_ok:
             try:
                 expected_asset_name = render_asset_name(
                     identity["update_asset_name"], version, cell["profile"], target
@@ -1332,8 +1341,6 @@ def validate_manifest(
                     asset_name == expected_asset_name,
                     "asset_name does not match update asset template",
                 )
-        else:
-            require(False, "package.target must be a string")
         if isinstance(asset_name, str):
             require(f"_{cell['profile']}_" in asset_name, "asset_name must include profile ID")
         else:
