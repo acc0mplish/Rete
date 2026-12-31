@@ -1,4 +1,9 @@
 //! Process-local ownership observations. No registration secrets or delivery.
+use std::collections::VecDeque;
+
+/// Enough for every logged-on session Windows can keep around at once.
+const MAX_REMEMBERED_SESSIONS: usize = 64;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Scope {
     System,
@@ -15,18 +20,39 @@ struct Login {
 pub(crate) struct Reporter {
     owner: Option<(Scope, u128)>,
     login: Option<Login>,
+    /// Pending logon state observed for sessions that are not the current
+    /// console yet. Session-change notifications for a new console session can
+    /// arrive before the supervise loop observes the switch. Entries are
+    /// consumed on adoption and are never kept for the current session.
+    sessions: VecDeque<(u32, bool)>,
     generation: u32,
     stopped: bool,
 }
 
 impl Reporter {
     fn start(&mut self, scope: Scope, instance: u128) {
-        if !self.stopped && self.owner.is_none() {
-            self.owner = Some((scope, instance));
-            if scope == Scope::User {
-                self.generation = 1;
-            }
+        if self.stopped || self.owner.is_some() {
+            return;
         }
+        self.owner = Some((scope, instance));
+        if scope == Scope::User {
+            self.generation = 1;
+        }
+    }
+
+    fn remember_session(&mut self, session: u32, active: bool) {
+        if let Some(index) = self.sessions.iter().position(|(id, _)| *id == session) {
+            self.sessions.remove(index);
+        }
+        self.sessions.push_back((session, active));
+        while self.sessions.len() > MAX_REMEMBERED_SESSIONS {
+            self.sessions.pop_front();
+        }
+    }
+
+    fn take_session(&mut self, session: u32) -> Option<bool> {
+        let index = self.sessions.iter().position(|(id, _)| *id == session)?;
+        self.sessions.remove(index).map(|(_, active)| active)
     }
 
     fn console(&mut self, session: u32) {
@@ -35,20 +61,34 @@ impl Reporter {
         }
         if session == 0 || session == u32::MAX {
             self.login = None;
-        } else if self.login.is_none_or(|login| login.session != session) {
-            self.login = Some(Login { session, active: None });
+            return;
+        }
+        if self.login.is_some_and(|login| login.session == session) {
+            return;
+        }
+        let active = self.take_session(session);
+        self.login = Some(Login { session, active });
+        self.generation = self.generation.saturating_add(1);
+        if active == Some(true) {
             self.generation = self.generation.saturating_add(1);
         }
     }
 
     fn login_changed(&mut self, session: u32, active: bool) {
-        let Some(login) = self.login.as_mut().filter(|login| login.session == session) else {
+        if !matches!(self.owner, Some((Scope::System, _))) || session == 0 || session == u32::MAX
+        {
             return;
-        };
-        if login.active != Some(active) {
-            login.active = Some(active);
-            if active {
-                self.generation = self.generation.saturating_add(1);
+        }
+        if !self.login.is_some_and(|login| login.session == session) {
+            self.remember_session(session, active);
+            return;
+        }
+        if let Some(login) = self.login.as_mut() {
+            if login.active != Some(active) {
+                login.active = Some(active);
+                if active {
+                    self.generation = self.generation.saturating_add(1);
+                }
             }
         }
     }
@@ -57,11 +97,13 @@ impl Reporter {
         self.stopped = true;
         self.owner = None;
         self.login = None;
+        self.sessions.clear();
     }
 }
 
 #[cfg(windows)]
 mod native {
+    use std::collections::VecDeque;
     use std::sync::Mutex;
 
     use windows::Win32::System::RemoteDesktop::WTSSESSION_NOTIFICATION;
@@ -75,6 +117,7 @@ mod native {
     static REPORTER: Mutex<Reporter> = Mutex::new(Reporter {
         owner: None,
         login: None,
+        sessions: VecDeque::new(),
         generation: 0,
         stopped: false,
     });
