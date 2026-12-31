@@ -56,7 +56,9 @@ import {
   type SystemAction,
   type FileEntry,
   type FileError,
+  type WatermarkReport,
 } from "./api";
+import type { LiveSurfaceSnapshot } from "./live-surface";
 import type { LocalFiles } from "./files";
 import { loadModuleEntry, type AppRemoteEntry, type ClipboardFilesEntry, type MediaCameraEntry, type MediaMicEntry } from "../modules/runtime";
 import * as media from "./media";
@@ -201,6 +203,28 @@ const modifierController = modifierEnabled
 let nextId = 1;
 let nextQualityConnection = 1;
 
+const WATERMARK_REPORT_MAX_WINDOW_MS = 15_000;
+function validWatermarkReport(raw: unknown): WatermarkReport | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const {
+    organization, sessionReference, display, generation, frame, trace,
+    applied, observedAt, expiresAt, proof,
+  } = raw as Record<string, unknown>;
+  const index = (value: unknown): value is number =>
+    typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+  const positive = (value: unknown): value is number => index(value) && value >= 1;
+  if (proof !== "encoderAccepted" || typeof applied !== "boolean") return null;
+  if (!index(organization) || !positive(sessionReference) || !index(display) ||
+      !positive(generation) || !positive(frame) || !index(trace) ||
+      !index(observedAt) || !positive(expiresAt)) return null;
+  if (expiresAt <= observedAt || expiresAt - observedAt > WATERMARK_REPORT_MAX_WINDOW_MS) return null;
+  if (applied && (organization === 0 || trace === 0)) return null;
+  return {
+    organization, sessionReference, display, generation, frame, trace,
+    applied, observedAt, expiresAt, proof: "encoderAccepted",
+  };
+}
+
 export class RemoteSession implements GamepadTarget {
   /** 桌面会话（和终端会话一起放在标签里，见 store.ts 的 Session） */
   readonly kind = "desktop" as const;
@@ -313,11 +337,38 @@ export class RemoteSession implements GamepadTarget {
   private nativeQualityReports: QualityReports | null = null;
   /** Host file-transfer approval; cleared whenever the connection identity resets. */
   private fileTransferState: FileTransferState | null = null;
+  /** Real host watermark report bound to this connection and shown display. */
+  private watermarkBinding: {
+    report: WatermarkReport;
+    evidence: NonNullable<LiveSurfaceSnapshot["watermark"]>;
+    sid: number;
+    transportEpoch: number | undefined;
+    qualityConnection: number;
+    surfaceEpoch: object;
+  } | null = null;
 
   /** Latest host file-transfer approval snapshot, or null when none was reported for this connection. */
   get fileTransfer(): FileTransferState | null {
     const state = this.fileTransferState;
     return state ? { filesManager: state.filesManager, clipboardFiles: state.clipboardFiles } : null;
+  }
+
+  /** Latest host watermark evidence for the current connection and display, or null when unknown. */
+  get hostWatermark(): NonNullable<LiveSurfaceSnapshot["watermark"]> | null {
+    const bound = this.watermarkBinding;
+    if (!bound || !this.watermarkLive() || this.sid === null || this.qualityConnection === null) return null;
+    if (bound.sid !== this.sid || bound.transportEpoch !== this.transportEpoch ||
+        bound.qualityConnection !== this.qualityConnection || bound.surfaceEpoch !== this.surfaceEpoch) return null;
+    const report = bound.report;
+    if (report.display !== this.currentDisplay || this.shown.length !== 1 ||
+        this.shown[0] !== this.currentDisplay) return null;
+    return bound.evidence;
+  }
+
+  private watermarkLive(): boolean {
+    return !this.disposed && this.kind === "desktop" && this.mode === "desktop" &&
+      this.state === "live" && this.sid !== null && this.qualityConnection !== null &&
+      !this.viewOnly && !this.viewOnlyPending && !this.viewOnlyLocked;
   }
 
   get qualityEvidence(): QualityReports & { videoMode: VideoMode } {
@@ -1269,6 +1320,7 @@ export class RemoteSession implements GamepadTarget {
       case "encoder":
         // 工具栏、画质面板显示的是第 0 路画面的编码器（各路的画质设置一样）
         if ((ev.stream ?? 0) !== 0) return;
+        this.watermarkBinding = null;
         if (!this.encoder || this.encoder.codec !== ev.codec || this.encoder.name !== ev.name ||
             this.encoder.hardware !== ev.hardware || this.encoder.width !== ev.width || this.encoder.height !== ev.height) {
           this.invalidateFrameRates(!!this.encoder && (this.lastFpsSequence > 0 || !!this.qualityReports?.encoderCodec));
@@ -1440,6 +1492,43 @@ export class RemoteSession implements GamepadTarget {
         }
         this.liveChat?.receive(ev.frame);
         return;
+      }
+      case "watermark": {
+        if (!this.watermarkLive() || this.sid === null || this.qualityConnection === null) {
+          this.watermarkBinding = null;
+          break;
+        }
+        if (ev.report === null) {
+          this.watermarkBinding = null;
+          break;
+        }
+        const report = validWatermarkReport(ev.report);
+        if (!report || report.display !== this.currentDisplay || this.shown.length !== 1 ||
+            this.shown[0] !== this.currentDisplay) {
+          this.watermarkBinding = null;
+          break;
+        }
+        this.watermarkBinding = {
+          report,
+          evidence: Object.freeze({
+            source: "host",
+            applied: report.applied,
+            observedAt: report.observedAt,
+            expiresAt: report.expiresAt,
+            organization: report.organization,
+            sessionReference: report.sessionReference,
+            display: report.display,
+            generation: report.generation,
+            frame: report.frame,
+            trace: report.trace,
+            proof: "encoderAccepted",
+          }),
+          sid: this.sid,
+          transportEpoch: this.transportEpoch,
+          qualityConnection: this.qualityConnection,
+          surfaceEpoch: this.surfaceEpoch,
+        };
+        break;
       }
       case "closed":
         if (this.disposed) return;
@@ -2011,7 +2100,10 @@ export class RemoteSession implements GamepadTarget {
     const next = shown?.length ? shown : [current];
     const selectionChanged = this.currentDisplay !== current || this.shown.length !== next.length ||
       next.some((index, i) => this.shown[i] !== index || this.displays[this.shown[i]] !== displays[index]);
-    if (newConnection || selectionChanged) this.surfaceEpochValue = {};
+    if (newConnection || selectionChanged) {
+      this.surfaceEpochValue = {};
+      this.watermarkBinding = null;
+    }
     if (this.currentDisplay !== current || this.shown.length !== next.length || next.some((index, i) =>
       this.shown[i] !== index || this.displays[index]?.name !== displays[index]?.name ||
       this.displays[index]?.index !== displays[index]?.index)) {
@@ -2729,6 +2821,7 @@ export class RemoteSession implements GamepadTarget {
 
   private clearQualityConnection() {
     this.fileTransferState = null;
+    this.watermarkBinding = null;
     this.invalidateFrameRates(false);
     this.rateBoundary = undefined;
     this.qualityConnectionId = null;
@@ -3394,6 +3487,7 @@ export class RemoteSession implements GamepadTarget {
   private applyViewOnly(on: boolean, newConnection = false) {
     if (on === this.viewOnly) return;
     this.invalidateFrameRates(!newConnection);
+    this.watermarkBinding = null;
     this.mode = on ? "viewOnly" : "desktop";
     if (on) {
       this.surfaceEpochValue = {};

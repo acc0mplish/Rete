@@ -122,7 +122,9 @@ use crate::net::{self, LinkConfig, Reconnect, Report};
 use crate::{Problem, ServerState};
 pub use link::{Established, establish};
 pub use receiver::{FromHost, HostReceiver};
-pub use session::{AvailableTerminal, NoticeView, SessionEvent, SessionUi, UiClosed};
+pub use session::{
+    AvailableTerminal, NoticeView, SessionEvent, SessionUi, UiClosed, WatermarkReportView,
+};
 
 /// Process-local clock shared by console fences and both FPS producers.
 /// Saturate at the largest exact JS integer so strict comparisons fail closed.

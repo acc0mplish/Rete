@@ -456,11 +456,34 @@ pub enum SessionEvent {
     SessionChat {
         frame: String,
     },
+    /// Real host watermark application report for the current display/session.
+    /// `report: null` withdraws the previous report (display switch, encoder
+    /// rebuild, policy revocation, or session end).
+    Watermark {
+        report: Option<WatermarkReportView>,
+    },
     /// `retry=false` 表示对方主动断开，不应自动重连
     Closed {
         reason: Problem,
         retry: bool,
     },
+}
+
+/// Host's real encoder watermark application report, bound to one display and
+/// host session. Preview receipts never produce this event.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WatermarkReportView {
+    pub organization: u64,
+    pub session_reference: u64,
+    pub display: u32,
+    pub generation: u64,
+    pub frame: u64,
+    pub trace: u64,
+    pub applied: bool,
+    pub observed_at: u64,
+    pub expires_at: u64,
+    pub proof: String,
 }
 
 /// [`Notice`] 发给控制台时的 JSON 形状：`{ "kind": "captureFailed", "detail": "..." }`
@@ -1353,6 +1376,10 @@ pub(super) async fn run(
                         {
                             let _ = out.event(SessionEvent::SessionChat { frame });
                         }
+                    } else if header.extension_id == crate::watermark_wire::EXTENSION_ID
+                        && let Some(event) = watermark_report_event(&header)
+                    {
+                        let _ = out.event(event);
                     }
                 }
                 // SESSION 2 approval/refusal notices use the M1 approval channel.
@@ -1540,6 +1567,72 @@ pub(super) async fn run(
     if ui.event(SessionEvent::Closed { reason, retry }).is_err() {
         warn!(sid, "couldn't tell the console that the session ended");
     }
+}
+
+/// Convert one watermark report envelope into a UI-only session event.
+/// Without console support there is no JSON parser, so the frame is ignored.
+fn watermark_report_event(
+    header: &rete_proto::envelope::EnvelopeHeader,
+) -> Option<SessionEvent> {
+    #[cfg(feature = "console")]
+    {
+        let payload = crate::watermark_wire::Frame::payload(header)?;
+        let frame: crate::watermark_wire::Frame = serde_json::from_slice(payload).ok()?;
+        let observed_at = watermark_wall_now();
+        match frame {
+            crate::watermark_wire::Frame::Report {
+                organization,
+                session_reference,
+                display,
+                generation,
+                frame,
+                trace,
+                applied,
+                observed_at: _host_observed_at,
+                proof,
+            } => {
+                if proof != crate::watermark_wire::Proof::EncoderAccepted
+                    || session_reference == 0
+                    || generation == 0
+                    || frame == 0
+                    || (applied && (organization == 0 || trace == 0))
+                {
+                    return None;
+                }
+                Some(SessionEvent::Watermark {
+                    report: Some(WatermarkReportView {
+                        organization,
+                        session_reference,
+                        display,
+                        generation,
+                        frame,
+                        trace,
+                        applied,
+                        observed_at,
+                        expires_at: observed_at
+                            .saturating_add(crate::watermark_wire::TTL_MS),
+                        proof: "encoderAccepted".to_owned(),
+                    }),
+                })
+            }
+            crate::watermark_wire::Frame::Withdraw { .. } => {
+                Some(SessionEvent::Watermark { report: None })
+            }
+        }
+    }
+    #[cfg(not(feature = "console"))]
+    {
+        let _ = header;
+        None
+    }
+}
+
+#[cfg(feature = "console")]
+fn watermark_wall_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis().min(u128::from(u64::MAX)) as u64)
+        .unwrap_or(0)
 }
 
 /// 终端的一段输出解成文字：`pending` 是上一段末尾被拆开的半个字符（最多 3 个字节），这一段末尾被拆开的留在里面。

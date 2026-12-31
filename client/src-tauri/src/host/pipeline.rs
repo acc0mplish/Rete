@@ -30,6 +30,7 @@ use super::capture::{self, Frame};
 use super::cursor::{Reported, SharedCursor};
 use super::encoder::{Encoder, LtrControl};
 use super::pace::Pacer;
+use super::session_watermark_report::{self, WatermarkSession};
 
 /// 画面停下来之后，同一帧最多再编这么多次
 const REFINE_FRAMES: u8 = 8;
@@ -70,6 +71,10 @@ pub struct Config {
     /// 这一路的在途控制和码率（会话一开始就建好，换显示器时接着用）
     pub flow: Arc<Flow>,
     pub cursor: Arc<Mutex<SharedCursor>>,
+    /// Real display index reported by the host watermark application report.
+    pub display_index: u32,
+    /// Shared host watermark session; `None` when this pipeline has no host report.
+    pub watermark: Option<WatermarkSession>,
 }
 
 impl Pipeline {
@@ -83,6 +88,8 @@ impl Pipeline {
             out,
             flow,
             cursor,
+            display_index,
+            watermark,
         } = config;
         let ctrl = Arc::new(Ctrl {
             settings: Mutex::new(settings),
@@ -96,7 +103,7 @@ impl Pipeline {
         let c = ctrl.clone();
         let thread = std::thread::Builder::new()
             .name(format!("rete-encoder-{stream}"))
-            .spawn(move || run(c, stream, display, video, out))
+            .spawn(move || run(c, stream, display, display_index, video, out, watermark))
             .expect("spawn encoder");
         Self {
             ctrl,
@@ -239,10 +246,15 @@ fn run(
     ctrl: Arc<Ctrl>,
     stream: u8,
     screen: capture::Source,
+    display_index: u32,
     video: mpsc::Sender<Bytes>,
     out: Outbox,
+    watermark: Option<WatermarkSession>,
 ) {
     capture::raise_priority();
+    if let Some(session) = &watermark {
+        session.invalidate(display_index);
+    }
     // 先读版本，避免恢复时紧跟着的画质更新落在读设置和读版本之间而被漏掉。
     let mut ver = ctrl.settings_ver.load(Ordering::Acquire);
     let mut settings = *ctrl.settings.lock().unwrap();
@@ -420,14 +432,48 @@ fn run(
         let started = Instant::now();
         pacer.done(if fresh { frame.captured } else { started });
 
+        // Watermark is composed on a CPU copy of the real frame before the real
+        // encoder sees it. The report below is issued only after that encoder
+        // accepts the frame, never from preview helpers.
+        let mut prepared: Option<Arc<Frame>> = None;
+        let mut applied_trace: Option<u64> = None;
+        if let Some(session) = &watermark
+            && session.policy_trace().is_some()
+            && let Ok(pixels) = frame.pixels()
+        {
+            match session.mark_pixels(pixels, frame.width, frame.height) {
+                Some((bytes, trace)) => {
+                    prepared = Some(Arc::new(Frame::from_pixels(
+                        frame.width,
+                        frame.height,
+                        bytes,
+                        frame.captured,
+                    )));
+                    applied_trace = Some(trace);
+                }
+                None => {
+                    prepared = Some(Arc::new(Frame::from_pixels(
+                        frame.width,
+                        frame.height,
+                        pixels.to_vec(),
+                        frame.captured,
+                    )));
+                }
+            }
+        }
+        let target: Arc<Frame> = prepared.unwrap_or_else(|| frame.clone());
+
         let mut force = ctrl.force_key.swap(false, Ordering::AcqRel);
         if !enc
             .as_ref()
-            .is_some_and(|e| e.compatible(&frame, &settings))
+            .is_some_and(|e| e.compatible(target.as_ref(), &settings))
         {
+            if let Some(session) = &watermark {
+                session.invalidate(display_index);
+            }
             drop_encoder(&mut enc);
             match Encoder::new(
-                &frame,
+                target.as_ref(),
                 &settings,
                 ctrl.flow.bitrate_kbps(),
                 failures.hardware < 3,
@@ -487,7 +533,7 @@ fn run(
                 continue;
             }
         }
-        match e.encode(&frame, force) {
+        match e.encode(target.as_ref(), force) {
             Ok(Some(ef)) => {
                 if ctrl.stop.load(Ordering::Acquire) {
                     break;
@@ -533,6 +579,13 @@ fn run(
                     ctrl.flow.discard(seq);
                     break;
                 }
+                if let Some(session) = &watermark {
+                    session.accepted(
+                        display_index,
+                        applied_trace,
+                        session_watermark_report::now_ms(),
+                    );
+                }
             }
             Ok(None) => {
                 if force {
@@ -554,6 +607,9 @@ fn run(
                         .filter(|_| e.uses_gpu())
                         .map(|g| g.source()),
                 );
+                if let Some(session) = &watermark {
+                    session.invalidate(display_index);
+                }
                 drop_encoder(&mut enc);
                 ctrl.force_key.store(true, Ordering::Release);
             }

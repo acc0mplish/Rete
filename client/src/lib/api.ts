@@ -666,6 +666,23 @@ export type Annotation =
   | { type: "stroke"; display: number; color: number; width: number; points: [number, number][] }
   | { type: "undo" | "clear" };
 
+/** Real host encoder acceptance proof; preview receipts are never sent as this. */
+export type WatermarkProof = "encoderAccepted";
+
+/** Host application evidence for one display/connection/session. */
+export interface WatermarkReport {
+  organization: number;
+  sessionReference: number;
+  display: number;
+  generation: number;
+  frame: number;
+  trace: number;
+  applied: boolean;
+  observedAt: number;
+  expiresAt: number;
+  proof: WatermarkProof;
+}
+
 export type SessionEvent =
   | {
       type: "hello";
@@ -749,6 +766,8 @@ export type SessionEvent =
   | { type: "terminalFailed"; term: number; error: TermError; detail: string | null }
   /** Text chat frames in a desktop session (invite / ready / close / text, see live-chat-state.ts) */
   | { type: "sessionChat"; frame: string }
+  /** Real host watermark application report for the current display; null withdraws it. */
+  | { type: "watermark"; report: WatermarkReport | null }
   | { type: "closed"; reason: Problem; retry: boolean };
 
 export type MouseButton = "left" | "right" | "middle" | "back" | "forward";

@@ -179,6 +179,8 @@ impl Application {
                     out: self.senders.out.clone(),
                     flow: self.flows.get(0).unwrap().clone(),
                     cursor: Arc::default(),
+                    display_index: 0,
+                    watermark: None,
                 }));
             }
         }

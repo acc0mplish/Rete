@@ -34,6 +34,7 @@ import {
   type SessionFileUploadAuthority,
   type SessionFileUploadAuthorization,
 } from "./session-file-drop-provider.ts";
+import { createSessionWatermarkProvider } from "./session-watermark-provider.ts";
 
 /** 读文件时抛出来的东西变成 FileError（不认识的当作读不了） */
 function fileError(e: unknown): FileError {
@@ -269,7 +270,14 @@ export class ConsoleLink {
         subscribe: (listener) => session.subscribe(listener),
       };
 
+      let services: ReturnType<typeof createSessionWatermarkProvider> | undefined;
+      try {
+        services = createSessionWatermarkProvider(session);
+      } catch {
+        services = undefined;
+      }
       return {
+        ...(services ? { services } : {}),
         fileDrop: createSessionFileDropBinding({
           session,
           channel,

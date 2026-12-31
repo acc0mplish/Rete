@@ -7,6 +7,22 @@ import type { RegionCaptureProvider } from "./region-capture-session.ts";
  * the surface was bound. The same token object must be observed on the live
  * surface; providers must never relabel stale grants with a newer epoch.
  */
+/** Host evidence for the current live surface. Identity fields are present on
+ * real host application reports and absent on legacy synthetic fixtures. */
+export type HostWatermarkEvidence = {
+  source: "host";
+  applied: boolean;
+  observedAt: number;
+  expiresAt: number;
+  organization?: number;
+  sessionReference?: number;
+  display?: number;
+  generation?: number;
+  frame?: number;
+  trace?: number;
+  proof?: "encoderAccepted";
+};
+
 export type LiveSurfaceSnapshot = {
   screen: object;
   display: object;
@@ -14,12 +30,7 @@ export type LiveSurfaceSnapshot = {
   surfaceEpoch?: object;
   minimap?: MinimapApprovalProvider;
   region?: RegionCaptureProvider;
-  watermark?: {
-    source: "host";
-    applied: boolean;
-    observedAt: number;
-    expiresAt: number;
-  };
+  watermark?: HostWatermarkEvidence;
 };
 
 export type LiveSurfaceSelection = {
@@ -90,7 +101,8 @@ export function selectLiveSurface(
     typeof evidence.applied === "boolean" &&
     isSafeTimestamp(now) &&
     isSafeTimestamp(evidence.observedAt) &&
-    isSafeTimestamp(evidence.expiresAt)
+    isSafeTimestamp(evidence.expiresAt) &&
+    validWatermarkIdentity(evidence, current.currentDisplay)
   ) {
     const { observedAt, expiresAt: boundExpiresAt } = evidence;
     const notFuture = observedAt <= now;
@@ -111,6 +123,35 @@ export function selectLiveSurface(
     watermark,
     expiresAt,
   };
+}
+
+/**
+ * Optional report identity fields must be internally consistent and, when a
+ * display is named, must match the currently shown display. Legacy evidence
+ * without identity fields keeps its previous behavior.
+ */
+function validWatermarkIdentity(evidence: HostWatermarkEvidence, currentDisplay: number): boolean {
+  const hasIdentity =
+    evidence.organization !== undefined ||
+    evidence.sessionReference !== undefined ||
+    evidence.display !== undefined ||
+    evidence.generation !== undefined ||
+    evidence.frame !== undefined ||
+    evidence.trace !== undefined ||
+    evidence.proof !== undefined;
+  if (!hasIdentity) return true;
+  const nonNegative = (value: unknown): value is number =>
+    isSafeTimestamp(value) && value >= 0;
+  const positive = (value: unknown): value is number =>
+    isSafeTimestamp(value) && value >= 1;
+  if (!nonNegative(evidence.organization) || !positive(evidence.sessionReference)) return false;
+  if (!nonNegative(evidence.display) || !positive(evidence.generation) || !positive(evidence.frame)) {
+    return false;
+  }
+  if (!nonNegative(evidence.trace) || evidence.proof !== "encoderAccepted") return false;
+  if (evidence.applied && (evidence.organization === 0 || evidence.trace === 0)) return false;
+  if (evidence.display !== currentDisplay) return false;
+  return true;
 }
 
 export type LiveSurfaceWatermarkEvidence = NonNullable<LiveSurfaceSnapshot["watermark"]>;
