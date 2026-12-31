@@ -11,7 +11,8 @@ import { viewerFitSessionSource } from "./viewer-fit-session.ts";
 function source(name: string) {
   const text = readFileSync(new URL("../src/lib/" + name + ".ts", import.meta.url), "utf8");
   return stripTypeScriptTypes(text.replace(/^import[\s\S]*?from "[^"]+";\r?\n/gm, ""))
-    .replace(/\bexport\s+/g, "").replace(/import\.meta\.env\.DEV/g, "false").replace(/import\.meta\.env\.RETE_REGION_CAPTURE_INCLUDED/g, "false");
+    .replace(/\bexport\s+/g, "").replace(/import\.meta\.env\.DEV/g, "false").replace(/import\.meta\.env\.RETE_REGION_CAPTURE_INCLUDED/g, "false")
+    .replace(/import\.meta\.env\.VITE_RETE_SCREEN_OCR/g, "false").replace(/import\.meta\.env\.VITE_RETE_LOCAL_PRINT/g, "false");
 }
 
 const noop = () => {};
