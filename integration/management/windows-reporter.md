@@ -100,6 +100,24 @@ fingerprint, generation, and owner, and permits a fresh sequence for the new
 binding. Sequence reservation is an in-memory fixture assertion. Recovery
 here does not synthesize a missing local result from a server receipt.
 
+## Switching between service and tray ownership
+
+Ownership still checks the installation scope and the current revision on
+every admission. A result belongs to one installation, organization, device,
+registration generation and operation. Both scopes read that same result.
+The final guarded SQLite insert checks both historical binding formats in one
+statement, including when a caller attempts completion without a prior lookup.
+Existing result rows stay intact. No database migration is required.
+
+Before this change a service and a tray each recorded the same operation
+after a scope switch. The retry claimed the task, persisted a second sequence,
+started it and sent it again. The new tests require the retry to stop after
+the claim. A different registration generation can use the same operation ID.
+
+```sh
+node --test integration/management/windows-reporter-scope-*.test.mjs
+```
+
 ## Remaining
 
 - Installer and Windows service/tray lifecycle wiring, ACL provisioning, and

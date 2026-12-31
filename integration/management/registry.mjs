@@ -6,9 +6,7 @@ import { createGroupImpact } from './registry/group-impact.mjs'
 import { reconcileBatchDevice } from './registry/batch-device.mjs'
 import { createBatchHistory, reconcileBatchHistory } from './registry/batch-history.mjs'
 import { createBatchWatch, reconcileBatchWatch } from './registry/batch-watch.mjs'
-import {
-  beginBindingCheck, createActiveBindingGuard, createOrganizationGuard,
-} from './registry/binding-integrity.mjs'
+import { beginBindingCheck, createActiveBindingGuard, createOrganizationGuard } from './registry/binding-integrity.mjs'
 import { createBulkPreflight, reportState } from './registry/bulk-preflight.mjs'
 import { createConsoleLoginAudit } from './registry/console-login-audit.mjs'
 import { createDesktopBuildStore, reconcileDesktopBuild } from './registry/desktop-build.mjs'
@@ -39,6 +37,7 @@ import { createMemberScopes, reconcileMemberScopes } from './registry/member-sco
 import { indexMemberTeams, validMemberTeams } from './registry/member-teams.mjs'
 import { createOnboardingReader } from './registry/onboarding.mjs'
 import { createOperatorAccess } from './registry/operator-access.mjs'
+import { validOrganizationInput } from './registry/organization-input.mjs'
 import { validateOutages } from './registry/outages.mjs'
 import { createPageReader } from './registry/page.mjs'
 import { createPolicyChanges } from './registry/policy-changes.mjs'
@@ -266,6 +265,7 @@ function deviceRow(device, site, saved, asOf, outage, versionTargets) {
   return row
 }
 export function createRegistry(config, dependencies = {}) {
+  if (!validOrganizationInput(config)) fail(400, 'organization-mismatch')
   const rollout = parseTrustRollout(config)
   if (!validVersionTargets(config.versionTargets)) fail(400, 'invalid-version-targets')
   const targets = Object.assign(Object.create(null), config.versionTargets)
@@ -378,7 +378,6 @@ export function createRegistry(config, dependencies = {}) {
       return saved
     }
     const verifyStoredReportBinding = createStoredReportBindingVerifier(checkActiveBinding)
-
     function scope(member) {
       if (!member) fail(401, 'unauthenticated')
       const configured = members.get(member.id)
@@ -412,7 +411,6 @@ export function createRegistry(config, dependencies = {}) {
     const readGroupPolicy = createGroupPolicyReader(db)
     const receiptHistory = createReceiptHistory(db, organization.id, readScopedDevices)
     const readBatchHistory = createBatchHistory(db, organization.id, readScopedDevices)
-
     function rows(allowed, asOf, admin) {
       const scoped = readScopedDevices(allowed)
       const metadata = assignments.projectScoped(scoped.map(saved => saved.id), admin)
@@ -472,7 +470,6 @@ export function createRegistry(config, dependencies = {}) {
       db, organizationId: organization.id, startup, memberTeams, scope, transact,
       findBound, inScope, assignments, allSites: new Set(sites.keys()), readScopedDevices,
     })
-
     return bindPolicyAuditWrite({
       auditQueries, supportPreview,
       fieldRecovery: createFieldRecovery({
@@ -735,13 +732,16 @@ export function createRegistry(config, dependencies = {}) {
           return includeHistory === true ? reviews.write(access, siteId, body, true) : reviews.write(access, siteId, body)
         })
       },
-      controlReport(member, id, body) {
+      controlReport(member, id, body, expectedEditVersion) {
         return transaction(db, () => {
           const { configured, admin, allowed } = scope(member)
           if (!admin) fail(403, 'forbidden')
           const saved = isDeviceId(id) && readControlBinding(id)
           if (!saved || !inScope(saved, allowed)) fail(404, 'not-found')
           checkActiveBinding(saved)
+          if (expectedEditVersion !== undefined && assignments.project(id, true).editVersion !== expectedEditVersion) {
+            fail(409, 'stale-assignment')
+          }
           const { control, verify } = reportControl.write(saved, configured.id, body)
           if (control.suspended) reportWatches.suspended(saved, control.events[0].recordedAt)
           else fieldReturn.resume(saved, control.events[0].recordedAt)

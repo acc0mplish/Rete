@@ -1,5 +1,6 @@
 import { fail, isDeviceId, isSiteId } from '../registry/validation.mjs'
 import { can } from './access.mjs'
+import { commandData } from './job-session/guards.mjs'
 
 export const authorityAge = 300_000
 const actions = new Set(['session.run', 'policy.release', 'export', 'role.manage'])
@@ -14,8 +15,9 @@ export function call(callback, ...args) {
   }
 }
 
-export function jobRequest(value, organizationId, now) {
-  if (value?.organizationId !== organizationId || !isDeviceId(value.deviceId) ||
+export function jobRequest(input, organizationId, now) {
+  const value = commandData(input)
+  if (value.organizationId !== organizationId || !isDeviceId(value.deviceId) ||
       !actions.has(value.action) || !validTime(value.dueAt) ||
       value.dueAt < now || value.dueAt - now > authorityAge) {
     fail(400, 'invalid_organization_job')

@@ -30,11 +30,10 @@ export function validateDeviceCommand(command) {
 }
 
 async function binding(orgConsole, session, action) {
-  const review = await orgConsole.review(session)
-  const { organizationId, principalId, scopeRevision, checkedAt, directorySyncedAt } = review
-  const actor = review.rows.find(row => row.id === principalId)
-  if (actor?.role !== 'admin' || !actor.permissions.includes('device.read')) fail(403, errors[403])
-  const canExport = actor.permissions.includes('export')
+  const { organizationId, principalId, scopeRevision, checkedAt, directorySyncedAt, role, permissions } =
+    await orgConsole.self(session)
+  if (role !== 'admin' || !permissions.includes('device.read')) fail(403, errors[403])
+  const canExport = permissions.includes('export')
   if (action === 'export' && !canExport) fail(403, errors[403])
   if (!validTime(checkedAt) || !validTime(directorySyncedAt) ||
       directorySyncedAt > checkedAt || checkedAt - directorySyncedAt > 300_000) {
@@ -84,12 +83,13 @@ export function createScopedDeviceEndpoint({ orgConsole, includeReport = false }
         const rows = projectRows(await readRows(orgConsole, session, command, reported), command, reported)
         const current = await binding(orgConsole, session, command.action)
         if (current.organizationId !== initial.organizationId || current.principalId !== initial.principalId ||
-            current.scopeRevision !== initial.scopeRevision) fail(409, errors[409])
+            current.scopeRevision !== initial.scopeRevision || current.checkedAt < initial.checkedAt) {
+          fail(409, errors[409])
+        }
         if (reported) {
-          if (current.checkedAt < initial.checkedAt ||
-              rows.some(({ report }) => report.lastReportAt !== null &&
+          if (rows.some(({ report }) => report.lastReportAt !== null &&
                 Date.parse(report.lastReportAt) > current.checkedAt)) fail(409, errors[409])
-          // The final review can yield while a report changes independently of directory scope.
+          // The final binding can yield while a report changes independently of directory scope.
           const latest = projectRows(await readRows(orgConsole, session, command, true), command, true)
           if (JSON.stringify(latest) !== JSON.stringify(rows)) fail(409, errors[409])
         }

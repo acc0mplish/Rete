@@ -113,18 +113,18 @@ test('expired signed login cannot read or export device rows', async t => {
   }
 })
 
-test('each successful command refreshes review and only preview calls exportRows', async () => {
+test('each successful command refreshes self and only preview calls exportRows', async () => {
   const calls = []
   const session = {}
   const orgConsole = {
     open() { calls.push('open'); return session },
     close() { calls.push('close') },
-    review() {
-      calls.push('review')
+    self() {
+      calls.push('self')
       return {
         organizationId: 'synthetic-org', principalId: 'admin', scopeRevision: 'revision',
         checkedAt: 1, directorySyncedAt: 1,
-        rows: [{ id: 'admin', role: 'admin', permissions: ['device.read', 'export'] }],
+        role: 'admin', permissions: ['device.read', 'export'],
       }
     },
     list() { calls.push('list'); return expected },
@@ -135,6 +135,6 @@ test('each successful command refreshes review and only preview calls exportRows
   const request = { socket: { encrypted: true } }
   for (const command of [list(), detail('alpha'), preview]) {
     assert.equal((await endpoint(request, command)).status, 200)
-    assert.deepEqual(calls.splice(0), ['open', 'review', command.action, 'review', 'close'])
+    assert.deepEqual(calls.splice(0), ['open', 'self', command.action, 'self', 'close'])
   }
 })

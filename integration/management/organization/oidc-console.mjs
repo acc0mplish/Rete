@@ -8,9 +8,15 @@ import { createSessionRecovery } from './recovery-session/adapter.mjs'
 import { createSessionJobs } from './job-session/adapter.mjs'
 
 export async function createAuthenticatedOrganizationConsole({
-  config, directory, registry, inventory, clock, recoveryAudit, jobAudit, withdrawalStore,
+  config, directory, registry, inventory, clock, recoveryAudit, recoveryProvider, jobAudit, withdrawalStore,
+  enableReportControl, onAuthReady,
 }) {
+  if (onAuthReady !== undefined && typeof onAuthReady !== 'function') fail(400, 'invalid-on-auth-ready')
   if (recoveryAudit !== undefined && typeof recoveryAudit !== 'function') fail(400, 'invalid-recovery-audit')
+  if (recoveryProvider !== undefined &&
+      (typeof recoveryAudit !== 'function' || typeof recoveryProvider?.send !== 'function')) {
+    fail(400, 'invalid-recovery-provider')
+  }
   if (jobAudit !== undefined && typeof jobAudit !== 'function') fail(400, 'invalid-job-audit')
   const oidc = { ...config.oidc }
   if (oidc.requireAdminMfa !== true) fail(400, 'organization-admin-mfa-required')
@@ -81,6 +87,7 @@ export async function createAuthenticatedOrganizationConsole({
     const wall = Date.now()
     const mono = performance.now()
     const remaining = auth.sessionRemainingMs(req)
+    const authTimeMs = auth.sessionAuthTimeMs(req)
     if (!revision || !stamp || !remaining) return
     const observeLogin = jobAudit === undefined ? null : auth.observeLogin(req)
     for (const [key, entry] of bindings) {
@@ -89,6 +96,7 @@ export async function createAuthenticatedOrganizationConsole({
     if (bindings.size >= 4096) bindings.delete(bindings.keys().next().value)
     bindings.set(revision, {
       stamp, deadline: createLoginDeadline(wall, mono, remaining),
+      ...(authTimeMs !== undefined && { authTimeMs }),
       ...(observeLogin && { observeLogin }),
     })
   }
@@ -109,18 +117,22 @@ export async function createAuthenticatedOrganizationConsole({
   function authenticate(req) {
     const member = auth.member(req)
     const sessionRevision = auth.sessionRevision(req)
-    return boundLogin(member, sessionRevision)
+    const authTimeMs = auth.sessionAuthTimeMs(req)
+    return boundLogin(member, sessionRevision, authTimeMs)
   }
 
-  function boundLogin(member, sessionRevision) {
+  function boundLogin(member, sessionRevision, authTimeMs = bindings.get(sessionRevision)?.authTimeMs) {
     const binding = bindings.get(sessionRevision)
-    if (!member || !binding) return null
+    if (!member || !binding || authTimeMs !== binding.authTimeMs) return null
     if (!binding.deadline.active(Date.now(), performance.now()) || binding.stamp !== authority(member)) {
       bindings.delete(sessionRevision)
       return null
     }
     const { issuer, subject } = member
-    return { organizationId, issuer, subject, sessionRevision, mfa: member.role === 'admin' }
+    return {
+      organizationId, issuer, subject, sessionRevision, mfa: member.role === 'admin',
+      ...(binding.authTimeMs !== undefined && { authTimeMs: binding.authTimeMs }),
+    }
   }
 
   function liveJobLogin(ref) {
@@ -149,11 +161,38 @@ export async function createAuthenticatedOrganizationConsole({
       return session
     },
   })
+  let reportControl
+  if (enableReportControl === true) {
+    const { createWorkspaceReportControl } = await import('./report-control/authority.mjs')
+    reportControl = createWorkspaceReportControl({
+      organizationId, authenticate, directory: effectiveDirectory, registry, inventory, clock,
+    })
+  }
+  let recovery
+  let handleRecovery
+  if (recoveryAudit !== undefined) {
+    recovery = createSessionRecovery({
+      directory: effectiveDirectory, clock, authenticate, recoveryAudit,
+      ...(recoveryProvider !== undefined && { recoveryProvider }),
+    })
+  }
+  if (recoveryProvider !== undefined) {
+    const { createRecoveryHandler } = await import('./recovery-session/http.mjs')
+    handleRecovery = createRecoveryHandler({
+      recovery, origin: config.origin, loginFresh: auth.loginFresh,
+    })
+  }
+  if (onAuthReady !== undefined && recoveryProvider !== undefined) {
+    await onAuthReady(Object.freeze({ ...auth, handle }))
+  }
   return Object.freeze({
     handle, console: orgConsole,
+    ...(enableReportControl === true && { reportControl }),
     ...(withdrawalScope && { roles: withdrawalScope.bind(authenticate) }),
-    ...(recoveryAudit !== undefined && {
-      recovery: createSessionRecovery({ directory: effectiveDirectory, clock, authenticate, recoveryAudit }),
+    ...(recovery !== undefined && { recovery }),
+    ...(recoveryProvider !== undefined && {
+      loginFresh: (req, res) => auth.loginFresh(req, res),
+      handleRecovery: (req, res) => handleRecovery(req, res),
     }),
     ...(jobAudit !== undefined && {
       jobs: createSessionJobs({

@@ -148,10 +148,10 @@ test('accepts 200 rows and fails closed above the projection limit', async () =>
   let closed = 0
   const endpoint = createScopedDeviceEndpoint({ orgConsole: {
     open: () => ({}), close: () => { closed++ },
-    review: () => ({
+    self: () => ({
       organizationId: 'synthetic-org', principalId: 'admin', scopeRevision: 'revision',
       checkedAt: 1, directorySyncedAt: 1,
-      rows: [{ id: 'admin', role: 'admin', permissions: ['device.read', 'export'] }],
+      role: 'admin', permissions: ['device.read', 'export'],
     }),
     list: () => rows.slice(0, count), exportRows: () => rows.slice(0, count),
   } })

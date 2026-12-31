@@ -3,21 +3,19 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { createRegistry } from '../../registry.mjs'
+import { fail } from '../../registry/validation.mjs'
 import { createOrganizationDirectory } from '../directory.mjs'
 import { createAuthenticatedOrganizationConsole } from '../oidc-console.mjs'
-import { cookiePair, incoming, request } from '../oidc-fixture.mjs'
 import { createWithdrawalScope } from '../role-withdrawal/scope.mjs'
 import { openWithdrawalStore } from '../role-withdrawal/store.mjs'
 import { createWorkspaceRoleEndpoint } from '../role-withdrawal/web.mjs'
 import { createScopedDeviceEndpoint } from '../scoped-devices/endpoint.mjs'
 import { signedIssuer } from '../scoped-devices/issuer-fixture.mjs'
-import { requireFresh } from '../session.mjs'
 import { createTeamEndpoint } from '../teams/endpoint.mjs'
 import { createTeamRoster } from '../teams/roster.mjs'
 import { openTeamPersistence } from '../teams/storage/database.mjs'
+import { bindWorkspaceSeat, selectWorkspaceSeat, workspaceAccounts } from './seat.mjs'
 
-const adminPermissions = ['member.read', 'member.assign', 'member.edit', 'device.read', 'export', 'role.manage']
-const sessionRevision = /^[0-9a-f]{32}$/
 const devices = [
   ['alpha', '서울 업무 PC', 's1', 'group-1'],
   ['beta', '서울 지원 PC', 's1', 'group-1'],
@@ -31,17 +29,16 @@ const teams = [
   { id: 'other-group', label: 'Other group team', siteId: 's1', groupId: 'group-3' },
 ]
 
-export async function createWorkspaceFixture(t) {
+export async function createWorkspaceFixture(t, settings) {
+  const seat = selectWorkspaceSeat(settings)
+  const isAdmin = seat.duty === 'admin'
   const { version } = JSON.parse(await readFile(new URL('../../../../client/package.json', import.meta.url), 'utf8'))
   const { options, login } = await signedIssuer(t)
   const { config: original } = options
-  const [admin, viewer] = original.members
-  const directoryAccounts = original.members.map(member => ({
-    ...member, organizationId: original.organization.id, enabled: true, source: 'oidc',
-    label: member === admin ? '조직 관리자' : member === viewer ? '현장 지원 담당자' : member.label,
-    permissions: member === admin ? adminPermissions : ['member.read', 'device.read', 'export'],
-    groups: member.id === 'hidden' ? ['group-2'] : ['group-1'],
-  }))
+  const [admin, viewer, ...otherMembers] = original.members
+  const selected = { ...admin, id: seat.id, subject: seat.subject, label: seat.label }
+  const members = [selected, viewer, ...otherMembers]
+  const directoryAccounts = workspaceAccounts(original.organization.id, members, seat)
   const folder = await mkdtemp(join(tmpdir(), 'rete-organization-workspace-'))
   let registry
   let teamDb
@@ -63,7 +60,7 @@ export async function createWorkspaceFixture(t) {
   })
 
   const config = {
-    ...original,
+    ...original, members,
     db: join(folder, 'registry.sqlite'),
     devices: devices.map(([id, name, site], index) => ({
       id, name, site, generation: 1, fingerprint: String(index + 1).repeat(64),
@@ -72,9 +69,9 @@ export async function createWorkspaceFixture(t) {
   registry = createRegistry(config)
   const groups = new Map()
   for (const [id, , , groupId] of devices) {
-    const { editVersion } = registry.detail(admin, id).device
-    registry.assign(admin, { targets: [{ id, editVersion }], changes: { group: groupId } })
-    groups.set(registry.detail(admin, id).device.group.id, groupId)
+    const { editVersion } = registry.detail(selected, id).device
+    registry.assign(selected, { targets: [{ id, editVersion }], changes: { group: groupId } })
+    groups.set(registry.detail(selected, id).device.group.id, groupId)
   }
   for (const id of ['alpha', 'outside']) {
     const { generation, fingerprint } = config.devices.find(device => device.id === id)
@@ -82,9 +79,12 @@ export async function createWorkspaceFixture(t) {
   }
   const alphaReport = {
     state: 'normal', os: 'linux', version,
-    lastReportAt: registry.detail(admin, 'alpha').device.lastReportAt,
+    lastReportAt: registry.detail(selected, 'alpha').device.lastReportAt,
   }
   const scopedRegistry = {
+    controlReport(actor, id, body, expectedEditVersion) {
+      return registry.controlReport(actor, id, body, expectedEditVersion)
+    },
     detail(actor, id) {
       const detail = registry.detail(actor, id)
       const { group } = detail.device
@@ -101,15 +101,15 @@ export async function createWorkspaceFixture(t) {
     syncedAt = Math.max(Date.now(), syncedAt + 1)
     directory.syncOidc({
       organizationId, issuer: config.oidc.issuer, at: syncedAt,
-      records: directoryAccounts.map(({ id, subject }) => ({ subject, active: id !== admin.id || adminActive })),
+      records: directoryAccounts.map(({ id, subject }) => ({ subject, active: id !== selected.id || adminActive })),
     })
   }
   syncDirectory(true)
 
   roleDb = new DatabaseSync(join(folder, 'roles.sqlite'))
   const withdrawalStore = openWithdrawalStore(roleDb, { organizationId, initialize: true })
-  const { handle, console: orgConsole, roles } = await createAuthenticatedOrganizationConsole({
-    config, directory, registry: scopedRegistry, inventory: () => inventory, clock, withdrawalStore,
+  const { handle, console: orgConsole, roles, reportControl } = await createAuthenticatedOrganizationConsole({
+    config, directory, registry: scopedRegistry, inventory: () => inventory, clock, withdrawalStore, enableReportControl: isAdmin,
   })
   // The console scopes its own reads. Give the roster the same restriction store.
   const { directory: effectiveDirectory } = createWithdrawalScope({
@@ -121,66 +121,20 @@ export async function createWorkspaceFixture(t) {
     organizationId, orgConsole, directory: effectiveDirectory, teams, clock, persistence,
   })
 
-  async function issueCookie(subject) {
-    try {
-      const result = await login(handle, subject, ['pwd', 'mfa'])
-      if (result.status !== 302 || result.headers.location !== '/' || !result.tokenIssued) {
-        throw new Error('Invalid synthetic login response')
-      }
-      return cookiePair(result.headers['set-cookie'], '__Host-rete-session')
-    } catch {
-      throw new Error('Synthetic workspace login failed')
-    }
-  }
-
-  async function workspaceCurrent(cookie) {
-    if (typeof cookie !== 'string') return null
-    try {
-      const session = await orgConsole.open(incoming('GET', '/', { cookie }))
-      let review
-      try {
-        review = await orgConsole.review(session)
-      } finally {
-        await orgConsole.close(session)
-      }
-      const { principalId, scopeRevision, directorySyncedAt, rows } = review
-      const actor = rows.find(row => row.id === principalId)
-      if (principalId !== admin.id || actor?.role !== 'admin' ||
-          !adminPermissions.every(permission => actor.permissions.includes(permission)) ||
-          !sessionRevision.test(scopeRevision)) return null
-      requireFresh({ syncedAt: directorySyncedAt }, clock())
-      return { scopeRevision }
-    } catch {
-      return null
-    }
-  }
-
+  const workspace = bindWorkspaceSeat({ seat, viewer, config, orgConsole, clock, handle, login })
   return {
-    async workspaceLogin() {
-      const cookie = await issueCookie(admin.subject)
-      const current = await workspaceCurrent(cookie)
-      if (!current) throw new Error('Synthetic workspace login failed')
-      return { cookie, scopeRevision: current.scopeRevision }
-    },
-    workspaceCurrent,
-    async workspaceLogout(cookie, scopeRevision) {
-      if (typeof scopeRevision !== 'string' || !sessionRevision.test(scopeRevision)) return false
-      const current = await workspaceCurrent(cookie)
-      if (current?.scopeRevision !== scopeRevision) return false
-      const response = await request(handle, incoming('POST', '/auth/logout', {
-        cookie, origin: config.origin, 'x-rete-session-revision': scopeRevision,
-      }))
-      return response.status === 204
-    },
-    cookie: () => issueCookie(admin.subject),
-    viewerCookie: () => issueCookie(viewer.subject),
-    roleEndpoint: createWorkspaceRoleEndpoint({ roles, workspaceCurrent }),
+    ...workspace,
+    roleEndpoint: isAdmin
+      ? createWorkspaceRoleEndpoint({ roles, workspaceCurrent: workspace.workspaceCurrent })
+      : async () => ({ status: 403, body: { error: 'role-forbidden' } }),
     teamEndpoint: createTeamEndpoint({ origin: config.origin, orgConsole, roster }),
     deviceEndpoint: createScopedDeviceEndpoint({ orgConsole, includeReport: true }),
+    reportEndpoint: isAdmin ? reportControl : () => fail(403, 'report-control-denied'),
     alphaReport,
     suspendAlpha() {
-      const { revision } = registry.detail(admin, 'alpha').device.reportControl
-      registry.controlReport(admin, 'alpha', { action: 'suspend', revision })
+      if (!isAdmin) fail(403, 'report-control-denied')
+      const { revision } = registry.detail(selected, 'alpha').device.reportControl
+      registry.controlReport(selected, 'alpha', { action: 'suspend', revision })
     },
     startCollectionOutage() {
       registry.close()
