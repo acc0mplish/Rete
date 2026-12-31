@@ -2500,8 +2500,15 @@ export class RemoteSession implements GamepadTarget {
   }
 
   private syncMic() {
+    // 选中的具体设备随对方状态失效（未 ready 就说不支持，或 ready 后离开 ready）：
+    // 先清掉本地选择再算 want，才能发出关闭、停一次采集，之后迟到的 ready 也不会自己重开。
+    // 默认设备保持原来的行为（准备中打开、失败后重试、恢复后自动继续）。
     const selected = this.micDevice;
-    const allowed = selected === null || this.selectedCaptureAllowed();
+    if (selected !== null && (this.micState === "unsupported" || (this.micCapturing && this.micState !== "ready"))) {
+      this.micDevice = null;
+      this.micEnabled = false;
+    }
+    const allowed = this.micDevice === null || this.selectedCaptureAllowed();
     const want = this.micEnabled && !this.inputProtectionWarning && this.foreground && this.sid !== null && !this.disposed
       && this.micState !== null && this.micState !== "unsupported" && allowed;
     if (want !== this.micOn && this.sid !== null) this.command({ cmd: "mic", sid: this.sid, enabled: want });
@@ -2512,10 +2519,6 @@ export class RemoteSession implements GamepadTarget {
     if (!capture) {
       this.micCaptureAttempt = undefined;
       this.mic?.stop();
-      if (this.micDevice !== null) {
-        this.micDevice = null;
-        this.micEnabled = false;
-      }
       return;
     }
     const deviceId = this.micDevice;

@@ -2107,6 +2107,145 @@ test("麦克风：对方说了能接、开关打开、正在查看时才告诉�
   assert.equal(mics().length, sent);
 });
 
+test("选中的麦克风被对方撤回后停止采集并关闭一次，迟到的 ready 不自动重开，需重新选择", () => {
+  for (const revoke of ["noDevice", "unsupported", "preparing"]) {
+    const h = sessionHarness();
+    const s = h.session;
+    const capture: string[] = [];
+    Object.assign(s, {
+      sid: 7, state: "live", foreground: true, micEnabled: false, micState: "ready", micDetail: null, micError: null,
+      micOn: false, micCapturing: false, micDevice: null,
+      mic: {
+        start: async (deviceId?: string) => { capture.push(`start:${deviceId}`); },
+        stop: () => { capture.push("stop"); },
+      },
+    });
+    delete s.syncMic;
+    const mics = () => h.calls.filter((c) => Array.isArray(c) && c[0] === "mic").map((c) => c[2]);
+    s.setMicDeviceId("usb-mic");
+    assert.equal(s.micDeviceId, "usb-mic");
+    s.setMicEnabled(true);
+    assert.equal(s.micLive, true);
+    assert.deepEqual(capture, ["start:usb-mic"]);
+    assert.deepEqual(mics(), [true]);
+
+    s.onEvent({ type: "mic", state: revoke, detail: null });
+    assert.equal(s.micDeviceId, null);
+    assert.equal(s.micEnabled, false);
+    assert.equal(s.micLive, false);
+    assert.equal(s.micOn, false);
+    assert.deepEqual(capture, ["start:usb-mic", "stop"]);
+    assert.deepEqual(mics(), [true, false]);
+
+    // 迟到的 ready 不能沿用已撤回的选择，也不再通知对方。
+    s.onEvent({ type: "mic", state: "ready", detail: null });
+    assert.equal(s.micDeviceId, null);
+    assert.equal(s.micEnabled, false);
+    assert.equal(s.micLive, false);
+    assert.deepEqual(capture, ["start:usb-mic", "stop"]);
+    assert.deepEqual(mics(), [true, false]);
+
+    // 重新明确选择后才恢复。
+    s.setMicDeviceId("usb-mic");
+    s.setMicEnabled(true);
+    assert.equal(s.micDeviceId, "usb-mic");
+    assert.equal(s.micLive, true);
+    assert.deepEqual(capture, ["start:usb-mic", "stop", "start:usb-mic"]);
+    assert.deepEqual(mics(), [true, false, true]);
+  }
+});
+
+test("选中的麦克风在 ready 前被撤回也清掉选择；初始 preparing 握手和默认设备行为不变", () => {
+  // 选中的设备：初始 preparing 握手只发一次打开；还没 ready 就被声明不支持，采集状态没变也要清掉选择。
+  {
+    const h = sessionHarness();
+    const s = h.session;
+    const capture: string[] = [];
+    Object.assign(s, {
+      sid: 7, state: "live", foreground: true, micEnabled: false, micState: "preparing", micDetail: null, micError: null,
+      micOn: false, micCapturing: false, micDevice: null,
+      mic: {
+        start: async (deviceId?: string) => { capture.push(`start:${deviceId}`); },
+        stop: () => { capture.push("stop"); },
+      },
+    });
+    delete s.syncMic;
+    const mics = () => h.calls.filter((c) => Array.isArray(c) && c[0] === "mic").map((c) => c[2]);
+    s.setMicDeviceId("usb-mic");
+    s.setMicEnabled(true);
+    assert.deepEqual(mics(), [true]);
+    assert.deepEqual(capture, []);
+
+    s.onEvent({ type: "mic", state: "unsupported", detail: null });
+    assert.equal(s.micDeviceId, null);
+    assert.equal(s.micEnabled, false);
+    assert.equal(s.micOn, false);
+    assert.deepEqual(capture, []);
+    assert.deepEqual(mics(), [true, false]);
+
+    s.onEvent({ type: "mic", state: "ready", detail: null });
+    assert.equal(s.micDeviceId, null);
+    assert.equal(s.micEnabled, false);
+    assert.deepEqual(capture, []);
+    assert.deepEqual(mics(), [true, false]);
+  }
+  // 选中的设备：准备中打开、ready 后按选中的设备开始采集，中间的 noDevice/preparing 不撤销初始握手。
+  {
+    const h = sessionHarness();
+    const s = h.session;
+    const capture: string[] = [];
+    Object.assign(s, {
+      sid: 7, state: "live", foreground: true, micEnabled: false, micState: "preparing", micDetail: null, micError: null,
+      micOn: false, micCapturing: false, micDevice: null,
+      mic: {
+        start: async (deviceId?: string) => { capture.push(`start:${deviceId}`); },
+        stop: () => { capture.push("stop"); },
+      },
+    });
+    delete s.syncMic;
+    const mics = () => h.calls.filter((c) => Array.isArray(c) && c[0] === "mic").map((c) => c[2]);
+    s.setMicDeviceId("usb-mic");
+    s.setMicEnabled(true);
+    s.onEvent({ type: "mic", state: "noDevice", detail: null });
+    s.onEvent({ type: "mic", state: "preparing", detail: null });
+    assert.equal(s.micDeviceId, "usb-mic");
+    assert.equal(s.micEnabled, true);
+    assert.deepEqual(mics(), [true]);
+    assert.deepEqual(capture, []);
+    s.onEvent({ type: "mic", state: "ready", detail: null });
+    assert.equal(s.micLive, true);
+    assert.deepEqual(capture, ["start:usb-mic"]);
+    assert.deepEqual(mics(), [true]);
+  }
+  // 默认设备：ready 采集时对方 noDevice，恢复 ready 后自动继续，行为不变。
+  {
+    const h = sessionHarness();
+    const s = h.session;
+    const capture: string[] = [];
+    Object.assign(s, {
+      sid: 7, state: "live", foreground: true, micEnabled: false, micState: "ready", micDetail: null, micError: null,
+      micOn: false, micCapturing: false, micDevice: null,
+      mic: {
+        start: async () => { capture.push("start"); },
+        stop: () => { capture.push("stop"); },
+      },
+    });
+    delete s.syncMic;
+    const mics = () => h.calls.filter((c) => Array.isArray(c) && c[0] === "mic").map((c) => c[2]);
+    s.setMicEnabled(true);
+    assert.deepEqual(capture, ["start"]);
+    assert.deepEqual(mics(), [true]);
+    s.onEvent({ type: "mic", state: "noDevice", detail: null });
+    assert.deepEqual(capture, ["start", "stop"]);
+    assert.deepEqual(mics(), [true]);
+    assert.equal(s.micEnabled, true);
+    s.onEvent({ type: "mic", state: "ready", detail: null });
+    assert.deepEqual(capture, ["start", "stop", "start"]);
+    assert.deepEqual(mics(), [true]);
+    assert.equal(s.micLive, true);
+  }
+});
+
 test("扩展屏独立握手，保留分辨率，不能开启防窥或切回主屏", async () => {
   const attempts: any[] = [];
   const h = sessionHarness(async (_code, _resume, opts) => {
