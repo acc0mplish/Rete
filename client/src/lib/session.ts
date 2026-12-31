@@ -2553,7 +2553,7 @@ export class RemoteSession implements GamepadTarget {
     this.emit();
   }
 
-  /** 本机的手柄发得过去：开关打开着，对方能接（插不上的也发：对方在用到时再试），且主机已批准附近设备 */
+  /** Local gamepad may be sent: enabled, supported by the peer (unsupported devices wait for use), and host-approved. */
   get gamepadSendable(): boolean {
     return this.gamepadEnabled && this.peripheralApproved("input.gamepad") &&
       (this.gamepadState === "ready" || this.gamepadState === "failed");
