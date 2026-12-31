@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { prepareAccessAudit } from './access-audit.mjs'
 import { actorHash, isOperationId } from './receipts.mjs'
 import { fail, isDeviceId } from './validation.mjs'
+import { isDirectoryDeleted } from './team-directory.mjs'
 
 const capacity = 100
 const lifetime = 60 * 60_000
@@ -83,7 +84,8 @@ export function createTeamBook({
     const saved = findBound.get(grant.id)
     return saved && inScope(saved, allSites) && saved.site === grant.site_id &&
       saved.generation === grant.generation && saved.fingerprint === grant.fingerprint &&
-      saved.binding === grant.binding && assignments.project(saved.id, true).editVersion === grant.edit_version
+      saved.binding === grant.binding && !isDirectoryDeleted(db, saved) &&
+      assignments.project(saved.id, true).editVersion === grant.edit_version
   }
 
   const expiry = row => new Date(row.expires_at_ms).toISOString()
@@ -150,6 +152,7 @@ export function createTeamBook({
         if (body.action === 'share') {
           const saved = findBound.get(body.id)
           if (!saved || !inScope(saved, access.allowed)) fail(404, 'not-found')
+          if (isDirectoryDeleted(db, saved)) stale()
           if (!labels.has(body.teamId) || active.length >= capacity ||
               active.some(row => row.team_id === body.teamId && row.id === body.id) ||
               assignments.project(saved.id, true).editVersion !== body.editVersion) stale()
