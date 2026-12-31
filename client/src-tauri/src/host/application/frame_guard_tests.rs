@@ -95,6 +95,38 @@ fn minimize_invalidates_readiness_until_a_fresh_copy_is_published() {
 }
 
 #[test]
+fn observed_minimize_before_skipped_copy_clears_readiness_until_a_fresh_frame() {
+    let target = FrameGuard::default();
+    assert_eq!(target.after_copy(false), FrameDecision::Publish);
+    assert!(target.ready());
+
+    // The copy path observes Minimized and skips the copy before `after_copy`.
+    target.minimize();
+    assert!(!target.ready());
+    assert!(!target.retired());
+    assert!(!target.failed());
+
+    // Restoring alone does not resume readiness; a fresh valid frame must publish.
+    assert_eq!(target.after_copy(false), FrameDecision::Publish);
+    assert!(target.ready());
+}
+
+#[test]
+fn observed_minimize_preserves_terminal_semantics() {
+    let retired = FrameGuard::default();
+    retired.retire();
+    retired.minimize();
+    assert!(retired.retired());
+    assert_eq!(retired.after_copy(false), FrameDecision::Stop);
+
+    let failed = FrameGuard::default();
+    failed.fail();
+    failed.minimize();
+    assert!(failed.failed());
+    assert_eq!(failed.after_copy(false), FrameDecision::Stop);
+}
+
+#[test]
 fn unavailable_observation_clears_readiness_without_retiring_the_target() {
     let target = FrameGuard::default();
     assert!(target.commit(true));

@@ -52,6 +52,12 @@ impl FrameGuard {
             .is_ok()
     }
 
+    pub(crate) fn minimize(&self) {
+        // Observing a minimized window invalidates the last published frame even if
+        // the copy is skipped before `after_copy`; terminal flags are preserved.
+        self.clear_ready();
+    }
+
     pub(crate) fn retire(&self) {
         self.0.fetch_or(RETIRED, Ordering::AcqRel);
     }

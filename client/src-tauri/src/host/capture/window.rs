@@ -263,7 +263,11 @@ impl Target {
         } else if self.frames.failed() {
             ApplicationState::Failed
         } else {
-            self.window.state()
+            let state = self.window.state();
+            if state == ApplicationState::Minimized {
+                self.frames.minimize();
+            }
+            state
         }
     }
 
