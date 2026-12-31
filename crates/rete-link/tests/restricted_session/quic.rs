@@ -9,6 +9,8 @@ use rete_proto::signal::{ClientHello, ServerHello};
 use rete_proto::Role;
 use tokio::time::timeout;
 
+use crate::{PartialFrame, partial_prefix};
+
 #[path = "quic/fixture.rs"]
 mod fixture;
 
@@ -102,6 +104,66 @@ impl Quic {
             packet,
         )
         .await
+    }
+
+    pub(crate) async fn break_during_video(&mut self, packet: &[u8]) -> PartialFrame {
+        assert_eq!(self.step, 3, "unexpected QUIC loss step");
+        assert!((1..=MAX_PACKET).contains(&packet.len()), "invalid QUIC packet size");
+        let partial = partial_prefix(packet.len());
+        let wire = framing::frame(packet);
+        let keep = framing::PREFIX + partial;
+        timeout(DEADLINE, async {
+            assert!(
+                self.host.send.write_all(&wire[..keep]).await.is_ok(),
+                "write partial fixture frame"
+            );
+            let mut forwarded = vec![0u8; keep];
+            self.relay_host
+                .recv
+                .read_exact(&mut forwarded)
+                .await
+                .expect("read partial fixture ingress");
+            assert!(forwarded.as_slice() == &wire[..keep], "QUIC ingress partial bytes changed");
+            assert!(
+                self.relay_controller.send.write_all(&forwarded).await.is_ok(),
+                "forward partial fixture frame"
+            );
+            let mut received = vec![0u8; keep];
+            self.controller
+                .recv
+                .read_exact(&mut received)
+                .await
+                .expect("read partial fixture destination");
+            assert!(received.as_slice() == forwarded.as_slice(), "QUIC destination partial bytes changed");
+            self.relay_host.conn.close(1u32.into(), b"loss");
+            self.relay_controller.conn.close(1u32.into(), b"loss");
+            let mut remainder = vec![0u8; packet.len() - partial];
+            let result = self.controller.recv.read_exact(&mut remainder).await;
+            assert!(result.is_err(), "partial old QUIC frame completed after loss");
+        })
+        .await
+        .expect("QUIC partial loss exceeded deadline");
+        self.step = 4;
+        PartialFrame {
+            declared_bytes: packet.len(),
+            partial_bytes: keep - framing::PREFIX,
+        }
+    }
+
+    pub(crate) async fn abort(mut self) {
+        timeout(DEADLINE, async {
+            for connection in [
+                &self.host.conn,
+                &self.controller.conn,
+                &self.relay_host.conn,
+                &self.relay_controller.conn,
+            ] {
+                connection.close(1u32.into(), b"loss");
+            }
+            self.endpoint.wait_idle().await;
+        })
+        .await
+        .expect("QUIC abort exceeded deadline");
     }
 
     pub(crate) async fn close(mut self) {

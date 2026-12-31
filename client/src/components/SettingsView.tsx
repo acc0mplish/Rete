@@ -58,6 +58,7 @@ import { TailscaleAccounts } from "./TailscaleAccounts";
 import { TailscalePicker } from "./TailscalePicker";
 import { TailscalePlatformStatus } from "./TailscalePlatformStatus";
 import { ToolbarPreferencesRows, toolbarPositionHint, toolbarPreferencesAvailable } from "./ToolbarPreferences";
+import { VaultSettings } from "./VaultSettings";
 import { RoutePreference } from "./Route";
 import { WallpaperPicker } from "./Wallpaper";
 import { AppearanceControls, REDESIGN_APPEARANCE_ENABLED } from "./appearanceControls";
@@ -377,6 +378,7 @@ function GeneralPage() {
           </span>
         </Row>
       </Group>
+      {!web && <VaultSettings />}
       {LocalSnippets && snippetsEnabled && <Suspense fallback={null}><LocalSnippets /></Suspense>}
     </>
   );

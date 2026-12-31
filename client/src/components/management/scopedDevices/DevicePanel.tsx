@@ -1,17 +1,26 @@
-import { createContext, useContext, useId, useLayoutEffect, useRef, type ReactNode } from "react";
+import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
-  canViewScopedDevices, type DeviceCommand, type DeviceTransport, type ScopedDeviceRow,
+  canViewScopedDevices, deviceSnapshotDeadline, type DeviceCommand, type DeviceSnapshot, type DeviceTransport,
+  type ScopedDeviceRow,
 } from "../../../../management/scopedDevices/model.ts";
 import type { ManagementSession } from "../contracts.ts";
+import type { ReportControls } from "../organizationReportControl/ReportControls.tsx";
 import { useImeForm } from "../useImeForm.ts";
-import { DeviceReportStatus } from "./DeviceReport.tsx";
+import { DeviceReportStatus, DeviceReportSummary } from "./DeviceReport.tsx";
 import { useDeviceSnapshot } from "./useDeviceSnapshot.ts";
 import "./devices.css";
 
 const TransportContext = createContext<DeviceTransport | null>(null);
+const ReportControlsContext = createContext<typeof ReportControls | null>(null);
 
-export function DeviceProvider({ transport, children }: { transport: DeviceTransport; children: ReactNode }) {
-  return <TransportContext.Provider value={transport}>{children}</TransportContext.Provider>;
+export function DeviceProvider({ transport, reportControls, children }: {
+  transport: DeviceTransport;
+  reportControls?: typeof ReportControls;
+  children: ReactNode;
+}) {
+  return <TransportContext.Provider value={transport}>
+    <ReportControlsContext.Provider value={reportControls ?? null}>{children}</ReportControlsContext.Provider>
+  </TransportContext.Provider>;
 }
 
 export function useDevicePanelEnabled(): boolean {
@@ -66,6 +75,7 @@ function DeviceList({ rows, language, action, open }: {
 }
 
 function ConnectedPanel({ session, transport }: { session: ManagementSession; transport: DeviceTransport }) {
+  const ReportControlsComponent = useContext(ReportControlsContext);
   const { result, search, open } = useDeviceSnapshot(transport, session);
   const heading = useId();
   const resultHeading = useId();
@@ -73,25 +83,57 @@ function ConnectedPanel({ session, transport }: { session: ManagementSession; tr
   const status = useRef<HTMLParagraphElement>(null);
   const resultTarget = useRef<HTMLHeadingElement>(null);
   const submittedQuery = useRef("");
+  const currentDetail = useRef<DeviceSnapshot | null>(null);
+  const reopenDevice = useRef<string | null>(null);
+  const [conflictDevice, setConflictDevice] = useState<string | null>(null);
   const imeForm = useImeForm();
   const language = typeof document !== "undefined" &&
     /^ko(?:-|$)/i.test(document.documentElement.lang) ? "ko" : "en";
   const copy = labels[language];
   const ready = result.status === "ready" ? result : null;
   const snapshot = ready?.snapshot;
+  const detail = ready?.action === "detail" ? snapshot : undefined;
+  const device = detail?.rows[0];
 
   useLayoutEffect(() => {
     submittedQuery.current = "";
+    setConflictDevice(null);
     if (searchInput.current) searchInput.current.value = "";
+    return () => { reopenDevice.current = null; };
   }, [session, transport]);
+
+  useLayoutEffect(() => {
+    currentDetail.current = detail ?? null;
+    return () => { currentDetail.current = null; };
+  }, [detail]);
+
+  useLayoutEffect(() => {
+    const id = reopenDevice.current;
+    if (!id || result.status === "loading") return;
+    reopenDevice.current = null;
+    if (result.status === "ready" && result.action === "list" &&
+        result.snapshot.rows.some(row => row.id === id)) {
+      open({ action: "detail", id });
+    }
+  }, [open, result]);
 
   useLayoutEffect(() => {
     if (ready && document.activeElement === status.current) resultTarget.current?.focus();
   }, [ready]);
 
   function openResult(command: Exclude<DeviceCommand, { action: "list" }>) {
+    currentDetail.current = null;
+    reopenDevice.current = null;
+    setConflictDevice(null);
     status.current?.focus();
     open(command);
+  }
+
+  function searchDevices(query: string) {
+    currentDetail.current = null;
+    reopenDevice.current = null;
+    setConflictDevice(null);
+    search(query);
   }
 
   return <section className="org-devices" data-testid="scoped-devices" lang={language} aria-labelledby={heading}>
@@ -99,7 +141,7 @@ function ConnectedPanel({ session, transport }: { session: ManagementSession; tr
       <h2 className="org-devices__title" id={heading}>{copy.title}</h2>
       <div className="org-devices__actions">
         <button type="button" className="org-button" data-testid="scoped-reload"
-          onClick={() => search(submittedQuery.current)}>{copy.reload}</button>
+          onClick={() => searchDevices(submittedQuery.current)}>{copy.reload}</button>
         {snapshot?.canExport && <button type="button" className="org-button" data-testid="scoped-export"
           onClick={() => openResult({ action: "export" })}>{copy.export}</button>}
       </div>
@@ -107,7 +149,7 @@ function ConnectedPanel({ session, transport }: { session: ManagementSession; tr
     <form {...imeForm} className="org-devices__search" role="search" aria-label={copy.search} onSubmit={event => {
       event.preventDefault();
       submittedQuery.current = searchInput.current?.value.trim() ?? "";
-      search(submittedQuery.current);
+      searchDevices(submittedQuery.current);
     }}>
       <label className="org-devices__field">
         {copy.search}
@@ -126,6 +168,8 @@ function ConnectedPanel({ session, transport }: { session: ManagementSession; tr
       <span>{copy.synced} <time dateTime={new Date(ready.snapshot.directorySyncedAt).toISOString()}>
         {new Date(ready.snapshot.directorySyncedAt).toLocaleString(language)}</time></span>
     </p>}
+    {ready?.action === "list" && ready.snapshot.rows.length > 0 &&
+      <DeviceReportSummary rows={ready.snapshot.rows} language={language} />}
     {ready?.action === "list" && <DeviceList rows={ready.snapshot.rows} language={language} action={ready.action}
       open={id => openResult({ action: "detail", id })} />}
     {ready && ready.action !== "list" && <section
@@ -133,6 +177,18 @@ function ConnectedPanel({ session, transport }: { session: ManagementSession; tr
       data-testid={ready.action === "detail" ? "scoped-detail" : "scoped-preview"} aria-labelledby={resultHeading}>
       <h3 ref={resultTarget} id={resultHeading} tabIndex={-1}>{ready.action === "detail" ? copy.detail : copy.preview}</h3>
       <DeviceList rows={ready.snapshot.rows} language={language} action={ready.action} />
+      {detail && device?.report && ReportControlsComponent && <ReportControlsComponent session={session} snapshot={detail} device={device}
+        language={language} conflict={conflictDevice === device.id}
+        isCurrent={() => currentDetail.current === detail && Date.now() < deviceSnapshotDeadline(detail)}
+        onVerified={() => setConflictDevice(null)}
+        onRefresh={reason => {
+          currentDetail.current = null;
+          setConflictDevice(reason === "conflict" ? device.id : null);
+          reopenDevice.current = device.id;
+          status.current?.focus();
+          // The detail opener only accepts IDs from a current list snapshot.
+          search(device.id);
+        }} />}
     </section>}
   </section>;
 }

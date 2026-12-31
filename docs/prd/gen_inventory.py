@@ -42,7 +42,7 @@ DENOMINATORS = {
     "session_mode": 7,
     "device_action": 4,
     "refusal": 6,
-    "commands": 43,
+    "commands": 44,
     "config_scalar_keys": 25,
     "config_sections": 7,
     "actions": 24,
@@ -213,6 +213,7 @@ core.proto: ModuleControl ModuleBulk CapabilityUpdate ApprovalNotice ApprovalCan
 COMMANDS = """
 core.ui-shell: console_url set_language set_theme host_state app_action set_fullscreen window_fullscreen warp_pointer server_config set_server_config set_relays tailscale_peers tailscale_accounts tailscale_login tailscale_add_account tailscale_switch_account verify_app_owner
 core.host: host_m1_receive_policy_bundle host_m1_apply_approval_outcome host_m1_consume_grant host_m1_release_grant host_m1_expire_grants session_chat
+core.identity: vault_settings
 system.wallpaper: wallpaper_load wallpaper_save
 media.audio: set_play_remote_sound
 terminal: read_terminal
@@ -308,7 +309,6 @@ SPECS = {
     "Refusal": REFUSAL,
     "Notice": NOTICES,
 }
-
 # 소스 경로 소유. 가장 긴 접두가 이긴다. 공유 경로는 모듈을 여러 개 적는다.
 PATHS = """
 crates/rete-proto/src/*.rs core.proto
@@ -331,6 +331,8 @@ client/src-tauri/src/status.rs core.ui-shell core.host
 client/src-tauri/src/desktop_build.rs core.ui-shell core.host
 client/src-tauri/src/feature_status.rs core.ui-shell core.host
 client/src-tauri/src/feature_status/stream.rs core.ui-shell core.host
+client/src-tauri/src/windows_readiness.rs core.ui-shell core.host
+client/src-tauri/src/status/lock_on_end.rs core.ui-shell core.host
 client/src-tauri/src/awdl/ system.awdl
 client/src-tauri/src/clipboard.rs clipboard.backend
 client/src-tauri/src/clipboard/ clipboard.text-image
@@ -482,7 +484,6 @@ def build_owner_maps():
     for name, spec in SPECS.items():
         _ = spec
     return outs
-
 
 def parse_provisional():
     text = read(PRD1_PATH)
@@ -951,7 +952,7 @@ def pattern_match_count(pattern, files=None):
 
 def parse_shared_allowlist():
     text = read(PRD1_PATH)
-    marker = "공유 허용 목록 13건만 허용한다:"
+    marker = "공유 허용 목록 15건만 허용한다:"
     if marker not in text:
         errors.append("PRD-1: 공유 허용 목록 문장 없음")
         return {}
@@ -965,8 +966,8 @@ def parse_shared_allowlist():
         path = m.group(1)
         mods = {x.strip().strip("`") for x in re.split(r"[·,]", m.group(2)) if x.strip().strip("`")}
         out[path] = mods
-    if len(out) != 13:
-        errors.append(f"PRD-1 공유 허용 목록 {len(out)}건 (기대 13)")
+    if len(out) != 15:
+        errors.append(f"PRD-1 공유 허용 목록 {len(out)}건 (기대 15)")
     return out
 
 

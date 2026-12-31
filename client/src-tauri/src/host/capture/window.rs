@@ -5,7 +5,7 @@ mod frame;
 mod helper;
 #[path = "../application/frame_guard.rs"]
 mod frame_guard;
-use frame_guard::{FrameDecision, FrameGuard};
+use frame_guard::{FrameDecision, FrameGuard, FrameToken};
 use std::sync::{Arc, LazyLock, mpsc};
 use std::time::Duration;
 
@@ -241,13 +241,16 @@ impl Target {
     pub(crate) fn ready(&self) -> bool {
         self.frames.ready()
     }
-    fn commit_frame(&self) -> Result<bool> {
+    fn begin_copy(&self) -> FrameToken {
+        self.frames.begin_copy()
+    }
+    fn commit_frame(&self, token: FrameToken) -> Result<bool> {
         let minimized = match self.state() {
             ApplicationState::Active | ApplicationState::Inactive => false,
             ApplicationState::Minimized => true,
             _ => anyhow::bail!("window is unavailable"),
         };
-        match self.frames.after_copy(minimized) {
+        match self.frames.after_copy_at(token, minimized) {
             FrameDecision::Publish => Ok(true),
             FrameDecision::Pause => Ok(false),
             FrameDecision::Stop => anyhow::bail!("window is unavailable"),
@@ -263,7 +266,11 @@ impl Target {
         } else if self.frames.failed() {
             ApplicationState::Failed
         } else {
-            self.window.state()
+            let state = self.window.state();
+            if state == ApplicationState::Minimized {
+                self.frames.minimize();
+            }
+            state
         }
     }
 
@@ -316,14 +323,40 @@ fn source(luid: Option<u64>) -> Result<Arc<D3dSource>> {
     Ok(Arc::new(D3dSource::new(device, ctx)?))
 }
 
+/// Owns the closed-event subscription: drops detach the handler on early return or normal destruction.
+struct ClosedSubscription {
+    item: GraphicsCaptureItem,
+    token: i64,
+}
+
+impl ClosedSubscription {
+    fn attach(target: &Arc<Target>, item: &GraphicsCaptureItem) -> Result<Self> {
+        let closed = target.clone();
+        let token = item.Closed(&TypedEventHandler::<_, IInspectable>::new(move |_, _| {
+            closed.retire();
+            Ok(())
+        }))?;
+        Ok(Self {
+            item: item.clone(),
+            token,
+        })
+    }
+}
+
+impl Drop for ClosedSubscription {
+    fn drop(&mut self) {
+        let _ = self.item.RemoveClosed(self.token);
+    }
+}
+
 struct WindowCapture {
+    _closed: ClosedSubscription,
     target: Arc<Target>,
     item: GraphicsCaptureItem,
     stream: CaptureStream,
     device: IDirect3DDevice,
     source: Arc<D3dSource>,
     size: SizeInt32,
-    closed_token: i64,
     resized: bool,
     _runtime: Runtime,
 }
@@ -333,33 +366,31 @@ impl WindowCapture {
         let runtime = Runtime::init()?;
         let factory = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()
             .context("IGraphicsCaptureItemInterop")?;
-        ensure!(
-            !target.frames.retired() && desktop::user_desktop() && target.window.visible(),
-            "window is unavailable"
-        );
+        let available =
+            || !target.frames.retired() && desktop::user_desktop() && target.window.visible();
+        ensure!(available(), "window is unavailable");
         let item: GraphicsCaptureItem =
             unsafe { factory.CreateForWindow(target.window.hwnd()) }.context("CreateForWindow")?;
+        // Subscribe before the slow GPU setup so a close during it cannot be missed.
+        let closed = ClosedSubscription::attach(&target, &item)?;
+        ensure!(available(), "window is unavailable");
         let size = item.Size()?;
         check_size(size)?;
         let source = source(luid)?;
         let device: IDirect3DDevice = unsafe {
             CreateDirect3D11DeviceFromDXGIDevice(&source.device().cast::<IDXGIDevice>()?)?.cast()?
         };
-        let closed = target.clone();
-        let closed_token =
-            item.Closed(&TypedEventHandler::<_, IInspectable>::new(move |_, _| {
-                closed.retire();
-                Ok(())
-            }))?;
+        ensure!(available(), "window is unavailable");
         let stream = CaptureStream::start(&device, &item, size)?;
+        ensure!(available(), "window is unavailable");
         Ok(Self {
+            _closed: closed,
             target,
             item,
             stream,
             device,
             source,
             size,
-            closed_token,
             resized: false,
             _runtime: runtime,
         })
@@ -487,20 +518,15 @@ fn copy_frame(
 
 impl Capturer for WindowCapture {
     fn next(&mut self, timeout: Duration, pool: &mut FramePool, _: bool) -> Result<CaptureUpdate> {
+        let token = self.target.begin_copy();
         let frame = self.copy_next(timeout, |src, tex, w, h| copy_frame(pool, src, tex, w, h))?;
-        if frame.is_some() && !self.target.commit_frame()? {
+        if frame.is_some() && !self.target.commit_frame(token)? {
             return Ok(CaptureUpdate::default());
         }
         Ok(CaptureUpdate {
             frame,
             ..Default::default()
         })
-    }
-}
-
-impl Drop for WindowCapture {
-    fn drop(&mut self) {
-        let _ = self.item.RemoveClosed(self.closed_token);
     }
 }
 

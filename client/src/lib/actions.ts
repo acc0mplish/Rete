@@ -14,11 +14,12 @@ import { tabsEnabled } from "./tab-close";
 import { tabLimitProblem, tabLimitReached } from "./tab-limit";
 import type { TerminalSession } from "./terminal";
 import { openLoadedTerminal, prepareManagedTerminal, rememberPersonalTerminal, unavailableTerminal, watchManagedOpen, type ManagedTerminalOpen } from "./terminal-open";
+import { vaultRequest } from "./vault";
 
 export { fmtCode } from "./devices";
 
 /** 终端模块还在加载时也允许取消。每次尝试有独立标识，旧结果不能覆盖新草稿。 */
-type Pending = { session?: Session; abandon?: () => void; managed?: boolean };
+type Pending = { session?: Session; abandon?: () => void; managed?: boolean; vault?: boolean };
 let pending: Pending | null = null;
 
 /**
@@ -29,6 +30,8 @@ export interface OpenOptions {
   pairing?: string | null;
   /** 从已有会话开应用或重新打开标签时，沿用原服务器。 */
   server?: string;
+  /** First pairing through the desktop credential vault (#115). Desktop opening flow only. */
+  vault?: boolean;
 }
 
 function targetFor(opts: OpenOptions) {
@@ -53,7 +56,7 @@ function allowTabOpen(st: ReturnType<typeof store.get>, code: string, opts: Open
   if (!tabLimitReached(st.sessions, !!existing)) return true;
 
   if (st.view !== "home") store.setView("home");
-  store.patchDraft({ error: tabLimitProblem(), pairing: "", resolutionError: false });
+  store.patchDraft(opts.vault ? { error: tabLimitProblem(), resolutionError: false } : { error: tabLimitProblem(), pairing: "", resolutionError: false });
   return false;
 }
 
@@ -63,6 +66,12 @@ function allowTabOpen(st: ReturnType<typeof store.get>, code: string, opts: Open
  */
 export async function openSession(code: string, settings: QualitySettings, opts: OpenOptions & { mode?: DesktopMode; extension?: ExtensionChoice } = {}): Promise<void> {
   const mode = opts.mode ?? "desktop";
+  // Vault first pairing uses only the desktop flow: no other modes, extension, manual pairing, pin or resume.
+  const vault = opts.vault === true;
+  if (vault && (
+    mode !== "desktop" || !opts.server || opts.pairing != null || opts.extension != null
+  )) return;
+  const pairing = opts.pairing ?? null;
   const limited = import.meta.env.VITE_RETE_TABS === "1" && tabsEnabled();
   if (import.meta.env.VITE_RETE_PROFILES === "1" && mode === "desktop") {
     const current = store.get();
@@ -98,7 +107,7 @@ export async function openSession(code: string, settings: QualitySettings, opts:
   if (!target) return;
   if (mode === "extension" && !extension) {
     // After correcting the resolution, connect to the device selected from the list. Never reuse another device's control or pairing code from the form.
-    store.patchDraft({ code, pairing: opts.pairing ?? "", mode, error: null, resolutionError: true });
+    store.patchDraft({ code, pairing: pairing ?? "", mode, error: null, resolutionError: true });
     return;
   }
   const id = { server: target.server, code };
@@ -114,6 +123,16 @@ export async function openSession(code: string, settings: QualitySettings, opts:
     if (!quality) return;
     settings = quality;
   }
+  // 我的设备里有：带着上次的重连凭证连（对方不在线时等它上线，而不是报错），连上之前就显示它的名字；
+  // 只认记着的对方公钥（带着配对码时认配对码，连上之后记下对方现在的公钥）
+  const existing = st.devices.find((d) => devices.sameDevice(d, id));
+  // Vault first pairing needs the exact untouched saved device: no recorded pin, resume token or auto privacy,
+  // and no manual pairing typed for the same code. Reject before removing a tab or marking the draft busy.
+  if (vault && (!existing
+      || existing.hostKey != null
+      || existing.resume != null
+      || existing.autoPrivacy
+      || (st.draft.code === code && st.draft.pairing !== ""))) return;
   // 从主页发起新连接，不沿用旧标签里临时切换的播放、被控端静音或防窥。标签内重连仍保留本次选择。
   if (dup) {
     if (st.parkedTabs.includes(dup) && dup.sid !== null) return;
@@ -121,15 +140,12 @@ export async function openSession(code: string, settings: QualitySettings, opts:
     if (store.get().sessions.some((s) => s.id === dup.id)) return;
   }
   if (st.view !== "home") store.setView("home");
-  store.patchDraft({ code, pairing: opts.pairing ?? "", busy: true, error: null, mode });
-  // 我的设备里有：带着上次的重连凭证连（对方不在线时等它上线，而不是报错），连上之前就显示它的名字；
-  // 只认记着的对方公钥（带着配对码时认配对码，连上之后记下对方现在的公钥）
-  const saved = st.devices.find((d) => devices.sameDevice(d, id));
-  const attempt: Pending = {};
+  store.patchDraft(vault ? { busy: true, error: null } : { code, pairing: pairing ?? "", busy: true, error: null, mode });
+  const attempt: Pending = { vault };
   pending = attempt;
   let s: RemoteSession;
   try {
-    s = new RemoteSession(target, code, settings, saved, opts.pairing, mode, extension);
+    s = new RemoteSession(target, code, settings, existing, pairing, mode, extension, vault);
     attempt.session = s;
     await s.open();
   } catch (e) {
@@ -213,11 +229,14 @@ function clearConnect(error: ReturnType<typeof toProblem> | null) {
   pending = null;
   if (attempt.session) attempt.session.dispose();
   else attempt.abandon?.();
-  store.patchDraft(attempt.managed ? { busy: false, error } : { busy: false, error, pairing: "" });
+  store.patchDraft(attempt.managed || attempt.vault ? { busy: false, error } : { busy: false, error, pairing: "" });
 }
 
 /** 放弃主页上正在进行的连接 */
-export function cancelConnect() { clearConnect(null); }
+export function cancelConnect() {
+  if (pending?.session?.kind === "desktop" && pending.session.vault) void vaultRequest({ action: "cancel" }).catch(() => {});
+  clearConnect(null);
+}
 
 /** 关闭标签：会话标签 = 断开连接（主页、多屏总览不能关） */
 export function closeTab(view: string) {
@@ -288,6 +307,8 @@ function setDevices(list: SavedDevice[]) {
 
 /** 连上了：记下这台电脑（名字、系统、重连凭证、画质、鼠标模式、时间） */
 export function rememberSession(s: RemoteSession) {
+  // Vault first pairing never persists the returned pin (host key) or resume token.
+  if (s.vault) return;
   const seen = {
     server: s.server,
     code: s.code,

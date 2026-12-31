@@ -64,5 +64,9 @@ export function stylusSample(
   if (x < 0 || x >= 1 || y < 0 || y >= 1) return null;
 
   const contact = !released && (buttons & stylusContactButtons) !== 0;
-  return { x, y, pressure: contact ? pressure ** 2 : 0, tiltX, tiltY, buttons, contact };
+  // A released pointer no longer holds contact buttons even if the event's
+  // buttons mask still carries a contact bit on the release edge.
+  const normalizedButtons = contact ? buttons : buttons & ~stylusContactButtons;
+  return { x, y, pressure: contact ? pressure ** 2 : 0, tiltX, tiltY,
+    buttons: normalizedButtons, contact };
 }

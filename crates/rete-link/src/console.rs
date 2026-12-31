@@ -133,7 +133,36 @@ pub struct Setup {
     pub video: Option<Arc<dyn NativeVideo>>,
     /// 仍用 WebView 显示，但由本机解开特定格式。网页控制台不启用，避免原始像素上网。
     pub local_decode: Option<LocalDecode>,
+    /// Desktop-only optional local first pairing (1Password / Bitwarden). `None`: `vaultConnect` is unavailable
+    #[cfg(all(
+        feature = "local-vault-pairing",
+        target_os = "macos",
+        not(feature = "profile-agent")
+    ))]
+    pub vault: Option<VaultInitiate>,
 }
+
+/// Desktop local first pairing: builds the first handshake message using locally stored credentials (may need user authorization and may block)
+#[cfg(all(
+    feature = "local-vault-pairing",
+    target_os = "macos",
+    not(feature = "profile-agent")
+))]
+pub type VaultAttempt = Arc<
+    dyn for<'a> Fn(
+            crate::secure::InitiatorParams<'a>,
+        ) -> Result<(crate::secure::Initiator, Vec<u8>), &'static str>
+        + Send
+        + Sync,
+>;
+
+/// Desktop local first pairing: snapshots the user's authorization when the pairing request is received
+#[cfg(all(
+    feature = "local-vault-pairing",
+    target_os = "macos",
+    not(feature = "profile-agent")
+))]
+pub type VaultInitiate = Arc<dyn Fn() -> VaultAttempt + Send + Sync>;
 
 /// 每路一个解码器。只处理画面负载，保留原来的头和 Worker 的确认时机。
 /// 失败时不写入任何字节，Worker 仍确认该帧并走缺帧恢复。
@@ -269,6 +298,20 @@ pub enum Call {
     /// 连接被控端：`code`、`ch`、`clipboard`（桌面版：开始时是否同步剪贴板），加上 [`ConnectOptions`] 的字段
     /// （重连凭证、记下的对方公钥、配对码、开始时的画质和声音，和 Android 一样）
     Connect {
+        code: String,
+        ch: u32,
+        #[serde(default)]
+        clipboard: bool,
+        #[serde(flatten)]
+        opts: ConnectOptions,
+    },
+    /// First pairing: same fields as `Connect`, but only uses the local pairing implementation (desktop)
+    #[cfg(all(
+        feature = "local-vault-pairing",
+        target_os = "macos",
+        not(feature = "profile-agent")
+    ))]
+    VaultConnect {
         code: String,
         ch: u32,
         #[serde(default)]
@@ -462,6 +505,12 @@ where
         session: setup.session,
         video: setup.video,
         local_decode: setup.local_decode,
+        #[cfg(all(
+            feature = "local-vault-pairing",
+            target_os = "macos",
+            not(feature = "profile-agent")
+        ))]
+        vault: setup.vault,
         tasks: JoinSet::new(),
     };
 
@@ -661,8 +710,24 @@ struct Console {
     session: Option<fn() -> SessionGuard>,
     video: Option<Arc<dyn NativeVideo>>,
     local_decode: Option<LocalDecode>,
+    #[cfg(all(
+        feature = "local-vault-pairing",
+        target_os = "macos",
+        not(feature = "profile-agent")
+    ))]
+    vault: Option<VaultInitiate>,
     /// 进行中的 `connect`；控制台关闭时一起中止
     tasks: JoinSet<()>,
+}
+
+enum ConnectMode {
+    Normal,
+    #[cfg(all(
+        feature = "local-vault-pairing",
+        target_os = "macos",
+        not(feature = "profile-agent")
+    ))]
+    FirstPairing(VaultAttempt),
 }
 
 /// 控制台对服务的请求的回答
@@ -703,6 +768,87 @@ use file_offers::ConsoleFiles;
 mod file_offer_tests;
 
 impl Console {
+    fn start_connect(
+        &mut self,
+        id: Option<u32>,
+        code: String,
+        ch: u32,
+        clipboard: bool,
+        opts: ConnectOptions,
+        mode: ConnectMode,
+    ) {
+        while self.tasks.try_join_next().is_some() {}
+        if self.tasks.len() >= MAX_CONNECTING {
+            self.out
+                .reply(id, Err(Problem::failed("too many pending connections")));
+            return;
+        }
+        // Only ordinary desktop sessions need the local clipboard.
+        let frontend = match self.clipboard {
+            Some(new) if !opts.terminal && !opts.application && opts.extension.is_none() => {
+                Frontend::Desktop {
+                    clipboard: new(),
+                    sync: clipboard,
+                }
+            }
+            _ => Frontend::Browser,
+        };
+        #[cfg(all(
+            feature = "local-vault-pairing",
+            target_os = "macos",
+            not(feature = "profile-agent")
+        ))]
+        if matches!(&mode, ConnectMode::FirstPairing(_)) {
+            if !matches!(&frontend, Frontend::Desktop { .. }) {
+                self.out.reply(
+                    id,
+                    Err(Problem::failed("first pairing requires desktop frontend")),
+                );
+                return;
+            }
+            if Handle::current().runtime_flavor() != tokio::runtime::RuntimeFlavor::MultiThread {
+                self.out.reply(
+                    id,
+                    Err(Problem::failed("first pairing requires multi-thread runtime")),
+                );
+                return;
+            }
+        }
+        let (svc, out) = (self.svc.clone(), self.out.clone());
+        let guard = self.session.map(|new| new());
+        let video = self.video.clone();
+        let local_decode = self.local_decode;
+        self.tasks.spawn(async move {
+            let ui = Arc::new(ConsoleUi {
+                ch,
+                out: out.clone(),
+                video,
+                local_decode,
+                decoders: Mutex::default(),
+                _guard: guard,
+            });
+            let r = match mode {
+                ConnectMode::Normal => svc.connect(&code, opts, ui, frontend).await,
+                #[cfg(all(
+                    feature = "local-vault-pairing",
+                    target_os = "macos",
+                    not(feature = "profile-agent")
+                ))]
+                ConnectMode::FirstPairing(initiate) => svc
+                    .connect_first_pairing(&code, opts, ui, frontend, |params| {
+                        tokio::task::block_in_place(|| initiate(params))
+                    })
+                    .await
+                    .map_err(Problem::failed)
+                    .and_then(|r| r),
+            };
+            out.reply(
+                id,
+                r.and_then(|info| serde_json::to_value(info).map_err(Problem::failed)),
+            );
+        });
+    }
+
     fn handle(&mut self, text: &str) {
         let req: Request = match serde_json::from_str(text) {
             Ok(r) => r,
@@ -761,43 +907,33 @@ impl Console {
                 clipboard,
                 opts,
             } => {
-                while self.tasks.try_join_next().is_some() {}
-                if self.tasks.len() >= MAX_CONNECTING {
+                self.start_connect(req.id, code, ch, clipboard, opts, ConnectMode::Normal);
+                return;
+            }
+            #[cfg(all(
+                feature = "local-vault-pairing",
+                target_os = "macos",
+                not(feature = "profile-agent")
+            ))]
+            Call::VaultConnect {
+                code,
+                ch,
+                clipboard,
+                opts,
+            } => {
+                let Some(vault) = self.vault.clone() else {
                     self.out
-                        .reply(req.id, Err(Problem::failed("too many pending connections")));
+                        .reply(req.id, Err(Problem::failed("local vault pairing not available")));
                     return;
-                }
-                // 只有普通远程桌面需要本机剪贴板。
-                let frontend = match self.clipboard {
-                    Some(new)
-                        if !opts.terminal && !opts.application && opts.extension.is_none() =>
-                    {
-                        Frontend::Desktop {
-                            clipboard: new(),
-                            sync: clipboard,
-                        }
-                    }
-                    _ => Frontend::Browser,
                 };
-                let (svc, out) = (self.svc.clone(), self.out.clone());
-                let guard = self.session.map(|new| new());
-                let video = self.video.clone();
-                let local_decode = self.local_decode;
-                self.tasks.spawn(async move {
-                    let ui = Arc::new(ConsoleUi {
-                        ch,
-                        out: out.clone(),
-                        video,
-                        local_decode,
-                        decoders: Mutex::default(),
-                        _guard: guard,
-                    });
-                    let r = svc.connect(&code, opts, ui, frontend).await;
-                    out.reply(
-                        req.id,
-                        r.and_then(|info| serde_json::to_value(info).map_err(Problem::failed)),
-                    );
-                });
+                self.start_connect(
+                    req.id,
+                    code,
+                    ch,
+                    clipboard,
+                    opts,
+                    ConnectMode::FirstPairing(vault()),
+                );
                 return;
             }
             Call::Ping => Ok(Value::Null),
@@ -1240,6 +1376,60 @@ mod tests {
         }
     }
 
+    /// `vaultConnect` has exactly the same fields as `connect`; without local pairing support it is an unknown command
+    #[test]
+    fn vault_connect_serde() {
+        let connect: Request = serde_json::from_value(json!({
+            "id": 11, "cmd": "connect", "code": "123 456", "ch": 5, "audio": true, "clipboard": true,
+            "route": "preferDirect",
+            "settings": { "fps": 60, "bitrateKbps": 8000, "maxShort": 1080, "adaptive": true, "codec": "av1" }
+        }))
+        .unwrap();
+        let vault = json!({
+            "id": 12, "cmd": "vaultConnect", "code": "123 456", "ch": 5, "audio": true, "clipboard": true,
+            "route": "preferDirect",
+            "settings": { "fps": 60, "bitrateKbps": 8000, "maxShort": 1080, "adaptive": true, "codec": "av1" }
+        });
+        #[cfg(all(
+            feature = "local-vault-pairing",
+            target_os = "macos",
+            not(feature = "profile-agent")
+        ))]
+        {
+            let v: Request = serde_json::from_value(vault).unwrap();
+            assert_eq!(v.id.unwrap(), 12);
+            let Call::VaultConnect {
+                code,
+                ch,
+                clipboard,
+                opts,
+            } = v.call
+            else {
+                panic!("{:?}", v.call)
+            };
+            let Call::Connect {
+                code: c,
+                ch: ch0,
+                clipboard: clip0,
+                opts: opts0,
+            } = connect.call
+            else {
+                panic!("{:?}", connect.call)
+            };
+            assert_eq!((code, ch, clipboard), (c, ch0, clip0));
+            assert_eq!(opts.audio, opts0.audio);
+            assert_eq!(opts.settings.fps, opts0.settings.fps);
+            assert_eq!(opts.route, opts0.route);
+        }
+        #[cfg(not(all(
+            feature = "local-vault-pairing",
+            target_os = "macos",
+            not(feature = "profile-agent")
+        )))]
+        assert!(serde_json::from_value::<Request>(vault).is_err());
+        let _ = connect;
+    }
+
     /// 前端（client/src/lib/console.ts）依赖这个 JSON 形状
     #[test]
     fn output_shape() {
@@ -1328,6 +1518,12 @@ mod tests {
             session: None,
             video: None,
             local_decode: None,
+            #[cfg(all(
+                feature = "local-vault-pairing",
+                target_os = "macos",
+                not(feature = "profile-agent")
+            ))]
+            vault: None,
         };
         let served = tokio::spawn(serve(pipe, setup));
         let mut next = async || match from_service.recv().await.unwrap() {
@@ -1410,6 +1606,12 @@ mod tests {
             session: Some(guard),
             video: None,
             local_decode: None,
+            #[cfg(all(
+                feature = "local-vault-pairing",
+                target_os = "macos",
+                not(feature = "profile-agent")
+            ))]
+            vault: None,
         };
         let served = tokio::spawn(serve(pipe, setup));
         to_service

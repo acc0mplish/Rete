@@ -256,6 +256,8 @@ EXACT_SHARED_ALLOWLIST = {
     "client/src-tauri/src/desktop_build.rs": {"core.ui-shell", "core.host"},
     "client/src-tauri/src/feature_status.rs": {"core.ui-shell", "core.host"},
     "client/src-tauri/src/feature_status/stream.rs": {"core.ui-shell", "core.host"},
+    "client/src-tauri/src/windows_readiness.rs": {"core.ui-shell", "core.host"},
+    "client/src-tauri/src/status/lock_on_end.rs": {"core.ui-shell", "core.host"},
 }
 AGENT_PATH_EXCEPTIONS = {
     "terminal": [
@@ -305,10 +307,8 @@ EXPECTED_SYNTHETIC = {
     },
 }
 
-
 def fail(message: str) -> None:
     raise SystemExit(f"FAIL: {message}")
-
 
 def unique(items: list[str]) -> list[str]:
     out: list[str] = []
@@ -772,7 +772,7 @@ def parse_inventory_declarations() -> dict:
         "FileMsg": (file_msg, 8),
         "ControllerDatagram": (controller_datagram, 5),
         "HostDatagram": (host_datagram, 2),
-        "commands": (commands, 43),
+        "commands": (commands, 44),
         "actions": (actions, 24),
         "config_keys": (config_keys, 32),
         "shared_fields": (shared_fields, 16),
@@ -1173,7 +1173,7 @@ def validate_and_measure(seeds: list[dict], meta: dict) -> dict:
     }
     expected_totals = {
         "protocol_variants": 93,
-        "commands": 43,
+        "commands": 44,
         "config_keys": 32,
         "actions": 24,
         "notice_kinds": 9,
@@ -1500,7 +1500,7 @@ FIELD_SOURCES = [
         "commands",
         "value source",
         "INVENTORY section 5 Tauri commands",
-        "43 Tauri command names owned by existing modules; new modules keep the pre-entry empty list.",
+        "44 Tauri command names owned by existing modules; new modules keep the pre-entry empty list.",
     ),
     (
         "config_keys",

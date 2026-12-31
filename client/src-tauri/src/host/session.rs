@@ -371,6 +371,7 @@ struct Desktop {
     /// 告诉过控制端的防窥状态（一样的不再发）
     privacy_sent: Option<Privacy>,
     input_epoch: Option<u64>,
+    input_cleanup: protection_guard::InputCleanup,
     protected_gamepad_active: bool,
     extension_sent: Option<(
         ExtensionState,
@@ -542,6 +543,7 @@ impl Desktop {
             screens,
             privacy_sent: None,
             input_epoch: None,
+            input_cleanup: Default::default(),
             protected_gamepad_active: false,
             extension_sent: None,
             #[cfg(windows)]

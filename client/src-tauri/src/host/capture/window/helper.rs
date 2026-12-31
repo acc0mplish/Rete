@@ -31,6 +31,7 @@ use windows::Win32::System::Threading::{
 };
 use windows::core::{Interface, PCWSTR};
 
+use super::frame_guard::FrameToken;
 use super::{D3dSource, GpuFrame, Target, Window, WindowCapture, check_size, copy_frame, source};
 use crate::host::capture::{CaptureUpdate, Capturer, FramePool};
 use crate::host::user_process::{self, Child, Owned};
@@ -188,6 +189,7 @@ pub(super) struct Capture {
     source: Arc<D3dSource>,
     shared: Option<Shared>,
     waiting: Option<Instant>,
+    token: Option<FrameToken>,
     requests: SyncSender<u64>,
     replies: Receiver<u64>,
     // 在 requests 之后析构，先断开管道，再等助手退出。
@@ -223,6 +225,7 @@ impl Capture {
             source,
             shared: None,
             waiting: None,
+            token: None,
             requests,
             replies,
             process,
@@ -243,7 +246,9 @@ impl Capturer for Capture {
         if let Some(since) = self.waiting {
             ensure!(since.elapsed() < TIMEOUT, "window capture helper timed out");
         } else {
+            let token = self.target.begin_copy();
             self.request(NEXT)?;
+            self.token = Some(token);
         }
         let reply = match self.replies.recv_timeout(timeout) {
             Ok(word) => word,
@@ -252,12 +257,16 @@ impl Capturer for Capture {
         };
         self.waiting = None;
         match reply {
-            IDLE => {}
+            IDLE => {
+                self.token = None;
+            }
             CLOSED => {
+                self.token = None;
                 self.target.retire();
                 bail!("the selected window closed");
             }
             FRAME => {
+                let token = self.token.take().context("frame without request token")?;
                 let shared = self.shared.as_ref().context("frame before texture")?;
                 let (w, h) = shared.size;
                 let frame = shared.access(1, |tex| {
@@ -270,7 +279,7 @@ impl Capturer for Capture {
                         _ => bail!("window is unavailable"),
                     }
                 })?;
-                if frame.is_some() && !self.target.commit_frame()? {
+                if frame.is_some() && !self.target.commit_frame(token)? {
                     return Ok(CaptureUpdate::default());
                 }
                 return Ok(CaptureUpdate {
@@ -329,6 +338,7 @@ fn capture() -> Result<()> {
             break;
         }
         ensure!(state != ApplicationState::Locked, "the user desktop is locked");
+        let token = target.begin_copy();
         let frame = capture.copy_next(Duration::from_millis(100), |src, tex, w, h| {
             if shared.as_ref().is_none_or(|s| s.size != (w, h)) {
                 send((u64::from(w) << 32) | u64::from(h))?;
@@ -340,7 +350,7 @@ fn capture() -> Result<()> {
                 Ok(())
             })
         })?;
-        if frame.is_some() && !target.commit_frame()? {
+        if frame.is_some() && !target.commit_frame(token)? {
             // IDLE skips the parent's read. Return key 1 to key 0 here.
             shared.as_ref().context("frame before texture")?.access(1, |_| Ok(()))?;
             send(IDLE)?;

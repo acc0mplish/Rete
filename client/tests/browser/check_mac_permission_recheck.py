@@ -152,6 +152,44 @@ async def exercise(context, files, lang):
     await expect(check).to_be_enabled()
     await expect(result).to_have_count(0)
     await assert_calls()
+
+    # Leaving the app clears displayed success without issuing another check.
+    await start_check()
+    await finish(value={"screen": True, "input": True})
+    await expect(result).to_have_count(1)
+    await expect(viewing).to_have_text(view_pass)
+    await expect(remote_input).to_have_text(restricted)
+    await page.evaluate("window.dispatchEvent(new Event('blur'))")
+    await expect(result).to_have_count(0)
+    await expect(viewing).to_have_count(0)
+    await expect(check).to_be_enabled()
+    await assert_calls()
+
+    # Hiding the document rejects an in-flight response and keeps being idle.
+    await start_check()
+    await page.evaluate("""() => {
+        Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+        document.dispatchEvent(new Event("visibilitychange"));
+    }""")
+    await expect(check).to_be_enabled()
+    await expect(result).to_have_count(0)
+    await assert_calls()
+    await page.evaluate("""() => {
+        Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
+    }""")
+    await finish(value={"screen": True, "input": True})
+    await expect(result).to_have_count(0)
+    await expect(viewing).to_have_count(0)
+    await assert_calls()
+
+    # The next explicit manual check is accepted and compared with the last completed sample.
+    await start_check()
+    await finish(value={"screen": False, "input": False})
+    await expect(viewing).to_have_text(view_unknown)
+    await expect(remote_input).to_have_text(restricted)
+    await expect(screen_delta).to_contain_text(lost)
+    await expect(input_delta).to_contain_text(lost)
+    await assert_calls()
     assert not errors, errors
 
 

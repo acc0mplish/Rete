@@ -67,6 +67,44 @@ test("owned WGC lifecycle freezes the retired slot after destruction and awaits 
   );
 });
 
+test("window capture subscribes to closure before slow setup and rechecks availability", () => {
+  const parent = source("window.rs");
+  const start = parent.indexOf("fn open(target: Arc<Target>, luid: Option<u64>) -> Result<Self>");
+  const end = parent.indexOf("\n    }", start);
+  assert.ok(start >= 0 && end > start, "expected WindowCapture::open");
+  const open = parent.slice(start, end);
+  assert.match(open, /let available =\s*\|\|\s*!target\.frames\.retired\(\)\s*&&\s*desktop::user_desktop\(\)\s*&&\s*target\.window\.visible\(\);/);
+  const create = open.indexOf("CreateForWindow");
+  const attach = open.indexOf("ClosedSubscription::attach(");
+  const sourceLine = open.indexOf("source(luid)");
+  const device = open.indexOf("CreateDirect3D11DeviceFromDXGIDevice");
+  const startStream = open.indexOf("CaptureStream::start");
+  const first = open.indexOf("ensure!(");
+  const afterAttach = open.indexOf("ensure!(", attach);
+  const afterDevice = open.indexOf("ensure!(", device);
+  const afterStart = open.indexOf("ensure!(", startStream);
+  for (const [name, index] of Object.entries({
+    create, attach, sourceLine, device, startStream, first, afterAttach, afterDevice, afterStart,
+  })) {
+    assert.ok(index >= 0, name);
+  }
+  assert.ok(first < create);
+  assert.ok(create < attach && attach < afterAttach);
+  assert.ok(afterAttach < sourceLine && attach < device);
+  assert.ok(device < afterDevice && afterDevice < startStream);
+  assert.ok(startStream < afterStart && afterStart < open.length);
+
+  const helperStart = parent.indexOf("struct ClosedSubscription");
+  const helperEnd = parent.indexOf("struct WindowCapture", helperStart);
+  assert.ok(helperStart >= 0 && helperEnd > helperStart, "expected ClosedSubscription helper");
+  const helper = parent.slice(helperStart, helperEnd);
+  const subscribe = helper.indexOf("item.Closed(");
+  const retire = helper.indexOf(".retire()");
+  const remove = helper.indexOf("RemoveClosed(");
+  assert.ok(subscribe >= 0 && subscribe < retire, "expected closure subscription to retire the target");
+  assert.ok(retire < remove, "expected drop cleanup to remove the closure subscription");
+});
+
 test("owned WGC fixture source has no direct external actuation or fallback paths", () => {
   const fixture = source(fixturePath);
   for (const [scope, pattern] of [

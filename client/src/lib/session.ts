@@ -202,6 +202,8 @@ let nextQualityConnection = 1;
 export class RemoteSession implements GamepadTarget {
   /** 桌面会话（和终端会话一起放在标签里，见 store.ts 的 Session） */
   readonly kind = "desktop" as const;
+  /** Desktop credential-vault first pairing: no retry, reconnect, pin or resume persistence. */
+  readonly vault: boolean;
   /** 当前生效的模式。重连沿用它；应用和扩展屏不参与切换。 */
   mode: DesktopMode;
   readonly initialMode: DesktopMode;
@@ -559,9 +561,11 @@ export class RemoteSession implements GamepadTarget {
     pairing?: string | null,
     mode: DesktopMode = "desktop",
     extension?: ExtensionChoice,
+    vault = false,
   ) {
     this.server = target.server;
     this.link = target.link;
+    this.vault = vault;
     this.initialMode = this.mode = mode;
     if (mode === "extension") {
       if (!extension) throw new Error("missing extension resolution");
@@ -569,16 +573,16 @@ export class RemoteSession implements GamepadTarget {
     }
     this.audioEnabled = !this.application && store.get().playRemoteSound;
     this.hostMuteWanted = mode === "desktop" && saved?.autoHostMute === true;
-    this.privacyWanted = mode === "desktop" && saved?.autoPrivacy === true;
+    this.privacyWanted = !vault && mode === "desktop" && saved?.autoPrivacy === true;
     if (mode !== "desktop") this.clipboardSync = this.gamepadEnabled = false;
     this.code = code;
     this.codeNum = Number(code.replace(/\D/g, ""));
     this.settings = settings;
     if (saved) {
-      this.resume = saved.resume;
+      this.resume = vault ? null : saved.resume;
       this.hostName = saved.name;
       this.hostOs = saved.os;
-      this.hostKey = saved.hostKey ?? null;
+      this.hostKey = vault ? null : saved.hostKey ?? null;
       if (mode === "desktop" || mode === "viewOnly") {
         this.scaleMode = saved.viewStyle?.mode ?? "fit";
         this.zoom = saved.viewStyle?.mode === "native" ? saved.viewStyle.percent / 100 : 1;
@@ -603,7 +607,7 @@ export class RemoteSession implements GamepadTarget {
         this.initialWebLayoutPending = api.kind === "web";
       }
     }
-    this.pairing = pairing ?? null;
+    this.pairing = vault ? null : pairing ?? null;
     this.screen = document.createElement("div");
     this.screen.className = "remote-screen";
     this.screen.tabIndex = 0;
@@ -934,14 +938,14 @@ export class RemoteSession implements GamepadTarget {
       info = await this.link.connect(
         this.code,
         {
-          resume: this.resume,
-          hostKey: this.hostKey,
-          pairing: this.pairing,
+          resume: this.vault ? null : this.resume,
+          hostKey: this.vault ? null : this.hostKey,
+          pairing: this.vault ? null : this.pairing,
           settings: sent,
           route: store.get().route,
           audio,
           view,
-          privacy: this.mode === "desktop" && this.privacyWanted,
+          privacy: !this.vault && this.mode === "desktop" && this.privacyWanted,
           ...(this.extension && {
             extension: { width: this.extension.width, height: this.extension.height },
             extensionPosition: this.extension.position ?? "right",
@@ -949,7 +953,7 @@ export class RemoteSession implements GamepadTarget {
           ...(this.viewOnly && { viewOnly: true }),
           ...(this.application && { application: true }),
         },
-        this.view, onEvent, clipboard,
+        this.view, onEvent, clipboard, this.vault,
       );
     } catch (e) {
       // A Closed event already decided whether to retry. An old failure must
@@ -973,11 +977,11 @@ export class RemoteSession implements GamepadTarget {
     this.chatBinding = { sid: info.sid, transport: this.transportEpoch };
     this.connectedOnce = true;
     if (this.hiddenClosed) return;
-    this.resume = info.resume;
+    this.resume = this.vault ? null : info.resume;
     if (this.hostKey !== null && this.hostKey !== info.hostKey) {
       this.modifierMode = undefined;
     }
-    this.hostKey = info.hostKey;
+    this.hostKey = this.vault ? null : info.hostKey;
     this.safety = info.safety;
     this.pairing = null;
     this.qualityConnectionId = nextQualityConnection++;
@@ -1017,7 +1021,7 @@ export class RemoteSession implements GamepadTarget {
     try {
       await this.start();
     } catch (e) {
-      if (toProblem(e).kind !== "kicked" || this.resume === null || this.disposed) throw e;
+      if (this.vault || toProblem(e).kind !== "kicked" || this.resume === null || this.disposed) throw e;
       this.resume = null;
       if (this.connectedOnce || this.hiddenClosed) throw e;
       await this.start();
@@ -1036,8 +1040,8 @@ export class RemoteSession implements GamepadTarget {
       await this.connect();
     } catch (e) {
       const p = toProblem(e);
-      // Ctrl+Shift+T 也能重新打开已释放连接的附加服务器：等服务器连上再试。
-      if (this.disposed || (p.kind !== "hostOffline" && !NO_SERVER.has(p.kind))) throw e;
+      // Vault first pairing never waits or retries: the caller sees the closed error.
+      if (this.vault || this.disposed || (p.kind !== "hostOffline" && !NO_SERVER.has(p.kind))) throw e;
       this.scheduleRetry(p);
     }
   }
@@ -1070,6 +1074,11 @@ export class RemoteSession implements GamepadTarget {
     this.syncGamepads();
     this.closedReason = reason;
     clearTimeout(this.retryTimer);
+    // Vault first pairing has no automatic retry, waiting or reconnect state.
+    if (this.vault) {
+      this.state = "closed";
+      return this.emit();
+    }
     const kind = reason?.kind;
     let delay: number;
     if (kind === "hostOffline") {
@@ -1099,7 +1108,7 @@ export class RemoteSession implements GamepadTarget {
   private retryNow() {
     clearTimeout(this.retryTimer);
     this.retryTimer = undefined;
-    if (this.disposed || this.hiddenClosed || this.attempt.attempting) return;
+    if (this.vault || this.disposed || this.hiddenClosed || this.attempt.attempting) return;
     // Closed can invalidate an attempt before its reply delivers a late SID.
     if (this.pendingConnect) {
       this.pendingConnect.retry = true;
@@ -1110,13 +1119,14 @@ export class RemoteSession implements GamepadTarget {
 
   /** 服务器通知：控制码为 `code` 的被控端重新上线了 */
   hostOnline(code: number) {
-    if (code !== this.codeNum || this.disposed) return;
+    if (this.vault || code !== this.codeNum || this.disposed) return;
     this.onlineAt = performance.now();
     if (this.state === "waiting") this.retryNow();
   }
 
   /** 与服务器（重新）连上了：服务器不记得断线前谁在等谁，在等的会话马上再试一次 */
   serverConnected() {
+    if (this.vault) return;
     const kind = this.closedReason?.kind;
     if (this.state === "waiting" || (this.state === "reconnecting" && kind && NO_SERVER.has(kind))) this.retryNow();
   }
@@ -1127,13 +1137,14 @@ export class RemoteSession implements GamepadTarget {
    * 身份变了不能不验证就换成新的：hostKeyChanged 服务器也伪造得出来（见 rete_proto::handshake 的"身份"）
    */
   pairWith(pairing: string) {
+    if (this.vault) return;
     this.pairing = pairing.replace(/\D/g, "");
     this.reconnect();
   }
 
   /** 手动重连（关闭状态下） */
   reconnect() {
-    if (this.disposed || this.hiddenClosed) return;
+    if (this.vault || this.disposed || this.hiddenClosed) return;
     this.clearLiveChat();
     this.invalidateMonitorConnection();
     this.clearQualityConnection();

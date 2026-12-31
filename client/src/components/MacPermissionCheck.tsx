@@ -24,6 +24,7 @@ export function MacPermissionCheck({ check, viewOnly, onReview }: {
   const lang = useLang();
   const titleId = useId();
   const pending = useRef<symbol | null>(null);
+  const pendingPrevious = useRef<MacPermissionSample | null>(null);
   const lastResult = useRef<MacPermissionSample | null>(null);
   const pendingReview = useRef<{ superseded: boolean } | null>(null);
   const [state, setState] = useState<CheckState>({ kind: "idle" });
@@ -32,14 +33,35 @@ export function MacPermissionCheck({ check, viewOnly, onReview }: {
 
   useEffect(() => () => {
     pending.current = null;
+    pendingPrevious.current = null;
     lastResult.current = null;
     pendingReview.current = null;
+  }, []);
+
+  useEffect(() => {
+    function invalidate() {
+      pending.current = null;
+      const previous = pendingPrevious.current;
+      pendingPrevious.current = null;
+      if (previous) lastResult.current = previous;
+      setState((current) => (current.kind === "idle" ? current : { kind: "idle" }));
+    }
+    function onVisibilityChange() {
+      if (document.visibilityState === "hidden") invalidate();
+    }
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("blur", invalidate);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("blur", invalidate);
+    };
   }, []);
 
   async function runCheck() {
     if (pending.current !== null) return;
     const previous = lastResult.current;
     lastResult.current = null;
+    pendingPrevious.current = previous;
     const request = Symbol();
     pending.current = request;
     if (pendingReview.current) pendingReview.current.superseded = true;
@@ -54,6 +76,7 @@ export function MacPermissionCheck({ check, viewOnly, onReview }: {
     }
     if (pending.current !== request) return;
     pending.current = null;
+    pendingPrevious.current = null;
     if (!permissions) {
       setState({ kind: "unavailable" });
       return;

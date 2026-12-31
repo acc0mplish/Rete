@@ -571,6 +571,7 @@ export class ConsoleLink {
     view: MediaView | null,
     onEvent: (ev: SessionEvent) => void,
     clipboard: boolean,
+    vault = false,
   ): Promise<SessionInfo> {
     const ch = this.nextCh++;
     const chan: Chan = { sid: null, view, onEvent };
@@ -579,7 +580,9 @@ export class ConsoleLink {
     if (view) this.post({ t: "bind", ch, id: view.id });
     try {
       // connect 命令是控制码、ch、剪贴板开关加上 ConnectOptions 的字段（和 Android 一样）
-      const info = await this.call<SessionInfo>("connect", { ...opts, code, ch, clipboard });
+      // Vault first pairing uses the dedicated RPC with the same arguments; the flag never enters the wire payload.
+      const cmd = vault === true ? "vaultConnect" : "connect";
+      const info = await this.call<SessionInfo>(cmd, { ...opts, code, ch, clipboard });
       chan.sid = info.sid;
       if (this.chans.get(ch) === chan) this.post({ t: "sid", ch, sid: info.sid });
       return info;

@@ -8,6 +8,9 @@ import { dutiesPath, serveDuties } from './duties-http.mjs'
 import { createWorkspaceFixture } from './fixture.mjs'
 import { sessionPath } from './session-headers.mjs'
 import { createWorkspaceSession } from './session-http.mjs'
+import { createVaultPolicyStore } from './vault-policy.mjs'
+import { serveVaultPolicy } from './vault-policy-http.mjs'
+import { vaultPolicyPath } from './vault-policy-wire.mjs'
 import { serveDevices, serveTeam } from '../teams/https-handler.mjs'
 import { createTlsMaterial, loadAssets } from '../teams/https-material.mjs'
 
@@ -39,10 +42,14 @@ async function readControl(fixture) {
 function responder(fixture, assets, bootstrap, origin) {
   const authority = new URL(origin).host
   const workspaceSession = createWorkspaceSession(fixture, origin)
+  const vaultPolicy = createVaultPolicyStore()
   let bootstrapState = 'pending'
   return async (req, res) => {
     if (req.url?.split('?', 1)[0] === dutiesPath) {
       return await serveDuties(req, res, origin, fixture.workspaceDuty)
+    }
+    if (req.url?.split('?', 1)[0] === vaultPolicyPath) {
+      return await serveVaultPolicy(req, res, origin, fixture.workspaceDuty, vaultPolicy)
     }
     const hosts = req.headersDistinct.host
     if (hosts?.length !== 1 || hosts[0] !== authority) return res.writeHead(403).end()

@@ -1,4 +1,4 @@
-use super::records::{read_packet, write_packet};
+use super::records::{read_packet, read_partial, write_packet, write_partial, write_partial_raw};
 use super::{CONTROLLER, HOST, MAX_PACKET};
 
 const VERSION: u8 = 2;
@@ -130,6 +130,43 @@ fn malformed_headers_are_rejected_without_consuming_payload() {
             });
         }
     }
+}
+
+#[test]
+fn partial_records_never_stand_in_for_a_complete_frame() {
+    let payload: Vec<u8> = (0..64).map(|i| (i * 3) as u8).collect();
+    let keep = crate::partial_prefix(payload.len());
+    let mut full = Vec::new();
+    write_packet(&mut full, 2, 3, &payload).unwrap();
+    let mut partial = Vec::new();
+    write_partial(&mut partial, 2, 3, &payload, keep).unwrap();
+    assert_eq!(partial.as_slice(), &full[..8 + keep]);
+
+    let mut partial_wire = partial.as_slice();
+    assert!(read_packet(&mut partial_wire, 2, 3).is_err());
+    assert!(partial_wire.is_empty(), "partial read consumed payload bytes");
+
+    let mut input = partial.as_slice();
+    let record = read_partial(&mut input, 2, 3).unwrap();
+    assert_eq!(record.declared, payload.len());
+    assert_eq!(record.bytes, payload[..keep]);
+    assert!(input.is_empty());
+
+    let mut reencoded = Vec::new();
+    write_partial_raw(&mut reencoded, 2, 3, record.declared, &record.bytes).unwrap();
+    assert_eq!(reencoded, partial);
+
+    let mut full_wire = full.as_slice();
+    let record = read_partial(&mut full_wire, 2, 3).unwrap();
+    assert_eq!(record.bytes, payload[..keep]);
+    assert_eq!(full_wire.len(), payload.len() - keep);
+    assert!(read_packet(&mut full_wire, 2, 3).is_err());
+
+    let mut invalid = Vec::new();
+    assert!(write_partial(&mut invalid, 2, 3, &payload, 0).is_err());
+    assert!(write_partial(&mut invalid, 2, 3, &payload, payload.len()).is_err());
+    assert!(write_partial_raw(&mut invalid, 2, 3, 1, &[]).is_err());
+    assert!(write_partial_raw(&mut invalid, 2, 3, payload.len(), &payload[..keep - 1]).is_err());
 }
 
 #[test]

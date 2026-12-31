@@ -317,10 +317,20 @@ impl Platform for Application {
 
     fn revoke_input(&mut self) {
         if let Some(s) = self.selection.active_mut() {
+            s.target.retire();
             s.input.cancel();
         }
     }
     async fn stop(mut self) {
         self.clear().await;
+    }
+}
+
+impl Drop for Application {
+    fn drop(&mut self) {
+        if let Some(s) = self.selection.active_mut() {
+            s.target.retire();
+            s.input.cancel();
+        }
     }
 }

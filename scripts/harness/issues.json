@@ -928,6 +928,147 @@
             "k"
           ],
           "done": true
+        },
+        "n": {
+          "title": "Pause and resume synthetic device reports in the signed organization workspace",
+          "scope": {
+            "\ucd94\uc815": [
+              "integration/management/organization/report-control/",
+              "integration/management/organization-report-control.test.mjs",
+              "integration/management/organization-report-control.md",
+              "integration/management/organization/workspace/fixture.mjs",
+              "integration/management/organization/workspace/https-server.mjs",
+              "client/management/organizationReportControl/",
+              "client/src/components/management/organizationReportControl/",
+              "client/src/components/management/scopedDevices/DevicePanel.tsx",
+              "client/src/components/management/workspace/OrganizationWorkspace.tsx",
+              "client/tests/management/organization-report-control.test.ts",
+              "client/tests/browser/organization-report-control/",
+              "client/tests/browser/check_organization_report_control.py",
+              "docs/prd/PRD-874-operations.md",
+              "docs/prd/PRD-875-operations.md",
+              "docs/prd/PRD-876-operations.md",
+              "docs/prd/PRD-877-operations.md",
+              "docs/prd/PRD-878-operations.md",
+              "docs/prd/PRD-879-operations.md"
+            ]
+          },
+          "note": "Local synthetic fixtures only. Grants no authority to users or organizations and confers no production or release approval.",
+          "after": [
+            "l",
+            "m"
+          ],
+          "done": true
+        },
+        "o": {
+          "title": "Check a synthetic LDAPS directory feed with local identity mapping and revocation",
+          "scope": {
+            "\ucd94\uc815": [
+              "integration/management/organization/ldap-fixture/",
+              "integration/management/organization-ldap-fixture.test.mjs",
+              "integration/management/organization-ldap-fixture.md",
+              "docs/prd/PRD-880-operations.md",
+              "docs/prd/PRD-881-operations.md",
+              "docs/prd/PRD-882-operations.md",
+              "docs/prd/PRD-883-operations.md",
+              "docs/prd/PRD-884-operations.md",
+              "docs/prd/PRD-885-operations.md"
+            ]
+          },
+          "note": "Local synthetic fixtures only. Grants no authority to users or organizations and confers no production or release approval.",
+          "after": [
+            "k"
+          ],
+          "done": true
+        },
+        "p": {
+          "title": "Separate roster administrators from device readers in the signed synthetic workspace",
+          "scope": {
+            "\ucd94\uc815": [
+              "integration/management/organization/workspace/",
+              "integration/management/organization/console.mjs",
+              "integration/management/organization/scoped-devices/endpoint.mjs",
+              "integration/management/organization-workspace-duties.test.mjs",
+              "integration/management/organization-workspace-authority.test.mjs",
+              "client/management/workspace/",
+              "client/src/components/management/workspace/",
+              "client/tests/management/organization-workspace-duties.test.ts",
+              "client/tests/management/organization-workspace-authority.test.ts",
+              "client/tests/browser/organization-duties/",
+              "client/tests/browser/check_organization_duties.py",
+              "client/tests/browser/check_organization_workspace.py",
+              "docs/prd/PRD-891-operations.md",
+              "docs/prd/PRD-892-operations.md",
+              "docs/prd/PRD-893-operations.md",
+              "docs/prd/PRD-894-operations.md",
+              "docs/prd/PRD-895-operations.md",
+              "docs/prd/PRD-896-operations.md",
+              "docs/prd/PRD-897-operations.md",
+              "docs/prd/PRD-898-operations.md",
+              "docs/prd/PRD-899-operations.md"
+            ]
+          },
+          "note": "Local synthetic fixtures only. Grants no authority to users or organizations and confers no production or release approval.",
+          "after": [
+            "n"
+          ],
+          "done": true
+        },
+        "q": {
+          "title": "Reject ambiguous single-organization configuration and cross-organization registry imports",
+          "scope": {
+            "\ucd94\uc815": [
+              "integration/management/server/config.mjs",
+              "integration/management/registry.mjs",
+              "integration/management/registry/organization-input.mjs",
+              "integration/management/organization-config-import.test.mjs",
+              "integration/management/organization-registry-import.test.mjs",
+              "integration/management/organization-signed-scope.test.mjs",
+              "integration/management/organization-single-installation.md",
+              "docs/prd/PRD-909-operations.md",
+              "docs/prd/PRD-910-operations.md",
+              "docs/prd/PRD-911-operations.md",
+              "docs/prd/PRD-912-operations.md",
+              "docs/prd/PRD-913-operations.md"
+            ]
+          },
+          "note": "Local synthetic fixtures only. Grants no authority to users or organizations and confers no production or release approval.",
+          "after": [
+            "k"
+          ],
+          "done": true
+        },
+        "r": {
+          "title": "Enforce current authority for signed synthetic organization jobs",
+          "scope": {
+            "\ucd94\uc815": [
+              "integration/management/organization/",
+              "integration/management/organization-job-session.test.mjs",
+              "integration/management/organization-scheduled-jobs.test.mjs",
+              "docs/prd/PRD-915-operations.md"
+            ]
+          },
+          "note": "Local synthetic fixtures only. Grants no authority to users or organizations and confers no production or release approval.",
+          "after": [
+            "q"
+          ],
+          "done": true
+        },
+        "s": {
+          "title": "Check test-only typed vault references under the existing identity gate",
+          "scope": {
+            "\ucd94\uc815": [
+              "client/src-tauri/src/lib.rs",
+              "client/src-tauri/src/credential_vault.rs",
+              "client/src-tauri/src/credential_vault/",
+              "docs/prd/PRD-923-operations.md"
+            ]
+          },
+          "note": "Local synthetic fixtures only. Grants no authority to users or organizations and confers no production or release approval.",
+          "after": [
+            "q"
+          ],
+          "done": true
         }
       }
     },
@@ -2365,7 +2506,7 @@
     },
     "GH-115": {
       "github": 115,
-      "title": "[RND2-03] 외부 자격증명 금고 연동 (1Password·OpenBao)",
+      "title": "[RND2-03] 외부 자격증명 금고 연동 (1Password·Bitwarden)",
       "size": "L",
       "hard": {
         "추정": [

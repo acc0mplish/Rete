@@ -52,6 +52,22 @@ mod clipboard;
 #[cfg(not(feature = "profile-agent"))]
 mod clipfiles;
 mod config;
+/// Credential vault boundary (#115). GH-115 is an existing `core.identity`
+/// parent item in the frozen catalog, not a registered module. The synthetic
+/// proof compiles only for tests; the explicit local 1Password or Bitwarden
+/// desktop integrations compile only with the default-off
+/// `vault-one-password` or `vault-bitwarden` feature on macOS non-agent
+/// full/controller profiles.
+#[cfg(any(
+    test,
+    all(
+        any(feature = "vault-one-password", feature = "vault-bitwarden"),
+        target_os = "macos",
+        not(feature = "profile-agent"),
+        any(feature = "profile-full", feature = "profile-controller")
+    )
+))]
+pub mod credential_vault;
 #[cfg(not(feature = "profile-agent"))]
 mod console;
 #[cfg(not(feature = "profile-agent"))]
@@ -1782,6 +1798,177 @@ fn update_set_auto_check(state: tauri::State<'_, AppState>, on: bool) {
     }
 }
 
+#[cfg(all(
+    any(feature = "vault-one-password", feature = "vault-bitwarden"),
+    target_os = "macos",
+    not(feature = "profile-agent"),
+    any(feature = "profile-full", feature = "profile-controller")
+))]
+/// Whether this webview may drive desktop vault settings (#115). Only the
+/// console window may ask; selections, bindings, removals and tests also
+/// require the console to be visible and focused in the foreground.
+fn vault_ipc_allowed(window: &tauri::WebviewWindow, action: &str) -> bool {
+    if window.label() != CONSOLE || window.as_ref().window().label() != CONSOLE {
+        return false;
+    }
+    if matches!(action, "status" | "cancel") {
+        return true;
+    }
+    window.is_visible().unwrap_or(false)
+        && !window.is_minimized().unwrap_or(true)
+        && window.is_focused().unwrap_or(false)
+}
+
+#[cfg(all(
+    any(feature = "vault-one-password", feature = "vault-bitwarden"),
+    target_os = "macos",
+    not(feature = "profile-agent"),
+    any(feature = "profile-full", feature = "profile-controller")
+))]
+const MAX_VAULT_SERVER_BYTES: usize = 512;
+
+#[cfg(all(
+    any(feature = "vault-one-password", feature = "vault-bitwarden"),
+    target_os = "macos",
+    not(feature = "profile-agent"),
+    any(feature = "profile-full", feature = "profile-controller")
+))]
+fn vault_request_has_only(request: &serde_json::Value, fields: &[&str]) -> bool {
+    let Some(object) = request.as_object() else {
+        return false;
+    };
+    object.len() == fields.len() && fields.iter().all(|field| object.contains_key(*field))
+}
+
+#[cfg(all(
+    any(feature = "vault-one-password", feature = "vault-bitwarden"),
+    target_os = "macos",
+    not(feature = "profile-agent"),
+    any(feature = "profile-full", feature = "profile-controller")
+))]
+fn vault_test_request_valid(request: &serde_json::Value) -> bool {
+    if !vault_request_has_only(request, &["action", "server", "code"])
+        || request.get("action").and_then(serde_json::Value::as_str) != Some("test")
+    {
+        return false;
+    }
+    let Some(server) = request
+        .get("server")
+        .and_then(serde_json::Value::as_str)
+    else {
+        return false;
+    };
+    let Some(code) = request.get("code").and_then(serde_json::Value::as_str) else {
+        return false;
+    };
+    server.len() <= MAX_VAULT_SERVER_BYTES && crate::devices::valid_code(code)
+}
+
+#[cfg(all(
+    any(feature = "vault-one-password", feature = "vault-bitwarden"),
+    target_os = "macos",
+    not(feature = "profile-agent"),
+    any(feature = "profile-full", feature = "profile-controller")
+))]
+fn vault_action_only_request_valid(request: &serde_json::Value, action: &str) -> bool {
+    matches!(action, "status" | "cancel")
+        && vault_request_has_only(request, &["action"])
+        && request.get("action").and_then(serde_json::Value::as_str) == Some(action)
+}
+
+#[cfg(all(
+    any(feature = "vault-one-password", feature = "vault-bitwarden"),
+    target_os = "macos",
+    not(feature = "profile-agent"),
+    any(feature = "profile-full", feature = "profile-controller")
+))]
+/// Sole desktop vault settings IPC (#115): `{ request }` with a closed action
+/// set. Only closed error strings cross IPC; no IDs, references or secrets
+/// are echoed, and every success returns the current snapshot.
+#[tauri::command]
+async fn vault_settings(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    request: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    use crate::credential_vault::{desktop_store, desktop_use};
+
+    fn closed(error: &'static str) -> String {
+        error.to_owned()
+    }
+    let action = match request.get("action").and_then(serde_json::Value::as_str) {
+        Some("status") => "status",
+        Some("select") => "select",
+        Some("bind") => "bind",
+        Some("remove") => "remove",
+        Some("test") => "test",
+        Some("cancel") => "cancel",
+        _ => return Err(closed("invalid")),
+    };
+    if !vault_ipc_allowed(&window, action) {
+        return Err(closed("denied"));
+    }
+    if action == "test" && !vault_test_request_valid(&request) {
+        return Err(closed("invalid"));
+    }
+    if matches!(action, "status" | "cancel")
+        && !vault_action_only_request_valid(&request, action)
+    {
+        return Err(closed("invalid"));
+    }
+    match action {
+        "test" => {
+            let server = request
+                .get("server")
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(|| closed("invalid"))?
+                .to_owned();
+            let code = request
+                .get("code")
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(|| closed("invalid"))?
+                .to_owned();
+            let start = desktop_use::epoch();
+            tauri::async_runtime::spawn_blocking(move || {
+                desktop_use::test(&app, &server, &code, start).map_err(closed)
+            })
+            .await
+            .map_err(|_| closed("failed"))??;
+            tauri::async_runtime::spawn_blocking(|| {
+                desktop_store::apply(serde_json::json!({ "action": "status" }))
+            })
+            .await
+            .map_err(|_| closed("failed"))?
+            .map_err(closed)
+        }
+        "cancel" => {
+            desktop_use::cancel();
+            tauri::async_runtime::spawn_blocking(|| {
+                desktop_store::apply(serde_json::json!({ "action": "status" }))
+            })
+                .await
+                .map_err(|_| closed("failed"))?
+                .map_err(closed)
+        }
+        "status" => tauri::async_runtime::spawn_blocking(move || desktop_store::apply(request))
+            .await
+            .map_err(|_| closed("failed"))?
+            .map_err(closed),
+        _ => tauri::async_runtime::spawn_blocking(move || {
+            let snapshot = desktop_store::apply(request);
+            // A committed selection or binding change invalidates in-flight
+            // vault uses so they cannot finish against stale state.
+            if snapshot.is_ok() {
+                desktop_use::cancel();
+            }
+            snapshot
+        })
+        .await
+        .map_err(|_| closed("failed"))?
+        .map_err(closed),
+    }
+}
+
 // ───────────────────────────── 入口 ─────────────────────────────
 
 /// Read installation and service readiness for the Windows full desktop build.
@@ -1976,6 +2163,13 @@ pub fn run() {
             popout_app,
             devices_load,
             devices_save,
+            #[cfg(all(
+                any(feature = "vault-one-password", feature = "vault-bitwarden"),
+                target_os = "macos",
+                not(feature = "profile-agent"),
+                any(feature = "profile-full", feature = "profile-controller")
+            ))]
+            vault_settings,
             server_config,
             set_server_config,
             set_relays,
@@ -2454,6 +2648,68 @@ pub(crate) fn enable_dpi_awareness() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(all(
+        any(feature = "vault-one-password", feature = "vault-bitwarden"),
+        target_os = "macos",
+        any(feature = "profile-full", feature = "profile-controller")
+    ))]
+    #[test]
+    fn vault_settings_request_validation_is_strict() {
+        use serde_json::json;
+
+        let server = "relay.example:4433";
+        assert!(vault_test_request_valid(
+            &json!({ "action": "test", "server": server, "code": "123456" })
+        ));
+        assert!(vault_test_request_valid(&json!({
+            "action": "test",
+            "server": "x".repeat(MAX_VAULT_SERVER_BYTES),
+            "code": "999999"
+        })));
+        for invalid in [
+            json!({ "action": "test", "server": server, "code": "123456", "extra": true }),
+            json!({ "action": "test", "server": server }),
+            json!({ "action": "test", "code": "123456" }),
+            json!({ "action": "test", "server": 123, "code": "123456" }),
+            json!({ "action": "test", "server": server, "code": 123456 }),
+            json!({
+                "action": "test",
+                "server": "x".repeat(MAX_VAULT_SERVER_BYTES + 1),
+                "code": "123456"
+            }),
+            json!({ "action": "test", "server": server, "code": "012345" }),
+            json!({ "action": "test", "server": server, "code": "000000" }),
+            json!({ "action": "test", "server": server, "code": "12345" }),
+            json!({ "action": "test", "server": server, "code": "1234567" }),
+            json!({ "action": "test", "server": server, "code": "12345a" }),
+            json!({ "action": "test", "server": server, "code": " 12345" }),
+            json!({ "action": "test", "server": server, "code": "١٢٣٤٥٦" }),
+            json!({ "action": "select", "server": server, "code": "123456" }),
+            json!(null),
+        ] {
+            assert!(!vault_test_request_valid(&invalid), "{invalid}");
+        }
+
+        assert!(vault_action_only_request_valid(
+            &json!({ "action": "status" }),
+            "status"
+        ));
+        assert!(vault_action_only_request_valid(
+            &json!({ "action": "cancel" }),
+            "cancel"
+        ));
+        for (invalid, action) in [
+            (json!({ "action": "status", "extra": 1 }), "status"),
+            (json!({ "action": "cancel", "code": "123456" }), "cancel"),
+            (json!({ "action": "status", "server": server }), "status"),
+            (json!({ "action": "status" }), "cancel"),
+            (json!({ "action": "select" }), "select"),
+            (json!(["status"]), "status"),
+        ] {
+            assert!(!vault_action_only_request_valid(&invalid, action), "{invalid}");
+        }
+    }
 
     #[test]
     fn open_permission_deserializes_only_known_panes() {

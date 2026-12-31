@@ -30,6 +30,41 @@ use crate::{AppState, clipboard, config};
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Per-connection liveness flag for vault pairing: `false` once the connection
+/// future is dropped (including task cancellation), without affecting others.
+#[cfg(all(
+    any(feature = "vault-one-password", feature = "vault-bitwarden"),
+    target_os = "macos",
+    not(feature = "profile-agent"),
+    any(feature = "profile-full", feature = "profile-controller")
+))]
+struct VaultAlive(Arc<std::sync::atomic::AtomicBool>);
+
+#[cfg(all(
+    any(feature = "vault-one-password", feature = "vault-bitwarden"),
+    target_os = "macos",
+    not(feature = "profile-agent"),
+    any(feature = "profile-full", feature = "profile-controller")
+))]
+impl VaultAlive {
+    fn new() -> (Self, Arc<std::sync::atomic::AtomicBool>) {
+        let flag = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        (Self(flag.clone()), flag)
+    }
+}
+
+#[cfg(all(
+    any(feature = "vault-one-password", feature = "vault-bitwarden"),
+    target_os = "macos",
+    not(feature = "profile-agent"),
+    any(feature = "profile-full", feature = "profile-controller")
+))]
+impl Drop for VaultAlive {
+    fn drop(&mut self) {
+        self.0.store(false, std::sync::atomic::Ordering::Release);
+    }
+}
+
 /// 打包进程序的控制台页面的 Origin：Tauri 的自定义协议（Windows 上是 `http://tauri.localhost`，
 /// macOS / Linux 上是 `tauri://localhost`）
 const CONSOLE_ORIGINS: [&str; 3] = [
@@ -148,6 +183,14 @@ pub async fn listen(app: AppHandle) -> std::io::Result<String> {
 async fn connection(tcp: TcpStream, gate: Arc<Gate>, app: AppHandle) {
     // 输入事件、画面确认都是小消息，不能被 Nagle 算法攒着（本机回环也一样）
     let _ = tcp.set_nodelay(true);
+    // Scoped to this connection future until the select below ends.
+    #[cfg(all(
+        any(feature = "vault-one-password", feature = "vault-bitwarden"),
+        target_os = "macos",
+        not(feature = "profile-agent"),
+        any(feature = "profile-full", feature = "profile-controller")
+    ))]
+    let (_vault_alive, vault_alive) = VaultAlive::new();
     let mut relay = None;
     #[cfg(any(windows, target_os = "linux"))]
     let mut screen = None;
@@ -217,6 +260,29 @@ async fn connection(tcp: TcpStream, gate: Arc<Gate>, app: AppHandle) {
         report: None,
         clipboard: Some(|| Box::new(clipboard::ClipSync::new())),
         session: session_guard(),
+        // First-pairing via the native credential vault (macOS full/controller builds with vault support).
+        #[cfg(all(
+            any(feature = "vault-one-password", feature = "vault-bitwarden"),
+            target_os = "macos",
+            not(feature = "profile-agent"),
+            any(feature = "profile-full", feature = "profile-controller")
+        ))]
+        vault: {
+            let alive = vault_alive.clone();
+            let app = app.clone();
+            let server = choice.server.clone();
+            Some(Arc::new(move || {
+                let start = crate::credential_vault::desktop_use::epoch();
+                let alive = alive.clone();
+                let app = app.clone();
+                let server = server.clone();
+                Arc::new(move |params: rete_link::secure::InitiatorParams<'_>| {
+                    crate::credential_vault::desktop_use::initiate(
+                        &app, &server, params, start, &alive,
+                    )
+                }) as rete_link::console::VaultAttempt
+            }))
+        },
         #[cfg(target_os = "macos")]
         video: crate::metal::output(&app),
         #[cfg(not(target_os = "macos"))]

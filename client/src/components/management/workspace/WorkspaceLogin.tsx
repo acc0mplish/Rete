@@ -37,7 +37,7 @@ export function WorkspaceLogin({ action, pending, failed, onAction }: Props) {
           </header>
           <h1 id={titleId} className="org-login__title">조직 관리 로그인</h1>
           <p id={descriptionId} className="org-login__description">
-            테스트 조직 관리자로 로그인해 담당 기기와 팀 구성원을 확인하세요.
+            테스트 계정으로 로그인해 맡은 업무를 확인하세요.
           </p>
           {failed && (
             <p className="org-login__notice" data-testid="workspace-auth-error" role="alert">

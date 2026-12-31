@@ -18,6 +18,7 @@ import { sessionStateText } from "../lib/messages";
 import { matchPreset, presetName, presetSettings } from "../lib/presets";
 import type { RemoteSession } from "../lib/session";
 import { isDesktop, selectedRelay, store, useSession, useStore, type RelayState } from "../lib/store";
+import { useVault } from "../lib/vault";
 import { ConnectionProfile, desktopConnectionProfile, profilesRegistered, type ProfileResolution } from "./ConnectionProfile";
 import { useDeviceFolders } from "./DeviceFolders";
 import { SavedDeviceActions, savedDeviceReason } from "./SavedDeviceActions";
@@ -386,8 +387,10 @@ function DeviceItem({ device, online, session, relay, dispatch, profile, onOpen,
   onToggleFavorite: () => void;
 }) {
   const t = useT();
-  const copy = REDESIGN_COPY[useLang()];
+  const lang = useLang();
+  const copy = REDESIGN_COPY[lang];
   useSession(session);
+  const vault = useVault();
   const [editing, setEditing] = useState(false);
   const renameComposing = useRef(false);
   const [expanded, setExpanded] = useState(false);
@@ -414,6 +417,35 @@ function DeviceItem({ device, online, session, relay, dispatch, profile, onOpen,
   const openDesktop = (event: { currentTarget: HTMLButtonElement }) => {
     event.currentTarget.focus({ preventScroll: true });
     open("desktop");
+  };
+  const vaultProvider = vault && vault.selected !== "off" && !vault.blocked.includes(vault.selected)
+    ? vault.selected : null;
+  const vaultBound = vault !== null && vaultProvider !== null &&
+    vault.bindings.some((binding) => binding.provider === vaultProvider &&
+      binding.server === device.server && binding.code === device.code);
+  const activeDesktop = current.sessions.some((s) =>
+    s.kind === "desktop" && s.state !== "closed" && sameDevice(s, device));
+  const manualPairing = current.draft.code === device.code && current.draft.pairing !== "";
+  const canFirstPair = vaultBound && !device.resume && !device.hostKey && !device.autoPrivacy &&
+    !activeDesktop && !manualPairing;
+  const firstPair = () => {
+    const state = store.get();
+    const fresh = state.devices.find((d) => sameDevice(d, device));
+    const freshRelay = fresh && state.servers.find((r) => r.server === fresh.server);
+    const selected = vault && vault.selected !== "off" && !vault.blocked.includes(vault.selected)
+      ? vault.selected : null;
+    if (!fresh || !freshRelay || !vault || !selected ||
+        !vault.bindings.some((b) => b.provider === selected && b.server === fresh.server && b.code === fresh.code) ||
+        fresh.resume || fresh.hostKey || fresh.autoPrivacy) return;
+    if (state.draft.code === fresh.code && state.draft.pairing !== "") return;
+    if (state.sessions.some((s) => s.kind === "desktop" && s.state !== "closed" && sameDevice(s, fresh))) return;
+    const nextTarget: SavedDeviceTarget = { device: fresh, relay: freshRelay };
+    const reason = savedDeviceBlock(dispatch, nextTarget, "desktop", state);
+    const emptyPairing = state.draft.code === fresh.code && state.draft.pairing === "";
+    if (reason !== undefined && !(reason === "pairing" && emptyPairing)) return;
+    const quality = dispatch.quality(state, fresh, "desktop");
+    if (!quality) return;
+    void openSession(fresh.code, quality, { server: fresh.server, vault: true });
   };
   const keyboard = useDeviceKeyboard(device, openDesktop);
   const platform = session?.hostPlatform ?? devicePlatform(device.os);
@@ -539,6 +571,13 @@ function DeviceItem({ device, online, session, relay, dispatch, profile, onOpen,
       {expanded && (
         <div className="device-actions" ref={actions}>
           <SavedDeviceActions block={block} onOpen={open} />
+          {canFirstPair && vaultProvider !== null && (
+            <button type="button" data-testid="vault-first-pair" onClick={firstPair}>
+              {lang === "ko"
+                ? `${vaultProvider === "onePassword" ? "1Password" : "Bitwarden"}로 첫 페어링`
+                : `First pair with ${vaultProvider === "onePassword" ? "1Password" : "Bitwarden"}`}
+            </button>
+          )}
           {isComputer && (
             <div className="device-preferences">
               {windowsOrMac && (

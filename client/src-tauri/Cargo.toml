@@ -13,6 +13,16 @@ default-run = "rete"
 name = "rete_lib"
 crate-type = ["rlib"]
 
+[[example]]
+name = "one_password_check"
+required-features = ["vault-one-password"]
+path = "examples/one_password_check.rs"
+
+[[example]]
+name = "bitwarden_check"
+required-features = ["vault-bitwarden"]
+path = "examples/bitwarden_check.rs"
+
 [features]
 default = ["profile-full"]
 # Full keeps the shared desktop console protocol. Controller is UI-only.
@@ -34,6 +44,10 @@ m1-fixture-intake = []
 session2 = ["rete-link/session2", "rete-proto/session2"]
 # Local synthetic BGRA composition only.
 session-watermark-preview = []
+# Default-off explicit local 1Password desktop credential-vault integration.
+vault-one-password = ["rete-link/local-vault-pairing"]
+# Default-off explicit local Bitwarden desktop credential-vault integration.
+vault-bitwarden = ["rete-link/local-vault-pairing"]
 
 [build-dependencies]
 rete-entitlement = { path = "../../crates/rete-entitlement" }

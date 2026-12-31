@@ -20,12 +20,12 @@ completeness 주장은 데스크톱+프로토콜 범위로 한정한다. Android
 | ControllerIntro 필드 | 12 | — | — |
 | HostVerdict 필드 | 4 | — | — |
 | SessionMode | 7 | — | — |
-| Tauri 커맨드 | 43 | — | — |
+| Tauri 커맨드 | 44 | — | — |
 | config 키 | 25 | — | — |
 | config 섹션 | 7 | — | — |
 | Action | 24 | — | — |
 | 주소록 필드 | 16 | — | — |
-| 소스 파일 (테스트 제외) | 1187 | — | — |
+| 소스 파일 (테스트 제외) | 1222 | — | — |
 
 세션 variant 합계는 60종, 데이터그램 합계는 7종이다. `SIGNAL_VERSION`=10, `SESSION_VERSION`=1.
 
@@ -37,12 +37,12 @@ completeness 주장은 데스크톱+프로토콜 범위로 한정한다. Android
 |---|---|---|
 | `core.proto` | Core | `crates/rete-proto/src/*.rs`, `crates/rete-proto/src/files.rs`, `crates/rete-proto/src/terminal.rs` |
 | `core.link` | Core | `crates/rete-link/src/` |
-| `core.host` | Core | `client/src-tauri/src/desktop_build.rs`, `client/src-tauri/src/feature_status.rs`, `client/src-tauri/src/feature_status/stream.rs`, `client/src-tauri/src/host/`, `client/src-tauri/src/host/gate.rs`, `client/src-tauri/src/lib.rs`, `client/src-tauri/src/main.rs`, `client/src-tauri/src/status.rs`, `client/src/modules/agent-entry.ts`, `client/src/modules/entries/terminal-agent.tsx`, `crates/rete-link/src/host/` |
+| `core.host` | Core | `client/src-tauri/src/desktop_build.rs`, `client/src-tauri/src/feature_status.rs`, `client/src-tauri/src/feature_status/stream.rs`, `client/src-tauri/src/host/`, `client/src-tauri/src/host/gate.rs`, `client/src-tauri/src/lib.rs`, `client/src-tauri/src/main.rs`, `client/src-tauri/src/status.rs`, `client/src-tauri/src/status/lock_on_end.rs`, `client/src-tauri/src/windows_readiness.rs`, `client/src/modules/agent-entry.ts`, `client/src/modules/entries/terminal-agent.tsx`, `crates/rete-link/src/host/` |
 | `core.controller` | Core | `client/src/lib/`, `crates/rete-link/src/controller/` |
 | `core.identity` | Core | `client/src-tauri/src/config.rs`, `client/src-tauri/src/config/`, `client/src-tauri/src/host/gate.rs`, `crates/rete-link/src/host/pairing.rs` |
 | `core.input` | Core | `client/src-tauri/src/host/input/` |
 | `core.capture-encode` | Core | `client/src-tauri/src/host/capture/`, `client/src-tauri/src/host/encoder/`, `client/src-tauri/src/host/pace.rs`, `client/src-tauri/src/host/pipeline.rs` |
-| `core.ui-shell` | Core | `client/src-tauri/src/`, `client/src-tauri/src/console.rs`, `client/src-tauri/src/desktop_build.rs`, `client/src-tauri/src/feature_status.rs`, `client/src-tauri/src/feature_status/stream.rs`, `client/src-tauri/src/lib.rs`, `client/src-tauri/src/main.rs`, `client/src-tauri/src/status.rs`, `client/src/` |
+| `core.ui-shell` | Core | `client/src-tauri/src/`, `client/src-tauri/src/console.rs`, `client/src-tauri/src/desktop_build.rs`, `client/src-tauri/src/feature_status.rs`, `client/src-tauri/src/feature_status/stream.rs`, `client/src-tauri/src/lib.rs`, `client/src-tauri/src/main.rs`, `client/src-tauri/src/status.rs`, `client/src-tauri/src/status/lock_on_end.rs`, `client/src-tauri/src/windows_readiness.rs`, `client/src/` |
 | `usb.dock` | Shared | `client/src-tauri/src/host/dock.rs` |
 | `codec.riv` | Shared | `client/src-tauri/src/host/encoder/riv.rs`, `client/src-tauri/src/host/encoder/riv/`, `client/src/lib/riv-module.ts`, `client/src/lib/riv.ts`, `crates/rete-link/src/console.rs` |
 | `media.opus` | Shared | `client/src/lib/opus.ts` |
@@ -84,7 +84,7 @@ completeness 주장은 데스크톱+프로토콜 범위로 한정한다. Android
 | `server.limits` | Server | `server/src/broker/`, `server/src/broker/limits.rs` |
 | `server.web-console` | Server | `web/src/` |
 
-여러 모듈이 함께 쓰는 경로는 13건이다: `crates/rete-proto/src/files.rs`, `crates/rete-proto/src/terminal.rs`, `crates/rete-link/src/console.rs`, `client/src-tauri/src/lib.rs`, `client/src-tauri/src/main.rs`, `client/src-tauri/src/status.rs`, `client/src-tauri/src/desktop_build.rs`, `client/src-tauri/src/feature_status.rs`, `client/src-tauri/src/feature_status/stream.rs`, `client/src-tauri/src/console.rs`, `client/src-tauri/src/host/capture/`, `client/src-tauri/src/host/gate.rs`, `server/src/broker/`.
+여러 모듈이 함께 쓰는 경로는 15건이다: `crates/rete-proto/src/files.rs`, `crates/rete-proto/src/terminal.rs`, `crates/rete-link/src/console.rs`, `client/src-tauri/src/lib.rs`, `client/src-tauri/src/main.rs`, `client/src-tauri/src/status.rs`, `client/src-tauri/src/desktop_build.rs`, `client/src-tauri/src/feature_status.rs`, `client/src-tauri/src/feature_status/stream.rs`, `client/src-tauri/src/windows_readiness.rs`, `client/src-tauri/src/status/lock_on_end.rs`, `client/src-tauri/src/console.rs`, `client/src-tauri/src/host/capture/`, `client/src-tauri/src/host/gate.rs`, `server/src/broker/`.
 
 ## 3. 세션 메시지
 
@@ -202,7 +202,7 @@ completeness 주장은 데스크톱+프로토콜 범위로 한정한다. Android
 
 ## 5. Tauri 커맨드와 Action
 
-### Tauri 커맨드 — 43종
+### Tauri 커맨드 — 44종
 
 추출 원본: `client/src-tauri/src/lib.rs`
 
@@ -241,6 +241,7 @@ completeness 주장은 데스크톱+프로토콜 범위로 한정한다. Android
 | — | `popout_app` | `system.popout` |
 | — | `devices_load` | `devices.address-book` |
 | — | `devices_save` | `devices.address-book` |
+| — | `vault_settings` | `core.identity` |
 | — | `server_config` | `core.ui-shell` |
 | — | `set_server_config` | `core.ui-shell` |
 | — | `set_relays` | `core.ui-shell` |
@@ -412,7 +413,7 @@ completeness 주장은 데스크톱+프로토콜 범위로 한정한다. Android
 | 선언 필드 | 고유 식별자 | 선언 항목 | 중복 선언 |
 |---|---|---|---|
 | `protocol_variants` | 92 | 93 | 0 |
-| `commands` | 43 | 43 | 0 |
+| `commands` | 44 | 44 | 0 |
 | `config_keys` | 32 | 32 | 0 |
 | `actions` | 24 | 24 | 0 |
 | `notice_kinds` | 9 | 9 | 0 |
@@ -435,20 +436,20 @@ protocol_variants 공동 선언(ModuleStandalone)은 항목 수에 포함되고 
 
 ## 9. role_code_paths 실재 대조 (M0-06)
 
-매니페스트 `role_code_paths` 합집합 128개와 INVENTORY 2절 정규화 경로 128개의 양방향 차집합은 0건이다.
-exact 경로 127개는 git 추적 파일 기준으로 실재한다. glob·`...` 패턴 1개는 각각 1건 이상 매칭한다.
-공유 허용 목록 항목은 13건이며 썩은 예외는 0건이다.
-접두 겹침은 컨테이너 선언 12개에서 198쌍이고, 구체 선언을 뺀 잔여 파일 소유 실측은 1453개 파일이다(전체 피복 파일 1565개, 모두 git 추적 파일 기준).
+매니페스트 `role_code_paths` 합집합 130개와 INVENTORY 2절 정규화 경로 130개의 양방향 차집합은 0건이다.
+exact 경로 129개는 git 추적 파일 기준으로 실재한다. glob·`...` 패턴 1개는 각각 1건 이상 매칭한다.
+공유 허용 목록 항목은 15건이며 썩은 예외는 0건이다.
+접두 겹침은 컨테이너 선언 12개에서 200쌍이고, 구체 선언을 뺀 잔여 파일 소유 실측은 1499개 파일이다(전체 피복 파일 1613개, 모두 git 추적 파일 기준).
 
 | 잔여 소유 컨테이너 경로 | 소유 모듈 | 잔여 파일 수 | 예시 파일 |
 |---|---|---|---|
 | android/app/src/main/java/app/rete/android/ui/tv/ | console.tv | 2 | android/app/src/main/java/app/rete/android/ui/tv/TvActivity.kt |
-| client/src-tauri/src/ | core.ui-shell | 71 | client/src-tauri/src/app_lock.m |
+| client/src-tauri/src/ | core.ui-shell | 99 | client/src-tauri/src/app_lock.m |
 | client/src-tauri/src/awdl/ | system.awdl | 4 | client/src-tauri/src/awdl/helper.c |
 | client/src-tauri/src/clipboard/ | clipboard.text-image | 5 | client/src-tauri/src/clipboard/image.rs |
 | client/src-tauri/src/clipfiles/ | clipboard.files | 7 | client/src-tauri/src/clipfiles/linux.rs |
 | client/src-tauri/src/config/ | core.identity | 8 | client/src-tauri/src/config/build_info.rs |
-| client/src-tauri/src/host/ | core.host | 110 | client/src-tauri/src/host/application/delivery.rs |
+| client/src-tauri/src/host/ | core.host | 113 | client/src-tauri/src/host/application/delivery.rs |
 | client/src-tauri/src/host/annotation/ | session.annotation | 5 | client/src-tauri/src/host/annotation/macos.m |
 | client/src-tauri/src/host/audio/ | media.audio | 5 | client/src-tauri/src/host/audio/mod.rs |
 | client/src-tauri/src/host/capture/ | app.remote, core.capture-encode | 10 | client/src-tauri/src/host/capture/dxgi.rs |
@@ -461,15 +462,15 @@ exact 경로 127개는 git 추적 파일 기준으로 실재한다. glob·`...` 
 | client/src-tauri/src/metal/ | media.metal-decode | 5 | client/src-tauri/src/metal/mod.rs |
 | client/src-tauri/src/update/ | system.update | 22 | client/src-tauri/src/update/brand.rs |
 | client/src-tauri/src/winsvc/ | host.winsvc | 10 | client/src-tauri/src/winsvc/agent.rs |
-| client/src/ | core.ui-shell | 726 | client/src/App.tsx |
-| client/src/lib/ | core.controller | 238 | client/src/lib/ack.ts |
+| client/src/ | core.ui-shell | 736 | client/src/App.tsx |
+| client/src/lib/ | core.controller | 241 | client/src/lib/ack.ts |
 | crates/rete-link/src/ | core.link | 51 | crates/rete-link/src/clock.rs |
 | crates/rete-link/src/controller/ | core.controller | 7 | crates/rete-link/src/controller/confirmation_tests.rs |
 | crates/rete-link/src/direct/ | session.direct | 7 | crates/rete-link/src/direct/controller.rs |
 | crates/rete-link/src/files/ | clipboard.files | 12 | crates/rete-link/src/files/fetch.rs |
 | crates/rete-link/src/host/ | core.host | 18 | crates/rete-link/src/host/clock.rs |
-| server/src/ | server.relay | 3 | server/src/db_migrate.rs |
-| server/src/broker/ | server.limits, server.relay | 16 | server/src/broker/lock.rs |
+| server/src/ | server.relay | 4 | server/src/db_migrate.rs |
+| server/src/broker/ | server.limits, server.relay | 17 | server/src/broker/lock.rs |
 | web/src/ | server.web-console | 58 | web/src/auth.rs |
 
 seed freeze: passing this check enables the seed freeze declaration (role_code_paths tracked source file existence).

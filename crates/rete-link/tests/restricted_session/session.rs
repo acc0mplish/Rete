@@ -30,7 +30,18 @@ pub(crate) struct Session {
 impl Session {
     pub(crate) async fn new(generation: u8, link: &mut Transport) -> (Self, [usize; 3]) {
         assert!((1..=4).contains(&generation), "invalid generation");
-        let (mut controller, mut host, handshake_bytes) = handshake::known(link).await;
+        let pair = handshake::SyntheticPair::generate();
+        Self::new_with_pair(generation, link, &pair).await
+    }
+
+    pub(crate) async fn new_with_pair(
+        generation: u8,
+        link: &mut Transport,
+        pair: &handshake::SyntheticPair,
+    ) -> (Self, [usize; 3]) {
+        assert!((1..=4).contains(&generation), "invalid generation");
+        let (mut controller, mut host, handshake_bytes) =
+            handshake::known_with_pair(link, pair).await;
         let session = Self {
             generation,
             round: 0,
@@ -73,6 +84,13 @@ impl Session {
         self.pending = seal(framing::encode(&self.input_sample()), &mut self.input_sealer);
         self.phase = Phase::Receive;
         self.pending.clone()
+    }
+
+    pub(crate) fn rejects_foreign_video(&mut self, packet: &[u8]) -> bool {
+        assert!(self.phase == Phase::Video, "foreign video checked out of order");
+        let result = open_result(packet, &mut self.video_opener);
+        assert!(self.phase == Phase::Video, "foreign video changed session phase");
+        result.is_err()
     }
 
     pub(crate) async fn receive(
@@ -143,13 +161,39 @@ fn seal(frame: Vec<u8>, sealer: &mut Sealer) -> Vec<u8> {
 }
 
 fn open(packet: &[u8], opener: &mut Opener) -> Vec<u8> {
-    assert!(packet.len() <= MAX_PACKET, "received packet too large");
-    let (body, tail) = framing::split(packet, MAX_PACKET - framing::PREFIX)
-        .ok()
-        .flatten()
-        .unwrap_or_else(|| panic!("invalid session frame length"));
-    assert!(tail.is_empty(), "unexpected bytes after session frame");
+    open_result(packet, opener).unwrap_or_else(|_| panic!("could not open session frame"))
+}
+
+fn open_result(packet: &[u8], opener: &mut Opener) -> Result<Vec<u8>, ()> {
+    if packet.len() > MAX_PACKET {
+        return Err(());
+    }
+    let Ok(Some((body, tail))) = framing::split(packet, MAX_PACKET - framing::PREFIX) else {
+        return Err(());
+    };
+    if !tail.is_empty() {
+        return Err(());
+    }
     let mut body = body.to_vec();
-    opener.open(&mut body).unwrap_or_else(|_| panic!("could not open session frame"));
-    body
+    opener.open(&mut body).map_err(|_| ())?;
+    Ok(body)
+}
+
+#[tokio::test]
+async fn fresh_reauth_rejects_stale_and_partial_frames_and_remains_usable() {
+    let picture = Picture { side: 64, bytes: vec![0x5a; 512] };
+    let mut stale_link = Transport::Memory;
+    let (mut stale, _) = Session::new(1, &mut stale_link).await;
+    let stale_packet = stale.video(&picture);
+    let partial = &stale_packet[..crate::partial_prefix(stale_packet.len())];
+
+    let mut fresh_link = Transport::Memory;
+    let (mut fresh, _) = Session::new(2, &mut fresh_link).await;
+    assert!(fresh.rejects_foreign_video(&stale_packet), "stale frame opened under fresh keys");
+    assert!(fresh.rejects_foreign_video(partial), "partial frame opened under fresh keys");
+
+    let packet = fresh.video(&picture);
+    assert!(packet != stale_packet, "fresh session reused stale ciphertext");
+    let input = fresh.display(&picture, packet, None).await;
+    fresh.receive(&picture, input, None).await;
 }

@@ -23,7 +23,7 @@ SERVER = CLIENT.parent / "integration/management/organization/workspace/https-se
 
 
 @contextmanager
-def workspace_server(root):
+def workspace_server(root, duty="admin"):
     executable = shutil.which("node")
     if executable is None:
         raise AssertionError("Node.js is required")
@@ -31,9 +31,10 @@ def workspace_server(root):
     assets = root / "assets"
     assets.mkdir(mode=0o700)
     _write_assets(node, assets, (CASES / "bundle.mjs").read_text(encoding="utf-8"))
-    with _fixture_process(
-        node, [str(SERVER), str(assets)], stdin=subprocess.PIPE, tmpdir=root
-    ) as process:
+    command = [str(SERVER), str(assets)]
+    if duty != "admin":
+        command.append(duty)
+    with _fixture_process(node, command, stdin=subprocess.PIPE, tmpdir=root) as process:
         ready = _ready(process)
 
         def revoke():
@@ -98,14 +99,16 @@ def load_page(context, page, ready, blocked):
     )
 
 
-def run(interactive, screenshots, journey):
+def run(interactive, screenshots, journey, duty="admin"):
+    if type(duty) is not str or duty not in ("admin", "roster", "devices"):
+        raise ValueError("Invalid synthetic workspace duty")
     blocked, errors, downloads = [], [], []
     with tempfile.TemporaryDirectory(prefix="rete-org-workspace-") as directory:
         root = Path(directory).resolve()
         root.chmod(0o700)
         profile = root / "profile"
         profile.mkdir(mode=0o700)
-        with workspace_server(root) as (ready, revoke), sync_playwright() as playwright:
+        with workspace_server(root, duty) as (ready, revoke), sync_playwright() as playwright:
             context = playwright.chromium.launch_persistent_context(
                 str(profile), headless=not interactive, timeout=15000,
                 viewport={"width": 1280, "height": 900}, locale="ko-KR",
@@ -142,7 +145,10 @@ def main():
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--open", action="store_true", help="open local Chromium for up to 5 minutes")
     modes.add_argument("--screenshots", type=Path, metavar="DIR", help="save evidence to an existing directory")
+    parser.add_argument("--duty", choices=("admin", "roster", "devices"), default="admin")
     args = parser.parse_args()
+    if args.duty != "admin" and not args.open:
+        parser.error("--duty roster or devices requires --open")
     screenshots = args.screenshots
     if screenshots is not None:
         if not screenshots.is_dir():
@@ -159,7 +165,7 @@ def main():
             raise SystemExit("Organization workspace journey is unavailable") from None
         journey = run_journey
     try:
-        run(args.open, screenshots, journey)
+        run(args.open, screenshots, journey, duty=args.duty)
     except KeyboardInterrupt:
         raise SystemExit(130) from None
     except Exception:

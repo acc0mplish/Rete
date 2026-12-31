@@ -12,6 +12,20 @@ use crate::{Transport, report::MAX_PACKET};
 const PAIR_CODE: u32 = 123_456;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
+pub(crate) struct SyntheticPair {
+    host: Identity,
+    controller: Identity,
+}
+
+impl SyntheticPair {
+    pub(crate) fn generate() -> Self {
+        Self {
+            host: Identity::generate(),
+            controller: Identity::generate(),
+        }
+    }
+}
+
 struct KnownController {
     host: Identity,
     controller_key: PublicKey,
@@ -27,12 +41,15 @@ impl Gate for KnownController {
     }
 }
 
-pub(crate) async fn known(link: &mut Transport) -> (Initiated, Responded, [usize; 3]) {
+pub(crate) async fn known_with_pair(
+    link: &mut Transport,
+    pair: &SyntheticPair,
+) -> (Initiated, Responded, [usize; 3]) {
     let deadline = Instant::now() + HANDSHAKE_TIMEOUT;
     if let Transport::Tls443(tls) = link {
         tls.begin_handshake(deadline);
     }
-    let result = tokio::time::timeout_at(deadline.into(), exchange(link))
+    let result = tokio::time::timeout_at(deadline.into(), exchange(link, pair))
         .await
         .unwrap_or_else(|_| panic!("Known handshake timed out"));
     // A ready future can finish in one poll even after the timer expires.
@@ -56,19 +73,21 @@ fn known_completion_rejects_exact_and_late_deadlines() {
     }
 }
 
-async fn exchange(link: &mut Transport) -> (Initiated, Responded, [usize; 3]) {
-    let identity = Identity::generate();
+async fn exchange(
+    link: &mut Transport,
+    pair: &SyntheticPair,
+) -> (Initiated, Responded, [usize; 3]) {
     let gate = KnownController {
-        host: Identity::generate(),
-        controller_key: *identity.public(),
+        host: pair.host.clone(),
+        controller_key: *pair.controller.public(),
     };
     let intro = secure::controller_intro(
         "synthetic controller", "synthetic", QualitySettings::default(), false, vec![], false,
     );
     let (initiator, init) = secure::initiate(InitiatorParams {
         code: PAIR_CODE,
-        me: &identity,
-        host_key: Some(*gate.host.public()),
+        me: &pair.controller,
+        host_key: Some(*pair.host.public()),
         pairing: None,
         intro: &intro,
     })
@@ -106,8 +125,8 @@ async fn exchange(link: &mut Transport) -> (Initiated, Responded, [usize; 3]) {
     let _: Confirm = framing::decode_known(&sealed)
         .unwrap_or_else(|_| panic!("invalid Confirm"));
 
-    assert!(controller.secured.peer == *gate.host.public(), "unexpected host identity");
-    assert!(host.secured.peer == gate.controller_key, "unexpected controller identity");
+    assert!(controller.secured.peer == *pair.host.public(), "unexpected host identity");
+    assert!(host.secured.peer == *pair.controller.public(), "unexpected controller identity");
     assert!(controller.session_version == host.session_version, "session version mismatch");
     (controller, host, [init.len(), reply.len(), confirm.len()])
 }

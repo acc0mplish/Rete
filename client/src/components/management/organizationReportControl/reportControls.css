@@ -1,0 +1,45 @@
+.org-devices .org-report-controls,
+.org-report-controls__body,
+.org-report-controls__context {
+  display: grid;
+  gap: calc(var(--klic-component-field-spacing-internal) / 2);
+}
+
+.org-devices .org-report-controls {
+  gap: var(--klic-component-field-spacing-internal);
+}
+
+.org-report-controls__context {
+  color: var(--klic-component-block-color-muted);
+  font-size: var(--klic-component-block-typography-label-font-size);
+}
+
+.org-report-controls__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--klic-component-field-spacing-internal);
+}
+
+.org-devices .org-report-controls .org-report-controls__confirm {
+  justify-self: start;
+  max-inline-size: 100%;
+  margin-block-start: calc(var(--klic-component-field-spacing-internal) / 2);
+  border-color: var(--klic-component-button-background-default);
+  background: var(--klic-component-button-background-default);
+  color: var(--klic-component-block-color-on-accent);
+}
+
+.org-devices .org-report-controls .org-report-controls__confirm:hover:not(:disabled) {
+  border-color: var(--klic-component-button-background-hover);
+  background: var(--klic-component-button-background-hover);
+}
+
+.org-devices .org-report-controls .org-report-controls__confirm:active:not(:disabled) {
+  border-color: var(--klic-component-button-background-active);
+  background: var(--klic-component-button-background-active);
+}
+
+.org-devices .org-report-controls :is(button, [tabindex]):focus-visible {
+  outline: calc(var(--klic-component-field-spacing-internal) / 4) solid var(--klic-component-interaction-focus-color);
+  outline-offset: calc(var(--klic-component-field-spacing-internal) / 4);
+}
