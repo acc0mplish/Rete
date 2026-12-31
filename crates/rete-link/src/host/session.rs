@@ -147,9 +147,26 @@ pub const CONFIRM_TIMEOUT: Duration = crate::secure::STEP_TIMEOUT;
 /// 多久检查一次是不是失联了
 const WATCHDOG: Duration = Duration::from_secs(5);
 
-/// Deterministic request_id for host-issued file transfer policy notices.
-/// Shared with crates/rete-link/src/controller/session.rs.
-pub(crate) const FILE_TRANSFER_REQUEST_ID: [u8; 16] = [0x46; 16];
+/// Deterministic per-module request_ids for host-issued file transfer policy
+/// notices. Shared with crates/rete-link/src/controller/session.rs: bytes
+/// 0..15 are `0x46`, the final byte selects the module (0x01 files.manager,
+/// 0x02 clipboard.files).
+const fn file_transfer_request_id_with_suffix(suffix: u8) -> [u8; 16] {
+    let mut id = [0x46; 16];
+    id[15] = suffix;
+    id
+}
+
+const FILES_MANAGER_REQUEST_ID: [u8; 16] = file_transfer_request_id_with_suffix(0x01);
+const CLIPBOARD_FILES_REQUEST_ID: [u8; 16] = file_transfer_request_id_with_suffix(0x02);
+
+fn file_transfer_request_id(module: &str) -> Option<[u8; 16]> {
+    match module {
+        "files.manager" => Some(FILES_MANAGER_REQUEST_ID),
+        "clipboard.files" => Some(CLIPBOARD_FILES_REQUEST_ID),
+        _ => None,
+    }
+}
 
 /// 控制端要被控端做的事（会话开始之后才有，见模块说明）
 #[derive(Debug, Clone, PartialEq)]
@@ -722,10 +739,12 @@ async fn drive<P: Platform>(
             out.send(&HostMsg::Bye(ByeReason::Kicked))?;
             return Ok(());
         }
+        file_transfer_notices.retry_pending(out);
         if confirmed && desktop && (requested.is_some() || locked != restricted) {
             locked = restricted;
             let on = requested.take().unwrap_or(view_only) || locked;
-            if on != view_only {
+            let mode_changed = on != view_only;
+            if mode_changed {
                 if let Some(files) = files {
                     files.set_paused(on);
                 }
@@ -733,7 +752,7 @@ async fn drive<P: Platform>(
             }
             // 先确认模式，再重新公布控制能力，控制端不会把它们当作仅观看期间的过期消息。
             out.send(&HostMsg::ViewOnly { on, locked })?;
-            if on != view_only {
+            if mode_changed {
                 view_only = on;
                 if on && mic.active {
                     snapshots.release("media.mic", 0);
@@ -748,6 +767,19 @@ async fn drive<P: Platform>(
                         mic.authority = None;
                     }
                 }
+                let effective = if view_only || *policy.borrow() {
+                    SessionMode::ViewOnly
+                } else {
+                    admitted.mode
+                };
+                file_transfer_notices.refresh(
+                    out,
+                    effective,
+                    &enforcer,
+                    &snapshots,
+                    session_id,
+                    module_decision,
+                );
             }
         }
         if confirmed && (waiting_mic.is_some() || mic.authority.is_some()) {
@@ -834,7 +866,19 @@ async fn drive<P: Platform>(
                     platform.request(Request::ViewOnly(on)).await?;
                 }
                 // Host-issued file transfer upload approvals after Start and startup mode notices.
-                file_transfer_notices.start(out, session_id, module_decision);
+                let effective = if view_only || *policy.borrow() {
+                    SessionMode::ViewOnly
+                } else {
+                    admitted.mode
+                };
+                file_transfer_notices.start(
+                    out,
+                    session_id,
+                    effective,
+                    &enforcer,
+                    &snapshots,
+                    module_decision,
+                );
                 // Active module snapshots are captured at session start after Confirm.
                 if admitted.mode == SessionMode::Terminal {
                     let decision = module_decision(session_id, "terminal");
@@ -1187,7 +1231,7 @@ async fn drive<P: Platform>(
                 let mut start_terminal = false;
                 let mut start_mic = false;
                 let mut start_files = false;
-                let mut policy_file_transfer = None;
+                let mut policy_file_transfer: Option<String> = None;
                 let terminations = match read {
                     EnforcementRead::Signal(signal) => {
                         if signal.applies_to(session_id)
@@ -1210,15 +1254,13 @@ async fn drive<P: Platform>(
                                     }
                                 }
                                 "clipboard.files" => {
-                                    policy_file_transfer =
-                                        Some((module.clone(), decision.clone()));
+                                    policy_file_transfer = Some(module.clone());
                                     if allow {
                                         start_files = true;
                                     }
                                 }
                                 "files.manager" => {
-                                    policy_file_transfer =
-                                        Some((module.clone(), decision.clone()));
+                                    policy_file_transfer = Some(module.clone());
                                 }
                                 _ => {}
                             }
@@ -1296,8 +1338,21 @@ async fn drive<P: Platform>(
                     )
                     .await?;
                 }
-                if let Some((module, decision)) = policy_file_transfer {
-                    file_transfer_notices.observe_policy_decision(out, &module, &decision);
+                if let Some(module) = policy_file_transfer {
+                    let effective = if view_only || *policy.borrow() {
+                        SessionMode::ViewOnly
+                    } else {
+                        admitted.mode
+                    };
+                    let state = effective_file_transfer_state(
+                        &module,
+                        effective,
+                        &enforcer,
+                        &snapshots,
+                        session_id,
+                        module_decision,
+                    );
+                    file_transfer_notices.observe_policy_decision(out, &module, state);
                 }
                 deadline_at = next_deadline_instant(&snapshots);
             }
@@ -1526,6 +1581,8 @@ struct PendingFiles {
 struct ModuleApprovalNoticeState {
     last_state: Option<u8>,
     approval_generation: u16,
+    /// State whose send failed and should be retried without suppressing it.
+    pending_state: Option<u8>,
 }
 
 #[derive(Default)]
@@ -1553,23 +1610,55 @@ fn file_transfer_extension_id(module: &str) -> u16 {
     })
 }
 
+/// Derives the effective file-transfer approval state from the same session
+/// mode gate, snapshot and session-scoped decision a request uses.
+fn effective_file_transfer_state(
+    module: &str,
+    effective_mode: SessionMode,
+    enforcer: &SessionModeEnforcer,
+    snapshots: &SnapshotSupervisor,
+    session_id: u64,
+    module_decision: &(dyn Fn(u64, &str) -> Decision + Sync),
+) -> u8 {
+    if !enforcer.module_allowed(module, effective_mode, None) {
+        return 2;
+    }
+    if snapshots.blocked_reason(module).is_some() {
+        return 2;
+    }
+    let decision = snapshots
+        .decision(module)
+        .cloned()
+        .unwrap_or_else(|| module_decision(session_id, module));
+    file_transfer_notice_state(&decision)
+}
+
 impl ModuleApprovalNoticeState {
     fn send(&mut self, out: &Outbox, module: &str, state: u8) {
-        self.approval_generation = self.approval_generation.wrapping_add(1);
-        if self.approval_generation == 0 {
-            self.approval_generation = 1;
+        let Some(request_id) = file_transfer_request_id(module) else {
+            return;
+        };
+        let mut approval_generation = self.approval_generation.wrapping_add(1);
+        if approval_generation == 0 {
+            approval_generation = 1;
         }
-        let _ = out.send(&HostMsg::ApprovalNotice(
+        let sent = out.send(&HostMsg::ApprovalNotice(
             rete_proto::session::ApprovalNotice {
-                request_id: FILE_TRANSFER_REQUEST_ID,
+                request_id,
                 extension_id: file_transfer_extension_id(module),
                 subsession_id: 0,
-                approval_generation: self.approval_generation,
+                approval_generation,
                 terminal_id: 0,
                 state,
             },
         ));
-        self.last_state = Some(state);
+        if sent.is_ok() {
+            self.approval_generation = approval_generation;
+            self.last_state = Some(state);
+            self.pending_state = None;
+        } else {
+            self.pending_state = Some(state);
+        }
     }
 }
 
@@ -1587,11 +1676,20 @@ impl FileTransferNotices {
         &mut self,
         out: &Outbox,
         session_id: u64,
+        effective_mode: SessionMode,
+        enforcer: &SessionModeEnforcer,
+        snapshots: &SnapshotSupervisor,
         module_decision: &(dyn Fn(u64, &str) -> Decision + Sync),
     ) {
         for module in ["files.manager", "clipboard.files"] {
-            let decision = module_decision(session_id, module);
-            let state = file_transfer_notice_state(&decision);
+            let state = effective_file_transfer_state(
+                module,
+                effective_mode,
+                enforcer,
+                snapshots,
+                session_id,
+                module_decision,
+            );
             if let Some(slot) = self.slot_mut(module) {
                 slot.send(out, module, state);
             }
@@ -1607,19 +1705,58 @@ impl FileTransferNotices {
             return;
         };
         if slot.last_state == Some(state) {
+            slot.pending_state = None;
             return;
         }
         slot.send(out, module, state);
     }
 
-    /// Applies a live verified PolicyDecision signal for a file-transfer module.
-    fn observe_policy_decision(
+    /// Recomputes both notices after an effective session mode change.
+    fn refresh(
         &mut self,
         out: &Outbox,
-        module: &str,
-        decision: &Decision,
+        effective_mode: SessionMode,
+        enforcer: &SessionModeEnforcer,
+        snapshots: &SnapshotSupervisor,
+        session_id: u64,
+        module_decision: &(dyn Fn(u64, &str) -> Decision + Sync),
     ) {
-        self.publish(out, module, file_transfer_notice_state(decision));
+        for module in ["files.manager", "clipboard.files"] {
+            let state = effective_file_transfer_state(
+                module,
+                effective_mode,
+                enforcer,
+                snapshots,
+                session_id,
+                module_decision,
+            );
+            self.publish(out, module, state);
+        }
+    }
+
+    /// Retries a notice whose previous send failed because the queue was full.
+    fn retry_pending(&mut self, out: &Outbox) {
+        if !self.initialized {
+            return;
+        }
+        for module in ["files.manager", "clipboard.files"] {
+            let Some(slot) = self.slot_mut(module) else {
+                continue;
+            };
+            let Some(state) = slot.pending_state else {
+                continue;
+            };
+            if slot.last_state == Some(state) {
+                slot.pending_state = None;
+                continue;
+            }
+            slot.send(out, module, state);
+        }
+    }
+
+    /// Applies the effective state derived for a live verified PolicyDecision signal.
+    fn observe_policy_decision(&mut self, out: &Outbox, module: &str, state: u8) {
+        self.publish(out, module, state);
     }
 
     /// Revokes upload approval after a snapshot termination of the module.
@@ -2644,6 +2781,10 @@ mod tests {
         allow_unconstrained()
     }
 
+    fn is_file_transfer_request_id(request_id: [u8; 16]) -> bool {
+        request_id == FILES_MANAGER_REQUEST_ID || request_id == CLIPBOARD_FILES_REQUEST_ID
+    }
+
     fn strip_file_transfer_notices(messages: Vec<HostMsg>) -> Vec<HostMsg> {
         messages
             .into_iter()
@@ -2651,7 +2792,7 @@ mod tests {
                 !matches!(
                     message,
                     HostMsg::ApprovalNotice(notice)
-                        if notice.request_id == FILE_TRANSFER_REQUEST_ID
+                        if is_file_transfer_request_id(notice.request_id)
                 )
             })
             .collect()
@@ -2662,7 +2803,7 @@ mod tests {
             .iter()
             .filter_map(|message| match message {
                 HostMsg::ApprovalNotice(notice)
-                    if notice.request_id == FILE_TRANSFER_REQUEST_ID =>
+                    if is_file_transfer_request_id(notice.request_id) =>
                 {
                     Some(*notice)
                 }
@@ -5575,9 +5716,10 @@ mod tests {
                 events: click(),
             })
             .await;
-            assert!(
-                matches!(h.received().await[..], [HostMsg::ViewOnly { on: got, locked: false }] if got == on)
-            );
+            assert!(matches!(
+                strip_file_transfer_notices(h.received().await)[..],
+                [HostMsg::ViewOnly { on: got, locked: false }] if got == on
+            ));
             let mut expected = vec![Call::Request(Request::ViewOnly(on))];
             if !on {
                 expected.push(Call::Request(Request::Input(click())));
@@ -5586,7 +5728,7 @@ mod tests {
         }
         h.policy.send_replace(true);
         assert!(matches!(
-            h.received().await[..],
+            strip_file_transfer_notices(h.received().await)[..],
             [HostMsg::ViewOnly {
                 on: true,
                 locked: true
@@ -5604,7 +5746,7 @@ mod tests {
         .await;
         h.send(ControllerMsg::Audio { enabled: true }).await;
         assert!(matches!(
-            h.received().await[..],
+            strip_file_transfer_notices(h.received().await)[..],
             [HostMsg::ViewOnly {
                 on: true,
                 locked: true
@@ -5619,7 +5761,7 @@ mod tests {
         );
         h.policy.send_replace(false);
         assert!(matches!(
-            h.received().await[..],
+            strip_file_transfer_notices(h.received().await)[..],
             [HostMsg::ViewOnly {
                 on: true,
                 locked: false
@@ -6434,7 +6576,12 @@ mod tests {
             extension_ids.sort_unstable();
             assert_eq!(extension_ids, [11, 1003]);
             for notice in notices {
-                assert_eq!(notice.request_id, FILE_TRANSFER_REQUEST_ID);
+                let expected_id = if notice.extension_id == 1003 {
+                    FILES_MANAGER_REQUEST_ID
+                } else {
+                    CLIPBOARD_FILES_REQUEST_ID
+                };
+                assert_eq!(notice.request_id, expected_id);
                 assert_eq!(notice.subsession_id, 0);
                 assert_eq!(notice.approval_generation, 1);
                 assert_eq!(notice.terminal_id, 0);
@@ -6450,11 +6597,23 @@ mod tests {
         use rete_module::decision::{ApprovalRequest, Approver, ParamsHash, PeerKeyHash};
         use rete_module::manifest::ModuleId;
 
+        let decisions = Arc::new(Mutex::new((
+            allow_unconstrained(),
+            allow_unconstrained(),
+        )));
+        let closure_decisions = decisions.clone();
         let hub = Arc::new(EnforcementHub::new());
         let mut h = with_enforcement(
             admitted(Admission::Known),
             false,
-            Arc::new(|_, _| allow_unconstrained()),
+            Arc::new(move |_, module| {
+                let guard = closure_decisions.lock().unwrap();
+                match module {
+                    "files.manager" => guard.0.clone(),
+                    "clipboard.files" => guard.1.clone(),
+                    _ => allow_unconstrained(),
+                }
+            }),
             Some(hub.clone()),
             None,
         );
@@ -6471,6 +6630,7 @@ mod tests {
         );
 
         // Deny revokes files.manager upload approval.
+        decisions.lock().unwrap().0 = Decision::deny(ReasonCode::PolicyDenied);
         hub.send(EnforcementSignal::PolicyDecision {
             session_id: Some(7),
             module: "files.manager".to_owned(),
@@ -6482,6 +6642,7 @@ mod tests {
         let notices = file_transfer_notices(&messages);
         assert!(
             notices.iter().any(|notice| notice.extension_id == 1003
+                && notice.request_id == FILES_MANAGER_REQUEST_ID
                 && notice.state == 2
                 && notice.approval_generation == 2),
             "{notices:?}"
@@ -6489,6 +6650,7 @@ mod tests {
         assert!(!notices.iter().any(|notice| notice.extension_id == 11));
 
         // Verified unconstrained allow re-issues files.manager upload approval.
+        decisions.lock().unwrap().0 = allow_unconstrained();
         hub.send(EnforcementSignal::PolicyDecision {
             session_id: Some(7),
             module: "files.manager".to_owned(),
@@ -6500,6 +6662,7 @@ mod tests {
         let notices = file_transfer_notices(&messages);
         assert!(
             notices.iter().any(|notice| notice.extension_id == 1003
+                && notice.request_id == FILES_MANAGER_REQUEST_ID
                 && notice.state == 1
                 && notice.approval_generation == 3),
             "{notices:?}"
@@ -6516,6 +6679,8 @@ mod tests {
         assert!(file_transfer_notices(&h.received().await).is_empty());
 
         // DownloadOnly revokes clipboard.files upload approval.
+        decisions.lock().unwrap().1 =
+            Decision::allow(rete_module::constraints::Constraints::read_only());
         hub.send(EnforcementSignal::PolicyDecision {
             session_id: Some(7),
             module: "clipboard.files".to_owned(),
@@ -6527,6 +6692,7 @@ mod tests {
         let notices = file_transfer_notices(&messages);
         assert!(
             notices.iter().any(|notice| notice.extension_id == 11
+                && notice.request_id == CLIPBOARD_FILES_REQUEST_ID
                 && notice.state == 2
                 && notice.approval_generation == 2),
             "{notices:?}"
@@ -6534,6 +6700,13 @@ mod tests {
         assert!(!notices.iter().any(|notice| notice.extension_id == 1003));
 
         // Pending is not allowed and reports state 0.
+        decisions.lock().unwrap().1 = Decision::pending(ApprovalRequest {
+            approver: Approver::HostUser,
+            module: ModuleId::new("clipboard.files"),
+            peer: PeerKeyHash::zero(),
+            params_hash: ParamsHash::zero(),
+            expires_at: unix_now() + 3600,
+        });
         hub.send(EnforcementSignal::PolicyDecision {
             session_id: Some(7),
             module: "clipboard.files".to_owned(),
@@ -6551,12 +6724,14 @@ mod tests {
         let notices = file_transfer_notices(&messages);
         assert!(
             notices.iter().any(|notice| notice.extension_id == 11
+                && notice.request_id == CLIPBOARD_FILES_REQUEST_ID
                 && notice.state == 0
                 && notice.approval_generation == 3),
             "{notices:?}"
         );
 
         // Allow re-issues clipboard.files upload approval.
+        decisions.lock().unwrap().1 = allow_unconstrained();
         hub.send(EnforcementSignal::PolicyDecision {
             session_id: Some(7),
             module: "clipboard.files".to_owned(),
@@ -6568,6 +6743,7 @@ mod tests {
         let notices = file_transfer_notices(&messages);
         assert!(
             notices.iter().any(|notice| notice.extension_id == 11
+                && notice.request_id == CLIPBOARD_FILES_REQUEST_ID
                 && notice.state == 1
                 && notice.approval_generation == 4),
             "{notices:?}"
@@ -6615,6 +6791,312 @@ mod tests {
         );
         assert_eq!(records.lock().unwrap().len(), 1);
         assert!(!h.task.is_finished());
+        drop(h.to_host);
+        assert!(h.task.await.unwrap().is_ok());
+    }
+
+    #[test]
+    fn file_transfer_request_ids_are_per_module() {
+        assert_eq!(FILES_MANAGER_REQUEST_ID[..15], [0x46; 15]);
+        assert_eq!(CLIPBOARD_FILES_REQUEST_ID[..15], [0x46; 15]);
+        assert_eq!(FILES_MANAGER_REQUEST_ID[15], 0x01);
+        assert_eq!(CLIPBOARD_FILES_REQUEST_ID[15], 0x02);
+        assert_eq!(
+            file_transfer_request_id("files.manager"),
+            Some(FILES_MANAGER_REQUEST_ID)
+        );
+        assert_eq!(
+            file_transfer_request_id("clipboard.files"),
+            Some(CLIPBOARD_FILES_REQUEST_ID)
+        );
+        assert_eq!(file_transfer_request_id("media.mic"), None);
+    }
+
+    #[test]
+    fn file_transfer_notice_send_failure_does_not_suppress_retry() {
+        let (out, mut control, _bulk) = queue::channel();
+        let filler = HostMsg::ViewOnly {
+            on: false,
+            locked: false,
+        };
+        for _ in 0..32 {
+            out.send(&filler).unwrap();
+        }
+        let mut notices = FileTransferNotices::default();
+        notices.initialized = true;
+        notices.files_manager.send(&out, "files.manager", 1);
+        assert_eq!(notices.files_manager.last_state, None);
+        assert_eq!(notices.files_manager.approval_generation, 0);
+        assert_eq!(notices.files_manager.pending_state, Some(1));
+
+        // Free one queued control message, then retry the failed notice.
+        assert!(control.try_recv().is_some());
+        notices.retry_pending(&out);
+        assert_eq!(notices.files_manager.last_state, Some(1));
+        assert_eq!(notices.files_manager.approval_generation, 1);
+        assert_eq!(notices.files_manager.pending_state, None);
+
+        let mut queued = Vec::new();
+        while let Some(frame) = control.try_recv() {
+            if let Ok(message) = framing::decode_known(&frame[framing::PREFIX..]) {
+                queued.push(message);
+            }
+        }
+        let notice = queued
+            .into_iter()
+            .find_map(|message| match message {
+                HostMsg::ApprovalNotice(notice) => Some(notice),
+                _ => None,
+            })
+            .expect("retried approval notice was queued");
+        assert_eq!(notice.request_id, FILES_MANAGER_REQUEST_ID);
+        assert_eq!(notice.extension_id, 1003);
+        assert_eq!(notice.approval_generation, 1);
+        assert_eq!(notice.state, 1);
+    }
+
+    #[tokio::test]
+    async fn file_transfer_notices_follow_effective_session_mode_and_view_only() {
+        for (mode, files_manager, clipboard_files) in [
+            (SessionMode::Desktop, 1u8, 1u8),
+            (ext(), 2, 1),
+            (SessionMode::Application, 2, 1),
+            (SessionMode::ModuleStandalone, 1, 2),
+            (SessionMode::Terminal, 2, 2),
+            (SessionMode::ViewOnly, 2, 2),
+        ] {
+            let mut h = with_intro(Admitted {
+                mode,
+                ..admitted(Admission::Known)
+            });
+            h.confirm();
+            h.settle().await;
+            let notices = file_transfer_notices(&h.received().await);
+            assert_eq!(notices.len(), 2, "{mode:?}: {notices:?}");
+            for notice in notices {
+                let expected = match notice.extension_id {
+                    1003 => files_manager,
+                    11 => clipboard_files,
+                    other => panic!("unexpected file transfer extension {other}"),
+                };
+                assert_eq!(notice.state, expected, "{mode:?}: {notice:?}");
+                let expected_id = if notice.extension_id == 1003 {
+                    FILES_MANAGER_REQUEST_ID
+                } else {
+                    CLIPBOARD_FILES_REQUEST_ID
+                };
+                assert_eq!(notice.request_id, expected_id, "{mode:?}: {notice:?}");
+            }
+            drop(h.to_host);
+            assert!(h.task.await.unwrap().is_ok());
+        }
+
+        let mut h = with_intro(admitted(Admission::Known));
+        h.confirm();
+        h.settle().await;
+        let initial = file_transfer_notices(&h.received().await);
+        assert_eq!(initial.len(), 2);
+        assert!(
+            initial
+                .iter()
+                .all(|notice| notice.state == 1 && notice.approval_generation == 1),
+            "{initial:?}"
+        );
+
+        // Host policy enters view-only: both forbidden modules revoke.
+        h.policy.send_replace(true);
+        let messages = h
+            .until(|message| {
+                matches!(
+                    message,
+                    HostMsg::ApprovalNotice(notice)
+                        if is_file_transfer_request_id(notice.request_id)
+                            && notice.state == 2
+                )
+            })
+            .await;
+        let notices = file_transfer_notices(&messages);
+        assert_eq!(notices.len(), 2, "{notices:?}");
+        assert!(
+            notices
+                .iter()
+                .all(|notice| notice.state == 2 && notice.approval_generation == 2),
+            "{notices:?}"
+        );
+        assert!(notices.iter().any(|notice| notice.extension_id == 1003
+            && notice.request_id == FILES_MANAGER_REQUEST_ID));
+        assert!(notices.iter().any(|notice| notice.extension_id == 11
+            && notice.request_id == CLIPBOARD_FILES_REQUEST_ID));
+
+        // Host unlocks, controller leaves view-only: approvals restore.
+        h.policy.send_replace(false);
+        h.settle().await;
+        let _ = h.received().await;
+        h.send(ControllerMsg::ViewOnly { on: false }).await;
+        let messages = h
+            .until(|message| {
+                matches!(
+                    message,
+                    HostMsg::ApprovalNotice(notice)
+                        if is_file_transfer_request_id(notice.request_id)
+                            && notice.state == 1
+                )
+            })
+            .await;
+        let notices = file_transfer_notices(&messages);
+        assert_eq!(notices.len(), 2, "{notices:?}");
+        assert!(
+            notices
+                .iter()
+                .all(|notice| notice.state == 1 && notice.approval_generation == 3),
+            "{notices:?}"
+        );
+
+        // Controller-requested view-only transitions also republish.
+        h.send(ControllerMsg::ViewOnly { on: true }).await;
+        let messages = h
+            .until(|message| {
+                matches!(
+                    message,
+                    HostMsg::ApprovalNotice(notice)
+                        if is_file_transfer_request_id(notice.request_id)
+                            && notice.state == 2
+                            && notice.approval_generation == 4
+                )
+            })
+            .await;
+        assert_eq!(file_transfer_notices(&messages).len(), 2);
+
+        h.send(ControllerMsg::ViewOnly { on: false }).await;
+        let messages = h
+            .until(|message| {
+                matches!(
+                    message,
+                    HostMsg::ApprovalNotice(notice)
+                        if is_file_transfer_request_id(notice.request_id)
+                            && notice.state == 1
+                            && notice.approval_generation == 5
+                )
+            })
+            .await;
+        assert_eq!(file_transfer_notices(&messages).len(), 2);
+
+        drop(h.to_host);
+        assert!(h.task.await.unwrap().is_ok());
+    }
+
+    #[tokio::test]
+    async fn file_transfer_notice_keeps_active_read_only_snapshot_over_host_wide_allow() {
+        let (mut h, hub, _records) = clipboard_files_decision(Decision::allow(
+            rete_module::constraints::Constraints::read_only(),
+        ));
+        h.confirm();
+        h.settle().await;
+        let initial = file_transfer_notices(&h.received().await);
+        assert!(
+            initial.iter().any(|notice| notice.extension_id == 11
+                && notice.state == 2
+                && notice.approval_generation == 1),
+            "{initial:?}"
+        );
+        let (offer, _peer) = test_remote_offer(21).await;
+        h.to_host
+            .send(Request::ClipboardFiles(offer))
+            .await
+            .unwrap();
+        h.settle().await;
+        let _ = h.received().await;
+
+        hub.send(EnforcementSignal::PolicyDecision {
+            session_id: None,
+            module: "clipboard.files".to_owned(),
+            decision: allow_unconstrained(),
+            now: unix_now(),
+        });
+        h.settle().await;
+        let messages = h.received().await;
+        let notices = file_transfer_notices(&messages);
+        assert!(
+            !notices.iter().any(|notice| notice.extension_id == 11),
+            "active read_only snapshot must not be overridden by unconstrained allow broadcast: {notices:?}"
+        );
+        drop(h.to_host);
+        assert!(h.task.await.unwrap().is_ok());
+    }
+
+    #[tokio::test]
+    async fn file_transfer_notice_prefers_session_decision_over_host_wide_broadcast() {
+        // Session-scoped deny closure: a host-wide allow must not override it.
+        let hub = Arc::new(EnforcementHub::new());
+        let mut h = with_enforcement(
+            admitted(Admission::Known),
+            false,
+            Arc::new(|sid: u64, module: &str| {
+                if sid == 7 && matches!(module, "files.manager" | "clipboard.files") {
+                    Decision::deny(ReasonCode::PolicyDenied)
+                } else {
+                    allow_unconstrained()
+                }
+            }),
+            Some(hub.clone()),
+            None,
+        );
+        h.confirm();
+        h.settle().await;
+        let initial = file_transfer_notices(&h.received().await);
+        assert_eq!(initial.len(), 2);
+        assert!(
+            initial.iter().all(|notice| notice.state == 2),
+            "{initial:?}"
+        );
+
+        hub.send(EnforcementSignal::PolicyDecision {
+            session_id: None,
+            module: "clipboard.files".to_owned(),
+            decision: allow_unconstrained(),
+            now: unix_now(),
+        });
+        h.settle().await;
+        let notices = file_transfer_notices(&h.received().await);
+        assert!(
+            notices.is_empty(),
+            "host-wide allow must not override session-scoped deny: {notices:?}"
+        );
+        drop(h.to_host);
+        assert!(h.task.await.unwrap().is_ok());
+
+        // Session-scoped allow closure: a host-wide deny must not override it.
+        let decisions: Arc<dyn Fn(u64, &str) -> Decision + Send + Sync> =
+            Arc::new(allow_decisions);
+        let hub = Arc::new(EnforcementHub::new());
+        let mut h = with_enforcement(
+            admitted(Admission::Known),
+            false,
+            decisions,
+            Some(hub.clone()),
+            None,
+        );
+        h.confirm();
+        h.settle().await;
+        let initial = file_transfer_notices(&h.received().await);
+        assert_eq!(initial.len(), 2);
+        assert!(
+            initial.iter().all(|notice| notice.state == 1),
+            "{initial:?}"
+        );
+
+        hub.send(EnforcementSignal::PolicyDecision {
+            session_id: None,
+            module: "files.manager".to_owned(),
+            decision: Decision::deny(ReasonCode::PolicyDenied),
+            now: unix_now(),
+        });
+        h.settle().await;
+        let notices = file_transfer_notices(&h.received().await);
+        assert!(
+            notices.is_empty(),
+            "host-wide deny must not override session-scoped allow: {notices:?}"
+        );
         drop(h.to_host);
         assert!(h.task.await.unwrap().is_ok());
     }

@@ -196,6 +196,10 @@ export class ConsoleLink {
       const chanKey = entry.key;
       const qualityConnection = session.qualityConnection;
       const transportEpoch = session.transportEpoch;
+      // Before hello the captured identities are missing: live() would reject
+      // every snapshot, leaving a permanently dead binding.
+      if (typeof qualityConnection !== "number" || !Number.isSafeInteger(qualityConnection) || qualityConnection < 0) return null;
+      if (typeof transportEpoch !== "number" || !Number.isSafeInteger(transportEpoch) || transportEpoch < 0) return null;
       const platform: SessionClipboardFilesNegotiation["platform"] =
         (this as { kind?: unknown }).kind === "web" ? "web" : "desktop";
 

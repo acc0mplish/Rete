@@ -252,29 +252,72 @@ test("sid, channel, qualityConnection and transportEpoch changes invalidate the 
   }
 });
 
-test("closed events, quality connection resets and new-connection hello clear fileTransfer state", () => {
+test("sessionProviders requires ready non-negative integer epochs before pinning a binding", () => {
+  for (const value of [null, undefined, -1, 1.5, Number.NaN, "3", Number.MAX_SAFE_INTEGER + 1]) {
+    const f = providerFixture();
+    Object.assign(f.session, { qualityConnectionId: value });
+    assert.equal(f.link.sessionProviders(f.session), null, `qualityConnection ${String(value)}`);
+  }
+  for (const value of [null, undefined, -1, 1.5, Number.NaN, "2"]) {
+    const f = providerFixture();
+    f.h.sandbox.api.transportEpoch = value;
+    assert.equal(f.link.sessionProviders(f.session), null, `transportEpoch ${String(value)}`);
+  }
+
+  // Rejecting an unready session must not pin a permanently dead binding:
+  // once the epoch is ready again, a fresh provider publishes grants.
+  const ready = providerFixture();
+  ready.session.qualityConnectionId = null;
+  assert.equal(ready.link.sessionProviders(ready.session), null);
+  ready.session.qualityConnectionId = 5;
+  const providers = ready.link.sessionProviders(ready.session);
+  assert.ok(providers);
+  ready.signal(true, true);
+  assert.equal(providers.fileDrop.getSnapshot()?.epoch, 5);
+});
+
+test("malformed fileTransfer payload clears prior approval and notifies subscribers", () => {
+  const f = providerFixture();
+  f.signal(true, true);
+  assert.ok(f.fileDrop.getSnapshot());
+  const notifications: boolean[] = [];
+  const off = f.fileDrop.subscribe(() => notifications.push(f.fileDrop.getSnapshot() !== undefined));
+  f.signal(true, "yes");
+  assert.equal(f.session.fileTransfer, null);
+  assert.equal(f.fileDrop.getSnapshot(), undefined);
+  assert.equal(notifications.at(-1), false);
+  off();
+});
+
+test("closed events and quality connection resets clear fileTransfer state while hello preserves it", () => {
   const invalid = providerFixture();
   invalid.signal(1, true);
   assert.equal(invalid.session.fileTransfer, null);
   assert.equal(invalid.fileDrop.getSnapshot(), undefined);
 
-  const repeated = providerFixture();
-  repeated.signal(true, true);
-  assert.ok(repeated.fileDrop.getSnapshot());
-  repeated.session.onEvent(helloEvent);
-  assert.deepEqual(plain(repeated.session.fileTransfer), { filesManager: true, clipboardFiles: true });
-  assert.ok(repeated.fileDrop.getSnapshot());
-  repeated.session.state = "reconnecting";
-  repeated.session.onEvent(helloEvent);
-  assert.equal(repeated.session.fileTransfer, null);
-  assert.equal(repeated.fileDrop.getSnapshot(), undefined);
+  const retained = providerFixture();
+  retained.signal(true, true);
+  assert.ok(retained.fileDrop.getSnapshot());
+  retained.session.onEvent(helloEvent);
+  assert.deepEqual(plain(retained.session.fileTransfer), { filesManager: true, clipboardFiles: true });
+  assert.ok(retained.fileDrop.getSnapshot());
+  retained.session.state = "reconnecting";
+  retained.session.onEvent(helloEvent);
+  assert.deepEqual(plain(retained.session.fileTransfer), { filesManager: true, clipboardFiles: true });
+  assert.ok(retained.fileDrop.getSnapshot());
 
-  repeated.signal(true, true);
-  assert.ok(repeated.fileDrop.getSnapshot());
-  repeated.session.clearQualityConnection();
-  repeated.session.emit();
-  assert.equal(repeated.session.fileTransfer, null);
-  assert.equal(repeated.fileDrop.getSnapshot(), undefined);
+  retained.session.clearQualityConnection();
+  retained.session.emit();
+  assert.equal(retained.session.fileTransfer, null);
+  assert.equal(retained.fileDrop.getSnapshot(), undefined);
+
+  // Starting a reconnect clears approval before the new connection's events.
+  const reconnecting = providerFixture();
+  reconnecting.signal(true, true);
+  assert.ok(reconnecting.fileDrop.getSnapshot());
+  void reconnecting.session.start();
+  assert.equal(reconnecting.session.fileTransfer, null);
+  assert.equal(reconnecting.fileDrop.getSnapshot(), undefined);
 
   for (const retry of [false, true]) {
     const f = providerFixture();
@@ -284,4 +327,49 @@ test("closed events, quality connection resets and new-connection hello clear fi
     assert.equal(f.session.fileTransfer, null);
     assert.equal(f.fileDrop.getSnapshot(), undefined);
   }
+});
+
+test("fileTransfer approval arriving before hello is retained and grants once live with a channel", async () => {
+  const h = realSessionHarness();
+  const session = h.create("desktop");
+  session.viewOnlyLocked = false;
+  h.sandbox.api.transportEpoch = 2;
+  const channel = { sid: 7 };
+  const link = Object.assign(Object.create(ConsoleLink.prototype), {
+    kind: "web",
+    connected: true,
+    disposed: false,
+    chans: new Map([[1, channel]]),
+    local: [],
+  });
+  Object.defineProperty(link, "transportEpoch", {
+    get: () => h.sandbox.api.transportEpoch,
+    set: (value: number) => { h.sandbox.api.transportEpoch = value; },
+    configurable: true,
+  });
+
+  const connecting = session.start();
+  h.event({ type: "fileTransfer", filesManager: true, clipboardFiles: true });
+  assert.deepEqual(plain(session.fileTransfer), { filesManager: true, clipboardFiles: true });
+  assert.equal(session.qualityConnection, null);
+  assert.equal(link.sessionProviders(session), null);
+
+  h.event(helloEvent);
+  assert.deepEqual(plain(session.fileTransfer), { filesManager: true, clipboardFiles: true });
+
+  h.resolve();
+  await connecting;
+  // The host announces its initial view-only state before file-transfer notices.
+  h.event({ type: "viewOnly", on: false, locked: false });
+  assert.equal(session.sid, 7);
+  assert.ok(Number.isSafeInteger(session.qualityConnection));
+  const providers = link.sessionProviders(session);
+  assert.ok(providers);
+  assert.ok(providers.fileDrop);
+  const grant = providers.fileDrop.getSnapshot();
+  assert.ok(grant);
+  assert.equal(grant.session, session);
+  assert.equal(grant.epoch, session.qualityConnection);
+  assert.equal(grant.transportEpoch, 2);
+  assert.equal(grant.access.enabled, true);
 });

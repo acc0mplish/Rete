@@ -1209,7 +1209,6 @@ export class RemoteSession implements GamepadTarget {
     switch (ev.type) {
       case "hello": {
         const newConnection = this.state !== "live";
-        if (newConnection) this.fileTransferState = null;
         this.qualityHello = true;
         if (this.qualityReports) this.qualityReports.hostCodecs = ev.codecs?.slice();
         this.state = "live";
@@ -1399,7 +1398,11 @@ export class RemoteSession implements GamepadTarget {
         this.notice = { kind: "fileError", name: ev.name, error: ev.error };
         break;
       case "fileTransfer": {
-        if (typeof ev.filesManager !== "boolean" || typeof ev.clipboardFiles !== "boolean") return;
+        if (typeof ev.filesManager !== "boolean" || typeof ev.clipboardFiles !== "boolean") {
+          // A malformed payload fails closed rather than keeping a stale approval.
+          this.fileTransferState = null;
+          break;
+        }
         this.fileTransferState = { filesManager: ev.filesManager, clipboardFiles: ev.clipboardFiles };
         break;
       }

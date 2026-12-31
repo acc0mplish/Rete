@@ -47,9 +47,35 @@ const HOST_TIMEOUT: Duration = Duration::from_secs(20);
 const ACK_REPEAT: Duration = Duration::from_millis(30);
 const ACK_REPEATS: u8 = 3;
 
-/// Deterministic request_id for host-issued file transfer policy notices.
-/// Shared with crates/rete-link/src/host/session.rs.
-pub(crate) const FILE_TRANSFER_REQUEST_ID: [u8; 16] = [0x46; 16];
+/// Deterministic per-module request_ids for host-issued file transfer policy
+/// notices. Shared with crates/rete-link/src/host/session.rs: bytes 0..15 are
+/// `0x46`, the final byte selects the module (0x01 files.manager, 0x02
+/// clipboard.files).
+const fn file_transfer_request_id_with_suffix(suffix: u8) -> [u8; 16] {
+    let mut id = [0x46; 16];
+    id[15] = suffix;
+    id
+}
+
+const FILES_MANAGER_REQUEST_ID: [u8; 16] = file_transfer_request_id_with_suffix(0x01);
+const CLIPBOARD_FILES_REQUEST_ID: [u8; 16] = file_transfer_request_id_with_suffix(0x02);
+
+fn file_transfer_request_id(module: &str) -> Option<[u8; 16]> {
+    match module {
+        "files.manager" => Some(FILES_MANAGER_REQUEST_ID),
+        "clipboard.files" => Some(CLIPBOARD_FILES_REQUEST_ID),
+        _ => None,
+    }
+}
+
+fn matches_file_transfer_notice(
+    notice: &rete_proto::session::ApprovalNotice,
+    module: &str,
+    extension_id: Option<u16>,
+) -> bool {
+    file_transfer_request_id(module) == Some(notice.request_id)
+        && extension_id == Some(notice.extension_id)
+}
 
 /// 发给被控端的控制数据报：每秒的 Ping、画面确认（`ControllerDatagram`）。丢了的确认怎么补见 [`AckState`]，
 /// 画面的每一路各补各的
@@ -747,16 +773,17 @@ impl FileTransferApprovals {
         &mut self,
         notice: &rete_proto::session::ApprovalNotice,
     ) -> Option<SessionEvent> {
-        if notice.request_id != FILE_TRANSFER_REQUEST_ID {
-            return None;
-        }
         let allowed = notice.state == 1;
-        if Some(notice.extension_id) == files_manager_extension_id() {
+        if matches_file_transfer_notice(notice, "files.manager", files_manager_extension_id()) {
             if self.files_manager == allowed {
                 return None;
             }
             self.files_manager = allowed;
-        } else if Some(notice.extension_id) == clipboard_files_extension_id() {
+        } else if matches_file_transfer_notice(
+            notice,
+            "clipboard.files",
+            clipboard_files_extension_id(),
+        ) {
             if self.clipboard_files == allowed {
                 return None;
             }
@@ -2039,14 +2066,36 @@ mod tests {
     }
 
     fn file_transfer_notice(extension_id: u16, state: u8) -> rete_proto::session::ApprovalNotice {
+        let request_id = if Some(extension_id) == files_manager_extension_id() {
+            FILES_MANAGER_REQUEST_ID
+        } else {
+            CLIPBOARD_FILES_REQUEST_ID
+        };
         rete_proto::session::ApprovalNotice {
-            request_id: FILE_TRANSFER_REQUEST_ID,
+            request_id,
             extension_id,
             subsession_id: 0,
             approval_generation: 1,
             terminal_id: 0,
             state,
         }
+    }
+
+    #[test]
+    fn file_transfer_request_ids_are_per_module() {
+        assert_eq!(FILES_MANAGER_REQUEST_ID[..15], [0x46; 15]);
+        assert_eq!(CLIPBOARD_FILES_REQUEST_ID[..15], [0x46; 15]);
+        assert_eq!(FILES_MANAGER_REQUEST_ID[15], 0x01);
+        assert_eq!(CLIPBOARD_FILES_REQUEST_ID[15], 0x02);
+        assert_eq!(
+            file_transfer_request_id("files.manager"),
+            Some(FILES_MANAGER_REQUEST_ID)
+        );
+        assert_eq!(
+            file_transfer_request_id("clipboard.files"),
+            Some(CLIPBOARD_FILES_REQUEST_ID)
+        );
+        assert_eq!(file_transfer_request_id("media.mic"), None);
     }
 
     /// Host file transfer notices drive the UI-only FileTransfer event:
@@ -2060,6 +2109,14 @@ mod tests {
         let mut approvals = FileTransferApprovals::default();
         assert!(approvals.handle(&other_request).is_none());
         assert!(approvals.handle(&file_transfer_notice(999, 1)).is_none());
+
+        // The request_id and extension_id pair must both match one module.
+        let mut mismatched = file_transfer_notice(1003, 1);
+        mismatched.request_id = CLIPBOARD_FILES_REQUEST_ID;
+        assert!(approvals.handle(&mismatched).is_none());
+        let mut mismatched = file_transfer_notice(11, 1);
+        mismatched.request_id = FILES_MANAGER_REQUEST_ID;
+        assert!(approvals.handle(&mismatched).is_none());
 
         // Both flags default to false; pending (0) on the initial pair is silent.
         assert!(approvals.handle(&file_transfer_notice(1003, 0)).is_none());

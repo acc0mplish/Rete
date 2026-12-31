@@ -152,7 +152,7 @@ async fn no_control_receipt_cannot_inherit_control_after_confirmation() {
         h.confirm();
         let messages = h.until(control_refusal).await;
         assert!(!messages.iter().any(protection_required));
-        assert!(!messages.iter().any(|m| matches!(m, HostMsg::ApprovalNotice(n) if n.request_id != FILE_TRANSFER_REQUEST_ID)));
+        assert!(!messages.iter().any(|m| matches!(m, HostMsg::ApprovalNotice(n) if !is_file_transfer_request_id(n.request_id))));
         assert!(!h.log.take().contains(&Call::Request(Request::Mic(true))));
         assert_eq!(arbiter.holder("media.mic"), None);
 
