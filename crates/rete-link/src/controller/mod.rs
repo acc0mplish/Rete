@@ -1153,14 +1153,12 @@ impl ControllerService {
                     || s.tx.view_only()
                     || !valid_session_chat_frame(&frame)
                 {
-                    return Ok(());
+                    return Err(Problem::failed("session chat unavailable"));
                 }
-                let header = s.chat_wire.lock().unwrap().outgoing(&frame);
-                drop(sessions);
-                let Some(header) = header else {
-                    return Ok(());
+                let Some(header) = s.chat_wire.lock().unwrap().outgoing(&frame) else {
+                    return Err(Problem::failed("session chat unavailable"));
                 };
-                (sid, ControllerMsg::ModuleControl(header))
+                return s.tx.send(ControllerMsg::ModuleControl(header));
             }
         };
         self.send(msg.0, msg.1)

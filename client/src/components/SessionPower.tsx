@@ -1,6 +1,7 @@
-import { useId, useSyncExternalStore } from "react";
+import { useEffect, useId, useState, useSyncExternalStore } from "react";
 import { useLang } from "../lib/i18n";
 import { createSessionPower, type SessionPowerController } from "../lib/session-power";
+import { hostPowerReading } from "../lib/session-power-policy";
 import { remotePowerControlState } from "../lib/session-power-scope";
 import styles from "./localPower.css?inline";
 
@@ -63,6 +64,18 @@ export default function SessionPower({ controller }: { controller?: SessionPower
     source.subscribe, source.getSnapshot, source.getSnapshot,
   );
   const controls = remotePowerControlState({ availability, phase, hostPower });
+  const [clock, setClock] = useState(() => Date.now());
+  const currentPower = controls.hostPowerVisible && hostPower
+    ? hostPowerReading(hostPower, Date.now())
+    : undefined;
+  useEffect(() => {
+    const expiresAt = currentPower?.expiresAt;
+    if (expiresAt === undefined) return;
+    const remaining = expiresAt - Date.now();
+    if (remaining <= 0) return;
+    const timer = setTimeout(() => setClock(Date.now()), Math.min(remaining + 1, 2_147_483_647));
+    return () => clearTimeout(timer);
+  }, [currentPower?.expiresAt, clock]);
 
   return (
     <section className="session-power-panel" aria-labelledby={id}
@@ -70,7 +83,7 @@ export default function SessionPower({ controller }: { controller?: SessionPower
       <style>{styles}</style>
       <strong id={id}>{copy.title}</strong>
       <div>{copy.setting}</div>
-      {controls.hostPowerVisible && hostPower && <div>{copy[hostPower.state]} · {hostPower.percent}%</div>}
+      {currentPower && <div>{copy[currentPower.state]} · {currentPower.percent}%</div>}
       <div role="status">
         <div>{copy[availability]}</div>
         {phase !== "idle" && <div>{copy[phase]}</div>}
