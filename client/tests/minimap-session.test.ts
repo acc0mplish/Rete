@@ -80,6 +80,52 @@ test("requires current approval, epoch, surface and registered canvas", () => {
   assert.equal(f.bind(), undefined);
 });
 
+test("rejects surface and transport epoch changes, including A-B-A, on reused objects", () => {
+  const withEpochs = () => {
+    const f = fixture();
+    const reused = f.values as unknown as Record<string, unknown>;
+    reused.surfaceEpoch = 11;
+    reused.transportEpoch = 23;
+    return { f, reused };
+  };
+  for (const [field, other] of [["surfaceEpoch", 12], ["transportEpoch", 24]] as const) {
+    const { f, reused } = withEpochs();
+    const approval = f.bind();
+    assert.ok(approval);
+    const grant = syntheticCaptureGrant(approval.capability);
+    assert.ok(grant);
+    let revoked = 0;
+    const off = grant.subscribe(() => revoked++);
+    assert.equal(grant.current(), f.policy);
+    reused[field] = other;
+    f.events.emit();
+    reused[field] = field === "surfaceEpoch" ? 11 : 23;
+    f.events.emit();
+    assert.equal(revoked, 1);
+    assert.equal(grant.current(), undefined);
+    off();
+    for (const events of [f.events, f.storeEvents, f.providerEvents, f.policyEvents]) assert.equal(events.count(), 0);
+    // Reusing the old provider snapshot must not relabel the original approval.
+    assert.equal(f.bind(), undefined);
+  }
+});
+
+test("rejects an old snapshot after restarted epochs on remount or render", () => {
+  const { f, reused } = (() => {
+    const f = fixture();
+    const reused = f.values as unknown as Record<string, unknown>;
+    reused.surfaceEpoch = 11;
+    reused.transportEpoch = 23;
+    return { f, reused };
+  })();
+  assert.ok(f.bind());
+  reused.transportEpoch = 24;
+  assert.equal(f.bind(), undefined);
+  reused.transportEpoch = 23;
+  // Even A-B-A with no subscription cannot relabel the same provider snapshot.
+  assert.equal(f.bind(), undefined);
+});
+
 test("withdraws the live binding and releases all listeners", () => {
   for (const withdraw of [
     (f: ReturnType<typeof fixture>) => f.publish(),

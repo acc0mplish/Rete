@@ -21,6 +21,24 @@ export type MinimapApprovalProvider = Readonly<{
 }>;
 
 type ActiveStore = Pick<typeof sessionStore, "get" | "subscribe">;
+type ApprovalEpochs = {
+  surfaceEpoch: unknown;
+  transportEpoch: unknown;
+  invalidated: boolean;
+};
+const approvalEpochs = new WeakMap<SessionMinimapApproval, ApprovalEpochs>();
+
+function captureApprovalEpochs(snapshot: SessionMinimapApproval, session: RemoteSession): ApprovalEpochs {
+  const existing = approvalEpochs.get(snapshot);
+  if (existing) return existing;
+  const captured: ApprovalEpochs = {
+    surfaceEpoch: session.surfaceEpoch,
+    transportEpoch: session.transportEpoch,
+    invalidated: false,
+  };
+  approvalEpochs.set(snapshot, captured);
+  return captured;
+}
 const screenKeys = new WeakMap<HTMLDivElement, number>();
 let nextScreenKey = 0;
 export function minimapScreenKey(screen: HTMLDivElement): number {
@@ -55,9 +73,20 @@ export function bindMinimapApproval(
   if (!grant || snapshot.session !== session || sessionId !== session.id
       || grant.scope.sessionId !== sessionId || grant.scope.surfaceId !== surfaceId
       || grant.canvas !== canvas) return undefined;
+  const captured = captureApprovalEpochs(snapshot, session);
+  if (captured.invalidated) return undefined;
+
+  const epochsUnchanged = () => {
+    if (captured.invalidated) return false;
+    if (Object.is(session.surfaceEpoch, captured.surfaceEpoch)
+        && Object.is(session.transportEpoch, captured.transportEpoch)) return true;
+    captured.invalidated = true;
+    return false;
+  };
 
   const current = () => {
     try {
+      if (!epochsUnchanged()) return false;
       return provider.getSnapshot() === snapshot && active(session, store)
         && Number.isSafeInteger(epoch) && session.qualityConnection === epoch && session.screen === screen
         && screen.contains(canvas) && syntheticCaptureGrant(capability) === grant;
@@ -75,7 +104,13 @@ export function bindMinimapApproval(
       canvas,
       current: () => current() ? grant.current() : undefined,
       subscribe(revoke) {
-        const check = () => { if (!current()) revoke(); };
+        let revoked = false;
+        const revokeOnce = () => {
+          if (revoked) return;
+          revoked = true;
+          revoke();
+        };
+        const check = () => { if (!current()) revokeOnce(); };
         const releases: (() => void)[] = [];
         const release = () => {
           for (const off of releases.splice(0).reverse()) {
@@ -86,8 +121,8 @@ export function bindMinimapApproval(
           releases.push(provider.subscribe(check));
           releases.push(session.subscribe(check));
           releases.push(store.subscribe(check));
-          releases.push(onCaptureInvalidated(capability, revoke));
-          releases.push(grant.subscribe(revoke));
+          releases.push(onCaptureInvalidated(capability, revokeOnce));
+          releases.push(grant.subscribe(revokeOnce));
           if (releases.some((off) => typeof off !== "function")) throw new Error("Missing approval cleanup");
           check();
           return release;
