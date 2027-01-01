@@ -98,6 +98,7 @@ export function createLiveRooms({
   scope,
   site = process.env.RETE_ROOM_SITE,
   now = Date.now,
+  isParticipantEligible,
 } = {}) {
   if (typeof scope !== 'function') {
     throw new TypeError('createLiveRooms requires a scope(member) function');
@@ -105,6 +106,7 @@ export function createLiveRooms({
   if (typeof now !== 'function') {
     throw new TypeError('createLiveRooms requires a now() function');
   }
+  const eligibility = typeof isParticipantEligible === 'function' ? isParticipantEligible : null;
 
   // All state is private to this instance: no module-level state, no persisted
   // rooms, and nothing survives a restart.
@@ -209,7 +211,57 @@ export function createLiveRooms({
     return randomUUID();
   }
 
-  return function rooms(member, body) {
+  function consoleSessionStats(member) {
+    const unavailable = { groups: null, participants: null, guests: null };
+    if (typeof site !== 'string' || site.length === 0) return unavailable;
+    let access;
+    try {
+      access = scope(member);
+    } catch {
+      return unavailable;
+    }
+    if (!access || typeof access !== 'object') return unavailable;
+    const { configured, allowed, admin } = access;
+    if (
+      admin !== true ||
+      !configured ||
+      typeof configured !== 'object' ||
+      typeof configured.id !== 'string' ||
+      configured.id.length === 0 ||
+      configured.id.length > MAX_FIELD_LENGTH ||
+      typeof configured.label !== 'string' ||
+      !allowed ||
+      typeof allowed.has !== 'function' ||
+      !allowed.has(site)
+    ) {
+      return unavailable;
+    }
+    const time = currentTime();
+    purge(time);
+    const groups = roomMap.size;
+    if (!eligibility) return { groups, participants: null, guests: null };
+    const participantIds = new Set();
+    for (const room of roomMap.values()) {
+      for (const entry of room.members) participantIds.add(entry.id);
+    }
+    let participants = 0;
+    for (const id of participantIds) {
+      let eligible;
+      try {
+        eligible = eligibility(id, site, time);
+      } catch {
+        return { groups, participants: null, guests: null };
+      }
+      if (eligible === true) {
+        participants += 1;
+      } else if (eligible !== false) {
+        return { groups, participants: null, guests: null };
+      }
+    }
+    return { groups, participants, guests: null };
+  }
+
+  function rooms(member, body) {
     const who = identify(member);
 
     if (!isPlainObject(body)) {
@@ -493,5 +545,8 @@ export function createLiveRooms({
       default:
         fail(400, 'bad_request', 'Unknown action');
     }
-  };
+  }
+
+  rooms.consoleSessionStats = consoleSessionStats;
+  return rooms;
 }

@@ -1,6 +1,6 @@
 .rc-cat,
 .rc-mod-reports-details {
-  color-scheme: light dark;
+  color-scheme: inherit;
   --cat-fallback-surface: #ffffff;
   --cat-fallback-surface-2: #f5f7fa;
   --cat-fallback-surface-hover: #eef2f7;
@@ -49,33 +49,31 @@
   --cat-switch-thumb: var(--rp-switch-thumb, var(--cat-fallback-switch-thumb));
 }
 
-@media (prefers-color-scheme: dark) {
-  .rc-cat,
-  .rc-mod-reports-details {
-    --cat-fallback-surface: #171b22;
-    --cat-fallback-surface-2: #1f242e;
-    --cat-fallback-surface-hover: #262c38;
-    --cat-fallback-text: #f3f5f8;
-    --cat-fallback-muted: #a7b0bf;
-    --cat-fallback-border: #343c4a;
-    --cat-fallback-accent: #7aa7ff;
-    --cat-fallback-accent-contrast: #0d1524;
-    --cat-fallback-accent-weak: #1c2b47;
-    --cat-fallback-danger: #ff8f85;
-    --cat-fallback-danger-contrast: #2a0f0c;
-    --cat-fallback-danger-weak: #3b1d1b;
-    --cat-fallback-warning: #f6c46b;
-    --cat-fallback-warning-weak: #382b12;
-    --cat-fallback-success: #73d99c;
-    --cat-fallback-success-weak: #193323;
-    --cat-fallback-focus: #a9c7ff;
-    --cat-fallback-gold: #f0c06a;
-    --cat-fallback-gold-weak: #3a2e14;
-    --cat-fallback-overlay: rgba(0, 0, 0, 0.62);
-    --cat-fallback-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
-    --cat-fallback-switch-off: #556070;
-    --cat-fallback-switch-thumb: #ffffff;
-  }
+[data-rete-theme="dark"] .rc-cat,
+[data-rete-theme="dark"] .rc-mod-reports-details {
+  --cat-fallback-surface: #171b22;
+  --cat-fallback-surface-2: #1f242e;
+  --cat-fallback-surface-hover: #262c38;
+  --cat-fallback-text: #f3f5f8;
+  --cat-fallback-muted: #a7b0bf;
+  --cat-fallback-border: #343c4a;
+  --cat-fallback-accent: #7aa7ff;
+  --cat-fallback-accent-contrast: #0d1524;
+  --cat-fallback-accent-weak: #1c2b47;
+  --cat-fallback-danger: #ff8f85;
+  --cat-fallback-danger-contrast: #2a0f0c;
+  --cat-fallback-danger-weak: #3b1d1b;
+  --cat-fallback-warning: #f6c46b;
+  --cat-fallback-warning-weak: #382b12;
+  --cat-fallback-success: #73d99c;
+  --cat-fallback-success-weak: #193323;
+  --cat-fallback-focus: #a9c7ff;
+  --cat-fallback-gold: #f0c06a;
+  --cat-fallback-gold-weak: #3a2e14;
+  --cat-fallback-overlay: rgba(0, 0, 0, 0.62);
+  --cat-fallback-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
+  --cat-fallback-switch-off: #556070;
+  --cat-fallback-switch-thumb: #ffffff;
 }
 
 .rc-cat *,
@@ -90,7 +88,7 @@
 .rc-cat {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   min-width: 0;
   padding: 0;
   color: var(--cat-text);
@@ -234,7 +232,7 @@
 
 .rc-cat-summary-item {
   min-width: 0;
-  padding: 10px 14px;
+  padding: 8px 14px;
   background: transparent;
   border: 0;
   border-left: 1px solid var(--cat-border);
@@ -474,7 +472,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 6px 2px;
+  padding: 5px 2px;
 }
 
 .rc-cat-group-title {

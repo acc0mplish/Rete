@@ -394,6 +394,45 @@ export function createRegistry(config, dependencies = {}) {
       requireInstalled(saved)
       return saved
     }
+    function policyTarget(saved, asOf) {
+      if (saved.report_suspended) return null
+      if (typeof saved.received_at !== 'string' || !Number.isSafeInteger(saved.sequence) ||
+          saved.sequence < 1 || outages.has(saved.site)) {
+        return null
+      }
+      if (typeof asOf !== 'string') return null
+      const receivedTime = Date.parse(saved.received_at)
+      const asOfTime = Date.parse(asOf)
+      const maxTime = 8640000000000000
+      if (!Number.isFinite(receivedTime) || !Number.isFinite(asOfTime) ||
+          receivedTime < -maxTime || receivedTime > maxTime ||
+          asOfTime < -maxTime || asOfTime > maxTime ||
+          new Date(receivedTime).toISOString() !== saved.received_at ||
+          new Date(asOfTime).toISOString() !== asOf ||
+          receivedTime > asOfTime) {
+        return null
+      }
+      if (reportState(saved, asOf, outages.get(saved.site)) !== 'normal') return null
+      const assignment = assignments.project(saved.id, true)
+      if (!assignment || typeof assignment.editVersion !== 'string' ||
+          !/^[0-9a-f]{64}$/.test(assignment.editVersion) ||
+          (assignment.group !== null &&
+            (typeof assignment.group !== 'object' ||
+             typeof assignment.group.id !== 'string' ||
+             !/^[0-9a-f]{64}$/.test(assignment.group.id) ||
+             assignment.group.siteId !== saved.site))) {
+        return null
+      }
+      return Object.freeze({
+        id: saved.id,
+        site: saved.site,
+        generation: saved.generation,
+        binding: saved.binding,
+        sequence: saved.sequence,
+        groupId: assignment.group?.id ?? null,
+        editVersion: assignment.editVersion,
+      })
+    }
     const verifyStoredReportBinding = createStoredReportBindingVerifier(checkActiveBinding)
     function configuredAdminAuthority() {
       return {
@@ -580,9 +619,18 @@ export function createRegistry(config, dependencies = {}) {
       db, organizationId: organization.id, startup, memberTeams, scope, transact,
       findBound, inScope, assignments, allSites: new Set(sites.keys()), readScopedDevices,
     })
+    const liveRooms = createLiveRooms({
+      scope,
+      isParticipantEligible(id, roomSite, now) {
+        const configured = members.get(id)
+        if (!configured) return false
+        return projectMember(configured, now).allowed.has(roomSite)
+      },
+    })
     return bindPolicyAuditWrite({
       auditQueries, supportPreview,
-      rooms: createLiveRooms({ scope }),
+      rooms: liveRooms,
+      consoleSessionStats: member => liveRooms.consoleSessionStats(member),
       fieldRecovery: createFieldRecovery({
         db, scope, transact, findBound, inScope, reportControl, authorize: authorizeFieldRecovery,
       }),
@@ -1059,6 +1107,37 @@ export function createRegistry(config, dependencies = {}) {
             hasReport: saved.received_at !== null,
             suspended: Boolean(saved.report_suspended),
           })
+        }, 'BEGIN')
+      },
+      consolePolicyBinding(id, generation, fingerprint) {
+        return transaction(db, () => {
+          const saved = requireReportBinding(fingerprint, { id, generation })
+          if (!inScope(saved, sites) || saved.report_suspended) fail(403, 'forbidden')
+          const target = policyTarget(saved, new Date().toISOString())
+          if (!target) fail(403, 'forbidden')
+          return target
+        }, 'BEGIN')
+      },
+      consolePolicyTargets(member, scopeRevision) {
+        const access = scope(member)
+        if (!access.admin) fail(403, 'forbidden')
+        if (access.revision !== scopeRevision) fail(409, 'stale-scope')
+        return transaction(db, () => {
+          const asOf = new Date().toISOString()
+          const targets = new Map()
+          for (const saved of active.all()) {
+            if (!inScope(saved, access.allowed)) continue
+            try {
+              checkActiveBinding(saved)
+              requireInstalled(saved)
+            } catch (error) {
+              if (error?.status === 403 || error?.status === 409) continue
+              throw error
+            }
+            const target = policyTarget(saved, asOf)
+            if (target) targets.set(saved.id, target)
+          }
+          return targets
         }, 'BEGIN')
       },
       reportReadiness(fingerprint, body) {

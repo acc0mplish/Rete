@@ -1,10 +1,11 @@
 import { monitorSources } from './incident-monitor.mjs'
 
-function validOutcome(incident, { kind, checkedAt }) {
+export function validOutcome(incident, { kind, checkedAt }) {
   const validKind = incident.source === 'device'
     ? kind === 'device-streak'
     : monitorSources.includes(incident.source) && (kind === 'monitor-streak' || kind === 'confirmed')
-  return validKind && Number.isSafeInteger(checkedAt) && checkedAt >= 0 && checkedAt >= incident.openedAt
+  return validKind && Number.isSafeInteger(checkedAt) && checkedAt >= 0 &&
+    checkedAt <= 8640000000000000 && checkedAt >= incident.openedAt
 }
 
 export function createRecoveryProof(db) {
@@ -19,8 +20,9 @@ export function createRecoveryProof(db) {
   `)
   const find = db.prepare(`
     SELECT kind, checkedAt FROM workflow_recovery
-    WHERE organization = ? AND id = ? AND typeof(checkedAt) = 'integer'
-      AND checkedAt BETWEEN 0 AND 9007199254740991
+    WHERE organization = ? AND id = ? AND typeof(kind) = 'text'
+      AND typeof(checkedAt) = 'integer'
+      AND checkedAt BETWEEN 0 AND 8640000000000000
   `)
   const resolve = db.prepare(`
     UPDATE workflow_incidents SET state = 'resolved'

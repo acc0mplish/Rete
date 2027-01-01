@@ -329,7 +329,7 @@ const formatEnabled = (value: boolean | undefined, ko: boolean): string => {
 
 const formatPersonal = (value: boolean | null | undefined, ko: boolean): string => {
   if (value === undefined) return "—";
-  if (value === null) return txt(ko, "Follow org", "조직 설정 따름");
+  if (value === null) return txt(ko, "Follow org", "조직 따름");
   return value ? txt(ko, "On", "켜짐") : txt(ko, "Off", "꺼짐");
 };
 

@@ -46,12 +46,32 @@ function createHarness({ site = SITE, clockStart = BASE_TIME } = {}) {
     };
   };
 
-  const rooms = createLiveRooms({ scope, site, now: () => clock });
+  const findAccount = (id) => {
+    for (const account of accounts.values()) {
+      if (account && account.id === id) return account;
+    }
+    return null;
+  };
+  let eligibility = (id, requestedSite) => {
+    const account = findAccount(id);
+    return account ? account.allowed.has(requestedSite) : false;
+  };
+  const eligibilityCalls = [];
+  const rooms = createLiveRooms({
+    scope,
+    site,
+    now: () => clock,
+    isParticipantEligible: (id, requestedSite, now) => {
+      eligibilityCalls.push({ id, site: requestedSite, now });
+      return eligibility(id, requestedSite, now);
+    },
+  });
 
   return {
     rooms,
     scope,
     scopeCalls,
+    eligibilityCalls,
     as(key) {
       return { key };
     },
@@ -61,6 +81,12 @@ function createHarness({ site = SITE, clockStart = BASE_TIME } = {}) {
       if (Object.prototype.hasOwnProperty.call(patch, 'allowed')) account.allowed = patch.allowed;
       if (Object.prototype.hasOwnProperty.call(patch, 'admin')) account.admin = patch.admin;
       if (Object.prototype.hasOwnProperty.call(patch, 'label')) account.label = patch.label;
+    },
+    remove(key) {
+      accounts.delete(key);
+    },
+    setEligibility(next) {
+      eligibility = next;
     },
     advance(ms) {
       clock += ms;
@@ -923,4 +949,353 @@ test('state is ephemeral per instance and does not survive a restart', () => {
 
   // The original instance is unaffected: instances share no room state.
   assert.equal(h.rooms(alice, { action: 'list' }).rooms.length, 1);
+});
+
+test('console session stats count admins and de-duplicate joined viewers across rooms', () => {
+  const h = createHarness();
+  const alice = h.as('alice');
+  const bob = h.as('bob');
+  const carol = h.as('carol');
+  const dave = h.as('dave');
+  h.set('bob', { admin: true });
+
+  const aliceRoom = h.rooms(alice, { action: 'create', title: 'Alice board' }).room;
+  const bobRoom = h.rooms(bob, { action: 'create', title: 'Bob board' }).room;
+  const initial = h.rooms.consoleSessionStats(alice);
+  assert.deepEqual(initial, { groups: 2, participants: 2, guests: null });
+  assert.deepEqual(Object.keys(initial), ['groups', 'participants', 'guests']);
+  assert.deepEqual(h.rooms.consoleSessionStats(bob), initial);
+
+  // Carol joins both rooms, but is one unique participant in the total.
+  const inviteAlice = h.rooms(alice, { action: 'invite', id: aliceRoom.id }).invite;
+  const inviteBob = h.rooms(bob, { action: 'invite', id: bobRoom.id }).invite;
+  h.rooms(carol, { action: 'join', invite: inviteAlice });
+  h.rooms(carol, { action: 'join', invite: inviteBob });
+  assert.deepEqual(h.rooms.consoleSessionStats(alice), {
+    groups: 2,
+    participants: 3,
+    guests: null,
+  });
+
+  const inviteDave = h.rooms(alice, { action: 'invite', id: aliceRoom.id }).invite;
+  h.rooms(dave, { action: 'join', invite: inviteDave });
+  assert.deepEqual(h.rooms.consoleSessionStats(bob), {
+    groups: 2,
+    participants: 4,
+    guests: null,
+  });
+
+  // A joined viewer is not an admin and receives no session stats.
+  assert.deepEqual(h.rooms.consoleSessionStats(carol), {
+    groups: null,
+    participants: null,
+    guests: null,
+  });
+});
+
+test('console session stats require a current configured admin on the configured site', () => {
+  const h = createHarness();
+  const alice = h.as('alice');
+  const bob = h.as('bob');
+  const room = h.rooms(alice, { action: 'create', title: 'Scoped stats' }).room;
+  const { invite } = h.rooms(alice, { action: 'invite', id: room.id });
+  h.rooms(h.as('carol'), { action: 'join', invite });
+
+  const unavailable = { groups: null, participants: null, guests: null };
+  const before = h.scopeCalls.length;
+  assert.deepEqual(h.rooms.consoleSessionStats(alice), {
+    groups: 1,
+    participants: 2,
+    guests: null,
+  });
+  assert.equal(h.scopeCalls.length, before + 1);
+
+  // Non-admin, missing identity, unknown member, or wrong site: nulls, never fabricated zeros.
+  assert.deepEqual(h.rooms.consoleSessionStats(bob), unavailable);
+  assert.deepEqual(h.rooms.consoleSessionStats(h.as('nobody')), unavailable);
+  assert.deepEqual(h.rooms.consoleSessionStats({ key: 'unknown' }), unavailable);
+  assert.deepEqual(h.rooms.consoleSessionStats(null), unavailable);
+  assert.deepEqual(h.rooms.consoleSessionStats(h.as('mallory')), unavailable);
+  h.set('mallory', { admin: true });
+  assert.deepEqual(h.rooms.consoleSessionStats(h.as('mallory')), unavailable);
+
+  // Admin status and site access are checked on every query.
+  h.set('bob', { admin: true });
+  assert.deepEqual(h.rooms.consoleSessionStats(bob), {
+    groups: 1,
+    participants: 2,
+    guests: null,
+  });
+  h.set('bob', { admin: false });
+  assert.deepEqual(h.rooms.consoleSessionStats(bob), unavailable);
+
+  h.set('alice', { allowed: new Set() });
+  assert.deepEqual(h.rooms.consoleSessionStats(alice), unavailable);
+  h.set('alice', { allowed: new Set([OTHER_SITE]) });
+  assert.deepEqual(h.rooms.consoleSessionStats(alice), unavailable);
+
+  // Without a configured room site, even an admin gets nulls.
+  const disabled = createHarness({ site: '' });
+  assert.deepEqual(disabled.rooms.consoleSessionStats(disabled.as('alice')), unavailable);
+  const unset = createHarness({ site: null });
+  assert.deepEqual(unset.rooms.consoleSessionStats(unset.as('alice')), unavailable);
+
+  // Scope failures are inaccessible rather than an empty live session list.
+  const denied = createLiveRooms({
+    scope: () => {
+      throw Object.assign(new Error('no membership'), { status: 403 });
+    },
+    site: SITE,
+    now: () => BASE_TIME,
+  });
+  assert.deepEqual(denied.consoleSessionStats(h.as('alice')), unavailable);
+});
+
+test('console session stats purge expired rooms at query time and track leave and end', () => {
+  const h = createHarness();
+  const alice = h.as('alice');
+  const bob = h.as('bob');
+  const carol = h.as('carol');
+
+  const room = h.rooms(alice, { action: 'create', title: 'Live counts' }).room;
+  const inviteBob = h.rooms(alice, { action: 'invite', id: room.id }).invite;
+  const inviteCarol = h.rooms(alice, { action: 'invite', id: room.id }).invite;
+  h.rooms(bob, { action: 'join', invite: inviteBob });
+  h.rooms(carol, { action: 'join', invite: inviteCarol });
+  assert.deepEqual(h.rooms.consoleSessionStats(alice), {
+    groups: 1,
+    participants: 3,
+    guests: null,
+  });
+
+  h.rooms(bob, { action: 'leave', id: room.id });
+  assert.deepEqual(h.rooms.consoleSessionStats(alice), {
+    groups: 1,
+    participants: 2,
+    guests: null,
+  });
+
+  h.rooms(alice, { action: 'end', id: room.id });
+  assert.deepEqual(h.rooms.consoleSessionStats(alice), {
+    groups: 0,
+    participants: 0,
+    guests: null,
+  });
+
+  // The stats query itself purges rooms whose TTL has elapsed.
+  const timed = h.rooms(alice, { action: 'create', title: 'Timed stats' }).room;
+  const timedInvite = h.rooms(alice, { action: 'invite', id: timed.id }).invite;
+  h.rooms(carol, { action: 'join', invite: timedInvite });
+  assert.deepEqual(h.rooms.consoleSessionStats(alice), {
+    groups: 1,
+    participants: 2,
+    guests: null,
+  });
+  h.advance(ROOM_TTL_MS - 1);
+  assert.deepEqual(h.rooms.consoleSessionStats(alice), {
+    groups: 1,
+    participants: 2,
+    guests: null,
+  });
+  h.advance(1);
+  assert.deepEqual(h.rooms.consoleSessionStats(alice), {
+    groups: 0,
+    participants: 0,
+    guests: null,
+  });
+  assert.deepEqual(h.rooms(alice, { action: 'list' }).rooms, []);
+
+  // A host leaving ends the room and clears its membership from stats.
+  const hostRoom = h.rooms(alice, { action: 'create', title: 'Host leaves' }).room;
+  const hostInvite = h.rooms(alice, { action: 'invite', id: hostRoom.id }).invite;
+  h.rooms(bob, { action: 'join', invite: hostInvite });
+  assert.deepEqual(h.rooms.consoleSessionStats(alice), {
+    groups: 1,
+    participants: 2,
+    guests: null,
+  });
+  h.rooms(alice, { action: 'leave', id: hostRoom.id });
+  assert.deepEqual(h.rooms.consoleSessionStats(alice), {
+    groups: 0,
+    participants: 0,
+    guests: null,
+  });
+});
+
+test('console session stats exclude revoked and missing participants and restore eligibility', () => {
+  const h = createHarness();
+  const alice = h.as('alice');
+  const bob = h.as('bob');
+  const carol = h.as('carol');
+
+  const room = h.rooms(alice, { action: 'create', title: 'Eligibility' }).room;
+  const inviteBob = h.rooms(alice, { action: 'invite', id: room.id }).invite;
+  const inviteCarol = h.rooms(alice, { action: 'invite', id: room.id }).invite;
+  h.rooms(bob, { action: 'join', invite: inviteBob });
+  h.rooms(carol, { action: 'join', invite: inviteCarol });
+
+  const before = h.eligibilityCalls.length;
+  assert.deepEqual(h.rooms.consoleSessionStats(alice), {
+    groups: 1,
+    participants: 3,
+    guests: null,
+  });
+  const calls = h.eligibilityCalls.slice(before);
+  assert.deepEqual(
+    calls.map((call) => call.id).sort(),
+    ['user-alice', 'user-bob', 'user-carol'],
+  );
+  assert.ok(calls.every((call) => call.site === SITE && call.now === h.now()));
+
+  // Revoking site access removes the participant from live stats but leaves the
+  // room's stored membership intact so restoring access restores eligibility.
+  h.set('bob', { allowed: new Set() });
+  assert.deepEqual(h.rooms.consoleSessionStats(alice), {
+    groups: 1,
+    participants: 2,
+    guests: null,
+  });
+  expectStatus(() => h.rooms(bob, { action: 'list' }), 403, 'forbidden');
+  assert.equal(h.rooms(alice, { action: 'list' }).rooms[0].members.length, 3);
+
+  h.set('bob', { allowed: new Set([SITE]) });
+  assert.deepEqual(h.rooms.consoleSessionStats(alice), {
+    groups: 1,
+    participants: 3,
+    guests: null,
+  });
+  assert.equal(h.rooms(bob, { action: 'list' }).rooms.length, 1);
+
+  // A member removed from the configured membership map is missing, not active.
+  h.remove('carol');
+  assert.deepEqual(h.rooms.consoleSessionStats(alice), {
+    groups: 1,
+    participants: 2,
+    guests: null,
+  });
+  // Expired rooms are purged before eligibility is consulted.
+  h.advance(ROOM_TTL_MS);
+  const expiredBefore = h.eligibilityCalls.length;
+  assert.deepEqual(h.rooms.consoleSessionStats(alice), {
+    groups: 0,
+    participants: 0,
+    guests: null,
+  });
+  assert.equal(h.eligibilityCalls.length, expiredBefore);
+});
+
+test('console session stats deduplicate ids before checking eligibility once per member', () => {
+  const h = createHarness();
+  const alice = h.as('alice');
+  const bob = h.as('bob');
+  const carol = h.as('carol');
+
+  const roomA = h.rooms(alice, { action: 'create', title: 'Room A' }).room;
+  const roomB = h.rooms(alice, { action: 'create', title: 'Room B' }).room;
+  const inviteBobA = h.rooms(alice, { action: 'invite', id: roomA.id }).invite;
+  const inviteBobB = h.rooms(alice, { action: 'invite', id: roomB.id }).invite;
+  const inviteCarolA = h.rooms(alice, { action: 'invite', id: roomA.id }).invite;
+  const inviteCarolB = h.rooms(alice, { action: 'invite', id: roomB.id }).invite;
+  h.rooms(bob, { action: 'join', invite: inviteBobA });
+  h.rooms(bob, { action: 'join', invite: inviteBobB });
+  h.rooms(carol, { action: 'join', invite: inviteCarolA });
+  h.rooms(carol, { action: 'join', invite: inviteCarolB });
+
+  const before = h.eligibilityCalls.length;
+  assert.deepEqual(h.rooms.consoleSessionStats(alice), {
+    groups: 2,
+    participants: 3,
+    guests: null,
+  });
+  const calls = h.eligibilityCalls.slice(before);
+  assert.equal(calls.length, 3);
+  assert.deepEqual(
+    calls.map((call) => call.id).sort(),
+    ['user-alice', 'user-bob', 'user-carol'],
+  );
+
+  // Revoking Carol removes one unique participant even though she is in two rooms.
+  h.set('carol', { allowed: new Set([OTHER_SITE]) });
+  assert.deepEqual(h.rooms.consoleSessionStats(alice), {
+    groups: 2,
+    participants: 2,
+    guests: null,
+  });
+  h.set('carol', { allowed: new Set([SITE]) });
+  assert.deepEqual(h.rooms.consoleSessionStats(alice), {
+    groups: 2,
+    participants: 3,
+    guests: null,
+  });
+});
+
+test('console session stats return unavailable participants for missing, throwing, and malformed resolvers', () => {
+  const h = createHarness();
+  const alice = h.as('alice');
+  const bob = h.as('bob');
+
+  const room = h.rooms(alice, { action: 'create', title: 'Resolver failures' }).room;
+  const inviteBob = h.rooms(alice, { action: 'invite', id: room.id }).invite;
+  h.rooms(bob, { action: 'join', invite: inviteBob });
+
+  const unavailableParticipants = { groups: 1, participants: null, guests: null };
+  h.setEligibility(() => {
+    throw new Error('membership lookup failed');
+  });
+  assert.deepEqual(h.rooms.consoleSessionStats(alice), unavailableParticipants);
+
+  // Results are not cached: the next query uses the current resolver outcome.
+  h.setEligibility((id, requestedSite) => id === 'user-alice' && requestedSite === SITE);
+  assert.deepEqual(h.rooms.consoleSessionStats(alice), {
+    groups: 1,
+    participants: 1,
+    guests: null,
+  });
+
+  for (const malformed of [undefined, null, 'yes', 1, {}, Promise.resolve(true)]) {
+    h.setEligibility(() => malformed);
+    assert.deepEqual(h.rooms.consoleSessionStats(alice), unavailableParticipants);
+  }
+  h.setEligibility((id) => (id === 'user-alice' ? true : undefined));
+  assert.deepEqual(h.rooms.consoleSessionStats(alice), unavailableParticipants);
+
+  // A missing resolver option is unavailable rather than an unfiltered count.
+  const noResolver = createLiveRooms({ scope: h.scope, site: SITE, now: () => h.now() });
+  const noResolverRoom = noResolver(alice, { action: 'create', title: 'No resolver' }).room;
+  const noResolverInvite = noResolver(alice, { action: 'invite', id: noResolverRoom.id }).invite;
+  noResolver(bob, { action: 'join', invite: noResolverInvite });
+  assert.deepEqual(noResolver.consoleSessionStats(alice), unavailableParticipants);
+
+  const malformedResolver = createLiveRooms({
+    scope: h.scope,
+    site: SITE,
+    now: () => h.now(),
+    isParticipantEligible: 'not-a-function',
+  });
+  const malformedRoom = malformedResolver(alice, { action: 'create', title: 'Bad resolver' }).room;
+  const malformedInvite = malformedResolver(alice, { action: 'invite', id: malformedRoom.id }).invite;
+  malformedResolver(bob, { action: 'join', invite: malformedInvite });
+  assert.deepEqual(malformedResolver.consoleSessionStats(alice), unavailableParticipants);
+});
+
+test('console session stats caller denial does not invoke the eligibility resolver', () => {
+  const h = createHarness();
+  const alice = h.as('alice');
+  const bob = h.as('bob');
+
+  const room = h.rooms(alice, { action: 'create', title: 'Denied callers' }).room;
+  const inviteBob = h.rooms(alice, { action: 'invite', id: room.id }).invite;
+  h.rooms(bob, { action: 'join', invite: inviteBob });
+
+  const unavailable = { groups: null, participants: null, guests: null };
+  const before = h.eligibilityCalls.length;
+  assert.deepEqual(h.rooms.consoleSessionStats(bob), unavailable);
+  assert.deepEqual(h.rooms.consoleSessionStats(h.as('mallory')), unavailable);
+  assert.deepEqual(h.rooms.consoleSessionStats(h.as('nobody')), unavailable);
+  assert.deepEqual(h.rooms.consoleSessionStats(null), unavailable);
+  assert.equal(h.eligibilityCalls.length, before);
+
+  h.set('alice', { allowed: new Set([OTHER_SITE]) });
+  assert.deepEqual(h.rooms.consoleSessionStats(alice), unavailable);
+  assert.equal(h.eligibilityCalls.length, before);
 });
