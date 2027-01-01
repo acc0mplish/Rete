@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
+import { createAccessLedger } from './registry/access-ledger.mjs'
 import { createAssetLookup, reconcileAssetLookup } from './registry/asset-lookup.mjs'
 import { checkAssignments, createAssignments, planAssignments, reconcileAssignments } from './registry/assignments.mjs'
 import { createGroupImpact } from './registry/group-impact.mjs'
@@ -50,7 +51,8 @@ import { createPolicyPreviewAudit, reconcilePolicyPreviewAudit } from './registr
 import { createPreviewTargets } from './registry/policy-preview-targets.mjs'
 import { createPreflightStore, reconcilePreflight } from './registry/preflight-store.mjs'
 import { createReceiptHistory, reconcileReceiptAudit } from './registry/receipt-history.mjs'
-import { reconcileReceipts } from './registry/receipts.mjs'
+import { actorHash, reconcileReceipts } from './registry/receipts.mjs'
+import { parseConsoleJob, readConsoleJobReceipt, recordConsoleJobReceipt } from './registry/console-job-receipt.mjs'
 import { createRelayAlerts } from './registry/relay-alerts.mjs'
 import { createStoredReportBindingVerifier } from './registry/report-binding-verification.mjs'
 import { createReportCertificates, reconcileReportCertificates } from './registry/report-certificate.mjs'
@@ -355,6 +357,9 @@ export function createRegistry(config, dependencies = {}) {
       WHERE i.active = 1
     `
     const active = db.prepare(bound)
+    const accessLedger = createAccessLedger({
+      db, organizationId: organization.id, members, sites, devices, readActive: () => active.all(),
+    })
     const suspended = db.prepare(`${bound} AND c.suspended = 1 ORDER BY i.id COLLATE BINARY`)
     const unreported = db.prepare(`${bound} AND i.received_at IS NULL`)
     const findPreviewTargets = db.prepare(`${bound} AND i.id IN (SELECT value FROM json_each(?))`)
@@ -390,19 +395,75 @@ export function createRegistry(config, dependencies = {}) {
       return saved
     }
     const verifyStoredReportBinding = createStoredReportBindingVerifier(checkActiveBinding)
-    function scope(member) {
+    function configuredAdminAuthority() {
+      return {
+        role: 'admin',
+        sites: [...sites.keys()],
+        devices: [],
+        grants: [],
+        version: 0,
+        until: null,
+        pendingRevocation: false,
+      }
+    }
+    function resolveAuthority(configured, now) {
+      if (configured.role === 'admin') return configuredAdminAuthority()
+      return accessLedger.resolve(configured, now)
+    }
+    function validAuthority(authority, now) {
+      const roles = new Set(['admin', 'viewer', 'delegate', 'employee'])
+      return Boolean(authority) && typeof authority === 'object' && roles.has(authority.role) &&
+        Array.isArray(authority.sites) && authority.sites.every(id => typeof id === 'string') &&
+        Array.isArray(authority.devices) && authority.devices.every(id => typeof id === 'string') &&
+        Array.isArray(authority.grants) && authority.grants.every(id => typeof id === 'string') &&
+        Number.isInteger(authority.version) && authority.version >= 0 &&
+        (authority.until === null ||
+          (typeof authority.until === 'number' && Number.isFinite(authority.until))) &&
+        (authority.until === null || authority.until > now) &&
+        typeof authority.pendingRevocation === 'boolean'
+    }
+    function accessFor(configured, authority) {
+      const admin = configured.role === 'admin' && authority.role === 'admin'
+      const employee = !admin && authority.role === 'employee'
+      const delegate = !admin && authority.role === 'delegate'
+      const reports = authority.grants.includes('reports')
+      const role = admin ? 'admin' : 'viewer'
+      const clients = !employee && (!delegate || reports)
+      const configuredSites = new Set(configured.sites)
+      const allowed = admin
+        ? new Set(sites.keys())
+        : employee || (delegate && !reports)
+          ? new Set()
+          : new Set(authority.sites.filter(id => sites.has(id) && configuredSites.has(id)))
+      const explicit = authority.version > 0
+      const restricted = !admin && (explicit || authority.role === 'delegate' ||
+        authority.role === 'employee')
+      const revision = createHash('sha256').update(JSON.stringify(restricted ? [
+        startup, organization.id, configured.id, configured.issuer, configured.subject,
+        configured.role, role, [...allowed].sort(), authority.version, authority.role,
+        [...authority.devices].sort(), [...authority.grants].sort(),
+      ] : [
+        startup, organization.id, configured.id, configured.issuer, configured.subject,
+        configured.role, [...allowed].sort(),
+      ])).digest('hex')
+      return { configured, admin, allowed, revision, role, employee, restricted, explicit, authority, clients }
+    }
+    function scope(member, now = Date.now()) {
       if (!member) fail(401, 'unauthenticated')
       const configured = members.get(member.id)
       if (!configured || configured.issuer !== member.issuer || configured.subject !== member.subject) {
         fail(403, 'no-membership')
       }
-      const admin = configured.role === 'admin'
-      const allowed = new Set(admin ? sites.keys() : configured.sites)
-      const revision = createHash('sha256').update(JSON.stringify([
-        startup, organization.id, configured.id, configured.issuer, configured.subject,
-        configured.role, [...allowed].sort(),
-      ])).digest('hex')
-      return { configured, admin, allowed, revision }
+      const authority = resolveAuthority(configured, now)
+      if (!validAuthority(authority, now)) fail(403, 'no-membership')
+      return accessFor(configured, authority)
+    }
+    function projectMember(configured, now = Date.now()) {
+      const authority = resolveAuthority(configured, now)
+      if (!validAuthority(authority, now)) {
+        return { configured, admin: false, allowed: new Set() }
+      }
+      return accessFor(configured, authority)
     }
     const supportPreview = createSupportPreviewAccess(dependencies.resolveSupportPreview, organization.id, scope)
     function inScope(saved, allowed) {
@@ -453,9 +514,46 @@ export function createRegistry(config, dependencies = {}) {
     const readMatchingCertificates = (ids, allowed, condition, asOf) => reportCertificates.matching(
       findPreviewTargets.all(JSON.stringify(ids)).filter(saved => inScope(saved, allowed)), condition, asOf,
     )
+    const consoleAttention = typeof dependencies.consoleAttention === 'function'
+      ? dependencies.consoleAttention : null
+    function readAttentionPreflight(ids, allowed) {
+      const evidence = new Map()
+      if (ids.length === 0) return evidence
+      const scoped = findPreviewTargets.all(JSON.stringify(ids)).filter(saved => inScope(saved, allowed))
+      if (scoped.length === 0) return evidence
+      const snapshots = preflight.readBindings(scoped.map(saved => saved.binding))
+      for (const saved of scoped) {
+        const snapshot = snapshots.get(saved.binding)
+        if (!snapshot || Number(snapshot.sequence) !== saved.sequence) continue
+        try {
+          const parsed = JSON.parse(snapshot.preflight)
+          if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) &&
+              typeof parsed.space === 'string') {
+            evidence.set(saved.id, { space: parsed.space })
+          }
+        } catch {
+          // Missing or unreadable evidence is not an inferred error.
+        }
+      }
+      return evidence
+    }
+    function readAttentionConsole(ids, allowed) {
+      const evidence = new Map()
+      if (!consoleAttention || ids.length === 0) return evidence
+      const scoped = findPreviewTargets.all(JSON.stringify(ids)).filter(saved => inScope(saved, allowed))
+      for (const saved of scoped) {
+        const error = consoleAttention({
+          id: saved.id, generation: saved.generation, site: saved.site,
+          binding: saved.binding, sequence: saved.sequence,
+        })
+        if (typeof error === 'string' && error.length > 0) evidence.set(saved.id, error)
+      }
+      return evidence
+    }
     const readPage = createPageReader(rows, plannedAssets, outages, versionTargets !== null, features.readStatuses,
       readPolicyReports, desktopBuilds.readIds, readPolicyChanges, readDesktopChanges, readMatchingCertificates,
-      readPreflightChanges, readGroupPolicy)
+      readPreflightChanges, readGroupPolicy,
+      { readPreflight: readAttentionPreflight, readConsoleAttention: readAttentionConsole })
     const latestEnrollmentEvents = db.prepare(`
       SELECT e.id, CAST(e.sequence AS TEXT) AS sequence, e.kind, e.site, e.generation, e.recorded_at
       FROM json_each(?) AS target
@@ -497,8 +595,8 @@ export function createRegistry(config, dependencies = {}) {
         firstReceipt,
       }),
       memberScopes: createMemberScopes({
-        db, organizationId: organization.id, members, memberTeams, scope, transact, findBound, inScope,
-        withActiveGrant, readScopedDevices,
+        db, organizationId: organization.id, members, memberTeams, scope, projectMember, transact, findBound,
+        inScope, withActiveGrant, readScopedDevices,
       }),
       teamBook,
       ...relayAlerts.readers,
@@ -533,19 +631,21 @@ export function createRegistry(config, dependencies = {}) {
       },
       me(member) {
         const access = scope(member)
-        const { configured, admin, allowed, revision } = access
+        const {
+          configured, admin, allowed, revision, role, employee, restricted, explicit, authority,
+        } = access
         const { scoped, enrollmentExceptionSupported } = transaction(db, () => ({
           scoped: rows(allowed, syncedAt, false),
-          enrollmentExceptionSupported: enrollmentExceptions.supported(access),
+          enrollmentExceptionSupported: employee ? false : enrollmentExceptions.supported(access),
         }), 'BEGIN')
         return {
           organization: { ...organization },
-          principal: { id: configured.id, label: configured.label, role: configured.role },
-          permissions: { clients: true, organization: admin },
+          principal: { id: configured.id, label: configured.label, role },
+          permissions: { clients: access.clients, organization: admin },
           scopeRevision: revision,
-          ...(supportPreview?.(member, access) && { supportPreviewSupported: true }),
+          ...(!employee && supportPreview?.(member, access) && { supportPreviewSupported: true }),
           ...(auditQueries && admin ? { deviceAuditExportSupported: true } : {}),
-          ...(teamBookConfigured && (admin || memberTeams.membership.has(configured.id))
+          ...(teamBookConfigured && !restricted && (admin || memberTeams.membership.has(configured.id))
             ? { teamBookSupported: true } : {}),
           ...(admin && {
             enrollmentAuditSupported: true, reportWatchAuditSupported: true,
@@ -565,6 +665,17 @@ export function createRegistry(config, dependencies = {}) {
           ...(admin && enrollmentCodesEnabled && enrollmentBindings.size > 0 ? {
             enrollmentCodeSupported: true, enrollmentCodeSummarySupported: true,
           } : {}),
+          ...(restricted && explicit ? {
+            duty: {
+              role: authority.role,
+              version: authority.version,
+              until: authority.until,
+              grants: [...authority.grants],
+              devices: [...authority.devices],
+              pendingRevocation: authority.pendingRevocation,
+              sites: [...authority.sites],
+            },
+          } : {}),
           scope: {
             sites: [...allowed].map(id => ({ ...sites.get(id) })),
             groups: [...new Map(scoped.flatMap(row =>
@@ -577,6 +688,7 @@ export function createRegistry(config, dependencies = {}) {
       },
       list(member, params) {
         const access = scope(member)
+        if (access.employee) fail(403, 'forbidden')
         return transaction(db, () => readPage(access, params), 'BEGIN')
       },
       retired(member, params) {
@@ -629,6 +741,7 @@ export function createRegistry(config, dependencies = {}) {
         includeReportCertificate = false, includePreflightHistory = false, includeFieldReturn = false,
         includeFirstReceipt = false) {
         const access = scope(member)
+        if (access.employee) fail(403, 'forbidden')
         const { allowed, revision, admin } = access
         if (includePolicyHistory === true && includePolicy !== true) fail(400, 'invalid-query')
         if (!admin && (includePolicy === true || includeDesktopHistory === true ||
@@ -803,17 +916,150 @@ export function createRegistry(config, dependencies = {}) {
         if (error) fail(400, error)
         return page
       },
-      reportWatch(member, id, body, includeAttempts) {
+      reportWatch(member, id, body, includeAttempts, job) {
         const result = transaction(db, () => {
           const { configured, admin, allowed } = scope(member)
           if (!admin) fail(403, 'forbidden')
           const saved = isDeviceId(id) && findBound.get(id)
           if (!saved || !inScope(saved, allowed)) fail(404, 'not-found')
-          return reportWatches.request(saved, configured, reportControl.read(saved).revision, body, includeAttempts)
+          const revision = reportControl.read(saved).revision
+          if (job === undefined || body === undefined) {
+            return reportWatches.request(saved, configured, revision, body, includeAttempts)
+          }
+          checkActiveBinding(saved)
+          const fields = parseConsoleJob(job, body)
+          if (body.revision !== revision || fields.requestedRevision !== revision) {
+            fail(409, 'stale-watch')
+          }
+          if (fields.editVersion !== null) {
+            const current = assignments.project(saved.id, true)
+            if (!current || current.editVersion !== fields.editVersion) fail(409, 'stale-edit')
+          }
+          const value = reportWatches.request(saved, configured, revision, body, includeAttempts)
+          if (value === null) return null
+          const cancel = fields.kind === 'cancel'
+          recordConsoleJobReceipt(db, {
+            operationId: body.operationId,
+            cancel,
+            actor: actorHash(configured),
+            kind: fields.kind,
+            parentOperationId: fields.parentOperationId,
+            requestedRevision: fields.requestedRevision,
+            editVersion: fields.editVersion,
+            id: saved.id,
+            generation: saved.generation,
+            binding: saved.binding,
+            site: saved.site,
+            fingerprint: saved.fingerprint,
+            recordedAt: cancel
+              ? (value.watch?.finishedAt ?? value.watch?.startedAt ?? new Date().toISOString())
+              : (value.watch?.startedAt ?? new Date().toISOString()),
+          })
+          return value
         })
         // Time-based transitions and their audits commit even when the command conflicts.
         if (result === null) fail(409, 'stale-watch')
         return result
+      },
+      consoleJobReceipt(member, id, operationId, cancel = false) {
+        return transaction(db, () => {
+          const { configured, admin, allowed } = scope(member)
+          if (!admin) fail(403, 'forbidden')
+          const saved = isDeviceId(id) && findBound.get(id)
+          if (!saved || !inScope(saved, allowed)) fail(404, 'not-found')
+          checkActiveBinding(saved)
+          if (typeof operationId !== 'string' || (cancel !== false && cancel !== true)) return null
+          return readConsoleJobReceipt(db, {
+            operationId,
+            cancel,
+            actor: actorHash(configured),
+            id: saved.id,
+            generation: saved.generation,
+            binding: saved.binding,
+            site: saved.site,
+            fingerprint: saved.fingerprint,
+          })
+        }, 'BEGIN')
+      },
+      consoleDevice(member, id) {
+        const access = scope(member)
+        if (access.employee) fail(403, 'forbidden')
+        const { allowed } = access
+        return transaction(db, () => {
+          const saved = isDeviceId(id) && findBound.get(id)
+          if (!saved || !inScope(saved, allowed)) fail(404, 'not-found')
+          checkActiveBinding(saved)
+          return Object.freeze({
+            id: saved.id,
+            site: saved.site,
+            generation: saved.generation,
+            binding: saved.binding,
+            sequence: saved.sequence,
+            hasReport: saved.received_at !== null,
+            suspended: Boolean(saved.report_suspended),
+          })
+        }, 'BEGIN')
+      },
+      employeeDevices(member) {
+        const access = scope(member)
+        if (!access.employee || !access.explicit) fail(403, 'forbidden')
+        return transaction(db, () => {
+          const now = Date.now()
+          const asOf = new Date(now).toISOString()
+          const authority = accessLedger.resolve(member, now)
+          if (!authority || authority.role !== 'employee' || !Number.isInteger(authority.version) ||
+              authority.version < 1 ||
+              !Array.isArray(authority.sites) || !authority.sites.every(id => typeof id === 'string') ||
+              !Array.isArray(authority.devices) || !authority.devices.every(id => typeof id === 'string')) {
+            fail(403, 'forbidden')
+          }
+          const allowed = new Set(authority.sites.filter(id =>
+            sites.has(id) && access.configured.sites.includes(id)))
+          const pinned = new Set(authority.devices)
+          const items = active.all()
+            .filter(saved => pinned.has(saved.id) && inScope(saved, allowed) &&
+              saved.generation === devices.get(saved.id).generation)
+            .map(saved => {
+              const device = devices.get(saved.id)
+              const site = sites.get(device.site)
+              const row = deviceRow(device, site, saved, asOf, outages.get(device.site), versionTargets)
+              return {
+                id: saved.id,
+                name: row.name ?? device.name,
+                site: { id: site.id, label: site.label },
+                generation: saved.generation,
+                os: row.os,
+                version: row.version,
+                reportState: row.reportState,
+                lastReportAt: row.lastReportAt,
+              }
+            })
+          items.sort((left, right) => left.id < right.id ? -1 : left.id > right.id ? 1 : 0)
+          return { items }
+        }, 'BEGIN')
+      },
+      consoleAccess(member, action, payload, now) {
+        const at = now === undefined ? Date.now() : now
+        scope(member, at)
+        return transact(() => accessLedger.execute(member, action, payload, at))
+      },
+      consoleAuthority(member) {
+        if (!member) fail(401, 'unauthenticated')
+        return accessLedger.resolve(member, Date.now())
+      },
+      consoleBinding(id, generation, fingerprint) {
+        return transaction(db, () => {
+          const saved = requireReportBinding(fingerprint, { id, generation })
+          return Object.freeze({
+            id: saved.id,
+            site: saved.site,
+            generation: saved.generation,
+            binding: saved.binding,
+            sequence: saved.sequence,
+            hasReport: saved.received_at !== null,
+            suspended: Boolean(saved.report_suspended),
+          })
+        }, 'BEGIN')
       },
       reportReadiness(fingerprint, body) {
         validateReadiness(body)

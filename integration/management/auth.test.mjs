@@ -896,6 +896,142 @@ test('my logins rejects stale confirmations even when the original target set re
   stalePost(completed.revision, next);
 });
 
+test('console authority binding revokes sessions and enforces profile changes, expiry and errors', async (t) => {
+  const setup = await fixture(t);
+  const { auth, configuredMember } = setup;
+  const existing = signedIn(await mfaLogin(setup, 'before-authority-bind'));
+  assert.equal(auth.member(existing), configuredMember);
+  let profile = {
+    version: 1, role: 'admin', until: null,
+    sites: ['b', 'a'], devices: ['d1'], grants: ['g1'], pendingRevocation: false,
+  };
+  let calls = 0;
+  const resolver = (member) => {
+    assert.equal(member, configuredMember);
+    calls++;
+    if (profile instanceof Error) throw profile;
+    return profile;
+  };
+  assert.throws(() => auth.bindConsoleAuthority('not-a-function'));
+  auth.bindConsoleAuthority(resolver);
+  assert.equal(calls, 0);
+  assert.equal(auth.member(existing), null, 'first binding revokes existing sessions');
+  assert.throws(() => auth.bindConsoleAuthority(resolver), /already bound/);
+
+  const session = signedIn(await mfaLogin(setup, 'after-authority-bind'));
+  assert.equal(auth.member(session), configuredMember);
+  assert.ok(calls >= 2, 'login and session validation consult the resolver');
+  const before = calls;
+  profile = { ...profile, sites: ['a', 'b'] };
+  assert.equal(auth.member(session), configuredMember, 'sorted profile values are stable');
+  assert.ok(calls > before);
+  profile = { ...profile, version: 2 };
+  assert.equal(auth.member(session), null, 'profile change revokes');
+  const next = signedIn(await mfaLogin(setup, 'after-authority-version'));
+  profile = { ...profile, grants: ['g1', 'g2'] };
+  assert.equal(auth.member(next), null, 'grant change revokes');
+  const exceptionSession = signedIn(await mfaLogin(setup, 'after-authority-grant'));
+  profile = new Error('authority unavailable');
+  assert.equal(auth.member(exceptionSession), null, 'resolver errors revoke without fallback');
+  profile = {
+    version: 2, role: 'admin', until: null,
+    sites: ['a', 'b'], devices: ['d1'], grants: ['g1', 'g2'], pendingRevocation: false,
+  };
+  assert.equal(auth.member(exceptionSession), null, 'revoked cookie cannot resume');
+  profile = new Error('authority unavailable');
+  rejectedFlow(await mfaLogin(setup, 'unavailable-login'));
+  profile = {
+    version: 2, role: 'disabled', until: null,
+    sites: ['a', 'b'], devices: ['d1'], grants: ['g1', 'g2'], pendingRevocation: false,
+  };
+  rejectedFlow(await mfaLogin(setup, 'disabled-login'));
+
+  const start = Date.now();
+  let wall = start;
+  let monotonic = 100;
+  t.mock.method(Date, 'now', () => wall);
+  t.mock.method(performance, 'now', () => monotonic);
+  profile = {
+    version: 2, role: 'admin', until: wall,
+    sites: ['a', 'b'], devices: ['d1'], grants: ['g1', 'g2'], pendingRevocation: false,
+  };
+  rejectedFlow(await mfaLogin(setup, 'expired-authority-login'));
+  profile = { ...profile, until: wall + 1000 };
+  const expiring = signedIn(await mfaLogin(setup, 'expiring-authority'));
+  const bounded = auth.sessionRemainingMs(expiring);
+  assert.ok(bounded > 0 && bounded <= 1000, 'finite authority bounds remaining session time');
+  assert.equal(auth.member(expiring), configuredMember);
+  wall += 100;
+  monotonic += 40;
+  assert.equal(auth.sessionRemainingMs(expiring), 900);
+  wall += 100;
+  monotonic += 150;
+  assert.equal(auth.sessionRemainingMs(expiring), 750, 'monotonic clock bounds finite duty');
+  wall += 800;
+  monotonic += 100;
+  assert.equal(auth.member(expiring), null, 'authority expiry removes the session');
+});
+
+test('console step-up requires fresh admin login with valid MFA auth_time claims', async (t) => {
+  const setup = await fixture(t, { withViewer: true });
+  const { auth, grant } = setup;
+  const wallStart = Math.floor(Date.now() / 1000) * 1000;
+  let wall = wallStart;
+  let monotonic = 100.25;
+  t.mock.method(Date, 'now', () => wall);
+  t.mock.method(performance, 'now', () => monotonic);
+  const startSec = wallStart / 1000;
+  async function freshLogin(code, options) {
+    const response = await request(auth, 'GET', '/auth/fresh');
+    assert.equal(response.status, 302);
+    const params = new URL(response.headers.location).searchParams;
+    assert.equal(params.get('prompt'), 'login');
+    assert.equal(params.get('max_age'), '0');
+    const browser = checkCookie(response.headers['set-cookie'], '__Host-rete-flow', 300);
+    const result = await request(auth, 'GET', grant({ browser, params }, code, options), { cookie: browser });
+    return signedIn(result);
+  }
+
+  const ordinary = signedIn(await mfaLogin(setup, 'ordinary-fresh-claims', {
+    claims: { amr: ['pwd', 'mfa'], auth_time: startSec },
+  }));
+  assert.deepEqual(auth.consoleStepUp(ordinary), { verified: false, expiresAt: null });
+  const viewer = await freshLogin('fresh-viewer', {
+    subject: 'u2', claims: { amr: ['pwd', 'mfa'], auth_time: startSec },
+  });
+  assert.deepEqual(auth.consoleStepUp(viewer), { verified: false, expiresAt: null });
+  const missingMfa = await freshLogin('fresh-missing-mfa', { claims: { auth_time: startSec } });
+  assert.deepEqual(auth.consoleStepUp(missingMfa), { verified: false, expiresAt: null });
+  const missingTime = await freshLogin('fresh-missing-time', { claims: { amr: ['pwd', 'mfa'] } });
+  assert.deepEqual(auth.consoleStepUp(missingTime), { verified: false, expiresAt: null });
+  const stale = await freshLogin('fresh-stale-time', {
+    claims: { amr: ['pwd', 'mfa'], auth_time: startSec - 1 },
+  });
+  assert.deepEqual(auth.consoleStepUp(stale), { verified: false, expiresAt: null });
+  const future = await freshLogin('fresh-future-time', {
+    claims: { amr: ['pwd', 'mfa'], auth_time: startSec + 1 },
+  });
+  assert.deepEqual(auth.consoleStepUp(future), { verified: false, expiresAt: null });
+  const fractional = await freshLogin('fresh-fractional-time', {
+    claims: { amr: ['pwd', 'mfa'], auth_time: startSec + 0.5 },
+  });
+  assert.deepEqual(auth.consoleStepUp(fractional), { verified: false, expiresAt: null });
+
+  const verified = await freshLogin('fresh-verified', {
+    claims: { amr: ['pwd', 'mfa'], auth_time: startSec },
+  });
+  const result = auth.consoleStepUp(verified);
+  assert.deepEqual(Object.keys(result).sort(), ['expiresAt', 'verified']);
+  assert.deepEqual(result, { verified: true, expiresAt: wallStart + 300_000 });
+  wall += 60_000;
+  monotonic += 60_000;
+  assert.deepEqual(auth.consoleStepUp(verified), { verified: true, expiresAt: wallStart + 300_000 });
+  wall = wallStart;
+  assert.deepEqual(auth.consoleStepUp(verified), { verified: true, expiresAt: wallStart + 240_000 });
+  monotonic += 240_000;
+  assert.deepEqual(auth.consoleStepUp(verified), { verified: false, expiresAt: null });
+});
+
 test('my logins rejects invalid session revisions and preserves sessions on audit failure', async (t) => {
   const setup = await fixture(t);
   const { auth } = setup;
@@ -926,4 +1062,76 @@ test('my logins rejects invalid session revisions and preserves sessions on audi
     assert.ok(auth.member(target));
     assert.deepEqual(auth.myLogins(me, null, () => {}), confirmed);
   }
+});
+
+test('console session activity uses exact live revision hashes only', async (t) => {
+  const setup = await fixture(t);
+  const { auth, config, configuredMember } = setup;
+  const hashFor = revision => createHash('sha256').update(revision, 'utf8').digest('hex');
+  const session = signedIn(await mfaLogin(setup, 'console-active'));
+  const revision = auth.sessionRevision(session);
+  const hash = hashFor(revision);
+  assert.equal(auth.isConsoleSessionActive(hash), true);
+  assert.equal(auth.isConsoleSessionActive('A'.repeat(64)), false);
+  assert.equal(auth.isConsoleSessionActive(hashFor('unknown-session')), false);
+  for (const value of [undefined, null, '', revision, hash.slice(0, 32), hash.slice(0, 63),
+    hash + '0']) {
+    assert.equal(auth.isConsoleSessionActive(value), false);
+  }
+
+  const replacement = signedIn(await mfaLogin(setup, 'console-replacement', undefined, {
+    headers: session.headers,
+  }));
+  const replacementHash = hashFor(auth.sessionRevision(replacement));
+  assert.notEqual(replacementHash, hash);
+  assert.equal(auth.isConsoleSessionActive(hash), false, 'replaced session hash is gone');
+  assert.equal(auth.isConsoleSessionActive(replacementHash), true);
+
+  config.members = [];
+  assert.equal(auth.isConsoleSessionActive(replacementHash), false, 'removed identity is rejected');
+  config.members = [configuredMember];
+  assert.equal(auth.isConsoleSessionActive(replacementHash), false, 'removed session stays gone');
+});
+
+test('console session activity expires and signals removal without recursion', async (t) => {
+  const setup = await fixture(t);
+  const { auth } = setup;
+  const start = Date.now();
+  let wall = start;
+  let monotonic = 100;
+  let inside = false;
+  let calls = 0;
+  t.mock.method(Date, 'now', () => wall);
+  t.mock.method(performance, 'now', () => monotonic);
+  const hashFor = revision => createHash('sha256').update(revision, 'utf8').digest('hex');
+
+  const beforeBinding = signedIn(await mfaLogin(setup, 'console-before-binding'));
+  const beforeHash = hashFor(auth.sessionRevision(beforeBinding));
+  assert.equal(auth.isConsoleSessionActive(beforeHash), true);
+  assert.throws(() => auth.bindConsoleSessionInvalidation('not-a-function'));
+  assert.equal(auth.isConsoleSessionActive(beforeHash), true, 'no callback until bound');
+
+  const first = signedIn(await mfaLogin(setup, 'console-signal-first'));
+  const second = signedIn(await mfaLogin(setup, 'console-signal-second'));
+  const firstHash = hashFor(auth.sessionRevision(first));
+  const secondHash = hashFor(auth.sessionRevision(second));
+  wall += 1_800_000;
+  monotonic += 1_800_000;
+  auth.bindConsoleSessionInvalidation(() => {
+    assert.equal(inside, false, 'invalidation callback must not be re-entered');
+    inside = true;
+    calls += 1;
+    if (calls === 1) {
+      assert.equal(auth.isConsoleSessionActive(secondHash), false);
+    }
+    inside = false;
+  });
+  assert.throws(() => auth.bindConsoleSessionInvalidation(() => {}), /already bound/);
+  assert.equal(auth.isConsoleSessionActive(firstHash), false);
+  assert.equal(calls, 1, 'nested removal inside the callback does not re-enter it');
+  assert.equal(auth.isConsoleSessionActive(secondHash), false);
+  assert.equal(calls, 1);
+  assert.equal(auth.isConsoleSessionActive(beforeHash), false);
+  assert.equal(calls, 2);
+  assert.equal(auth.member(beforeBinding), null);
 });

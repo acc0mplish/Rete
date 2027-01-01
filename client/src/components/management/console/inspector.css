@@ -1,0 +1,59 @@
+.rc-inspector{display:flex;flex-direction:column;width:396px;max-width:100%;height:100%;min-height:0;overflow-y:auto;background:var(--rp-panel);color:var(--rp-text);border-left:1px solid var(--rp-line);font-family:var(--rp-font);box-sizing:border-box}
+.rc-inspector *,.rc-inspector *::before,.rc-inspector *::after{box-sizing:border-box}
+.rc-inspector .rc-head{position:sticky;top:0;z-index:2;padding:16px 20px 10px;background:var(--rp-panel);border-bottom:1px solid var(--rp-line)}
+.rc-inspector .rc-title-row{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+.rc-inspector .rc-title{margin:0;font-size:20px;line-height:1.2;font-weight:700;letter-spacing:-.01em;overflow-wrap:anywhere}
+.rc-inspector .rc-close{display:inline-flex;flex:none;align-items:center;justify-content:center;width:28px;height:28px;margin:-2px -4px 0 0;border:0;background:transparent;color:var(--rp-muted);padding:0;border-radius:7px;cursor:pointer}
+.rc-inspector .rc-close:hover{color:var(--rp-text);background:color-mix(in srgb,var(--rp-text) 8%,transparent)}
+.rc-inspector .rc-sub{margin-top:2px;color:var(--rp-muted);font-size:12px;line-height:1.35;overflow-wrap:anywhere}
+.rc-inspector .rc-badges{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:6px}
+.rc-inspector .rc-badge{font-size:10.5px;font-weight:700;line-height:1.5;padding:1px 8px;border-radius:999px;border:1px solid var(--rp-line);background:var(--rp-canvas)}
+.rc-inspector .rc-normal{color:var(--rp-text)}
+.rc-inspector .rc-pending{color:var(--rp-blue);border-color:var(--rp-blue)}
+.rc-inspector .rc-delayed,.rc-inspector .rc-long-unreported,.rc-inspector .rc-never-reported,.rc-inspector .rc-suspended,.rc-inspector .rc-outage{color:var(--rp-yellow-ink);border-color:var(--rp-yellow-ink)}
+.rc-inspector .rc-version{font-size:11.5px;color:var(--rp-muted);font-variant-numeric:tabular-nums}
+.rc-inspector .rc-tabs-row{display:flex;align-items:stretch;justify-content:space-between;gap:8px;height:31px;padding:0 12px 0 16px;border-bottom:1px solid var(--rp-line);background:var(--rp-panel)}
+.rc-inspector .rc-tabs{display:flex;gap:2px;min-width:0;height:31px;padding:0;border-bottom:0;background:transparent}
+.rc-inspector .rc-tab{appearance:none;border:0;border-bottom:2px solid transparent;background:transparent;color:var(--rp-muted);padding:5px 10px 4px;font:600 12.5px/16px var(--rp-font);cursor:pointer;white-space:nowrap}
+.rc-inspector .rc-tab:hover{color:var(--rp-text)}
+.rc-inspector .rc-tab[aria-selected="true"]{color:var(--rp-text);border-bottom-color:var(--rp-yellow-ink)}
+.rc-inspector .rc-inspector-actions{display:flex;align-items:center;gap:2px;flex:none;padding:0;border:0}
+.rc-inspector .rc-refresh,.rc-inspector .rc-link{appearance:none;display:inline-flex;align-items:center;justify-content:center;width:27px;height:27px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--rp-muted);font:inherit;cursor:pointer;text-decoration:none}
+.rc-inspector .rc-refresh:hover:not(:disabled),.rc-inspector .rc-link:hover{color:var(--rp-text);background:color-mix(in srgb,var(--rp-text) 8%,transparent)}
+.rc-inspector .rc-refresh:disabled{opacity:.5;cursor:wait}
+.rc-inspector .rc-link{color:var(--rp-blue)}
+.rc-inspector .rc-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.rc-inspector .rc-body{display:flex;flex-direction:column;gap:10px;padding:12px 20px 22px}
+.rc-inspector .rc-state{display:flex;flex-direction:column;align-items:center;gap:8px;padding:24px 12px;text-align:center;color:var(--rp-muted);font-size:12.5px}
+.rc-inspector .rc-state svg{flex:none;color:var(--rp-yellow-ink)}
+.rc-inspector .rc-state strong{color:var(--rp-text)}
+.rc-inspector .rc-state p{margin:0;line-height:1.5}
+.rc-inspector .rc-dismiss{display:inline-flex;align-items:center;gap:6px;margin-top:4px;border:1px solid var(--rp-line);background:var(--rp-canvas);color:var(--rp-text);font:700 12px var(--rp-font);padding:7px 12px;border-radius:8px;cursor:pointer}
+.rc-inspector .rc-grid{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;margin:0;font-size:11.5px;line-height:1.4}
+.rc-inspector .rc-grid dt{color:var(--rp-muted)}
+.rc-inspector .rc-grid dd{margin:0;text-align:right;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.rc-inspector .rc-section{display:flex;flex-direction:column;gap:6px;margin:0}
+.rc-inspector .rc-section h3{margin:0;color:var(--rp-muted);font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase}
+.rc-inspector .rc-alert,.rc-inspector .rc-note{display:flex;gap:7px;padding:2px 0;border:0;border-radius:0;background:transparent;font-size:11.5px;line-height:1.4}
+.rc-inspector .rc-alert svg,.rc-inspector .rc-note svg{flex:none;margin-top:1px;color:var(--rp-yellow-ink)}
+.rc-inspector .rc-warn svg{color:var(--rp-yellow-ink)}
+.rc-inspector .rc-alert strong{color:var(--rp-text)}
+.rc-inspector .rc-alert p,.rc-inspector .rc-note p{margin:1px 0 0}
+.rc-inspector .rc-note{color:var(--rp-muted)}
+.rc-inspector .rc-note svg{color:var(--rp-blue)}
+.rc-inspector .rc-next{color:var(--rp-muted)}
+.rc-inspector .rc-muted{margin:0;color:var(--rp-muted);font-size:11.5px;line-height:1.4}
+.rc-inspector .rc-caps,.rc-inspector .rc-history{list-style:none;display:flex;flex-direction:column;gap:2px;margin:0;padding:0}
+.rc-inspector .rc-caps{font-size:11.5px}
+.rc-inspector .rc-caps li{display:flex;justify-content:space-between;gap:10px;padding:3px 0;border-bottom:1px solid color-mix(in srgb,var(--rp-line) 60%,transparent)}
+.rc-inspector .rc-caps li:last-child{border-bottom:0}
+.rc-inspector .rc-cap-ok{color:var(--rp-text)}
+.rc-inspector .rc-cap-no{color:var(--rp-muted)}
+.rc-inspector .rc-cap-unknown{color:var(--rp-blue)}
+.rc-inspector .rc-history li{padding:3px 0;border:0;background:transparent}
+.rc-inspector .rc-history time{display:block;color:var(--rp-muted);font-size:11px}
+.rc-inspector .rc-history p{margin:2px 0 0;font-size:12px;line-height:1.45;overflow-wrap:anywhere}
+.rc-inspector .rc-review{margin-top:2px}
+.rc-inspector button:focus-visible,.rc-inspector a:focus-visible{outline:2px solid var(--rp-blue);outline-offset:2px}
+[data-rete-theme="light"] .rc-inspector{box-shadow:-8px 0 24px rgba(15,23,42,.08)}
+@media (max-width:640px){.rc-inspector{width:100vw;max-width:100vw;border-left:0}.rc-inspector .rc-head,.rc-inspector .rc-body{padding-left:16px;padding-right:16px}.rc-inspector .rc-tabs-row{padding-left:12px;padding-right:8px}[data-rete-theme="light"] .rc-inspector{box-shadow:none}}

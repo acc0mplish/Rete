@@ -50,7 +50,7 @@ export function validReportModePage(
 ): boolean {
   if (page == null) return false;
   const { reportModeCounts: counts, receiptCounts, total, items } = page;
-  const { reportMode, featureStatus, versionState, status } = query;
+  const { reportMode, featureStatus, versionState, status, attention } = query;
   if (counts === undefined) return receiptCounts === undefined && reportMode == null;
   if (counts === null || typeof counts !== "object" || Array.isArray(counts) ||
       Object.keys(counts).length !== 2 ||
@@ -65,7 +65,7 @@ export function validReportModePage(
   if (!Number.isSafeInteger(sum)) return false;
 
   const expected = reportMode == null ? sum : counts[reportMode];
-  const hasLaterFilter = featureStatus != null || versionState != null || status != null;
+  const hasLaterFilter = featureStatus != null || versionState != null || status != null || attention === "only";
   if (expected === undefined || (hasLaterFilter ? total > expected : total !== expected)) return false;
 
   let suspendedRows = 0;

@@ -59,14 +59,14 @@ export function createServiceAuditSummary({ db, organizationId, scope, transact 
   `)
 
   return (member, params) => {
-    const access = scope(member)
+    const now = Date.now()
+    const access = scope(member, now)
     if (!access.admin) fail(403, 'forbidden')
     if (!validServiceAuditSummaryQuery(params)) fail(400, 'invalid-query')
     const siteId = params.get('siteId')
     if (siteId !== null && !access.allowed.has(siteId)) fail(403, 'forbidden')
 
     return transact(() => {
-      const now = Date.now()
       const asOf = new Date(now).toISOString()
       const from = new Date(now - 86_400_000).toISOString()
       const sites = JSON.stringify(siteId === null ? [...access.allowed] : [siteId])

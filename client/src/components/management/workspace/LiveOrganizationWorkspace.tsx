@@ -13,6 +13,7 @@ import { SupportTickets } from "./SupportTickets.tsx";
 import { Monitoring } from './Monitoring.tsx';
 import { TeamDirectory } from './TeamDirectory.tsx';
 import { LiveRooms } from "../../LiveRooms.tsx";
+import { ConsoleRoot } from "../console/ConsoleRoot.tsx";
 import { LiveReportSummary, LiveDeviceStatus } from "./LiveDeviceStatus.tsx";
 import "../klic.css";
 import "./workspace.css";
@@ -33,7 +34,7 @@ type DetailState =
   | { kind: "error"; error: InventoryError };
 
 export type LiveOrganizationWorkspaceProps = {
-  readonly inventory: InventorySlice;
+  readonly inventory: Inventory<LiveInventoryRequest>;
   readonly liveSession: LoadState<ManagementSession>;
   readonly sessionRevision?: string;
   readonly sessionExpiryWarning?: boolean;
@@ -309,6 +310,24 @@ export function LiveOrganizationWorkspace({
   }
 
   const duty = workspaceDuty(account);
+  const rawDuty: unknown = "duty" in account ? account.duty : undefined;
+  const dutyRole = rawDuty !== null && typeof rawDuty === "object" && "role" in rawDuty
+    ? rawDuty.role : undefined;
+  // Remount on any role or scope change so the list and report buttons are re-read.
+  const sessionKey = JSON.stringify([account.organization.id, account.principal.id, account.principal.role,
+    account.scopeRevision, sessionRevision ?? null, account.permissions.clients, account.permissions.organization,
+    rawDuty]);
+  if (import.meta.env.VITE_RETE_REDESIGN === "1") {
+    const restrictedViewerDuty = account.principal.role === "viewer"
+      && account.permissions.clients === false
+      && account.permissions.organization === false
+      && (dutyRole === "employee" || dutyRole === "delegate");
+    if (restrictedViewerDuty || (duty && canViewAssignedDevices(account))) {
+      return <ConsoleRoot key={sessionKey} inventory={inventory} session={account} liveSession={liveSession}
+        sessionRevision={sessionRevision} sessionExpiryWarning={sessionExpiryWarning} blocked={blocked}
+        onSignIn={onSignIn} onLogout={onLogout} onRefresh={onRefresh} />;
+    }
+  }
   if (!duty || !canViewAssignedDevices(account)) {
     return <main className="rete-ms org-workspace org-workspace-live" data-testid="workspace-live">
       <LoginView state={{ kind: "forbidden" }} onSignIn={onSignIn} onRetry={onRefresh}
@@ -317,9 +336,6 @@ export function LiveOrganizationWorkspace({
     </main>;
   }
 
-  // Remount on any role or scope change so the list and report buttons are re-read.
-  const sessionKey = JSON.stringify([account.organization.id, account.principal.id, account.principal.role,
-    account.scopeRevision, sessionRevision ?? null, account.permissions.clients, account.permissions.organization]);
   return <WorkspaceBody key={sessionKey} inventory={inventory} session={account} duty={duty}
     sessionRevision={sessionRevision} sessionExpiryWarning={sessionExpiryWarning} onLogout={onLogout} onRefresh={onRefresh} />;
 }

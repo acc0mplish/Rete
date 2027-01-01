@@ -1,0 +1,1104 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent } from "react";
+import type { ManagementSession } from "../contracts.ts";
+import { IconCheck, IconLock, IconShieldCheck, IconWarn } from "../../Icons.tsx";
+import { ConsoleError, useConsoleApi } from "./consoleApi.tsx";
+import {
+  CONSOLE_SETTINGS_EVENT, FRAME_SETTINGS_SOURCE, SHELL_DEFAULTS, normalizeSnapshot,
+  resolvedTheme, safeDestinationUrl, shellErrorText,
+  type ShellSettings, type ShellSnapshot, type LanguagePref, type ThemePref,
+} from "./FrameTools.tsx";
+import "./consoleAppearance.css";
+
+export type ConsoleAppearanceProps = {
+  readonly session: ManagementSession;
+  readonly ko: boolean;
+  readonly admin: boolean;
+  readonly blocked?: unknown;
+};
+
+type TabId = "theme" | "surface" | "typography" | "layout" | "security";
+type Phase = "loading" | "ready" | "error";
+type ErrorInfo = { readonly status: number; readonly code: string };
+type SavedKind = "save" | "reset" | null;
+
+type Choice<T extends string> = {
+  readonly id: T;
+  readonly ko: string;
+  readonly en: string;
+};
+
+const TABS: readonly { readonly id: TabId; readonly ko: string; readonly en: string }[] = [
+  { id: "theme", ko: "테마 · 색상", en: "Theme · Color" },
+  { id: "surface", ko: "표면 소재", en: "Surface" },
+  { id: "typography", ko: "글꼴 · 타이포", en: "Font · Typography" },
+  { id: "layout", ko: "밀도 · 모서리 · 모션", en: "Density · Radius · Motion" },
+  { id: "security", ko: "연결 · 보안", en: "Connection · Security" },
+];
+
+const DEFAULT_PRESET = {
+  id: "classic",
+  ko: "기본",
+  en: "Classic",
+  accent: "#2f6bff",
+  accent2: "#7cb8ff",
+  swatch: ["#2f6bff", "#7cb8ff", "#12305f"],
+} as const;
+
+const PRESETS: readonly {
+  readonly id: string;
+  readonly ko: string;
+  readonly en: string;
+  readonly accent: string;
+  readonly accent2: string;
+  readonly swatch: readonly string[];
+}[] = [
+  DEFAULT_PRESET,
+  { id: "royal", ko: "로열", en: "Royal", accent: "#7c3aed", accent2: "#c084fc", swatch: ["#7c3aed", "#c084fc", "#2e1065"] },
+  { id: "ink", ko: "잉크", en: "Ink", accent: "#1f2937", accent2: "#64748b", swatch: ["#1f2937", "#64748b", "#0b1120"] },
+  { id: "forest", ko: "포레스트", en: "Forest", accent: "#15803d", accent2: "#86efac", swatch: ["#15803d", "#86efac", "#14532d"] },
+  { id: "amber", ko: "앰버", en: "Amber", accent: "#b45309", accent2: "#fcd34d", swatch: ["#b45309", "#fcd34d", "#78350f"] },
+  { id: "mono", ko: "모노", en: "Mono", accent: "#52525b", accent2: "#d4d4d8", swatch: ["#52525b", "#d4d4d8", "#27272a"] },
+];
+
+const THEME_CHOICES: readonly Choice<ThemePref>[] = [
+  { id: "system", ko: "시스템", en: "System" },
+  { id: "light", ko: "라이트", en: "Light" },
+  { id: "dark", ko: "다크", en: "Dark" },
+];
+
+const LANGUAGE_CHOICES: readonly Choice<LanguagePref>[] = [
+  { id: "system", ko: "시스템", en: "System" },
+  { id: "ko", ko: "한국어", en: "Korean" },
+  { id: "en", ko: "English", en: "English" },
+];
+
+const SURFACE_CHOICES: readonly Choice<"solid" | "glass">[] = [
+  { id: "solid", ko: "단색", en: "Solid" },
+  { id: "glass", ko: "유리", en: "Glass" },
+];
+
+const FONT_CHOICES: readonly Choice<"system" | "sans" | "mono">[] = [
+  { id: "system", ko: "시스템", en: "System" },
+  { id: "sans", ko: "산세리프", en: "Sans serif" },
+  { id: "mono", ko: "모노스페이스", en: "Monospace" },
+];
+
+const DENSITY_CHOICES: readonly Choice<"compact" | "normal" | "comfortable">[] = [
+  { id: "compact", ko: "촘촘하게", en: "Compact" },
+  { id: "normal", ko: "보통", en: "Normal" },
+  { id: "comfortable", ko: "넉넉하게", en: "Comfortable" },
+];
+
+const RADIUS_CHOICES: readonly Choice<"square" | "normal" | "round">[] = [
+  { id: "square", ko: "각지게", en: "Square" },
+  { id: "normal", ko: "보통", en: "Normal" },
+  { id: "round", ko: "둥글게", en: "Round" },
+];
+
+const MOTION_CHOICES: readonly Choice<"system" | "reduced" | "full">[] = [
+  { id: "system", ko: "시스템", en: "System" },
+  { id: "reduced", ko: "최소화", en: "Reduced" },
+  { id: "full", ko: "전체", en: "Full" },
+];
+
+const IDLE_VALUES = [0, 5, 15, 30, 60] as const;
+
+function text(ko: boolean, korean: string, english: string): string {
+  return ko ? korean : english;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isAbort(error: unknown): boolean {
+  return isRecord(error) && error.name === "AbortError";
+}
+
+function toErrorInfo(error: unknown): ErrorInfo {
+  if (error instanceof ConsoleError) return { status: error.status, code: error.code };
+  return { status: 0, code: "network-error" };
+}
+
+function sameSettings(a: ShellSettings, b: ShellSettings): boolean {
+  return a.theme === b.theme && a.language === b.language && a.preset === b.preset &&
+    a.surface === b.surface && a.font === b.font && a.density === b.density &&
+    a.radius === b.radius && a.motion === b.motion && a.idleMinutes === b.idleMinutes;
+}
+
+function changedFields(next: ShellSettings, base: ShellSettings): Partial<ShellSettings> {
+  const patch: { -readonly [K in keyof ShellSettings]?: ShellSettings[K] } = {};
+  if (next.theme !== base.theme) patch.theme = next.theme;
+  if (next.language !== base.language) patch.language = next.language;
+  if (next.preset !== base.preset) patch.preset = next.preset;
+  if (next.surface !== base.surface) patch.surface = next.surface;
+  if (next.font !== base.font) patch.font = next.font;
+  if (next.density !== base.density) patch.density = next.density;
+  if (next.radius !== base.radius) patch.radius = next.radius;
+  if (next.motion !== base.motion) patch.motion = next.motion;
+  if (next.idleMinutes !== base.idleMinutes) patch.idleMinutes = next.idleMinutes;
+  return patch;
+}
+
+type SettingKey = keyof ShellSettings;
+type PendingIntent =
+  | { readonly kind: "save"; readonly keys: readonly SettingKey[] }
+  | { readonly kind: "reset"; readonly target: ShellSettings };
+
+const SETTING_KEYS: readonly SettingKey[] = [
+  "theme", "language", "preset", "surface", "font", "density", "radius", "motion", "idleMinutes",
+];
+
+function dirtyKeys(next: ShellSettings, base: ShellSettings): SettingKey[] {
+  const patch = changedFields(next, base);
+  return SETTING_KEYS.filter(key => Object.prototype.hasOwnProperty.call(patch, key));
+}
+
+function mergeSettings(base: ShellSettings, source: ShellSettings, keys: readonly SettingKey[]): ShellSettings {
+  return {
+    theme: keys.includes("theme") ? source.theme : base.theme,
+    language: keys.includes("language") ? source.language : base.language,
+    preset: keys.includes("preset") ? source.preset : base.preset,
+    surface: keys.includes("surface") ? source.surface : base.surface,
+    font: keys.includes("font") ? source.font : base.font,
+    density: keys.includes("density") ? source.density : base.density,
+    radius: keys.includes("radius") ? source.radius : base.radius,
+    motion: keys.includes("motion") ? source.motion : base.motion,
+    idleMinutes: keys.includes("idleMinutes") ? source.idleMinutes : base.idleMinutes,
+  };
+}
+
+function presetOf(id: string) {
+  return PRESETS.find(preset => preset.id === id) ?? DEFAULT_PRESET;
+}
+
+function choiceLabel(
+  choices: readonly { readonly id: string; readonly ko: string; readonly en: string }[],
+  id: string,
+  ko: boolean,
+): string {
+  const found = choices.find(choice => choice.id === id);
+  return found ? (ko ? found.ko : found.en) : id;
+}
+
+function prefersLight(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return true;
+  try {
+    return window.matchMedia("(prefers-color-scheme: light)").matches;
+  } catch {
+    return true;
+  }
+}
+
+function formatSyncedAt(value: string, ko: boolean): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  try {
+    return new Intl.DateTimeFormat(ko ? "ko-KR" : "en-US", {
+      dateStyle: "short", timeStyle: "medium",
+    }).format(date);
+  } catch {
+    return value;
+  }
+}
+
+function stringField(record: Record<string, unknown>, keys: readonly string[]): string | null {
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return null;
+}
+
+function logoutLockReason(blocked: unknown, loadError: ErrorInfo | null, ko: boolean): string | null {
+  const generic = text(ko, "서버에서 로그아웃이 잠겨 있습니다.", "Sign-out is locked by the server.");
+  if (typeof blocked === "string" && blocked.trim()) return blocked.trim();
+  if (isRecord(blocked)) {
+    const explicit = stringField(blocked, ["lockReason", "logoutLockReason", "lockedReason", "reason", "message"]);
+    const flagged = blocked.locked === true || blocked.blocked === true ||
+      blocked.logoutLocked === true || blocked.signOutLocked === true;
+    const statusText = stringField(blocked, ["code", "status", "state", "kind"]);
+    const statusLooksLocked = statusText !== null && /lock|sign[-_ ]?out|logout|block|denied/i.test(statusText);
+    if (flagged || statusLooksLocked) return explicit ?? statusText ?? generic;
+  }
+  if (loadError && (loadError.status === 423 || /lock|sign[-_ ]?out|logout|block/i.test(loadError.code))) {
+    return loadError.status > 0 ? `${loadError.code} (${loadError.status})` : loadError.code;
+  }
+  return null;
+}
+
+function SegmentedControl<T extends string>({
+  label, value, options, onChange, disabled, testId,
+}: {
+  readonly label: string;
+  readonly value: string;
+  readonly options: readonly { readonly id: T; readonly label: string }[];
+  readonly onChange: (value: T) => void;
+  readonly disabled: boolean;
+  readonly testId?: string;
+}) {
+  return (
+    <div className="rc-ap-field" data-testid={testId}>
+      <span className="rc-ap-field__label">{label}</span>
+      <div className="rc-ap-seg" role="group" aria-label={label}>
+        {options.map(option => (
+          <button
+            key={option.id}
+            type="button"
+            className="rc-ap-seg__btn"
+            aria-pressed={value === option.id}
+            disabled={disabled}
+            onClick={() => onChange(option.id)}
+          >
+            {option.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function PresetGrid({
+  value, onChange, disabled, ko,
+}: {
+  readonly value: string;
+  readonly onChange: (value: string) => void;
+  readonly disabled: boolean;
+  readonly ko: boolean;
+}) {
+  return (
+    <fieldset className="rc-ap-fieldset" disabled={disabled}>
+      <legend>{text(ko, "테마 프리셋", "Theme preset")}</legend>
+      <div className="rc-ap-presets" role="group" aria-label={text(ko, "테마 프리셋", "Theme preset")}>
+        {PRESETS.map(preset => {
+          const selected = preset.id === value;
+          return (
+            <button
+              key={preset.id}
+              type="button"
+              className="rc-ap-preset"
+              aria-pressed={selected}
+              disabled={disabled}
+              data-testid={`console-preset-${preset.id}`}
+              onClick={() => onChange(preset.id)}
+            >
+              <span className="rc-ap-preset__swatch" aria-hidden="true">
+                {preset.swatch.map((color, index) => (
+                  <span key={`${preset.id}-${index}`} style={{ background: color }} />
+                ))}
+              </span>
+              <span className="rc-ap-preset__name">{ko ? preset.ko : preset.en}</span>
+              {selected && <IconCheck size={14} />}
+            </button>
+          );
+        })}
+      </div>
+    </fieldset>
+  );
+}
+
+function PreviewStrip({
+  settings, systemLight, ko,
+}: {
+  readonly settings: ShellSettings;
+  readonly systemLight: boolean;
+  readonly ko: boolean;
+}) {
+  const preset = presetOf(settings.preset);
+  const theme = resolvedTheme(settings.theme, systemLight);
+  const chips = [
+    ko ? preset.ko : preset.en,
+    choiceLabel(THEME_CHOICES, settings.theme, ko),
+    choiceLabel(SURFACE_CHOICES, settings.surface, ko),
+    choiceLabel(FONT_CHOICES, settings.font, ko),
+    choiceLabel(DENSITY_CHOICES, settings.density, ko),
+    choiceLabel(RADIUS_CHOICES, settings.radius, ko),
+  ];
+  return (
+    <section
+      className="rc-ap-preview"
+      aria-label={text(ko, "환경 미리 보기", "Appearance preview")}
+      data-testid="console-appearance-preview"
+      data-preview-theme={theme}
+      data-preview-surface={settings.surface}
+      data-preview-font={settings.font}
+      data-preview-density={settings.density}
+      data-preview-radius={settings.radius}
+      data-preview-motion={settings.motion}
+      style={{ "--rc-ap-accent": preset.accent, "--rc-ap-accent-2": preset.accent2 } as CSSProperties}
+    >
+      <div className="rc-ap-preview__highlight" aria-hidden="true" />
+      <div className="rc-ap-preview__top">
+        <span className="rc-ap-preview__badge">{text(ko, "미리 보기", "Preview")}</span>
+        <span className="rc-ap-preview__hint">
+          {text(ko, "샘플 세션 카드 — 실제 계정 정보 없음", "Sample session card — no real account data")}
+        </span>
+      </div>
+      <div className="rc-ap-preview__card">
+        <span className="rc-ap-preview__avatar" aria-hidden="true">S</span>
+        <div className="rc-ap-preview__body">
+          <strong>{text(ko, "샘플 세션", "Sample session")}</strong>
+          <p>
+            {text(
+              ko,
+              "선택한 테마와 표면, 글꼴, 간격이 실시간으로 반영됩니다.",
+              "Theme, surface, type and spacing update live.",
+            )}
+          </p>
+          <div className="rc-ap-preview__chips">
+            {chips.map((chip, index) => <span key={`${index}-${chip}`}>{chip}</span>)}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function SecurityTab({
+  session, snapshot, blocked, loadError, ko, disabled, admin, idleMinutes, onIdleMinutes,
+}: {
+  readonly session: ManagementSession;
+  readonly snapshot: ShellSnapshot | null;
+  readonly blocked: unknown;
+  readonly loadError: ErrorInfo | null;
+  readonly ko: boolean;
+  readonly disabled: boolean;
+  readonly admin: boolean;
+  readonly idleMinutes: number;
+  readonly onIdleMinutes: (value: number) => void;
+}) {
+  const sites = session.scope.sites;
+  const groups = session.scope.groups;
+  const systems = session.scope.os;
+  const lockReason = logoutLockReason(blocked, loadError, ko);
+  const relayAvailable = admin && session.principal.role === "admin";
+
+  const destinationRows: Array<{ readonly key: string; readonly label: string; readonly href: string }> = [];
+  if (snapshot) {
+    const sources: ReadonlyArray<{ readonly key: "app" | "web" | "support" | "customer"; readonly ko: string; readonly en: string }> = [
+      { key: "app", ko: "앱", en: "App" },
+      { key: "web", ko: "웹 제어기", en: "Web controller" },
+      { key: "support", ko: "지원 포털", en: "Support portal" },
+      { key: "customer", ko: "고객 앱", en: "Customer app" },
+    ];
+    for (const source of sources) {
+      const href = safeDestinationUrl(snapshot.destinations[source.key]);
+      if (href) destinationRows.push({ key: source.key, label: text(ko, source.ko, source.en), href });
+    }
+  }
+
+  return (
+    <div className="rc-ap-security">
+      <div className="rc-ap-security__head">
+        <IconShieldCheck size={16} />
+        <h3>{text(ko, "세션 및 연결", "Session and connection")}</h3>
+      </div>
+      <dl className="rc-ap-facts">
+        <div>
+          <dt>{text(ko, "조직", "Organization")}</dt>
+          <dd>{session.organization.label} <code>{session.organization.id}</code></dd>
+        </div>
+        <div>
+          <dt>{text(ko, "계정", "Account")}</dt>
+          <dd>{session.principal.label} <code>{session.principal.id}</code></dd>
+        </div>
+        <div>
+          <dt>{text(ko, "세션 범위", "Session scope")}</dt>
+          <dd>
+            <ul className="rc-ap-scope">
+              <li>
+                <span>{text(ko, `사업장 (${sites.length})`, `Sites (${sites.length})`)}</span>
+                {sites.length === 0
+                  ? <span className="rc-ap-muted">{text(ko, "없음", "None")}</span>
+                  : sites.map(site => <code key={site.id}>{site.id}</code>)}
+              </li>
+              <li>
+                <span>{text(ko, `그룹 (${groups.length})`, `Groups (${groups.length})`)}</span>
+                {groups.length === 0
+                  ? <span className="rc-ap-muted">{text(ko, "없음", "None")}</span>
+                  : groups.map(group => <code key={`${group.siteId}:${group.id}`}>{group.id}</code>)}
+              </li>
+              <li>
+                <span>{text(ko, `운영체제 (${systems.length})`, `Operating systems (${systems.length})`)}</span>
+                {systems.length === 0
+                  ? <span className="rc-ap-muted">{text(ko, "없음", "None")}</span>
+                  : systems.map(system => <code key={system.id}>{system.id}</code>)}
+              </li>
+              <li>
+                <span>{text(ko, "범위 리비전", "Scope revision")}</span>
+                <code>{session.scopeRevision}</code>
+              </li>
+            </ul>
+          </dd>
+        </div>
+        <div>
+          <dt>{text(ko, "동기화 시각", "Synced at")}</dt>
+          <dd><time dateTime={session.syncedAt}>{formatSyncedAt(session.syncedAt, ko)}</time></dd>
+        </div>
+        <div>
+          <dt>{text(ko, "릴레이 데이터", "Relay data")}</dt>
+          <dd>
+            {relayAvailable ? (
+              <a className="rc-ap-link" href="#/console/webhooks" data-testid="console-relay-link">
+                {text(ko, "최신 릴레이 데이터 보기", "Open latest relay data")}
+              </a>
+            ) : (
+              <span className="rc-ap-muted">
+                {lockReason ?? text(ko, "관리자 권한이 필요합니다.", "Administrator access required.")}
+              </span>
+            )}
+          </dd>
+        </div>
+        <div>
+          <dt>{text(ko, "연결 대상", "Connected targets")}</dt>
+          <dd>
+            {snapshot === null ? (
+              <span className="rc-ap-muted">
+                {loadError
+                  ? shellErrorText(loadError, ko)
+                  : text(ko, "셸 정보를 불러오는 중입니다.", "Loading shell information.")}
+              </span>
+            ) : destinationRows.length === 0 ? (
+              <span className="rc-ap-muted">{text(ko, "연결된 대상 링크가 없습니다.", "No destination links available.")}</span>
+            ) : (
+              <ul className="rc-ap-links">
+                {destinationRows.map(row => (
+                  <li key={row.key}><a className="rc-ap-link" href={row.href}>{row.label}</a></li>
+                ))}
+              </ul>
+            )}
+          </dd>
+        </div>
+        <div>
+          <dt>{text(ko, "로그아웃 잠금", "Sign-out lock")}</dt>
+          <dd>
+            {lockReason ? (
+              <span className="rc-ap-warn"><IconLock size={14} /> {lockReason}</span>
+            ) : (
+              <span className="rc-ap-muted">
+                {text(ko, "이 세션에 보고된 서버 로그아웃 잠금이 없습니다.", "No server sign-out lock reported for this session.")}
+              </span>
+            )}
+          </dd>
+        </div>
+      </dl>
+      <div className="rc-ap-field">
+        <span className="rc-ap-field__label">{text(ko, "유휴 시 자동 잠금", "Idle sign-out")}</span>
+        <div className="rc-ap-seg" role="group" aria-label={text(ko, "유휴 시 자동 잠금", "Idle sign-out")}>
+          {IDLE_VALUES.map(value => (
+            <button
+              key={value}
+              type="button"
+              className="rc-ap-seg__btn"
+              aria-pressed={idleMinutes === value}
+              disabled={disabled}
+              onClick={() => onIdleMinutes(value)}
+            >
+              {value === 0 ? text(ko, "사용 안 함", "Off") : text(ko, `${value}분`, `${value} min`)}
+            </button>
+          ))}
+        </div>
+        <p className="rc-ap-note">
+          {text(ko, "지정한 유휴 시간이 지나면 콘솔 세션을 잠급니다.", "Locks the console session after the selected idle time.")}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+export function ConsoleAppearance({ session, ko, admin, blocked }: ConsoleAppearanceProps) {
+  const api = useConsoleApi();
+  const [phase, setPhase] = useState<Phase>("loading");
+  const [snapshot, setSnapshot] = useState<ShellSnapshot | null>(null);
+  const [draft, setDraft] = useState<ShellSettings>(SHELL_DEFAULTS);
+  const [loadError, setLoadError] = useState<ErrorInfo | null>(null);
+  const [saveError, setSaveError] = useState<ErrorInfo | null>(null);
+  const [conflict, setConflict] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [savedKind, setSavedKind] = useState<SavedKind>(null);
+  const [externalNotice, setExternalNotice] = useState(false);
+  const [tab, setTab] = useState<TabId>("theme");
+  const [systemLight, setSystemLight] = useState<boolean>(prefersLight);
+
+  const sessionKey = `${session.organization.id}\u0000${session.principal.id}`;
+  const requestRef = useRef(0);
+  const savingRef = useRef(false);
+  const snapshotRef = useRef<ShellSnapshot | null>(null);
+  const draftRef = useRef<ShellSettings>(SHELL_DEFAULTS);
+  const pendingRef = useRef<PendingIntent | null>(null);
+  const conflictRefreshedRef = useRef(false);
+  snapshotRef.current = snapshot;
+  draftRef.current = draft;
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    let media: MediaQueryList;
+    try {
+      media = window.matchMedia("(prefers-color-scheme: light)");
+    } catch {
+      return;
+    }
+    const onChange = () => setSystemLight(media.matches);
+    onChange();
+    media.addEventListener("change", onChange);
+    return () => media.removeEventListener("change", onChange);
+  }, []);
+
+  const load = useCallback(async (initial: boolean) => {
+    const id = ++requestRef.current;
+    pendingRef.current = null;
+    conflictRefreshedRef.current = false;
+    if (initial) {
+      setPhase("loading");
+      setLoadError(null);
+      setSaveError(null);
+      setConflict(false);
+      setSavedKind(null);
+    }
+    try {
+      const raw = await api<unknown>("shell.read", {});
+      if (id !== requestRef.current) return;
+      const next = normalizeSnapshot(raw);
+      if (!next) {
+        setLoadError({ status: 502, code: "invalid_response" });
+        if (initial || snapshotRef.current === null) setPhase("error");
+        return;
+      }
+      snapshotRef.current = next;
+      draftRef.current = next.settings;
+      setSnapshot(next);
+      setDraft(next.settings);
+      setPhase("ready");
+      setLoadError(null);
+      setExternalNotice(false);
+      setSavedKind(null);
+      setSaveError(null);
+      setConflict(false);
+    } catch (error) {
+      if (id !== requestRef.current || isAbort(error)) return;
+      const info = toErrorInfo(error);
+      if (info.status === 401) {
+        pendingRef.current = null;
+        conflictRefreshedRef.current = false;
+      }
+      setLoadError(info);
+      if (initial || snapshotRef.current === null) setPhase("error");
+    }
+  }, [api]);
+
+  useEffect(() => {
+    pendingRef.current = null;
+    conflictRefreshedRef.current = false;
+    savingRef.current = false;
+    setSaving(false);
+    void load(true);
+    return () => {
+      requestRef.current += 1;
+      pendingRef.current = null;
+      conflictRefreshedRef.current = false;
+    };
+  }, [load, sessionKey]);
+
+  useEffect(() => {
+    const onSettings = (event: Event) => {
+      const detail = (event as CustomEvent<unknown>).detail;
+      if (isRecord(detail) && detail.source === "appearance") return;
+      if (isRecord(detail) && detail.source === FRAME_SETTINGS_SOURCE) {
+        const next = normalizeSnapshot(detail.snapshot);
+        if (next) {
+          const previous = snapshotRef.current;
+          const keys = previous ? dirtyKeys(draftRef.current, previous.settings) : [];
+          snapshotRef.current = next;
+          setSnapshot(next);
+          setPhase("ready");
+          setLoadError(null);
+          setSaveError(null);
+          setConflict(false);
+          setSavedKind(null);
+          conflictRefreshedRef.current = false;
+          if (keys.length === 0) {
+            draftRef.current = next.settings;
+            setDraft(next.settings);
+            setExternalNotice(false);
+          } else {
+            const merged = mergeSettings(next.settings, draftRef.current, keys);
+            draftRef.current = merged;
+            setDraft(merged);
+            setExternalNotice(true);
+          }
+          return;
+        }
+      }
+      void load(false);
+    };
+    window.addEventListener(CONSOLE_SETTINGS_EVENT, onSettings);
+    return () => window.removeEventListener(CONSOLE_SETTINGS_EVENT, onSettings);
+  }, [load]);
+
+  const dirty = snapshot !== null && !sameSettings(snapshot.settings, draft);
+  const disabled = phase === "loading" || saving || snapshot === null;
+  const unsupported = loadError !== null &&
+    (loadError.status === 404 || loadError.status === 405 || loadError.status === 501);
+  const canReset = !disabled && !sameSettings(draft, SHELL_DEFAULTS);
+
+  function update<K extends keyof ShellSettings>(key: K, value: ShellSettings[K]): void {
+    const next = { ...draftRef.current, [key]: value };
+    draftRef.current = next;
+    pendingRef.current = null;
+    conflictRefreshedRef.current = false;
+    setDraft(next);
+    setSavedKind(null);
+    setSaveError(null);
+    setConflict(false);
+  }
+
+  const handleFailure = useCallback(async (error: unknown) => {
+    if (isAbort(error)) return;
+    const info = toErrorInfo(error);
+    if (info.status === 401) {
+      pendingRef.current = null;
+      conflictRefreshedRef.current = false;
+    }
+    const isConflict = info.status === 409 || info.code === "conflict" || info.code === "revision-conflict";
+    if (!isConflict) {
+      setSaveError(info);
+      setConflict(false);
+      setSavedKind(null);
+      return;
+    }
+    setSaveError(info);
+    setConflict(true);
+    setSavedKind(null);
+    const previous = snapshotRef.current;
+    const keys = previous ? dirtyKeys(draftRef.current, previous.settings) : [];
+    try {
+      const raw = await api<unknown>("shell.read", {});
+      const latest = normalizeSnapshot(raw);
+      if (!latest) throw new ConsoleError(502, "invalid_response");
+      snapshotRef.current = latest;
+      setSnapshot(latest);
+      setPhase("ready");
+      setLoadError(null);
+      const merged = keys.length > 0
+        ? mergeSettings(latest.settings, draftRef.current, keys)
+        : latest.settings;
+      draftRef.current = merged;
+      setDraft(merged);
+      conflictRefreshedRef.current = true;
+      setSaveError(info);
+      setConflict(true);
+      setSavedKind(null);
+    } catch (readError) {
+      if (isAbort(readError)) return;
+      conflictRefreshedRef.current = false;
+      const readInfo = toErrorInfo(readError);
+      if (readInfo.status === 401) pendingRef.current = null;
+      setSaveError(readInfo);
+      setConflict(true);
+      setSavedKind(null);
+    }
+  }, [api]);
+
+  const performSave = useCallback(async (
+    base: ShellSnapshot,
+    target: ShellSettings,
+    kind: Exclude<SavedKind, null>,
+  ) => {
+    const patch = changedFields(target, base.settings);
+    if (Object.keys(patch).length === 0) {
+      draftRef.current = base.settings;
+      pendingRef.current = null;
+      conflictRefreshedRef.current = false;
+      setDraft(base.settings);
+      if (kind === "reset") setSavedKind("reset");
+      return;
+    }
+    const raw = await api<unknown>("shell.save", { revision: base.revision, settings: patch });
+    const next = normalizeSnapshot(raw);
+    if (!next) throw new ConsoleError(502, "invalid_response");
+    snapshotRef.current = next;
+    draftRef.current = next.settings;
+    pendingRef.current = null;
+    conflictRefreshedRef.current = false;
+    setSnapshot(next);
+    setDraft(next.settings);
+    setSavedKind(kind);
+    setExternalNotice(false);
+    setSaveError(null);
+    setConflict(false);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent(CONSOLE_SETTINGS_EVENT, {
+        detail: { source: "appearance" },
+      }));
+    }
+  }, [api]);
+
+  const run = useCallback(async (target: ShellSettings, kind: "save" | "reset") => {
+    const base = snapshotRef.current;
+    if (!base || savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
+    setSaveError(null);
+    setConflict(false);
+    setSavedKind(null);
+    conflictRefreshedRef.current = false;
+    let sendTarget = target;
+    if (kind === "reset") {
+      pendingRef.current = { kind: "reset", target };
+    } else {
+      const keys = dirtyKeys(draftRef.current, base.settings);
+      pendingRef.current = { kind: "save", keys };
+      sendTarget = mergeSettings(base.settings, draftRef.current, keys);
+    }
+    try {
+      await performSave(base, sendTarget, kind);
+    } catch (error) {
+      await handleFailure(error);
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  }, [performSave, handleFailure]);
+
+  const retry = useCallback(async () => {
+    if (savingRef.current) return;
+    const current = snapshotRef.current;
+    if (!current) return;
+    savingRef.current = true;
+    setSaving(true);
+    setSaveError(null);
+    setSavedKind(null);
+    try {
+      const pending = pendingRef.current;
+      let base = current;
+      const preserveKeys = pending?.kind === "save"
+        ? pending.keys
+        : dirtyKeys(draftRef.current, current.settings);
+      if (!conflictRefreshedRef.current) {
+        const raw = await api<unknown>("shell.read", {});
+        const latest = normalizeSnapshot(raw);
+        if (!latest) throw new ConsoleError(502, "invalid_response");
+        snapshotRef.current = latest;
+        setSnapshot(latest);
+        setPhase("ready");
+        setLoadError(null);
+        base = latest;
+        const merged = preserveKeys.length > 0
+          ? mergeSettings(latest.settings, draftRef.current, preserveKeys)
+          : latest.settings;
+        draftRef.current = merged;
+        setDraft(merged);
+      }
+      conflictRefreshedRef.current = false;
+      setConflict(false);
+      if (pending?.kind === "reset") {
+        await performSave(base, pending.target, "reset");
+      } else {
+        const keys = pending?.kind === "save"
+          ? pending.keys
+          : dirtyKeys(draftRef.current, base.settings);
+        const target = mergeSettings(base.settings, draftRef.current, keys);
+        await performSave(base, target, "save");
+      }
+    } catch (error) {
+      await handleFailure(error);
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  }, [api, performSave, handleFailure]);
+
+  const onTabKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const index = TABS.findIndex(item => item.id === tab);
+    let nextIndex = index;
+    if (event.key === "ArrowRight") nextIndex = (index + 1) % TABS.length;
+    else if (event.key === "ArrowLeft") nextIndex = (index - 1 + TABS.length) % TABS.length;
+    else if (event.key === "Home") nextIndex = 0;
+    else if (event.key === "End") nextIndex = TABS.length - 1;
+    else return;
+    event.preventDefault();
+    const next = TABS[nextIndex];
+    if (!next) return;
+    setTab(next.id);
+    if (typeof document !== "undefined") {
+      document.getElementById(`rc-ap-tab-${next.id}`)?.focus();
+    }
+  };
+
+  const statusText = saving
+    ? text(ko, "저장 중…", "Saving…")
+    : dirty
+      ? text(ko, "저장되지 않은 변경 사항이 있습니다.", "You have unsaved changes.")
+      : savedKind === "reset"
+        ? text(ko, "기본값으로 초기화되었습니다.", "Reset to defaults.")
+        : savedKind === "save"
+          ? text(ko, "저장되었습니다.", "Saved.")
+          : unsupported || phase === "error"
+            ? text(ko, "셸 서비스를 사용할 수 없습니다.", "Shell service unavailable.")
+            : text(ko, "변경 사항이 없습니다.", "No changes.");
+
+  return (
+    <section className="rc-ap" aria-labelledby="rc-ap-title" data-testid="console-appearance">
+      <header className="rc-ap-head">
+        <div className="rc-ap-head__text">
+          <h1 id="rc-ap-title">{text(ko, "콘솔 환경 설정", "Console appearance")}</h1>
+          <p>
+            {text(
+              ko,
+              "테마, 표면, 글꼴과 화면 밀도를 조직 세션에 맞게 조정합니다.",
+              "Tune theme, surface, type and spacing for your organization session.",
+            )}
+          </p>
+        </div>
+        <button
+          type="button"
+          className="rc-ap-btn rc-ap-btn--ghost"
+          onClick={() => void run(SHELL_DEFAULTS, "reset")}
+          disabled={!canReset}
+          data-testid="console-appearance-reset"
+        >
+          {text(ko, "기본값으로 초기화", "Reset to defaults")}
+        </button>
+      </header>
+
+      {phase === "loading" && (
+        <div className="rc-ap-banner rc-ap-banner--info" role="status" data-testid="console-appearance-loading">
+          <span className="rc-ap-spinner" aria-hidden="true" />
+          {text(ko, "콘솔 환경 설정을 불러오는 중입니다…", "Loading console appearance…")}
+        </div>
+      )}
+
+      {loadError && (
+        <div className="rc-ap-banner rc-ap-banner--error" role="alert" data-testid="console-appearance-load-error">
+          <IconWarn size={15} />
+          <span>{shellErrorText(loadError, ko)}</span>
+          {phase !== "loading" && (
+            <button type="button" className="rc-ap-btn rc-ap-btn--small" onClick={() => void load(true)} disabled={saving}>
+              {text(ko, "다시 시도", "Retry")}
+            </button>
+          )}
+        </div>
+      )}
+
+      {conflict && (
+        <div className="rc-ap-banner rc-ap-banner--warn" role="alert" data-testid="console-appearance-conflict">
+          <IconWarn size={15} />
+          <span>
+            {text(
+              ko,
+              "다른 화면에서 설정이 변경되었습니다. 최신 설정을 불러오거나 다시 시도하세요.",
+              "Settings changed elsewhere. Load the latest settings or try again.",
+            )}
+          </span>
+          <span className="rc-ap-banner__actions">
+            <button type="button" className="rc-ap-btn rc-ap-btn--small" onClick={() => void load(true)} disabled={saving}>
+              {text(ko, "최신 설정 불러오기", "Load latest")}
+            </button>
+            <button type="button" className="rc-ap-btn rc-ap-btn--small" onClick={() => void retry()} disabled={saving}>
+              {text(ko, "다시 시도", "Retry")}
+            </button>
+          </span>
+        </div>
+      )}
+
+      {saveError && !conflict && (
+        <div className="rc-ap-banner rc-ap-banner--error" role="alert" data-testid="console-appearance-save-error">
+          <IconWarn size={15} />
+          <span>{shellErrorText(saveError, ko)}</span>
+          {snapshot !== null && (
+            <button type="button" className="rc-ap-btn rc-ap-btn--small" onClick={() => void retry()} disabled={saving}>
+              {text(ko, "다시 시도", "Retry")}
+            </button>
+          )}
+        </div>
+      )}
+
+      {externalNotice && (
+        <div className="rc-ap-banner rc-ap-banner--info" role="status" data-testid="console-appearance-external">
+          <span>
+            {text(
+              ko,
+              "다른 화면에서 설정이 변경되었습니다. 저장하면 현재 편집 내용이 적용됩니다.",
+              "Settings changed elsewhere. Saving applies your current edits.",
+            )}
+          </span>
+          <button type="button" className="rc-ap-btn rc-ap-btn--small" onClick={() => void load(true)} disabled={saving}>
+            {text(ko, "최신 설정 불러오기", "Load latest")}
+          </button>
+        </div>
+      )}
+
+      {savedKind !== null && !dirty && (
+        <div className="rc-ap-banner rc-ap-banner--success" role="status" data-testid="console-appearance-saved">
+          <IconCheck size={15} />
+          <span>
+            {savedKind === "reset"
+              ? text(ko, "기본값으로 초기화되었습니다.", "Reset to defaults.")
+              : text(ko, "저장되었습니다.", "Saved.")}
+          </span>
+        </div>
+      )}
+
+      <PreviewStrip settings={draft} systemLight={systemLight} ko={ko} />
+
+      <div className="rc-ap-tabs" role="tablist" aria-label={text(ko, "환경 설정 항목", "Appearance sections")} onKeyDown={onTabKeyDown}>
+        {TABS.map(item => (
+          <button
+            key={item.id}
+            id={`rc-ap-tab-${item.id}`}
+            type="button"
+            role="tab"
+            className="rc-ap-tabs__tab"
+            aria-selected={tab === item.id}
+            aria-controls={`rc-ap-panel-${item.id}`}
+            tabIndex={tab === item.id ? 0 : -1}
+            onClick={() => setTab(item.id)}
+          >
+            {ko ? item.ko : item.en}
+          </button>
+        ))}
+      </div>
+
+      <div
+        id={`rc-ap-panel-${tab}`}
+        className="rc-ap-panel"
+        role="tabpanel"
+        aria-labelledby={`rc-ap-tab-${tab}`}
+        tabIndex={0}
+      >
+        {tab === "theme" && (
+          <div className="rc-ap-tab-body">
+            <PresetGrid value={draft.preset} onChange={value => update("preset", value)} disabled={disabled} ko={ko} />
+            <SegmentedControl
+              label={text(ko, "화면 테마", "Color theme")}
+              value={draft.theme}
+              options={THEME_CHOICES.map(choice => ({ id: choice.id, label: ko ? choice.ko : choice.en }))}
+              onChange={value => update("theme", value)}
+              disabled={disabled}
+              testId="console-theme-mode"
+            />
+            <p className="rc-ap-note">
+              {text(
+                ko,
+                "시스템 테마는 운영체제의 라이트/다크 설정을 따릅니다.",
+                "System theme follows your operating system light or dark setting.",
+              )}
+            </p>
+          </div>
+        )}
+
+        {tab === "surface" && (
+          <div className="rc-ap-tab-body">
+            <SegmentedControl
+              label={text(ko, "표면 소재", "Surface material")}
+              value={draft.surface}
+              options={SURFACE_CHOICES.map(choice => ({ id: choice.id, label: ko ? choice.ko : choice.en }))}
+              onChange={value => update("surface", value)}
+              disabled={disabled}
+              testId="console-surface-mode"
+            />
+            <p className="rc-ap-note">
+              {text(
+                ko,
+                "단색은 불투명 패널을, 유리는 반투명 유리 표면을 사용합니다.",
+                "Solid uses opaque panels; Glass uses a translucent glass surface.",
+              )}
+            </p>
+          </div>
+        )}
+
+        {tab === "typography" && (
+          <div className="rc-ap-tab-body">
+            <SegmentedControl
+              label={text(ko, "글꼴", "Font")}
+              value={draft.font}
+              options={FONT_CHOICES.map(choice => ({ id: choice.id, label: ko ? choice.ko : choice.en }))}
+              onChange={value => update("font", value)}
+              disabled={disabled}
+              testId="console-font"
+            />
+            <SegmentedControl
+              label={text(ko, "표시 언어", "Interface language")}
+              value={draft.language}
+              options={LANGUAGE_CHOICES.map(choice => ({ id: choice.id, label: ko ? choice.ko : choice.en }))}
+              onChange={value => update("language", value)}
+              disabled={disabled}
+              testId="console-language"
+            />
+            <p className="rc-ap-note">
+              {text(
+                ko,
+                "표시 언어는 콘솔 프레임에 저장되며 시스템은 브라우저 언어를 따릅니다.",
+                "The interface language is saved to the console frame; System follows the browser language.",
+              )}
+            </p>
+          </div>
+        )}
+
+        {tab === "layout" && (
+          <div className="rc-ap-tab-body">
+            <SegmentedControl
+              label={text(ko, "밀도", "Density")}
+              value={draft.density}
+              options={DENSITY_CHOICES.map(choice => ({ id: choice.id, label: ko ? choice.ko : choice.en }))}
+              onChange={value => update("density", value)}
+              disabled={disabled}
+              testId="console-density"
+            />
+            <SegmentedControl
+              label={text(ko, "모서리", "Corner radius")}
+              value={draft.radius}
+              options={RADIUS_CHOICES.map(choice => ({ id: choice.id, label: ko ? choice.ko : choice.en }))}
+              onChange={value => update("radius", value)}
+              disabled={disabled}
+              testId="console-radius"
+            />
+            <SegmentedControl
+              label={text(ko, "모션", "Motion")}
+              value={draft.motion}
+              options={MOTION_CHOICES.map(choice => ({ id: choice.id, label: ko ? choice.ko : choice.en }))}
+              onChange={value => update("motion", value)}
+              disabled={disabled}
+              testId="console-motion"
+            />
+            <p className="rc-ap-note">
+              {text(
+                ko,
+                "모션 '시스템'은 운영체제의 동작 줄이기 설정을 따릅니다.",
+                "Motion System follows your operating system reduce-motion setting.",
+              )}
+            </p>
+          </div>
+        )}
+
+        {tab === "security" && (
+          <SecurityTab
+            session={session}
+            snapshot={snapshot}
+            blocked={blocked}
+            loadError={loadError}
+            ko={ko}
+            disabled={disabled}
+            admin={admin}
+            idleMinutes={draft.idleMinutes}
+            onIdleMinutes={value => update("idleMinutes", value)}
+          />
+        )}
+      </div>
+
+      <footer className="rc-ap-foot">
+        <div className="rc-ap-foot__status" role="status" aria-live="polite">{statusText}</div>
+        <button
+          type="button"
+          className="rc-ap-btn rc-ap-btn--primary"
+          onClick={() => void run(draftRef.current, "save")}
+          disabled={disabled || !dirty}
+          data-testid="console-appearance-save"
+        >
+          {saving ? text(ko, "저장 중…", "Saving…") : text(ko, "저장", "Save")}
+        </button>
+      </footer>
+    </section>
+  );
+}

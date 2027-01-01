@@ -30,6 +30,10 @@ import { authorizedMember, TRUST_ROLLOUT_PATH, trustRolloutRoute } from './serve
 import { createOrganizationRecovery, mountOrganizationRecovery, parseOrganizationRecovery } from './server/organization-recovery.mjs';
 import { createSupportPortals, createSupportRoutes } from './server/ticket-routes.mjs';
 import { openTicketStore } from './server/ticket-store.mjs';
+import { CONSOLE_PATH, CONSOLE_TELEMETRY_PATH, openConsoleGateway } from './console/gateway.mjs';
+import { createAttentionReader } from './console/attention-reader.mjs';
+import { ingestTelemetry } from './console/telemetry.mjs';
+import { deviceConsent } from './console/connections.mjs';
 
 const API = '/api/management';
 
@@ -282,13 +286,66 @@ async function watchBatchRoute(auth, registry, origin, req, res, path) {
     : registry.startWatchBatch(member, body));
 }
 
-function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimit, softwareReader, detailRoute) {
+function existingAdmin(session) {
+  return session?.principal?.role === 'admin' && session?.permissions?.organization === true;
+}
+
+function hasReportsGrant(grants) {
+  return Array.isArray(grants) && grants.includes('reports');
+}
+
+function dutyAllows(path, method, role, grants, admin) {
+  if (role !== 'employee' && role !== 'delegate') return true;
+  if (admin) return true;
+  if (path === `${API}/me` || path === CONSOLE_PATH) return true;
+  if (role !== 'delegate' || method !== 'GET' || !hasReportsGrant(grants)) return false;
+  const clients = `${API}/clients`;
+  if (path === clients) return true;
+  return path.startsWith(`${clients}/`) && validId(path.slice(clients.length + 1));
+}
+
+function dutyAllowsRoute(path, method, session) {
+  return dutyAllows(path, method, session?.duty?.role, session?.duty?.grants, existingAdmin(session));
+}
+
+function dutyAllowsAuthority(path, method, authority) {
+  return dutyAllows(path, method, authority?.role, authority?.grants, authority?.role === 'admin');
+}
+
+function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimit, softwareReader, detailRoute,
+  consoleGateway) {
   const enrollmentCodes = enrollmentCodeRoutes(registry, origin, enrollmentLimit,
     req => authorizedMember(auth, registry, req, true), auth);
   return async (req, res, { path, params }) => {
+    if (REPORT_COMMANDS.has(path)) return rejectRequest(res, 404, 'not-found');
+    let guardRead = false;
+    let guardMember = null;
+    let guardSession = null;
+    const managementPath = path === API || path.startsWith(`${API}/`);
+    if (managementPath && !serviceRoutes.has(path) && hasServiceBearer(req)) {
+      return rejectRequest(res, 401, 'unauthenticated');
+    }
+    const dutyRestricted = managementPath && req.method !== 'OPTIONS' &&
+      path !== `${API}/me` && path !== CONSOLE_PATH && !serviceRoutes.has(path);
+    if (dutyRestricted) {
+      guardRead = true;
+      guardMember = auth.member(req);
+      if (guardMember) {
+        if (typeof registry.consoleAuthority === 'function') {
+          if (!dutyAllowsAuthority(path, req.method, registry.consoleAuthority(guardMember))) {
+            return fail(res, 403, 'forbidden');
+          }
+        } else if (typeof registry.me === 'function') {
+          guardSession = registry.me(guardMember);
+          if (!dutyAllowsRoute(path, req.method, guardSession)) {
+            return fail(res, 403, 'forbidden');
+          }
+        }
+      }
+    }
+    if (path === CONSOLE_PATH) return consoleGateway.route(req, res);
     const enrollmentRoute = enrollmentCodes(path);
     if (enrollmentRoute) return enrollmentRoute(req, res);
-    if (REPORT_COMMANDS.has(path)) return rejectRequest(res, 404, 'not-found');
     const queryRoute = browserQueryRouteFor(path);
     if (queryRoute) return queryRoute(auth, registry, origin, req, res, path, softwareReader);
     const serviceRoute = serviceRoutes.get(path);
@@ -299,9 +356,6 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
     const holdRoute = enrollmentHoldRouteFor(path);
     if (holdRoute) return holdRoute(registry, () => authorizedMember(auth, registry, req, true),
       req, res, origin, auth);
-    if ((path === API || path.startsWith(`${API}/`)) && hasServiceBearer(req)) {
-      return rejectRequest(res, 401, 'unauthenticated');
-    }
     const relayRoute = relayRouteFor(path);
     if (relayRoute) return relayRoute(registry, () => authorizedMember(auth, registry, req, true),
       req, res, path, params, origin);
@@ -642,6 +696,15 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
       return json(res, 200, registry.assetBatch(member, params));
     }
     if (hasBody(req)) return rejectRequest(res, 400, 'invalid-request');
+    if (path === '/auth/fresh' && req.method === 'GET') {
+      if (req.url !== path || params.size || hasBody(req)) {
+        return rejectRequest(res, 400, 'invalid-request');
+      }
+      if (typeof auth.loginFresh !== 'function') return fail(res, 503, 'unavailable');
+      if (await auth.loginFresh(req, res)) return;
+      if (res.writableEnded || res.destroyed) return;
+      return fail(res, 404, 'not-found');
+    }
     if (AUTH_ROUTES.get(path) === req.method) {
       try {
         if (await auth.handle(req, res)) return;
@@ -683,9 +746,9 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
     const id = path.startsWith(clients + '/') ? path.slice(clients.length + 1) : null;
     if (!me && !list && !validId(id)) return fail(res, 404, 'not-found');
 
-    const member = auth.member(req);
+    const member = guardRead ? guardMember : auth.member(req);
     if (!member) return fail(res, 401, 'unauthenticated');
-    const session = registry.me(member);
+    const session = guardSession ?? registry.me(member);
     if (me) {
       const revision = auth.sessionRevision?.(req);
       if (auth.sessionRemainingMs !== undefined) {
@@ -706,8 +769,41 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
   };
 }
 
-function reportRoutes(registry, syntheticDeviceAudits) {
+async function consoleTrustedRoute(consoleGateway, registry, config, req, res, expectedPath, trustedHandler) {
+  if (req.method !== 'POST') return rejectRequest(res, 404, 'not-found');
+  if (req.url !== expectedPath) return rejectRequest(res, 400, 'invalid-report');
+  const { cookie, origin, authorization } = req.headersDistinct;
+  if (cookie || origin || authorization) return rejectRequest(res, 403, 'forbidden');
+  const certificate = req.socket.getPeerCertificate();
+  if (!req.socket.authorized || !certificate?.raw) {
+    return rejectRequest(res, 403, 'forbidden');
+  }
+  const fingerprint = createHash('sha256').update(certificate.raw).digest('hex');
+  if (!hasJsonType(req)) throw new RequestError(400, 'invalid-report');
+  const body = await readJson(req, 16 * 1024, 'invalid-report');
+  const commitTerminal = trustedHandler === deviceConsent;
+  const result = consoleGateway.runTransaction(({ db, now }) => {
+    const environment = {
+      db,
+      registry,
+      config,
+      now,
+      audit: consoleGateway.trustedAudit(db, config, fingerprint, now),
+    };
+    return trustedHandler(environment, body, fingerprint);
+  }, commitTerminal ? { commitTerminal: true } : undefined);
+  return json(res, 200, result === undefined ? {} : result);
+}
+
+function reportRoutes(registry, syntheticDeviceAudits, consoleGateway, config) {
+  const consentPath = `${API}/console/consent`;
   return async (req, res, { path, params }) => {
+    if (path === CONSOLE_TELEMETRY_PATH) {
+      return consoleTrustedRoute(consoleGateway, registry, config, req, res, CONSOLE_TELEMETRY_PATH, ingestTelemetry);
+    }
+    if (path === consentPath) {
+      return consoleTrustedRoute(consoleGateway, registry, config, req, res, consentPath, deviceConsent);
+    }
     if (path === DEVICE_AUDIT_PATH && !syntheticDeviceAudits) {
       return rejectRequest(res, 404, 'not-found');
     }
@@ -757,9 +853,19 @@ async function stop(server) {
 
 export async function startServer(config, dependencies = {}) {
   const syntheticDeviceAudits = dependencies.syntheticDeviceAudits === true;
+  let consoleGateway;
   const registryDependencies = Object.hasOwn(dependencies, 'trustCheckpointProvider')
     ? { trustCheckpointProvider: dependencies.trustCheckpointProvider } : {};
   const { browserPort, browserHost, reportHost, trustRollout } = validateConfig(config);
+  if (Object.hasOwn(dependencies, 'consoleAttention')) {
+    registryDependencies.consoleAttention = dependencies.consoleAttention;
+  } else {
+    const readAttention = createAttentionReader({
+      organizationId: config.organization.id,
+      withDatabase: read => consoleGateway?.withDatabase(read) ?? null,
+    });
+    registryDependencies.consoleAttention = query => readAttention(query);
+  }
   const organizationRecovery = parseOrganizationRecovery(config, dependencies);
   config = {
     ...config,
@@ -819,7 +925,11 @@ export async function startServer(config, dependencies = {}) {
       try {
         ticketStore?.close();
       } finally {
-        registry?.close();
+        try {
+          consoleGateway?.close();
+        } finally {
+          registry?.close();
+        }
       }
     }
   }
@@ -853,6 +963,11 @@ export async function startServer(config, dependencies = {}) {
       auth = recovery.auth;
       handleRecovery = recovery.handleRecovery;
     }
+    if (typeof auth?.bindConsoleAuthority === 'function' &&
+        typeof registry?.consoleAuthority === 'function') {
+      auth.bindConsoleAuthority(member => registry.consoleAuthority(member));
+    }
+    consoleGateway = openConsoleGateway({ auth, registry, config });
     if (config.developmentEnrollmentCodes === true) enrollmentLimit = createEnrollmentCodeLimiter(config.db);
     const serviceRoutes = new Map([
       [SERVICE_INVENTORY_PATH, serviceInventoryRoute(registry, serviceReaders)],
@@ -872,13 +987,13 @@ export async function startServer(config, dependencies = {}) {
     }
     const browserRequest = mountOrganizationRecovery(handleRecovery,
       browserRoutes(auth, registry, ui, config.origin, serviceRoutes, enrollmentLimit, createSoftwareReader(dependencies),
-        createPolicyFreshnessDetailRoute(auth, registry, dependencies.policyFreshness)));
+        createPolicyFreshnessDetailRoute(auth, registry, dependencies.policyFreshness), consoleGateway));
     browser.on('request', listener(browserHost, ticketRoutes === null ? browserRequest
       : async (req, res, address) => {
           if (await ticketRoutes(req, res, address)) return;
           return browserRequest(req, res, address);
         }));
-    report.on('request', listener(reportHost, reportRoutes(registry, syntheticDeviceAudits)));
+    report.on('request', listener(reportHost, reportRoutes(registry, syntheticDeviceAudits, consoleGateway, config)));
     ready = true;
   } catch (error) {
     await close();

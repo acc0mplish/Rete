@@ -1,0 +1,562 @@
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import { approval } from './approval.mjs';
+import * as connection from './connections.mjs';
+
+const NOW = 1_700_000_000_000;
+const ORG = 'org-1';
+const ISSUER = 'https://issuer.example.test';
+const ENV_NAMES = [
+  'RETE_CONSOLE_MFA_ENROLL_URL',
+  'RETE_CONSOLE_MFA_RECOVERY_URL',
+  'RETE_CONSOLE_VAULT_URL',
+];
+const SAVED_ENV = new Map(ENV_NAMES.map(name => [name, process.env[name]]));
+
+after(() => {
+  for (const [name, value] of SAVED_ENV) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
+});
+
+function restoreEnv() {
+  for (const [name, value] of SAVED_ENV) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
+}
+
+const MEMBERS = [
+  { id: 'owner-1', issuer: ISSUER, subject: 'sub-owner', label: 'Owner One' },
+  { id: 'approver-1', issuer: ISSUER, subject: 'sub-approver', label: 'Approver One' },
+  { id: 'other-1', issuer: ISSUER, subject: 'sub-other', name: 'Other Admin' },
+];
+
+function actorKeyFor(member) {
+  return createHash('sha256')
+    .update(JSON.stringify([member.id, member.issuer, member.subject]))
+    .digest('hex');
+}
+
+function ownerKey() {
+  return actorKeyFor(MEMBERS[0]);
+}
+
+function approverKey() {
+  return actorKeyFor(MEMBERS[1]);
+}
+
+function errorWith(status, code) {
+  return error => Boolean(error) && error.status === status && error.code === code;
+}
+
+function denied() {
+  const error = new Error('forbidden');
+  error.status = 403;
+  error.code = 'forbidden';
+  return error;
+}
+
+function makeDevices() {
+  return new Map([
+    ['dev-1', {
+      id: 'dev-1', name: 'Lobby Mac', site: 'HQ', binding: 'binding-1', generation: 1,
+      sequence: 1, hasReport: true, suspended: false,
+    }],
+    ['dev-2', {
+      id: 'dev-2', name: 'Studio PC', site: 'HQ', binding: 'binding-2', generation: 1,
+      sequence: 1, hasReport: true, suspended: false,
+    }],
+    ['dev-suspended', {
+      id: 'dev-suspended', name: 'Old Box', site: 'HQ', binding: 'binding-s', generation: 1,
+      sequence: 1, hasReport: true, suspended: true,
+    }],
+    ['dev-nodetail', {
+      id: 'dev-nodetail', name: 'Unnamed', site: 'HQ', binding: 'binding-n', generation: 1,
+      sequence: 1, hasReport: true, suspended: false, detailThrows: true,
+    }],
+  ]);
+}
+
+function harness() {
+  const db = new DatabaseSync(':memory:');
+  const devices = makeDevices();
+  const auditEvents = [];
+  const registry = {
+    consoleDevice(member, id) {
+      const found = devices.get(id);
+      if (!found || found.id === 'dev-hidden') throw denied();
+      return { ...found };
+    },
+    detail(member, id) {
+      const found = devices.get(id);
+      if (!found || found.detailThrows) throw new Error('detail unavailable');
+      return {
+        device: { name: found.name, group: 'Ops', extra: 'top-secret' },
+        member: { id: member.id, subject: 'identity-secret' },
+      };
+    },
+  };
+  const h = { db, devices, registry, auditEvents, seq: 0 };
+
+  h.ctx = (memberId, options = {}) => {
+    const now = options.now ?? NOW;
+    const admin = options.admin === undefined ? true : options.admin;
+    const stepUp = Object.hasOwn(options, 'stepUp')
+      ? options.stepUp
+      : { verified: true, expiresAt: now + 60_000 };
+    const member = MEMBERS.find(item => item.id === memberId) ?? {
+      id: memberId, issuer: ISSUER, subject: `sub-${memberId}`,
+    };
+    return {
+      db,
+      member: { id: member.id, issuer: member.issuer, subject: member.subject },
+      session: {},
+      registry,
+      config: { organization: { id: ORG, label: 'Org' }, members: MEMBERS },
+      actorKey: actorKeyFor(member),
+      now,
+      admin,
+      stepUp,
+      audit(event, target, summary) {
+        auditEvents.push({ event, target, summary });
+      },
+      requireAdmin() {
+        if (!admin) throw denied();
+      },
+    };
+  };
+
+  h.insert = (overrides = {}) => {
+    h.seq += 1;
+    const row = {
+      organization_id: ORG,
+      request_id: `req-${String(h.seq).padStart(3, '0')}`,
+      device_id: 'dev-1',
+      binding: 'binding-1',
+      generation: 1,
+      mode: 'desktop',
+      client: 'web',
+      operator_key: ownerKey(),
+      session_revision_hash: 'a'.repeat(64),
+      state: 'pending',
+      consent_state: 'none',
+      approval_state: 'pending',
+      approver_key: null,
+      issued_at: NOW - 1000,
+      expires_at: NOW + 120_000,
+      updated_at: NOW - 1000,
+      consent_at: null,
+      consent_sequence: null,
+      consent_policy_version: null,
+      consent_binding: null,
+      consent_generation: null,
+      approval_at: null,
+      opened_at: null,
+      opened_by_key: null,
+      ended_at: null,
+      reason: null,
+      ...overrides,
+    };
+    const columns = Object.keys(row);
+    db.prepare(`
+      INSERT INTO console_connection_request (${columns.join(', ')})
+      VALUES (${columns.map(() => '?').join(', ')})
+    `).run(...columns.map(column => row[column]));
+    return row;
+  };
+
+  h.read = requestId => db.prepare(`
+    SELECT * FROM console_connection_request
+    WHERE organization_id = ? AND request_id = ?
+  `).get(ORG, requestId);
+
+  connection.pendingConnections(h.ctx('owner-1'));
+  return h;
+}
+
+const ITEM_KEYS = [
+  'requestId', 'id', 'generation', 'mode', 'client', 'state', 'consent', 'approval',
+  'issuedAt', 'expiresAt', 'reason', 'requester', 'own', 'target', 'canDecide', 'canRevoke',
+].sort();
+
+test('approval.list returns verified scoped queue with safe metadata only', () => {
+  const h = harness();
+  try {
+    const own = h.insert({
+      request_id: 'req-own',
+      device_id: 'dev-1',
+      issued_at: NOW - 2000,
+    });
+    const other = h.insert({
+      request_id: 'req-other',
+      device_id: 'dev-2',
+      binding: 'binding-2',
+      operator_key: approverKey(),
+    });
+    h.insert({ organization_id: 'org-2', request_id: 'req-org2' });
+    process.env.RETE_CONSOLE_MFA_ENROLL_URL = 'https://mfa.example.test/enroll';
+    process.env.RETE_CONSOLE_MFA_RECOVERY_URL = 'https://mfa.example.test/recovery';
+    process.env.RETE_CONSOLE_VAULT_URL = 'https://vault.example.test/ui';
+
+    const result = approval(h.ctx('owner-1'), 'approval.list', {});
+    assert.deepEqual(
+      Object.keys(result).sort(),
+      ['verified', 'expiresAt', 'now', 'items', 'history', 'enrollUrl',
+        'recoveryUrl', 'vaultUrl'].sort(),
+    );
+    assert.equal(result.verified, true);
+    assert.equal(result.expiresAt, NOW + 60_000);
+    assert.equal(result.now, NOW);
+    assert.equal(result.enrollUrl, 'https://mfa.example.test/enroll');
+    assert.equal(result.recoveryUrl, 'https://mfa.example.test/recovery');
+    assert.equal(result.vaultUrl, 'https://vault.example.test/ui');
+    assert.equal(result.history.length, 0);
+    assert.deepEqual(result.items.map(item => item.requestId), ['req-own', 'req-other']);
+
+    for (const item of result.items) {
+      assert.deepEqual(Object.keys(item).sort(), ITEM_KEYS);
+    }
+    const [ownItem, otherItem] = result.items;
+    assert.equal(ownItem.own, true);
+    assert.equal(ownItem.requester, 'Owner One');
+    assert.equal(ownItem.target, 'Lobby Mac');
+    assert.equal(ownItem.canDecide, false);
+    assert.equal(ownItem.canRevoke, false);
+    assert.equal(otherItem.own, false);
+    assert.equal(otherItem.requester, 'Approver One');
+    assert.equal(otherItem.target, 'Studio PC');
+    assert.equal(otherItem.canDecide, true);
+    assert.equal(otherItem.canRevoke, false);
+    assert.equal(ownItem.requestId, own.request_id);
+    assert.equal(otherItem.requestId, other.request_id);
+
+    const text = JSON.stringify(result);
+    assert.equal(text.includes(ownerKey()), false);
+    assert.equal(text.includes(approverKey()), false);
+    assert.equal(text.includes('a'.repeat(64)), false);
+    assert.equal(text.includes('top-secret'), false);
+    assert.equal(text.includes('identity-secret'), false);
+    assert.equal(text.includes('sub-owner'), false);
+    assert.equal(text.includes('owner-1'), false);
+    assert.equal(text.includes('req-org2'), false);
+  } finally {
+    restoreEnv();
+  }
+});
+
+test('approval.list allows unverified reads with own flags and minimal queue', () => {
+  const h = harness();
+  h.insert({ request_id: 'req-own' });
+  h.insert({ request_id: 'req-other', operator_key: approverKey() });
+
+  const unverified = approval(h.ctx('owner-1', { stepUp: undefined }), 'approval.list', {});
+  assert.equal(unverified.verified, false);
+  assert.equal(unverified.expiresAt, null);
+  assert.equal(unverified.items.length, 2);
+  const ownItem = unverified.items.find(item => item.requestId === 'req-own');
+  const otherItem = unverified.items.find(item => item.requestId === 'req-other');
+  assert.ok(ownItem);
+  assert.ok(otherItem);
+  assert.equal(ownItem.own, true);
+  assert.equal(ownItem.canDecide, false);
+  assert.equal(otherItem.own, false);
+  assert.equal(otherItem.canDecide, true);
+
+  const expired = approval(h.ctx('owner-1', {
+    stepUp: { verified: true, expiresAt: NOW },
+  }), 'approval.list', {});
+  assert.equal(expired.verified, false);
+  assert.equal(expired.expiresAt, NOW);
+});
+
+test('approval.provider links require trusted independent https urls', () => {
+  const h = harness();
+  const ctx = h.ctx('owner-1');
+  try {
+    process.env.RETE_CONSOLE_MFA_ENROLL_URL = 'https://mfa.example.test/enroll';
+    delete process.env.RETE_CONSOLE_MFA_RECOVERY_URL;
+    delete process.env.RETE_CONSOLE_VAULT_URL;
+    const independent = approval(ctx, 'approval.list', {});
+    assert.equal(independent.enrollUrl, 'https://mfa.example.test/enroll');
+    assert.equal(independent.recoveryUrl, null);
+    assert.equal(independent.vaultUrl, null);
+
+    const invalid = [
+      'http://mfa.example.test/enroll',
+      'https://user:pass@mfa.example.test/enroll',
+      'https://user@mfa.example.test/enroll',
+      'https://mfa.example.test/enroll?x=1',
+      'https://mfa.example.test/enroll#fragment',
+      'https://mfa.example.test/enroll?',
+      'not a url',
+    ];
+    for (const value of invalid) {
+      process.env.RETE_CONSOLE_MFA_ENROLL_URL = value;
+      assert.equal(approval(ctx, 'approval.list', {}).enrollUrl, null, value);
+    }
+    process.env.RETE_CONSOLE_MFA_ENROLL_URL = '  https://mfa.example.test/enroll  ';
+    assert.equal(
+      approval(ctx, 'approval.list', {}).enrollUrl,
+      'https://mfa.example.test/enroll',
+    );
+  } finally {
+    restoreEnv();
+  }
+});
+
+test('approval.decide enforces fresh mfa window boundaries', () => {
+  const h = harness();
+  const row = h.insert({ request_id: 'req-fresh' });
+  const payload = { requestId: row.request_id, allow: true };
+
+  const failing = [
+    undefined,
+    { verified: false, expiresAt: NOW + 1000 },
+    { verified: true, expiresAt: NOW },
+    { verified: true, expiresAt: NOW + 300_001 },
+    { verified: true, expiresAt: NOW + 1000.5 },
+    { verified: 'true', expiresAt: NOW + 1000 },
+  ];
+  for (const stepUp of failing) {
+    assert.throws(
+      () => approval(h.ctx('approver-1', { stepUp }), 'approval.decide', payload),
+      errorWith(403, 'fresh-mfa-required'),
+    );
+    assert.equal(h.read(row.request_id).approval_state, 'pending');
+  }
+
+  const result = approval(h.ctx('approver-1', {
+    stepUp: { verified: true, expiresAt: NOW + 300_000 },
+  }), 'approval.decide', payload);
+  const decided = h.read(row.request_id);
+  assert.equal(decided.approval_state, 'approved');
+  assert.equal(decided.state, 'pending');
+  assert.equal(decided.approver_key, approverKey());
+  assert.equal(result.items.length, 0);
+  const history = result.history.find(item => item.requestId === row.request_id);
+  assert.ok(history);
+  assert.equal(history.state, 'pending');
+  assert.equal(history.approval, 'approved');
+  assert.equal(history.canRevoke, true);
+  assert.equal(history.canDecide, false);
+  assert.ok(h.auditEvents.some(event => event.event === 'connection.approved'));
+});
+
+test('approval.decide denies own requests for allow and reject, independent approver succeeds', () => {
+  const h = harness();
+  const allowed = h.insert({ request_id: 'req-allow' });
+  const rejected = h.insert({ request_id: 'req-reject' });
+  const owner = h.ctx('owner-1');
+
+  assert.throws(
+    () => approval(owner, 'approval.decide', { requestId: allowed.request_id, allow: true }),
+    errorWith(403, 'forbidden'),
+  );
+  assert.throws(
+    () => approval(owner, 'approval.decide', { requestId: rejected.request_id, allow: false }),
+    errorWith(403, 'forbidden'),
+  );
+  assert.equal(h.read(allowed.request_id).approval_state, 'pending');
+  assert.equal(h.read(rejected.request_id).approval_state, 'pending');
+
+  const approvedList = approval(
+    h.ctx('approver-1'), 'approval.decide',
+    { requestId: allowed.request_id, allow: true },
+  );
+  const approvedItem = approvedList.history.find(item => item.requestId === allowed.request_id);
+  assert.equal(approvedItem.canRevoke, true);
+  assert.equal(approvedList.items.some(item => item.requestId === allowed.request_id), false);
+
+  const ownerView = approval(owner, 'approval.list', {});
+  const ownerHistory = ownerView.history.find(item => item.requestId === allowed.request_id);
+  assert.equal(ownerHistory.own, true);
+  assert.equal(ownerHistory.canRevoke, false);
+  assert.equal(ownerHistory.requester, 'Owner One');
+  assert.equal(ownerHistory.target, 'Lobby Mac');
+
+  const otherView = approval(h.ctx('other-1'), 'approval.list', {});
+  assert.equal(
+    otherView.history.find(item => item.requestId === allowed.request_id).canRevoke,
+    false,
+  );
+
+  const rejectedList = approval(
+    h.ctx('approver-1'), 'approval.decide',
+    { requestId: rejected.request_id, allow: false },
+  );
+  const rejectedItem = rejectedList.history.find(item => item.requestId === rejected.request_id);
+  assert.equal(rejectedItem.state, 'rejected');
+  assert.equal(rejectedItem.approval, 'rejected');
+  assert.equal(rejectedItem.canRevoke, false);
+  assert.equal(h.auditEvents.some(event => event.event === 'connection.rejected'), true);
+});
+
+test('approval.revoke requires fresh mfa and reports missing connections helper', () => {
+  const h = harness();
+  const row = h.insert({ request_id: 'req-revoke' });
+  assert.throws(
+    () => approval(h.ctx('approver-1', { stepUp: undefined }), 'approval.revoke', {
+      requestId: row.request_id,
+    }),
+    errorWith(403, 'fresh-mfa-required'),
+  );
+  assert.equal(h.read(row.request_id).state, 'pending');
+
+  if (typeof connection.revokeApproval !== 'function') {
+    assert.throws(
+      () => approval(h.ctx('approver-1'), 'approval.revoke', { requestId: row.request_id }),
+      errorWith(503, 'unavailable'),
+    );
+    assert.equal(h.read(row.request_id).state, 'pending');
+  }
+});
+
+test('approval history is scoped by org and current device eligibility', () => {
+  const h = harness();
+  const waiting = h.insert({
+    request_id: 'req-waiting',
+    state: 'pending',
+    approval_state: 'approved',
+    approver_key: approverKey(),
+    approval_at: NOW - 500,
+    updated_at: NOW - 500,
+  });
+  const opened = h.insert({
+    request_id: 'req-opened',
+    state: 'approved',
+    approval_state: 'approved',
+    approver_key: approverKey(),
+    approval_at: NOW - 400,
+    updated_at: NOW - 400,
+    opened_at: NOW - 400,
+    opened_by_key: ownerKey(),
+  });
+  const expired = h.insert({
+    request_id: 'req-expired',
+    state: 'expired',
+    reason: 'expired',
+    ended_at: NOW - 300,
+    updated_at: NOW - 300,
+  });
+  h.insert({ request_id: 'req-revoked', state: 'revoked', updated_at: NOW - 200 });
+  h.insert({ request_id: 'req-rejected', state: 'rejected', updated_at: NOW - 100 });
+  h.insert({ request_id: 'req-cancelled', state: 'cancelled', updated_at: NOW - 50 });
+  h.insert({ request_id: 'req-pending-queue', updated_at: NOW + 1 });
+  h.insert({ organization_id: 'org-2', request_id: 'req-other-org', state: 'approved',
+    approval_state: 'approved' });
+  h.insert({ request_id: 'req-hidden', device_id: 'dev-hidden', state: 'approved',
+    approval_state: 'approved' });
+  h.insert({ request_id: 'req-suspended', device_id: 'dev-suspended', binding: 'binding-s',
+    state: 'approved', approval_state: 'approved' });
+  h.insert({ request_id: 'req-old-binding', binding: 'binding-old', state: 'approved',
+    approval_state: 'approved' });
+  h.insert({
+    request_id: 'req-nodetail',
+    device_id: 'dev-nodetail',
+    binding: 'binding-n',
+    state: 'approved',
+    approval_state: 'approved',
+    operator_key: 'f'.repeat(64),
+  });
+
+  const result = approval(h.ctx('owner-1'), 'approval.list', {});
+  const ids = result.history.map(item => item.requestId);
+  assert.ok(ids.includes('req-waiting'));
+  assert.ok(ids.includes('req-opened'));
+  assert.ok(ids.includes('req-expired'));
+  assert.ok(ids.includes('req-revoked'));
+  assert.ok(ids.includes('req-rejected'));
+  assert.ok(ids.includes('req-cancelled'));
+  for (const excluded of ['req-pending-queue', 'req-other-org', 'req-hidden',
+    'req-suspended', 'req-old-binding']) {
+    assert.equal(ids.includes(excluded), false, excluded);
+  }
+  const noDetail = result.history.find(item => item.requestId === 'req-nodetail');
+  assert.ok(noDetail);
+  assert.equal(noDetail.target, null);
+  assert.equal(noDetail.requester, null);
+  const waitingItem = result.history.find(item => item.requestId === waiting.request_id);
+  assert.equal(waitingItem.approval, 'approved');
+  assert.equal(waitingItem.canRevoke, false);
+  assert.equal(result.history.find(item => item.requestId === opened.request_id).state, 'approved');
+  assert.equal(result.history.find(item => item.requestId === expired.request_id).reason, 'expired');
+});
+
+test('approval history keeps the last 40 entries', () => {
+  const h = harness();
+  for (let index = 0; index < 45; index += 1) {
+    h.insert({
+      request_id: `req-h-${String(index).padStart(2, '0')}`,
+      state: 'cancelled',
+      reason: 'operator-cancelled',
+      updated_at: NOW - 10_000 + index,
+      issued_at: NOW - 20_000 + index,
+    });
+  }
+  const result = approval(h.ctx('owner-1'), 'approval.list', {});
+  assert.equal(result.history.length, 40);
+  assert.equal(result.history[0].requestId, 'req-h-44');
+  assert.equal(result.history.at(-1).requestId, 'req-h-05');
+});
+
+test('expiry boundary audits through connections and moves rows to history', () => {
+  const h = harness();
+  const expiring = h.insert({ request_id: 'req-expiring', expires_at: NOW });
+  const live = h.insert({ request_id: 'req-live', expires_at: NOW + 1 });
+  const result = approval(h.ctx('owner-1'), 'approval.list', {});
+  assert.deepEqual(result.items.map(item => item.requestId), [live.request_id]);
+  const expired = result.history.find(item => item.requestId === expiring.request_id);
+  assert.ok(expired);
+  assert.equal(expired.state, 'expired');
+  assert.equal(expired.reason, 'expired');
+  assert.ok(h.auditEvents.some(event =>
+    event.event === 'connection.expired' &&
+    event.summary.includes(expiring.request_id)));
+});
+
+test('approval enforces strict input and admin gating', () => {
+  const h = harness();
+  const row = h.insert({ request_id: 'req-input' });
+  const ctx = h.ctx('owner-1');
+
+  for (const payload of [null, [], undefined, { extra: true }]) {
+    assert.throws(() => approval(ctx, 'approval.list', payload), errorWith(400, 'invalid-payload'));
+  }
+  for (const payload of [
+    { requestId: row.request_id },
+    { requestId: row.request_id, allow: 'yes' },
+    { requestId: row.request_id, allow: true, extra: 1 },
+    { requestId: 'bad id', allow: true },
+  ]) {
+    assert.throws(
+      () => approval(ctx, 'approval.decide', payload),
+      errorWith(400, 'invalid-payload'),
+    );
+  }
+  for (const payload of [
+    { requestId: row.request_id, extra: 1 },
+    { requestId: 'bad id' },
+    {},
+  ]) {
+    assert.throws(
+      () => approval(ctx, 'approval.revoke', payload),
+      errorWith(400, 'invalid-payload'),
+    );
+  }
+  assert.throws(() => approval(ctx, 'approval.unknown', {}), errorWith(404, 'unknown-action'));
+
+  const nonAdmin = h.ctx('owner-1', { admin: false });
+  assert.throws(() => approval(nonAdmin, 'approval.list', {}), errorWith(403, 'forbidden'));
+
+  const lyingAdmin = h.ctx('owner-1', { admin: false });
+  lyingAdmin.requireAdmin = () => {};
+  assert.throws(() => approval(lyingAdmin, 'approval.list', {}), errorWith(403, 'forbidden'));
+
+  const noGuard = h.ctx('owner-1');
+  delete noGuard.requireAdmin;
+  assert.throws(() => approval(noGuard, 'approval.list', {}), errorWith(503, 'unavailable'));
+});

@@ -1,5 +1,6 @@
-import { ASSIGNMENT_UNAVAILABLE, CERTIFICATE_STATE_UNAVAILABLE, DESKTOP_CHANGE_UNAVAILABLE, MAX_PAGE_SIZE, POLICY_UNAVAILABLE, PREFLIGHT_CHANGE_UNAVAILABLE, VERSION_SOURCES, VERSION_SOURCE_UNAVAILABLE,
-  clientQuery, isPolicyComparison, matchesAssignmentPage, matchesCertificateStatePage, matchesDesktopChangePage, matchesPolicyPage, matchesPreflightChangePage, matchesVersionSourcePage } from "./contracts.ts";
+import { ASSIGNMENT_UNAVAILABLE, ATTENTION_REASONS, CERTIFICATE_STATE_UNAVAILABLE, DESKTOP_CHANGE_UNAVAILABLE, MAX_PAGE_SIZE, POLICY_UNAVAILABLE, PREFLIGHT_CHANGE_UNAVAILABLE, VERSION_SOURCES, VERSION_SOURCE_UNAVAILABLE,
+  clientQuery, isPolicyComparison, matchesAssignmentPage, matchesCertificateStatePage, matchesDesktopChangePage, matchesPolicyPage, matchesPreflightChangePage, matchesVersionSourcePage,
+  validSelectionSnapshot } from "./contracts.ts";
 import type {
   ClientFilters, ClientPage, DeviceRow, FeatureStatus, Inventory, InventoryError, InventoryResult, LiveInventoryRequest,
   ScopeRevision, VersionSource,
@@ -10,6 +11,30 @@ const INVALID_QUERY = { ok: false, error: { status: 400, code: "invalid-query" }
 const FORBIDDEN = { ok: false, error: { status: 403, code: "forbidden" } } as const;
 export const FEATURE_UNAVAILABLE = { ok: false, error: { status: 503, code: "unavailable" } } as const;
 export const REPORT_MODE_UNAVAILABLE = { ok: false, error: { status: 503, code: "unavailable" } } as const;
+export const ATTENTION_UNAVAILABLE = { ok: false, error: { status: 503, code: "unavailable" } } as const;
+const ATTENTION_REASON_SET: ReadonlySet<unknown> = new Set(ATTENTION_REASONS);
+
+function validOnlyAttentionRow(row: DeviceRow): boolean {
+  const reasons: unknown = row?.attentionReasons;
+  return Array.isArray(reasons) && reasons.length > 0 &&
+    reasons.every(reason => typeof reason === "string" && ATTENTION_REASON_SET.has(reason));
+}
+
+function validAttentionSelectionPage(page: ClientPage): boolean {
+  if (!validSelectionSnapshot(page)) return false;
+  const { attentionTotal, attentionUnknown, items } = page;
+  if (typeof attentionTotal !== "number" || !Number.isSafeInteger(attentionTotal) || attentionTotal < 0 ||
+    typeof attentionUnknown !== "number" || !Number.isSafeInteger(attentionUnknown) || attentionUnknown < 0 ||
+    attentionTotal < page.total) return false;
+  const ids = new Set<string>();
+  return items.every(row => {
+    if (typeof row?.id !== "string" || row.id.trim() === "" || ids.has(row.id) ||
+      typeof row.editVersion !== "string" || row.editVersion.trim() === "" ||
+      !validOnlyAttentionRow(row)) return false;
+    ids.add(row.id);
+    return true;
+  });
+}
 const FEATURE_STATUSES: readonly FeatureStatus[] = [
   "available", "not-included", "policy-blocked", "permission-required", "not-applicable", "unknown",
 ];
@@ -32,7 +57,7 @@ export function matchesFeaturePage(filters: ClientFilters, page: ClientPage): bo
 }
 
 export function matchesReportModePage(filters: ClientFilters, page: ClientPage): boolean {
-  const { reportMode, featureStatus, versionState, status } = filters;
+  const { reportMode, featureStatus, versionState, status, attention } = filters;
   if (reportMode == null) return true;
   const counts = page.reportModeCounts;
   if ((reportMode !== "accepting" && reportMode !== "suspended") || counts == null
@@ -41,7 +66,7 @@ export function matchesReportModePage(filters: ClientFilters, page: ClientPage):
     || !Number.isSafeInteger(counts.accepting + counts.suspended)) return false;
 
   const count = counts[reportMode];
-  const hasLaterFilter = featureStatus != null || versionState != null || status != null;
+  const hasLaterFilter = featureStatus != null || versionState != null || status != null || attention === "only";
   return Number.isSafeInteger(page.total) && page.total >= 0
     && (hasLaterFilter ? count >= page.total : count === page.total)
     && Array.isArray(page.items) && page.items.length <= page.total
@@ -99,16 +124,23 @@ export async function collectSelection(
   const ids = new Set<string>();
   const cursors = new Set<string>();
   const policyComparison = isPolicyComparison(snapshot.policyReport);
-  const snapshotFiltered = policyComparison || snapshot.certificateState != null || snapshot.preflightChange != null;
+  const attentionOnly = snapshot.attention === "only";
+  const snapshotFiltered = policyComparison || snapshot.certificateState != null ||
+    snapshot.preflightChange != null || attentionOnly;
   const snapshotUnavailable = policyComparison ? POLICY_UNAVAILABLE
-    : snapshot.preflightChange != null ? PREFLIGHT_CHANGE_UNAVAILABLE : CERTIFICATE_STATE_UNAVAILABLE;
+    : snapshot.preflightChange != null ? PREFLIGHT_CHANGE_UNAVAILABLE
+    : snapshot.certificateState != null ? CERTIFICATE_STATE_UNAVAILABLE : ATTENTION_UNAVAILABLE;
   const selectionPage = snapshotFiltered ? origin : undefined;
   if (snapshotFiltered && !selectionPage) return snapshotUnavailable;
   if (selectionPage) {
     if (selectionPage.scopeRevision !== scopeRevision) return FORBIDDEN;
+    if (attentionOnly && !validAttentionSelectionPage(selectionPage)) return ATTENTION_UNAVAILABLE;
     const validated = validatePolicyPage(snapshot, { ok: true, data: selectionPage });
     if (!validated.ok) return validated;
   }
+  const originRows = attentionOnly && selectionPage
+    ? new Map(selectionPage.items.map(row => [row.id, row.editVersion]))
+    : undefined;
   const selectionCursor = selectionPage?.selectionCursor;
   let cursor = selectionCursor ?? null;
   if (cursor !== null) cursors.add(cursor);
@@ -119,6 +151,7 @@ export async function collectSelection(
   }
   let sourceCounts: ClientPage["versionSourceCounts"];
   const sourceRows: Record<VersionSource, number> = { desktop: 0, other: 0, unreported: 0 };
+  const versions = new Map<string, string | undefined>();
 
   for (let page = 0; page < MAX_PAGES; page++) {
     signal?.throwIfAborted();
@@ -161,16 +194,24 @@ export async function collectSelection(
       if (typeof row?.id !== "string" || row.id.trim() === "" || ids.has(row.id)
         || typeof row.editVersion !== "string" || row.editVersion.trim() === ""
         || (snapshot.versionState != null && row.versionTarget?.state !== snapshot.versionState)) return INVALID_QUERY;
+      if (attentionOnly && !validOnlyAttentionRow(row)) return ATTENTION_UNAVAILABLE;
       const source = row.versionSource;
       if (sourceCounts !== undefined && source !== undefined && ++sourceRows[source] > sourceCounts[source]) {
         return VERSION_SOURCE_UNAVAILABLE;
       }
       ids.add(row.id);
+      versions.set(row.id, row.editVersion);
       rows.push(row);
     }
 
     const next = data.nextCursor;
-    if (next === null) return rows.length === total ? { ok: true, data: rows } : INVALID_QUERY;
+    if (next === null) {
+      if (rows.length !== total) return INVALID_QUERY;
+      if (originRows && [...originRows].some(([id, version]) => versions.get(id) !== version)) {
+        return snapshotUnavailable;
+      }
+      return { ok: true, data: rows };
+    }
     if (typeof next !== "string" || next.trim() === "" || cursors.has(next) || rows.length === total) {
       return INVALID_QUERY;
     }

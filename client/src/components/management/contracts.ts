@@ -46,6 +46,19 @@ export const REPORT_STATES = [
 export type ReportState = (typeof REPORT_STATES)[number];
 export const VERSION_STATES = ["below", "met", "unknown", "unconfigured"] as const;
 export type VersionState = (typeof VERSION_STATES)[number];
+export const ATTENTION_REASONS = [
+  "version-below", "update-failed", "policy-mismatch", "permission-required", "disk-low",
+] as const;
+export type AttentionReason = (typeof ATTENTION_REASONS)[number];
+export const ATTENTION_MODES = ["summary", "only"] as const;
+export type AttentionMode = (typeof ATTENTION_MODES)[number];
+export const ATTENTION_REASON_LABELS: Readonly<Record<AttentionReason, { readonly ko: string; readonly en: string }>> = {
+  "version-below": { ko: "버전 미달", en: "Version below target" },
+  "update-failed": { ko: "업데이트 실패", en: "Update failed" },
+  "policy-mismatch": { ko: "정책 불일치", en: "Policy mismatch" },
+  "permission-required": { ko: "권한 필요", en: "Permission required" },
+  "disk-low": { ko: "디스크 부족", en: "Disk low" },
+};
 export const VERSION_STATE_LABELS: Readonly<Record<VersionState, string>> = {
   below: "목표 미달",
   met: "목표 충족",
@@ -156,6 +169,7 @@ export interface DeviceRow {
   readonly desktopChange?: DesktopChange;
   readonly preflightChange?: PreflightChange;
   readonly certificateState?: CertificateState;
+  readonly attentionReasons?: readonly AttentionReason[];
 }
 
 export type Observation<Value> =
@@ -781,6 +795,7 @@ export interface ClientFilters {
   readonly preflightChange?: PreflightChange | null;
   readonly certificateState?: CertificateState | null;
   readonly assignmentGap?: AssignmentGap | null;
+  readonly attention?: AttentionMode | null;
   readonly sort: {
     readonly by: "name" | "lastReportAt" | "version";
     readonly direction: "asc" | "desc";
@@ -788,7 +803,7 @@ export interface ClientFilters {
 }
 
 export function clientQuery(filters: ClientFilters, cursor: string | null, limit: number): ClientQuery {
-  const { reportMode, versionSource, versionState, feature, featureStatus, policyReport, desktopChange, preflightChange, certificateState, assignmentGap, ...rest } = filters;
+  const { reportMode, versionSource, versionState, feature, featureStatus, policyReport, desktopChange, preflightChange, certificateState, assignmentGap, attention, ...rest } = filters;
   return {
     ...rest,
     ...(reportMode == null ? {} : { reportMode }),
@@ -801,6 +816,7 @@ export function clientQuery(filters: ClientFilters, cursor: string | null, limit
     ...(preflightChange == null ? {} : { preflightChange }),
     ...(certificateState == null ? {} : { certificateState }),
     ...(assignmentGap == null ? {} : { assignmentGap }),
+    ...(attention == null ? {} : { attention }),
     cursor,
     limit,
   };
@@ -820,6 +836,8 @@ export interface ClientPage {
   readonly preflightChange?: PreflightChange;
   readonly certificateState?: CertificateState;
   readonly assignmentGap?: AssignmentGap;
+  readonly attentionTotal?: number;
+  readonly attentionUnknown?: number;
   readonly versionSource?: VersionSource;
   readonly versionSourceCounts?: Readonly<Record<VersionSource, number>>;
   readonly collection: readonly CollectionOutage[];
@@ -884,7 +902,7 @@ export function matchesDesktopChangePage(
       row != null && Object.hasOwn(row, "desktopChange") && row.desktopChange === desktopChange);
 }
 
-function validSelectionSnapshot(page: ClientPage): boolean {
+export function validSelectionSnapshot(page: ClientPage): boolean {
   const { asOf, items, selectionCursor, total } = page;
   const timestamp = typeof asOf === "string" && asOf.length === 24 ? Date.parse(asOf) : NaN;
   return Object.hasOwn(page, "selectionCursor") && typeof selectionCursor === "string" && selectionCursor.trim() !== "" &&
@@ -910,14 +928,19 @@ export function matchesPreflightChangePage(
 }
 
 export function matchesCertificateStatePage(
-  { certificateState, preflightChange, policyReport }: Pick<ClientFilters, "certificateState" | "preflightChange" | "policyReport">,
+  { certificateState, preflightChange, policyReport, attention }: Pick<ClientFilters, "certificateState" | "preflightChange" | "policyReport" | "attention">,
   page: ClientPage,
 ): boolean {
   if (page == null) return false;
   const { items } = page;
   const hasEcho = Object.hasOwn(page, "certificateState");
+  const attentionOnly = attention === "only";
   if (certificateState == null) {
-    return !hasEcho && (preflightChange != null || isPolicyComparison(policyReport) || !Object.hasOwn(page, "selectionCursor")) &&
+    const hasCursor = Object.hasOwn(page, "selectionCursor");
+    const attentionSnapshot = attentionOnly && (Object.hasOwn(page, "attentionTotal") || hasCursor);
+    return !hasEcho &&
+      (preflightChange != null || isPolicyComparison(policyReport) || attentionOnly || !hasCursor) &&
+      (!attentionSnapshot || validSelectionSnapshot(page)) &&
       !(Array.isArray(items) && items.some(row =>
         row != null && (Object.hasOwn(row, "certificateState") || Object.hasOwn(row, "selectionCursor"))));
   }
@@ -927,7 +950,7 @@ export function matchesCertificateStatePage(
 }
 
 export function matchesVersionSourcePage(
-  { versionSource, reportMode, featureStatus, versionState, status }: ClientFilters, page: ClientPage,
+  { versionSource, reportMode, featureStatus, versionState, status, attention }: ClientFilters, page: ClientPage,
 ): boolean {
   if (page == null) return false;
   const { items, total, versionSourceCounts: counts, reportModeCounts } = page;
@@ -950,7 +973,7 @@ export function matchesVersionSourcePage(
     accepting + suspended !== (versionSource == null ? sum : counts[versionSource])) return false;
 
   const limit = reportMode == null ? accepting + suspended : reportModeCounts?.[reportMode];
-  const hasLaterFilter = featureStatus != null || versionState != null || status != null;
+  const hasLaterFilter = featureStatus != null || versionState != null || status != null || attention === "only";
   if (limit === undefined || !Number.isSafeInteger(total) || total < 0 || !Array.isArray(items) || items.length > total ||
     (hasLaterFilter ? total > limit : total !== limit)) return false;
 

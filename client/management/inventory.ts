@@ -6,8 +6,8 @@ import type {
   LiveInventoryRequest, ManagementSession, OnboardingPage, PolicyPreviewResult, ReceiptPage, ReportControlResult,
   ReportWatchAuditPage, ReportWatchCommand, ReportWatchResult, RetiredPage, ScopeRevision, SiteReview, SiteReviewResult,
 } from "../src/components/management/contracts.ts";
-import { ASSIGNMENT_UNAVAILABLE, VERSION_SOURCE_UNAVAILABLE,
-  matchesAssignmentPage, matchesVersionSourcePage } from "../src/components/management/contracts.ts";
+import { ASSIGNMENT_UNAVAILABLE, ATTENTION_MODES, ATTENTION_REASONS, VERSION_SOURCE_UNAVAILABLE,
+  matchesAssignmentPage, matchesVersionSourcePage, validSelectionSnapshot } from "../src/components/management/contracts.ts";
 import { validatePolicyPage } from "../src/components/management/querySelection.ts";
 import { enrollmentReviewError, validEnrollmentReview, validEnrollmentReviewCommand } from "./enrollmentReview.ts";
 import { enrollmentProofCommand, enrollmentProofError, validEnrollmentProof } from "./enrollmentProof.ts";
@@ -155,6 +155,50 @@ type FeaturePage = Omit<ClientPage, "items"> & {
   })[];
 };
 
+const ATTENTION_REASON_SET: ReadonlySet<unknown> = new Set(ATTENTION_REASONS);
+
+function validAttentionQuery(query: FeatureQuery): boolean {
+  if (query.attention === undefined || query.attention === null) return true;
+  return typeof query.attention === "string" &&
+    (ATTENTION_MODES as readonly string[]).includes(query.attention);
+}
+
+function validAttentionPage(data: FeaturePage, query: FeatureQuery): boolean {
+  if (query.attention === undefined || query.attention === null) return true;
+  if (data == null || typeof data !== "object") return false;
+  const hasTotal = Object.hasOwn(data, "attentionTotal");
+  const hasUnknown = Object.hasOwn(data, "attentionUnknown");
+  const { items, total } = data;
+  if (!hasTotal && !hasUnknown) {
+    // Legacy endpoints ignore the optional parameter and omit attention metadata.
+    // They are only acceptable outside a selection run, which would carry selectionCursor.
+    return !Object.hasOwn(data, "selectionCursor") &&
+      (!Array.isArray(items) || items.every(row =>
+        row != null && typeof row === "object" &&
+        !Object.hasOwn(row, "attentionReasons") && !Object.hasOwn(row, "selectionCursor")));
+  }
+  if (!hasTotal || !hasUnknown) return false;
+  const attentionTotal: unknown = data.attentionTotal;
+  const attentionUnknown: unknown = data.attentionUnknown;
+  if (typeof attentionTotal !== "number" || !Number.isSafeInteger(attentionTotal) || attentionTotal < 0 ||
+      typeof attentionUnknown !== "number" || !Number.isSafeInteger(attentionUnknown) || attentionUnknown < 0 ||
+      !Number.isSafeInteger(total) || total < 0 || !Array.isArray(items) || items.length > total) return false;
+  const only = query.attention === "only";
+  // attentionTotal counts rows before additional filters may narrow the page.
+  if (only && attentionTotal < total) return false;
+  if ((only || Object.hasOwn(data, "selectionCursor")) && !validSelectionSnapshot(data)) return false;
+  let counted = 0;
+  for (const row of items) {
+    if (row == null || typeof row !== "object" || !Object.hasOwn(row, "attentionReasons")) return false;
+    const reasons: unknown = row.attentionReasons;
+    if (!Array.isArray(reasons)) return false;
+    if (reasons.some(reason => typeof reason !== "string" || !ATTENTION_REASON_SET.has(reason))) return false;
+    if (only && reasons.length === 0) return false;
+    if (reasons.length > 0) counted += 1;
+  }
+  return counted <= attentionTotal;
+}
+
 function validFeaturePage(data: FeaturePage, query: FeatureQuery): boolean {
   const { feature, featureStatus: status } = query;
   const { featureCounts, items, total } = data;
@@ -176,7 +220,7 @@ function validFeaturePage(data: FeaturePage, query: FeatureQuery): boolean {
   }
   if (!Number.isSafeInteger(sum)) return false;
   const expected = status == null ? sum : remaining.get(status);
-  const hasLaterFilter = query.versionState != null || query.status != null;
+  const hasLaterFilter = query.versionState != null || query.status != null || query.attention === "only";
   if (expected == null || (hasLaterFilter ? expected < total : expected !== total)) return false;
 
   // With an exact total, a full page must exhaust every applicable bucket.
@@ -1001,6 +1045,7 @@ export const inventory: Inventory<LiveInventoryRequest> = {
     return validRetiredPage(result.data, filters) ? result : { ok: false, error: UNAVAILABLE };
   },
   async listClients(query: FeatureQuery, { signal, scopeRevision }) {
+    if (!validAttentionQuery(query)) return { ok: false, error: { status: 400, code: "invalid-query" } };
     const params = new URLSearchParams({
       q: query.q,
       sort: query.sort.by,
@@ -1009,13 +1054,14 @@ export const inventory: Inventory<LiveInventoryRequest> = {
     });
     for (const key of [
       "site", "group", "os", "status", "cursor", "versionState", "feature", "featureStatus", "reportMode", "policyReport",
-      "assignmentGap", "versionSource", "desktopChange", "certificateState", "preflightChange",
+      "assignmentGap", "versionSource", "desktopChange", "certificateState", "preflightChange", "attention",
     ] as const) {
       const value = query[key];
       if (value !== null && value !== undefined) params.set(key, value);
     }
     const response = checkRevision(await get<FeaturePage>("/clients?" + params, signal, scopeRevision), scopeRevision);
     if (response.ok && !matchesVersionSourcePage(query, response.data)) return VERSION_SOURCE_UNAVAILABLE;
+    if (response.ok && !validAttentionPage(response.data, query)) return { ok: false, error: UNAVAILABLE };
     const result = validatePolicyPage(query, response);
     if (result.ok && !matchesAssignmentPage(query, result.data)) return ASSIGNMENT_UNAVAILABLE;
     return result.ok && (!validReportModePage(result.data, query) ||

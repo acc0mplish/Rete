@@ -40,7 +40,7 @@ type ErrorCode =
   | "auth"
   | "server";
 type NoticeCode = "created" | "joined" | "left" | "ended" | "copied";
-type Phase = "loading" | "ready" | "signedout";
+type Phase = "loading" | "ready" | "failed" | "signedout";
 type Discovery = "pending" | "ready" | "signedout" | "unavailable";
 type MutationResult = { ok: true; data: unknown } | { ok: false };
 
@@ -328,6 +328,7 @@ export function LiveRooms({
   const mountedRef = useRef(true);
   const authRef = useRef(false);
   const effectiveRef = useRef<string | null>(null);
+  const loadedForRef = useRef<string | null>(null);
   const activeRef = useRef<Room | null>(null);
   const busyRef = useRef(false);
   const mutatingRef = useRef(0);
@@ -344,6 +345,7 @@ export function LiveRooms({
     effectiveRef.current = effective;
     genRef.current += 1;
     authRef.current = effective !== null;
+    loadedForRef.current = null;
     activeRef.current = null;
     busyRef.current = false;
     mutatingRef.current = 0;
@@ -367,6 +369,7 @@ export function LiveRooms({
   const authLost = useCallback(() => {
     genRef.current += 1;
     authRef.current = false;
+    loadedForRef.current = null;
     activeRef.current = null;
     busyRef.current = false;
     mutatingRef.current = 0;
@@ -401,6 +404,7 @@ export function LiveRooms({
       if (!parsed) throw new RoomError(502, "invalid");
       setRooms(parsed.rooms);
       setCanHost(parsed.canHost);
+      loadedForRef.current = rev;
       setLoadedFor(rev);
       setPhase("ready");
       if (errorSourceRef.current === "poll") {
@@ -441,6 +445,7 @@ export function LiveRooms({
       }
       errorSourceRef.current = "poll";
       setError({ code: errorCodeFor(failure.status) });
+      if (loadedForRef.current !== rev) setPhase("failed");
     }
   }, [authLost, updateActive]);
 
@@ -554,6 +559,7 @@ export function LiveRooms({
     setText("");
     setBusy(false);
     busyRef.current = false;
+    loadedForRef.current = null;
     setLoadedFor(null);
     if (!effective) {
       setPhase("loading");
@@ -863,14 +869,23 @@ export function LiveRooms({
     copied: t("초대 코드를 복사했습니다.", "Invite code copied."),
   };
 
+  const onRetry = () => {
+    if (!effectiveRef.current || !authRef.current) return;
+    errorSourceRef.current = "poll";
+    setError(null);
+    setPhase("loading");
+    void pollOnce();
+  };
+
   const ready =
     effective !== null && phase === "ready" && loadedFor === effective;
+  const failed = effective !== null && phase === "failed";
   const signedOut =
     (effective !== null && phase === "signedout") ||
     (effective === null && discovery === "signedout");
   const unavailable =
     effective === null && !signedOut && discovery === "unavailable";
-  const loading = !signedOut && !unavailable && !ready;
+  const loading = !signedOut && !unavailable && !failed && !ready;
 
   const selfMember = active
     ? active.members.find((member) => member.id === active.selfId) ?? null
@@ -898,7 +913,7 @@ export function LiveRooms({
         </p>
       </header>
 
-      {error && (
+      {error && ready && (
         <p
           className="live-rooms-banner live-rooms-error"
           role="alert"
@@ -939,6 +954,20 @@ export function LiveRooms({
             "Collaboration rooms are unavailable in this environment.",
           )}
         </p>
+      ) : failed ? (
+        <div className="live-rooms-status" data-testid="room-load-error">
+          <p role="alert" data-testid="room-error">
+            {errorText[error?.code ?? "server"]}
+          </p>
+          <button
+            type="button"
+            className="live-rooms-btn"
+            data-testid="room-retry"
+            onClick={onRetry}
+          >
+            {t("다시 시도", "Retry")}
+          </button>
+        </div>
       ) : loading ? (
         <p
           className="live-rooms-status"

@@ -1,0 +1,539 @@
+/* Header tools, sidebar shortcuts and mobile tool menu. Scoped to the console shell. */
+
+.rc-tools {
+  position: relative;
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
+.rc-tools button,
+.rc-tools a {
+  font: inherit;
+}
+
+.rc-tools button {
+  cursor: pointer;
+}
+
+.rc-tools button:disabled {
+  cursor: default;
+}
+
+.rc-tools-pop {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 90;
+  min-width: 220px;
+  max-width: min(320px, calc(100vw - 24px));
+  max-height: min(480px, calc(100dvh - 80px));
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid var(--rp-line);
+  border-radius: var(--rc-pop-radius, 12px);
+  background: var(--rc-panel-bg, var(--rp-panel));
+  color: var(--rp-text);
+  box-shadow: 0 18px 40px rgba(2, 6, 23, 0.28);
+  font-family: var(--rc-chrome-font, var(--rp-font));
+  font-size: 13px;
+  line-height: 1.45;
+  text-align: left;
+  transition: opacity var(--rc-motion, 150ms), transform var(--rc-motion, 150ms);
+}
+
+.rc-tools-pop:focus {
+  outline: none;
+}
+
+.rc-tools-pop:focus-visible {
+  outline: 2px solid var(--rp-focus, var(--rp-blue));
+  outline-offset: -2px;
+}
+
+.rc-tools-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 4px;
+  padding: 8px 10px 10px;
+  border-bottom: 1px solid var(--rp-line);
+}
+
+.rc-tools-head strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.rc-tools-head span {
+  color: var(--rp-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.rc-notify-head {
+  flex-direction: row;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rc-notify-head > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.rc-tools-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rc-tools-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: var(--rc-row-pad, 8px 10px);
+  border: 0;
+  border-radius: var(--rc-chrome-radius, 8px);
+  background: transparent;
+  color: var(--rp-text);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background var(--rc-motion, 150ms), color var(--rc-motion, 150ms);
+}
+
+.rc-tools-item:hover {
+  background: color-mix(in srgb, var(--rp-text) 7%, transparent);
+}
+
+.rc-tools-item svg {
+  flex: 0 0 auto;
+}
+
+.rc-tools-item-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rc-tools-item--danger {
+  color: var(--rp-red);
+}
+
+.rc-shortcut-ext {
+  flex: 0 0 auto;
+  opacity: 0.55;
+}
+
+.rc-tools-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--rc-accent-ink, var(--rp-blue-ink));
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.rc-tools-link:hover:not(:disabled) {
+  background: var(--rc-accent-soft, var(--rp-blue-soft));
+}
+
+.rc-tools-link:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.rc-tools-error {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px;
+  padding: 6px 8px;
+  border: 1px solid color-mix(in srgb, var(--rp-red) 40%, transparent);
+  border-radius: var(--rc-chrome-radius, 8px);
+  background: var(--rp-red-soft);
+  color: var(--rp-red);
+  font-size: 12px;
+}
+
+.rc-tools-error svg {
+  flex: 0 0 auto;
+}
+
+.rc-tools-error span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.rc-tools-empty {
+  padding: 18px 12px;
+  color: var(--rp-muted);
+  font-size: 12.5px;
+  text-align: center;
+}
+
+.rc-tools-section {
+  padding: 6px 0;
+  border-top: 1px solid var(--rp-line);
+}
+
+.rc-tools-section:first-child {
+  border-top: 0;
+}
+
+.rc-tools-section-label {
+  padding: 8px 10px 4px;
+  color: var(--rp-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+/* Organization switch and session lock in shell chrome */
+
+.rc-actions .rc-session-lock {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+}
+
+.rc-actions .rc-session-lock__button {
+  width: 34px;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--rc-chrome-radius, 8px);
+  background: transparent;
+  color: var(--rp-muted);
+  cursor: pointer;
+  transition: background var(--rc-motion, 150ms);
+}
+
+.rc-actions .rc-session-lock__button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--rp-text) 8%, transparent);
+  color: var(--rp-text);
+}
+
+.rc-actions .rc-session-lock__button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.rc-shell:has(.rc-session-lock__overlay) .rc-header {
+  z-index: 100;
+}
+
+.rc-more-pop .rc-org-switch {
+  width: 100%;
+}
+
+.rc-more-pop .rc-org-switch__trigger {
+  width: 100%;
+  max-width: none;
+  justify-content: space-between;
+}
+
+.rc-more-pop .rc-org-switch__popover {
+  position: static;
+  inset: auto;
+  width: auto;
+  max-width: none;
+  margin: 8px 0 4px;
+  box-shadow: none;
+}
+
+/* Header tool buttons and approval count */
+
+.rc-tool-btn {
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: var(--rc-chrome-radius, 8px);
+  background: transparent;
+  color: var(--rp-muted);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--rc-motion, 150ms), color var(--rc-motion, 150ms);
+}
+
+.rc-tool-btn:hover {
+  background: color-mix(in srgb, var(--rp-text) 8%, transparent);
+  color: var(--rp-text);
+}
+
+.rc-tool-btn svg {
+  flex: 0 0 auto;
+}
+
+.rc-approval-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 9px;
+  border: 1px solid var(--rc-accent-line, var(--rp-blue-line));
+  border-radius: var(--rc-chrome-radius, 8px);
+  background: var(--rc-accent-soft, var(--rp-blue-soft));
+  color: var(--rc-accent-ink, var(--rp-blue-ink));
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-decoration: none;
+  transition: background var(--rc-motion, 150ms), border-color var(--rc-motion, 150ms);
+}
+
+.rc-approval-chip:hover {
+  background: color-mix(in srgb, var(--rc-accent, var(--rp-blue)) 18%, transparent);
+}
+
+.rc-approval-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--rc-accent, var(--rp-blue));
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.rc-approval-count[data-zero="true"] {
+  background: color-mix(in srgb, var(--rp-text) 12%, transparent);
+  color: var(--rp-muted);
+}
+
+/* Sidebar shortcuts */
+
+.rc-shortcuts {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px 6px;
+  border-top: 1px solid var(--rp-line);
+}
+
+.rc-shortcuts-label {
+  padding: 0 10px 4px;
+}
+
+.rc-shortcuts a {
+  display: flex;
+  align-items: center;
+  gap: var(--rc-item-gap, 10px);
+  min-height: 28px;
+  padding: 4px var(--rc-item-pad-x, 10px);
+  border-radius: var(--rc-chrome-radius, 8px);
+  color: var(--rp-muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: normal;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background var(--rc-motion, 150ms);
+}
+
+.rc-shortcuts a:hover {
+  background: color-mix(in srgb, var(--rp-text) 7%, transparent);
+  color: var(--rp-text);
+}
+
+.rc-shortcuts a svg:first-child {
+  flex: 0 0 auto;
+}
+
+.rc-shortcuts a span {
+  flex: 1;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Notifications */
+
+.rc-bell-btn {
+  position: relative;
+}
+
+.rc-bell-count {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--rc-accent, var(--rp-blue));
+  color: #ffffff;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+.rc-notify-pop {
+  width: 320px;
+}
+
+.rc-notify-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 2px;
+  list-style: none;
+}
+
+.rc-notify-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: var(--rc-row-pad, 8px 10px);
+  border-radius: var(--rc-chrome-radius, 8px);
+}
+
+.rc-notify-item:hover {
+  background: color-mix(in srgb, var(--rp-text) 5%, transparent);
+}
+
+.rc-notify-item[data-read="true"] {
+  opacity: 0.72;
+}
+
+.rc-notify-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.rc-notify-dot {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: var(--rc-accent, var(--rp-blue));
+}
+
+.rc-notify-dot[data-read="true"] {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--rp-line-strong);
+}
+
+.rc-notify-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rc-notify-title {
+  color: var(--rp-text);
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.rc-notify-text time {
+  color: var(--rp-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.rc-notify-ack {
+  flex: 0 0 auto;
+}
+
+.rc-notify-read {
+  flex: 0 0 auto;
+  color: var(--rp-faint);
+  font-size: 11px;
+}
+
+/* Compact mobile tools menu */
+
+.rc-shell .rc-more {
+  display: none;
+}
+
+.rc-more-pop {
+  width: 300px;
+}
+
+@media (max-width: 1120px) {
+  .rc-shell .rc-tool-label,
+  .rc-shell .rc-approval-label {
+    display: none;
+  }
+}
+
+@media (max-width: 900px) {
+  .rc-shell .rc-desktop-tool {
+    display: none;
+  }
+
+  .rc-shell .rc-more {
+    display: block;
+  }
+
+  .rc-shell .rc-crumbs > .rc-org-switch {
+    display: none;
+  }
+
+  .rc-shell .rc-more .rc-tools-pop {
+    position: fixed;
+    top: 60px;
+    right: 12px;
+    left: 12px;
+    width: auto;
+    max-width: none;
+    max-height: calc(100dvh - 76px);
+  }
+}
+
+@media (max-width: 640px) {
+  .rc-shell .rc-notify .rc-tools-pop {
+    position: fixed;
+    top: 60px;
+    right: 12px;
+    left: 12px;
+    width: auto;
+    max-width: none;
+    max-height: calc(100dvh - 76px);
+  }
+}

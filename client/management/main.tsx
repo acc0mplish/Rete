@@ -273,16 +273,31 @@ function Console() {
 
   const redesign = import.meta.env.VITE_RETE_REDESIGN === "1";
   const workspace = WORKSPACE_ENABLED ? LiveOrganizationWorkspace : null;
-  return <div hidden={!active} inert={!active}
+  const redesignedWorkspace = redesign && workspace !== null;
+  const workspacePreserved = redesignedWorkspace && session.kind === "ready" && !logoutFailed &&
+    !expiryRecheckPending.current &&
+    (checking === "background" || (checking === null && !active));
+  const workspaceSessionRevision = workspacePreserved || (active && !checking && !logoutFailed)
+    ? session.sessionRevision : undefined;
+  const workspaceBlocked = workspacePreserved ? undefined
+    : checking ? { kind: "checking" as const }
+    : logoutFailed ? { kind: "error" as const, error: UNAVAILABLE }
+    : undefined;
+  const sessionKey = session.kind === "ready"
+    ? `${session.sessionRevision ?? ""}:${session.data.scopeRevision ?? ""}` : "";
+  const workspaceKey = redesignedWorkspace ? `${generation}:${sessionKey}` : generation;
+  const suspended = !active || (redesignedWorkspace && checking === "background");
+  return <div hidden={suspended} inert={suspended}
+    aria-busy={redesignedWorkspace && suspended ? true : undefined}
     className={redesign ? "rete-portal" : undefined}
     data-rete-redesign={redesign ? "portal" : undefined}
     data-rete-theme={redesign ? (lightTheme ? "light" : "dark") : undefined}>
     {workspace
-      ? <LiveOrganizationWorkspace key={generation} inventory={inventory} liveSession={session}
+      ? <LiveOrganizationWorkspace key={workspaceKey} inventory={inventory} liveSession={session}
           onRefresh={refresh}
-          sessionRevision={active && !checking && !logoutFailed ? session.sessionRevision : undefined}
+          sessionRevision={workspaceSessionRevision}
           sessionExpiryWarning={active && !checking && expiryWarning}
-          blocked={checking ? { kind: "checking" } : logoutFailed ? { kind: "error", error: UNAVAILABLE } : undefined}
+          blocked={workspaceBlocked}
           onSignIn={signIn} onLogout={logout} />
       : <ManagementShell key={generation} inventory={inventory} liveSession={session} onRefreshSession={refresh}
           sessionRevision={active && !checking && !logoutFailed ? session.sessionRevision : undefined}

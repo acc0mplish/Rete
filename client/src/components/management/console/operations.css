@@ -1,0 +1,54 @@
+.rete-ms.rc-ops,
+.rete-portal .rete-ms.rc-ops {
+  display: block;
+  min-height: 0;
+  max-width: none;
+  width: 100%;
+  padding: 8px;
+  box-sizing: border-box;
+  background: var(--rp-canvas);
+  color: var(--rp-text);
+  font-family: var(--rp-font);
+}
+.rc-ops *,
+.rc-ops *::before,
+.rc-ops *::after { box-sizing: border-box; }
+.rc-ops > * + * { margin-top: 16px; }
+.rc-ops-head { display: flex; align-items: flex-start; gap: 12px; margin: 0; }
+.rc-ops-badge { flex: 0 0 36px; width: 36px; height: 36px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--rp-line); border-radius: 10px; background: var(--rp-panel); color: var(--rp-blue); }
+.rc-ops-heading { min-width: 0; }
+.rc-ops-title { margin: 0; font-size: 22px; line-height: 1.25; font-weight: 650; letter-spacing: -0.01em; color: var(--rp-text); }
+.rc-ops-context { margin: 4px 0 0; font-size: 13px; line-height: 1.5; color: var(--rp-muted); }
+.rc-ops-card { background: var(--rp-panel); border: 1px solid var(--rp-line); border-radius: 14px; padding: 16px 18px; }
+.rc-ops-note { display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 10px 12px; border: 1px solid var(--rp-line); border-radius: 10px; background: var(--rp-panel); color: var(--rp-muted); font-size: 13px; line-height: 1.5; }
+.rc-ops-note > span:last-child { min-width: 0; }
+.rc-ops-note-icon { display: inline-flex; flex: 0 0 auto; margin-top: 1px; color: var(--rp-blue); }
+.rc-ops-link { color: var(--rp-blue); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; border-radius: 4px; }
+.rc-ops-link:hover { color: var(--rp-yellow-ink); }
+.rc-ops-link:focus-visible { outline: 2px solid var(--rp-blue); outline-offset: 2px; }
+.rc-ops-body { margin: 0 0 10px; font-size: 14px; line-height: 1.55; color: var(--rp-text); }
+.rc-ops-denied .rc-ops-body { margin-bottom: 0; }
+.rc-ops-alt { margin: 0; font-size: 13px; line-height: 1.55; color: var(--rp-muted); }
+.rc-ops-tag { display: inline-flex; align-items: center; gap: 6px; margin: 0 0 12px; padding: 4px 10px; border: 1px solid var(--rp-line); border-radius: 999px; background: var(--rp-sidebar); color: var(--rp-yellow-ink); font-size: 12px; font-weight: 600; }
+.rc-ops-tag > span { display: inline-flex; }
+.rc-ops-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin: 0; }
+.rc-ops-stat { display: flex; flex-direction: column; gap: 6px; padding: 14px 16px; border: 1px solid var(--rp-line); border-radius: 12px; background: var(--rp-panel); }
+.rc-ops-stat-label { font-size: 12px; line-height: 1.4; color: var(--rp-muted); }
+.rc-ops-stat-value { font-size: 24px; line-height: 1.1; font-weight: 650; color: var(--rp-text); font-variant-numeric: tabular-nums; }
+.rc-ops-disclosure { border: 1px solid var(--rp-line); border-radius: 14px; background: var(--rp-panel); }
+.rc-ops-disclosure-summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 18px; border-radius: 14px; cursor: pointer; font-size: 14px; font-weight: 600; line-height: 1.4; color: var(--rp-text); list-style: none; }
+.rc-ops-disclosure-summary::-webkit-details-marker { display: none; }
+.rc-ops-disclosure-summary::after { content: "+"; flex: 0 0 auto; color: var(--rp-blue); font-size: 18px; line-height: 1; }
+.rc-ops-disclosure[open] > .rc-ops-disclosure-summary::after { content: "−"; }
+.rc-ops-disclosure[open] > .rc-ops-disclosure-summary { border-bottom: 1px solid var(--rp-line); border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.rc-ops-disclosure-summary:focus-visible { outline: 2px solid var(--rp-blue); outline-offset: 2px; }
+.rc-ops-disclosure-body { padding: 16px 18px 18px; }
+.rc-ops-disclosure-body > * + * { margin-top: 16px; }
+[data-rete-theme="light"] .rete-ms.rc-ops .rc-ops-card,
+[data-rete-theme="light"] .rete-ms.rc-ops .rc-ops-note,
+[data-rete-theme="light"] .rete-ms.rc-ops .rc-ops-stat,
+[data-rete-theme="light"] .rete-ms.rc-ops .rc-ops-disclosure { box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08); }
+@media (max-width: 640px) {
+  .rete-ms.rc-ops,
+  .rete-portal .rete-ms.rc-ops { padding: 8px; }
+}

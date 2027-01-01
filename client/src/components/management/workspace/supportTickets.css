@@ -376,3 +376,173 @@
     animation: none !important;
   }
 }
+
+/* Redesign console: resolve support ticket fallbacks from the console palette. */
+.rc-page .support-tickets {
+  --rete-line: var(--rp-line);
+  --rete-border: var(--rp-line);
+  --rete-panel: var(--rp-panel);
+  --rete-surface: var(--rp-panel);
+  --rete-ink: var(--rp-text);
+  --rete-text: var(--rp-text);
+  --rete-muted: var(--rp-muted);
+  --rete-subtle: var(--rp-panel-raised);
+  --rete-accent: var(--rp-blue);
+  --rete-accent-line: var(--rp-line-strong);
+  --rete-danger-line: color-mix(in srgb, var(--rp-red) 40%, var(--rp-line));
+  --rete-danger-bg: color-mix(in srgb, var(--rp-red) 14%, var(--rp-panel));
+  --rete-danger-ink: var(--rp-red);
+  --rete-ok-line: color-mix(in srgb, var(--rp-green) 40%, var(--rp-line));
+  --rete-ok-bg: color-mix(in srgb, var(--rp-green) 14%, var(--rp-panel));
+  --rete-ok-ink: var(--rp-green);
+  --rete-input-bg: var(--rp-input);
+  --rete-focus: var(--rp-blue);
+
+  background: var(--rp-panel);
+  color: var(--rp-text);
+  border-color: var(--rp-line);
+  box-shadow: none;
+}
+
+.rc-page .support-tickets__row {
+  background: var(--rp-panel-raised);
+  border-color: var(--rp-line);
+}
+
+.rc-page .support-tickets__row[data-owner="self"] {
+  border-color: var(--rp-line-strong);
+  box-shadow: inset 3px 0 0 var(--rp-blue);
+}
+
+.rc-page .support-tickets__invite,
+.rc-page .support-tickets__details {
+  background: var(--rp-panel-raised);
+  border-color: var(--rp-line);
+}
+
+.rc-page .support-tickets__agent-code,
+.rc-page .support-tickets__code {
+  background: var(--rp-input);
+  border-color: var(--rp-line);
+  color: var(--rp-text);
+}
+
+.rc-page .support-tickets__state--waiting {
+  background: color-mix(in srgb, var(--rp-amber) 16%, var(--rp-panel));
+  border-color: color-mix(in srgb, var(--rp-amber) 45%, var(--rp-panel));
+  color: var(--rp-amber);
+}
+
+.rc-page .support-tickets__state--assigned {
+  background: color-mix(in srgb, var(--rp-blue) 16%, var(--rp-panel));
+  border-color: color-mix(in srgb, var(--rp-blue) 45%, var(--rp-panel));
+  color: var(--rp-blue);
+}
+
+.rc-page .support-tickets__state--active {
+  background: color-mix(in srgb, var(--rp-green) 16%, var(--rp-panel));
+  border-color: color-mix(in srgb, var(--rp-green) 45%, var(--rp-panel));
+  color: var(--rp-green);
+}
+
+.rc-page .support-tickets__state--cancelled,
+.rc-page .support-tickets__state--closed,
+.rc-page .support-tickets__state--expired {
+  background: var(--rp-panel-raised);
+  border-color: var(--rp-line);
+  color: var(--rp-muted);
+}
+
+.rc-page .support-tickets__badge {
+  background: var(--rp-blue);
+  color: var(--rp-canvas);
+}
+
+.rc-page .support-tickets__field input {
+  background: var(--rp-input);
+  border-color: var(--rp-line);
+  color: var(--rp-text);
+}
+
+.rc-page .support-tickets .org-button:focus-visible,
+.rc-page .support-tickets__field input:focus-visible,
+.rc-page .support-tickets__row a:focus-visible {
+  outline: 2px solid var(--rp-blue);
+  outline-offset: 2px;
+}
+
+/* Redesign console: support ticket filter tab strip. */
+.rc-page .rc-ticket-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--rp-line);
+  border-radius: 10px;
+  background: var(--rp-panel-raised);
+}
+
+.rc-page .rc-ticket-filters button {
+  min-height: 2.25rem;
+  min-width: 0;
+  padding: 6px 12px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--rp-muted);
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.rc-page .rc-ticket-filters button:hover {
+  color: var(--rp-text);
+  background: var(--rp-panel-hover);
+}
+
+.rc-page .rc-ticket-filters button[aria-pressed="true"] {
+  color: var(--rp-canvas);
+  background: var(--rp-blue);
+  border-color: var(--rp-blue);
+}
+
+.rc-page .rc-ticket-filters button:focus-visible {
+  outline: 2px solid var(--rp-blue);
+  outline-offset: 2px;
+}
+
+.rc-page .rc-ticket-filters button[aria-pressed="true"]:focus-visible {
+  outline-color: var(--rp-text);
+}
+
+@media (max-width: 380px) {
+  .rc-page .support-tickets {
+    margin-top: 12px;
+    padding: 12px;
+  }
+
+  .rc-page .support-tickets__toolbar > * {
+    flex: 1 1 100%;
+  }
+
+  .rc-page .support-tickets__meta {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .rc-page .support-tickets__field input {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .rc-page .support-tickets__agent-code {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+
+  .rc-page .rc-ticket-filters button {
+    flex: 1 1 auto;
+    padding-inline: 10px;
+  }
+}

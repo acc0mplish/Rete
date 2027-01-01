@@ -207,3 +207,88 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* Redesign console: resolve monitoring panels from the console palette. */
+.rc-page .rm-monitoring {
+  color: var(--rp-text);
+}
+
+.rc-page .rm-monitoring-search input {
+  background: var(--rp-input);
+  border-color: var(--rp-line);
+  color: var(--rp-text);
+}
+
+.rc-page .rm-monitoring-refresh {
+  background: var(--rp-panel-raised);
+  border-color: var(--rp-line);
+  color: var(--rp-text);
+}
+
+.rc-page .rm-monitoring-refresh:hover {
+  background: var(--rp-panel-hover);
+}
+
+.rc-page .rm-monitoring-refresh:focus-visible,
+.rc-page .rm-monitoring-search input:focus-visible {
+  outline: 2px solid var(--rp-blue);
+  outline-offset: 2px;
+}
+
+.rc-page .rm-monitoring-panel {
+  background: var(--rp-panel);
+  border-color: var(--rp-line);
+  color: var(--rp-text);
+}
+
+.rc-page .rm-monitoring-status,
+.rc-page .rm-monitoring-item-id,
+.rc-page .rm-software-generation,
+.rc-page .rm-software-device dt,
+.rc-page .rm-software-device h5 {
+  color: var(--rp-muted);
+}
+
+.rc-page .rm-monitoring-list > li {
+  border-top-color: var(--rp-line);
+}
+
+.rc-page .rm-software-products > li {
+  background: var(--rp-panel-raised);
+  border-color: var(--rp-line);
+}
+
+.rc-page .rm-software-patch-approved {
+  background: color-mix(in srgb, var(--rp-green) 16%, var(--rp-panel));
+  border-color: color-mix(in srgb, var(--rp-green) 45%, var(--rp-panel));
+  color: var(--rp-green);
+}
+
+.rc-page .rm-software-patch-update-required {
+  background: color-mix(in srgb, var(--rp-amber) 16%, var(--rp-panel));
+  border-color: color-mix(in srgb, var(--rp-amber) 45%, var(--rp-panel));
+  color: var(--rp-amber);
+}
+
+.rc-page .rm-software-patch-unknown {
+  background: var(--rp-panel-raised);
+  border-color: var(--rp-line);
+  color: var(--rp-muted);
+}
+
+@media (max-width: 380px) {
+  .rc-page .rm-monitoring-controls,
+  .rc-page .rm-monitoring-search,
+  .rc-page .rm-monitoring-search input {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .rc-page .rm-monitoring-panel {
+    padding: 12px;
+  }
+
+  .rc-page .rm-software-device dl {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
