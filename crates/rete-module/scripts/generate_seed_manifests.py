@@ -772,7 +772,7 @@ def parse_inventory_declarations() -> dict:
         "FileMsg": (file_msg, 8),
         "ControllerDatagram": (controller_datagram, 5),
         "HostDatagram": (host_datagram, 2),
-        "commands": (commands, 44),
+        "commands": (commands, 47),
         "actions": (actions, 24),
         "config_keys": (config_keys, 32),
         "shared_fields": (shared_fields, 16),
@@ -1173,7 +1173,7 @@ def validate_and_measure(seeds: list[dict], meta: dict) -> dict:
     }
     expected_totals = {
         "protocol_variants": 93,
-        "commands": 44,
+        "commands": 47,
         "config_keys": 32,
         "actions": 24,
         "notice_kinds": 9,
@@ -1500,7 +1500,7 @@ FIELD_SOURCES = [
         "commands",
         "value source",
         "INVENTORY section 5 Tauri commands",
-        "44 Tauri command names owned by existing modules; new modules keep the pre-entry empty list.",
+        "47 Tauri command names owned by existing modules; new modules keep the pre-entry empty list.",
     ),
     (
         "config_keys",

@@ -42,7 +42,7 @@ DENOMINATORS = {
     "session_mode": 7,
     "device_action": 4,
     "refusal": 6,
-    "commands": 44,
+    "commands": 47,
     "config_scalar_keys": 25,
     "config_sections": 7,
     "actions": 24,
@@ -211,7 +211,7 @@ session.annotation: Annotate
 core.proto: ModuleControl ModuleBulk CapabilityUpdate ApprovalNotice ApprovalCancel ModuleRefusal
 """
 COMMANDS = """
-core.ui-shell: console_url set_language set_theme host_state app_action set_fullscreen window_fullscreen warp_pointer server_config set_server_config set_relays tailscale_peers tailscale_accounts tailscale_login tailscale_add_account tailscale_switch_account verify_app_owner
+core.ui-shell: console_url set_language set_theme host_state app_action set_fullscreen window_fullscreen warp_pointer server_config set_server_config set_relays tailscale_peers tailscale_accounts tailscale_login tailscale_add_account tailscale_switch_account verify_app_owner session_ocr_config session_ocr_run session_print_pdf
 core.host: host_m1_receive_policy_bundle host_m1_apply_approval_outcome host_m1_consume_grant host_m1_release_grant host_m1_expire_grants session_chat
 core.identity: vault_settings
 system.wallpaper: wallpaper_load wallpaper_save

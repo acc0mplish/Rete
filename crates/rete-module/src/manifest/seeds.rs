@@ -827,6 +827,9 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             commands: vec![
                 "verify_app_owner".to_owned(),
                 "console_url".to_owned(),
+                "session_ocr_config".to_owned(),
+                "session_ocr_run".to_owned(),
+                "session_print_pdf".to_owned(),
                 "tailscale_peers".to_owned(),
                 "tailscale_login".to_owned(),
                 "tailscale_accounts".to_owned(),

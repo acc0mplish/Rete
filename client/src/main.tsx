@@ -71,6 +71,17 @@ const browserFileDrop = import.meta.env.VITE_RETE_BROWSER_FILE_DROP === "1"
   ? sessionProviders.fileDrop
   : undefined;
 
+// Product host bridge for optional session OCR/print tools (#171). The
+// dynamic import keeps disabled tools out of the bundle.
+let removeSessionToolHost: (() => void) | undefined;
+if (import.meta.env.VITE_RETE_SCREEN_OCR === "1" || import.meta.env.VITE_RETE_LOCAL_PRINT === "1") {
+  void import("./lib/session-tool-host-tauri.ts")
+    .then((module) => module.installProductSessionToolHost())
+    .then((cleanup) => { removeSessionToolHost = cleanup; })
+    .catch(() => {});
+  if (import.meta.hot) import.meta.hot.dispose(() => removeSessionToolHost?.());
+}
+
 // 仅开发模式：方便用 DevTools / 自动化脚本查看会话状态（例如测量音画同步）
 if (import.meta.env.DEV && !lockMismatch) Object.assign(window, { __rete: { store } });
 

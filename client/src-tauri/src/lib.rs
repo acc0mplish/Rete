@@ -52,6 +52,7 @@ mod clipboard;
 #[cfg(not(feature = "profile-agent"))]
 mod clipfiles;
 mod config;
+mod session_tools;
 /// Credential vault boundary (#115). GH-115 is an existing `core.identity`
 /// parent item in the frozen catalog, not a registered module. The synthetic
 /// proof compiles only for tests; the explicit local 1Password or Bitwarden
@@ -2102,6 +2103,9 @@ pub fn run() {
             #[cfg(rete_managed_app_lock)]
             app_lock::verify_app_owner,
             console_url,
+            session_tools::session_ocr_config,
+            session_tools::session_ocr_run,
+            session_tools::session_print_pdf,
             tailscale::tailscale_peers,
             #[cfg(target_os = "macos")]
             tailscale::tailscale_login,

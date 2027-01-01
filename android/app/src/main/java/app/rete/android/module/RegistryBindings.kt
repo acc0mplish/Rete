@@ -1110,6 +1110,9 @@ object ModuleRegistryBindings {
             commands = listOf(
                 "verify_app_owner",
                 "console_url",
+                "session_ocr_config",
+                "session_ocr_run",
+                "session_print_pdf",
                 "tailscale_peers",
                 "tailscale_login",
                 "tailscale_accounts",

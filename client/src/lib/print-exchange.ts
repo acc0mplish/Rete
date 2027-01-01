@@ -7,7 +7,9 @@ export type PrintRequest = Readonly<{ id: number; scope: PrintScope }>;
 export type PrintResponse = Readonly<{ request: PrintRequest; pdf: Uint8Array }>;
 export type PrintBridge = (request: PrintRequest, signal: AbortSignal) => Promise<PrintResponse | null>;
 
-export const PRINT_EXCHANGE_TIMEOUT_MS = 5000;
+// Long enough for a person to choose a local document; cancellation still
+// aborts through the request signal and late replies are rejected.
+export const PRINT_EXCHANGE_TIMEOUT_MS = 60_000;
 let readBuffer: (this: Uint8Array) => ArrayBufferLike | undefined;
 let readByteLength: (this: Uint8Array) => number;
 function typedArrayReaders() {

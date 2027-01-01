@@ -20,12 +20,12 @@ completeness 주장은 데스크톱+프로토콜 범위로 한정한다. Android
 | ControllerIntro 필드 | 12 | — | — |
 | HostVerdict 필드 | 4 | — | — |
 | SessionMode | 7 | — | — |
-| Tauri 커맨드 | 44 | — | — |
+| Tauri 커맨드 | 47 | — | — |
 | config 키 | 25 | — | — |
 | config 섹션 | 7 | — | — |
 | Action | 24 | — | — |
 | 주소록 필드 | 16 | — | — |
-| 소스 파일 (테스트 제외) | 1240 | — | — |
+| 소스 파일 (테스트 제외) | 1242 | — | — |
 
 세션 variant 합계는 60종, 데이터그램 합계는 7종이다. `SIGNAL_VERSION`=10, `SESSION_VERSION`=1.
 
@@ -202,7 +202,7 @@ completeness 주장은 데스크톱+프로토콜 범위로 한정한다. Android
 
 ## 5. Tauri 커맨드와 Action
 
-### Tauri 커맨드 — 44종
+### Tauri 커맨드 — 47종
 
 추출 원본: `client/src-tauri/src/lib.rs`
 
@@ -210,6 +210,9 @@ completeness 주장은 데스크톱+프로토콜 범위로 한정한다. Android
 |---|---|---|
 | — | `verify_app_owner` | `core.ui-shell` |
 | — | `console_url` | `core.ui-shell` |
+| — | `session_ocr_config` | `core.ui-shell` |
+| — | `session_ocr_run` | `core.ui-shell` |
+| — | `session_print_pdf` | `core.ui-shell` |
 | — | `tailscale_peers` | `core.ui-shell` |
 | — | `tailscale_login` | `core.ui-shell` |
 | — | `tailscale_accounts` | `core.ui-shell` |
@@ -413,7 +416,7 @@ completeness 주장은 데스크톱+프로토콜 범위로 한정한다. Android
 | 선언 필드 | 고유 식별자 | 선언 항목 | 중복 선언 |
 |---|---|---|---|
 | `protocol_variants` | 92 | 93 | 0 |
-| `commands` | 44 | 44 | 0 |
+| `commands` | 47 | 47 | 0 |
 | `config_keys` | 32 | 32 | 0 |
 | `actions` | 24 | 24 | 0 |
 | `notice_kinds` | 9 | 9 | 0 |
@@ -439,12 +442,12 @@ protocol_variants 공동 선언(ModuleStandalone)은 항목 수에 포함되고 
 매니페스트 `role_code_paths` 합집합 130개와 INVENTORY 2절 정규화 경로 130개의 양방향 차집합은 0건이다.
 exact 경로 129개는 git 추적 파일 기준으로 실재한다. glob·`...` 패턴 1개는 각각 1건 이상 매칭한다.
 공유 허용 목록 항목은 15건이며 썩은 예외는 0건이다.
-접두 겹침은 컨테이너 선언 12개에서 200쌍이고, 구체 선언을 뺀 잔여 파일 소유 실측은 1518개 파일이다(전체 피복 파일 1632개, 모두 git 추적 파일 기준).
+접두 겹침은 컨테이너 선언 12개에서 200쌍이고, 구체 선언을 뺀 잔여 파일 소유 실측은 1520개 파일이다(전체 피복 파일 1634개, 모두 git 추적 파일 기준).
 
 | 잔여 소유 컨테이너 경로 | 소유 모듈 | 잔여 파일 수 | 예시 파일 |
 |---|---|---|---|
 | android/app/src/main/java/app/rete/android/ui/tv/ | console.tv | 2 | android/app/src/main/java/app/rete/android/ui/tv/TvActivity.kt |
-| client/src-tauri/src/ | core.ui-shell | 99 | client/src-tauri/src/app_lock.m |
+| client/src-tauri/src/ | core.ui-shell | 100 | client/src-tauri/src/app_lock.m |
 | client/src-tauri/src/awdl/ | system.awdl | 4 | client/src-tauri/src/awdl/helper.c |
 | client/src-tauri/src/clipboard/ | clipboard.text-image | 5 | client/src-tauri/src/clipboard/image.rs |
 | client/src-tauri/src/clipfiles/ | clipboard.files | 7 | client/src-tauri/src/clipfiles/linux.rs |
@@ -463,7 +466,7 @@ exact 경로 129개는 git 추적 파일 기준으로 실재한다. glob·`...` 
 | client/src-tauri/src/update/ | system.update | 22 | client/src-tauri/src/update/brand.rs |
 | client/src-tauri/src/winsvc/ | host.winsvc | 10 | client/src-tauri/src/winsvc/agent.rs |
 | client/src/ | core.ui-shell | 738 | client/src/App.tsx |
-| client/src/lib/ | core.controller | 253 | client/src/lib/ack.ts |
+| client/src/lib/ | core.controller | 254 | client/src/lib/ack.ts |
 | crates/rete-link/src/ | core.link | 53 | crates/rete-link/src/clock.rs |
 | crates/rete-link/src/controller/ | core.controller | 7 | crates/rete-link/src/controller/confirmation_tests.rs |
 | crates/rete-link/src/direct/ | session.direct | 7 | crates/rete-link/src/direct/controller.rs |
