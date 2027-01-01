@@ -14,7 +14,7 @@ from generate_ux_candidates import SEEDS, read_inventory
 
 
 PARENT_ID = "core.identity"
-PARENT_SHA256 = "ddab0df002638154b20b935ae49857f905d923448ecda827acda35376c400764"
+PARENT_SHA256 = "25a9d140a68a224ce11c8b278cbf81ffc37b2a16241097a9131608e2e668aa13"
 
 
 def render(inventory, ux, catalog, proposed) -> bytes:

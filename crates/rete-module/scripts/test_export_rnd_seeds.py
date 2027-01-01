@@ -21,7 +21,7 @@ SEED_FILES = (
     "rnd-catalog.json",
     "proposed-candidates.json",
 )
-PARENT_DIGEST = "ddab0df002638154b20b935ae49857f905d923448ecda827acda35376c400764"
+PARENT_DIGEST = "25a9d140a68a224ce11c8b278cbf81ffc37b2a16241097a9131608e2e668aa13"
 EXTENSIONS = {108: 1013, 109: 1014, 112: 1012}
 
 
@@ -110,6 +110,34 @@ class ExportRndSeedsTest(unittest.TestCase):
                     modules[source][field] = value
                     with self.assertRaises(ValueError):
                         render(inventory, ux, catalog, proposed)
+
+    def test_rejects_parent_commands_tampering_and_exports_only_vault_settings(self):
+        document = json.loads(render(*self.inputs).decode("utf-8"))
+        parents = {
+            row["github"]: row for row in document["entries"]
+            if row["status"] == "existing-parent"
+        }
+        self.assertEqual(set(parents), {115, 147})
+        for row in parents.values():
+            self.assertEqual(row["module"]["commands"], ["vault_settings"])
+
+        def parent_module(inventory):
+            return next(module for module in inventory["modules"]
+                        if module["id"] == "core.identity")
+
+        mutations = (
+            ("empty", lambda module: module.__setitem__("commands", [])),
+            ("removed", lambda module: module.pop("commands")),
+            ("replaced", lambda module: module.__setitem__("commands", ["Identity"])),
+            ("unrecognized-addition",
+             lambda module: module.__setitem__("commands", ["vault_settings", "Extra"])),
+        )
+        for name, mutate in mutations:
+            with self.subTest(mutation=name):
+                inventory, ux, catalog, proposed = copy.deepcopy(self.inputs)
+                mutate(parent_module(inventory))
+                with self.assertRaises(ValueError):
+                    render(inventory, ux, catalog, proposed)
 
     def test_cli_writes_only_export_bytes_and_rejects_duplicate_json_keys(self):
         expected = render(*self.inputs)
