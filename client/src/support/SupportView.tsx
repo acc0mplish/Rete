@@ -43,8 +43,6 @@ const TERMINAL_STATES: readonly TicketState[] = ["cancelled", "closed", "expired
 const LANG_KEY = "rete.support.lang";
 const FRUITS: readonly FruitId[] = ["apple", "banana", "peach", "grape", "pineapple"];
 const PLATFORMS: readonly PlatformId[] = ["windows", "macos", "linux"];
-const LANG_OPTIONS: readonly Lang[] = ["ko", "en"];
-const THEME_OPTIONS: readonly Theme[] = ["dark", "light"];
 const FIELD_ORDER: readonly FieldKey[] = ["name", "agentCode", "note"];
 const BRAND_NAME = brandDisplayName(FALLBACK_PRODUCT_NAME);
 const MAX_NAME = 40;
@@ -70,9 +68,6 @@ interface ReceiptCopy {
   topicLabel: string;
   createdLabel: string;
   expiresLabel: string;
-  codeLabel: string;
-  codeHint: string;
-  codeExpiresLabel: string;
   permissionsTitle: string;
   permissionNames: Record<PermissionKey, string>;
   permissionOff: string;
@@ -188,9 +183,9 @@ const COPY: Record<Lang, PortalCopy> = {
     hero: {
       eyebrow: `${BRAND_NAME} 고객지원 미리보기 · 접수 서버 연결 전`,
       title: "어떤 도움이 필요하신가요?",
-      lead: "다섯 가지 과일 중 지금 상황과 가장 가까운 항목을 고르세요. 현재는 미리보기 화면이며, 접수 서버가 아직 연결되지 않아 입력한 내용이 전송되거나 저장되지 않습니다.",
+      lead: "원격지원 요청 방법, 진행 절차, 자주 묻는 질문, 고객용 앱 다운로드까지 한곳에서 확인하세요. 현재는 미리보기 화면이며, 접수 서버가 아직 연결되지 않아 입력한 내용이 전송되거나 저장되지 않습니다.",
       enabledEyebrow: `${BRAND_NAME} 고객지원 · 접수 서버 연결됨`,
-      enabledLead: "다섯 가지 과일 중 지금 상황과 가장 가까운 항목을 고르세요. 요청을 보내면 이 탭에서 접수 번호와 진행 상태를 확인할 수 있으며, 상담원이 상담을 시작해 내가 허용하기 전까지는 아무도 내 기기를 제어할 수 없습니다.",
+      enabledLead: "원격지원 요청 방법, 진행 절차, 자주 묻는 질문, 고객용 앱 다운로드를 한곳에서 확인하세요. 요청을 보내면 이 탭에서 접수 번호와 상태를 확인하며, 상담원이 상담을 시작해 내가 허용하기 전까지는 아무도 내 기기를 제어할 수 없습니다.",
     },
     topics: {
       step: "01",
@@ -272,9 +267,6 @@ const COPY: Record<Lang, PortalCopy> = {
         topicLabel: "선택한 주제",
         createdLabel: "접수 시각",
         expiresLabel: "만료 시각",
-        codeLabel: "상담원 지원 코드 (8자리)",
-        codeHint: "상담원에게 알려주는 8자리 지원 코드입니다. 원격 제어 코드나 비밀번호와는 별개이며, 표시된 유효 시각까지만 사용할 수 있습니다.",
-        codeExpiresLabel: "지원 코드 유효 시각",
         permissionsTitle: "내가 허용한 항목",
         permissionNames: {
           allowViewScreen: "화면 보기",
@@ -295,7 +287,7 @@ const COPY: Record<Lang, PortalCopy> = {
         },
         hints: {
           waiting: "상담원 배정을 기다리고 있습니다. 이 화면에서 상태를 새로고침할 수 있습니다.",
-          assigned: "상담원이 배정되었습니다. 지원 코드를 알려주고, 상담을 시작할 때 허용 항목을 확인하세요.",
+          assigned: "상담원이 배정되었습니다. 상담을 시작할 때 허용 항목을 확인하세요.",
           active: "상담이 진행 중입니다. 내가 허용한 항목만 상담원과 공유됩니다.",
           cancelled: "이 요청은 취소되었습니다. 새 요청을 시작할 수 있습니다.",
           closed: "이 요청은 종료되었습니다. 새 요청을 시작할 수 있습니다.",
@@ -389,9 +381,9 @@ const COPY: Record<Lang, PortalCopy> = {
     hero: {
       eyebrow: `${BRAND_NAME} Support preview · intake server not connected yet`,
       title: "What can we help you with?",
-      lead: "Pick the fruit that best matches your situation. This is a preview: the intake server isn't connected yet, so anything you enter isn't sent or saved.",
+      lead: "Find remote support request steps, the support process, frequently asked questions, and customer app downloads in one place. This is a preview: the intake server isn't connected yet, so anything you enter isn't sent or saved.",
       enabledEyebrow: `${BRAND_NAME} Support · intake server connected`,
-      enabledLead: "Pick the fruit that best matches your situation. After you send a request, you can check your ticket number and status in this tab. Nobody can control your device until an agent starts a session with your consent.",
+      enabledLead: "Find remote support request steps, the support process, frequently asked questions, and customer app downloads in one place. After you send a request, you can check your ticket number and status in this tab. Nobody can control your device until an agent starts a session with your consent.",
     },
     topics: {
       step: "01",
@@ -473,9 +465,6 @@ const COPY: Record<Lang, PortalCopy> = {
         topicLabel: "Selected topic",
         createdLabel: "Filed at",
         expiresLabel: "Expires at",
-        codeLabel: "Agent support code (8 digits)",
-        codeHint: "This 8-digit support code is what you give an agent. It is separate from any remote-control code or password, and is valid only until the shown expiry time.",
-        codeExpiresLabel: "Support code valid until",
         permissionsTitle: "What you've allowed",
         permissionNames: {
           allowViewScreen: "View screen",
@@ -496,7 +485,7 @@ const COPY: Record<Lang, PortalCopy> = {
         },
         hints: {
           waiting: "Waiting for an agent to be assigned. You can refresh the status on this screen.",
-          assigned: "An agent has been assigned. Share the support code and review the allowed items when the session starts.",
+          assigned: "An agent has been assigned. Review the allowed items when the session starts.",
           active: "A session is in progress. Only the permissions you allowed are shared with the agent.",
           cancelled: "This request was cancelled. You can start a new request.",
           closed: "This request was closed. You can start a new request.",
@@ -575,6 +564,225 @@ const COPY: Record<Lang, PortalCopy> = {
       privacy: "In this preview, nothing you enter is sent or stored.",
       privacyEnabled: "Your name and message are used only for this request; only the ticket key stays in this tab.",
       clientLink: "Customer client",
+    },
+  },
+};
+
+interface SupportInfoCopy {
+  navLabel: string;
+  nav: {
+    guide: string;
+    faq: string;
+    downloads: string;
+    request: string;
+  };
+  panel: {
+    title: string;
+    facts: Array<{ label: string; value: string }>;
+    primaryCta: string;
+    secondaryCta: string;
+  };
+  stats: Array<{ value: string; label: string; detail: string }>;
+  guide: {
+    eyebrow: string;
+    title: string;
+    intro: string;
+    steps: Array<{ step: string; title: string; detail: string }>;
+    note: string;
+  };
+  faq: {
+    eyebrow: string;
+    title: string;
+    intro: string;
+    items: Array<{ question: string; answer: string }>;
+  };
+}
+
+const SUPPORT_INFO: Record<Lang, SupportInfoCopy> = {
+  ko: {
+    navLabel: "고객지원 포털 메뉴",
+    nav: {
+      guide: "이용 안내",
+      faq: "자주 묻는 질문",
+      downloads: "다운로드",
+      request: "원격지원 요청",
+    },
+    panel: {
+      title: "고객지원 한눈에 보기",
+      facts: [
+        { label: "온라인 접수", value: "24시간 접수 · 진행 중인 요청은 24시간 보관" },
+        { label: "지원 절차", value: "도움 유형 선택 → 요청 작성 → 상담원 연결" },
+        { label: "권한 보호", value: "상담을 시작할 때 내가 허용한 권한만 적용" },
+        { label: "요청 확인", value: "도움 유형과 요청 내용으로 상담원이 확인" },
+      ],
+      primaryCta: "원격지원 요청 시작",
+      secondaryCta: "이용 안내 보기",
+    },
+    stats: [
+      { value: "5", label: "도움 유형", detail: "상황에 맞는 맞춤 안내" },
+      { value: "4단계", label: "진행 절차", detail: "유형 선택부터 상담 종료까지" },
+      { value: "3 OS", label: "고객용 앱", detail: "Windows · macOS · Linux" },
+      { value: "24시간", label: "요청 보관", detail: "접수 후 이 탭에서 상태 확인" },
+    ],
+    guide: {
+      eyebrow: "이용 안내",
+      title: "원격지원은 이렇게 진행됩니다",
+      intro:
+        "요청 전에 준비할 내용과 접수 후 진행 순서를 먼저 확인하세요. 모든 입력 항목은 선택 사항이며, 요청만으로 원격 제어 권한이 자동으로 부여되지는 않습니다.",
+      steps: [
+        {
+          step: "01",
+          title: "도움 유형 선택",
+          detail: "화면·성능, 네트워크·장치, 설치·설정, 로그인·보안, 화면 공유 중 가장 가까운 항목을 고릅니다.",
+        },
+        {
+          step: "02",
+          title: "요청 내용 작성",
+          detail: "성함 또는 부서, 상담원 지원 코드 6자리, 증상을 적고 지원 요청을 보냅니다.",
+        },
+        {
+          step: "03",
+          title: "접수 현황 확인",
+          detail: "접수 번호와 대기·배정·진행 상태를 이 탭에서 확인하고, 필요하면 요청을 취소하거나 새로고침합니다.",
+        },
+        {
+          step: "04",
+          title: "권한 확인 후 연결",
+          detail: "상담원이 연결되면 허용한 항목만 공유됩니다. 화면 보기, 마우스·키보드 조작, 파일·클립보드, 프라이버시 가림을 직접 고릅니다.",
+        },
+      ],
+      note:
+        "요청 접수 정보는 이 탭에만 남으므로 접수 후에는 탭을 닫지 마세요. 비밀번호나 인증 코드는 상담원에게 알려줄 필요가 없습니다.",
+    },
+    faq: {
+      eyebrow: "도움말",
+      title: "자주 묻는 질문",
+      intro: "접수 전에 가장 많이 확인하는 내용을 모았습니다.",
+      items: [
+        {
+          question: "원격지원 요청은 어떻게 보내나요?",
+          answer:
+            "도움 유형을 고른 뒤 요청 양식에 선택 항목을 적고 지원 요청 보내기를 누르세요. 접수되면 접수 번호와 진행 상태가 이 탭에 표시됩니다.",
+        },
+        {
+          question: "상담원 지원 코드는 무엇인가요?",
+          answer:
+            "상담원에게 안내받은 6자리 숫자를 적는 선택 항목입니다. 모르면 비워 두어도 요청을 보낼 수 있습니다.",
+        },
+        {
+          question: "내 화면은 언제 볼 수 있나요?",
+          answer:
+            "상담원이 상담을 시작하고 내가 허용한 권한 범위에서만 화면이 공유됩니다. 요청만으로 제어 권한이 자동으로 생기지 않습니다.",
+        },
+        {
+          question: "상담원은 내 요청을 어떻게 확인하나요?",
+          answer:
+            "선택한 도움 유형과 요청 내용, 허용한 권한을 보고 확인합니다. 별도 번호를 외워 불러줄 필요가 없습니다.",
+        },
+        {
+          question: "요청은 얼마나 유지되나요?",
+          answer:
+            "진행 중인 요청은 접수 시점부터 24시간 동안 보관되며, 만료되면 새 요청을 시작할 수 있습니다.",
+        },
+        {
+          question: "고객용 앱은 어디서 받나요?",
+          answer:
+            "아래 다운로드 영역에서 운영체제·아키텍처·배포 채널을 고르세요. 게시된 고객용 패키지만 표시되며, 브라우저에서 고객 클라이언트를 바로 열 수도 있습니다.",
+        },
+      ],
+    },
+  },
+  en: {
+    navLabel: "Support portal menu",
+    nav: {
+      guide: "How it works",
+      faq: "FAQ",
+      downloads: "Downloads",
+      request: "Request support",
+    },
+    panel: {
+      title: "Support at a glance",
+      facts: [
+        { label: "Online intake", value: "Open 24/7 · active requests kept for 24 hours" },
+        { label: "Support flow", value: "Pick a topic → write a request → connect with an agent" },
+        { label: "Permission safety", value: "An agent controls only the permissions you allow" },
+        { label: "Request review", value: "Agents review your topic and request details" },
+      ],
+      primaryCta: "Start a support request",
+      secondaryCta: "Read the guide",
+    },
+    stats: [
+      { value: "5", label: "Help topics", detail: "Guided categories for your issue" },
+      { value: "4 steps", label: "Process", detail: "From topic selection to session end" },
+      { value: "3 OS", label: "Customer apps", detail: "Windows · macOS · Linux" },
+      { value: "24 hours", label: "Request lifetime", detail: "Track status in this tab" },
+    ],
+    guide: {
+      eyebrow: "How it works",
+      title: "How remote support works",
+      intro:
+        "Check what to prepare and what happens after you submit. Every form field is optional, and sending a request never grants remote control automatically.",
+      steps: [
+        {
+          step: "01",
+          title: "Choose a help topic",
+          detail: "Pick the closest match: display & speed, network & devices, install & setup, sign-in & security, or screen sharing.",
+        },
+        {
+          step: "02",
+          title: "Describe the request",
+          detail: "Add your name or team, an optional 6-digit agent support code, and what you see, then send the request.",
+        },
+        {
+          step: "03",
+          title: "Track the ticket",
+          detail: "Check the ticket number and waiting, assigned, or active state in this tab. Refresh the status or cancel the request when needed.",
+        },
+        {
+          step: "04",
+          title: "Review permissions",
+          detail: "Only the permissions you allow are shared when an agent connects: screen view, mouse & keyboard control, files & clipboard, and privacy screen.",
+        },
+      ],
+      note:
+        "Ticket details live only in this tab, so keep it open after submitting. Never share your password or sign-in codes with an agent.",
+    },
+    faq: {
+      eyebrow: "Help",
+      title: "Frequently asked questions",
+      intro: "The answers people check most often before sending a request.",
+      items: [
+        {
+          question: "How do I send a remote support request?",
+          answer:
+            "Choose a help topic, fill in the optional request fields, and select Send support request. Your ticket number and status appear in this tab after intake.",
+        },
+        {
+          question: "What is the agent support code?",
+          answer:
+            "It is an optional 6-digit number given to you by an agent. Leave it blank if you don't have one; you can still send the request.",
+        },
+        {
+          question: "When can an agent see my screen?",
+          answer:
+            "Only when an agent starts a session and only within the permissions you allowed. Sending a request does not grant control automatically.",
+        },
+        {
+          question: "How does an agent review my request?",
+          answer:
+            "An agent reviews the help topic you chose, your request details, and the permissions you allowed. There is no number to memorize or read aloud.",
+        },
+        {
+          question: "How long is a request kept?",
+          answer:
+            "An active request is kept for 24 hours from intake. Once it expires, you can start a new request.",
+        },
+        {
+          question: "Where do I download the customer app?",
+          answer:
+            "Use the download section below to choose your OS, architecture, and channel. Only published customer packages are shown, and you can also open the customer client in a browser.",
+        },
+      ],
     },
   },
 };
@@ -714,6 +922,16 @@ function IconDownload({ className }: IconProps) {
       <path d="M12 4v10.5" />
       <path d="m7.8 10.6 4.2 4.2 4.2-4.2" />
       <path d="M5 19.2h14" />
+    </svg>
+  );
+}
+
+function IconLanguage({ className }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true" focusable="false">
+      <circle cx="12" cy="12" r="8.8" />
+      <path d="M3.4 12h17.2" />
+      <path d="M12 3.2c2.6 2.5 4 5.5 4 8.8s-1.4 6.3-4 8.8c-2.6-2.5-4-5.5-4-8.8s1.4-6.3 4-8.8Z" />
     </svg>
   );
 }
@@ -1066,8 +1284,10 @@ export function SupportPortal({ handoff, onCustomer, releaseCatalog = null }: Su
     setClearedNotice(false);
   };
 
+  const info = SUPPORT_INFO[lang];
+
   return (
-    <div data-testid="customer-support-portal" className="rete-public" data-theme={theme}>
+    <div data-testid="customer-support-portal" className="rete-public rp-support-portal" data-theme={theme}>
       <header className="rp-header">
         <div className="rp-header-inner">
           <a className="rp-brand" href="./" aria-label={copy.brandHomeLabel} onClick={handleBrandNavigation}>
@@ -1088,6 +1308,12 @@ export function SupportPortal({ handoff, onCustomer, releaseCatalog = null }: Su
           </a>
 
           <div className="rp-header-actions">
+            <nav className="rp-portal-nav" aria-label={info.navLabel}>
+              <a href="#rp-guide">{info.nav.guide}</a>
+              <a href="#rp-faq">{info.nav.faq}</a>
+              <a href="#rp-download">{info.nav.downloads}</a>
+            </nav>
+
             <nav aria-label={copy.headerNavLabel}>
               <a
                 className="rp-btn rp-btn-ghost rp-handoff"
@@ -1102,54 +1328,102 @@ export function SupportPortal({ handoff, onCustomer, releaseCatalog = null }: Su
               </a>
             </nav>
 
-            <div className="rp-lang" role="group" aria-label={copy.languageLabel}>
-              {LANG_OPTIONS.map((option) => (
-                <button
-                  key={option}
-                  type="button"
-                  lang={option}
-                  data-testid={`lang-${option}`}
-                  className="rp-lang-btn"
-                  aria-pressed={lang === option}
-                  onClick={() => setLang(option)}
-                >
-                  {copy.langNames[option]}
-                </button>
-              ))}
-            </div>
+            <button
+              type="button"
+              className="rp-icon-btn"
+              data-testid="lang-toggle"
+              lang={lang === "ko" ? "en" : "ko"}
+              aria-label={`${copy.languageLabel}: ${copy.langNames[lang === "ko" ? "en" : "ko"]}`}
+              title={`${copy.languageLabel}: ${copy.langNames[lang === "ko" ? "en" : "ko"]}`}
+              onClick={() => setLang(lang === "ko" ? "en" : "ko")}
+            >
+              <IconLanguage />
+            </button>
 
-            <div className="rp-lang rp-theme" role="group" aria-label={copy.themeLabel}>
-              {THEME_OPTIONS.map((option) => (
-                <button
-                  key={option}
-                  type="button"
-                  data-testid={`theme-${option}`}
-                  className="rp-lang-btn rp-theme-btn"
-                  aria-pressed={theme === option}
-                  aria-label={`${copy.themeLabel}: ${copy.themeNames[option]}`}
-                  title={copy.themeNames[option]}
-                  onClick={() => setTheme(option)}
-                >
-                  {option === "dark" ? <IconMoon /> : <IconSun />}
-                  <span className="rp-theme-label">{copy.themeNames[option]}</span>
-                </button>
-              ))}
-            </div>
+            <button
+              type="button"
+              className="rp-icon-btn"
+              data-testid="theme-toggle"
+              aria-label={`${copy.themeLabel}: ${copy.themeNames[theme === "dark" ? "light" : "dark"]}`}
+              title={`${copy.themeLabel}: ${copy.themeNames[theme === "dark" ? "light" : "dark"]}`}
+              onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+            >
+              {theme === "dark" ? <IconSun /> : <IconMoon />}
+            </button>
           </div>
         </div>
       </header>
 
       <main className="rp-main">
         <section className="rp-hero" aria-labelledby="rp-hero-title">
-          <p className="rp-eyebrow">
-            <span className="rp-eyebrow-dot" aria-hidden="true" />
-            {serviceEnabled ? copy.hero.enabledEyebrow : copy.hero.eyebrow}
-          </p>
-          <h1 id="rp-hero-title">{copy.hero.title}</h1>
-          <p className="rp-hero-lead">{serviceEnabled ? copy.hero.enabledLead : copy.hero.lead}</p>
+          <div className="rp-hero-copy">
+            <p className="rp-eyebrow">
+              <span className="rp-eyebrow-dot" aria-hidden="true" />
+              {serviceEnabled ? copy.hero.enabledEyebrow : copy.hero.eyebrow}
+            </p>
+            <h1 id="rp-hero-title">{copy.hero.title}</h1>
+            <p className="rp-hero-lead">{serviceEnabled ? copy.hero.enabledLead : copy.hero.lead}</p>
+          </div>
+
+          <aside className="rp-hero-panel" aria-label={info.panel.title}>
+            <div className="rp-hero-panel-title">
+              <span className="rp-eyebrow-dot" aria-hidden="true" />
+              <h2>{info.panel.title}</h2>
+            </div>
+            <ul className="rp-hero-facts">
+              {info.panel.facts.map((fact) => (
+                <li key={fact.label}>
+                  <span>{fact.label}</span>
+                  <strong>{fact.value}</strong>
+                </li>
+              ))}
+            </ul>
+            <div className="rp-hero-cta">
+              <a className="rp-btn rp-btn-primary" href="#rp-topics">
+                <span>{info.panel.primaryCta}</span>
+                <IconArrowRight />
+              </a>
+              <a className="rp-btn rp-btn-secondary" href="#rp-guide">
+                <span>{info.panel.secondaryCta}</span>
+              </a>
+            </div>
+          </aside>
         </section>
 
-        <section className="rp-section" aria-labelledby="rp-topics-title">
+        <section className="rp-stats" aria-label={info.panel.title}>
+          {info.stats.map((stat) => (
+            <article key={stat.label} className="rp-stat">
+              <strong>{stat.value}</strong>
+              <span>{stat.label}</span>
+              <p>{stat.detail}</p>
+            </article>
+          ))}
+        </section>
+
+        <section id="rp-guide" className="rp-info-section" aria-labelledby="rp-guide-title">
+          <div className="rp-info-head">
+            <p className="rp-info-eyebrow">{info.guide.eyebrow}</p>
+            <h2 id="rp-guide-title">{info.guide.title}</h2>
+            <p>{info.guide.intro}</p>
+          </div>
+          <ol className="rp-guide-grid">
+            {info.guide.steps.map((step) => (
+              <li key={step.step} className="rp-guide-card">
+                <span className="rp-guide-step" aria-hidden="true">
+                  {step.step}
+                </span>
+                <h3>{step.title}</h3>
+                <p>{step.detail}</p>
+              </li>
+            ))}
+          </ol>
+          <p className="rp-guide-note" role="note">
+            <IconInfo />
+            <span>{info.guide.note}</span>
+          </p>
+        </section>
+
+        <section id="rp-topics" className="rp-section" aria-labelledby="rp-topics-title">
           <div className="rp-section-head">
             <div className="rp-section-title">
               <span className="rp-step-chip" aria-hidden="true">
@@ -1187,6 +1461,7 @@ export function SupportPortal({ handoff, onCustomer, releaseCatalog = null }: Su
                       {isSelected ? <span className="rp-fruit-selected"> · {copy.topics.selectedTag}</span> : null}
                     </span>
                     <span className="rp-fruit-headline">{item.headline}</span>
+                    <span className="rp-fruit-desc">{item.description}</span>
                   </span>
                 </button>
               );
@@ -1194,7 +1469,7 @@ export function SupportPortal({ handoff, onCustomer, releaseCatalog = null }: Su
           </div>
         </section>
 
-        <section className="rp-panel" aria-labelledby="rp-request-title">
+        <section id="rp-request" className="rp-panel" aria-labelledby="rp-request-title">
           {service === "disabled" ? (
             <div className="rp-notice" role="note" data-testid="offline-submission-warning">
               <IconInfo />
@@ -1256,32 +1531,6 @@ export function SupportPortal({ handoff, onCustomer, releaseCatalog = null }: Su
                       </time>
                     </dd>
                   </dl>
-
-                  {ticketRecord.code ? (
-                    <div className="rp-notice" role="note" data-testid="support-ticket-code-box">
-                      <IconInfo />
-                      <div>
-                        <strong>{copy.request.receipt.codeLabel}</strong>
-                        <p>
-                          <code
-                            data-testid="support-ticket-code"
-                            style={{ fontSize: "1.5em", letterSpacing: "0.14em", fontWeight: 700 }}
-                          >
-                            {ticketRecord.code}
-                          </code>
-                        </p>
-                        {ticketRecord.codeExpiresAt !== null ? (
-                          <p>
-                            {copy.request.receipt.codeExpiresLabel}:{" "}
-                            <time dateTime={isoOrUndefined(ticketRecord.codeExpiresAt)}>
-                              {formatMoment(ticketRecord.codeExpiresAt, lang)}
-                            </time>
-                          </p>
-                        ) : null}
-                        <p>{copy.request.receipt.codeHint}</p>
-                      </div>
-                    </div>
-                  ) : null}
 
                   <div className="rp-ticket-permissions" data-testid="support-ticket-permissions">
                     <h4>{copy.request.receipt.permissionsTitle}</h4>
@@ -1505,7 +1754,26 @@ export function SupportPortal({ handoff, onCustomer, releaseCatalog = null }: Su
           </div>
         </section>
 
+        <section id="rp-faq" className="rp-info-section" aria-labelledby="rp-faq-title">
+          <div className="rp-info-head">
+            <p className="rp-info-eyebrow">{info.faq.eyebrow}</p>
+            <h2 id="rp-faq-title">{info.faq.title}</h2>
+            <p>{info.faq.intro}</p>
+          </div>
+          <div className="rp-faq-list">
+            {info.faq.items.map((item) => (
+              <details key={item.question} className="rp-faq-item">
+                <summary>
+                  <span>{item.question}</span>
+                </summary>
+                <p>{item.answer}</p>
+              </details>
+            ))}
+          </div>
+        </section>
+
         <section
+          id="rp-download"
           className="rp-panel"
           data-testid="customer-client-download-section"
           aria-labelledby="rp-download-title"

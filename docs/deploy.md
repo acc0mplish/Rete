@@ -75,6 +75,8 @@ To keep the public endpoint on UDP 4433 with the new container, publish `4433:73
 
 The controller can also run in a container: start it with Docker Compose and open one port in a browser to get the console, with nothing to install or build on the computer you control from. It's the same console as the desktop one (several sessions, multi-screen overview, quality, sound, clipboard…); the computers being controlled still run the Rete client.
 
+On `main`, the product has two apps and four portals. This Docker image is the user portal at `/`. The support portal (`/support/`), customer client (`/customer/`), and organization management console are separate product surfaces served and built as described in [Product surfaces](product-surfaces.md); the management console is at the management server's `/`, not `/management/`.
+
 ```bash
 cd web
 RETE_SERVER=relay.example.com:7383 RETE_SERVER_FP=<relay certificate fingerprint> docker compose up -d

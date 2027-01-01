@@ -161,6 +161,7 @@ Open `http://localhost:8080` on that machine, or `https://<its address>:8080` fr
 | Document | Contents |
 |---|---|
 | [Usage](docs/usage.md) | Host, Windows installation, configuration file, uninstalling, console, quality, language |
+| [Product surfaces](docs/product-surfaces.md) | The two apps (Rete desktop, Rete Customer) and four portals on `main`: entry files, routes, build and serving boundaries |
 | [Deployment](docs/deploy.md) | Relay server settings, web console, reverse proxies |
 | [Android](docs/android.md) | Controlling from a phone, sharing the phone, gestures, TVs |
 | [iOS](docs/ios.md) | iPhone / iPad: controlling, sharing the screen, building the IPA |

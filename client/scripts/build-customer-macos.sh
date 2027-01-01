@@ -144,8 +144,11 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 SOURCE="$SCRIPT_DIR/customer.swift"
 [ -f "$SOURCE" ] || die "missing sibling customer.swift: $SOURCE"
 [ -r "$SOURCE" ] || die "cannot read sibling customer.swift: $SOURCE"
+ICON_SOURCE="$SCRIPT_DIR/customer-icon.png"
+[ -f "$ICON_SOURCE" ] || die "missing sibling customer-icon.png: $ICON_SOURCE"
+[ -r "$ICON_SOURCE" ] || die "cannot read sibling customer-icon.png: $ICON_SOURCE"
 
-for tool in swiftc codesign pkgbuild plutil sed mktemp; do
+for tool in swiftc codesign pkgbuild plutil sed mktemp sips iconutil; do
   command -v "$tool" >/dev/null 2>&1 || die "required tool not found: $tool"
 done
 
@@ -171,7 +174,27 @@ EXECUTABLE="$CONTENTS/MacOS/$APP_NAME"
 PLIST="$CONTENTS/Info.plist"
 STAGED_PKG="$TMP_DIR/$APP_NAME.pkg"
 
-mkdir -p "$CONTENTS/MacOS"
+mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Resources"
+
+ICONSET="$TMP_DIR/AppIcon.iconset"
+mkdir -p "$ICONSET"
+for spec in \
+  "16 icon_16x16.png" \
+  "32 icon_16x16@2x.png" \
+  "32 icon_32x32.png" \
+  "64 icon_32x32@2x.png" \
+  "128 icon_128x128.png" \
+  "256 icon_128x128@2x.png" \
+  "256 icon_256x256.png" \
+  "512 icon_256x256@2x.png" \
+  "512 icon_512x512.png" \
+  "1024 icon_512x512@2x.png"; do
+  size="${spec%% *}"
+  name="${spec#* }"
+  sips -z "$size" "$size" "$ICON_SOURCE" --out "$ICONSET/$name" >/dev/null
+done
+iconutil -c icns "$ICONSET" -o "$CONTENTS/Resources/AppIcon.icns"
+[ -s "$CONTENTS/Resources/AppIcon.icns" ] || die "iconutil did not produce AppIcon.icns"
 
 ESC_ORIGIN="$(xml_escape "$ORIGIN")"
 ESC_VERSION="$(xml_escape "$VERSION")"
@@ -193,6 +216,8 @@ cat > "$PLIST" <<EOF
   <string>6.0</string>
   <key>CFBundleName</key>
   <string>Rete Customer</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>

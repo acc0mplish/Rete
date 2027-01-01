@@ -32,6 +32,7 @@ import {
 const BRAND_NAME = brandDisplayName(FALLBACK_PRODUCT_NAME);
 
 type Lang = "ko" | "en";
+type Theme = "dark" | "light";
 type FruitId = "apple" | "banana" | "peach" | "grape" | "pineapple";
 type PermissionKey = CustomerPermissionKey;
 type RequestNotice = "expired" | "cancelled" | "changed" | null;
@@ -103,6 +104,8 @@ interface Copy {
   backToSupport: string;
   footerSupport: string;
   languageLabel: string;
+  themeLabel: string;
+  themeNames: Record<Theme, string>;
   title: string;
   webChip: string;
   statusLabel: string;
@@ -112,14 +115,6 @@ interface Copy {
   topicsBadge: string;
   fruitAria: (name: string, headline: string) => string;
   fruits: Record<FruitId, FruitCopy>;
-  codeLabel: string;
-  codePlaceholder: string;
-  codeUnissued: string;
-  codeAria: string;
-  codeHint: string;
-  copyLabel: string;
-  copyAria: string;
-  refreshAria: string;
   requestTitle: string;
   requestUnavailable: string;
   requestDesc: string;
@@ -163,15 +158,6 @@ interface Copy {
   requestButtonNew: (fruitName: string) => string;
   requestButtonPending: string;
   requestSending: string;
-  codeAriaIssued: (code: string) => string;
-  codeHintConnected: string;
-  codeHintNoCode: string;
-  codeHintReady: string;
-  codeExpiresIn: (remaining: string) => string;
-  codeExpired: string;
-  copyAriaIssued: string;
-  copyDone: string;
-  refreshAriaReady: string;
   cancelTicket: string;
   cancellingTicket: string;
   permissionsBadgeGranted: string;
@@ -188,20 +174,21 @@ interface Copy {
 
 const COPY: Record<Lang, Copy> = {
   ko: {
-    docTitle: `${BRAND_NAME} 고객 클라이언트`,
+    docTitle: `${BRAND_NAME} Customer`,
     skipToContent: "본문으로 건너뛰기",
-    brandSuffix: "고객",
-    backToSupport: "고객지원으로 돌아가기",
-    footerSupport: "고객지원 포털",
+    brandSuffix: "Customer",
+    backToSupport: "지원 포털",
+    footerSupport: "지원 포털",
     languageLabel: "표시 언어",
-    title: `${BRAND_NAME} 고객용 원격지원 클라이언트`,
-    webChip: "웹 클라이언트",
+    themeLabel: "화면 테마",
+    themeNames: { dark: "다크", light: "라이트" },
+    title: "원격지원 요청",
+    webChip: "고객용 클라이언트",
     statusLabel: "연결되지 않음",
     statusDetail: "신뢰할 수 있는 백엔드가 아직 연결되지 않았습니다.",
-    topicsTitle: "어떤 도움이 필요하신가요?",
-    topicsDesc:
-      "도움 유형을 선택하세요. 선택 내용은 이 화면에만 유지되며 아직 서버로 전송되지 않습니다.",
-    topicsBadge: "로컬 선택",
+    topicsTitle: "도움 유형",
+    topicsDesc: "상황과 가장 가까운 항목을 선택하세요. 선택은 이 화면에만 유지됩니다.",
+    topicsBadge: "1단계",
     fruitAria: (name, headline) => `${name} — ${headline}`,
     fruits: {
       apple: {
@@ -230,18 +217,10 @@ const COPY: Record<Lang, Copy> = {
         hint: "화면 공유",
       },
     },
-    codeLabel: "상담원에게 알려줄 지원 번호",
-    codePlaceholder: "— — —",
-    codeUnissued: "발급 전",
-    codeAria: "지원 번호가 아직 발급되지 않았습니다",
-    codeHint: "신뢰할 수 있는 백엔드가 연결되면 6자리 번호가 발급됩니다.",
-    copyLabel: "복사",
-    copyAria: "지원 번호 복사 — 백엔드 연결 후 사용 가능",
-    refreshAria: "지원 번호 새로 발급 — 백엔드 연결 후 사용 가능",
     requestTitle: "지원 요청",
     requestUnavailable: "요청 불가",
     requestDesc:
-      "신뢰할 수 있는 백엔드가 연결되면 요청을 보낼 수 있습니다. 지금은 접수와 번호 발급이 모두 비활성화되어 있습니다.",
+      "신뢰할 수 있는 백엔드가 연결되면 요청을 보낼 수 있습니다. 지금은 접수가 비활성화되어 있습니다.",
     selectedTopicPrefix: "선택한 도움 유형",
     requestButton: (fruitName) => `${fruitName} · 사용 가능 여부 확인`,
     requestNotSent: "요청이 전송되지 않았습니다. 신뢰할 수 있는 백엔드가 아직 연결되지 않았습니다.",
@@ -256,7 +235,7 @@ const COPY: Record<Lang, Copy> = {
     requestChangedLocal:
       "권한 선택이 바뀌어 화면의 요청 초안을 초기화했습니다. 요청은 전송되지 않았습니다.",
     privacyNote:
-      "연결 전까지 선택 내용은 이 화면에만 머뭅니다. 비밀번호나 인증 코드는 요청하지 않습니다.",
+      "선택한 내용은 연결 전까지 이 화면에만 머뭅니다. 비밀번호는 묻지 않습니다.",
     permissionsTitle: "요청할 권한 선택",
     permissionsBadge: "허용 전",
     permissionsDesc:
@@ -288,14 +267,14 @@ const COPY: Record<Lang, Copy> = {
         shortLabel: "프라이버시 가림",
       },
     },
-    footerProduct: `${BRAND_NAME} 고객 클라이언트 · 웹`,
+    footerProduct: `${BRAND_NAME} 고객 클라이언트`,
     footerState: "백엔드 연결 없음",
     footerStateConnected: "지원 서비스 연결됨",
     statusConnected: "연결됨",
     statusReadyDetail: "도움 요청을 보낼 수 있습니다.",
-    topicsBadgeConnected: "지원 요청",
+    topicsBadgeConnected: "1단계",
     topicsDescConnected:
-      "도움 유형을 선택한 뒤 아래에서 도움 요청을 보내세요. 요청을 보내면 지원 번호가 발급됩니다.",
+      "도움 유형을 선택한 뒤 지원 요청을 보내세요. 상담원이 요청을 확인하면 상태가 바뀝니다.",
     ticketStateLabels: {
       waiting: "상담원 대기 중",
       assigned: "상담원 배정됨",
@@ -306,7 +285,7 @@ const COPY: Record<Lang, Copy> = {
     },
     ticketStateDetails: {
       waiting: "상담원이 요청을 확인하면 상태가 바뀝니다.",
-      assigned: "상담원이 배정되었습니다. 지원 번호를 발급해 상담원에게 알려주세요.",
+      assigned: "상담원이 배정되었습니다. 상담이 시작되면 동의한 권한만 공유됩니다.",
       active: "상담원이 연결되었습니다. 동의한 권한만 이 요청에 적용됩니다.",
       cancelled: "지원 요청을 취소했습니다.",
       closed: "지원 요청이 종료되었습니다.",
@@ -319,31 +298,20 @@ const COPY: Record<Lang, Copy> = {
     ticketTerminalHint: "새 도움 요청을 보내면 새 티켓이 만들어집니다.",
     requestReadyBadge: "요청 가능",
     requestReadyDesc:
-      "도움 요청을 보내면 지원 번호가 발급됩니다. 직접 선택한 권한만 이 요청에 동의되며 자동으로 허용되는 권한은 없습니다.",
+      "도움 요청을 보내면 상담원이 요청을 확인합니다. 직접 선택한 권한만 이 요청에 동의되며 자동으로 허용되는 권한은 없습니다.",
     requestButtonReady: (fruitName) => `${fruitName} · 도움 요청 보내기`,
     requestButtonNew: (fruitName) => `${fruitName} · 새 도움 요청 보내기`,
     requestButtonPending: "지원 요청 진행 중",
     requestSending: "요청 보내는 중…",
-    codeAriaIssued: (code) => `지원 번호 ${code}`,
-    codeHintConnected:
-      "상담원에게 이 8자리 번호를 알려주세요. 번호는 5분 동안 유효하며 새로 발급할 수 있습니다.",
-    codeHintNoCode:
-      "지원 번호가 아직 없습니다. 동의한 권한으로 새로 발급할 수 있습니다.",
-    codeHintReady: "도움 요청을 보내면 지원 번호가 발급됩니다.",
-    codeExpiresIn: (remaining) => `코드 유효 시간 ${remaining}`,
-    codeExpired: "코드가 만료되었습니다. 새로 발급하세요.",
-    copyAriaIssued: "지원 번호 복사",
-    copyDone: "복사됨",
-    refreshAriaReady: "동의한 권한으로 지원 번호 새로 발급",
     cancelTicket: "요청 취소",
     cancellingTicket: "취소 중…",
     permissionsBadgeGranted: "동의됨",
     permissionsConnectedDesc:
-      "권한은 이 티켓에 대해 직접 동의해야 하며 동의 없이 자동으로 허용되지 않습니다. 상담원이 요청을 시작하려면 화면 보기 동의와 유효한 지원 번호가 필요합니다.",
+      "권한은 이 티켓에 대해 직접 동의해야 하며 동의 없이 자동으로 허용되지 않습니다. 상담원이 요청을 시작하려면 화면 보기 동의가 필요합니다.",
     permissionsConnectedNote:
-      "권한을 바꾼 뒤 지원 번호를 새로 발급하면 변경한 권한으로 다시 동의합니다. 상담원이 다른 상담원에게 넘기면 동의와 번호가 초기화됩니다.",
+      "권한을 바꾸면 새 요청에 변경한 권한이 반영됩니다. 상담원이 다른 상담원에게 넘기면 동의가 초기화됩니다.",
     grantedForTicketPrefix: "이 티켓에 동의된 권한",
-    willIssuePrefix: "다음 발급 시 동의",
+    willIssuePrefix: "요청 시 동의",
     supportErrInvalid: "입력한 요청 내용을 확인해 주세요.",
     supportErrMissing: "지원 요청을 찾을 수 없습니다.",
     supportErrConflict: "요청 상태가 바뀌었습니다. 잠시 후 다시 시도해 주세요.",
@@ -351,20 +319,21 @@ const COPY: Record<Lang, Copy> = {
     supportErrGeneric: "지원 요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.",
   },
   en: {
-    docTitle: `${BRAND_NAME} Customer Client`,
+    docTitle: `${BRAND_NAME} Customer`,
     skipToContent: "Skip to main content",
     brandSuffix: "Customer",
-    backToSupport: "Back to support",
+    backToSupport: "Support portal",
     footerSupport: "Support portal",
     languageLabel: "Display language",
-    title: `${BRAND_NAME} customer remote-support client`,
-    webChip: "Web client",
+    themeLabel: "Color theme",
+    themeNames: { dark: "Dark", light: "Light" },
+    title: "Remote support request",
+    webChip: "Customer client",
     statusLabel: "Disconnected",
     statusDetail: "No trusted backend is connected yet.",
-    topicsTitle: "What do you need help with?",
-    topicsDesc:
-      "Choose a support topic. Your choice stays on this screen and is not sent to a server yet.",
-    topicsBadge: "Local choice",
+    topicsTitle: "Help topic",
+    topicsDesc: "Choose the closest match. Your choice stays on this screen only.",
+    topicsBadge: "Step 1",
     fruitAria: (name, headline) => `${name} — ${headline}`,
     fruits: {
       apple: {
@@ -393,18 +362,10 @@ const COPY: Record<Lang, Copy> = {
         hint: "Screen sharing",
       },
     },
-    codeLabel: "Support code to share with your agent",
-    codePlaceholder: "— — —",
-    codeUnissued: "Not issued",
-    codeAria: "Support code has not been issued yet",
-    codeHint: "A 6-digit code will be issued once a trusted backend is connected.",
-    copyLabel: "Copy",
-    copyAria: "Copy support code — available after a backend connects",
-    refreshAria: "Issue a new support code — available after a backend connects",
     requestTitle: "Support request",
     requestUnavailable: "Requests unavailable",
     requestDesc:
-      "Requests can be sent once a trusted backend is connected. Triage and code issuance are both inactive for now.",
+      "Requests can be sent once a trusted backend is connected. Intake is inactive for now.",
     selectedTopicPrefix: "Selected topic",
     requestButton: (fruitName) => `${fruitName} · Check availability`,
     requestNotSent: "Request not sent. No trusted backend is connected yet.",
@@ -419,7 +380,7 @@ const COPY: Record<Lang, Copy> = {
     requestChangedLocal:
       "Your permission selection changed, so the local request draft was reset. No request was sent.",
     privacyNote:
-      "Until connected, your choices stay on this screen only. We never ask for passwords or verification codes.",
+      "Choices stay on this screen until you connect. We never ask for passwords.",
     permissionsTitle: "Permissions to request",
     permissionsBadge: "Not granted",
     permissionsDesc:
@@ -452,14 +413,14 @@ const COPY: Record<Lang, Copy> = {
         shortLabel: "Privacy screen",
       },
     },
-    footerProduct: `${BRAND_NAME} Customer Client · Web`,
+    footerProduct: `${BRAND_NAME} Customer Client`,
     footerState: "No backend connected",
     footerStateConnected: "Support service connected",
     statusConnected: "Connected",
     statusReadyDetail: "You can send a help request.",
-    topicsBadgeConnected: "Support request",
+    topicsBadgeConnected: "Step 1",
     topicsDescConnected:
-      "Choose a support topic, then send a help request below. Sending a request issues a support code.",
+      "Choose a help topic, then send a support request below. The status changes when an agent reviews it.",
     ticketStateLabels: {
       waiting: "Waiting for an agent",
       assigned: "Agent assigned",
@@ -470,7 +431,7 @@ const COPY: Record<Lang, Copy> = {
     },
     ticketStateDetails: {
       waiting: "The status changes once an agent reviews your request.",
-      assigned: "An agent has been assigned. Issue a support code and share it with your agent.",
+      assigned: "An agent has been assigned. Only the permissions you consented to are shared when the session starts.",
       active: "An agent is connected. Only the permissions you consented to apply to this request.",
       cancelled: "Your support request was cancelled.",
       closed: "Your support request has ended.",
@@ -483,31 +444,20 @@ const COPY: Record<Lang, Copy> = {
     ticketTerminalHint: "Send a new help request to create a new ticket.",
     requestReadyBadge: "Available",
     requestReadyDesc:
-      "Sending a help request issues a support code. Only the permissions you explicitly select are consented to for this request; nothing is granted automatically.",
+      "Sending a help request lets an agent review it. Only the permissions you explicitly select are consented to for this request; nothing is granted automatically.",
     requestButtonReady: (fruitName) => `${fruitName} · Send help request`,
     requestButtonNew: (fruitName) => `${fruitName} · Send new help request`,
     requestButtonPending: "Support request in progress",
     requestSending: "Sending request…",
-    codeAriaIssued: (code) => `Support code ${code}`,
-    codeHintConnected:
-      "Share this 8-digit code with your agent. It is valid for 5 minutes and can be reissued.",
-    codeHintNoCode:
-      "No support code yet. Issue one with the permissions you consent to.",
-    codeHintReady: "A support code will be issued when you send a help request.",
-    codeExpiresIn: (remaining) => `Code valid for ${remaining}`,
-    codeExpired: "The code has expired. Issue a new one.",
-    copyAriaIssued: "Copy support code",
-    copyDone: "Copied",
-    refreshAriaReady: "Issue a new support code with your consented permissions",
     cancelTicket: "Cancel request",
     cancellingTicket: "Cancelling…",
     permissionsBadgeGranted: "Consented",
     permissionsConnectedDesc:
-      "Permissions must be explicitly consented per ticket and are never granted automatically. Starting a session requires screen-view consent and a valid support code.",
+      "Permissions must be explicitly consented per ticket and are never granted automatically. Starting a session requires screen-view consent.",
     permissionsConnectedNote:
-      "Changing permissions and issuing a new code re-consents with the new selection. A handoff to another agent resets consent and the code.",
+      "Changing permissions applies to a new request. A handoff to another agent resets consent.",
     grantedForTicketPrefix: "Permissions consented for this ticket",
-    willIssuePrefix: "Consent on next issue",
+    willIssuePrefix: "Consent on request",
     supportErrInvalid: "Please check your request details.",
     supportErrMissing: "This support request could not be found.",
     supportErrConflict: "The request state changed. Please try again shortly.",
@@ -535,6 +485,50 @@ function BrandMarkIcon() {
       width={24}
       height={24}
     />
+  );
+}
+
+function LanguageIcon() {
+  return (
+    <svg className="cc-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+      <circle cx="12" cy="12" r="8.8" stroke="currentColor" strokeWidth="1.8" />
+      <path d="M3.4 12h17.2" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+      <path
+        d="M12 3.2c2.6 2.5 4 5.5 4 8.8s-1.4 6.3-4 8.8c-2.6-2.5-4-5.5-4-8.8s1.4-6.3 4-8.8Z"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function SunIcon() {
+  return (
+    <svg className="cc-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+      <circle cx="12" cy="12" r="4.2" stroke="currentColor" strokeWidth="1.9" />
+      <path
+        d="M12 2.8v2.2M12 19v2.2M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M2.8 12H5M19 12h2.2M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6"
+        stroke="currentColor"
+        strokeWidth="1.9"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+function MoonIcon() {
+  return (
+    <svg className="cc-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+      <path
+        d="M20.2 14.8A8.4 8.4 0 0 1 9.2 3.8a8.4 8.4 0 1 0 11 11Z"
+        stroke="currentColor"
+        strokeWidth="1.9"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
   );
 }
 
@@ -580,20 +574,6 @@ function CheckIcon() {
   );
 }
 
-function CopyIcon() {
-  return (
-    <svg className="cc-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
-      <rect x="8.5" y="8.5" width="10.5" height="11" rx="2" stroke="currentColor" strokeWidth="1.7" />
-      <path
-        d="M15.5 8.5V6.8a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2v7.4a2 2 0 0 0 2 2h1.5"
-        stroke="currentColor"
-        strokeWidth="1.7"
-        strokeLinecap="round"
-      />
-    </svg>
-  );
-}
-
 function RefreshIcon() {
   return (
     <svg className="cc-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
@@ -608,20 +588,6 @@ function RefreshIcon() {
         d="M19.2 4.8h-3.6"
         stroke="currentColor"
         strokeWidth="1.8"
-        strokeLinecap="round"
-      />
-    </svg>
-  );
-}
-
-function KeypadIcon() {
-  return (
-    <svg className="cc-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
-      <rect x="3.5" y="5" width="17" height="14" rx="2.5" stroke="currentColor" strokeWidth="1.7" />
-      <path
-        d="M8 9.2h.01M12 9.2h.01M16 9.2h.01M8 12.4h.01M12 12.4h.01M16 12.4h.01M8 15.6h.01M10.8 15.6H16"
-        stroke="currentColor"
-        strokeWidth="2.1"
         strokeLinecap="round"
       />
     </svg>
@@ -757,6 +723,7 @@ export function CustomerClient({
   onSupport?: (topic: FruitId, lang: Lang) => void;
 }) {
   const [lang, setLang] = useState<Lang>(() => portalHandoff?.lang ?? detectLanguage());
+  const [theme, setTheme] = useState<Theme>("dark");
   const [selectedFruit, setSelectedFruit] = useState<FruitId>(
     () => portalHandoff?.topic ?? "apple",
   );
@@ -765,9 +732,8 @@ export function CustomerClient({
   const [requestNotice, setRequestNotice] = useState<RequestNotice>(null);
   const [supportEnabled, setSupportEnabled] = useState(false);
   const [supportTicket, setSupportTicket] = useState<SupportTicket | null>(null);
-  const [ticketBusy, setTicketBusy] = useState<"create" | "issue" | "cancel" | null>(null);
+  const [ticketBusy, setTicketBusy] = useState<"create" | "cancel" | null>(null);
   const [ticketError, setTicketError] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const embedded = onSupport != null;
 
@@ -784,10 +750,6 @@ export function CustomerClient({
   // ── Support ticket service (enabled only when /api/support/capabilities says so) ──
   const ticketTerminal = supportTicket != null && isTerminalTicket(supportTicket.state);
   const ticketLive = supportTicket != null && !ticketTerminal;
-  const ticketCode = supportTicket?.code ?? null;
-  const ticketCodeExpiresAt = supportTicket?.codeExpiresAt ?? null;
-  const codeExpired =
-    ticketCode != null && ticketCodeExpiresAt != null && nowMs >= ticketCodeExpiresAt;
   const ticketExpired = supportTicket != null && nowMs >= supportTicket.expiresAt;
   const grantedTicketLabels = supportTicket
     ? PERMISSION_KEYS.filter((key) => supportTicket.permissions[key]).map(
@@ -795,7 +757,6 @@ export function CustomerClient({
       )
     : [];
   const canCreateTicket = supportEnabled && !ticketLive && ticketBusy === null;
-  const canIssueCode = supportEnabled && ticketLive && ticketBusy === null;
   const statusView = supportEnabled
     ? supportTicket
       ? {
@@ -1058,45 +1019,12 @@ export function CustomerClient({
           permissions: toSupportPermissions(consent.permissions),
         });
         setSupportTicket(issued);
-        setCopied(false);
         if (isTerminalTicket(issued.state)) clearSupportKey();
       } catch (error: unknown) {
         setTicketError(supportErrorMessage(error));
       }
     } catch {
       setTicketError(copy.supportErrGeneric);
-    } finally {
-      setTicketBusy(null);
-    }
-  };
-
-  const handleIssueCode = async () => {
-    if (!supportEnabled || !ticketLive || ticketBusy !== null) return;
-    setTicketError(null);
-    setTicketBusy("issue");
-    try {
-      const key = readSupportKey();
-      if (!key) {
-        clearSupportKey();
-        setSupportTicket(null);
-        setTicketError(copy.supportErrMissing);
-        return;
-      }
-      const issued = await sendSupportTicket({
-        action: "issue",
-        key,
-        permissions: toSupportPermissions(consent.permissions),
-      });
-      setSupportTicket(issued);
-      setCopied(false);
-      if (isTerminalTicket(issued.state)) clearSupportKey();
-    } catch (error: unknown) {
-      setTicketError(supportErrorMessage(error));
-      const status = errorStatus(error);
-      if (status === 404 || status === 400) {
-        clearSupportKey();
-        setSupportTicket(null);
-      }
     } finally {
       setTicketBusy(null);
     }
@@ -1128,19 +1056,6 @@ export function CustomerClient({
     }
   };
 
-  const handleCopyCode = async () => {
-    if (!ticketCode || codeExpired) return;
-    try {
-      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(ticketCode);
-        setCopied(true);
-        window.setTimeout(() => setCopied(false), 1600);
-      }
-    } catch {
-      // Clipboard can be unavailable in restricted contexts; the code stays visible.
-    }
-  };
-
   const handlePortalLink = (event: MouseEvent<HTMLAnchorElement>) => {
     setConsent((current) => invalidateCustomerConsent(current));
     setRequestDetailsOpen(false);
@@ -1162,6 +1077,7 @@ export function CustomerClient({
       data-testid="customer-client-view"
       data-connection={supportEnabled ? "connected" : "disconnected"}
       data-support-enabled={supportEnabled ? "true" : "false"}
+      data-theme={theme}
       lang={lang}
     >
       <a className="cc-skip-link" href="#cc-main" onClick={handleSkipLink}>
@@ -1178,24 +1094,28 @@ export function CustomerClient({
         </div>
 
         <div className="cc-topbar-actions">
-          <div className="cc-lang" role="group" aria-label={copy.languageLabel}>
-            <button
-              type="button"
-              lang="ko"
-              aria-pressed={lang === "ko"}
-              onClick={() => setLang("ko")}
-            >
-              한국어
-            </button>
-            <button
-              type="button"
-              lang="en"
-              aria-pressed={lang === "en"}
-              onClick={() => setLang("en")}
-            >
-              English
-            </button>
-          </div>
+          <button
+            type="button"
+            className="cc-lang-toggle"
+            data-testid="customer-lang-toggle"
+            lang={lang === "ko" ? "en" : "ko"}
+            aria-label={`${copy.languageLabel}: ${lang === "ko" ? "English" : "한국어"}`}
+            title={`${copy.languageLabel}: ${lang === "ko" ? "English" : "한국어"}`}
+            onClick={() => setLang(lang === "ko" ? "en" : "ko")}
+          >
+            <LanguageIcon />
+          </button>
+
+          <button
+            type="button"
+            className="cc-lang-toggle"
+            data-testid="customer-theme-toggle"
+            aria-label={`${copy.themeLabel}: ${copy.themeNames[theme === "dark" ? "light" : "dark"]}`}
+            title={`${copy.themeLabel}: ${copy.themeNames[theme === "dark" ? "light" : "dark"]}`}
+            onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+          >
+            {theme === "dark" ? <SunIcon /> : <MoonIcon />}
+          </button>
 
           <a
             className="cc-return"
@@ -1298,97 +1218,6 @@ export function CustomerClient({
 
           <div className="cc-split">
             <div className="cc-pane cc-pane-left">
-              <section className="cc-code-panel" aria-labelledby="cc-code-label">
-                <div className="cc-code-label" id="cc-code-label">
-                  <KeypadIcon />
-                  <span>{copy.codeLabel}</span>
-                </div>
-                <div className="cc-code-row">
-                  <div
-                    className="cc-code-value"
-                    data-testid="customer-client-code"
-                    data-state={
-                      supportEnabled
-                        ? ticketCode
-                          ? codeExpired
-                            ? "expired"
-                            : "issued"
-                          : "unissued"
-                        : "unavailable"
-                    }
-                    aria-label={
-                      supportEnabled && ticketCode ? copy.codeAriaIssued(ticketCode) : copy.codeAria
-                    }
-                  >
-                    {supportEnabled && ticketCode ? (
-                      <span
-                        className={
-                          codeExpired ? "cc-code-digits cc-code-digits--expired" : "cc-code-digits"
-                        }
-                      >
-                        {ticketCode}
-                      </span>
-                    ) : (
-                      <>
-                        <span className="cc-code-placeholder" aria-hidden="true">
-                          {copy.codePlaceholder}
-                        </span>
-                        <span className="cc-code-unissued">{copy.codeUnissued}</span>
-                      </>
-                    )}
-                  </div>
-                  <div className="cc-code-actions">
-                    <button
-                      type="button"
-                      className="cc-icon-btn"
-                      data-testid="customer-client-copy-code"
-                      disabled={!supportEnabled || !ticketCode || codeExpired}
-                      aria-label={
-                        supportEnabled && ticketCode ? copy.copyAriaIssued : copy.copyAria
-                      }
-                      title={supportEnabled && ticketCode ? copy.copyAriaIssued : copy.copyAria}
-                      onClick={supportEnabled ? () => void handleCopyCode() : undefined}
-                    >
-                      <CopyIcon />
-                      <span>{copied ? copy.copyDone : copy.copyLabel}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="cc-icon-btn cc-icon-btn--square"
-                      data-testid="customer-client-refresh-code"
-                      disabled={supportEnabled ? !canIssueCode : true}
-                      aria-label={supportEnabled ? copy.refreshAriaReady : copy.refreshAria}
-                      title={supportEnabled ? copy.refreshAriaReady : copy.refreshAria}
-                      onClick={supportEnabled ? () => void handleIssueCode() : undefined}
-                    >
-                      <RefreshIcon />
-                    </button>
-                  </div>
-                </div>
-                <p className="cc-code-hint">
-                  {supportEnabled
-                    ? ticketCode
-                      ? copy.codeHintConnected
-                      : supportTicket
-                        ? copy.codeHintNoCode
-                        : copy.codeHintReady
-                    : copy.codeHint}
-                </p>
-                {supportEnabled && ticketCode && (
-                  <p
-                    className="cc-code-expiry"
-                    data-testid="customer-code-expiry"
-                    data-expired={codeExpired ? "true" : "false"}
-                  >
-                    {codeExpired
-                      ? copy.codeExpired
-                      : ticketCodeExpiresAt != null
-                        ? copy.codeExpiresIn(formatRemaining(ticketCodeExpiresAt - nowMs, lang))
-                        : copy.codeHintConnected}
-                  </p>
-                )}
-              </section>
-
               <section className="cc-request" aria-labelledby="cc-request-title">
                 <div className="cc-panel-head">
                   <h2 className="cc-panel-title" id="cc-request-title">
@@ -1409,13 +1238,6 @@ export function CustomerClient({
                       : copy.requestUnavailable}
                   </span>
                 </div>
-                <p className="cc-request-desc" id="cc-request-desc">
-                  {supportEnabled
-                    ? supportTicket
-                      ? copy.ticketStateDetails[supportTicket.state]
-                      : copy.requestReadyDesc
-                    : copy.requestDesc}
-                </p>
                 <div className="cc-request-topic" aria-live="polite">
                   <span className="cc-inline-fruit" aria-hidden="true">
                     <FruitIllustration fruit={selectedFruit} className="cc-fruit-svg" />
@@ -1431,7 +1253,6 @@ export function CustomerClient({
                   data-available={supportEnabled ? "true" : "false"}
                   aria-expanded={supportEnabled ? supportTicket != null : requestAlertVisible}
                   aria-controls={supportEnabled ? "cc-ticket-details" : "cc-request-details"}
-                  aria-describedby="cc-request-desc"
                   disabled={supportEnabled ? !canCreateTicket : false}
                   onClick={
                     supportEnabled ? () => void handleSupportSubmit() : handleRequestClick
@@ -1488,7 +1309,7 @@ export function CustomerClient({
                     </div>
                   </div>
                 )}
-                {supportEnabled && (
+                {supportEnabled && (ticketError || supportTicket) && (
                   <div
                     className="cc-ticket"
                     id="cc-ticket-details"
@@ -1520,9 +1341,6 @@ export function CustomerClient({
                             {copy.ticketStateLabels[supportTicket.state]}
                           </span>
                         </div>
-                        <p className="cc-ticket-detail">
-                          {copy.ticketStateDetails[supportTicket.state]}
-                        </p>
                         {!ticketTerminal && (
                           <p
                             className="cc-ticket-expiry"
@@ -1547,21 +1365,12 @@ export function CustomerClient({
                             {ticketBusy === "cancel" ? copy.cancellingTicket : copy.cancelTicket}
                           </button>
                         )}
-                        {ticketTerminal && (
-                          <p className="cc-ticket-hint">{copy.ticketTerminalHint}</p>
-                        )}
                       </>
-                    ) : (
-                      <p className="cc-ticket-idle">{copy.ticketIdle}</p>
-                    )}
+                    ) : null}
                   </div>
                 )}
               </section>
 
-              <p className="cc-privacy-note">
-                <ShieldIcon />
-                <span>{copy.privacyNote}</span>
-              </p>
             </div>
 
             <section
@@ -1589,25 +1398,13 @@ export function CustomerClient({
                     : copy.permissionsBadge}
                 </span>
               </div>
-              <p className="cc-permissions-desc">
-                {supportEnabled ? copy.permissionsConnectedDesc : copy.permissionsDesc}
-              </p>
 
-              <p className="cc-granted" data-testid="customer-granted-permissions">
-                <span
-                  className={
-                    supportEnabled && grantedTicketLabels.length > 0
-                      ? "cc-granted-dot cc-granted-dot--on"
-                      : "cc-granted-dot"
-                  }
-                  aria-hidden="true"
-                />
-                <span>
-                  {supportEnabled && grantedTicketLabels.length > 0
-                    ? `${copy.grantedForTicketPrefix}: ${grantedTicketLabels.join(" · ")}`
-                    : copy.noPermissionsGranted}
-                </span>
-              </p>
+              {supportEnabled && grantedTicketLabels.length > 0 && (
+                <p className="cc-granted" data-testid="customer-granted-permissions">
+                  <span className="cc-granted-dot cc-granted-dot--on" aria-hidden="true" />
+                  <span>{`${copy.grantedForTicketPrefix}: ${grantedTicketLabels.join(" · ")}`}</span>
+                </p>
+              )}
 
               <div className="cc-perm-list">
                 {PERMISSION_KEYS.map((key) => {
@@ -1628,7 +1425,6 @@ export function CustomerClient({
                       </span>
                       <span className="cc-perm-copy">
                         <span className="cc-perm-label">{item.label}</span>
-                        <span className="cc-perm-desc">{item.description}</span>
                       </span>
                       <span className="cc-switch" aria-hidden="true" />
                     </button>
@@ -1650,17 +1446,6 @@ export function CustomerClient({
                 </div>
               )}
 
-              <p className="cc-perm-summary" aria-live="polite">
-                {supportEnabled ? copy.willIssuePrefix : copy.willRequestPrefix}:{" "}
-                <strong>
-                  {selectedPermissionLabels.length > 0
-                    ? selectedPermissionLabels.join(" · ")
-                    : copy.noneSelected}
-                </strong>
-              </p>
-              <p className="cc-perm-note">
-                {supportEnabled ? copy.permissionsConnectedNote : copy.permissionsNote}
-              </p>
             </section>
           </div>
 
@@ -1670,14 +1455,6 @@ export function CustomerClient({
               <span className="cc-footer-dot" aria-hidden="true" />
               <span>{supportEnabled ? copy.footerStateConnected : copy.footerState}</span>
             </div>
-            <a
-              className="cc-footer-link"
-              href={portalLink("support", selectedFruit, lang)}
-              onClick={handlePortalLink}
-            >
-              <span>{copy.footerSupport}</span>
-              <ArrowRightIcon />
-            </a>
           </footer>
         </section>
       </main>

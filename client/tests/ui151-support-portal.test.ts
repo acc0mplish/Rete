@@ -267,3 +267,28 @@ test("download cards are wired to validated metadata while preserving existing t
   assert.match(source, /data-testid="download-arch-select"/);
   assert.match(source, /data-testid="download-channel-select"/);
 });
+
+test("support portal carries the information sections that the customer client omits", () => {
+  const source = readFileSync(new URL("../src/support/SupportView.tsx", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../src/support/referenceParity.css", import.meta.url), "utf8");
+  assert.match(source, /rete-public rp-support-portal/);
+  assert.match(source, /id="rp-guide"/);
+  assert.match(source, /id="rp-faq"/);
+  assert.match(source, /className="rp-guide-grid"/);
+  assert.match(source, /className="rp-faq-list"/);
+  assert.match(source, /className="rp-fruit-desc"/);
+  assert.match(css, /Information-rich support portal layout/);
+  assert.match(css, /grid-template-columns: minmax\(0, 1\.35fr\) minmax\(320px, 0\.65fr\)/);
+});
+
+test("support portal header uses single icon toggles for language and theme", () => {
+  const source = readFileSync(new URL("../src/support/SupportView.tsx", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../src/support/referenceParity.css", import.meta.url), "utf8");
+  assert.match(source, /data-testid="lang-toggle"/);
+  assert.match(source, /data-testid="theme-toggle"/);
+  assert.match(source, /<IconLanguage \/>/);
+  assert.match(source, /theme === "dark" \? <IconSun \/> : <IconMoon \/>/);
+  assert.doesNotMatch(source, /data-testid=\{`lang-\$\{option\}`\}/);
+  assert.doesNotMatch(source, /data-testid=\{`theme-\$\{option\}`\}/);
+  assert.match(css, /\.rete-public \.rp-icon-btn/);
+});

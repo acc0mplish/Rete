@@ -180,7 +180,7 @@ test("request creation rejects invalid timestamps and lifetimes", () => {
   assert.throws(() => beginCustomerRequest(state, "apple", T0, Number.POSITIVE_INFINITY), RangeError);
 });
 
-test("customer client fails closed without capabilities and shows only server-issued codes and ticket permissions", async () => {
+test("customer client fails closed without capabilities and shows only server ticket permissions", async () => {
   const stripComments = (source: string) =>
     source
       .replace(/\/\*[\s\S]*?\*\//g, "")
@@ -265,7 +265,7 @@ test("customer client fails closed without capabilities and shows only server-is
   }
 
   // Unavailable by default: when the capabilities probe has not enabled support,
-  // both code actions stay disabled and the code/permissions are not presented as issued.
+  // ticket actions stay fail-closed and no code or permission is presented as issued.
   assert.match(view, /const \[supportEnabled, setSupportEnabled\] = useState\(false\);/);
   assert.match(
     view,
@@ -275,20 +275,7 @@ test("customer client fails closed without capabilities and shows only server-is
   assert.match(view, /data-connection=\{supportEnabled \? "connected" : "disconnected"\}/);
   assert.match(view, /data-support-enabled=\{supportEnabled \? "true" : "false"\}/);
   assert.match(view, /data-available=\{supportEnabled \? "true" : "false"\}/);
-  assert.match(
-    view,
-    /data-testid="customer-client-code"[\s\S]{0,160}?data-state=\{\s*supportEnabled\s*\?\s*ticketCode\s*\?\s*codeExpired\s*\?\s*"expired"\s*:\s*"issued"\s*:\s*"unissued"\s*:\s*"unavailable"\s*\}/,
-  );
-  assert.match(
-    view,
-    /data-testid="customer-client-copy-code"[\s\S]{0,200}?disabled=\{!supportEnabled \|\| !ticketCode \|\| codeExpired\}/,
-  );
-  assert.match(
-    view,
-    /data-testid="customer-client-refresh-code"[\s\S]{0,200}?disabled=\{supportEnabled \? !canIssueCode : true\}/,
-  );
   assert.match(view, /const canCreateTicket = supportEnabled && !ticketLive && ticketBusy === null;/);
-  assert.match(view, /const canIssueCode = supportEnabled && ticketLive && ticketBusy === null;/);
   assert.match(
     view,
     /const grantedTicketLabels = supportTicket\s*\?\s*PERMISSION_KEYS\.filter\(\(key\) => supportTicket\.permissions\[key\]\)\.map\(\s*\(key\) => copy\.permissions\[key\]\.shortLabel,\s*\)\s*:\s*\[\];/,
@@ -298,43 +285,28 @@ test("customer client fails closed without capabilities and shows only server-is
     /data-testid="customer-permissions"[\s\S]{0,120}?data-granted=\{\s*supportEnabled && grantedTicketLabels\.length > 0 \? "true" : "false"\s*\}/,
   );
 
-  // Connected code is conditional on the server ticket carrying a non-expired code.
-  assert.match(view, /const ticketCode = supportTicket\?\.code \?\? null;/);
-  assert.equal(
-    view.match(/\bticketCode\s*=/g)?.length,
-    1,
-    "the support code must be sourced only from the server ticket",
-  );
-  assert.match(
-    view,
-    /const codeExpired =\s*ticketCode != null && ticketCodeExpiresAt != null && nowMs >= ticketCodeExpiresAt;/,
-  );
-  assert.match(view, /\{supportEnabled && ticketCode \? \(/);
-  assert.match(view, /\{ticketCode\}\s*<\/span>/);
+  // The customer client sends the request and selected permissions; it does not
+  // display a support number for the customer to read aloud.
+  assert.doesNotMatch(view, /customer-client-code|customer-client-copy-code|customer-client-refresh-code|customer-code-expiry/);
+  assert.doesNotMatch(view, /ticketCode|codeExpired|canIssueCode/);
+  assert.doesNotMatch(view, /지원 번호|지원 코드|Support code/);
   assert.match(view, /setSupportTicket\(created\)/);
   assert.match(view, /setSupportTicket\(issued\)/);
   const issueCalls =
     view.match(
       /const issued = await sendSupportTicket\(\{\s*action: "issue",\s*key,\s*permissions: toSupportPermissions\(consent\.permissions\),\s*\}\);/g,
     ) ?? [];
-  assert.equal(issueCalls.length, 2, "both issue paths send the selected permissions to the server");
-  assert.match(
-    view,
-    /data-testid="customer-code-expiry"[\s\S]{0,80}?data-expired=\{codeExpired \? "true" : "false"\}/,
-  );
+  assert.equal(issueCalls.length, 1, "sending a request attaches the selected permissions to the ticket");
 
   // Connected permission display is exact: only permissions on the server ticket are
   // listed, with their fixed labels, and never the local draft selection.
-  assert.match(
-    view,
-    /supportEnabled && grantedTicketLabels\.length > 0\s*\?\s*`\$\{copy\.grantedForTicketPrefix\}: \$\{grantedTicketLabels\.join\(" · "\)\}`\s*:\s*copy\.noPermissionsGranted/,
-  );
+  assert.match(view, /supportEnabled && grantedTicketLabels\.length > 0 && \(/);
+  assert.match(view, /\$\{copy\.grantedForTicketPrefix\}: \$\{grantedTicketLabels\.join\(" · "\)\}/);
   assert.match(
     view,
     /supportEnabled && grantedTicketLabels\.length > 0\s*\?\s*copy\.permissionsBadgeGranted\s*:\s*copy\.permissionsBadge/,
   );
-  assert.match(view, /\{supportEnabled \? copy\.permissionsConnectedDesc : copy\.permissionsDesc\}/);
-  assert.match(view, /\{supportEnabled \? copy\.willIssuePrefix : copy\.willRequestPrefix\}/);
+  assert.doesNotMatch(view, /cc-request-desc|cc-permissions-desc|cc-privacy-note|cc-perm-desc|cc-perm-summary|cc-perm-note/);
   assert.match(view, /const checked = permissions\[key\];/);
 
   // Lifecycle wiring: cancel, expiry, topic change and leave.
@@ -367,4 +339,33 @@ test("customer client fails closed without capabilities and shows only server-is
     assert.doesNotMatch(source, /XMLHttpRequest/);
     assert.doesNotMatch(source, /randomUUID|Math\.random/);
   }
+});
+
+test("customer client stays an application shell instead of repeating support portal information", () => {
+  const view = readFileSync(new URL("../src/customer/CustomerView.tsx", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../src/customer/customer.css", import.meta.url), "utf8");
+  assert.doesNotMatch(view, /id="rp-guide"|id="rp-faq"|rp-faq-list|rp-guide-grid/);
+  assert.match(css, /App-focused customer client shell/);
+  assert.match(css, /grid-template-areas:\s*"title title"\s*"topics split"\s*"footer footer"/);
+  assert.match(css, /\.customer-client \.cc-fruit-headline \{\s*display: none;/);
+  assert.doesNotMatch(view, /지원 번호|지원 코드|Support code/);
+  assert.doesNotMatch(view, /cc-code-panel|customer-client-code/);
+  assert.match(css, /\.customer-client \.cc-request \{\s*flex: 1;/);
+  assert.match(css, /\.customer-client \.cc-permissions \{\s*gap: 8px;/);
+  assert.match(view, /data-testid="customer-return-support"/);
+  assert.doesNotMatch(view, /cc-footer-link/);
+  assert.match(view, /data-testid="customer-lang-toggle"/);
+  assert.match(view, /data-testid="customer-theme-toggle"/);
+  assert.doesNotMatch(view, /className="cc-lang"/);
+  const app = readFileSync(new URL("../scripts/customer.swift", import.meta.url), "utf8");
+  assert.match(app, /ReteCustomerWindowSize/);
+  assert.match(app, /savedWindowSize\(\)/);
+  assert.match(app, /windowDidResize/);
+  assert.match(app, /applicationWillTerminate/);
+  assert.match(app, /applicationIconImage/);
+  const build = readFileSync(new URL("../scripts/build-customer-macos.sh", import.meta.url), "utf8");
+  assert.match(build, /customer-icon\.png/);
+  assert.match(build, /iconutil -c icns/);
+  assert.match(build, /AppIcon\.icns/);
+  assert.match(build, /CFBundleIconFile/);
 });
