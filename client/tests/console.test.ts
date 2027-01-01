@@ -8,6 +8,11 @@ import { ACK_INTERVAL_MS, AckCoalescer, ackMessage } from "../src/lib/ack.ts";
 import { AvSync } from "../src/lib/avsync.ts";
 import { validControlCode } from "../src/lib/connection-form.ts";
 import * as media from "../src/lib/media.ts";
+import { createRemotePowerProvider } from "../src/lib/remote-power-provider.ts";
+import { composeSessionServices } from "../src/lib/session-services.ts";
+import { createSessionFileDropBinding } from "../src/lib/session-file-drop-provider.ts";
+import { createSessionWatermarkProvider } from "../src/lib/session-watermark-provider.ts";
+import { createHostCaptureServices } from "../src/lib/session-capture-approval.ts";
 
 /** 去掉 import / export 和类型，放进沙箱里跑 */
 function load(file: string, sandbox: object, exports: string[]) {
@@ -28,6 +33,8 @@ function linkHarness() {
   let worker: any;
   const sandbox: any = {
     console, JSON, performance, setTimeout, clearTimeout, validControlCode,
+    createRemotePowerProvider, composeSessionServices, createSessionFileDropBinding,
+    createSessionWatermarkProvider, createHostCaptureServices,
     rivBackend: Promise.resolve(null),
     setInterval: () => 0, clearInterval,
     ConsoleWorker: class {

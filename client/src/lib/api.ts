@@ -669,6 +669,26 @@ export type Annotation =
 /** Real host encoder acceptance proof; preview receipts are never sent as this. */
 export type WatermarkProof = "encoderAccepted";
 
+export type HostPowerAccess = "allowed" | "excluded" | "denied" | "unsupported" | "revoked";
+export type HostPowerPlatform = "Macos" | "Windows" | "Linux";
+export type HostPowerOperation = "acquire" | "release";
+export type HostPowerOutcome = "ok" | "denied" | "unavailable" | "unsupported" | "stale" | "failed";
+
+/** Host battery reading with a controller-relative lifetime; clients stamp local expiry. */
+export interface HostPowerReadingView {
+  percent: number;
+  state: "battery" | "charging" | "pluggedIn";
+  ttlMs: number;
+}
+
+/** Host-reported battery and sleep-hold access for the current connection. */
+export interface HostPowerView {
+  access: HostPowerAccess;
+  hostPlatform: HostPowerPlatform;
+  negotiatedSleepHold: boolean;
+  power: HostPowerReadingView | null;
+}
+
 /** Host application evidence for one display/connection/session. */
 export interface WatermarkReport {
   organization: number;
@@ -784,6 +804,16 @@ export type SessionEvent =
   | { type: "sessionChat"; frame: string }
   /** Real host watermark application report for the current display; null withdraws it. */
   | { type: "watermark"; report: WatermarkReport | null }
+  /** Host-reported battery and sleep-hold access; null withdraws the state. */
+  | { type: "hostPower"; state: HostPowerView | null }
+  /** Result of one controller-issued host power acquire/release request. */
+  | {
+      type: "hostPowerResult";
+      requestId: number;
+      operation: HostPowerOperation;
+      outcome: HostPowerOutcome;
+      leaseId: string | null;
+    }
   | { type: "closed"; reason: Problem; retry: boolean };
 
 export type MouseButton = "left" | "right" | "middle" | "back" | "forward";
@@ -867,6 +897,14 @@ export type Command =
   | { cmd: "terminalAck"; sid: number; term: number; offset: number }
   /** 关掉终端（结束里面的程序） */
   | { cmd: "terminalClose"; sid: number; term: number }
+  /** Remote host sleep-hold acquire/release request for this session. */
+  | {
+      cmd: "hostPower";
+      sid: number;
+      requestId: number;
+      operation: HostPowerOperation;
+      leaseId?: string;
+    }
   /** Text chat frames in a desktop session (accept / close / text, see live-chat-state.ts) */
   | { cmd: "sessionChat"; sid: number; frame: string };
 

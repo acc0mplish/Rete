@@ -194,6 +194,8 @@ pub enum Request {
     Clipboard(String),
     /// Text chat frames in desktop sessions (SESSION 2 ModuleControl envelope, extension 1012; handled by the platform; forwarded only when RETE_SESSION_CHAT=1)
     SessionChat(rete_proto::envelope::EnvelopeHeader),
+    /// Host power request (SESSION 2 ModuleBulk envelope with a power payload; handled by the platform)
+    HostPower(rete_proto::envelope::EnvelopeHeader),
     /// 控制端复制了文件（见 [`crate::files`]）：放进本机剪贴板，本机有程序粘贴时才去取内容。
     /// 放好了（放不了也要）调用 [`crate::files::RemoteOffer::ready`]
     ClipboardFiles(crate::files::RemoteOffer),
@@ -234,7 +236,11 @@ impl Request {
     fn allowed_for_viewer(&self) -> bool {
         matches!(
             self,
-            Self::Settings(_) | Self::Keyframe(_) | Self::View(_) | Self::Audio(_)
+            Self::Settings(_)
+                | Self::Keyframe(_)
+                | Self::View(_)
+                | Self::Audio(_)
+                | Self::HostPower(_)
         )
     }
 }

@@ -226,7 +226,7 @@ impl Platform for Phone {
     async fn request(&mut self, req: Request) -> Result<()> {
         let sh = &self.shared;
         match req {
-            Request::SessionChat(_) => {}
+            Request::SessionChat(_) | Request::HostPower(_) => {}
             Request::ViewOnly(on) => {
                 self.view_only = on;
                 if let Some((_, a)) = &mut self.publish {

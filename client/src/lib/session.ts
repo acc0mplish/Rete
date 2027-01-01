@@ -57,7 +57,14 @@ import {
   type FileEntry,
   type FileError,
   type WatermarkReport,
+  type HostPowerAccess,
+  type HostPowerOperation,
+  type HostPowerOutcome,
+  type HostPowerPlatform,
+  type HostPowerView,
+  type HostPowerReadingView,
 } from "./api";
+import type { HostPowerReading } from "./session-power-policy";
 import type { LiveSurfaceSnapshot } from "./live-surface";
 import type { LocalFiles } from "./files";
 import { loadModuleEntry, type AppRemoteEntry, type ClipboardFilesEntry, type MediaCameraEntry, type MediaMicEntry } from "../modules/runtime";
@@ -133,6 +140,85 @@ export type PeripheralState = Readonly<{
   revoked: boolean;
 }>;
 export type PeripheralStateMap = Readonly<Partial<Record<PeripheralModule, PeripheralState>>>;
+
+/** Host-reported remote power state bound to the current live desktop connection. */
+export type RemoteHostPowerState = Readonly<{
+  access: HostPowerAccess;
+  hostPlatform: HostPowerPlatform;
+  negotiatedSleepHold: boolean;
+  hostPower?: HostPowerReading;
+}>;
+
+type HostPowerPending = {
+  operation: HostPowerOperation;
+  succeed: (leaseId: string | null) => void;
+  fail: (reason: unknown) => void;
+  timer: ReturnType<typeof setTimeout>;
+};
+
+const HOST_POWER_TIMEOUT_MS = 10_000;
+const HOST_POWER_MAX_TTL_MS = 60_000;
+const HOST_POWER_ACCESS = new Set<HostPowerAccess>(["allowed", "excluded", "denied", "unsupported", "revoked"]);
+const HOST_POWER_PLATFORMS = new Set<HostPowerPlatform>(["Macos", "Windows", "Linux"]);
+const HOST_POWER_BATTERY_STATES = new Set<HostPowerReadingView["state"]>(["battery", "charging", "pluggedIn"]);
+const HOST_POWER_OUTCOMES = new Set<HostPowerOutcome>(["ok", "denied", "unavailable", "unsupported", "stale", "failed"]);
+
+function validHostPowerView(raw: unknown): HostPowerView | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const value = raw as Record<string, unknown>;
+  const access = value.access;
+  const hostPlatform = value.hostPlatform;
+  const negotiatedSleepHold = value.negotiatedSleepHold;
+  const powerRaw = value.power;
+  if (typeof access !== "string" || !HOST_POWER_ACCESS.has(access as HostPowerAccess)) return null;
+  if (typeof hostPlatform !== "string" || !HOST_POWER_PLATFORMS.has(hostPlatform as HostPowerPlatform)) return null;
+  if (typeof negotiatedSleepHold !== "boolean") return null;
+  let power: HostPowerReadingView | null = null;
+  if (powerRaw !== null) {
+    if (typeof powerRaw !== "object") return null;
+    const reading = powerRaw as Record<string, unknown>;
+    const percent = reading.percent;
+    const state = reading.state;
+    const ttlMs = reading.ttlMs;
+    if (typeof percent !== "number" || !Number.isSafeInteger(percent) || percent < 0 || percent > 100) return null;
+    if (typeof state !== "string" || !HOST_POWER_BATTERY_STATES.has(state as HostPowerReadingView["state"])) return null;
+    if (typeof ttlMs !== "number" || !Number.isSafeInteger(ttlMs) || ttlMs <= 0 || ttlMs > HOST_POWER_MAX_TTL_MS) {
+      return null;
+    }
+    power = { percent, state: state as HostPowerReadingView["state"], ttlMs };
+  }
+  return {
+    access: access as HostPowerAccess,
+    hostPlatform: hostPlatform as HostPowerPlatform,
+    negotiatedSleepHold,
+    power,
+  };
+}
+
+function validHostPowerLease(
+  operation: HostPowerOperation,
+  outcome: HostPowerOutcome,
+  raw: unknown,
+): string | null | undefined {
+  const absent = raw === null || raw === undefined;
+  if (operation === "acquire" && outcome === "ok") {
+    if (typeof raw !== "string" || raw.trim() === "" || raw.length > 128 ||
+        /[\u0000-\u001f\u007f]/.test(raw)) return undefined;
+    return raw;
+  }
+  return absent ? null : undefined;
+}
+
+function hostPowerLeaseArgument(value: unknown): string | null {
+  const raw = typeof value === "string"
+    ? value
+    : value !== null && typeof value === "object" && "leaseId" in value
+      ? (value as { leaseId?: unknown }).leaseId
+      : undefined;
+  if (typeof raw !== "string" || raw.trim() === "" || raw.length > 128 ||
+      /[\u0000-\u001f\u007f]/.test(raw)) return null;
+  return raw;
+}
 
 function peripheralEventState(ev: SessionEvent): PeripheralState | undefined {
   if (ev.type !== "peripheral") return undefined;
@@ -392,6 +478,15 @@ export class RemoteSession implements GamepadTarget {
     qualityConnection: number;
     surfaceEpoch: object;
   } | null = null;
+  /** Host-reported power state bound to the current live desktop connection. */
+  private hostPowerBinding: {
+    state: RemoteHostPowerState;
+    sid: number | null;
+    transportEpoch: number | undefined;
+    qualityConnection: number | null;
+  } | null = null;
+  private hostPowerPending = new Map<number, HostPowerPending>();
+  private nextHostPowerRequestId = 1;
 
   /** Latest host file-transfer approval snapshot, or null when none was reported for this connection. */
   get fileTransfer(): FileTransferState | null {
@@ -424,6 +519,257 @@ export class RemoteSession implements GamepadTarget {
   /** Latest real host-issued peripheral state for this connection, or null when none was reported. */
   get peripheral(): PeripheralStateMap | null {
     return this.peripheralSnapshotValue ?? null;
+  }
+
+  /** Latest host-reported power state for the current live desktop connection, or null. */
+  get hostPower(): RemoteHostPowerState | null {
+    const binding = this.hostPowerBinding;
+    if (!binding || !this.hostPowerLive()) return null;
+    // An initial host status can arrive before connect() assigns sid/hello.
+    // Adopt the live identity once it becomes known, then pin it.
+    if (binding.sid === null && typeof this.sid === "number") binding.sid = this.sid;
+    if (binding.transportEpoch === undefined && typeof this.transportEpoch === "number") {
+      binding.transportEpoch = this.transportEpoch;
+    }
+    if (binding.qualityConnection === null && this.qualityConnection !== null) {
+      binding.qualityConnection = this.qualityConnection;
+    }
+    if (binding.sid !== this.sid || binding.transportEpoch !== this.transportEpoch ||
+        binding.qualityConnection !== this.qualityConnection) return null;
+    const scope = this.hostPowerScope();
+    const existing = (binding.state as { scope?: unknown }).scope;
+    if (!existing || typeof existing !== "object" ||
+        (existing as Record<string, unknown>).ownerId !== scope.ownerId ||
+        (existing as Record<string, unknown>).sessionId !== scope.sessionId ||
+        (existing as Record<string, unknown>).deviceId !== scope.deviceId ||
+        (existing as Record<string, unknown>).connectionEpoch !== scope.connectionEpoch) {
+      const next = {
+        access: binding.state.access,
+        hostPlatform: binding.state.hostPlatform,
+        negotiatedSleepHold: binding.state.negotiatedSleepHold,
+        ...(binding.state.hostPower ? { hostPower: binding.state.hostPower } : {}),
+      } as RemoteHostPowerState;
+      Object.defineProperty(next, "scope", { value: scope, enumerable: false });
+      Object.freeze(next);
+      binding.state = next;
+    }
+    return binding.state;
+  }
+
+  private hostPowerScope(): Readonly<{
+    ownerId: string; sessionId: string; deviceId: string; connectionEpoch: number;
+  }> {
+    const sid = typeof this.sid === "number" ? this.sid : 0;
+    const epoch = typeof this.transportEpoch === "number" ? this.transportEpoch : 0;
+    const key = typeof this.hostKey === "string" && this.hostKey.length > 0 ? this.hostKey : null;
+    return Object.freeze({
+      ownerId: key ?? `sid:${sid}`,
+      sessionId: this.id,
+      deviceId: key ?? "host",
+      connectionEpoch: epoch,
+    });
+  }
+
+  /** Host power evidence applies only to a live, undisposed desktop connection. */
+  private hostPowerLive(): boolean {
+    const sid = this.sid;
+    const epoch = this.transportEpoch;
+    const quality = this.qualityConnection;
+    return !this.disposed && this.kind === "desktop" && this.mode === "desktop" &&
+      this.state === "live" && typeof sid === "number" && Number.isSafeInteger(sid) && sid >= 0 &&
+      typeof epoch === "number" && Number.isSafeInteger(epoch) && epoch >= 0 &&
+      typeof quality === "number" && Number.isSafeInteger(quality) && quality >= 0;
+  }
+
+  private hostPowerReceiptWallNow(): number {
+    return Date.now();
+  }
+
+  /** Ask the host for a session sleep hold; the result carries the host-issued lease. */
+  acquireHostPower(): Promise<{ leaseId: string }> {
+    return new Promise<{ leaseId: string }>((resolve, reject) => {
+      const request = this.enqueueHostPowerRequest("acquire", (leaseId) => {
+        if (leaseId === null) reject(new Error("host power acquire returned no lease"));
+        else resolve({ leaseId });
+      }, reject);
+      if (!request) return;
+      this.dispatchHostPowerRequest(request.requestId, {
+        cmd: "hostPower",
+        sid: request.sid,
+        requestId: request.requestId,
+        operation: "acquire",
+      });
+    });
+  }
+
+  /** Release one host-issued lease; safe to retry with the same lease id. */
+  releaseHostPower(leaseId: string): Promise<void> {
+    const normalized = hostPowerLeaseArgument(leaseId);
+    if (normalized === null) return Promise.reject(new Error("invalid host power lease"));
+    // The host releases its hold when the session ends, so a late release
+    // retry after teardown is already satisfied.
+    if (this.disposed || this.state === "closed") return Promise.resolve();
+    return new Promise<void>((resolve, reject) => {
+      const request = this.enqueueHostPowerRequest("release", (returned) => {
+        if (returned !== null) reject(new Error("host power release returned a lease"));
+        else resolve();
+      }, reject);
+      if (!request) return;
+      this.dispatchHostPowerRequest(request.requestId, {
+        cmd: "hostPower",
+        sid: request.sid,
+        requestId: request.requestId,
+        operation: "release",
+        leaseId: normalized,
+      });
+    });
+  }
+
+  private hostPowerCommandSid(): number | null {
+    if (this.disposed || this.state !== "live") return null;
+    const sid = this.sid;
+    if (typeof sid !== "number" || !Number.isSafeInteger(sid) || sid < 0) return null;
+    return sid;
+  }
+
+  private allocateHostPowerRequestId(): number {
+    let id = this.nextHostPowerRequestId;
+    if (!Number.isSafeInteger(id) || id <= 0) id = 1;
+    this.nextHostPowerRequestId = id >= Number.MAX_SAFE_INTEGER ? 2 : id + 1;
+    return id;
+  }
+
+  private hostPowerPendingMap(): Map<number, HostPowerPending> {
+    return (this.hostPowerPending ??= new Map());
+  }
+
+  private enqueueHostPowerRequest(
+    operation: HostPowerOperation,
+    succeed: (leaseId: string | null) => void,
+    fail: (reason: unknown) => void,
+  ): { sid: number; requestId: number } | null {
+    const sid = this.hostPowerCommandSid();
+    if (sid === null) {
+      fail(new Error("host power session is not live"));
+      return null;
+    }
+    const requestId = this.allocateHostPowerRequestId();
+    const timer = setTimeout(() => {
+      const current = this.hostPowerPendingMap().get(requestId);
+      if (!current || current.timer !== timer) return;
+      this.hostPowerPendingMap().delete(requestId);
+      current.fail(new Error("host power request timed out"));
+    }, HOST_POWER_TIMEOUT_MS);
+    this.hostPowerPendingMap().set(requestId, { operation, succeed, fail, timer });
+    return { sid, requestId };
+  }
+
+  private dispatchHostPowerRequest(requestId: number, command: Command): void {
+    try {
+      void Promise.resolve(this.link.command(command)).catch((error) => {
+        this.failHostPowerRequest(requestId, error);
+      });
+    } catch (error) {
+      this.failHostPowerRequest(requestId, error);
+    }
+  }
+
+  private succeedHostPowerRequest(requestId: number, leaseId: string | null): void {
+    const pending = this.hostPowerPendingMap().get(requestId);
+    if (!pending) return;
+    this.hostPowerPendingMap().delete(requestId);
+    clearTimeout(pending.timer);
+    pending.succeed(leaseId);
+  }
+
+  private failHostPowerRequest(requestId: number, reason: unknown): void {
+    const pending = this.hostPowerPendingMap().get(requestId);
+    if (!pending) return;
+    this.hostPowerPendingMap().delete(requestId);
+    clearTimeout(pending.timer);
+    pending.fail(reason);
+  }
+
+  private cancelHostPowerRequests(reason: Error): void {
+    const pending = this.hostPowerPending;
+    if (!pending || pending.size === 0) return;
+    const entries = [...pending.values()];
+    pending.clear();
+    for (const entry of entries) {
+      clearTimeout(entry.timer);
+      entry.fail(reason);
+    }
+  }
+
+  private applyHostPowerEvent(ev: Extract<SessionEvent, { type: "hostPower" }>): void {
+    const raw = (ev as { state?: unknown }).state;
+    if (raw === null) {
+      this.hostPowerBinding = null;
+      return;
+    }
+    const view = validHostPowerView(raw);
+    if (!view) {
+      this.hostPowerBinding = null;
+      return;
+    }
+    let reading: HostPowerReading | undefined;
+    if (view.power) {
+      const receivedAt = this.hostPowerReceiptWallNow();
+      const expiresAt = receivedAt + view.power.ttlMs;
+      if (!Number.isSafeInteger(receivedAt) || receivedAt < 0 || !Number.isSafeInteger(expiresAt)) {
+        this.hostPowerBinding = null;
+        return;
+      }
+      reading = Object.freeze({
+        percent: view.power.percent,
+        state: view.power.state,
+        observedAt: receivedAt,
+        expiresAt,
+      });
+    }
+    const state: RemoteHostPowerState = {
+      access: view.access,
+      hostPlatform: view.hostPlatform,
+      negotiatedSleepHold: view.negotiatedSleepHold,
+      ...(reading ? { hostPower: reading } : {}),
+    };
+    Object.freeze(state);
+    this.hostPowerBinding = {
+      state,
+      sid: typeof this.sid === "number" && Number.isSafeInteger(this.sid) ? this.sid : null,
+      transportEpoch: typeof this.transportEpoch === "number" ? this.transportEpoch : undefined,
+      qualityConnection: this.qualityConnection,
+    };
+  }
+
+  private applyHostPowerResult(ev: Extract<SessionEvent, { type: "hostPowerResult" }>): void {
+    const requestId = (ev as { requestId?: unknown }).requestId;
+    if (typeof requestId !== "number" || !Number.isSafeInteger(requestId) || requestId <= 0) return;
+    const pending = this.hostPowerPendingMap().get(requestId);
+    if (!pending) return;
+    const operationRaw = (ev as { operation?: unknown }).operation;
+    const outcomeRaw = (ev as { outcome?: unknown }).outcome;
+    if ((operationRaw !== "acquire" && operationRaw !== "release") ||
+        typeof outcomeRaw !== "string" || !HOST_POWER_OUTCOMES.has(outcomeRaw as HostPowerOutcome)) {
+      this.failHostPowerRequest(requestId, new Error("invalid host power result"));
+      return;
+    }
+    const operation = operationRaw as HostPowerOperation;
+    const outcome = outcomeRaw as HostPowerOutcome;
+    const leaseId = validHostPowerLease(operation, outcome, (ev as { leaseId?: unknown }).leaseId);
+    if (leaseId === undefined) {
+      this.failHostPowerRequest(requestId, new Error("invalid host power result"));
+      return;
+    }
+    if (operation !== pending.operation) {
+      this.failHostPowerRequest(requestId, new Error("host power result operation mismatch"));
+      return;
+    }
+    if (outcome !== "ok") {
+      this.failHostPowerRequest(requestId, new Error(`host power ${operation} failed: ${outcome}`));
+      return;
+    }
+    this.succeedHostPowerRequest(requestId, leaseId);
   }
 
   private peripheralApproved(module: PeripheralModule): boolean {
@@ -1743,6 +2089,12 @@ export class RemoteSession implements GamepadTarget {
         };
         break;
       }
+      case "hostPower":
+        this.applyHostPowerEvent(ev);
+        break;
+      case "hostPowerResult":
+        this.applyHostPowerResult(ev);
+        return;
       case "closed":
         if (this.disposed) return;
         this.clearLiveChat();
@@ -3065,6 +3417,8 @@ export class RemoteSession implements GamepadTarget {
   }
 
   private clearQualityConnection() {
+    this.hostPowerBinding = null;
+    this.cancelHostPowerRequests(new Error("host power request cancelled: connection reset or closed"));
     this.fileTransferState = null;
     this.captureApprovalState = null;
     this.resetPeripheralStates();

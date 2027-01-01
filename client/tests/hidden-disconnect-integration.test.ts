@@ -6,6 +6,11 @@ import { setImmediate as flush } from "node:timers/promises";
 import vm from "node:vm";
 import { ConnectionAttempt } from "../src/lib/connection-attempt.ts";
 import { closeHidden, disconnectParked, hiddenClosePhase } from "../src/lib/hidden-close.ts";
+import { createRemotePowerProvider } from "../src/lib/remote-power-provider.ts";
+import { composeSessionServices } from "../src/lib/session-services.ts";
+import { createSessionFileDropBinding } from "../src/lib/session-file-drop-provider.ts";
+import { createSessionWatermarkProvider } from "../src/lib/session-watermark-provider.ts";
+import { createHostCaptureServices } from "../src/lib/session-capture-approval.ts";
 import { viewerFitSessionSource } from "./viewer-fit-session.ts";
 
 function source(name: string) {
@@ -33,6 +38,8 @@ function fixture(script: string) {
   };
   const ConsoleLink = vm.runInNewContext(consoleSource, {
     ...clock, setInterval: noop, clearInterval: noop, performance, rivBackend: Promise.resolve(null),
+    createRemotePowerProvider, composeSessionServices, createSessionFileDropBinding,
+    createSessionWatermarkProvider, createHostCaptureServices,
     ConsoleWorker: class {
       onmessage!: (event: unknown) => void;
       constructor() { deliver = data => this.onmessage({ data }); }

@@ -6,11 +6,20 @@ import vm from "node:vm";
 import { captureClipboardApproval } from "../src/lib/clipboard-reentry.ts";
 import { createClipboardTransfer } from "../src/lib/clipboard-transfer.ts";
 import { FILE_ERRORS, LocalFiles } from "../src/lib/files.ts";
+import { createRemotePowerProvider } from "../src/lib/remote-power-provider.ts";
+import { composeSessionServices } from "../src/lib/session-services.ts";
+import { createSessionFileDropBinding } from "../src/lib/session-file-drop-provider.ts";
+import { createSessionWatermarkProvider } from "../src/lib/session-watermark-provider.ts";
+import { createHostCaptureServices } from "../src/lib/session-capture-approval.ts";
 
 const source = readFileSync(new URL("../src/lib/console.ts", import.meta.url), "utf8")
   .replace(/^import[\s\S]*?from "[^"]+";\r?\n/gm, "");
 const script = stripTypeScriptTypes(source).replace(/\bexport\s+/g, "").replace(/import\.meta\.env\.DEV/g, "false").replace(/import\.meta\.env\.RETE_REGION_CAPTURE_INCLUDED/g, "false").replace(/import\.meta\.env\.VITE_RETE_SCREEN_OCR/g, "false").replace(/import\.meta\.env\.VITE_RETE_LOCAL_PRINT/g, "false");
-const ConsoleLink = vm.runInNewContext(script + "\nConsoleLink", { FILE_ERRORS, DOMException, crypto });
+const ConsoleLink = vm.runInNewContext(script + "\nConsoleLink", {
+  FILE_ERRORS, DOMException, crypto,
+  createRemotePowerProvider, composeSessionServices, createSessionFileDropBinding,
+  createSessionWatermarkProvider, createHostCaptureServices,
+});
 
 function fixture() {
   const file = { "to-host": true, "to-controller": true };

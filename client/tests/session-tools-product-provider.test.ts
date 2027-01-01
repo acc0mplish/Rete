@@ -10,6 +10,7 @@ import { composeSessionServices } from "../src/lib/session-services.ts";
 import { createSessionWatermarkProvider } from "../src/lib/session-watermark-provider.ts";
 import { createSessionOcrToolProvider } from "../src/lib/session-ocr-product.ts";
 import { createSessionPrintToolProvider } from "../src/lib/session-print-product.ts";
+import { createRemotePowerProvider } from "../src/lib/remote-power-provider.ts";
 import { installSessionToolHost } from "../src/lib/session-tool-host.ts";
 import { bindScreenOcr } from "../src/lib/screen-ocr.ts";
 import { createPrintQueue, type PrintContext } from "../src/lib/session-print.ts";
@@ -33,6 +34,7 @@ const ConsoleLink = vm.runInNewContext(consoleScript + "\nConsoleLink", {
   createSessionWatermarkProvider,
   createSessionOcrToolProvider,
   createSessionPrintToolProvider,
+  createRemotePowerProvider,
 });
 
 function makeHarness() {

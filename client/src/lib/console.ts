@@ -39,6 +39,14 @@ import {
   type SessionFileUploadAuthorization,
 } from "./session-file-drop-provider.ts";
 import { createSessionWatermarkProvider } from "./session-watermark-provider.ts";
+import {
+  createRemotePowerProvider,
+  type RemotePowerConsent,
+  type RemotePowerConsentSource,
+  type RemotePowerSession,
+  type RemoteSessionPowerProvider,
+} from "./remote-power-provider.ts";
+import type { SessionPowerAuthorityState, SessionPowerScope } from "./session-power-policy.ts";
 
 /** 读文件时抛出来的东西变成 FileError（不认识的当作读不了） */
 function fileError(e: unknown): FileError {
@@ -192,6 +200,42 @@ function combineSurfaceServices(
       }
     },
   };
+}
+
+function readPowerScope(value: unknown): SessionPowerScope | null {
+  if (!value || typeof value !== "object") return null;
+  const { ownerId, sessionId, deviceId, connectionEpoch } = value as Partial<SessionPowerScope>;
+  if (typeof ownerId !== "string" || ownerId.trim() === "") return null;
+  if (typeof sessionId !== "string" || sessionId.trim() === "") return null;
+  if (typeof deviceId !== "string" || deviceId.trim() === "") return null;
+  if (typeof connectionEpoch !== "number" || !Number.isSafeInteger(connectionEpoch)
+      || connectionEpoch < 0) return null;
+  return Object.freeze({ ownerId, sessionId, deviceId, connectionEpoch });
+}
+
+function stopRemotePower(provider: RemoteSessionPowerProvider): void {
+  let retried = false;
+  const retry = () => {
+    if (retried) return;
+    retried = true;
+    let pending: Promise<boolean>;
+    try {
+      pending = Promise.resolve(provider.retryRelease());
+    } catch {
+      return;
+    }
+    void pending.catch(() => {});
+  };
+  let stopped: Promise<boolean>;
+  try {
+    stopped = Promise.resolve(provider.stop());
+  } catch {
+    retry();
+    return;
+  }
+  void stopped.then((released) => {
+    if (!released) retry();
+  }, retry);
 }
 
 export class ConsoleLink {
@@ -362,6 +406,8 @@ export class ConsoleLink {
       }
       const toolProviders: SessionServicesProvider[] = [];
       const toolDisposers: (() => void)[] = [];
+      let power: RemoteSessionPowerProvider | undefined;
+      let disposePower: (() => void) | undefined;
       try {
         const providers: SessionProviderSet = {
         fileDrop: createSessionFileDropBinding({
@@ -371,6 +417,202 @@ export class ConsoleLink {
           clipboardFilesNegotiation,
         }),
         };
+        {
+          const powerSession = session as unknown as {
+            readonly hostPower?: unknown;
+            readonly acquireHostPower?: (scope: SessionPowerScope) => Promise<Readonly<{ leaseId: string }>>;
+            readonly releaseHostPower?: (lease: Readonly<{ scope: SessionPowerScope; leaseId: string }>) => Promise<void>;
+            readonly subscribe?: (listener: () => void) => () => void;
+          };
+          let powerSupported = false;
+          try {
+            powerSupported = typeof powerSession.acquireHostPower === "function" &&
+              typeof powerSession.releaseHostPower === "function" &&
+              "hostPower" in (session as object);
+          } catch {
+            powerSupported = false;
+          }
+          if (powerSupported) {
+            const powerLive = (): boolean => {
+              try {
+                const currentKind = (session as { kind?: unknown }).kind;
+                if (currentKind !== undefined && currentKind !== null && currentKind !== "desktop") return false;
+                const currentMode = (session as { mode?: unknown }).mode;
+                if (currentMode !== undefined && currentMode !== null && currentMode !== "desktop") return false;
+                if (session.state !== "live" || session.closedReason != null) return false;
+                if (typeof sid !== "number" || !Number.isSafeInteger(sid) || sid < 0) return false;
+                if (typeof qualityConnection !== "number" || !Number.isSafeInteger(qualityConnection) || qualityConnection < 0) return false;
+                if (typeof transportEpoch !== "number" || !Number.isSafeInteger(transportEpoch) || transportEpoch < 0) return false;
+                if (session.sid !== sid || session.qualityConnection !== qualityConnection ||
+                    session.transportEpoch !== transportEpoch) return false;
+                if (this.chans.get(chanKey) !== channel || channel.sid !== sid) return false;
+                return true;
+              } catch {
+                return false;
+              }
+            };
+            const readHostPowerMember = (): unknown => {
+              try {
+                return powerSession.hostPower;
+              } catch {
+                return null;
+              }
+            };
+            const readHostPowerRaw = (): unknown => {
+              if (!powerLive()) return null;
+              let member = readHostPowerMember();
+              try {
+                if (typeof member === "function") {
+                  member = (member as () => unknown).call(session);
+                } else if (member && typeof member === "object" &&
+                    typeof (member as { read?: unknown }).read === "function") {
+                  member = (member as { read(): unknown }).read();
+                }
+              } catch {
+                return null;
+              }
+              return member;
+            };
+            const readHostPower = (): { state: SessionPowerAuthorityState; consent: RemotePowerConsent } | null => {
+              try {
+                const raw = readHostPowerRaw();
+                if (!raw || typeof raw !== "object") return null;
+                const record = raw as Record<string, unknown>;
+                let stateValue: unknown = record;
+                if (record.scope === undefined) {
+                  for (const key of ["state", "authority", "status", "snapshot"] as const) {
+                    const nested = record[key];
+                    if (nested && typeof nested === "object") {
+                      stateValue = nested;
+                      break;
+                    }
+                  }
+                }
+                if (!stateValue || typeof stateValue !== "object") return null;
+                const state = stateValue as Record<string, unknown>;
+                const scope = readPowerScope(state.scope);
+                if (!scope) return null;
+                const sessionIdNow = (session as { id?: unknown }).id;
+                if (typeof sessionIdNow !== "string" || scope.sessionId !== sessionIdNow ||
+                    scope.connectionEpoch !== transportEpoch) return null;
+                const explicitConsent = record.consent;
+                if (explicitConsent === false) return null;
+                if (explicitConsent && typeof explicitConsent === "object") {
+                  const consentValue = explicitConsent as Record<string, unknown>;
+                  const consentScope = readPowerScope(consentValue.scope);
+                  if (consentValue.granted !== true || !consentScope ||
+                      consentScope.ownerId !== scope.ownerId || consentScope.sessionId !== scope.sessionId ||
+                      consentScope.deviceId !== scope.deviceId || consentScope.connectionEpoch !== scope.connectionEpoch) {
+                    return null;
+                  }
+                  return {
+                    state: stateValue as SessionPowerAuthorityState,
+                    consent: Object.freeze({ granted: true, scope: consentScope }),
+                  };
+                }
+                if (typeof record.granted === "boolean" && record.granted !== true) return null;
+                return {
+                  state: stateValue as SessionPowerAuthorityState,
+                  consent: Object.freeze({ granted: true, scope }),
+                };
+              } catch {
+                return null;
+              }
+            };
+            const subscribeHostPower = (listener: () => void): () => void => {
+              try {
+                const member = readHostPowerMember();
+                if (member && typeof member === "object" &&
+                    typeof (member as { subscribe?: unknown }).subscribe === "function") {
+                  const off = (member as { subscribe(fn: () => void): unknown }).subscribe(listener);
+                  if (typeof off === "function") return off as () => void;
+                } else {
+                  const subscribe = (session as { subscribe?: unknown }).subscribe;
+                  if (typeof subscribe === "function") {
+                    const off = (subscribe as (fn: () => void) => unknown).call(session, listener);
+                    if (typeof off === "function") return off as () => void;
+                  }
+                }
+              } catch {
+                // Subscription failure leaves reads live without notifications.
+              }
+              return () => {};
+            };
+            const consent: RemotePowerConsentSource = {
+              read: () => readHostPower()?.consent ?? null,
+              subscribe: subscribeHostPower,
+            };
+            const authority = {
+              read: () => readHostPower()?.state ?? null,
+              subscribe: subscribeHostPower,
+            };
+            const acquireHostPower = powerSession.acquireHostPower;
+            const releaseHostPower = powerSession.releaseHostPower;
+            if (typeof acquireHostPower === "function" && typeof releaseHostPower === "function") {
+              const acquire = acquireHostPower as (scope: SessionPowerScope) => Promise<Readonly<{ leaseId: string }>>;
+              const release = releaseHostPower as (
+                lease: Readonly<{ scope: SessionPowerScope; leaseId: string }>,
+              ) => Promise<void>;
+              const transport = {
+                acquire(scope: SessionPowerScope) {
+                  if (!powerLive()) return Promise.reject(new Error("Session power is not live"));
+                  try {
+                    return Promise.resolve(acquire.call(session, scope));
+                  } catch (error) {
+                    return Promise.reject(error);
+                  }
+                },
+                release(lease: Readonly<{ scope: SessionPowerScope; leaseId: string }>) {
+                  try {
+                    return Promise.resolve(release.call(session, lease));
+                  } catch (error) {
+                    return Promise.reject(error);
+                  }
+                },
+              };
+              let created: RemoteSessionPowerProvider | undefined;
+              try {
+                created = createRemotePowerProvider({
+                  session: session as unknown as RemotePowerSession,
+                  qualityConnection,
+                  transportEpoch,
+                  consent,
+                  remote: authority,
+                  transport,
+                });
+              } catch {
+                created = undefined;
+              }
+              if (created) {
+                const provider = created;
+                power = provider;
+                let stoppedPower = false;
+                disposePower = () => {
+                  if (stoppedPower) return;
+                  stoppedPower = true;
+                  stopRemotePower(provider);
+                };
+                toolProviders.push({
+                  getSnapshot: (): SessionServicesSnapshot | null => {
+                    try {
+                      const snapshot = provider.getSnapshot();
+                      return snapshot && snapshot.powerOwner !== undefined ? snapshot : null;
+                    } catch {
+                      return null;
+                    }
+                  },
+                  subscribe: (listener: () => void): () => void => {
+                    try {
+                      return provider.subscribe(listener);
+                    } catch {
+                      return () => {};
+                    }
+                  },
+                });
+              }
+            }
+          }
+        }
         if (import.meta.env.VITE_RETE_SCREEN_OCR === "1" && typeof createSessionOcrToolProvider === "function") {
         try {
           const ocr = createSessionOcrToolProvider({ session, approval: capture?.approval });
@@ -394,7 +636,7 @@ export class ConsoleLink {
         toolProviders,
       );
       if (services) providers.services = services;
-      if (capture || toolDisposers.length > 0) {
+      if (capture || power || toolDisposers.length > 0) {
         providers.dispose = () => {
           for (const dispose of toolDisposers.splice(0).reverse()) {
             try {
@@ -402,6 +644,11 @@ export class ConsoleLink {
             } catch {
               // Tool teardown is best effort.
             }
+          }
+          try {
+            disposePower?.();
+          } catch {
+            // Power teardown is best effort.
           }
           try {
             capture?.dispose();
@@ -416,6 +663,7 @@ export class ConsoleLink {
         for (const dispose of toolDisposers.splice(0).reverse()) {
           try { dispose(); } catch { /* Tool teardown is best effort. */ }
         }
+        try { disposePower?.(); } catch { /* Power teardown is best effort. */ }
         try { capture?.dispose(); } catch { /* Capture teardown is best effort. */ }
         throw error;
       }

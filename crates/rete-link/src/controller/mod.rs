@@ -123,7 +123,8 @@ use crate::{Problem, ServerState};
 pub use link::{Established, establish};
 pub use receiver::{FromHost, HostReceiver};
 pub use session::{
-    AvailableTerminal, NoticeView, SessionEvent, SessionUi, UiClosed, WatermarkReportView,
+    AvailableTerminal, HostPowerReadingView, HostPowerView, NoticeView, SessionEvent, SessionUi,
+    UiClosed, WatermarkReportView,
 };
 
 /// Process-local clock shared by console fences and both FPS producers.
@@ -418,6 +419,14 @@ pub enum Command {
         sid: u32,
         frame: String,
     },
+    /// Remote host power hold request for one session.
+    HostPower {
+        sid: u32,
+        request_id: u64,
+        operation: crate::power_wire::Operation,
+        #[serde(default)]
+        lease_id: Option<String>,
+    },
 }
 
 /// 接回断线前的终端（[`Command::TerminalOpen`]）：`token` 是 [`SessionEvent::TerminalOpened`] 给的，
@@ -464,7 +473,8 @@ impl Command {
             | Command::TerminalResize { sid, .. }
             | Command::TerminalAck { sid, .. }
             | Command::TerminalClose { sid, .. }
-            | Command::SessionChat { sid, .. } => *sid,
+            | Command::SessionChat { sid, .. }
+            | Command::HostPower { sid, .. } => *sid,
         }
     }
 }
@@ -490,6 +500,7 @@ fn command_module(cmd: &Command) -> Option<&'static str> {
         | Command::TerminalResize { .. }
         | Command::TerminalAck { .. }
         | Command::TerminalClose { .. } => Some("terminal"),
+        Command::HostPower { .. } => None,
         _ => None,
     }
 }
@@ -1239,6 +1250,55 @@ impl ControllerService {
                 };
                 return s.tx.send(ControllerMsg::ModuleControl(header));
             }
+            Command::HostPower {
+                sid,
+                request_id,
+                operation,
+                lease_id,
+            } => {
+                let sessions = self.inner.sessions.lock().unwrap();
+                let s = sessions.get(&sid).ok_or(Problem::NoSession)?;
+                if s.mode != SessionMode::Desktop {
+                    return Err(Problem::failed("host power unavailable"));
+                }
+                if request_id == 0 {
+                    return Err(Problem::failed("invalid host power request"));
+                }
+                let frame = match operation {
+                    crate::power_wire::Operation::Acquire => {
+                        if lease_id.is_some() {
+                            return Err(Problem::failed("invalid host power request"));
+                        }
+                        crate::power_wire::Frame::Acquire { request_id }
+                    }
+                    crate::power_wire::Operation::Release => {
+                        let Some(lease_id) = lease_id else {
+                            return Err(Problem::failed("invalid host power request"));
+                        };
+                        crate::power_wire::Frame::Release {
+                            request_id,
+                            lease_id,
+                        }
+                    }
+                };
+                if !frame.valid() {
+                    return Err(Problem::failed("invalid host power request"));
+                }
+                let msg = ControllerMsg::ModuleBulk(frame.controller_header());
+                let encoded = framing::encode_with_spare(&msg, SEAL_OVERHEAD);
+                if encoded.len() > rete_proto::MAX_BULK_MSG {
+                    return Err(Problem::failed("host power request is too large"));
+                }
+                return match s.bulk.try_send(Bytes::from(encoded)) {
+                    Ok(()) => Ok(()),
+                    Err(mpsc::error::TrySendError::Full(_)) => {
+                        Err(Problem::failed("host power lane is busy"))
+                    }
+                    Err(mpsc::error::TrySendError::Closed(_)) => {
+                        Err(Problem::failed("host power unavailable"))
+                    }
+                };
+            }
         };
         self.send(msg.0, msg.1)
     }
@@ -1565,3 +1625,100 @@ async fn connect_once(inner: &Arc<Inner>, report: &Report) -> Result<()> {
 #[cfg(test)]
 #[path = "confirmation_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod host_power_command_tests {
+    use super::*;
+    use crate::power_wire::{Frame, Operation};
+    use serde_json::json;
+
+    #[test]
+    fn host_power_command_json_shape_and_defaults() {
+        let acquire: Command = serde_json::from_value(json!({
+            "cmd": "hostPower",
+            "sid": 3,
+            "requestId": 7,
+            "operation": "acquire"
+        }))
+        .unwrap();
+        assert_eq!(
+            acquire,
+            Command::HostPower {
+                sid: 3,
+                request_id: 7,
+                operation: Operation::Acquire,
+                lease_id: None,
+            }
+        );
+        assert_eq!(acquire.sid(), 3);
+        assert_eq!(command_module(&acquire), None);
+
+        let release: Command = serde_json::from_value(json!({
+            "cmd": "hostPower",
+            "sid": 4,
+            "requestId": 8,
+            "operation": "release",
+            "leaseId": "lease-7-1"
+        }))
+        .unwrap();
+        assert_eq!(
+            release,
+            Command::HostPower {
+                sid: 4,
+                request_id: 8,
+                operation: Operation::Release,
+                lease_id: Some("lease-7-1".into()),
+            }
+        );
+        assert_eq!(release.sid(), 4);
+
+        let null_lease: Command = serde_json::from_value(json!({
+            "cmd": "hostPower",
+            "sid": 5,
+            "requestId": 9,
+            "operation": "acquire",
+            "leaseId": null
+        }))
+        .unwrap();
+        assert_eq!(
+            null_lease,
+            Command::HostPower {
+                sid: 5,
+                request_id: 9,
+                operation: Operation::Acquire,
+                lease_id: None,
+            }
+        );
+        assert!(serde_json::from_value::<Command>(json!({
+            "cmd": "hostPower",
+            "sid": 5,
+            "requestId": 9,
+            "operation": "sleep"
+        }))
+        .is_err());
+    }
+
+    #[test]
+    fn host_power_command_builds_strict_controller_frames() {
+        let acquire = Frame::Acquire { request_id: 7 };
+        let header = acquire.controller_header();
+        assert_eq!(
+            crate::power_wire::controller_payload(&header),
+            Some(br#"{"kind":"acquire","requestId":7}"#.as_slice())
+        );
+        let release = Frame::Release {
+            request_id: 8,
+            lease_id: "lease-7-1".into(),
+        };
+        let header = release.controller_header();
+        assert_eq!(
+            crate::power_wire::controller_payload(&header),
+            Some(
+                br#"{"kind":"release","requestId":8,"leaseId":"lease-7-1"}"#.as_slice()
+            )
+        );
+        assert!(acquire.valid());
+        assert!(release.valid());
+        assert!(!Frame::Acquire { request_id: 0 }.valid());
+    }
+}

@@ -40,6 +40,7 @@ use super::{
     cursor::SharedCursor, ending, gamepad::{self, Gamepads}, gate::DesktopGate,
     input::InjectorThread, mic::{self, MicInput, MicLease, MicSession},
     pipeline::{self, Pipeline}, power::{self, Awake},
+    session_power::SessionPower,
     session_watermark_report::{WatermarkPolicy, WatermarkSession},
     virtual_display::{self, Lease, Privacy, VirtualScreen},
 };
@@ -82,6 +83,8 @@ const GAMEPAD_CHECK: Duration = Duration::from_secs(5);
 /// How often to retry watermark reports and refresh active proof heartbeats.
 /// Emission itself is coalesced inside WatermarkSession (TTL / 3).
 const WATERMARK_POLL: Duration = Duration::from_secs(1);
+/// How often the host refreshes its remote power status and battery reading.
+const POWER_REFRESH: Duration = Duration::from_millis(rete_link::power_wire::TTL_MS / 3);
 
 /// 显示器列表变了之后，每一路画面看的显示器在新列表里的序号：按名字找（插拔别的显示器时序号可能变），
 /// 找不到（被拔掉了）的那一路不要了；一路都不剩就改看主显示器（新列表的第一个，见 [`resolve_view`]）。
@@ -365,6 +368,8 @@ struct Desktop {
     clip_tick: Interval,
     /// Retries queued watermark publications and emits low-rate heartbeats.
     watermark_tick: Interval,
+    /// Refreshes remote host power status and battery telemetry.
+    power_tick: Interval,
     /// 剪贴板里的文件（见 `rete_link::files`）。
     files: Option<rete_link::files::Files>,
     permission_tick: Interval,
@@ -404,6 +409,8 @@ struct Desktop {
     wake_deferred: bool,
     /// 会话期间不熄屏、不睡眠
     _awake: Option<Awake>,
+    /// Remote controller session power hold and host battery status.
+    power: SessionPower,
     /// macOS：远程控制期间暂停 AWDL（见 `crate::awdl`），控制端确认了握手才拿
     #[cfg(target_os = "macos")]
     _wifi: Option<crate::awdl::Session>,
@@ -489,6 +496,8 @@ enum Tick {
     GamepadCheck,
     /// Retry pending watermark withdrawals/reports and refresh proof heartbeats.
     Watermark,
+    /// Refresh remote host power status and battery telemetry.
+    Power,
 }
 
 impl Desktop {
@@ -550,6 +559,14 @@ impl Desktop {
             clipboard_stopped: false,
             clip_tick: ticker(clipboard::POLL),
             watermark_tick: ticker(WATERMARK_POLL),
+            power_tick: {
+                let mut t = tokio::time::interval_at(
+                    tokio::time::Instant::now() + POWER_REFRESH,
+                    POWER_REFRESH,
+                );
+                t.set_missed_tick_behavior(MissedTickBehavior::Skip);
+                t
+            },
             files: senders.files,
             permission_tick: ticker(PERMISSION_CHECK),
             display_tick: ticker(DISPLAY_CHECK),
@@ -586,6 +603,7 @@ impl Desktop {
             privacy_at_start: false,
             wake_deferred: false,
             _awake: None,
+            power: SessionPower::new(session_id),
             #[cfg(target_os = "macos")]
             _wifi: None,
             awdl_tick: cfg!(target_os = "macos").then(|| {
@@ -951,6 +969,7 @@ impl Desktop {
             self.mic.set_control(false);
         }
         self.view_only = on;
+        self.power.set_view_only(&self.out, on)?;
         if on {
             self.watermark.revoke_policy();
         } else {
@@ -1239,6 +1258,7 @@ impl Platform for Desktop {
             // 每个显示器一路：采集、编码各是各的（硬件编码器同时开不了那么多时自己退回软件编码）
             streams: MAX_STREAMS,
         }))?;
+        self.power.start(&self.out, self.view_only)?;
         // 门户的屏幕列表要等本机用户选好才有，先发 Hello，不让授权对话框阻塞握手。
         #[cfg(target_os = "linux")]
         let waiting = wayland::active();
@@ -1339,6 +1359,13 @@ impl Platform for Desktop {
     }
 
     async fn request(&mut self, req: Request) -> Result<()> {
+        let req = match req {
+            Request::HostPower(header) => {
+                self.power.handle_request(&self.out, header)?;
+                return Ok(());
+            }
+            req => req,
+        };
         #[cfg(target_os = "linux")]
         if !matches!(req, Request::ViewOnly(_) | Request::Mic(false))
             && let Some(sharing) = &mut self.sharing
@@ -1534,6 +1561,7 @@ impl Platform for Desktop {
                     self.probe_mic().await?;
                 }
             }
+            Request::HostPower(_) => {}
         }
         Ok(())
     }
@@ -1556,6 +1584,7 @@ impl Platform for Desktop {
             _ = self.permission_tick.tick() => Tick::Permissions,
             _ = self.display_tick.tick() => Tick::Displays,
             _ = self.watermark_tick.tick() => Tick::Watermark,
+            _ = self.power_tick.tick() => Tick::Power,
             status = mic_changed(&mut self.mic.lease) => Tick::Mic(status),
             state = camera::changed(&mut self.camera) => Tick::Camera(state),
             // 只关心别的会话放开了麦克风：自己打开、放开的时候不在等
@@ -1682,6 +1711,9 @@ impl Platform for Desktop {
                 self.watermark
                     .poll(super::session_watermark_report::now_ms());
             }
+            Tick::Power => {
+                self.power.refresh(&self.out)?;
+            }
             // 插上 / 拔掉网线、暂停 / 恢复了 AWDL：提示控制端，或者撤下提示
             Tick::Awdl => {
                 let active = tokio::task::spawn_blocking(super::awdl_hint)
@@ -1717,6 +1749,7 @@ impl Platform for Desktop {
             })
     }
     async fn stop(mut self) {
+        self.power.end();
         if let Some(chat) = self.chat.as_mut() {
             chat.revoke();
         }
@@ -1736,6 +1769,7 @@ impl Platform for Desktop {
             p.stop().await;
         }
         self.watermark.end_session();
+        self.power.end();
         self.sound = None;
     }
 }
@@ -1747,6 +1781,7 @@ impl Drop for Desktop {
         }
         self.chat = None;
         self.watermark.end_session();
+        self.power.end();
     }
 }
 

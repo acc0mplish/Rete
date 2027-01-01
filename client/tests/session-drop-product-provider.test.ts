@@ -22,6 +22,8 @@ import { FILE_ERRORS } from "../src/lib/file-protocol.ts";
 import { LocalFiles } from "../src/lib/files.ts";
 import { createSessionFileDropBinding } from "../src/lib/session-file-drop-provider.ts";
 import { createHostCaptureServices } from "../src/lib/session-capture-approval.ts";
+import { createRemotePowerProvider } from "../src/lib/remote-power-provider.ts";
+import { composeSessionServices } from "../src/lib/session-services.ts";
 import { syntheticCaptureGrant } from "../src/lib/capture-access.ts";
 import { viewerFitSessionSource } from "./viewer-fit-session.ts";
 
@@ -32,6 +34,7 @@ const consoleSource = readFileSync(new URL("../src/lib/console.ts", import.meta.
 const consoleScript = stripTypeScriptTypes(consoleSource).replace(/\bexport\s+/g, "").replace(/import\.meta\.env\.DEV/g, "false").replace(/import\.meta\.env\.RETE_REGION_CAPTURE_INCLUDED/g, "true").replace(/import\.meta\.env\.VITE_RETE_SCREEN_OCR/g, "false").replace(/import\.meta\.env\.VITE_RETE_LOCAL_PRINT/g, "false");
 const ConsoleLink = vm.runInNewContext(consoleScript + "\nConsoleLink", {
   FILE_ERRORS, DOMException, crypto, createSessionFileDropBinding, createHostCaptureServices,
+  createRemotePowerProvider, composeSessionServices,
 });
 
 const sessionJs = viewerFitSessionSource() + "\nglobalThis.RemoteSession = RemoteSession;";
@@ -257,7 +260,7 @@ test("sid, channel, qualityConnection and transportEpoch changes invalidate the 
 test("sessionProviders disposes capture services when file-drop binding creation throws", () => {
   let disposed = 0;
   const FailConsoleLink = vm.runInNewContext(consoleScript + "\nConsoleLink", {
-    FILE_ERRORS, DOMException, crypto,
+    FILE_ERRORS, DOMException, crypto, createRemotePowerProvider, composeSessionServices,
     createSessionFileDropBinding: () => { throw new Error("binding failed"); },
     createHostCaptureServices: () => ({
       services: { getSnapshot: () => null, subscribe: () => () => {} },

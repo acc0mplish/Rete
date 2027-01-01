@@ -3,6 +3,11 @@ import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
+import { createRemotePowerProvider } from "../../src/lib/remote-power-provider.ts";
+import { composeSessionServices } from "../../src/lib/session-services.ts";
+import { createSessionFileDropBinding } from "../../src/lib/session-file-drop-provider.ts";
+import { createSessionWatermarkProvider } from "../../src/lib/session-watermark-provider.ts";
+import { createHostCaptureServices } from "../../src/lib/session-capture-approval.ts";
 
 type Harness = () => { sandbox: any; create(mode: string, target: any): any };
 type FakePopout = (width: number, height: number) => any;
@@ -20,7 +25,13 @@ export function registerApplicationOwnerSessionTests(harness: Harness, fakePopou
       .replace(/^import[\s\S]*?from "[^"]+";\r?\n/gm, "").replace(/\bexport\s+/g, "")
       .replace(/import\.meta\.env\.DEV/g, "false").replace(/import\.meta\.env\.RETE_REGION_CAPTURE_INCLUDED/g, "false")
       .replace(/import\.meta\.env\.VITE_RETE_SCREEN_OCR/g, "false").replace(/import\.meta\.env\.VITE_RETE_LOCAL_PRINT/g, "false");
-    const Link = runInNewContext(stripTypeScriptTypes(source) + "\nConsoleLink", {});
+    const Link = runInNewContext(stripTypeScriptTypes(source) + "\nConsoleLink", {
+      createRemotePowerProvider,
+      composeSessionServices,
+      createSessionFileDropBinding,
+      createSessionWatermarkProvider,
+      createHostCaptureServices,
+    });
     const media = Object.assign(Object.create(Link.prototype), {
       views: new Map(), nextView: 1, primarySizeRevision: new Map(),
       post: (message: unknown) => messages.push(message),

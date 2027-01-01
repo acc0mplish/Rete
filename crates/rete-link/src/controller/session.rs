@@ -491,6 +491,18 @@ pub enum SessionEvent {
     Watermark {
         report: Option<WatermarkReportView>,
     },
+    /// Current host power status for this session. `state: null` withdraws the
+    /// previous status after an invalid or foreign frame (fail closed).
+    HostPower {
+        state: Option<HostPowerView>,
+    },
+    /// Result of one controller-issued host power operation.
+    HostPowerResult {
+        request_id: u64,
+        operation: crate::power_wire::Operation,
+        outcome: crate::power_wire::Outcome,
+        lease_id: Option<String>,
+    },
     /// `retry=false` 表示对方主动断开，不应自动重连
     Closed {
         reason: Problem,
@@ -517,6 +529,26 @@ pub struct WatermarkReportView {
     /// host report), so client expiry is bound to local receipt time.
     pub ttl_ms: u64,
     pub proof: String,
+}
+
+/// Host power status exposed to the console for one session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostPowerView {
+    pub access: crate::power_wire::Access,
+    pub host_platform: crate::power_wire::HostPlatform,
+    pub negotiated_sleep_hold: bool,
+    pub power: Option<HostPowerReadingView>,
+}
+
+/// Host battery reading exposed to the console with the host-relative TTL; the
+/// console binds expiry to its own receipt time.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostPowerReadingView {
+    pub percent: u8,
+    pub state: crate::power_wire::BatteryState,
+    pub ttl_ms: u64,
 }
 
 /// [`Notice`] 发给控制台时的 JSON 形状：`{ "kind": "captureFailed", "detail": "..." }`
@@ -1412,6 +1444,7 @@ pub(super) async fn run(
         // `session_id` is the grant session id shared with the host session;
         // the host uses the same value as the report session reference.
         let mut watermark = WatermarkReceiver::new(session_id);
+        let mut host_power = HostPowerReceiver::new(session_id);
 
         let mut peripheral_tracker = PeripheralTracker::default();
         // 每个终端被拆开的半个 UTF-8 字符（见 utf8_chunk）
@@ -1832,6 +1865,7 @@ pub(super) async fn run(
                         }
                     }
                     if header.extension_id == crate::watermark_wire::EXTENSION_ID
+                        && header.subsession_id == crate::watermark_wire::SUBSESSION_ID
                         && let Some(event) = watermark.incoming(&header)
                     {
                         let _ = out.event(event);
@@ -1839,7 +1873,14 @@ pub(super) async fn run(
                 }
                 HostMsg::ModuleBulk(header) => {
                     if header.extension_id == crate::watermark_wire::EXTENSION_ID
+                        && header.subsession_id == crate::watermark_wire::SUBSESSION_ID
                         && let Some(event) = watermark.incoming(&header)
+                    {
+                        let _ = out.event(event);
+                    }
+                    if header.extension_id == crate::power_wire::EXTENSION_ID
+                        && header.subsession_id == crate::power_wire::HOST_SUBSESSION_ID
+                        && let Some(event) = host_power.incoming(&header)
                     {
                         let _ = out.event(event);
                     }
@@ -1871,7 +1912,6 @@ pub(super) async fn run(
                         let _ = out.event(event);
                     }
                 }
-                HostMsg::ModuleBulk(_) | HostMsg::CapabilityUpdate(_) => {}
                 HostMsg::ApprovalCancel(cancel) => {
                     if let Some(event) = peripheral_tracker.handle_cancel(&cancel) {
                         let _ = out.event(event);
@@ -2168,6 +2208,123 @@ impl WatermarkReceiver {
                         None
                     }
                 }
+            }
+        }
+        #[cfg(not(feature = "console"))]
+        {
+            let _ = header;
+            None
+        }
+    }
+}
+
+/// Validate real host power status/result frames for one controller session.
+///
+/// The status is bound to the host session reference and generation. Invalid
+/// or foreign frames clear the current status (fail closed); older generations
+/// are ignored without clearing newer status. The host TTL is forwarded as a
+/// relative `ttl_ms` so the console binds expiry to its own receipt time.
+struct HostPowerReceiver {
+    session_reference: u64,
+    last_generation: u64,
+    active: bool,
+}
+
+impl HostPowerReceiver {
+    fn new(session_reference: u64) -> Self {
+        Self {
+            session_reference,
+            last_generation: 0,
+            active: false,
+        }
+    }
+
+    fn clear_state(&mut self) -> Option<SessionEvent> {
+        self.active = false;
+        Some(SessionEvent::HostPower { state: None })
+    }
+
+    fn fail_closed(&mut self) -> Option<SessionEvent> {
+        if self.active {
+            self.clear_state()
+        } else {
+            None
+        }
+    }
+
+    #[cfg(feature = "console")]
+    fn apply_frame(&mut self, frame: crate::power_wire::Frame) -> Result<Option<SessionEvent>, ()> {
+        if !frame.valid() {
+            return Err(());
+        }
+        match frame {
+            crate::power_wire::Frame::Status {
+                session_reference,
+                generation,
+                access,
+                host_platform,
+                negotiated_sleep_hold,
+                observed_at,
+                expires_at,
+                battery,
+            } => {
+                if self.session_reference == 0 || session_reference != self.session_reference {
+                    return Err(());
+                }
+                if generation <= self.last_generation {
+                    return Ok(None);
+                }
+                let ttl_ms = expires_at - observed_at;
+                let power = battery.map(|battery| HostPowerReadingView {
+                    percent: battery.percent,
+                    state: battery.state,
+                    ttl_ms,
+                });
+                self.last_generation = generation;
+                self.active = true;
+                Ok(Some(SessionEvent::HostPower {
+                    state: Some(HostPowerView {
+                        access,
+                        host_platform,
+                        negotiated_sleep_hold,
+                        power,
+                    }),
+                }))
+            }
+            crate::power_wire::Frame::Result {
+                session_reference,
+                request_id,
+                operation,
+                outcome,
+                lease_id,
+            } => {
+                if self.session_reference == 0 || session_reference != self.session_reference {
+                    return Err(());
+                }
+                Ok(Some(SessionEvent::HostPowerResult {
+                    request_id,
+                    operation,
+                    outcome,
+                    lease_id,
+                }))
+            }
+            crate::power_wire::Frame::Acquire { .. }
+            | crate::power_wire::Frame::Release { .. } => Err(()),
+        }
+    }
+
+    fn incoming(&mut self, header: &EnvelopeHeader) -> Option<SessionEvent> {
+        #[cfg(feature = "console")]
+        {
+            let Some(payload) = crate::power_wire::host_payload(header) else {
+                return self.fail_closed();
+            };
+            let Ok(frame) = serde_json::from_slice::<crate::power_wire::Frame>(payload) else {
+                return self.fail_closed();
+            };
+            match self.apply_frame(frame) {
+                Ok(event) => event,
+                Err(()) => self.fail_closed(),
             }
         }
         #[cfg(not(feature = "console"))]
@@ -3248,6 +3405,342 @@ mod tests {
         let mut unknown_reason = mic;
         unknown_reason.reason = 255;
         assert!(!valid_peripheral_refusal(&unknown_reason));
+    }
+
+    #[cfg(feature = "console")]
+    fn host_power_header(frame: &serde_json::Value) -> EnvelopeHeader {
+        EnvelopeHeader {
+            extension_id: 0,
+            kind: rete_proto::envelope::EnvelopeKind::Data,
+            wire_version: 1,
+            subsession_id: crate::power_wire::HOST_SUBSESSION_ID,
+            envelope_generation: 1,
+            negotiated: None,
+            refuse_reason: None,
+            payload: Some(serde_json::to_vec(frame).unwrap()),
+        }
+    }
+
+    #[cfg(feature = "console")]
+    fn host_power_status_frame(
+        session_reference: u64,
+        generation: u64,
+        percent: u8,
+        state: &str,
+    ) -> serde_json::Value {
+        serde_json::json!({
+            "kind": "status",
+            "sessionReference": session_reference,
+            "generation": generation,
+            "access": "allowed",
+            "hostPlatform": "Macos",
+            "negotiatedSleepHold": true,
+            "observedAt": 100,
+            "expiresAt": 1_100,
+            "battery": {
+                "percent": percent,
+                "state": state
+            }
+        })
+    }
+
+    #[cfg(feature = "console")]
+    #[test]
+    fn host_power_event_json_shapes() {
+        use crate::power_wire::{Access, BatteryState, HostPlatform};
+        use serde_json::json;
+        let event = SessionEvent::HostPower {
+            state: Some(HostPowerView {
+                access: Access::Allowed,
+                host_platform: HostPlatform::Macos,
+                negotiated_sleep_hold: true,
+                power: Some(HostPowerReadingView {
+                    percent: 42,
+                    state: BatteryState::Charging,
+                    ttl_ms: 1_000,
+                }),
+            }),
+        };
+        assert_eq!(
+            serde_json::to_value(event).unwrap(),
+            json!({
+                "type": "hostPower",
+                "state": {
+                    "access": "allowed",
+                    "hostPlatform": "Macos",
+                    "negotiatedSleepHold": true,
+                    "power": {
+                        "percent": 42,
+                        "state": "charging",
+                        "ttlMs": 1_000
+                    }
+                }
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(SessionEvent::HostPower { state: None }).unwrap(),
+            json!({ "type": "hostPower", "state": null })
+        );
+        let result = SessionEvent::HostPowerResult {
+            request_id: 7,
+            operation: serde_json::from_value(json!("acquire")).unwrap(),
+            outcome: serde_json::from_value(json!("ok")).unwrap(),
+            lease_id: Some("lease-7-1".into()),
+        };
+        assert_eq!(
+            serde_json::to_value(result).unwrap(),
+            json!({
+                "type": "hostPowerResult",
+                "requestId": 7,
+                "operation": "acquire",
+                "outcome": "ok",
+                "leaseId": "lease-7-1"
+            })
+        );
+    }
+
+    #[cfg(feature = "console")]
+    #[test]
+    fn host_power_receiver_accepts_valid_status_and_converts_ttl() {
+        use crate::power_wire::{Access, BatteryState, HostPlatform};
+        use serde_json::json;
+        let mut receiver = HostPowerReceiver::new(7);
+        let header = host_power_header(&host_power_status_frame(7, 1, 42, "charging"));
+        let Some(SessionEvent::HostPower { state: Some(view) }) = receiver.incoming(&header)
+        else {
+            panic!("valid host power status must emit a view");
+        };
+        assert_eq!(view.access, Access::Allowed);
+        assert_eq!(view.host_platform, HostPlatform::Macos);
+        assert!(view.negotiated_sleep_hold);
+        let reading = view.power.as_ref().expect("reading");
+        assert_eq!(reading.percent, 42);
+        assert_eq!(reading.state, BatteryState::Charging);
+        assert_eq!(reading.ttl_ms, 1_000);
+        assert_eq!(
+            serde_json::to_value(SessionEvent::HostPower { state: Some(view) }).unwrap(),
+            json!({
+                "type": "hostPower",
+                "state": {
+                    "access": "allowed",
+                    "hostPlatform": "Macos",
+                    "negotiatedSleepHold": true,
+                    "power": {
+                        "percent": 42,
+                        "state": "charging",
+                        "ttlMs": 1_000
+                    }
+                }
+            })
+        );
+        // A missing battery is an explicit null reading.
+        let mut no_battery = host_power_status_frame(7, 2, 0, "battery");
+        no_battery["battery"] = serde_json::Value::Null;
+        let Some(SessionEvent::HostPower { state: Some(view) }) =
+            receiver.incoming(&host_power_header(&no_battery))
+        else {
+            panic!("status without battery is still valid");
+        };
+        assert_eq!(view.power, None);
+        assert_eq!(
+            serde_json::to_value(SessionEvent::HostPower { state: Some(view) }).unwrap()["state"]
+                ["power"],
+            serde_json::Value::Null
+        );
+    }
+
+    #[cfg(feature = "console")]
+    #[test]
+    fn host_power_receiver_ignores_stale_generation_and_fails_closed() {
+        let mut receiver = HostPowerReceiver::new(7);
+        let newer = host_power_header(&host_power_status_frame(7, 3, 80, "pluggedIn"));
+        assert!(matches!(
+            receiver.incoming(&newer),
+            Some(SessionEvent::HostPower { state: Some(_) })
+        ));
+        let stale = host_power_header(&host_power_status_frame(7, 2, 10, "battery"));
+        assert!(receiver.incoming(&stale).is_none());
+
+        let wrong_session = host_power_header(&host_power_status_frame(8, 4, 50, "battery"));
+        assert_eq!(
+            serde_json::to_value(receiver.incoming(&wrong_session).unwrap()).unwrap(),
+            serde_json::json!({ "type": "hostPower", "state": null })
+        );
+        // Invalid/malformed frames while inactive stay silent.
+        let invalid_percent =
+            host_power_header(&host_power_status_frame(7, 4, 101, "battery"));
+        assert!(receiver.incoming(&invalid_percent).is_none());
+
+        let again = host_power_header(&host_power_status_frame(7, 5, 55, "battery"));
+        assert!(matches!(
+            receiver.incoming(&again),
+            Some(SessionEvent::HostPower { state: Some(_) })
+        ));
+        let malformed = EnvelopeHeader {
+            payload: Some(b"not json".to_vec()),
+            ..host_power_header(&serde_json::json!({}))
+        };
+        assert!(matches!(
+            receiver.incoming(&malformed),
+            Some(SessionEvent::HostPower { state: None })
+        ));
+        let again = host_power_header(&host_power_status_frame(7, 6, 55, "battery"));
+        assert!(matches!(
+            receiver.incoming(&again),
+            Some(SessionEvent::HostPower { state: Some(_) })
+        ));
+        let wrong_header_subsession = EnvelopeHeader {
+            subsession_id: crate::watermark_wire::SUBSESSION_ID,
+            ..host_power_header(&host_power_status_frame(7, 7, 55, "battery"))
+        };
+        assert!(matches!(
+            receiver.incoming(&wrong_header_subsession),
+            Some(SessionEvent::HostPower { state: None })
+        ));
+        // Over-limit TTL fails closed.
+        let again = host_power_header(&host_power_status_frame(7, 8, 55, "battery"));
+        assert!(matches!(
+            receiver.incoming(&again),
+            Some(SessionEvent::HostPower { state: Some(_) })
+        ));
+        let over_ttl = host_power_header(&serde_json::json!({
+            "kind": "status",
+            "sessionReference": 7,
+            "generation": 9,
+            "access": "allowed",
+            "hostPlatform": "Macos",
+            "negotiatedSleepHold": true,
+            "observedAt": 100,
+            "expiresAt": 60_101,
+            "battery": {"percent": 55, "state": "battery"}
+        }));
+        assert!(matches!(
+            receiver.incoming(&over_ttl),
+            Some(SessionEvent::HostPower { state: None })
+        ));
+    }
+
+    #[cfg(feature = "console")]
+    #[test]
+    fn host_power_receiver_emits_results_and_validates_leases() {
+        use serde_json::json;
+        let mut receiver = HostPowerReceiver::new(7);
+        let result = host_power_header(&json!({
+            "kind": "result",
+            "sessionReference": 7,
+            "requestId": 9,
+            "operation": "acquire",
+            "outcome": "ok",
+            "leaseId": "lease-9"
+        }));
+        let event = receiver.incoming(&result).unwrap();
+        assert_eq!(
+            serde_json::to_value(event).unwrap(),
+            json!({
+                "type": "hostPowerResult",
+                "requestId": 9,
+                "operation": "acquire",
+                "outcome": "ok",
+                "leaseId": "lease-9"
+            })
+        );
+        let release = host_power_header(&json!({
+            "kind": "result",
+            "sessionReference": 7,
+            "requestId": 10,
+            "operation": "release",
+            "outcome": "ok",
+            "leaseId": null
+        }));
+        assert!(matches!(
+            receiver.incoming(&release),
+            Some(SessionEvent::HostPowerResult { request_id: 10, .. })
+        ));
+        let denied = host_power_header(&json!({
+            "kind": "result",
+            "sessionReference": 7,
+            "requestId": 11,
+            "operation": "acquire",
+            "outcome": "denied",
+            "leaseId": null
+        }));
+        let value = serde_json::to_value(receiver.incoming(&denied).unwrap()).unwrap();
+        assert_eq!(
+            value,
+            json!({
+                "type": "hostPowerResult",
+                "requestId": 11,
+                "operation": "acquire",
+                "outcome": "denied",
+                "leaseId": null
+            })
+        );
+        // Invalid zero request id, unknown operation, blank/oversized leases,
+        // and leases attached to failed results fail closed.
+        for invalid in [
+            json!({
+                "kind": "result", "sessionReference": 7, "requestId": 0,
+                "operation": "acquire", "outcome": "ok", "leaseId": "lease-1"
+            }),
+            json!({
+                "kind": "result", "sessionReference": 7, "requestId": 12,
+                "operation": "release", "outcome": "ok", "leaseId": "lease-1"
+            }),
+            json!({
+                "kind": "result", "sessionReference": 7, "requestId": 13,
+                "operation": "acquire", "outcome": "ok", "leaseId": "x".repeat(129)
+            }),
+            json!({
+                "kind": "result", "sessionReference": 7, "requestId": 14,
+                "operation": "acquire", "outcome": "denied", "leaseId": "lease-1"
+            }),
+            json!({
+                "kind": "result", "sessionReference": 7, "requestId": 15,
+                "operation": "acquire", "outcome": "ok", "leaseId": "lease\n1"
+            }),
+        ] {
+            let active = host_power_header(&host_power_status_frame(7, 20, 60, "battery"));
+            assert!(matches!(
+                receiver.incoming(&active),
+                Some(SessionEvent::HostPower { state: Some(_) })
+            ));
+            let event = receiver
+                .incoming(&host_power_header(&invalid))
+                .expect("invalid result clears active status");
+            assert_eq!(
+                serde_json::to_value(event).unwrap(),
+                json!({ "type": "hostPower", "state": null })
+            );
+            receiver.last_generation = 0;
+        }
+        // Unknown operation string is a strict decode failure.
+        let active = host_power_header(&host_power_status_frame(7, 21, 60, "battery"));
+        assert!(matches!(
+            receiver.incoming(&active),
+            Some(SessionEvent::HostPower { state: Some(_) })
+        ));
+        let unknown_operation = host_power_header(&json!({
+            "kind": "result", "sessionReference": 7, "requestId": 16,
+            "operation": "unknown", "outcome": "ok", "leaseId": "lease-1"
+        }));
+        assert!(matches!(
+            receiver.incoming(&unknown_operation),
+            Some(SessionEvent::HostPower { state: None })
+        ));
+        // Wrong session reference on a result clears the active status.
+        let active = host_power_header(&host_power_status_frame(7, 22, 60, "battery"));
+        assert!(matches!(
+            receiver.incoming(&active),
+            Some(SessionEvent::HostPower { state: Some(_) })
+        ));
+        let wrong_session = host_power_header(&json!({
+            "kind": "result", "sessionReference": 8, "requestId": 17,
+            "operation": "acquire", "outcome": "ok", "leaseId": "lease-17"
+        }));
+        assert!(matches!(
+            receiver.incoming(&wrong_session),
+            Some(SessionEvent::HostPower { state: None })
+        ));
     }
 
     #[test]

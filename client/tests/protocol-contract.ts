@@ -192,6 +192,12 @@ export const contract = {
       "cmd": "terminalClose",
       "sid": 3,
       "term": 1
+    },
+    {
+      "cmd": "hostPower",
+      "operation": "acquire",
+      "requestId": 7,
+      "sid": 3
     }
   ],
   "connectOptions": {

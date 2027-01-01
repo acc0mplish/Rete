@@ -67,6 +67,32 @@ pub struct Hosting(());
 #[cfg(target_os = "macos")]
 const POWER_CHECK: Duration = Duration::from_secs(30);
 
+/// Battery state reported by the host power source.
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum HostBatteryState {
+    Charged,
+    Charging,
+    Discharging,
+    NoBattery,
+    Unknown,
+}
+
+#[allow(dead_code, non_upper_case_globals)]
+impl HostBatteryState {
+    pub(super) const Ac: Self = Self::Charged;
+    pub(super) const PluggedIn: Self = Self::Charged;
+    pub(super) const Battery: Self = Self::Discharging;
+}
+
+/// Snapshot of the host battery level and power state.
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct HostBattery {
+    pub(super) percent: Option<u8>,
+    pub(super) state: HostBatteryState,
+}
+
 #[cfg(windows)]
 mod imp {
     use std::sync::Mutex;
@@ -74,13 +100,16 @@ mod imp {
     use tracing::{info, warn};
     use windows::Win32::Foundation::{CloseHandle, HANDLE};
     use windows::Win32::System::Power::{
-        ES_DISPLAY_REQUIRED, PowerClearRequest, PowerCreateRequest, PowerRequestDisplayRequired,
-        PowerRequestSystemRequired, PowerSetRequest, SetThreadExecutionState,
+        ES_DISPLAY_REQUIRED, GetSystemPowerStatus, PowerClearRequest, PowerCreateRequest,
+        PowerRequestDisplayRequired, PowerRequestSystemRequired, PowerSetRequest,
+        SetThreadExecutionState, SYSTEM_POWER_STATUS,
     };
     use windows::Win32::System::Threading::{
         POWER_REQUEST_CONTEXT_SIMPLE_STRING, REASON_CONTEXT, REASON_CONTEXT_0,
     };
     use windows::core::{PWSTR, w};
+
+    use super::{HostBattery, HostBatteryState};
 
     /// 有几个 [`super::Awake`]，电源请求的句柄（`HANDLE` 不能跨线程，存它的值）
     static STATE: Mutex<(usize, usize)> = Mutex::new((0, 0));
@@ -140,6 +169,53 @@ mod imp {
         unsafe { SetThreadExecutionState(ES_DISPLAY_REQUIRED) };
     }
 
+    /// Map a GetSystemPowerStatus sample to the host battery snapshot.
+    fn map_power_status(ac_line: u8, battery_flag: u8, life_percent: u8) -> HostBattery {
+        let percent = (life_percent <= 100).then_some(life_percent);
+        let state = if ac_line == 0xff || battery_flag == 0xff {
+            HostBatteryState::Unknown
+        } else if battery_flag & 0x80 != 0 {
+            HostBatteryState::NoBattery
+        } else if ac_line != 0 && ac_line != 1 {
+            HostBatteryState::Unknown
+        } else if battery_flag & 0x08 != 0 {
+            HostBatteryState::Charging
+        } else if ac_line == 1 {
+            HostBatteryState::Charged
+        } else {
+            HostBatteryState::Discharging
+        };
+        HostBattery { percent, state }
+    }
+
+    trait PowerStatusCall {
+        fn succeeded(self) -> bool;
+    }
+
+    impl PowerStatusCall for windows::core::BOOL {
+        fn succeeded(self) -> bool {
+            self.as_bool()
+        }
+    }
+
+    impl PowerStatusCall for windows::core::Result<()> {
+        fn succeeded(self) -> bool {
+            self.is_ok()
+        }
+    }
+
+    pub fn live_battery() -> Option<HostBattery> {
+        let mut status = SYSTEM_POWER_STATUS::default();
+        if !unsafe { GetSystemPowerStatus(&mut status) }.succeeded() {
+            return None;
+        }
+        Some(map_power_status(
+            status.ACLineStatus,
+            status.BatteryFlag,
+            status.BatteryLifePercent,
+        ))
+    }
+
     /// 只要 `PowerRequestSystemRequired` 的电源请求（终端会话，见 [`super::stay_up`]）：句柄的值，0 是没要到
     pub struct SystemRequest(usize);
 
@@ -197,6 +273,8 @@ mod imp {
 
     use objc2_core_foundation::{CFRetained, CFString, CFType};
     use tracing::{debug, info, warn};
+
+    use super::{HostBattery, HostBatteryState};
 
     /// `IOPMAssertionID`
     type AssertionId = u32;
@@ -395,6 +473,149 @@ mod imp {
         Some(unsafe { kind.as_ref() }.to_string() == AC_POWER)
     }
 
+    /// Read the battery level and state from `pmset -g batt` without a shell.
+    pub fn live_battery() -> Option<HostBattery> {
+        let output = std::process::Command::new("/usr/bin/pmset")
+            .args(["-g", "batt"])
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let text = String::from_utf8_lossy(&output.stdout);
+        Some(parse_pmset_battery(&text))
+    }
+
+    /// Parse `pmset -g batt` output into a battery snapshot.
+    fn parse_pmset_battery(text: &str) -> HostBattery {
+        let mut saw_header = false;
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with("Now drawing from") {
+                saw_header = true;
+                continue;
+            }
+            let Some((before, after)) = trimmed.split_once('%') else {
+                continue;
+            };
+            let digits = before
+                .rsplit(|c: char| !c.is_ascii_digit())
+                .next()
+                .unwrap_or("");
+            let Ok(percent) = digits.parse::<u8>() else {
+                return HostBattery {
+                    percent: None,
+                    state: HostBatteryState::Unknown,
+                };
+            };
+            if percent > 100 {
+                return HostBattery {
+                    percent: None,
+                    state: HostBatteryState::Unknown,
+                };
+            }
+            let rest = after.trim_start_matches(|c: char| c == ';' || c.is_ascii_whitespace());
+            let token = rest
+                .split(';')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+            let state = match token.as_str() {
+                "charged" | "ac attached" => HostBatteryState::Charged,
+                "charging" | "finishing charge" => HostBatteryState::Charging,
+                "discharging" => HostBatteryState::Discharging,
+                _ => HostBatteryState::Unknown,
+            };
+            return HostBattery {
+                percent: Some(percent),
+                state,
+            };
+        }
+        if saw_header {
+            return HostBattery {
+                percent: None,
+                state: HostBatteryState::NoBattery,
+            };
+        }
+        HostBattery {
+            percent: None,
+            state: HostBatteryState::Unknown,
+        }
+    }
+
+    #[cfg(test)]
+    mod battery_tests {
+        use super::*;
+
+        fn battery(percent: Option<u8>, state: HostBatteryState) -> HostBattery {
+            HostBattery { percent, state }
+        }
+
+        #[test]
+        fn parses_charging_output() {
+            let output = "Now drawing from 'AC Power'\n -InternalBattery-0 (id=1234567)\t57%; charging; 1:23 remaining present: true\n";
+            assert_eq!(
+                parse_pmset_battery(output),
+                battery(Some(57), HostBatteryState::Charging)
+            );
+        }
+
+        #[test]
+        fn parses_charged_output() {
+            let output = "Now drawing from 'AC Power'\n -InternalBattery-0 (id=1234567)\t100%; charged; 0:00 remaining present: true\n";
+            assert_eq!(
+                parse_pmset_battery(output),
+                battery(Some(100), HostBatteryState::Charged)
+            );
+        }
+
+        #[test]
+        fn parses_discharging_output() {
+            let output = "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=1234567)\t83%; discharging; 3:15 remaining present: true\n";
+            assert_eq!(
+                parse_pmset_battery(output),
+                battery(Some(83), HostBatteryState::Discharging)
+            );
+        }
+
+        #[test]
+        fn parses_ac_attached_not_charging_output() {
+            let output = "Now drawing from 'AC Power'\n -InternalBattery-0 (id=1234567)\t80%; AC attached; not charging present: true\n";
+            assert_eq!(
+                parse_pmset_battery(output),
+                battery(Some(80), HostBatteryState::Charged)
+            );
+        }
+
+        #[test]
+        fn reports_no_battery_when_output_has_only_power_source() {
+            let output = "Now drawing from 'AC Power'\n";
+            assert_eq!(
+                parse_pmset_battery(output),
+                battery(None, HostBatteryState::NoBattery)
+            );
+        }
+
+        #[test]
+        fn reports_unknown_for_unparseable_output() {
+            assert_eq!(
+                parse_pmset_battery("not pmset output"),
+                battery(None, HostBatteryState::Unknown)
+            );
+            let malformed_percent = "Now drawing from 'Battery Power'\n -InternalBattery-0\tmany%; discharging; present: true\n";
+            assert_eq!(
+                parse_pmset_battery(malformed_percent),
+                battery(None, HostBatteryState::Unknown)
+            );
+            let unknown_state = "Now drawing from 'AC Power'\n -InternalBattery-0\t42%; something else; present: true\n";
+            assert_eq!(
+                parse_pmset_battery(unknown_state),
+                battery(Some(42), HostBatteryState::Unknown)
+            );
+        }
+    }
+
     struct Idle {
         /// 有几个 [`super::Hosting`]
         hosts: usize,
@@ -550,6 +771,13 @@ pub(super) fn live_power_status() -> session_hold::HostPowerStatus {
         on_ac: None,
         prevent_sleep: prevent_sleep(),
     }
+}
+
+/// Live host battery reading for status reporting. `None` when the platform query fails.
+#[cfg(any(windows, target_os = "macos"))]
+#[allow(dead_code)]
+pub(super) fn live_battery() -> Option<HostBattery> {
+    imp::live_battery()
 }
 
 /// Scoped manager backed by the real platform session hold and live power status.

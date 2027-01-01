@@ -380,6 +380,11 @@ pub(crate) fn request(m: ControllerMsg) -> Option<Request> {
         {
             Request::SessionChat(header)
         }
+        ControllerMsg::ModuleBulk(header)
+            if crate::power_wire::controller_payload(&header).is_some() =>
+        {
+            Request::HostPower(header)
+        }
         // 直连的回答交给直连任务，剪贴板里的文件交给 Files（都在读任务里）；对方版本新增的终端消息跳过
         ControllerMsg::Direct(_)
         | ControllerMsg::Files(_)
@@ -825,7 +830,13 @@ async fn read_all(r: Readers) -> Result<()> {
         let _ = bulk_confirmed.wait_for(|v| *v).await;
         while let Some(m) = next_msg::<ControllerMsg>(&mut bulk, SessionLane::Bulk).await? {
             express.heard();
-            if files.as_ref().is_some_and(Files::paused) {
+            let paused = files.as_ref().is_some_and(Files::paused);
+            let is_power = matches!(
+                &m,
+                ControllerMsg::ModuleBulk(header)
+                    if crate::power_wire::controller_payload(header).is_some()
+            );
+            if paused && !is_power {
                 continue;
             }
             let r = match files_msg(&m) {
@@ -948,6 +959,22 @@ mod tests {
         assert!(matches!(incoming.recv().await, Some(Request::Settings(_))));
         drop(control);
         assert!(incoming.recv().await.is_none());
+    }
+
+    #[test]
+    fn host_power_bulk_frames_route_to_platform_request() {
+        let frame = crate::power_wire::Frame::Acquire { request_id: 7 };
+        let header = frame.controller_header();
+        assert_eq!(
+            request(ControllerMsg::ModuleBulk(header.clone())),
+            Some(Request::HostPower(header.clone()))
+        );
+        let mut wrong_direction = header;
+        wrong_direction.subsession_id = crate::power_wire::HOST_SUBSESSION_ID;
+        assert_eq!(
+            request(ControllerMsg::ModuleBulk(wrong_direction)),
+            None
+        );
     }
 
     /// 控制端的消息变成什么请求：不认识的输入事件去掉，空了就不交；太大的剪贴板不交；要关键帧带着序号

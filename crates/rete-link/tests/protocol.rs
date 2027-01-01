@@ -329,6 +329,15 @@ fn commands() -> Vec<(Value, Command)> {
             json!({ "cmd": "terminalClose", "sid": 3, "term": 1 }),
             Command::TerminalClose { sid: 3, term: 1 },
         ),
+        (
+            json!({ "cmd": "hostPower", "sid": 3, "requestId": 7, "operation": "acquire" }),
+            Command::HostPower {
+                sid: 3,
+                request_id: 7,
+                operation: rete_link::power_wire::Operation::Acquire,
+                lease_id: None,
+            },
+        ),
     ]
 }
 
