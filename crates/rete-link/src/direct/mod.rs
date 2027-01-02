@@ -20,6 +20,10 @@
 pub mod controller;
 pub mod host;
 mod interfaces;
+#[cfg(feature = "test-hooks")]
+pub mod local_delay;
+#[cfg(feature = "test-hooks")]
+pub mod local_trial;
 pub mod select;
 mod socket;
 pub(crate) mod tls;
@@ -51,6 +55,12 @@ pub(crate) async fn candidates(
     observed: SocketAddr,
     round: u32,
 ) -> (Vec<SocketAddr>, u8) {
+    // Local loopback trial (test-hooks): skip route/interface probing and mapping observation; only return our registered loopback endpoint.
+    #[cfg(feature = "test-hooks")]
+    if local_trial::installed() {
+        let out: Vec<SocketAddr> = punch.trial_candidate().into_iter().collect();
+        return (out, 1);
+    }
     let mut out = vec![canonical(observed)];
     let mut families = if out[0].is_ipv4() { 1 } else { 2 };
     let Ok(local) = endpoint.local_addr() else {

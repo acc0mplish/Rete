@@ -267,6 +267,12 @@ pub trait SessionUi: Send + Sync + 'static {
         Err(packet)
     }
 
+    /// Test-only hook (`test-hooks`): the existing, validated video receive branch
+    /// reports the true per-frame transport path for `(stream, seq)` just before
+    /// handing the frame to [`SessionUi::native_video`]. Default no-op.
+    #[cfg(feature = "test-hooks")]
+    fn probe_video(&self, _stream: u8, _seq: u32, _direct: bool) {}
+
     /// 画面 / 光标 / 声音包（[`rete_proto::media`] 的格式：头 + 数据）。
     /// 界面收到画面包后确认（[`super::Command::Ack`]），被控端的在途帧控制因此把界面这一段也算进去
     fn packet(&self, packet: Vec<u8>) -> Result<(), UiClosed>;
@@ -1482,6 +1488,8 @@ pub(super) async fn run(
                     if !path_announced {
                         media_paths.set_media(if direct { Via::Direct } else { Via::Relay });
                     }
+                    #[cfg(feature = "test-hooks")]
+                    out.probe_video(stream, h.seq, direct);
                     match out.native_video(&h, p) {
                         Ok(()) => {
                             arrivals.lock().unwrap()[stream as usize].native_ack(h.seq);
