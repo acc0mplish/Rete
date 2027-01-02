@@ -243,6 +243,11 @@
   border-radius: 8px;
 }
 
+.live-rooms-open {
+  align-self: flex-start;
+  margin-top: 2px;
+}
+
 .live-rooms-room-name {
   font-size: 0.92rem;
   font-weight: 600;
@@ -665,6 +670,7 @@
   }
 
   .live-rooms-form .live-rooms-btn,
+  .live-rooms-list-item .live-rooms-open,
   .live-rooms-room-actions,
   .live-rooms-room-actions .live-rooms-btn,
   .live-rooms-member-actions,
