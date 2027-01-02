@@ -21,12 +21,14 @@ fn window_capture_owned_same_title_lifecycle() {
     assert!(desktop::user_desktop(), "requires the unlocked user desktop");
     assert!(supported(), "requires Windows Graphics Capture support");
 
+    static EXPECTED_GPU: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
     {
         let runtime = match Runtime::init() {
             Ok(runtime) => runtime,
             Err(_) => panic!("D3D_RUNTIME_FAILED"),
         };
-        let probe = match source(None) {
+        let probe = match WindowSource::open(None) {
             Ok(probe) => probe,
             Err(error) => match d3d_source_stage(&error) {
                 Some("D3D_DEVICE_FAILED") => panic!("D3D_DEVICE_FAILED"),
@@ -49,6 +51,13 @@ fn window_capture_owned_same_title_lifecycle() {
                 Ok(device) => device,
                 Err(_) => panic!("D3D_WINRT_FAILED"),
             };
+        let expected_gpu = expected_video_storage();
+        assert_eq!(
+            probe.is_gpu(),
+            expected_gpu,
+            "WindowSource::open(None) must match independent D3D11 video storage"
+        );
+        let _ = EXPECTED_GPU.set(expected_gpu);
         drop(device);
         drop(dxgi);
         drop(probe);
@@ -74,7 +83,8 @@ fn window_capture_owned_same_title_lifecycle() {
     }
 
     fn assert_color(frame: &Frame, white: bool) {
-        assert!(frame.gpu.is_some(), "expected a GPU capture frame");
+        let expected_gpu = *EXPECTED_GPU.get().expect("preflight");
+        assert_eq!(frame.gpu.is_some(), expected_gpu);
         assert_eq!((frame.width, frame.height), (320, 240));
         let pixels = frame.pixels().expect("read owned window frame");
         assert_eq!(pixels.len(), 320 * 240 * 4);
@@ -144,7 +154,8 @@ fn window_capture_owned_same_title_lifecycle() {
 
     // Reports whether the frame is a valid opaque capture of the opposite solid color.
     fn previous_color(frame: &Frame, white: bool) -> bool {
-        frame.gpu.is_some()
+        let expected_gpu = *EXPECTED_GPU.get().expect("preflight");
+        frame.gpu.is_some() == expected_gpu
             && (frame.width, frame.height) == (320, 240)
             && frame.pixels().map_or(false, |pixels| {
                 pixels.len() == 320 * 240 * 4

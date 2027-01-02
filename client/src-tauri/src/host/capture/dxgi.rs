@@ -271,7 +271,7 @@ impl GpuFrame {
     }
 }
 
-fn staging_texture(device: &ID3D11Device, w: u32, h: u32) -> Result<ID3D11Texture2D> {
+pub(super) fn staging_texture(device: &ID3D11Device, w: u32, h: u32) -> Result<ID3D11Texture2D> {
     let desc = D3D11_TEXTURE2D_DESC {
         Width: w,
         Height: h,
@@ -326,17 +326,18 @@ unsafe fn copy_mapped(
     }
 }
 
-/// 在 `adapter` 上创建 D3D11 设备：先要视频支持（视频处理器、画面留在显卡上），不行再不要
-pub(crate) fn create_device(
+/// Create the D3D11 device on the selected adapter using the supplied flags.
+pub(super) fn create_device_once(
     adapter: &IDXGIAdapter1,
-) -> Result<(ID3D11Device, ID3D11DeviceContext, bool)> {
+    flags: D3D11_CREATE_DEVICE_FLAG,
+) -> Result<(ID3D11Device, ID3D11DeviceContext)> {
     let levels: [D3D_FEATURE_LEVEL; 4] = [
         D3D_FEATURE_LEVEL_11_1,
         D3D_FEATURE_LEVEL_11_0,
         D3D_FEATURE_LEVEL_10_1,
         D3D_FEATURE_LEVEL_10_0,
     ];
-    let create = |flags: D3D11_CREATE_DEVICE_FLAG| unsafe {
+    unsafe {
         let mut device: Option<ID3D11Device> = None;
         let mut ctx: Option<ID3D11DeviceContext> = None;
         D3D11CreateDevice(
@@ -354,12 +355,21 @@ pub(crate) fn create_device(
         let device = device.ok_or_else(|| anyhow!("D3D11 device is null"))?;
         let ctx = ctx.ok_or_else(|| anyhow!("D3D11 context is null"))?;
         anyhow::Ok((device, ctx))
-    };
-    match create(D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT) {
+    }
+}
+
+/// 在 `adapter` 上创建 D3D11 设备：先要视频支持（视频处理器、画面留在显卡上），不行再不要
+pub(crate) fn create_device(
+    adapter: &IDXGIAdapter1,
+) -> Result<(ID3D11Device, ID3D11DeviceContext, bool)> {
+    match create_device_once(
+        adapter,
+        D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+    ) {
         Ok((d, c)) => Ok((d, c, true)),
         Err(e) => {
             tracing::debug!("no D3D11 video support: {e:#}");
-            let (d, c) = create(D3D11_CREATE_DEVICE_BGRA_SUPPORT)?;
+            let (d, c) = create_device_once(adapter, D3D11_CREATE_DEVICE_BGRA_SUPPORT)?;
             Ok((d, c, false))
         }
     }

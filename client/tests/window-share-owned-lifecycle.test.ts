@@ -183,7 +183,7 @@ test("owned WGC lifecycle preflights the D3D capture stack before creating fixtu
     desktop: find(before, /\bdesktop\s*::\s*user_desktop\s*\(\s*\)/),
     userGuard: find(before, /!\s*(?:[\w]+\s*::\s*)*is_agent\s*\(\s*\)/),
     runtime: find(before, /\bRuntime\s*::\s*init\s*\(\s*\)/),
-    source: find(before, /\bsource\s*\(\s*None\s*\)/),
+    source: find(before, /\bWindowSource\s*::\s*open\s*\(\s*None\s*\)/),
     dxgi: find(before, /\bIDXGIDevice\b/),
     winrt: find(before, /\bCreateDirect3D11DeviceFromDXGIDevice\b/),
     d3d: find(before, /\bIDirect3DDevice\b/),
@@ -199,7 +199,7 @@ test("owned WGC lifecycle preflights the D3D capture stack before creating fixtu
       positions.source < positions.dxgi &&
       positions.dxgi < positions.winrt &&
       positions.winrt < positions.d3d,
-    "expected Runtime::init, source(None), IDXGIDevice, CreateDirect3D11DeviceFromDXGIDevice and IDirect3DDevice in order",
+    "expected Runtime::init, WindowSource::open(None), IDXGIDevice, CreateDirect3D11DeviceFromDXGIDevice and IDirect3DDevice in order",
   );
   const dropped = find(before, /\bdrop\s*\(/, positions.d3d);
   let isolated = false;
@@ -233,7 +233,7 @@ test("owned WGC lifecycle preflights the D3D capture stack before creating fixtu
   assert.match(
     fixture,
     /\.\s*chain\s*\(\s*\)/,
-    "expected source(None) failures to classify through error.chain()",
+    "expected WindowSource::open(None) failures to classify through error.chain()",
   );
 });
 
@@ -272,7 +272,7 @@ test("window capture subscribes to closure before slow setup and rechecks availa
   assert.match(open, /let available =\s*\|\|\s*!target\.frames\.retired\(\)\s*&&\s*desktop::user_desktop\(\)\s*&&\s*target\.window\.visible\(\);/);
   const create = open.indexOf("CreateForWindow");
   const attach = open.indexOf("ClosedSubscription::attach(");
-  const sourceLine = open.indexOf("source(luid)");
+  const sourceLine = open.indexOf("WindowSource::open(luid)");
   const device = open.indexOf("CreateDirect3D11DeviceFromDXGIDevice");
   const startStream = open.indexOf("CaptureStream::start");
   const first = open.indexOf("ensure!(");
@@ -299,6 +299,27 @@ test("window capture subscribes to closure before slow setup and rechecks availa
   const remove = helper.indexOf("RemoveClosed(");
   assert.ok(subscribe >= 0 && subscribe < retire, "expected closure subscription to retire the target");
   assert.ok(retire < remove, "expected drop cleanup to remove the closure subscription");
+});
+
+test("window capture helper path keeps its parent and child video-only", () => {
+  const parent = source("window.rs");
+  const sourceFn = functionBody(parent, "source");
+  assert.match(sourceFn.signature, /\bfn\s+source\s*\(\s*luid\s*:\s*Option<u64>\s*\)/, "expected the existing video-only source(luid) constructor");
+  assert.doesNotMatch(sourceFn.body, /\bWindowSource\s*::\s*open\b|\bCpu\b|\bBgraReadback\b/, "expected source(luid) to remain video-only");
+  const helper = source("window/helper.rs");
+  assert.match(helper, /\bsource\s*\(\s*None\s*\)/, "expected the helper parent to keep source(None)");
+  const child = /\bWindowCapture\s*::\s*open\s*\(\s*target\.clone\(\)\s*,\s*Some\s*\(\s*luid\s*\)\s*\)/.exec(helper);
+  assert.ok(child, "expected the helper child to open capture with Some(luid)");
+  assert.match(helper.slice(child.index), /\bsrc\s*\.\s*video\s*\(\s*\)\s*\?/, "expected the helper child to require src.video()? inside copy");
+});
+
+test("owned WGC lifecycle compares the real frame storage with the chosen GPU mode", () => {
+  const fixture = source(fixturePath);
+  const color = functionBody(fixture, "assert_color");
+  const chosen = /\bframe\.gpu\.is_some\(\)\s*==\s*(?!true\b|false\b|frame\b)[A-Za-z_]\w*|\bassert_eq!\s*\(\s*frame\.gpu\.is_some\(\)\s*,\s*(?!true\b|false\b|frame\b)[A-Za-z_]\w*/;
+  assert.match(color.body, chosen, "expected assert_color to compare actual frame.gpu.is_some() == the chosen expected GPU mode");
+  assert.doesNotMatch(color.body, /\bassert!\s*\(\s*frame\.gpu\.is_some\(\)\s*,/, "expected the hardcoded GPU-only frame assertion to be replaced");
+  assert.doesNotMatch(fixture.replace(/\s+/g, ""), /\bframe\.gpu\.is_some\(\)&&/, "expected previous_color to compare storage instead of silently skipping CPU frames");
 });
 
 test("owned WGC lifecycle verifies the white center hit before the second black occluder exists", () => {
@@ -543,4 +564,228 @@ test("owned WGC fixture source has no direct external actuation or fallback path
   ] as const) {
     assert.doesNotMatch(fixture, pattern, scope);
   }
+});
+
+test("owned WGC fixture independently probes D3D11 video storage in a test-only helper", () => {
+  const parent = source("window.rs");
+  const module = /#\[\s*cfg\s*\(\s*test\s*\)\s*\]\s*mod\s+tests\s*\{(?<body>[\s\S]*)\n\}\s*$/.exec(parent);
+  assert.ok(module?.groups, "expected the existing cfg(test) module");
+  const tests = module.groups.body;
+  assert.doesNotMatch(
+    parent.slice(0, module.index),
+    /\bexpected_video_storage\b/,
+    "expected expected_video_storage() to exist only inside the window.rs test module",
+  );
+  const helper = functionBody(tests, "expected_video_storage");
+  assert.match(
+    helper.signature,
+    /\bfn\s+expected_video_storage\s*\(\s*\)\s*->\s*bool\b/,
+    "expected fn expected_video_storage() -> bool",
+  );
+  const body = helper.body;
+  const flat = body.replace(/\s+/g, " ").trim();
+  assert.doesNotMatch(
+    body,
+    /\bWindowSource\b|\bEXPECTED_GPU\b|\bis_gpu\s*\(|\bsource\s*\(/,
+    "expected the helper to create its own D3D11 device instead of reusing WindowSource or probe GPU state",
+  );
+  assert.match(
+    flat,
+    /\bD3D11CreateDevice\s*\(\s*None\s*,/,
+    "expected the helper to create a local default-adapter D3D11 device",
+  );
+  assert.match(
+    flat,
+    /\bcast\s*::\s*<[^>]*\bID3D11VideoDevice\s*>\s*\(\s*\)/,
+    "expected the helper to actually query ID3D11VideoDevice on the local device",
+  );
+  assert.match(flat, /\bE_NOINTERFACE\b/, "expected the helper to name E_NOINTERFACE explicitly");
+  assert.match(flat, /\bDXGI_ERROR_UNSUPPORTED\b/, "expected the helper to name DXGI_ERROR_UNSUPPORTED explicitly");
+  assert.match(flat, /\btrue\b/, "expected a video-device-supported GPU branch");
+  assert.doesNotMatch(
+    flat,
+    /\bErr\s*\([^)]*\)\s*=>\s*\{?\s*(?:return\s+)?false\b|\b(?:unwrap_or|map_or)\s*\(\s*false\b/,
+    "expected errors other than E_NOINTERFACE/DXGI_ERROR_UNSUPPORTED not to fall back to CPU storage",
+  );
+  for (const code of ["E_NOINTERFACE", "DXGI_ERROR_UNSUPPORTED"] as const) {
+    const direct = new RegExp(
+      `(?:\\bif\\b[^;{}]*?\\b${code}\\b[^;{}]*?(?:=>|\\{)[^;{}]*?\\bfalse\\b` +
+        `|\\bmatches!\\s*\\([^;{}]*?\\b${code}\\b[^;{}]*?(?:=>|\\{)[^;{}]*?\\bfalse\\b)`,
+    ).test(flat);
+    let viaPredicate = false;
+    if (!direct) {
+      for (const match of body.matchAll(/\bfn\s+([A-Za-z_]\w*)\s*\([^)]*\)\s*->\s*bool\b/g)) {
+        const name = match[1] ?? "";
+        const nested = functionBody(body, name);
+        const guard = new RegExp(`\\bif\\b[^;{}]*?\\b${name}\\b[^;{}]*?(?:=>|\\{)[^;{}]*?\\bfalse\\b`);
+        if (new RegExp(`\\b${code}\\b`).test(nested.body) && guard.test(flat)) {
+          viaPredicate = true;
+          break;
+        }
+      }
+    }
+    if (!direct && !viaPredicate) {
+      for (const match of body.matchAll(/\blet\s+([A-Za-z_]\w*)(?:\s*:\s*bool)?\s*=\s*([^;]*);/g)) {
+        const name = match[1] ?? "";
+        const expression = match[2] ?? "";
+        const guard = new RegExp(`\\bif\\b[^;{}]*?\\b${name}\\b[^;{}]*?(?:=>|\\{)[^;{}]*?\\bfalse\\b`);
+        if (new RegExp(`\\b${code}\\b`).test(expression) && guard.test(flat)) {
+          viaPredicate = true;
+          break;
+        }
+      }
+    }
+    assert.ok(
+      direct || viaPredicate,
+      `expected ${code} only to select CPU storage through an explicit guarded branch`,
+    );
+  }
+});
+
+test("owned WGC lifecycle checks the probe GPU mode against independent expected video storage", () => {
+  const fixture = source(fixturePath);
+  const start = fixture.search(/\bfn\s+window_capture_owned_same_title_lifecycle\b/);
+  assert.ok(start >= 0, "expected the lifecycle test");
+  const body = fixture.slice(start);
+  const create = body.search(/\bTestWindow\s*::\s*new\s*\(/);
+  assert.ok(create >= 0, "expected same-process TestWindow creation");
+  const preflight = body.slice(0, create);
+  assert.match(
+    preflight,
+    /\bWindowSource\s*::\s*open\s*\(\s*None\s*\)/,
+    "expected the lifecycle preflight to keep probing WindowSource::open(None)",
+  );
+  const expectedCall = String.raw`(?:[A-Za-z_]\w*\s*::\s*)*\bexpected_video_storage\s*\(\s*\)`;
+  assert.match(
+    preflight,
+    new RegExp(expectedCall),
+    "expected the lifecycle preflight to use the independent expected_video_storage() capability",
+  );
+
+  const probeBindings = new Set<string>();
+  const expectedBindings = new Set<string>();
+  for (const match of preflight.matchAll(
+    /\blet\s+(?:mut\s+)?([A-Za-z_]\w*)(?:\s*:\s*bool)?\s*=\s*probe\s*\.\s*is_gpu\s*\(\s*\)\s*;/g,
+  )) {
+    probeBindings.add(match[1] ?? "");
+  }
+  for (const match of preflight.matchAll(
+    new RegExp(
+      `\\blet\\s+(?:mut\\s+)?([A-Za-z_]\\w*)(?:\\s*:\\s*bool)?\\s*=\\s*${expectedCall}\\s*;`,
+      "g",
+    ),
+  )) {
+    expectedBindings.add(match[1] ?? "");
+  }
+  const probes = [
+    String.raw`probe\s*\.\s*is_gpu\s*\(\s*\)`,
+    ...[...probeBindings].filter(Boolean).map((name) => `\\b${name}\\b`),
+  ];
+  const expecteds = [
+    expectedCall,
+    ...[...expectedBindings].filter(Boolean).map((name) => `\\b${name}\\b`),
+  ];
+  const probe = `(?:${probes.join("|")})`;
+  const expected = `(?:${expecteds.join("|")})`;
+  const compared = new RegExp(
+    `(?:\\bassert_eq!\\s*\\(\\s*(?:${probe})\\s*,\\s*(?:${expected})` +
+      `|\\bassert_eq!\\s*\\(\\s*(?:${expected})\\s*,\\s*(?:${probe})` +
+      `|(?:${probe})\\s*==\\s*(?:${expected})` +
+      `|(?:${expected})\\s*==\\s*(?:${probe})` +
+      `|(?:${probe})\\s*!=\\s*(?:${expected})` +
+      `|(?:${expected})\\s*!=\\s*(?:${probe}))`,
+  );
+  assert.match(
+    preflight,
+    compared,
+    "expected the lifecycle preflight to test probe.is_gpu() against expected_video_storage()",
+  );
+
+  const setArgs: string[] = [];
+  for (const match of preflight.matchAll(/\bEXPECTED_GPU\s*\.\s*set\s*\(/g)) {
+    const open = (match.index ?? 0) + match[0].length - 1;
+    let depth = 0;
+    let end = -1;
+    for (let i = open; i < preflight.length; i++) {
+      if (preflight[i] === "(") depth++;
+      else if (preflight[i] === ")") {
+        depth--;
+        if (depth === 0) {
+          end = i;
+          break;
+        }
+      }
+    }
+    assert.ok(end > open, "expected EXPECTED_GPU.set(...) to be closed");
+    setArgs.push(preflight.slice(open + 1, end));
+  }
+  assert.ok(setArgs.length > 0, "expected the preflight to initialize EXPECTED_GPU");
+  for (const arg of setArgs) {
+    const value = arg.replace(/\s+/g, " ").trim();
+    assert.doesNotMatch(
+      value,
+      /\bprobe\b/,
+      "expected EXPECTED_GPU not to be derived from probe.is_gpu()",
+    );
+    assert.ok(
+      expectedBindings.has(value) || new RegExp(`^${expectedCall}$`).test(value),
+      `expected EXPECTED_GPU to be initialized from expected_video_storage(), got: ${value}`,
+    );
+  }
+  assert.doesNotMatch(
+    fixture,
+    /\bEXPECTED_GPU\s*\.\s*set\s*\(\s*probe\s*\.\s*is_gpu\s*\(\s*\)\s*\)/,
+    "expected EXPECTED_GPU not to be set directly from probe.is_gpu()",
+  );
+});
+
+test("window capture tests compare frame GPU storage against an explicit expected mode", () => {
+  const parent = source("window.rs");
+  const check = functionBody(parent, "check_capture");
+  const signature = check.signature.replace(/\s+/g, " ");
+  assert.match(
+    signature,
+    /\bfn\s+check_capture\b(?:\s*<[^{;]*>)?\s*\(\s*expected_gpu\s*:\s*bool\s*,\s*start\s*:/,
+    "expected check_capture(expected_gpu: bool, start: ...)",
+  );
+  const body = check.body.replace(/\s+/g, " ").trim();
+  const gpuBindings = new Set<string>();
+  for (const match of check.body.matchAll(
+    /\blet\s+(?:mut\s+)?([A-Za-z_]\w*)(?:\s*:\s*bool)?\s*=\s*f\s*\.\s*gpu\s*\.\s*is_some\s*\(\s*\)\s*;/g,
+  )) {
+    gpuBindings.add(match[1] ?? "");
+  }
+  const gpuTerms = [
+    String.raw`f\s*\.\s*gpu\s*\.\s*is_some\s*\(\s*\)`,
+    ...[...gpuBindings].filter(Boolean).map((name) => `\\b${name}\\b`),
+  ];
+  const gpu = `(?:${gpuTerms.join("|")})`;
+  const compares = new RegExp(
+    `(?:\\bassert_eq!\\s*\\(\\s*(?:${gpu})\\s*,\\s*expected_gpu\\b` +
+      `|\\bassert_eq!\\s*\\(\\s*expected_gpu\\s*,\\s*(?:${gpu})` +
+      `|(?:${gpu})\\s*==\\s*expected_gpu\\b` +
+      `|expected_gpu\\s*==\\s*(?:${gpu}))`,
+  ).test(body);
+  assert.ok(
+    compares,
+    "expected check_capture to compare f.gpu.is_some() with expected_gpu",
+  );
+  assert.doesNotMatch(
+    body,
+    /\bf\s*\.\s*gpu\s*\.\s*is_some\s*\(\s*\)\s*\)|\bassert!\s*\(\s*target\s*\.\s*ready\s*\(\s*\)\s*&&\s*f\s*\.\s*gpu\s*\.\s*is_some\s*\(\s*\)\s*[,)]/,
+    "expected check_capture to drop the fixed GPU-only frame assertion",
+  );
+
+  const local = functionBody(parent, "window_capture_survives_occlusion_and_resize");
+  assert.match(
+    local.body,
+    /\bcheck_capture\s*\(\s*expected_video_storage\s*\(\s*\)\s*,/,
+    "expected window_capture_survives_occlusion_and_resize to call check_capture(expected_video_storage(), ...)",
+  );
+  const helper = functionBody(parent, "window_capture_helper_survives_occlusion_and_resize");
+  assert.match(
+    helper.body,
+    /\bcheck_capture\s*\(\s*true\s*,/,
+    "expected window_capture_helper_survives_occlusion_and_resize to call check_capture(true, ...)",
+  );
 });
