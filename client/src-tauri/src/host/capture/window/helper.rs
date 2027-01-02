@@ -340,6 +340,7 @@ fn capture() -> Result<()> {
         ensure!(state != ApplicationState::Locked, "the user desktop is locked");
         let token = target.begin_copy();
         let frame = capture.copy_next(Duration::from_millis(100), |src, tex, w, h| {
+            let src = src.video()?;
             if shared.as_ref().is_none_or(|s| s.size != (w, h)) {
                 send((u64::from(w) << 32) | u64::from(h))?;
                 let handle = read_word(&mut input)?;

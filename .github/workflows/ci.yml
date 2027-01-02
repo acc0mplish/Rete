@@ -132,6 +132,8 @@ jobs:
         run: python3 scripts/test_string_guard.py
       - name: CI gate violation reproduction tests
         run: python3 scripts/ci/test_ci_gates.py
+      - name: Profile cache configuration tests
+        run: python3 scripts/ci/test_profile_cache.py
       - name: Identity single-source checker tests (M2-05)
         run: python3 scripts/ci/test_identity_single_source.py
       - name: M0-17 harness and pilot tests
@@ -277,6 +279,26 @@ jobs:
         with:
           python-version: "3.13"
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        if: matrix.runner_os == 'windows' && matrix.platform_group == 'build'
+        with:
+          workspaces: client/src-tauri -> target
+          cache-workspace-crates: false
+          cache-bin: false
+          cache-on-failure: false
+          key: ${{ matrix.cell }}-${{ runner.arch }}-${{ hashFiles('client/src-tauri/Cargo.lock', 'client/src-tauri/Cargo.toml', 'crates/**/Cargo.toml') }}
+          save-if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+      - name: Clear restored local Cargo outputs
+        if: matrix.runner_os == 'windows' && matrix.platform_group == 'build'
+        run: |
+          if [ -d client/src-tauri/target ]; then
+            package="$(python3 -c 'import pathlib,tomllib; print(tomllib.loads(pathlib.Path("client/src-tauri/Cargo.toml").read_text(encoding="utf-8"))["package"]["name"], end="")')"
+            [[ "$package" =~ ^[a-zA-Z0-9_-]+$ ]] || exit 1
+            find client/src-tauri/target -depth \( \
+              -name "${package}" -o -name "${package}.exe" -o -name "${package}.d" -o -name "${package}.pdb" \
+              -o -name "${package}_lib*" -o -name "lib${package}*" -o -name "${package}-*" -o -name "${package}_*" \
+            \) -exec rm -rf {} +
+          fi
       - uses: actions/setup-node@v6
         if: matrix.platform_group == 'build'
         with:

@@ -3,9 +3,11 @@
 
 mod frame;
 mod helper;
+mod local;
 #[path = "../application/frame_guard.rs"]
 mod frame_guard;
 use frame_guard::{FrameDecision, FrameGuard, FrameToken};
+use local::WindowSource;
 use std::sync::{Arc, LazyLock, mpsc};
 use std::time::Duration;
 
@@ -355,7 +357,7 @@ struct WindowCapture {
     item: GraphicsCaptureItem,
     stream: CaptureStream,
     device: IDirect3DDevice,
-    source: Arc<D3dSource>,
+    source: WindowSource,
     size: SizeInt32,
     resized: bool,
     _runtime: Runtime,
@@ -376,7 +378,7 @@ impl WindowCapture {
         ensure!(available(), "window is unavailable");
         let size = item.Size()?;
         check_size(size)?;
-        let source = source(luid)?;
+        let source = WindowSource::open(luid)?;
         let device: IDirect3DDevice = unsafe {
             CreateDirect3D11DeviceFromDXGIDevice(&source.device().cast::<IDXGIDevice>()?)?.cast()?
         };
@@ -442,7 +444,7 @@ impl WindowCapture {
     fn copy_next<T>(
         &mut self,
         timeout: Duration,
-        copy: impl FnOnce(&Arc<D3dSource>, &ID3D11Texture2D, u32, u32) -> Result<T>,
+        copy: impl FnOnce(&WindowSource, &ID3D11Texture2D, u32, u32) -> Result<T>,
     ) -> Result<Option<T>> {
         if self.stream.arrived.recv_timeout(timeout).is_err() {
             // 静止的窗口可能只在调整大小时更新那一帧（它被旧纹理截断了），
@@ -519,7 +521,19 @@ fn copy_frame(
 impl Capturer for WindowCapture {
     fn next(&mut self, timeout: Duration, pool: &mut FramePool, _: bool) -> Result<CaptureUpdate> {
         let token = self.target.begin_copy();
-        let frame = self.copy_next(timeout, |src, tex, w, h| copy_frame(pool, src, tex, w, h))?;
+        let frame = self.copy_next(timeout, |src, tex, w, h| src.copy_frame(pool, tex, w, h))?;
+        if frame.is_none() {
+            // Idle captures still check the window lifetime so a closed target stops the worker.
+            ensure!(
+                matches!(
+                    self.target.state(),
+                    ApplicationState::Active
+                        | ApplicationState::Inactive
+                        | ApplicationState::Minimized
+                ),
+                "window is unavailable"
+            );
+        }
         if frame.is_some() && !self.target.commit_frame(token)? {
             return Ok(CaptureUpdate::default());
         }
@@ -678,7 +692,7 @@ mod tests {
     #[ignore]
     fn window_capture_survives_occlusion_and_resize() {
         dpi_aware(|| {
-            check_capture(|target| {
+            check_capture(expected_video_storage(), |target| {
                 let sub = Source::Window(target).subscribe(30, 0, false);
                 let mut seq = 0;
                 move || {
@@ -699,7 +713,7 @@ mod tests {
         helper::check_probe(test_child("--capture-window probe").unwrap()).unwrap();
         let mut process = None;
         dpi_aware(|| {
-            check_capture(|target| {
+            check_capture(true, |target| {
                 let child = test_child("--capture-window").unwrap();
                 process = Some(crate::host::user_process::Owned(unsafe {
                     OpenProcess(
@@ -745,7 +759,65 @@ mod tests {
         assert!(!target.ready());
     }
 
-    fn check_capture<F: FnMut() -> Option<Arc<Frame>>>(start: impl FnOnce(Arc<Target>) -> F) {
+    /// Independently probes whether the local default-adapter D3D11 device exposes video
+    /// storage, matching the flags used by `window/local.rs` and `dxgi.rs`. Only the two
+    /// documented unsupported-capability codes select CPU storage; any other failure panics.
+    fn expected_video_storage() -> bool {
+        use windows::Win32::Foundation::{E_NOINTERFACE, HMODULE};
+        use windows::Win32::Graphics::Direct3D::{
+            D3D_DRIVER_TYPE_HARDWARE, D3D_FEATURE_LEVEL, D3D_FEATURE_LEVEL_10_0,
+            D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1,
+        };
+        use windows::Win32::Graphics::Direct3D11::{
+            D3D11CreateDevice, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_SDK_VERSION, ID3D11Device,
+            ID3D11DeviceContext, ID3D11VideoDevice,
+        };
+        use windows::Win32::Graphics::Dxgi::DXGI_ERROR_UNSUPPORTED;
+        use windows::core::Interface;
+
+        let levels: [D3D_FEATURE_LEVEL; 4] = [
+            D3D_FEATURE_LEVEL_11_1,
+            D3D_FEATURE_LEVEL_11_0,
+            D3D_FEATURE_LEVEL_10_1,
+            D3D_FEATURE_LEVEL_10_0,
+        ];
+        let mut device: Option<ID3D11Device> = None;
+        let mut context: Option<ID3D11DeviceContext> = None;
+        let created = unsafe {
+            D3D11CreateDevice(
+                None,
+                D3D_DRIVER_TYPE_HARDWARE,
+                HMODULE::default(),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+                Some(&levels),
+                D3D11_SDK_VERSION,
+                Some(&mut device),
+                None,
+                Some(&mut context),
+            )
+        };
+        let device = match created {
+            Ok(()) => device.expect("D3D11 device is null"),
+            Err(error)
+                if error.code() == E_NOINTERFACE
+                    || error.code() == DXGI_ERROR_UNSUPPORTED =>
+            {
+                return false;
+            }
+            Err(error) => panic!("D3D11CreateDevice failed: {error:?}"),
+        };
+        match device.cast::<ID3D11VideoDevice>() {
+            Ok(_) => true,
+            Err(error) if error.code() == E_NOINTERFACE => false,
+            Err(error) => panic!("ID3D11VideoDevice query failed: {error:?}"),
+        }
+    }
+
+    fn check_capture<F: FnMut() -> Option<Arc<Frame>>>(
+        expected_gpu: bool,
+        start: impl FnOnce(Arc<Target>) -> F,
+    ) {
         assert!(supported() && desktop::user_desktop());
         let white = TestWindow::new(6); // SS_WHITERECT
         let black = TestWindow::new(4); // SS_BLACKRECT
@@ -771,7 +843,8 @@ mod tests {
                     target.window.bounds()
                 );
                 if let Some(f) = next() {
-                    assert!(target.ready() && f.gpu.is_some());
+                    assert!(target.ready());
+                    assert_eq!(f.gpu.is_some(), expected_gpu);
                     if (f.width, f.height) != (width, height) {
                         continue;
                     }
