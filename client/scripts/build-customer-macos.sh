@@ -114,6 +114,140 @@ xml_escape() {
     -e "s/'/\&apos;/g"
 }
 
+probe_establishes_macos_minimum() {
+  local output="$1"
+  [ -n "$output" ] || return 1
+  printf '%s\n' "$output" | LC_ALL=C awk '
+    function valid_version(v, parts, n, i, p) {
+      if (v !~ /^[0-9]+\.[0-9]+(\.[0-9]+)?$/) return 0
+      n = split(v, parts, /\./)
+      for (i = 1; i <= n; i++) {
+        p = parts[i]
+        if (p ~ /^0[0-9]/) return 0
+      }
+      return 1
+    }
+    function qualifies(v, parts, maj, min) {
+      if (!valid_version(v)) return 0
+      split(v, parts, /\./)
+      maj = parts[1] + 0
+      min = parts[2] + 0
+      if (maj > 10) return 1
+      if (maj < 10) return 0
+      if (min > 15) return 1
+      if (min < 15) return 0
+      return 1
+    }
+    function finish_command() {
+      if (!cmd_open) return 1
+      if (!have_cmd || !have_platform || !have_minos) return 0
+      if (!qualifies(minos)) return 0
+      cmd_open = 0
+      slice_commands++
+      return 1
+    }
+    BEGIN {
+      bad = 0
+      slice_started = 0
+      anonymous_slice = 0
+      slices = 0
+      slice_commands = 0
+      cmd_open = 0
+      have_cmd = 0
+      have_platform = 0
+      have_cmdsize = 0
+      have_minos = 0
+      have_sdk = 0
+      have_ntools = 0
+      have_tool = 0
+      have_tool_version = 0
+      minos = ""
+    }
+    {
+      line = $0
+      sub(/\r$/, "", line)
+      sub(/^[ \t]+/, "", line)
+      sub(/[ \t]+$/, "", line)
+      if (line == "") next
+      if (bad) next
+
+      if (line ~ /:$/) {
+        if (line == ":") { bad = 1; next }
+        if (anonymous_slice) { bad = 1; next }
+        if (cmd_open && !finish_command()) { bad = 1; next }
+        if (slice_started && slice_commands != 1) { bad = 1; next }
+        slice_started = 1
+        slices++
+        slice_commands = 0
+        next
+      }
+
+      if (line ~ /^Load command[ \t]/) {
+        if (cmd_open && !finish_command()) { bad = 1; next }
+        n = split(line, f)
+        if (n != 3 || f[1] != "Load" || f[2] != "command" || f[3] !~ /^[0-9]+$/) { bad = 1; next }
+        if (!slice_started) {
+          slice_started = 1
+          anonymous_slice = 1
+          slices++
+          slice_commands = 0
+        }
+        cmd_open = 1
+        have_cmd = 0
+        have_platform = 0
+        have_cmdsize = 0
+        have_minos = 0
+        have_sdk = 0
+        have_ntools = 0
+        have_tool = 0
+        have_tool_version = 0
+        minos = ""
+        next
+      }
+
+      if (!cmd_open) { bad = 1; next }
+      n = split(line, f)
+      if (n < 1) { bad = 1; next }
+      key = f[1]
+      if (key == "cmd") {
+        if (n != 2 || have_cmd || f[2] != "LC_BUILD_VERSION") { bad = 1; next }
+        have_cmd = 1
+      } else if (key == "cmdsize") {
+        if (n != 2 || have_cmdsize || f[2] !~ /^[0-9]+$/) { bad = 1; next }
+        have_cmdsize = 1
+      } else if (key == "platform") {
+        if (n != 2 || have_platform || (f[2] != "MACOS" && f[2] != "1")) { bad = 1; next }
+        have_platform = 1
+      } else if (key == "minos") {
+        if (n != 2 || have_minos || !valid_version(f[2])) { bad = 1; next }
+        minos = f[2]
+        have_minos = 1
+      } else if (key == "sdk") {
+        if (n != 2 || have_sdk || (!valid_version(f[2]) && f[2] != "n/a")) { bad = 1; next }
+        have_sdk = 1
+      } else if (key == "ntools") {
+        if (n != 2 || have_ntools || f[2] !~ /^[0-9]+$/) { bad = 1; next }
+        have_ntools = 1
+      } else if (key == "tool") {
+        if (n != 2 || have_tool) { bad = 1; next }
+        have_tool = 1
+      } else if (key == "version") {
+        if (n != 2 || have_tool_version) { bad = 1; next }
+        have_tool_version = 1
+      } else {
+        bad = 1
+      }
+    }
+    END {
+      if (!bad) {
+        if (cmd_open && !finish_command()) bad = 1
+        if (!slice_started || slices < 1 || slice_commands != 1) bad = 1
+      }
+      exit bad ? 1 : 0
+    }
+  '
+}
+
 if ! [[ "$VERSION" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]]; then
   die "version must be one to three numeric components, for example 1.2.3"
 fi
@@ -173,6 +307,7 @@ CONTENTS="$APP_BUNDLE/Contents"
 EXECUTABLE="$CONTENTS/MacOS/$APP_NAME"
 PLIST="$CONTENTS/Info.plist"
 STAGED_PKG="$TMP_DIR/$APP_NAME.pkg"
+LATEST_STAGED_PKG="$TMP_DIR/$APP_NAME-latest.pkg"
 
 mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Resources"
 
@@ -239,8 +374,34 @@ swiftc -O "$SOURCE" -o "$EXECUTABLE"
 codesign --force --sign - --timestamp=none "$APP_BUNDLE"
 codesign --verify --deep --strict "$APP_BUNDLE"
 
-pkgbuild --component "$APP_BUNDLE" --install-location /Applications "$STAGED_PKG"
-[ -s "$STAGED_PKG" ] || die "pkgbuild did not produce a package"
+USE_LATEST_COMPRESSION=0
+VT_OUTPUT=""
+if command -v xcrun >/dev/null 2>&1; then
+  if VT_OUTPUT="$(xcrun vtool -show-build "$EXECUTABLE" 2>/dev/null)"; then
+    if probe_establishes_macos_minimum "$VT_OUTPUT"; then
+      USE_LATEST_COMPRESSION=1
+    fi
+  fi
+fi
+
+if [ "$USE_LATEST_COMPRESSION" -eq 1 ]; then
+  if pkgbuild --min-os-version 10.15 --compression latest --component "$APP_BUNDLE" --install-location /Applications "$LATEST_STAGED_PKG"; then
+    if [ ! -L "$LATEST_STAGED_PKG" ] && [ -f "$LATEST_STAGED_PKG" ] && [ -s "$LATEST_STAGED_PKG" ]; then
+      STAGED_PKG="$LATEST_STAGED_PKG"
+    else
+      USE_LATEST_COMPRESSION=0
+    fi
+  else
+    USE_LATEST_COMPRESSION=0
+  fi
+fi
+
+if [ "$USE_LATEST_COMPRESSION" -ne 1 ]; then
+  pkgbuild --component "$APP_BUNDLE" --install-location /Applications "$STAGED_PKG"
+  if [ -L "$STAGED_PKG" ] || [ ! -f "$STAGED_PKG" ] || [ ! -s "$STAGED_PKG" ]; then
+    die "pkgbuild did not produce a package"
+  fi
+fi
 
 if [ -e "$OUTPUT" ] || [ -L "$OUTPUT" ]; then
   die "refusing to overwrite existing output: $OUTPUT"
