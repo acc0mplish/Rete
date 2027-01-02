@@ -118,6 +118,13 @@ impl Frame {
         }
     }
 
+    #[cfg(all(test, windows))]
+    pub(crate) fn from_probe_gpu(g: GpuFrame, width: u32, height: u32) -> Self {
+        let mut f = Self::empty(width, height);
+        f.gpu = Some(g);
+        f
+    }
+
     fn len(&self) -> usize {
         self.width as usize * self.height as usize * 4
     }
