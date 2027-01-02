@@ -25,3 +25,5 @@ export function frameRates(target: number, evidence: FrameRateEvidence) {
     mode,
   };
 }
+
+export { FramePacing } from "./frame-pacing.ts";
