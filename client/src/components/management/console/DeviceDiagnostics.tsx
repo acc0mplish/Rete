@@ -719,7 +719,7 @@ export function DeviceDiagnostics({ device, telemetry, loading, error, ko, onRet
       )}
 
       <dl className="rc-diag-list">
-        <div className="rc-diag-kv"><dt>{l("Current version", "현재 버전")}</dt><dd>{device.version}</dd></div>
+        <div className="rc-diag-kv"><dt>{l("Current version", "현재 버전")}</dt><dd>{device.lastReportAt === null && device.version === "미보고" ? l("Not reported", "미보고") : device.version}</dd></div>
         <div className="rc-diag-kv"><dt>{l("Target version", "목표 버전")}</dt><dd>{device.versionTarget?.target ?? l("Not set", "미설정")}</dd></div>
         <div className="rc-diag-kv"><dt>{l("Last report", "마지막 보고")}</dt><dd>{formatIso(device.lastReportAt, ko)}</dd></div>
         <div className={`rc-diag-kv${telemetry?.pairing === "unpaired" ? " is-warn" : ""}`}><dt>{l("Pairing", "페어링")}</dt><dd>{telemetry ? pairingText : l("Not reported", "미보고")}</dd></div>

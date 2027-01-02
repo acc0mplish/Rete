@@ -40,7 +40,7 @@ const CLIENT_QUERY_KEYS = new Set([
   'feature', 'featureStatus', 'reportMode', 'policyReport', 'assignmentGap', 'versionSource', 'desktopChange',
   'preflightChange', 'certificateState', 'attention',
 ]);
-const SORT_FIELDS = ['name', 'lastReportAt', 'version'];
+const SORT_FIELDS = ['name', 'lastReportAt', 'version', 'os', 'group', 'status'];
 
 export const BODY_LIMIT = 4096;
 export const BODY_TIMEOUT = 5000;

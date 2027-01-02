@@ -452,3 +452,181 @@ test('consoleDevice returns a scoped immutable identity and rejects unknown or o
   assert.throws(() => f.registry.consoleDevice(admin, 'pc9'), { status: 404, code: 'not-found' })
   assert.throws(() => f.registry.consoleDevice(admin, 'invalid id'), { status: 404, code: 'not-found' })
 })
+
+test('all sortable fields paginate deterministically across scopes and invalidate cursors on sort changes', t => {
+  const devices = Array.from({ length: 7 }, (_, index) => device(index + 1, index >= 5 ? 'south' : 'north'))
+  const [pc1, pc2, pc3, pc4, pc5] = devices
+  const f = fixture(t, devices)
+  f.report(pc1, { os: 'linux', version: '1.0.0' })
+  f.report(pc4, { os: 'windows', version: '3.0.0' })
+  t.mock.timers.setTime(now + 200_000)
+  f.report(pc2, { os: 'linux', version: '2.0.0' })
+  f.report(pc3, { os: 'windows', version: '1.0.0' })
+  f.report(pc5, { os: 'macos', version: '2.0.0' })
+  f.group('pc1', 'Zulu')
+  f.group('pc2', 'Zulu')
+  f.group('pc3', 'Alpha')
+  f.group('pc4', 'Alpha')
+  const solo = f.group('pc5', 'Solo')
+
+  for (const sort of ['name', 'lastReportAt', 'version', 'os', 'group', 'status']) {
+    for (const direction of ['asc', 'desc']) {
+      assert.equal(validClientQuery(new URLSearchParams({ sort, direction, site: 'north' })), true,
+        `${sort}:${direction}`)
+    }
+  }
+  for (const sort of ['', 'reportState', 'OS', 'groups', 'status-word', 'os,group']) {
+    assert.equal(validClientQuery(new URLSearchParams({ sort })), false, sort)
+    assert.throws(() => f.list({ sort }), invalid, sort)
+  }
+
+  const expected = {
+    name: {
+      asc: ['pc1', 'pc2', 'pc3', 'pc4', 'pc5', 'pc6', 'pc7'],
+      desc: ['pc7', 'pc6', 'pc5', 'pc4', 'pc3', 'pc2', 'pc1'],
+    },
+    lastReportAt: {
+      asc: ['pc1', 'pc4', 'pc2', 'pc3', 'pc5', 'pc6', 'pc7'],
+      desc: ['pc2', 'pc3', 'pc5', 'pc1', 'pc4', 'pc6', 'pc7'],
+    },
+    version: {
+      asc: ['pc1', 'pc3', 'pc2', 'pc5', 'pc4', 'pc6', 'pc7'],
+      desc: ['pc4', 'pc2', 'pc5', 'pc1', 'pc3', 'pc6', 'pc7'],
+    },
+    os: {
+      asc: ['pc1', 'pc2', 'pc5', 'pc3', 'pc4', 'pc6', 'pc7'],
+      desc: ['pc3', 'pc4', 'pc5', 'pc1', 'pc2', 'pc6', 'pc7'],
+    },
+    group: {
+      asc: ['pc3', 'pc4', 'pc5', 'pc1', 'pc2', 'pc6', 'pc7'],
+      desc: ['pc1', 'pc2', 'pc5', 'pc3', 'pc4', 'pc6', 'pc7'],
+    },
+    status: {
+      asc: ['pc1', 'pc4', 'pc6', 'pc7', 'pc2', 'pc3', 'pc5'],
+      desc: ['pc2', 'pc3', 'pc5', 'pc6', 'pc7', 'pc1', 'pc4'],
+    },
+  }
+
+  function pagesFor(query) {
+    const pages = []
+    let cursor = null
+    do {
+      const page = f.list({ ...query, limit: '2', ...(cursor === null ? {} : { cursor }) })
+      assert.equal(page.total, 7, `${query.sort}:${query.direction}`)
+      assert.ok(page.items.length <= 2, `${query.sort}:${query.direction}`)
+      pages.push(page)
+      cursor = page.nextCursor
+    } while (cursor)
+    return pages
+  }
+
+  for (const [sort, directions] of Object.entries(expected)) {
+    for (const [direction, ids] of Object.entries(directions)) {
+      const label = `${sort}:${direction}`
+      const pages = pagesFor({ sort, direction })
+      assert.equal(pages.length, 4, label)
+      assert.deepEqual(pages.map(page => page.items.map(row => row.id)), [
+        ids.slice(0, 2), ids.slice(2, 4), ids.slice(4, 6), ids.slice(6),
+      ], label)
+      assert.ok(pages.slice(0, -1).every(page => typeof page.nextCursor === 'string'), label)
+      assert.equal(pages.at(-1).nextCursor, null, label)
+    }
+  }
+
+  const north = {
+    os: { asc: ['pc1', 'pc2', 'pc5', 'pc3', 'pc4'], desc: ['pc3', 'pc4', 'pc5', 'pc1', 'pc2'] },
+    group: { asc: ['pc3', 'pc4', 'pc5', 'pc1', 'pc2'], desc: ['pc1', 'pc2', 'pc5', 'pc3', 'pc4'] },
+    status: { asc: ['pc1', 'pc4', 'pc2', 'pc3', 'pc5'], desc: ['pc2', 'pc3', 'pc5', 'pc1', 'pc4'] },
+  }
+  for (const [sort, directions] of Object.entries(north)) {
+    for (const [direction, ids] of Object.entries(directions)) {
+      const page = f.list({ sort, direction }, viewer)
+      assert.equal(page.total, 5, `viewer:${sort}:${direction}`)
+      assert.deepEqual(page.items.map(row => row.id), ids, `viewer:${sort}:${direction}`)
+      assert.equal(page.items.some(row => row.site.id === 'south'), false, `viewer:${sort}:${direction}`)
+    }
+  }
+  for (const [query, ids] of [
+    [{ sort: 'status', direction: 'asc', os: 'windows' }, ['pc4', 'pc3']],
+    [{ sort: 'os', direction: 'desc', site: 'south' }, ['pc6', 'pc7']],
+    [{ sort: 'group', direction: 'desc', group: solo }, ['pc5']],
+    [{ sort: 'status', direction: 'desc', site: 'north' }, ['pc2', 'pc3', 'pc5', 'pc1', 'pc4']],
+  ]) {
+    const page = f.list(query)
+    assert.equal(page.total, ids.length)
+    assert.deepEqual(page.items.map(row => row.id), ids)
+  }
+
+  const first = f.list({ sort: 'os', direction: 'asc', limit: '2' })
+  assert.deepEqual(first.items.map(row => row.id), ['pc1', 'pc2'])
+  assert.ok(first.nextCursor)
+  assert.throws(() => f.list({ sort: 'group', direction: 'asc', limit: '2', cursor: first.nextCursor }), expired)
+  assert.throws(() => f.list({ sort: 'status', direction: 'asc', limit: '2', cursor: first.nextCursor }), expired)
+  assert.throws(() => f.list({ sort: 'os', direction: 'desc', limit: '2', cursor: first.nextCursor }), expired)
+  const second = f.list({ sort: 'os', direction: 'asc', limit: '2', cursor: first.nextCursor })
+  assert.deepEqual(second.items.map(row => row.id), ['pc5', 'pc3'])
+})
+
+test('attention summary rows expose stable installation generation without leaking viewer identity (#194)', t => {
+  const pc1 = device(1)
+  const pc2 = device(2)
+  const south = { ...device(3, 'south'), generation: 7 }
+  const f = fixture(t, [pc1, pc2, south])
+  f.report(pc1, { version: '1.0.0' })
+  f.report(pc2, { version: '1.0.0' })
+  f.report(south, { version: '1.0.0' })
+
+  const adminSummary = f.list({ attention: 'summary' })
+  assert.equal(Object.hasOwn(adminSummary.items[0], 'generation'), true)
+  assert.equal(typeof adminSummary.items[0].generation, 'number')
+  assert.ok(adminSummary.items[0].generation > 0)
+  const configured = new Map([pc1, pc2, south].map(item => [item.id, item.generation]))
+  for (const [member, ids] of [[admin, ['pc1', 'pc2', 'pc3']], [viewer, ['pc1', 'pc2']]]) {
+    const page = f.list({ attention: 'summary' }, member)
+    assert.deepEqual(page.items.map(row => row.id), ids)
+    for (const row of page.items) {
+      assert.equal(Object.hasOwn(row, 'generation'), true, row.id)
+      assert.equal(typeof row.generation, 'number', row.id)
+      assert.ok(Number.isInteger(row.generation) && row.generation > 0, row.id)
+      assert.equal(row.generation, configured.get(row.id), row.id)
+    }
+  }
+
+  const viewed = f.list({ attention: 'summary' }, viewer)
+  assert.equal(viewed.total, 2)
+  assert.equal(viewed.items.some(row => row.site.id === 'south'), false)
+  for (const row of viewed.items) {
+    assert.equal(Object.hasOwn(row, 'editVersion'), false, row.id)
+    assert.equal(Object.hasOwn(row, 'fingerprint'), false, row.id)
+  }
+  for (const { fingerprint } of [pc1, pc2, south]) {
+    assert.equal(JSON.stringify(viewed).includes(fingerprint), false)
+  }
+
+  f.report(pc2, { sequence: 2, version: '2.0.0' })
+  f.open({ versionTargets: { linux: '3.0.0' } })
+  assert.deepEqual(f.list({ attention: 'summary' }).items.map(row => [row.id, row.generation]),
+    [['pc1', 1], ['pc2', 1], ['pc3', 7]])
+  assert.deepEqual(f.list({ attention: 'summary' }, viewer).items.map(row => [row.id, row.generation]),
+    [['pc1', 1], ['pc2', 1]])
+
+  const replaced = { ...pc1, generation: 2, fingerprint: device(9).fingerprint }
+  f.open({ installations: [replaced, pc2, south] })
+  f.report(replaced, { version: '1.0.0' })
+  assert.deepEqual(f.list({ attention: 'summary' }).items.map(row => [row.id, row.generation]),
+    [['pc1', 2], ['pc2', 1], ['pc3', 7]])
+  const replacedViewer = f.list({ attention: 'summary' }, viewer)
+  assert.deepEqual(replacedViewer.items.map(row => [row.id, row.generation]),
+    [['pc1', 2], ['pc2', 1]])
+  assert.equal(replacedViewer.total, 2)
+  for (const row of replacedViewer.items) {
+    assert.equal(Object.hasOwn(row, 'editVersion'), false, row.id)
+    assert.equal(Object.hasOwn(row, 'fingerprint'), false, row.id)
+  }
+  assert.equal(JSON.stringify(replacedViewer).includes(replaced.fingerprint), false)
+  assert.equal(JSON.stringify(replacedViewer).includes(pc1.fingerprint), false)
+
+  for (const member of [admin, viewer]) {
+    assert.equal(f.list({}, member).items.some(row => Object.hasOwn(row, 'generation')), false)
+  }
+})

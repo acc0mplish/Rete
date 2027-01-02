@@ -286,6 +286,7 @@ def verify_ui(admin, origin, session, output, expect):
     expect(admin.locator(".rete-portal")).to_be_visible()
     panel = admin.locator(".rc-fleet").first
     expect(panel).to_be_visible()
+    admin.get_by_test_id("fleet-tab-all").click()
     row = panel.locator('[data-device-id="pc1"]').first
     expect(row).to_be_visible()
     expect(row).to_contain_text(DEVICES["pc1"])

@@ -180,6 +180,7 @@ def check_device_history(page, origin, expect):
                 f"{context}: history event does not label both requested and applied versions")
 
     page.goto(origin + "/#/console/devices")
+    page.get_by_test_id("fleet-tab-all").click()
     selected = page.locator('.rc-fleet tbody .rc-dev[aria-pressed="true"]').first
     expect(selected).to_be_visible()
     target = selected.get_attribute("data-device-id")

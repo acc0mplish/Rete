@@ -238,9 +238,22 @@ def select_theme(page, expect, theme):
     _retry(page, attempt)
 
 
+def _select_all_devices(page, expect):
+    tab = page.get_by_test_id("fleet-tab-all")
+    expect(tab).to_be_visible()
+    expect(tab).to_be_enabled()
+    tab.scroll_into_view_if_needed()
+    tab.click()
+
+
 def verify_normal(page, expect, role):
     panel = fleet(page)
     expect(panel).to_be_visible()
+    if role in ("admin", "viewer"):
+        stage = panel.locator(".rc-fleet-stage")
+        expect(stage).to_be_visible()
+        expect(stage.locator("[data-device-id]").first).to_be_visible()
+        _select_all_devices(page, expect)
     pc1 = panel.locator('[data-device-id="pc1"]').first
     expect(pc1).to_be_visible()
     expect(pc1).to_contain_text(DEVICES["pc1"])

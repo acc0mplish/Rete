@@ -527,13 +527,16 @@ export function createRegistry(config, dependencies = {}) {
     const readGroupPolicy = createGroupPolicyReader(db)
     const receiptHistory = createReceiptHistory(db, organization.id, readScopedDevices)
     const readBatchHistory = createBatchHistory(db, organization.id, readScopedDevices)
-    function rows(allowed, asOf, admin) {
+    function rows(allowed, asOf, admin, includeGeneration = false) {
       const scoped = readScopedDevices(allowed)
       const metadata = assignments.projectScoped(scoped.map(saved => saved.id), admin)
       return scoped.map(saved => {
         const device = devices.get(saved.id)
         const row = deviceRow(device, sites.get(device.site), saved, asOf, outages.get(device.site), versionTargets)
-        return { ...row, ...metadata.get(saved.id) }
+        return {
+          ...row, ...metadata.get(saved.id),
+          ...(includeGeneration ? { generation: saved.generation } : {}),
+        }
       })
     }
     function readPolicyReports(ids, allowed, module, asOf) {

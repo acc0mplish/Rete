@@ -31,7 +31,7 @@ type FleetTab = {
   readonly label: string;
   readonly title: string | null;
 };
-const COLUMN_KEYS = ["group", "time", "status", "version"] as const;
+const COLUMN_KEYS = ["group", "time", "status", "version", "os", "name"] as const;
 type ColumnKey = (typeof COLUMN_KEYS)[number];
 const isAlwaysExtraTab = (tab: FleetTab): boolean =>
   tab.kind === "status" && tab.status !== null && (EXTRA_STATUSES as readonly ReportState[]).includes(tab.status);
@@ -73,6 +73,8 @@ const COLUMN_LABELS: Readonly<Record<ColumnKey, { readonly ko: string; readonly 
   time: { ko: "마지막 보고", en: "Last report" },
   status: { ko: "보고 상태", en: "Status" },
   version: { ko: "버전", en: "Version" },
+  os: { ko: "OS 아이콘", en: "OS icon" },
+  name: { ko: "기기 이름", en: "Device name" },
 };
 
 const NUMBER_FORMATS = {

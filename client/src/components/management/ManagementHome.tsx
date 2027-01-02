@@ -30,6 +30,7 @@ const timestamps = new Intl.DateTimeFormat("ko-KR", {
 
 const sortLabels: Record<ClientFilters["sort"]["by"], string> = {
   name: "기기명", version: "보고 버전", lastReportAt: "마지막 보고",
+  os: "운영체제", group: "그룹", status: "보고 상태",
 };
 
 export function toggleReportFilter(filters: ClientFilters, status: ClientFilters["status"]): ClientFilters {

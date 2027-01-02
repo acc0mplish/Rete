@@ -33,6 +33,10 @@ const statusText = (state: DeviceRow["reportState"], suspended: boolean | undefi
   return ko ? labels[state][1] : labels[state][0];
 };
 
+const UNREPORTED_VERSION = "미보고";
+const versionLabel = (version: DeviceRow["version"], lastReportAt: string | null | undefined, ko: boolean): DeviceRow["version"] =>
+  !ko && lastReportAt === null && version === UNREPORTED_VERSION ? "Not reported" : version;
+
 const osLabel = (value: unknown, ko: boolean) => {
   const raw = String(value ?? "").trim().toLowerCase();
   if (raw === "windows" || raw === "win" || raw === "win32" || raw.startsWith("windows ")) return "Windows";
@@ -336,7 +340,7 @@ export function Inspector({ session, inventory, ko, onRefresh, admin, row, onClo
         <div className="rc-sub">{osLabel(display.os, ko)} · {display.group?.label ?? l("Ungrouped", "그룹 없음")}</div>
         <div className="rc-badges">
           <span className={`rc-badge rc-${statusKey}`}>{statusText(display.reportState, display.reportSuspended, ko, outage)}</span>
-          <span className="rc-version">{display.version}</span>
+          <span className="rc-version">{versionLabel(display.version, display.lastReportAt, ko)}</span>
         </div>
       </header>
       <div className="rc-tabs-row">
@@ -398,7 +402,7 @@ export function Inspector({ session, inventory, ko, onRefresh, admin, row, onClo
               )}
             </section>
             {admin && record.reportControl && (
-              <section className="rc-review"><ReportReview control={record.reportControl} organizationId={session.organization.id} scopeRevision={session.scopeRevision} deviceName={record.name} onChanged={() => onChanged(false)} onConflict={() => onChanged(true)} onEnded={onRefresh} /></section>
+              <section className="rc-review"><ReportReview control={record.reportControl} organizationId={session.organization.id} scopeRevision={session.scopeRevision} deviceName={record.name} ko={ko} onChanged={() => onChanged(false)} onConflict={() => onChanged(true)} onEnded={onRefresh} /></section>
             )}
           </>
         )}

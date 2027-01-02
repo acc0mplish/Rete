@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
   canControlReports, dutyLabel, workspaceDuty,
@@ -15,7 +15,7 @@ import { ConsoleApiProvider } from "./consoleApi.tsx";
 import { ConsoleFrame } from "./ConsoleFrame.tsx";
 import { ConsoleAppearance } from "./ConsoleAppearance.tsx";
 import { browserKorean, CONSOLE_LANGUAGE_KEY } from "./FrameTools.tsx";
-import { Fleet } from "./Fleet.tsx";
+import { Fleet, type FleetContext } from "./Fleet.tsx";
 import { Operations } from "./Operations.tsx";
 import {
   EmployeeDesk, canAccessRoute, dutyRoleLabel, dutyTimeLimitLabel, dutyUntilMillis, isDutyExpired,
@@ -575,6 +575,29 @@ export function ConsoleRoot({
     expiryAt !== null && restrictedDuty !== null && isDutyExpired(restrictedDuty) ? expiryAt : null);
   const dutyExpired = expiryAt !== null && restrictedDuty !== null
     && (expiredFor === expiryAt || isDutyExpired(restrictedDuty));
+  const fleetKey = [
+    sessionRevision ?? "",
+    session.organization.id,
+    session.principal.id,
+    session.principal.role,
+    session.scopeRevision,
+    clientsAllowed ? "clients" : "no-clients",
+    restricted ? "restricted" : "full",
+    dutyState.kind === "restricted" ? `duty:${dutyState.duty.role}` : `duty:${dutyState.kind}`,
+  ].join("\u0000");
+  const fleetContextRef = useRef<{ readonly key: string; readonly context: FleetContext } | null>(null);
+  const fleetKeyRef = useRef(fleetKey);
+  fleetKeyRef.current = fleetKey;
+  const fleetReadyRef = useRef(Boolean(sessionRevision) && !dutyExpired);
+  fleetReadyRef.current = Boolean(sessionRevision) && !dutyExpired;
+  const handleFleetContext = useCallback((context: FleetContext) => {
+    if (!fleetReadyRef.current) return;
+    fleetContextRef.current = { key: fleetKeyRef.current, context };
+  }, []);
+  const handleFleetDiscard = useCallback(() => {
+    const stored = fleetContextRef.current;
+    if (stored && stored.key === fleetKeyRef.current) fleetContextRef.current = null;
+  }, []);
 
   useEffect(() => {
     if (expiryAt === null) return;
@@ -617,6 +640,13 @@ export function ConsoleRoot({
       document.removeEventListener("click", onClick);
     };
   }, [restricted]);
+
+  useEffect(() => {
+    const stored = fleetContextRef.current;
+    if (stored && (stored.key !== fleetKey || !sessionRevision || dutyExpired)) {
+      fleetContextRef.current = null;
+    }
+  }, [fleetKey, sessionRevision, dutyExpired]);
 
   const admin = canControlReports(session) && session.permissions.organization;
   const effectiveAdmin = restricted ? false : admin;
@@ -696,6 +726,10 @@ export function ConsoleRoot({
     }
     goDevices();
   };
+  const storedFleet = fleetContextRef.current;
+  const fleetRestore = storedFleet !== null && storedFleet.key === fleetKey && Boolean(sessionRevision) && !dutyExpired
+    ? storedFleet.context
+    : null;
 
   let body: ReactNode;
   if (restricted) {
@@ -715,12 +749,16 @@ export function ConsoleRoot({
       } else if (dutyState.kind === "restricted" && devicesMode === "fleet") {
         body = (
           <Fleet
+            key={fleetKey}
             session={session}
             inventory={inventory}
             ko={ko}
             onRefresh={onRefresh}
             admin={false}
             searchRequest={searchRequest}
+            restore={fleetRestore}
+            onContext={handleFleetContext}
+            onContextInvalidated={handleFleetDiscard}
           />
         );
       } else if (dutyState.kind === "restricted" && devicesMode === "summary") {
@@ -750,12 +788,16 @@ export function ConsoleRoot({
   } else if (route === "devices") {
     body = (
       <Fleet
+        key={fleetKey}
         session={session}
         inventory={inventory}
         ko={ko}
         onRefresh={onRefresh}
         admin={admin}
         searchRequest={searchRequest}
+        restore={fleetRestore}
+        onContext={handleFleetContext}
+        onContextInvalidated={handleFleetDiscard}
       />
     );
   } else if (usesShell) {

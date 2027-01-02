@@ -8,6 +8,7 @@
 .rc-sort:hover{color:var(--rp-text);background:color-mix(in srgb,var(--rp-text) 7%,transparent)}
 .rc-sort[data-active="true"]{color:var(--rp-text);background:color-mix(in srgb,var(--rp-blue) 15%,transparent)}
 .rc-arrow{font-size:11px;color:var(--rp-text)}
+.rc-arrow--idle{font-size:9px;line-height:1;color:var(--rp-muted);opacity:.55}
 .rc-sort:focus-visible,.rc-dev:focus-visible,.rc-cb:focus-visible,.rc-tile-open:focus-visible{outline:2px solid var(--rp-blue);outline-offset:2px;border-radius:4px}
 .rc-table{width:100%;max-width:100%;min-width:0;table-layout:fixed;border-collapse:separate;border-spacing:0}
 .rc-table th,.rc-table td{text-align:start;vertical-align:middle;padding:0 6px;overflow:hidden;min-width:0}
@@ -15,11 +16,16 @@
 .rc-table th:last-child,.rc-table td:last-child{padding-inline-end:16px}
 .rc-table thead th{position:sticky;top:0;z-index:2;height:44px;background:var(--rp-sidebar);color:var(--rp-muted);font-size:11px;font-weight:600;letter-spacing:.03em;text-transform:uppercase;border-bottom:1px solid var(--rp-line);white-space:nowrap}
 .rc-col-check{width:36px}
-.rc-col-group{width:66px}
-.rc-col-time{width:84px}
-.rc-col-version{width:52px}
+.rc-col-group{width:70px}
+.rc-col-time{width:104px}
+.rc-col-version{width:80px}
 .rc-col-status{width:120px}
 .rc-col-device{width:auto}
+.rc-table thead th .rc-sort{margin-inline:-2px;padding:5px 4px;gap:3px}
+.rc-table thead th .rc-col-device-head{display:inline-flex;align-items:center;gap:1px;max-width:100%;min-width:0;margin-inline:-2px;vertical-align:middle;white-space:nowrap}
+.rc-table thead th .rc-col-device-head .rc-sort{flex:0 0 auto;min-width:0;margin-inline:0;padding:5px 4px;gap:3px}
+.rc-table thead th .rc-col-device-head .rc-sort + .rc-sort{padding-inline:6px;border-inline-start:1px solid var(--rp-line)}
+.rc-table thead th .rc-col-device-head .rc-arrow{flex:0 0 auto}
 .rc-row{height:62px;background:transparent;cursor:pointer;transition:background-color .12s ease}
 .rc-row td{height:62px;border-bottom:1px solid var(--rp-line);color:var(--rp-text);font-size:12px}
 .rc-row:hover{background:color-mix(in srgb,var(--rp-text) 5%,transparent)}

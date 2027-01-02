@@ -107,7 +107,7 @@ function parseQuery(params, hasVersionTargets) {
       !validAssignmentGap(assignmentGap) ||
       (versionState !== null && (!hasVersionTargets || !versionStates.includes(versionState))) ||
       !validFeatureQuery(feature, featureStatus) ||
-      !['name', 'lastReportAt', 'version'].includes(sort) ||
+      !['name', 'lastReportAt', 'version', 'os', 'group', 'status'].includes(sort) ||
       !['asc', 'desc'].includes(direction) ||
       !/^(?:[1-9][0-9]?|100)$/.test(limit)) {
     fail(400, 'invalid-query')
@@ -131,15 +131,36 @@ function binaryCompare(left, right) {
   return 0
 }
 
+function sortValueFor(row, sort) {
+  switch (sort) {
+    case 'lastReportAt': return row.lastReportAt
+    case 'version': return row.version
+    case 'os': return row.os ?? 'unknown'
+    case 'group': return row.group?.label ?? null
+    case 'status': return row.reportState
+    default: return row.name
+  }
+}
+
+function sortValueMissing(row, sort) {
+  switch (sort) {
+    case 'lastReportAt': return (row.lastReportAt ?? null) === null
+    case 'version': return (row.os ?? 'unknown') === 'unknown'
+    case 'os': return (row.os ?? 'unknown') === 'unknown'
+    case 'group': return (row.group?.label ?? null) === null
+    default: return false
+  }
+}
+
 function compareRows(left, right, { sort, direction }) {
-  if (sort === 'lastReportAt' && (left.lastReportAt === null) !== (right.lastReportAt === null)) {
-    return left.lastReportAt === null ? 1 : -1
+  const leftMissing = sortValueMissing(left, sort)
+  const rightMissing = sortValueMissing(right, sort)
+  if (leftMissing !== rightMissing) return leftMissing ? 1 : -1
+  let order = 0
+  if (!leftMissing || sort === 'version') {
+    const compare = sort === 'lastReportAt' || sort === 'status' ? binaryCompare : collator.compare
+    order = compare(sortValueFor(left, sort), sortValueFor(right, sort))
   }
-  if (sort === 'version' && (left.os === 'unknown') !== (right.os === 'unknown')) {
-    return left.os === 'unknown' ? 1 : -1
-  }
-  const compare = sort === 'lastReportAt' ? binaryCompare : collator.compare
-  const order = compare(left[sort], right[sort])
   return order * (direction === 'asc' ? 1 : -1) || binaryCompare(left.id, right.id)
 }
 
@@ -196,7 +217,7 @@ export function createPageReader(rows, plannedAssets, outages, hasVersionTargets
     const previous = cursor === null ? null : readCursor(cursor, binding, now)
     const asOf = previous?.asOf ?? new Date(now).toISOString()
     const offset = previous?.offset ?? 0
-    const siteAndGroupRows = rows(allowed, asOf, admin).filter(row =>
+    const siteAndGroupRows = rows(allowed, asOf, admin, query.attention !== undefined).filter(row =>
       (query.site === null || row.site.id === query.site) &&
       (query.group === null || row.group?.id === query.group),
     )

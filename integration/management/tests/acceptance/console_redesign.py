@@ -18,6 +18,7 @@ def fleet(page):
 def verify_rows(page, expect, ids):
     panel = fleet(page)
     expect(panel).to_be_visible()
+    page.get_by_test_id("fleet-tab-all").click()
     for device_id in ids:
         row = panel.locator(f'[data-device-id="{device_id}"]').first
         expect(row).to_be_visible()
@@ -146,6 +147,7 @@ def check(browser, origin, output, expect):
     require(checked.value.ok, "focus session revalidation failed")
     blank.close()
     expect(admin.locator(".rete-portal")).to_be_visible()
+    admin.get_by_test_id("fleet-tab-all").click()
     expect(admin.get_by_role("heading", name=office_two).first).to_be_visible()
     expect(admin.get_by_role("heading", name=office_one)).to_have_count(0)
 
@@ -176,6 +178,7 @@ def check(browser, origin, output, expect):
     expect(fleet(second).locator('[data-device-id="pc2"]')).to_have_count(0)
     expect(fleet(second)).not_to_contain_text(DEVICES["pc2"])
 
+    admin.get_by_test_id("fleet-tab-all").click()
     previous = fleet(admin)
     expect(previous.locator('[data-device-id="pc2"]')).to_have_count(0)
     expect(previous.get_by_text(DEVICES["pc2"], exact=True)).to_have_count(0)

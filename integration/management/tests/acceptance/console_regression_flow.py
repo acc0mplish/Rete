@@ -56,6 +56,7 @@ def run_case(browser, origin, check, expect):
                 and session["principal"].get("role") == "admin",
                 "u1 must be the disposable admin m1")
         page.goto(origin + FLEET)
+        page.get_by_test_id("fleet-tab-all").click()
         expect(page.locator(ROWS)).to_have_count(EXPECTED_DEVICES)
         expect(page.locator(ROWS).first).to_be_visible()
         check(page, origin, expect)

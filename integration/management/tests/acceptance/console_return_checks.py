@@ -40,6 +40,7 @@ def _settings(page, expect, origin):
 def _devices(page, expect, origin):
     expect(page).to_have_url(origin + "/" + DEVICES)
     expect(page.locator(".rc-fleet")).to_be_visible()
+    page.get_by_test_id("fleet-tab-all").click()
     expect(page.locator('.rc-fleet-stage[aria-busy="false"] [data-device-id]').first).to_be_visible()
     _quiet(page)
 

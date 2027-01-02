@@ -10,12 +10,50 @@ import { Inspector } from "./Inspector.tsx";
 import "./fleet.css";
 
 const DEFAULT_FILTERS: ClientFilters = { q: "", status: null, site: null, group: null, os: null, sort: { by: "name", direction: "asc" } };
-type Props = { session: ManagementSession; inventory: Inventory<LiveInventoryRequest>; ko: boolean; onRefresh: () => void; admin: boolean; searchRequest: number };
+export type FleetView = "list" | "grid";
+export type FleetSelection = { readonly id: string; readonly generation: string };
+export type AttentionSupport = "unknown" | "supported" | "unsupported";
+export type FleetContext = {
+  readonly filters: ClientFilters;
+  readonly view: FleetView;
+  readonly hiddenColumns: readonly string[];
+  readonly cursor: string | null;
+  readonly cursorStack: readonly (string | null)[];
+  readonly selected: FleetSelection | null;
+  readonly attentionSupport?: AttentionSupport;
+};
+const normalizeAttentionSupport = (value: unknown): AttentionSupport =>
+  value === "supported" || value === "unsupported" ? value : "unknown";
+type Props = {
+  session: ManagementSession; inventory: Inventory<LiveInventoryRequest>; ko: boolean; onRefresh: () => void; admin: boolean; searchRequest: number;
+  restore?: FleetContext | null;
+  onContext?: (context: FleetContext) => void;
+  onContextInvalidated?: () => void;
+};
 type LoadError = "access" | "load" | "scope";
-type AttentionSupport = "unknown" | "supported" | "unsupported";
+type GridScrollSnapshot = {
+  readonly top: number;
+  readonly view: FleetView;
+  readonly cursor: string | null;
+  readonly cursorStack: readonly (string | null)[];
+  readonly query: string;
+  readonly scopeRevision: string;
+};
 const getNarrow = () => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(max-width: 1000px)").matches;
 const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
 const filtersEqual = (a: ClientFilters, b: ClientFilters) => (a.versionState ?? null) === (b.versionState ?? null) && (a.attention ?? null) === (b.attention ?? null) && a.q === b.q && a.status === b.status && a.site === b.site && a.group === b.group && a.os === b.os && a.sort.by === b.sort.by && a.sort.direction === b.sort.direction;
+const filterSignature = (filters: ClientFilters): string => JSON.stringify([
+  filters.q, filters.status, filters.site, filters.group, filters.os,
+  filters.sort.by, filters.sort.direction, filters.versionState ?? null, filters.attention ?? null,
+]) ?? "";
+const sameCursorStack = (a: readonly (string | null)[], b: readonly (string | null)[]): boolean =>
+  a.length === b.length && a.every((value, index) => value === b[index]);
+const scrollMatches = (
+  snapshot: GridScrollSnapshot, view: FleetView, cursor: string | null,
+  cursorStack: readonly (string | null)[], query: string, scopeRevision: string,
+): boolean =>
+  snapshot.view === view && snapshot.cursor === cursor && sameCursorStack(snapshot.cursorStack, cursorStack) &&
+  snapshot.query === query && snapshot.scopeRevision === scopeRevision;
 const hasAttentionMetadata = (page: ClientPage): boolean =>
   typeof page.attentionTotal === "number" && typeof page.attentionUnknown === "number";
 function queryFiltersFor(filters: ClientFilters, support: AttentionSupport): ClientFilters {
@@ -36,6 +74,23 @@ const hasEditVersion = (row: DeviceRow): boolean => {
   return (typeof version === "string" && version.trim() !== "") || (typeof version === "number" && Number.isFinite(version));
 };
 const rowSignature = (row: DeviceRow): string => JSON.stringify(row) ?? "";
+const rowGeneration = (row: DeviceRow): string => {
+  const generation = (row as unknown as { generation?: unknown }).generation;
+  if ((typeof generation === "string" && generation.trim() !== "") || (typeof generation === "number" && Number.isFinite(generation))) {
+    return `g:${String(generation)}`;
+  }
+  if (hasEditVersion(row)) return `v:${String(editVersionOf(row))}`;
+  const signature = rowSignature(row);
+  let left = 0x811c9dc5;
+  let right = 0x9e3779b9;
+  for (let index = 0; index < signature.length; index += 1) {
+    const code = signature.charCodeAt(index);
+    left = Math.imul(left ^ code, 0x01000193);
+    right = Math.imul(right ^ code, 0x85ebca6b);
+    right = (right << 13) | (right >>> 19);
+  }
+  return `s:${(left >>> 0).toString(36)}:${(right >>> 0).toString(36)}:${signature.length.toString(36)}`;
+};
 const errorStatus = (error: unknown): number | null => {
   if (typeof error === "object" && error !== null && "status" in error) {
     const status = (error as { status?: unknown }).status;
@@ -64,25 +119,32 @@ const isExpiredCursorError = (error: unknown): boolean => {
 function focusRow(root: HTMLElement | null, id: string): boolean {
   const escaped = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(id) : id.replace(/["\\]/g, "\\$&");
   const button = root?.querySelector<HTMLButtonElement>(`button[data-device-id="${escaped}"]`);
-  button?.focus();
+  button?.focus({ preventScroll: true });
   return Boolean(button);
 }
 
-export function Fleet({ session, inventory, ko, onRefresh, admin, searchRequest }: Props) {
+export function Fleet({ session, inventory, ko, onRefresh, admin, searchRequest, restore = null, onContext, onContextInvalidated }: Props) {
   const canList = session.permissions.clients;
   const hasInitialSearch = searchRequest > 0;
-  const [filters, setFilters] = useState<ClientFilters>(() => hasInitialSearch
-    ? { ...DEFAULT_FILTERS, attention: "summary", status: null, versionState: null }
-    : { ...DEFAULT_FILTERS, attention: "only" }); const [page, setPage] = useState<ClientPage | null>(null);
-  const [attentionSupport, setAttentionSupport] = useState<AttentionSupport>("unknown");
-  const attentionSupportRef = useRef<AttentionSupport>("unknown");
-  const initialAttentionProbeRef = useRef(true);
+  const initialRestoreRef = useRef<FleetContext | null>(hasInitialSearch ? null : (restore ?? null));
+  const initialRestore = initialRestoreRef.current;
+  const restoredAttentionSupport = normalizeAttentionSupport(initialRestore?.attentionSupport);
+  const [filters, setFilters] = useState<ClientFilters>(() => initialRestore
+    ? { ...DEFAULT_FILTERS, ...initialRestore.filters, sort: { ...DEFAULT_FILTERS.sort, ...initialRestore.filters.sort } }
+    : hasInitialSearch
+      ? { ...DEFAULT_FILTERS, attention: "summary", status: null, versionState: null }
+      : { ...DEFAULT_FILTERS, attention: "only" });
+  const [page, setPage] = useState<ClientPage | null>(null);
+  const [attentionSupport, setAttentionSupport] = useState<AttentionSupport>(restoredAttentionSupport);
+  const attentionSupportRef = useRef<AttentionSupport>(restoredAttentionSupport);
   const updateAttentionSupport = useCallback((support: AttentionSupport) => {
     attentionSupportRef.current = support;
     setAttentionSupport(current => current === support ? current : support);
   }, []);
-  const [view, setView] = useState<"list" | "grid">("list"); const [hiddenColumns, setHiddenColumns] = useState<string[]>([]);
-  const [cursor, setCursor] = useState<string | null>(null); const [cursorStack, setCursorStack] = useState<Array<string | null>>([]);
+  const [view, setView] = useState<FleetView>(() => initialRestore?.view === "grid" ? "grid" : "list");
+  const [hiddenColumns, setHiddenColumns] = useState<string[]>(() => initialRestore ? [...initialRestore.hiddenColumns] : []);
+  const [cursor, setCursor] = useState<string | null>(() => initialRestore?.cursor ?? null);
+  const [cursorStack, setCursorStack] = useState<Array<string | null>>(() => initialRestore ? [...initialRestore.cursorStack] : []);
   const [checked, setChecked] = useState<string[]>([]); const [selectedRow, setSelectedRow] = useState<DeviceRow | null>(null);
   const [selectionRevision, setSelectionRevision] = useState(0);
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
@@ -95,17 +157,29 @@ export function Fleet({ session, inventory, ko, onRefresh, admin, searchRequest 
   const rootRef = useRef<HTMLDivElement>(null); const panelRef = useRef<HTMLDivElement>(null); const openerRef = useRef<HTMLElement | null>(null);
   const dismissedRef = useRef(false); const requestSeq = useRef(0); const refreshRef = useRef(onRefresh);
   const pendingReselectRef = useRef<{ id: string; explicit: boolean } | null>(null);
+  const restoreSelectionRef = useRef<FleetSelection | null>(initialRestore?.selected ?? null);
+  const resultsSnapshotRef = useRef<GridScrollSnapshot | null>(null);
+  const onContextRef = useRef(onContext);
+  const onContextInvalidatedRef = useRef(onContextInvalidated);
   const reselectRef = useRef<AbortController | null>(null); const reselectSeq = useRef(0);
   const collectRef = useRef<AbortController | null>(null); const collectSeq = useRef(0);
   const skipNextListEffectRef = useRef(false);
+  const narrowRef = useRef(narrow);
   const scopeRevisionRef = useRef(session.scopeRevision);
+  const previousScopeRevisionRef = useRef(session.scopeRevision);
   const searchSeenRef = useRef(hasInitialSearch ? searchRequest : 0);
   refreshRef.current = onRefresh;
   scopeRevisionRef.current = session.scopeRevision;
+  narrowRef.current = narrow;
+  onContextRef.current = onContext;
+  onContextInvalidatedRef.current = onContextInvalidated;
   const selectedId = selectedRow?.id ?? null;
 
   const cancelReselect = useCallback(() => {
     reselectRef.current?.abort(); reselectRef.current = null; reselectSeq.current += 1;
+  }, []);
+  const invalidateContext = useCallback(() => {
+    onContextInvalidatedRef.current?.();
   }, []);
   const clearCollected = useCallback(() => {
     collectRef.current?.abort(); collectRef.current = null; collectSeq.current += 1;
@@ -113,7 +187,7 @@ export function Fleet({ session, inventory, ko, onRefresh, admin, searchRequest 
     setCollecting(false); setCollectError(null);
   }, []);
   const clearFleet = useCallback(() => {
-    requestSeq.current += 1; pendingReselectRef.current = null; cancelReselect();
+    requestSeq.current += 1; pendingReselectRef.current = null; restoreSelectionRef.current = null; resultsSnapshotRef.current = null; cancelReselect();
     setPage(null); setChecked([]); setSelectedRow(null); setHighlightedId(null); setExplicit(false); setConflict(false);
     clearCollected();
   }, [cancelReselect, clearCollected]);
@@ -124,11 +198,14 @@ export function Fleet({ session, inventory, ko, onRefresh, admin, searchRequest 
     refreshGuard.set(inventory, { scopeRevision: session.scopeRevision, at: now });
     refreshRef.current();
   }, [inventory, session.scopeRevision]);
-  const handleAccessFailure = useCallback(() => { clearFleet(); setError("access"); revalidateSession(); }, [clearFleet, revalidateSession]);
-  const handleStaleSession = useCallback(() => { clearFleet(); setError("scope"); revalidateSession(); }, [clearFleet, revalidateSession]);
+  const handleAccessFailure = useCallback(() => { invalidateContext(); clearFleet(); setError("access"); revalidateSession(); }, [clearFleet, invalidateContext, revalidateSession]);
+  const handleStaleSession = useCallback(() => { invalidateContext(); clearFleet(); setError("scope"); revalidateSession(); }, [clearFleet, invalidateContext, revalidateSession]);
 
-  const clearInspector = useCallback(() => { dismissedRef.current = true; setSelectedRow(null); setExplicit(false); }, []);
-  const resetForPage = useCallback(() => { setPage(null); setChecked([]); setSelectedRow(null); setHighlightedId(null); setExplicit(false); pendingReselectRef.current = null; setConflict(false); }, []);
+  const clearInspector = useCallback(() => { dismissedRef.current = true; openerRef.current = null; setSelectedRow(null); setExplicit(false); }, []);
+  const resetForPage = useCallback(() => {
+    setPage(null); setChecked([]); setSelectedRow(null); setHighlightedId(null); setExplicit(false);
+    pendingReselectRef.current = null; restoreSelectionRef.current = null; resultsSnapshotRef.current = null; setConflict(false);
+  }, []);
   const resetCursor = useCallback(() => { resetForPage(); skipNextListEffectRef.current = false; cancelReselect(); setCursor(null); setCursorStack([]); }, [resetForPage, cancelReselect]);
   const resetExpiredCursor = useCallback(() => {
     if (cursor === null) return;
@@ -137,9 +214,14 @@ export function Fleet({ session, inventory, ko, onRefresh, admin, searchRequest 
     setCursorStack([]);
   }, [cursor]);
   const closeInspector = useCallback(() => {
+    const opener = openerRef.current;
     const focusId = highlightedId;
     clearInspector();
-    if (focusId && !focusRow(rootRef.current, focusId)) openerRef.current?.focus();
+    if (opener && opener.isConnected && rootRef.current?.contains(opener) === true && panelRef.current?.contains(opener) !== true) {
+      opener.focus({ preventScroll: true });
+    } else if (focusId) {
+      focusRow(rootRef.current, focusId);
+    }
   }, [clearInspector, highlightedId]);
 
   useEffect(() => {
@@ -153,7 +235,11 @@ export function Fleet({ session, inventory, ko, onRefresh, admin, searchRequest 
   useEffect(() => () => cancelReselect(), [cancelReselect]);
 
   useEffect(() => {
+    if (previousScopeRevisionRef.current === session.scopeRevision) return;
+    previousScopeRevisionRef.current = session.scopeRevision;
     pendingReselectRef.current = null;
+    restoreSelectionRef.current = null;
+    resultsSnapshotRef.current = null;
     setHighlightedId(null);
   }, [session.scopeRevision]);
 
@@ -161,7 +247,9 @@ export function Fleet({ session, inventory, ko, onRefresh, admin, searchRequest 
     cancelReselect();
     if (!canList) {
       skipNextListEffectRef.current = false;
-      setLoading(false); setPage(null); setError(null); setChecked([]); setSelectedRow(null); setHighlightedId(null); setExplicit(false); pendingReselectRef.current = null;
+      invalidateContext();
+      setLoading(false); setPage(null); setError(null); setChecked([]); setSelectedRow(null); setHighlightedId(null); setExplicit(false);
+      pendingReselectRef.current = null; restoreSelectionRef.current = null; resultsSnapshotRef.current = null;
       return;
     }
     if (skipNextListEffectRef.current) {
@@ -192,28 +280,33 @@ export function Fleet({ session, inventory, ko, onRefresh, admin, searchRequest 
         }
         if (!res.ok) {
           const status = res.error.status;
-          if (status === 401) { resetExpiredCursor(); clearFleet(); revalidateSession(); setError("access"); return; }
-          if (status === 403) { resetExpiredCursor(); clearFleet(); revalidateSession(); setError("access"); return; }
+          if (status === 401) { invalidateContext(); resetExpiredCursor(); clearFleet(); revalidateSession(); setError("access"); return; }
+          if (status === 403) { invalidateContext(); resetExpiredCursor(); clearFleet(); revalidateSession(); setError("access"); return; }
           if (isExpiredCursorError(res.error) || (cursor !== null && status === 400 && res.error.code === "invalid-query")) { resetExpiredCursor(); clearFleet(); setError("load"); return; }
-          if (errorStatus(res.error) === 409 || isScopeError(res.error)) { resetExpiredCursor(); clearFleet(); revalidateSession(); setError("scope"); return; }
+          if (errorStatus(res.error) === 409 || isScopeError(res.error)) { invalidateContext(); resetExpiredCursor(); clearFleet(); revalidateSession(); setError("scope"); return; }
           clearFleet(); setError("load"); return;
         }
-        if (res.data.scopeRevision !== session.scopeRevision) { resetExpiredCursor(); clearFleet(); revalidateSession(); setError("scope"); return; }
+        if (res.data.scopeRevision !== session.scopeRevision) { invalidateContext(); resetExpiredCursor(); clearFleet(); revalidateSession(); setError("scope"); return; }
         const supported = hasAttentionMetadata(res.data);
         if (requestFilters.attention != null) updateAttentionSupport(supported ? "supported" : "unsupported");
-        if (supported && initialAttentionProbeRef.current && requestFilters.attention === "only" && res.data.attentionTotal === 0) {
-          initialAttentionProbeRef.current = false;
-          setFilters(prev => prev.attention === "only" ? { ...prev, attention: "summary" } : prev);
-          return;
+        const restoredSelection = restoreSelectionRef.current;
+        if (restoredSelection) {
+          restoreSelectionRef.current = null;
+          const match = res.data.items.find(row => row.id === restoredSelection.id && rowGeneration(row) === restoredSelection.generation);
+          if (match) {
+            dismissedRef.current = false;
+            setHighlightedId(match.id);
+            setExplicit(false);
+            if (!narrowRef.current) setSelectedRow(match);
+          }
         }
-        initialAttentionProbeRef.current = false;
         setPage(res.data);
       } catch {
         if (active && seq === requestSeq.current && !controller.signal.aborted) { clearFleet(); setError("load"); }
       } finally { if (active) setLoading(false); }
     })();
     return () => { active = false; controller.abort(); };
-  }, [canList, inventory, filters, cursor, session.scopeRevision, session.syncedAt, reloadTick, clearFleet, cancelReselect, revalidateSession, updateAttentionSupport, resetExpiredCursor]);
+  }, [canList, inventory, filters, cursor, session.scopeRevision, session.syncedAt, reloadTick, clearFleet, cancelReselect, revalidateSession, updateAttentionSupport, resetExpiredCursor, invalidateContext]);
 
   useEffect(() => {
     clearCollected();
@@ -277,6 +370,55 @@ export function Fleet({ session, inventory, ko, onRefresh, admin, searchRequest 
   }, [page, narrow, selectedId, selectedRow, highlightedId, explicit]);
 
   useEffect(() => {
+    const snapshot = resultsSnapshotRef.current;
+    if (!snapshot) return;
+    const query = filterSignature(filters);
+    if (view !== "grid" || narrow || !scrollMatches(snapshot, view, cursor, cursorStack, query, session.scopeRevision)) {
+      resultsSnapshotRef.current = null;
+      return;
+    }
+    const apply = (settle: boolean) => {
+      if (resultsSnapshotRef.current !== snapshot) return;
+      const results = rootRef.current?.querySelector<HTMLElement>(".rc-device-results");
+      if (results) results.scrollTop = snapshot.top;
+      if (settle && selectedId === null) resultsSnapshotRef.current = null;
+    };
+    if (typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") {
+      apply(true);
+      return;
+    }
+    apply(false);
+    let inner = 0;
+    const outer = window.requestAnimationFrame(() => {
+      inner = window.requestAnimationFrame(() => apply(true));
+    });
+    return () => {
+      window.cancelAnimationFrame(outer);
+      window.cancelAnimationFrame(inner);
+    };
+  }, [selectedId, narrow, view, cursor, cursorStack, filters, session.scopeRevision]);
+
+  useEffect(() => {
+    const report = onContextRef.current;
+    if (!report || !canList) return;
+    const validPage = page && page.scopeRevision === session.scopeRevision ? page : null;
+    if (!validPage && !error) return;
+    if (restoreSelectionRef.current !== null) return;
+    if (error === "access" || error === "scope") return;
+    const selectionId = highlightedId ?? selectedRow?.id ?? null;
+    const selectedItem = selectionId !== null ? (validPage?.items.find(item => item.id === selectionId) ?? null) : null;
+    report({
+      filters: { ...filters, sort: { ...filters.sort } },
+      view,
+      hiddenColumns: [...hiddenColumns],
+      cursor,
+      cursorStack: [...cursorStack],
+      selected: selectedItem ? { id: selectedItem.id, generation: rowGeneration(selectedItem) } : null,
+      attentionSupport,
+    });
+  }, [canList, error, page, selectedRow, highlightedId, filters, view, hiddenColumns, cursor, cursorStack, session.scopeRevision, attentionSupport]);
+
+  useEffect(() => {
     if (searchRequest <= 0) {
       if (searchSeenRef.current !== 0) searchSeenRef.current = 0;
       return;
@@ -295,7 +437,16 @@ export function Fleet({ session, inventory, ko, onRefresh, admin, searchRequest 
   useEffect(() => {
     if (!narrow || !selectedId || !explicit) return;
     const panel = panelRef.current; if (!panel) return;
-    if (!openerRef.current || !openerRef.current.isConnected) openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (!openerRef.current || !openerRef.current.isConnected) {
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && rootRef.current?.contains(active)) {
+        const owner = active.closest<HTMLElement>("[data-device-id]");
+        const ownerId = owner?.getAttribute("data-device-id") ?? null;
+        openerRef.current = ownerId === null || ownerId === selectedId ? active : null;
+      } else {
+        openerRef.current = null;
+      }
+    }
     const items = () => Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE));
     (items()[0] ?? panel).focus();
     const onKey = (event: KeyboardEvent) => {
@@ -311,6 +462,7 @@ export function Fleet({ session, inventory, ko, onRefresh, admin, searchRequest 
 
   const applyFilters = (next: ClientFilters) => {
     cancelReselect();
+    resultsSnapshotRef.current = null;
     if (filtersEqual(filters, next)) { skipNextListEffectRef.current = false; setConflict(false); setReloadTick(value => value + 1); return; }
     resetCursor(); setFilters(next);
   };
@@ -343,13 +495,13 @@ export function Fleet({ session, inventory, ko, onRefresh, admin, searchRequest 
         if (seq !== reselectSeq.current || controller.signal.aborted) return;
         if (!res.ok) {
           const status = res.error.status;
-          if (status === 401) { resetExpiredCursor(); clearFleet(); revalidateSession(); setError("access"); return; }
-          if (status === 403) { resetExpiredCursor(); clearFleet(); revalidateSession(); setError("access"); return; }
+          if (status === 401) { invalidateContext(); resetExpiredCursor(); clearFleet(); revalidateSession(); setError("access"); return; }
+          if (status === 403) { invalidateContext(); resetExpiredCursor(); clearFleet(); revalidateSession(); setError("access"); return; }
           if (isExpiredCursorError(res.error) || (cursor !== null && status === 400 && res.error.code === "invalid-query")) { resetExpiredCursor(); clearFleet(); setError("load"); return; }
-          if (errorStatus(res.error) === 409 || isScopeError(res.error)) { resetExpiredCursor(); clearFleet(); revalidateSession(); setError("scope"); return; }
+          if (errorStatus(res.error) === 409 || isScopeError(res.error)) { invalidateContext(); resetExpiredCursor(); clearFleet(); revalidateSession(); setError("scope"); return; }
           clearFleet(); setError("load"); return;
         }
-        if (res.data.scopeRevision !== session.scopeRevision) { resetExpiredCursor(); clearFleet(); revalidateSession(); setError("scope"); return; }
+        if (res.data.scopeRevision !== session.scopeRevision) { invalidateContext(); resetExpiredCursor(); clearFleet(); revalidateSession(); setError("scope"); return; }
         const supported = hasAttentionMetadata(res.data);
         if (requestFilters.attention != null) updateAttentionSupport(supported ? "supported" : "unsupported");
         const nextPage = res.data;
@@ -378,16 +530,38 @@ export function Fleet({ session, inventory, ko, onRefresh, admin, searchRequest 
   const selectRow = (row: DeviceRow) => {
     const loaded = page?.items.find(item => item.id === row.id) ?? row;
     const reselecting = selectedId === loaded.id;
+    if (!narrow && view === "grid") {
+      const results = rootRef.current?.querySelector<HTMLElement>(".rc-device-results");
+      resultsSnapshotRef.current = results ? {
+        top: results.scrollTop,
+        view,
+        cursor,
+        cursorStack: [...cursorStack],
+        query: filterSignature(filters),
+        scopeRevision: session.scopeRevision,
+      } : null;
+    } else {
+      resultsSnapshotRef.current = null;
+    }
     dismissedRef.current = false; pendingReselectRef.current = null; setConflict(false);
-    if (document.activeElement instanceof HTMLElement && rootRef.current?.contains(document.activeElement)) openerRef.current = document.activeElement;
+    if (document.activeElement instanceof HTMLElement && rootRef.current?.contains(document.activeElement)) {
+      const owner = document.activeElement.closest<HTMLElement>("[data-device-id]");
+      const ownerId = owner?.getAttribute("data-device-id") ?? null;
+      openerRef.current = ownerId === null || ownerId === loaded.id ? document.activeElement : null;
+    }
     setSelectedRow(loaded); setSelectionRevision(value => value + 1); setHighlightedId(loaded.id); setExplicit(true);
     if (reselecting) refreshCurrentPage();
     else cancelReselect();
   };
-  const retry = () => { skipNextListEffectRef.current = false; if (cursor !== null) resetCursor(); setReloadTick(value => value + 1); };
-  const refreshSession = () => { skipNextListEffectRef.current = false; if (cursor !== null) resetCursor(); pendingReselectRef.current = null; setConflict(false); revalidateSession(true); setReloadTick(value => value + 1); };
+  const retry = () => { skipNextListEffectRef.current = false; resultsSnapshotRef.current = null; if (cursor !== null) resetCursor(); setReloadTick(value => value + 1); };
+  const refreshSession = () => {
+    skipNextListEffectRef.current = false; resultsSnapshotRef.current = null;
+    if (cursor !== null) resetCursor();
+    pendingReselectRef.current = null; setConflict(false); revalidateSession(true); setReloadTick(value => value + 1);
+  };
   const changed = useCallback((rowId: string, wasExplicit: boolean, isConflict?: boolean) => {
     pendingReselectRef.current = { id: rowId, explicit: wasExplicit };
+    resultsSnapshotRef.current = null;
     cancelReselect();
     setCursor(null);
     setCursorStack([]);
@@ -399,7 +573,7 @@ export function Fleet({ session, inventory, ko, onRefresh, admin, searchRequest 
   const selectAllFiltered = async () => {
     if (!bulkReady || !page || collecting) return;
     const scopeAtStart = scopeRevisionRef.current;
-    if (page.scopeRevision !== scopeAtStart) { clearFleet(); setError("scope"); revalidateSession(); return; }
+    if (page.scopeRevision !== scopeAtStart) { invalidateContext(); clearFleet(); setError("scope"); revalidateSession(); return; }
     if (page.total > MAX_COLLECTED) { setCollectError("limit"); return; }
     clearCollected();
     const controller = new AbortController();
@@ -411,12 +585,12 @@ export function Fleet({ session, inventory, ko, onRefresh, admin, searchRequest 
       if (controller.signal.aborted || seq !== collectSeq.current) return;
       if (!res.ok) {
         const status = errorStatus(res.error);
-        if (status === 401) { clearFleet(); setError("access"); revalidateSession(); return; }
-        if (status === 403) { clearFleet(); setError("access"); revalidateSession(); return; }
-        if (status === 409 || isScopeError(res.error)) { clearFleet(); setError("scope"); revalidateSession(); return; }
+        if (status === 401) { invalidateContext(); clearFleet(); setError("access"); revalidateSession(); return; }
+        if (status === 403) { invalidateContext(); clearFleet(); setError("access"); revalidateSession(); return; }
+        if (status === 409 || isScopeError(res.error)) { invalidateContext(); clearFleet(); setError("scope"); revalidateSession(); return; }
         setCollectError("load"); return;
       }
-      if (page.scopeRevision !== scopeRevisionRef.current) { clearFleet(); setError("scope"); revalidateSession(); return; }
+      if (page.scopeRevision !== scopeRevisionRef.current) { invalidateContext(); clearFleet(); setError("scope"); revalidateSession(); return; }
       const rows = res.data;
       if (rows.length > MAX_COLLECTED) { setCollectError("limit"); return; }
       if (rows.length === 0 || rows.length !== page.total) { setCollectError("count"); return; }

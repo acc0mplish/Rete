@@ -28,9 +28,10 @@ def _wait(page, predicate, timeout_ms=5000):
 def check_reselection(page, origin, expect):
     page.set_viewport_size({"width": 1280, "height": 720})
     page.goto(origin + "/" + FLEET)
+    expect(page.locator(".rc-fleet-stage[aria-busy=false]")).to_be_visible()
+    page.get_by_test_id("fleet-tab-all").click()
     selected = page.locator('.rc-fleet tbody .rc-dev[aria-pressed="true"]')
     expect(selected.first).to_be_visible()
-    expect(page.locator(".rc-fleet-stage[aria-busy=false]")).to_be_visible()
     detail = page.locator(".rc-fleet-inspector .rc-inspector")
     expect(detail).to_be_visible()
     rows = page.locator(ROWS)

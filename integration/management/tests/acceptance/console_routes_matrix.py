@@ -1085,6 +1085,27 @@ def verify_device_scope(page, role):
     return False, "scoped-device-missing"
 
 
+def is_positive_device_case(role, route_name, mode):
+    return route_name == "devices" and role in ("admin", "viewer") and mode == "normal"
+
+
+def wait_fleet_stage_rows(page, timeout=8.0):
+    page.locator(".rc-fleet-stage [data-device-id]").first.wait_for(
+        state="visible", timeout=int(timeout * 1000)
+    )
+
+
+def select_all_devices(page, timeout=8.0):
+    tab = page.get_by_test_id("fleet-tab-all")
+    tab.wait_for(state="visible", timeout=int(timeout * 1000))
+    deadline = time.monotonic() + timeout
+    while not tab.is_enabled():
+        require(time.monotonic() < deadline, "fleet all-devices tab did not become enabled")
+        page.wait_for_timeout(50)
+    tab.scroll_into_view_if_needed()
+    tab.click()
+
+
 def verify_employee_scope(page, route_name, mode):
     allowed = route_name in EMPLOYEE_ROUTES
     deadline = time.monotonic() + 5.0
@@ -1970,6 +1991,8 @@ def run_case(page, origin, pattern, role, route_name, width, lang, theme, mode,
             page.reload(wait_until="load")
             wait_reloaded_shell(page, lang, theme)
             verify_session(page, role)
+        if is_positive_device_case(role, route_name, mode):
+            wait_fleet_stage_rows(page)
         ui = settle_route(page, signals, route_name, role, mode, case)
         overflow = read_overflow(page)
         overflow_ok = overflow_fits(overflow)
@@ -1998,6 +2021,8 @@ def run_case(page, origin, pattern, role, route_name, width, lang, theme, mode,
         if (mode == "normal" and route_name == "devices" and role != "employee"
                 and ui["portal"] and not ui["forbidden"] and not ui["unsupported"]
                 and not ui["errorVisible"]):
+            if is_positive_device_case(role, route_name, mode):
+                select_all_devices(page)
             device_ok, device_reason = verify_device_scope(page, role)
         require_console_origin(
             page, origin, f"case {role}/{route_name}/{width}/{lang}/{theme}/{mode}"

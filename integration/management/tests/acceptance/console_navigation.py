@@ -240,6 +240,7 @@ def check_narrow_detail(page, expect, origin):
     panel = fleet(page)
     expect(panel).to_be_visible()
     expect(page.locator(".rc-fleet.is-narrow")).to_be_visible()
+    page.get_by_test_id("fleet-tab-all").click()
     row = panel.locator('button[data-device-id="pc2"]').first
     expect(row).to_be_visible()
     expect(row).to_contain_text(DEVICES["pc2"])

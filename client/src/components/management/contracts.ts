@@ -150,6 +150,8 @@ export interface ManagementSession {
 }
 export interface DeviceRow {
   readonly id: DeviceId;
+  /** Active installation generation; present on list rows only for attention queries. */
+  readonly generation?: number;
   readonly name: string;
   readonly alias: string | null;
   readonly editVersion?: string;
@@ -797,7 +799,7 @@ export interface ClientFilters {
   readonly assignmentGap?: AssignmentGap | null;
   readonly attention?: AttentionMode | null;
   readonly sort: {
-    readonly by: "name" | "lastReportAt" | "version";
+    readonly by: "name" | "lastReportAt" | "version" | "os" | "group" | "status";
     readonly direction: "asc" | "desc";
   };
 }
