@@ -159,6 +159,15 @@
   font-weight: 700;
 }
 
+.rp-approval__pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
+
 .rp-approval__button {
   display: inline-flex;
   align-items: center;

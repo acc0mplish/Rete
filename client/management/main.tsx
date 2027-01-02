@@ -27,6 +27,61 @@ const UNAVAILABLE: InventoryError = { status: 503, code: "unavailable" };
 const MIN_EXPIRY_RECOVERY_MS = 1_000;
 type SessionDeadline = { deadline: number; expiryRecheck: boolean };
 type ConsoleSession = LoadState<ManagementSession> & { readonly sessionRevision?: string };
+// Structural Navigation API shapes: the DOM lib does not type `navigate`.
+type TraverseNavigateEvent = Event & {
+  readonly navigationType?: unknown;
+  readonly destination?: { readonly sameDocument?: unknown } | null;
+};
+type NavigateListener = (event: TraverseNavigateEvent) => void;
+type NavigateEventTarget = {
+  addEventListener(type: "navigate", listener: NavigateListener): void;
+  removeEventListener(type: "navigate", listener: NavigateListener): void;
+};
+type NavigationHost = Window & { readonly navigation?: unknown };
+type FocusCapture = {
+  readonly element: HTMLElement;
+  readonly revision: string;
+  readonly scopeRevision: string;
+  readonly hash: string;
+  competed: boolean;
+  release: () => void;
+};
+type HistoryStateRecord = Record<string, unknown>;
+const HISTORY_MARKER = "__reteManagementConsoleEntry";
+const HISTORY_MARKER_VALUE = "owned";
+
+function plainHistoryState(state: unknown): HistoryStateRecord | null {
+  if (state === null) return {};
+  if (typeof state !== "object" || Array.isArray(state)) return null;
+  const prototype = Object.getPrototypeOf(state);
+  return prototype === Object.prototype || prototype === null ? state as HistoryStateRecord : null;
+}
+
+function hasHistoryMarker(state: unknown): boolean {
+  if (state === null || typeof state !== "object" || Array.isArray(state)) return false;
+  return Object.hasOwn(state, HISTORY_MARKER) &&
+    (state as HistoryStateRecord)[HISTORY_MARKER] === HISTORY_MARKER_VALUE;
+}
+
+function mergeHistoryMarker(state: unknown): HistoryStateRecord | null {
+  const plain = plainHistoryState(state);
+  if (!plain) return null;
+  return { ...plain, [HISTORY_MARKER]: HISTORY_MARKER_VALUE };
+}
+
+function canRestoreFocus(element: HTMLElement): boolean {
+  if (!element.isConnected) return false;
+  if (element.matches(":disabled") || element.getAttribute("aria-disabled") === "true") return false;
+  if (element.closest("[inert], [hidden]")) return false;
+  const view = element.ownerDocument.defaultView;
+  if (view) {
+    const style = view.getComputedStyle(element);
+    if (style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse") return false;
+  }
+  // Layout-less environments report no rects for any element; elsewhere require one.
+  const hasLayout = element.ownerDocument.documentElement.getClientRects().length > 0;
+  return !hasLayout || element.getClientRects().length > 0;
+}
 
 // /me is JSON. Object key order is immaterial, but list order and all metadata matter.
 function samePayload(left: unknown, right: unknown): boolean {
@@ -61,9 +116,43 @@ function Console() {
   const expiryRecheckPending = useRef(false);
   const refreshQueued = useRef(false);
   const recoveryReturnChecked = useRef(false);
+  const focusCapture = useRef<FocusCapture | null>(null);
+  const checkingRef = useRef<"blocking" | "background" | null>("blocking");
   // Capture the entry location before the shell renders and normalizes an empty hash.
   const enteredAtRoot = useRef(atRecoveryRoot());
   const channel = useRef<ReturnType<typeof openSessionChannel> | null>(null);
+
+  const clearFocusCapture = () => {
+    const capture = focusCapture.current;
+    if (!capture) return;
+    capture.release();
+    focusCapture.current = null;
+  };
+
+  const captureFocus = () => {
+    if (focusCapture.current || pendingLogout.current || logoutAttempt.current) return;
+    const currentIdentity = identity.current;
+    if (!currentIdentity || document.visibilityState !== "visible" || !activeRef.current) return;
+    const activeElement = document.activeElement;
+    if (!(activeElement instanceof HTMLElement) || activeElement === document.body ||
+      activeElement === document.documentElement || !canRestoreFocus(activeElement)) return;
+    const capture: FocusCapture = {
+      element: activeElement,
+      revision: currentIdentity.revision,
+      scopeRevision: currentIdentity.scopeRevision,
+      hash: window.location.hash,
+      competed: false,
+      release: () => undefined,
+    };
+    const onFocusIn = (event: FocusEvent) => {
+      const target = event.target;
+      if (target === capture.element || target === document.body || target === document.documentElement) return;
+      capture.competed = true;
+    };
+    document.addEventListener("focusin", onFocusIn, true);
+    capture.release = () => document.removeEventListener("focusin", onFocusIn, true);
+    focusCapture.current = capture;
+  };
 
   const check = useCallback(async (
     mode: "refresh" | "initial" | "retry", background = false, expiryRecheck = false,
@@ -85,7 +174,12 @@ function Console() {
     setExpiryWarning(false);
     // A focus event may supersede a manual refresh, but must not reopen its panels.
     const preserve = background && !target && identity.current !== null;
-    setChecking(previous => preserve && previous !== "blocking" ? "background" : "blocking");
+    const previousChecking = checkingRef.current;
+    const nextChecking = preserve && previousChecking !== "blocking" ? "background" : "blocking";
+    if (nextChecking === "background" && previousChecking !== "background") captureFocus();
+    if (nextChecking !== "background") clearFocusCapture();
+    checkingRef.current = nextChecking;
+    setChecking(nextChecking);
 
     const read = async (): Promise<Awaited<ReturnType<typeof readConsoleSession>> & { deadline?: number }> => {
       try {
@@ -167,6 +261,7 @@ function Console() {
         setSession({ kind: "error", error });
       }
     }
+    checkingRef.current = null;
     setChecking(null);
     if (reopenExport) exportGate.reset();
   }, [exportGate]);
@@ -203,6 +298,7 @@ function Console() {
     const hide = () => {
       activeRef.current = false;
       exportGate.invalidate();
+      clearFocusCapture();
       flushSync(() => {
         setActive(false);
         setSessionDeadline(null);
@@ -223,10 +319,143 @@ function Console() {
     const onPageShow = (event: PageTransitionEvent) => {
       if (event.persisted) revalidate();
     };
+    // Same-document back/forward restores a protected route with no focus or /me
+    // until the interval fires. Revalidate synchronously from the navigate event
+    // so the background gate hides and inerts the restored route before reveal.
+    const onNavigate: NavigateListener = (event) => {
+      if (event.navigationType !== "traverse" || event.destination?.sameDocument !== true) return;
+      revalidate();
+    };
+    const navigation = (window as unknown as NavigationHost).navigation;
+    const navigationTarget: NavigateEventTarget | null =
+      typeof navigation === "object" && navigation !== null &&
+      typeof (navigation as { addEventListener?: unknown }).addEventListener === "function"
+        ? navigation as unknown as NavigateEventTarget : null;
+    let fallbackCleanup: (() => void) | null = null;
     window.addEventListener("focus", revalidate);
     window.addEventListener("pagehide", hide);
     window.addEventListener("pageshow", onPageShow);
     document.addEventListener("visibilitychange", revalidate);
+    if (navigationTarget !== null) {
+      navigationTarget.addEventListener("navigate", onNavigate);
+    } else {
+      // Without Navigation API, tag app-owned history entries so popstate to a
+      // tagged entry is a traversal. A fresh hash entry is untagged when its
+      // popstate arrives, so suppress that popstate only when provably new (a
+      // same-document hash link click or a history length increase) and tag it
+      // immediately. Ambiguous untagged traversal fails safe and revalidates.
+      const browserHistory = window.history;
+      const rawReplaceState = browserHistory.replaceState;
+      const rawPushState = browserHistory.pushState;
+      const replaceWasOwn = Object.hasOwn(browserHistory, "replaceState");
+      const pushWasOwn = Object.hasOwn(browserHistory, "pushState");
+      let knownLength = browserHistory.length;
+      let hashClickIntent: string | null = null;
+      let settleClick: ((clickEvent: Event) => void) | null = null;
+      const clearSettleClick = () => {
+        if (settleClick === null) return;
+        window.removeEventListener("click", settleClick);
+        settleClick = null;
+      };
+      const tagCurrentEntry = () => {
+        knownLength = browserHistory.length;
+        if (hasHistoryMarker(browserHistory.state)) return;
+        const merged = mergeHistoryMarker(browserHistory.state);
+        if (merged === null) return;
+        rawReplaceState.call(browserHistory, merged, "", window.location.href);
+      };
+      const wrappedReplaceState: History["replaceState"] = (data, unused, url) => {
+        let next: unknown = data;
+        if (hasHistoryMarker(browserHistory.state) && !hasHistoryMarker(data)) {
+          const merged = mergeHistoryMarker(data);
+          if (merged !== null) next = merged;
+        }
+        if (url === undefined) rawReplaceState.call(browserHistory, next, unused);
+        else rawReplaceState.call(browserHistory, next, unused, url);
+      };
+      const wrappedPushState: History["pushState"] = (data, unused, url) => {
+        if (url === undefined) rawPushState.call(browserHistory, data, unused);
+        else rawPushState.call(browserHistory, data, unused, url);
+        tagCurrentEntry();
+      };
+      // A plain same-document hash link click is a new entry, never a traversal.
+      const onHashLinkClick = (event: MouseEvent) => {
+        clearSettleClick();
+        hashClickIntent = null;
+        if (event.defaultPrevented || event.button !== 0 ||
+            event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        const target = event.target;
+        const anchor = target instanceof Element ? target.closest("a[href]") : null;
+        if (!(anchor instanceof HTMLAnchorElement) || anchor.hasAttribute("download")) return;
+        const anchorTarget = anchor.getAttribute("target");
+        if (anchorTarget !== null && anchorTarget !== "" && anchorTarget !== "_self") return;
+        let url: URL;
+        try {
+          url = new URL(anchor.href, window.location.href);
+        } catch {
+          return;
+        }
+        if (url.origin !== window.location.origin ||
+            url.pathname !== window.location.pathname || url.search !== window.location.search ||
+            url.hash === window.location.hash) return;
+        hashClickIntent = url.hash;
+        const settle = (clickEvent: Event) => {
+          clearSettleClick();
+          if (clickEvent === event && event.defaultPrevented) hashClickIntent = null;
+        };
+        settleClick = settle;
+        window.addEventListener("click", settle);
+      };
+      const onPopState = () => {
+        const state = browserHistory.state;
+        if (hasHistoryMarker(state)) {
+          hashClickIntent = null;
+          knownLength = browserHistory.length;
+          revalidate();
+          return;
+        }
+        if (plainHistoryState(state) !== null) {
+          const intent = hashClickIntent;
+          hashClickIntent = null;
+          const pushed = browserHistory.length > knownLength;
+          if (pushed || (intent !== null && window.location.hash === intent)) {
+            tagCurrentEntry();
+            return;
+          }
+          tagCurrentEntry();
+          revalidate();
+          return;
+        }
+        hashClickIntent = null;
+        knownLength = browserHistory.length;
+        revalidate();
+      };
+      const onHashChange = () => {
+        hashClickIntent = null;
+        tagCurrentEntry();
+      };
+      browserHistory.replaceState = wrappedReplaceState;
+      browserHistory.pushState = wrappedPushState;
+      window.addEventListener("click", onHashLinkClick, true);
+      window.addEventListener("popstate", onPopState);
+      window.addEventListener("hashchange", onHashChange);
+      tagCurrentEntry();
+      fallbackCleanup = () => {
+        clearSettleClick();
+        hashClickIntent = null;
+        window.removeEventListener("click", onHashLinkClick, true);
+        window.removeEventListener("popstate", onPopState);
+        window.removeEventListener("hashchange", onHashChange);
+        if (browserHistory.replaceState === wrappedReplaceState) {
+          if (replaceWasOwn) browserHistory.replaceState = rawReplaceState;
+          else Reflect.deleteProperty(browserHistory, "replaceState");
+        }
+        if (browserHistory.pushState === wrappedPushState) {
+          if (pushWasOwn) browserHistory.pushState = rawPushState;
+          else Reflect.deleteProperty(browserHistory, "pushState");
+        }
+      };
+    }
     const interval = window.setInterval(revalidate, 60_000);
     channel.current = openSessionChannel(revalidate);
     channel.current.send("sign-in");
@@ -240,11 +469,41 @@ function Console() {
       window.removeEventListener("pagehide", hide);
       window.removeEventListener("pageshow", onPageShow);
       document.removeEventListener("visibilitychange", revalidate);
+      if (navigationTarget !== null) navigationTarget.removeEventListener("navigate", onNavigate);
+      else fallbackCleanup?.();
+      clearFocusCapture();
       window.clearInterval(interval);
       channel.current?.close();
       channel.current = null;
     };
   }, [check, exportGate]);
+
+  useLayoutEffect(() => {
+    const capture = focusCapture.current;
+    if (!capture || checking !== null) return;
+    if (!active) {
+      clearFocusCapture();
+      return;
+    }
+    const currentIdentity = identity.current;
+    const activeElement = document.activeElement;
+    const noCompetingFocus = activeElement === null || activeElement === document.body ||
+      activeElement === document.documentElement || activeElement === capture.element;
+    const restorable = !capture.competed && noCompetingFocus &&
+      document.visibilityState === "visible" && activeRef.current &&
+      !logoutAttempt.current && !pendingLogout.current && !logoutFailed &&
+      session.kind === "ready" && currentIdentity !== null &&
+      currentIdentity.revision === capture.revision &&
+      currentIdentity.scopeRevision === capture.scopeRevision &&
+      session.sessionRevision === capture.revision &&
+      session.data.scopeRevision === capture.scopeRevision &&
+      window.location.hash === capture.hash &&
+      canRestoreFocus(capture.element);
+    clearFocusCapture();
+    if (restorable && document.activeElement !== capture.element) {
+      capture.element.focus({ preventScroll: true });
+    }
+  }, [active, checking, logoutFailed, session]);
 
   useEffect(() => {
     if (typeof __RETE_MANAGEMENT_RECOVERY__ !== "boolean" || !__RETE_MANAGEMENT_RECOVERY__) return;

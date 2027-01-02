@@ -17,7 +17,7 @@ export type EmployeeDuty = {
 
 export type SessionDuty =
   | { readonly kind: "none" }
-  | { readonly kind: "restricted"; readonly duty: EmployeeDuty }
+  | { readonly kind: "restricted"; readonly duty: EmployeeDuty; readonly clients?: boolean }
   | { readonly kind: "invalid" };
 
 export type RestrictedDevicesMode = "employee" | "fleet" | "summary" | "forbidden";
@@ -81,7 +81,10 @@ export function parseSessionDuty(session: ManagementSession): SessionDuty {
   const raw = record.duty;
   if (raw === undefined) return { kind: "none" };
   const duty = parseDuty(raw);
-  return duty === null ? { kind: "invalid" } : { kind: "restricted", duty };
+  if (duty === null) return { kind: "invalid" };
+  const permissions = record.permissions;
+  const clients = isRecord(permissions) && permissions.clients === true;
+  return { kind: "restricted", duty, clients };
 }
 
 export function hasDutyGrant(duty: EmployeeDuty, grant: string): boolean {
@@ -102,25 +105,28 @@ export function isDutyExpired(duty: EmployeeDuty, now = Date.now()): boolean {
   return untilMs !== null && now >= untilMs;
 }
 
-export function restrictedDevicesMode(state: SessionDuty): RestrictedDevicesMode {
+export function restrictedDevicesMode(state: SessionDuty, clientsAllowed?: boolean): RestrictedDevicesMode {
   if (state.kind !== "restricted") return "forbidden";
   const { duty } = state;
   if (duty.role === "employee") return "employee";
   if (duty.role === "delegate") return hasDutyGrant(duty, "reports") ? "fleet" : "summary";
-  return hasDutyGrant(duty, "reports") ? "fleet" : "forbidden";
+  const clients = clientsAllowed ?? (state.clients === true);
+  return hasDutyGrant(duty, "reports") || clients ? "fleet" : "forbidden";
 }
 
-export function canAccessRoute(state: SessionDuty, route: string): boolean {
+export function canAccessRoute(state: SessionDuty, route: string, clientsAllowed?: boolean): boolean {
   if (state.kind === "none") return true;
   if (state.kind === "invalid") return route === "settings";
   if (route === "settings") return true;
   const { duty } = state;
   if (duty.role === "employee") return route === "devices";
+  const canReachSupport = !duty.pendingRevocation && hasDutyGrant(duty, "support");
   if (duty.role === "delegate") {
-    return route === "devices" || (route === "support" && hasDutyGrant(duty, "support"));
+    return route === "devices" || (route === "support" && canReachSupport);
   }
-  return (route === "devices" && hasDutyGrant(duty, "reports")) ||
-    (route === "support" && hasDutyGrant(duty, "support"));
+  const clients = clientsAllowed ?? (state.clients === true);
+  return (route === "devices" && (hasDutyGrant(duty, "reports") || clients)) ||
+    (route === "support" && canReachSupport);
 }
 
 function parseEmployeeDevice(value: unknown): EmployeeDevice | null {
@@ -228,7 +234,7 @@ function formatReportTime(value: string | null, ko: boolean): string {
   }
 }
 
-function roleLabel(role: EmployeeDutyRole, ko: boolean): string {
+export function dutyRoleLabel(role: EmployeeDutyRole, ko: boolean): string {
   const labels = ROLE_LABELS[role];
   return ko ? labels[1] : labels[0];
 }
@@ -237,6 +243,15 @@ function reportStateLabel(state: string, ko: boolean): string {
   const normalized = state.trim().toLowerCase();
   if (normalized.length === 0) return text(ko, "Report state unavailable", "보고 상태 확인 불가");
   switch (normalized) {
+    case "normal":
+      return text(ko, "Normal", "정상");
+    case "delayed":
+    case "delay":
+      return text(ko, "Delayed", "지연");
+    case "long-unreported":
+    case "long_unreported":
+    case "longunreported":
+      return text(ko, "Long unreported", "장기 미보고");
     case "reported":
     case "reporting":
       return text(ko, "Reported", "보고됨");
@@ -294,6 +309,10 @@ function timeLimitLabel(untilMs: number | null, expired: boolean, ko: boolean): 
   if (untilMs === null) return text(ko, "No time limit", "시간 제한 없음");
   if (expired) return text(ko, `Expired · ${formatDateTime(untilMs, ko)}`, `만료됨 · ${formatDateTime(untilMs, ko)}`);
   return text(ko, `Until ${formatDateTime(untilMs, ko)}`, `${formatDateTime(untilMs, ko)}까지`);
+}
+
+export function dutyTimeLimitLabel(duty: EmployeeDuty, ko: boolean): string {
+  return timeLimitLabel(dutyUntilMillis(duty), isDutyExpired(duty), ko);
 }
 
 export type EmployeeDeskProps = {
@@ -496,7 +515,7 @@ export function EmployeeDesk({
   };
 
   const limitText = timeLimitLabel(untilMs, expired, ko);
-  const roleText = roleLabel(duty.role, ko);
+  const roleText = dutyRoleLabel(duty.role, ko);
   const title = isEmployee
     ? text(ko, "My devices", "내 담당 기기")
     : text(ko, "Assigned work summary", "배정된 업무 요약");
@@ -725,6 +744,11 @@ export function EmployeeDesk({
               <dd>{duty.pendingRevocation ? text(ko, "Pending", "대기 중") : text(ko, "Not pending", "대기 중 아님")}</dd>
             </div>
           </dl>
+          {duty.pendingRevocation && (
+            <p className="rc-employee-desk__muted" data-testid="employee-summary-pending">
+              {text(ko, "Revocation is pending. Access may change or end soon, and assigned views such as support tickets can be restricted until it completes.", "권한 해제가 대기 중입니다. 접근 범위가 곧 변경되거나 종료될 수 있으며, 지원 티켓 등 배정된 화면은 해제가 완료될 때까지 제한될 수 있습니다.")}
+            </p>
+          )}
         </section>
       )}
     </section>

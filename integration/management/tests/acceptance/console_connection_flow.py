@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Disposable local console connection approval and handoff workflow regression."""
-import argparse, json, time, traceback
+import argparse, json, math, re, time, traceback
 from pathlib import Path
+from urllib.parse import urlparse
 from check import require, sign_in, spki_pin, wait_for_console
 from console_device import bootstrap, console_action, device_post, CONSOLE
 
@@ -9,6 +10,20 @@ ORIGIN = "https://console.localhost:30443"
 ISSUER = "https://localhost:30449"
 CALLBACK = ORIGIN + "/auth/callback"
 OWNER, OTHER = "m1", "m3"
+LOCALE_COPY = {
+    "en": {
+        "required": "Fresh admin verification required.",
+        "expired": "Verification expired. Fresh sign-in required.",
+        "fresh": re.compile(r"^Verified · (?:\d+:\d{2}|\d+s) left$"),
+        "sign_in_again": "Sign in again",
+    },
+    "ko": {
+        "required": "새 관리자 인증이 필요합니다.",
+        "expired": "인증이 만료되었습니다. 새 인증이 필요합니다.",
+        "fresh": re.compile(r"^인증 확인됨 · 만료까지 (?:\d+:\d{2}|\d+s) 남음$"),
+        "sign_in_again": "다시 로그인",
+    },
+}
 
 
 def check(browser, config_path, config, expect):
@@ -122,11 +137,24 @@ def check(browser, config_path, config, expect):
         t("terminal-search").fill("Office-One")
         t("terminal-star-pc1").click()
         expect(t("terminal-star-pc1").first).to_have_attribute("aria-pressed", "true")
-        for n in (2, 4, 1):
+        empty_counts = []
+        for n in (2, 4, 1, 4):
             t("terminal-layout-" + str(n)).click()
             expect(p.locator(".rc-term__pane")).to_have_count(n)
+            empty_panes = p.locator('.rc-term__pane[data-empty="true"]')
+            expect(empty_panes).to_have_count(n)
+            empty_counts.append(empty_panes.count())
+        require(empty_counts == [2, 4, 1, 4],
+                "pre-assignment layout did not record all panes empty")
+        pane3 = t("terminal-pane-3")
+        expect(pane3).to_be_visible()
+        pane3.click()
+        expect(pane3).to_have_attribute("data-active", "true")
         t("terminal-host-pc1").first.click()
-        panel = t("connection-panel")
+        expect(pane3).to_have_attribute("data-empty", "false")
+        expect(p.locator('.rc-term__pane[data-empty="true"]')).to_have_count(3)
+        expect(p.locator('.rc-term__pane[data-empty="false"]')).to_have_count(1)
+        panel = pane3.get_by_test_id("connection-panel")
         expect(panel).to_be_visible()
         panel.locator("li button").first.click()
         expect(t("connection-confirm-request")).to_be_enabled()
@@ -209,6 +237,63 @@ def check(browser, config_path, config, expect):
         require(api("connection.status", q)["state"] == "pending",
                 "connection request is not pending after retry")
         require(api("shell.read")["badges"].get("approval") == 0, "approval badge changed")
+
+        layout_events = []
+        def record_layout_request(request):
+            if request.method != "POST" or not request.url.endswith("/api/management/console"):
+                return
+            try:
+                payload = request.post_data_json
+            except Exception:
+                return
+            if not isinstance(payload, dict):
+                return
+            action = payload.get("action")
+            if action in ("connection.request", "connection.cancel",
+                          "connection.release", "connection.open"):
+                layout_events.append(action)
+
+        p.on("request", record_layout_request)
+        try:
+            t("terminal-layout-1").click()
+            expect(p.locator(".rc-term__pane:visible")).to_have_count(1)
+            expect(p.locator('.rc-term__pane[data-empty="false"]:visible')).to_have_count(0)
+            expect(p.locator('.rc-term__pane[data-empty="true"]:visible')).to_have_count(1)
+            expect(pane3).to_be_hidden()
+            p.wait_for_timeout(450)
+            require("connection.cancel" not in layout_events and "connection.release" not in layout_events,
+                    "layout shrink attempted connection.cancel or connection.release")
+            require(not layout_events,
+                    "layout shrink attempted an additional connection control request")
+            own = api("approval.list")
+            require(len(own["items"]) == 1 and own["items"][0]["own"] is True
+                    and own["items"][0]["requestId"] == q["requestId"],
+                    "layout shrink lost or replaced the single own approval request")
+            require(api("connection.status", q)["state"] == "pending",
+                    "layout shrink did not keep the connection pending")
+            t("terminal-layout-4").click()
+            expect(p.locator(".rc-term__pane")).to_have_count(4)
+            expect(p.locator('.rc-term__pane[data-empty="true"]')).to_have_count(3)
+            expect(p.locator('.rc-term__pane[data-empty="false"]')).to_have_count(1)
+            pane3 = t("terminal-pane-3")
+            expect(pane3).to_have_attribute("data-empty", "false")
+            expect(pane3.get_by_test_id("connection-request")).to_be_visible()
+            expect(t("connection-request")).to_have_count(1)
+            p.wait_for_timeout(450)
+            require("connection.cancel" not in layout_events and "connection.release" not in layout_events,
+                    "layout restore attempted connection.cancel or connection.release")
+            require(not layout_events,
+                    "layout restore attempted an additional connection control request")
+            own = api("approval.list")
+            require(len(own["items"]) == 1 and own["items"][0]["own"] is True
+                    and own["items"][0]["requestId"] == q["requestId"],
+                    "layout restore changed the single own approval request")
+            require(api("connection.status", q)["state"] == "pending",
+                    "layout restore did not keep the connection pending")
+            require(api("shell.read")["badges"].get("approval") == 0,
+                    "approval badge changed after layout restore")
+        finally:
+            p.remove_listener("request", record_layout_request)
 
         console_action(reader, viewer_state, "approval.list", {}, 403)
         _, approver_state = bootstrap(v)
@@ -426,6 +511,168 @@ def check(browser, config_path, config, expect):
         require(p.evaluate("() => window.__reteExternalOpens || 0") == 0,
                 "controller opened a window outside the local origins")
         require(not external, "console attempted a request outside the local origins")
+
+        # #202: fresh MFA auth returns only to the fixed approval route and refetches its data.
+        approval_url = ORIGIN + "/#/console/approval"
+        fresh_page = guarded(browser.new_context()).new_page()
+        sign_in(fresh_page, ORIGIN, "u1")
+        expect(fresh_page.locator(".rete-portal")).to_be_visible()
+        fresh_user, _ = bootstrap(fresh_page)
+        require(fresh_user["principal"]["id"] == OWNER, "fresh u1 session is not local admin m1")
+
+        approval_responses = []
+        def record_approval_response(response):
+            try:
+                if not response.url.endswith("/api/management/console"):
+                    return
+                payload = response.request.post_data_json
+            except Exception:
+                return
+            if isinstance(payload, dict) and payload.get("action") == "approval.list":
+                approval_responses.append(response)
+
+        def wait_approval_response(label):
+            deadline = time.monotonic() + 8.0
+            while not approval_responses and time.monotonic() < deadline:
+                fresh_page.wait_for_timeout(100)
+            require(approval_responses, f"{label} did not issue approval.list")
+            response = approval_responses[-1]
+            require(response.status == 200, f"{label} HTTP {response.status} (expected 200)")
+            try:
+                body = response.json()
+            except Exception as exc:
+                raise RuntimeError(f"{label} response is unreadable") from exc
+            require(
+                isinstance(body, dict)
+                and set(body) == {"scopeRevision", "data"}
+                and isinstance(body.get("scopeRevision"), str)
+                and isinstance(body.get("data"), dict)
+                and isinstance(body["data"].get("items"), list),
+                f"{label} returned unexpected data",
+            )
+            return body["data"]
+
+        fresh_page.on("response", record_approval_response)
+        try:
+            fresh_page.goto(approval_url)
+            approval_root = fresh_page.locator(".rp-approval")
+            expect(approval_root).to_be_visible(timeout=15000)
+            initial_data = wait_approval_response("initial approval.list")
+            require(initial_data.get("verified") is False,
+                    "approval page was unexpectedly verified before fresh sign-in")
+            initial_now = initial_data.get("now")
+            require(
+                isinstance(initial_now, (int, float))
+                and not isinstance(initial_now, bool)
+                and math.isfinite(initial_now),
+                "initial approval.list now is not finite",
+            )
+            initial_expires = initial_data.get("expiresAt")
+            initial_expired = (
+                isinstance(initial_expires, (int, float))
+                and not isinstance(initial_expires, bool)
+                and math.isfinite(initial_expires)
+                and initial_expires <= initial_now
+            )
+            initial_lang = fresh_page.locator("html").get_attribute("lang")
+            require(initial_lang in LOCALE_COPY, "initial approval page html lang is not ko or en")
+            initial_copy = LOCALE_COPY[initial_lang]
+            status = approval_root.locator(".rp-approval__status")
+            expect(status).to_be_visible()
+            expect(status).to_have_attribute("data-state", "expired" if initial_expired else "required")
+            expect(status).to_have_text(
+                initial_copy["expired"] if initial_expired else initial_copy["required"]
+            )
+            sign_in_again = fresh_page.locator(".rp-approval button.rp-approval__button--primary").first
+            expect(sign_in_again).to_be_visible()
+            expect(sign_in_again).to_be_enabled()
+            expect(sign_in_again).to_have_text(initial_copy["sign_in_again"])
+            approval_responses.clear()
+            with fresh_page.expect_request(
+                lambda request: urlparse(request.url).path == "/auth/fresh"
+            ) as fresh_login:
+                sign_in_again.click()
+            fresh_request = fresh_login.value
+            target = urlparse(fresh_request.url)
+            origin = urlparse(ORIGIN)
+            require(fresh_request.method == "GET",
+                    "Sign in again did not issue an outgoing GET")
+            require(
+                target.scheme == origin.scheme
+                and target.netloc == origin.netloc
+                and target.path == "/auth/fresh"
+                and target.query == "returnTo=approval"
+                and target.fragment == "",
+                "Sign in again did not request the exact fixed approval fresh login",
+            )
+            choice = fresh_page.locator('button[data-subject="u1"]')
+            expect(choice).to_be_visible(timeout=15000)
+            require(fresh_page.url.startswith(ISSUER + "/authorize?"),
+                    "fresh auth did not use the fixed local provider")
+            approval_responses.clear()
+            with fresh_page.expect_response(
+                lambda response: response.url.startswith(CALLBACK + "?")
+            ) as callback:
+                choice.click()
+            require(callback.value.status in (302, 303),
+                    "fresh approval callback was not a redirect")
+            fresh_page.wait_for_url(lambda url: url == approval_url, timeout=15000)
+            require(fresh_page.url == approval_url,
+                    "fresh approval login did not land on the fixed approval route")
+            expect(approval_root).to_be_visible(timeout=15000)
+            refreshed_data = wait_approval_response("post-return approval.list")
+            require(refreshed_data.get("verified") is True,
+                    "post-return approval.list is not verified")
+            now = refreshed_data.get("now")
+            expires_at = refreshed_data.get("expiresAt")
+            require(
+                isinstance(now, (int, float))
+                and not isinstance(now, bool)
+                and math.isfinite(now),
+                "post-return approval.list now is not finite",
+            )
+            require(
+                isinstance(expires_at, (int, float))
+                and not isinstance(expires_at, bool)
+                and math.isfinite(expires_at),
+                "post-return approval.list expiresAt is not finite",
+            )
+            require(expires_at > now,
+                    "post-return approval.list verification is already expired")
+            returned_lang = fresh_page.locator("html").get_attribute("lang")
+            require(returned_lang in LOCALE_COPY, "post-return approval page html lang is not ko or en")
+            returned_copy = LOCALE_COPY[returned_lang]
+            status = approval_root.locator(".rp-approval__status")
+            expect(status).to_have_attribute("data-state", "fresh", timeout=15000)
+            expect(status).to_have_text(
+                returned_copy["fresh"],
+                timeout=15000,
+            )
+        finally:
+            fresh_page.remove_listener("response", record_approval_response)
+
+        bad_url = ORIGIN + "/auth/fresh?returnTo=https://example.invalid"
+        variation_requests = []
+        def record_variation_request(request):
+            variation_requests.append(request.url)
+
+        fresh_page.on("request", record_variation_request)
+        try:
+            rejected = fresh_page.goto(bad_url)
+        finally:
+            fresh_page.remove_listener("request", record_variation_request)
+        require(rejected is not None, "unsupported returnTo navigation returned no response")
+        require(rejected.status == 400,
+                f"unsupported returnTo HTTP {rejected.status} (expected 400)")
+        require(rejected.request.redirected_from is None,
+                "unsupported returnTo response was redirected")
+        require(fresh_page.url == bad_url,
+                "unsupported returnTo navigation left the fixed URL")
+        require(
+            all(url == ORIGIN or url.startswith(ORIGIN + "/") for url in variation_requests),
+            "unsupported returnTo issued a cross-origin request",
+        )
+        require(not external, "console fresh approval flow attempted a request outside local origins")
     finally:
         for context in contexts:
             context.close()

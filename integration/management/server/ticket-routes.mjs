@@ -10,10 +10,12 @@ const RATE_WINDOW_MS = 60_000;
 const RATE_MAX_ENTRIES = 2048;
 const STAFF_STATES = ['waiting', 'assigned', 'active', 'cancelled', 'closed', 'expired'];
 const LIST_STATES = new Set(['all', ...STAFF_STATES]);
-const LIST_FIELDS = new Set(['action', 'state', 'cursor', 'limit']);
+const LIST_FIELDS = new Set(['action', 'state', 'cursor', 'limit', 'invitationId']);
 const DEFAULT_PAGE_SIZE = 50;
 const MAX_PAGE_SIZE = 100;
 const CURSOR_PATTERN = /^[A-Za-z0-9_-]{1,512}$/;
+const INVITATION_ID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
 const ERROR_CODES = new Map([
   [400, 'invalid-request'],
@@ -302,7 +304,22 @@ function validateListPayload(body) {
     cursor = decodeCursor(body.cursor);
     if (cursor === null) throw new RequestError(400, 'invalid-ticket');
   }
-  return { state, limit, cursor };
+  let invitationId = null;
+  if (Object.hasOwn(body, 'invitationId') && body.invitationId !== undefined) {
+    if (typeof body.invitationId !== 'string' || !INVITATION_ID_PATTERN.test(body.invitationId)) {
+      throw new RequestError(400, 'invalid-ticket');
+    }
+    invitationId = body.invitationId;
+  }
+  return { state, limit, cursor, invitationId };
+}
+
+function invitationActiveFrom(result, invitationId) {
+  if (invitationId === null) return {};
+  if (typeof result?.invitationActive !== 'boolean') {
+    throw new Error('Invalid ticket list response');
+  }
+  return { invitationActive: result.invitationActive };
 }
 
 function validateTicketRows(rows) {
@@ -516,13 +533,17 @@ export function createSupportRoutes({
     const actor = { id: staff.id, site };
     if (body.action === 'list') {
       const query = validateListPayload(body);
-      let result = store.advisor(actor, { action: 'list' });
+      const listRequest = { action: 'list' };
+      if (query.invitationId !== null) listRequest.invitationId = query.invitationId;
+      let result = store.advisor(actor, listRequest);
       if (isExtendedListResult(result) &&
           !(query.state === 'all' && query.limit === DEFAULT_PAGE_SIZE && query.cursor === null)) {
         const stored = { action: 'list', state: query.state, limit: query.limit };
         if (query.cursor !== null) stored.cursor = body.cursor;
+        if (query.invitationId !== null) stored.invitationId = query.invitationId;
         result = store.advisor(actor, stored);
       }
+      const invitationField = invitationActiveFrom(result, query.invitationId);
       if (isExtendedListResult(result)) {
         const items = validateTicketRows(result.items).map(entry => entry.row);
         const counts = validateCounts(result.counts);
@@ -531,6 +552,7 @@ export function createSupportRoutes({
           items,
           counts,
           next: result.next,
+          ...invitationField,
           targets: listTargets(staff.id, Date.now()),
           hostStartAvailable: hostStartAvailable(store),
         };
@@ -560,6 +582,7 @@ export function createSupportRoutes({
         items: page.map(entry => entry.row),
         counts,
         next,
+        ...invitationField,
         targets: listTargets(staff.id, Date.now()),
         hostStartAvailable: hostStartAvailable(store),
       };
@@ -576,7 +599,14 @@ export function createSupportRoutes({
       if (!result || typeof result !== 'object' || Array.isArray(result)) {
         throw new Error('Invalid ticket invitation response');
       }
-      return { agentCode: result.agentCode, expiresAt: result.expiresAt };
+      const invitation = { agentCode: result.agentCode, expiresAt: result.expiresAt };
+      if (result.invitationId !== undefined) {
+        if (typeof result.invitationId !== 'string' || !INVITATION_ID_PATTERN.test(result.invitationId)) {
+          throw new Error('Invalid ticket invitation response');
+        }
+        invitation.invitationId = result.invitationId;
+      }
+      return invitation;
     }
     return { ticket: ticketFrom(result) };
   }

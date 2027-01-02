@@ -8,6 +8,8 @@ import { RequestError } from '../server/http.mjs';
 import { telemetry } from './telemetry.mjs';
 
 const TTL_MS = 120_000;
+const PENDING_PAGE_LIMIT = 100;
+const PENDING_SCAN_LIMIT = 10_000;
 const STALE_MS = 5 * 60 * 1000;
 const MAX_FUTURE_MS = 5 * 60 * 1000;
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
@@ -64,6 +66,9 @@ CREATE TABLE IF NOT EXISTS console_connection_request (
 );
 CREATE INDEX IF NOT EXISTS console_connection_device_idx
   ON console_connection_request (organization_id, device_id, state);
+CREATE INDEX IF NOT EXISTS console_connection_pending_idx
+  ON console_connection_request
+    (organization_id, state, approval_state, issued_at, request_id);
 `;
 
 function isPlainObject(value) {
@@ -133,7 +138,7 @@ function organizationId(config) {
   return id;
 }
 
-function ensureSchema(db) {
+export function ensureSchema(db) {
   if (!db || typeof db.exec !== 'function' || typeof db.prepare !== 'function') {
     throw new RequestError(503, 'unavailable');
   }
@@ -185,6 +190,17 @@ function markTerminal(error, action) {
     });
   }
   return error;
+}
+
+const RECONCILIATION_PROOF_KEYS = Object.freeze(['requestId', 'state']);
+
+function reconciledTerminalAction(ctx, requestId) {
+  const proof = ctx?.reconciliationTerminal;
+  if (!hasExactKeys(proof, RECONCILIATION_PROOF_KEYS) ||
+      proof.requestId !== requestId) {
+    return null;
+  }
+  return proof.state === 'expired' || proof.state === 'revoked' ? proof.state : null;
 }
 
 function sessionRevisionHash(ctx) {
@@ -418,16 +434,19 @@ function markRevoked(db, row, reason, now) {
   };
 }
 
-function revokeRowWithAudit(db, row, reason, now, audit) {
+function revokeRowWithAudit(db, row, reason, now, audit, onReconciledTerminal = null) {
   const result = markRevoked(db, row, reason, now);
   if (result.changed) {
     audit('connection.revoked', row.device_id,
       `request ${row.request_id} revoked (${reason})`);
+    if (typeof onReconciledTerminal === 'function') {
+      onReconciledTerminal(row.request_id, 'revoked');
+    }
   }
   return result;
 }
 
-function expireRow(db, row, now, audit) {
+function expireRow(db, row, now, audit, onReconciledTerminal = null) {
   if (!row || !ACTIVE_STATES.has(row.state) || now < row.expires_at) {
     return { row, changed: false };
   }
@@ -439,6 +458,9 @@ function expireRow(db, row, now, audit) {
   `).run(now, now, row.organization_id, row.request_id);
   if (result.changes > 0) {
     audit('connection.expired', row.device_id, `request ${row.request_id} expired`);
+    if (typeof onReconciledTerminal === 'function') {
+      onReconciledTerminal(row.request_id, 'expired');
+    }
     return {
       row: loadRequest(db, row.organization_id, row.request_id),
       changed: true,
@@ -450,7 +472,9 @@ function expireRow(db, row, now, audit) {
   };
 }
 
-function expireRows(db, organization, now, audit, deviceId = null) {
+function expireRows(
+  db, organization, now, audit, deviceId = null, onReconciledTerminal = null,
+) {
   const rows = deviceId === null
     ? db.prepare(`
         SELECT * FROM console_connection_request
@@ -464,7 +488,7 @@ function expireRows(db, organization, now, audit, deviceId = null) {
       `).all(organization, deviceId, now);
   let changed = 0;
   for (const row of rows) {
-    if (expireRow(db, row, now, audit).changed) changed += 1;
+    if (expireRow(db, row, now, audit, onReconciledTerminal).changed) changed += 1;
   }
   return changed;
 }
@@ -1047,6 +1071,10 @@ function revokeDevice(db, organization, row, record, body, now, audit) {
 
 export function reconcileConnectionSessions(environment) {
   const { db, config, now, audit, isActive } = environment ?? {};
+  const strict = environment?.strictSessionLiveness === true;
+  const onReconciledTerminal = typeof environment?.onReconciledTerminal === 'function'
+    ? environment.onReconciledTerminal
+    : null;
   const organization = organizationId(config);
   if (!Number.isSafeInteger(now) || now < 0) {
     throw new RequestError(400, 'invalid-time');
@@ -1060,7 +1088,8 @@ export function reconcileConnectionSessions(environment) {
     throw new RequestError(400, 'invalid-config');
   }
   const auditFn = typeof audit === 'function' ? audit : () => {};
-  counts.expired = expireRows(db, organization, now, auditFn);
+  counts.expired = expireRows(
+    db, organization, now, auditFn, null, onReconciledTerminal);
   const rows = db.prepare(`
     SELECT * FROM console_connection_request
     WHERE organization_id = ? AND state IN ('pending', 'approved')
@@ -1069,14 +1098,28 @@ export function reconcileConnectionSessions(environment) {
     const hash = row.session_revision_hash;
     let active = false;
     if (typeof hash === 'string' && SESSION_HASH_PATTERN.test(hash)) {
-      try {
-        active = isActive(hash) === true;
-      } catch {
-        active = false;
+      if (strict) {
+        let result;
+        try {
+          result = isActive(hash);
+        } catch {
+          throw new RequestError(503, 'unavailable');
+        }
+        if (typeof result !== 'boolean') {
+          throw new RequestError(503, 'unavailable');
+        }
+        active = result;
+      } else {
+        try {
+          active = isActive(hash) === true;
+        } catch {
+          active = false;
+        }
       }
     }
     if (active) continue;
-    const outcome = revokeRowWithAudit(db, row, 'session-invalid', now, auditFn);
+    const outcome = revokeRowWithAudit(
+      db, row, 'session-invalid', now, auditFn, onReconciledTerminal);
     if (outcome.changed) counts.revoked += 1;
   }
   return counts;
@@ -1164,6 +1207,14 @@ export function decideConnection(ctx, decision) {
   const audit = ctxAudit(ctx);
   let row = loadRequest(ctx.db, organization, decision.requestId);
   if (!row) throw new RequestError(404, 'not-found');
+  if (row.state === 'pending' && row.approval_state === 'pending') {
+    if (!sessionActiveForRow(ctx, row)) {
+      const outcome = revokeRowWithAudit(ctx.db, row, 'session-invalid', now, audit);
+      const error = new RequestError(409, 'revoked');
+      if (outcome.changed) markTerminal(error, 'revoked');
+      throw error;
+    }
+  }
   let record;
   try {
     record = authorizeDevice(ctx, row.device_id);
@@ -1187,11 +1238,18 @@ export function decideConnection(ctx, decision) {
   if (row.state !== 'pending' || row.approval_state !== 'pending') {
     if (row.state === 'expired') {
       const error = new RequestError(409, 'expired');
-      if (expired.changed) markTerminal(error, 'expired');
+      if (expired.changed ||
+          reconciledTerminalAction(ctx, row.request_id) === 'expired') {
+        markTerminal(error, 'expired');
+      }
       throw error;
     }
     if (row.state === 'revoked') {
-      throw new RequestError(409, 'revoked');
+      const error = new RequestError(409, 'revoked');
+      if (reconciledTerminalAction(ctx, row.request_id) === 'revoked') {
+        markTerminal(error, 'revoked');
+      }
+      throw error;
     }
     throw new RequestError(409, 'not-pending');
   }
@@ -1265,6 +1323,16 @@ export function revokeApproval(ctx, payload) {
   } catch (error) {
     throw mapRegistryError(error);
   }
+  row = loadRequest(ctx.db, organization, payload.requestId);
+  if (!row) throw new RequestError(404, 'not-found');
+  if (row.approval_state === 'approved' && ACTIVE_STATES.has(row.state)) {
+    if (!sessionActiveForRow(ctx, row)) {
+      const outcome = revokeRowWithAudit(ctx.db, row, 'session-invalid', now, audit);
+      const error = new RequestError(409, 'revoked');
+      if (outcome.changed) markTerminal(error, 'revoked');
+      throw error;
+    }
+  }
   if (record.suspended) {
     const outcome = revokeRowWithAudit(ctx.db, row, 'suspended', now, audit);
     const error = new RequestError(409, 'suspended');
@@ -1281,12 +1349,20 @@ export function revokeApproval(ctx, payload) {
   row = expired.row;
   if (row.state === 'expired') {
     const error = new RequestError(409, 'expired');
-    if (expired.changed) markTerminal(error, 'expired');
+    if (expired.changed ||
+        reconciledTerminalAction(ctx, row.request_id) === 'expired') {
+      markTerminal(error, 'expired');
+    }
     throw error;
   }
   if (!ACTIVE_STATES.has(row.state) || row.approval_state !== 'approved' ||
       typeof row.approver_key !== 'string' || row.approver_key.length === 0) {
-    throw new RequestError(409, 'not-approved');
+    const error = new RequestError(409, 'not-approved');
+    if (row.state === 'revoked' &&
+        reconciledTerminalAction(ctx, row.request_id) === 'revoked') {
+      markTerminal(error, 'revoked');
+    }
+    throw error;
   }
   const outcome = revokeRowWithAudit(ctx.db, row, 'approval-revoked', now, audit);
   if (!outcome.changed) {
@@ -1299,61 +1375,218 @@ export function revokeApproval(ctx, payload) {
   return connectionView(outcome.row);
 }
 
-export function pendingConnections(ctx) {
+export function sessionActiveForRow(ctx, row) {
+  if (typeof ctx?.isConsoleSessionActive !== 'function') return true;
+  const hash = row?.session_revision_hash;
+  if (typeof hash !== 'string' || !SESSION_HASH_PATTERN.test(hash)) return false;
+  let active;
+  try {
+    active = ctx.isConsoleSessionActive(hash);
+  } catch {
+    throw new RequestError(503, 'unavailable');
+  }
+  if (typeof active !== 'boolean') throw new RequestError(503, 'unavailable');
+  return active;
+}
+
+function pendingRowEligibility(ctx, organization, row, now, audit) {
+  if (!sessionActiveForRow(ctx, row)) {
+    const outcome = revokeRowWithAudit(ctx.db, row, 'session-invalid', now, audit);
+    return { eligible: false, changed: outcome.changed };
+  }
+  let record;
+  try {
+    record = authorizeDevice(ctx, row.device_id);
+  } catch (error) {
+    const mapped = mapRegistryError(error);
+    if ([401, 403, 404].includes(mapped.status)) {
+      const outcome = revokeRowWithAudit(ctx.db, row, 'scope-changed', now, audit);
+      return { eligible: false, changed: outcome.changed };
+    }
+    throw mapped;
+  }
+  if (record.suspended) {
+    const outcome = revokeRowWithAudit(ctx.db, row, 'suspended', now, audit);
+    return { eligible: false, changed: outcome.changed };
+  }
+  if (row.binding !== record.binding || row.generation !== record.generation) {
+    const outcome = revokeRowWithAudit(ctx.db, row, 'identity-changed', now, audit);
+    return { eligible: false, changed: outcome.changed };
+  }
+  if (row.consent_state === 'allowed') {
+    if (row.consent_binding !== record.binding ||
+        row.consent_generation !== record.generation) {
+      const outcome = revokeRowWithAudit(ctx.db, row, 'identity-changed', now, audit);
+      return { eligible: false, changed: outcome.changed };
+    }
+    const state = loadDeviceState(ctx.db, organization, record.id, record.binding);
+    const policy = loadDevicePolicy(ctx.db, organization, record.id, record.binding);
+    const failure = consentEligibility(state, policy, record, row.mode, now);
+    let reason = null;
+    if (failure !== null) {
+      reason = failure === 'policy-mismatch' || failure === 'permission-required'
+        ? 'permissions-changed'
+        : failure;
+    } else if (!devicePolicyMatches(row, policy)) {
+      reason = 'permissions-changed';
+    }
+    if (reason !== null) {
+      const outcome = revokeRowWithAudit(ctx.db, row, reason, now, audit);
+      return { eligible: false, changed: outcome.changed };
+    }
+  }
+  return { eligible: true, changed: false };
+}
+
+function pendingRowEligible(ctx, organization, row, now, audit) {
+  return pendingRowEligibility(ctx, organization, row, now, audit).eligible;
+}
+
+function staleApprovalCursorError() {
+  return new RequestError(409, 'stale-approval-cursor');
+}
+
+function loadApprovalCursorAnchor(ctx, organization, requestId, now, audit) {
+  // Resolve the exact requested cursor before any broader expiry pass.
+  const row = loadRequest(ctx.db, organization, requestId);
+  if (!row || typeof row.request_id !== 'string' ||
+      !Number.isSafeInteger(row.issued_at)) {
+    throw new RequestError(400, 'invalid-payload');
+  }
+  if (row.state !== 'pending' || row.approval_state !== 'pending') {
+    throw staleApprovalCursorError();
+  }
+  const expired = expireRow(ctx.db, row, now, audit);
+  const current = expired.row;
+  if (expired.changed) {
+    throw markTerminal(staleApprovalCursorError(), 'expired');
+  }
+  if (!current || current.state !== 'pending' || current.approval_state !== 'pending') {
+    throw staleApprovalCursorError();
+  }
+  const eligibility = pendingRowEligibility(ctx, organization, current, now, audit);
+  if (!eligibility.eligible) {
+    const error = staleApprovalCursorError();
+    if (eligibility.changed) markTerminal(error, 'revoked');
+    throw error;
+  }
+  return current;
+}
+
+function expireRowsBounded(db, organization, now, audit, limit) {
+  if (limit <= 0) return 0;
+  const rows = db.prepare(`
+    SELECT * FROM console_connection_request
+    WHERE organization_id = ? AND state IN ('pending', 'approved')
+      AND expires_at <= ?
+    LIMIT ${limit}
+  `).all(organization, now);
+  for (const row of rows) {
+    expireRow(db, row, now, audit);
+  }
+  return rows.length;
+}
+
+export function pendingConnectionPage(ctx, options = {}) {
   const { organization, now } = requireAdminContext(ctx);
   const audit = ctxAudit(ctx);
-  expireRows(ctx.db, organization, now, audit, null);
-  const rows = ctx.db.prepare(`
-    SELECT * FROM console_connection_request
-    WHERE organization_id = ? AND state = 'pending' AND approval_state = 'pending'
-    ORDER BY issued_at ASC, request_id ASC LIMIT 100
-  `).all(organization);
-  const items = [];
-  for (const row of rows) {
-    let record;
-    try {
-      record = authorizeDevice(ctx, row.device_id);
-    } catch (error) {
-      const mapped = mapRegistryError(error);
-      if ([401, 403, 404].includes(mapped.status)) {
-        revokeRowWithAudit(ctx.db, row, 'scope-changed', now, audit);
-        continue;
-      }
-      throw mapped;
-    }
-    if (record.suspended) {
-      revokeRowWithAudit(ctx.db, row, 'suspended', now, audit);
-      continue;
-    }
-    if (row.binding !== record.binding || row.generation !== record.generation) {
-      revokeRowWithAudit(ctx.db, row, 'identity-changed', now, audit);
-      continue;
-    }
-    if (row.consent_state === 'allowed') {
-      if (row.consent_binding !== record.binding ||
-          row.consent_generation !== record.generation) {
-        revokeRowWithAudit(ctx.db, row, 'identity-changed', now, audit);
-        continue;
-      }
-      const state = loadDeviceState(ctx.db, organization, record.id, record.binding);
-      const policy = loadDevicePolicy(ctx.db, organization, record.id, record.binding);
-      const failure = consentEligibility(state, policy, record, row.mode, now);
-      let reason = null;
-      if (failure !== null) {
-        reason = failure === 'policy-mismatch' || failure === 'permission-required'
-          ? 'permissions-changed'
-          : failure;
-      } else if (!devicePolicyMatches(row, policy)) {
-        reason = 'permissions-changed';
-      }
-      if (reason !== null) {
-        revokeRowWithAudit(ctx.db, row, reason, now, audit);
-        continue;
-      }
-    }
-    items.push(connectionView(row));
+  const requestedAfter = options?.after ?? null;
+  if (requestedAfter !== null && !validId(requestedAfter)) {
+    throw new RequestError(400, 'invalid-payload');
   }
+  let anchor = null;
+  if (requestedAfter !== null) {
+    anchor = loadApprovalCursorAnchor(ctx, organization, requestedAfter, now, audit);
+  }
+  const items = [];
+  const returnedIds = [];
+  let nextAfter = null;
+  let hasCursor = anchor !== null;
+  let cursorIssuedAt = anchor ? anchor.issued_at : null;
+  let cursorRequestId = anchor ? anchor.request_id : null;
+  let exhausted = false;
+  let stopped = false;
+  const advanceCursor = row => {
+    hasCursor = true;
+    cursorIssuedAt = row.issued_at;
+    cursorRequestId = row.request_id;
+  };
+  while (!exhausted && !stopped) {
+    // Continue finite ordered keyset queries of at most one page each until
+    // an eligible row beyond the page proves continuation or rows run out.
+    const rows = hasCursor
+      ? ctx.db.prepare(`
+          SELECT * FROM console_connection_request
+          WHERE organization_id = ? AND state = 'pending' AND approval_state = 'pending'
+            AND expires_at > ? AND (issued_at, request_id) > (?, ?)
+          ORDER BY issued_at ASC, request_id ASC
+          LIMIT ${PENDING_PAGE_LIMIT}
+        `).all(organization, now, cursorIssuedAt, cursorRequestId)
+      : ctx.db.prepare(`
+          SELECT * FROM console_connection_request
+          WHERE organization_id = ? AND state = 'pending' AND approval_state = 'pending'
+            AND expires_at > ?
+          ORDER BY issued_at ASC, request_id ASC
+          LIMIT ${PENDING_PAGE_LIMIT}
+        `).all(organization, now);
+    if (rows.length === 0) {
+      exhausted = true;
+      break;
+    }
+    for (const row of rows) {
+      if (!Number.isSafeInteger(row.issued_at) ||
+          typeof row.request_id !== 'string') {
+        throw new RequestError(503, 'unavailable');
+      }
+      if (hasCursor) {
+        const strictlyAfter = row.issued_at > cursorIssuedAt ||
+          (row.issued_at === cursorIssuedAt && row.request_id > cursorRequestId);
+        if (!strictlyAfter) {
+          stopped = true;
+          break;
+        }
+      }
+      if (!pendingRowEligible(ctx, organization, row, now, audit)) {
+        advanceCursor(row);
+        continue;
+      }
+      if (items.length < PENDING_PAGE_LIMIT) {
+        items.push(connectionView(row));
+        returnedIds.push(row.request_id);
+        advanceCursor(row);
+        continue;
+      }
+      while (returnedIds.length > 0 && !validId(returnedIds[returnedIds.length - 1])) {
+        returnedIds.pop();
+        items.pop();
+      }
+      if (returnedIds.length > 0) {
+        nextAfter = returnedIds[returnedIds.length - 1];
+        stopped = true;
+        break;
+      }
+      items.push(connectionView(row));
+      returnedIds.push(row.request_id);
+      advanceCursor(row);
+    }
+    if (stopped) break;
+    if (rows.length < PENDING_PAGE_LIMIT) exhausted = true;
+  }
+  // Fixed expiry cleanup budget independent of how many rows were scanned.
+  expireRowsBounded(ctx.db, organization, now, audit, PENDING_SCAN_LIMIT);
+  return { items, nextAfter };
+}
+
+export function pendingConnections(ctx) {
+  const page = pendingConnectionPage(ctx);
+  const items = page.items;
   Object.defineProperty(items, 'items', { value: items, enumerable: false });
+  if (page.nextAfter !== null) {
+    Object.defineProperty(items, 'nextAfter', {
+      value: page.nextAfter,
+      enumerable: false,
+    });
+  }
   return items;
 }
 

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { REGISTRY, type ModuleManifest } from "../../../generated/moduleRegistry.ts";
 import { IconInfo, IconRefresh, IconSearch, IconShield, IconWarn } from "../../Icons.tsx";
 import { ConsoleError, useConsoleApi } from "./consoleApi.tsx";
@@ -15,7 +15,7 @@ type ModuleState = {
 type RndStatus = "existing-parent" | "ux-candidate" | "proposed";
 type RndEntry = { github: number; module: string; status: RndStatus };
 type CatalogData = { version: number; items: ModuleState[]; rnd: RndEntry[] };
-type FailureKind = "forbidden" | "missing" | "invalid" | "error";
+type FailureKind = "forbidden" | "missing" | "invalid" | "policy" | "error";
 type Failure = { kind: FailureKind; status?: number; code?: string };
 type Notice = { kind: "success" | "conflict" | "info"; text: string };
 type ChangeKind = "enabled" | "enforced" | "personal";
@@ -176,10 +176,33 @@ const readConsoleError = (error: unknown): { status: number | null; code: string
   return { status: null, code: null };
 };
 
+const normalizeCode = (code: string | null | undefined): string =>
+  code?.trim().toLocaleLowerCase().replace(/[\s-]+/g, "_") ?? "";
+
+const AUTH_CODES: ReadonlySet<string> = new Set([
+  "unauthorized",
+  "unauthenticated",
+  "forbidden",
+  "stale_session",
+  "stale_scope",
+  "session_stale",
+  "scope_stale",
+]);
+
+const isStaleRevisionCode = (code: string | null | undefined): boolean => {
+  const value = normalizeCode(code);
+  return value === "stale_revision"
+    || value === "revision_stale"
+    || value === "stale_version"
+    || value.endsWith("_stale_revision");
+};
+
 const classifyFailure = (error: unknown): Failure => {
   const { status, code } = readConsoleError(error);
-  const normalizedCode = code?.toLocaleLowerCase() ?? "";
-  if (status === 401 || status === 403) return { kind: "forbidden", status, code: code ?? undefined };
+  const normalizedCode = normalizeCode(code);
+  if (status === 401 || status === 403 || AUTH_CODES.has(normalizedCode)) {
+    return { kind: "forbidden", status: status ?? undefined, code: code ?? undefined };
+  }
   if (status === 404 || normalizedCode === "not_found" || normalizedCode === "method_not_found" || normalizedCode === "unavailable") {
     return { kind: "missing", status: status ?? undefined, code: code ?? undefined };
   }
@@ -199,6 +222,35 @@ const failureMessage = (failure: Failure, ko: boolean, area: "load" | "action"):
       return txt(ko, `The module policy endpoint is not available here${suffix}. Current device feature reports remain available below.`, `이 환경에서는 모듈 정책 엔드포인트를 사용할 수 없습니다${suffix}. 아래의 현재 장치 기능 리포트는 계속 사용할 수 있습니다.`);
     case "invalid":
       return txt(ko, "The module policy response was not in the expected format.", "모듈 정책 응답 형식이 올바르지 않습니다.");
+    case "policy": {
+      const code = normalizeCode(failure.code);
+      if (/lock|immutable|not_optional|non_optional|entitlement|manifest/.test(code)) {
+        return txt(
+          ko,
+          `The server rejected the change because this module is locked and cannot be updated by organization policy${suffix}.`,
+          `서버가 이 모듈을 잠금 상태로 처리하여 조직 정책으로 변경할 수 없습니다${suffix}.`,
+        );
+      }
+      if (/depend|prereq|requires?/.test(code)) {
+        return txt(
+          ko,
+          `The server rejected the change because a module dependency is not satisfied${suffix}.`,
+          `모듈 의존성이 충족되지 않아 서버가 변경을 거부했습니다${suffix}.`,
+        );
+      }
+      if (/force|enforc/.test(code)) {
+        return txt(
+          ko,
+          `The server rejected the change because this module is forced by policy${suffix}.`,
+          `조직 정책상 강제된 모듈이어서 서버가 변경을 거부했습니다${suffix}.`,
+        );
+      }
+      return txt(
+        ko,
+        `The server rejected this module policy change${suffix}. Review the module state and try again.`,
+        `서버가 이 모듈 정책 변경을 거부했습니다${suffix}. 모듈 상태를 확인한 뒤 다시 시도하세요.`,
+      );
+    }
     default:
       return area === "action"
         ? txt(ko, `Could not update module policy${suffix}.`, `모듈 정책을 변경하지 못했습니다${suffix}.`)
@@ -271,14 +323,74 @@ const kindLabel = (kind: string, ko: boolean): string => {
   return ko ? label.ko : label.en;
 };
 
+const PROTECTED_MODULE_IDS: ReadonlySet<string> = (() => {
+  const protectedIds = new Set<string>();
+  for (const manifest of REGISTRY) {
+    if (manifest.kind !== "Optional") protectedIds.add(manifest.id);
+  }
+  let expanded = true;
+  while (expanded) {
+    expanded = false;
+    for (const manifest of REGISTRY) {
+      if (!protectedIds.has(manifest.id)) continue;
+      for (const dependency of manifest.dependsOn) {
+        if (!protectedIds.has(dependency.module)) {
+          protectedIds.add(dependency.module);
+          expanded = true;
+        }
+      }
+    }
+  }
+  return protectedIds;
+})();
+
 const isRequiredModule = (row: Row): boolean =>
-  row.manifest?.kind === "Core" || row.id.startsWith("core.");
+  PROTECTED_MODULE_IDS.has(row.id);
+
+const hasEntitlement = (manifest: ModuleManifest): boolean => {
+  const raw: unknown = manifest;
+  if (!isRecord(raw)) return false;
+  const value = raw.entitlement;
+  if (value === null || value === undefined) return false;
+  if (typeof value === "string") return value.trim().length > 0;
+  if (Array.isArray(value)) return value.length > 0;
+  if (isRecord(value)) return Object.keys(value).length > 0;
+  return Boolean(value);
+};
+
+const immutableReason = (row: Row, ko: boolean): string | null => {
+  if (!row.manifest) {
+    return txt(ko, "Locked: module metadata is missing, so policy changes are unavailable.", "잠금: 모듈 메타데이터가 없어 정책 변경을 사용할 수 없습니다.");
+  }
+  if (row.manifest.kind !== "Optional") {
+    return txt(ko, "Locked: the server only allows policy changes for optional modules.", "잠금: 서버는 선택(Optional) 모듈만 정책 변경을 허용합니다.");
+  }
+  if (hasEntitlement(row.manifest)) {
+    return txt(ko, "Locked: this module has an entitlement, so policy changes are disabled.", "잠금: 이 모듈에는 권한(entitlement)이 있어 정책 변경을 사용할 수 없습니다.");
+  }
+  return null;
+};
+
+const enforcedDisableMessage = (ko: boolean): string =>
+  txt(ko, "Stop enforcing this module before disabling it for the organization.", "조직 사용을 끄려면 먼저 이 모듈의 조직 강제를 해제하세요.");
+
+const ORG_BLOCKING_REASONS = new Set<ReasonSource>(["dependency", "entitlement", "runtime", "conflict", "permission"]);
+
+const effectiveForOrg = (state: ModuleState): boolean => {
+  if (!state.enabled) return false;
+  if (state.effective) return true;
+  if (state.personal !== false) return false;
+  const block = classifyReason(reasonText(state));
+  return block === null || !ORG_BLOCKING_REASONS.has(block.source);
+};
 
 const guardChange = (row: Row, kind: ChangeKind, value: boolean | null, ko: boolean): Guard => {
   const { state } = row;
   if (!state) {
     return { allowed: false, message: txt(ko, "Policy state is unavailable for this module.", "이 모듈의 정책 상태를 사용할 수 없습니다.") };
   }
+  const locked = immutableReason(row, ko);
+  if (locked !== null) return { allowed: false, message: locked };
   const required = isRequiredModule(row);
   const block = classifyReason(reasonText(state));
   if (kind === "enabled") {
@@ -291,15 +403,38 @@ const guardChange = (row: Row, kind: ChangeKind, value: boolean | null, ko: bool
       }
       return { allowed: true };
     }
+    if (value === false && state.enforced) {
+      return { allowed: false, message: enforcedDisableMessage(ko) };
+    }
     if (value === false && required) {
-      return { allowed: false, message: txt(ko, "Required core modules cannot be disabled.", "필수 코어 모듈은 비활성화할 수 없습니다.") };
+      return { allowed: false, message: txt(ko, "Required modules cannot be disabled.", "필수 모듈은 비활성화할 수 없습니다.") };
     }
     return { allowed: true };
   }
-  if (kind === "enforced") return { allowed: true };
-  if (value === null) return { allowed: true };
+  if (kind === "enforced") {
+    if (value !== true) return { allowed: true };
+    if (!state.enabled) {
+      return { allowed: false, message: txt(ko, "Enable this module for the organization before enforcing it.", "조직 강제를 켜려면 먼저 이 모듈을 조직에서 사용하도록 설정해야 합니다.") };
+    }
+    if (!effectiveForOrg(state)) {
+      if (block?.source === "dependency") {
+        return { allowed: false, message: txt(ko, "A dependency is not effective for the organization. Resolve it before enforcing this module.", "의존 모듈이 조직에서 유효하지 않습니다. 이 모듈을 강제하기 전에 해결하세요.") };
+      }
+      return { allowed: false, message: txt(ko, "This module is not effective for the organization yet. Resolve blockers before enforcing it.", "이 모듈은 아직 조직에서 유효하지 않습니다. 차단 사유를 해결한 뒤 강제하세요.") };
+    }
+    return { allowed: true };
+  }
+  if (!state.enabled) {
+    return { allowed: false, message: txt(ko, "Personal override is unavailable while the module is disabled for the organization.", "모듈이 조직에서 사용 안 함인 동안에는 개인 재정의를 사용할 수 없습니다.") };
+  }
   if (state.enforced) {
     return { allowed: false, message: txt(ko, "Personal override is inactive while organization enforcement is on.", "조직 강제가 켜져 있는 동안에는 개인 재정의가 적용되지 않습니다.") };
+  }
+  if (value === null) {
+    if (state.personal === null) {
+      return { allowed: false, message: txt(ko, "There is no personal override to reset.", "초기화할 개인 재정의가 없습니다.") };
+    }
+    return { allowed: true };
   }
   if (value === true) {
     if (block?.source === "entitlement") {
@@ -311,7 +446,7 @@ const guardChange = (row: Row, kind: ChangeKind, value: boolean | null, ko: bool
     return { allowed: true };
   }
   if (required) {
-    return { allowed: false, message: txt(ko, "Required core modules cannot be turned off.", "필수 코어 모듈은 끌 수 없습니다.") };
+    return { allowed: false, message: txt(ko, "Required modules cannot be turned off.", "필수 모듈은 끌 수 없습니다.") };
   }
   return { allowed: true };
 };
@@ -347,7 +482,11 @@ const buildConfirm = (row: Row, kind: ChangeKind, value: boolean, ko: boolean): 
       : {
           kind, id: row.id, value: false, name, danger: true,
           title: txt(ko, `Disable ${label} for the organization?`, `"${label}" 모듈을 조직에서 사용 안 함으로 할까요?`),
-          body: txt(ko, "Members following organization policy will lose this module unless a higher-priority rule applies.", "조직 정책을 따르는 구성원은 더 높은 우선순위 규칙이 없다면 이 모듈을 사용할 수 없게 됩니다."),
+          body: txt(
+            ko,
+            "Disabling this module for the organization clears personal values for every member in scope for this module. Members following organization policy will lose it unless a higher-priority rule applies.",
+            "이 모듈을 조직에서 사용 안 함으로 설정하면 적용 범위 내 모든 구성원의 이 모듈 개인 설정 값이 지워집니다. 조직 정책을 따르는 구성원은 더 높은 우선순위 규칙이 없다면 이 모듈을 사용할 수 없게 됩니다.",
+          ),
           confirmLabel: txt(ko, "Disable", "사용 안 함"),
         };
   }
@@ -362,7 +501,11 @@ const buildConfirm = (row: Row, kind: ChangeKind, value: boolean, ko: boolean): 
       : {
           kind, id: row.id, value: false, name, danger: false,
           title: txt(ko, `Stop enforcing ${label}?`, `"${label}" 모듈 강제를 해제할까요?`),
-          body: txt(ko, "Personal overrides and non-enforced organization policy take effect again.", "개인 재정의와 강제가 아닌 조직 정책이 다시 적용됩니다."),
+          body: txt(
+            ko,
+            "Releasing enforcement restores personal values as returned by the revised server policy. Non-enforced organization policy applies again, and blocked host/runtime or entitlement states still apply.",
+            "강제를 해제하면 개인 설정 값이 변경된 서버 정책이 반환하는 대로 복원됩니다. 강제가 아닌 조직 정책이 다시 적용되며, 호스트·런타임·권한 차단은 그대로 적용됩니다.",
+          ),
           confirmLabel: txt(ko, "Stop enforcing", "강제 해제"),
         };
   }
@@ -396,24 +539,39 @@ function ModuleRow({ row, ko, controlsDisabled, onToggle, onResetPersonal, onRet
   const name = proposal ? proposalName(row.id, ko) : moduleName(row.id, manifest, ko);
   const reason = reasonText(state);
   const block = classifyReason(reason);
+  const lockedReason = immutableReason(row, ko);
+  const unavailable = txt(ko, "Policy state unavailable", "정책 상태 없음");
   const enableNext = state ? !state.enabled : false;
   const enableGuard = guardChange(row, "enabled", enableNext, ko);
+  const enforceNext = state ? !state.enforced : false;
+  const enforceGuard = guardChange(row, "enforced", enforceNext, ko);
   const personalNext = state ? state.personal !== true : false;
   const personalGuard = guardChange(row, "personal", personalNext, ko);
+  const resetGuard = guardChange(row, "personal", null, ko);
   const enableDisabled = controlsDisabled || !state || !enableGuard.allowed;
-  const enforceDisabled = controlsDisabled || !state;
+  const enforceDisabled = controlsDisabled || !state || !enforceGuard.allowed;
   const personalDisabled = controlsDisabled || !state || !personalGuard.allowed;
-  const resetPersonalDisabled = controlsDisabled || !state || state.personal === null;
+  const resetPersonalDisabled = controlsDisabled || !state || state.personal === null || !resetGuard.allowed;
   const safeId = row.id.replace(/[^a-zA-Z0-9_-]/g, "-");
   const enableHintId = `rc-cat-enable-hint-${safeId}`;
+  const enforceHintId = `rc-cat-enforce-hint-${safeId}`;
   const personalHintId = `rc-cat-personal-hint-${safeId}`;
+  const resetHintId = `rc-cat-reset-hint-${safeId}`;
   let enableHint: string | null = null;
-  if (!state) enableHint = txt(ko, "Policy state unavailable", "정책 상태 없음");
+  if (!state) enableHint = unavailable;
+  else if (lockedReason !== null) enableHint = lockedReason;
+  else if (state.enforced && enableNext === false && !enableGuard.allowed) enableHint = enableGuard.message;
   else if (required && state.enabled) enableHint = txt(ko, "Required — cannot be disabled", "필수 — 비활성화 불가");
   else if (!enableGuard.allowed) enableHint = blockShort(block, ko);
   else if (required && !state.enabled) enableHint = txt(ko, "Required module is off — enable to restore", "필수 모듈이 꺼져 있음 — 켜서 복원");
+  let enforceHint: string | null = null;
+  if (!state) enforceHint = unavailable;
+  else if (lockedReason !== null) enforceHint = lockedReason;
+  else if (!enforceGuard.allowed) enforceHint = enforceGuard.message;
   let personalHint: string | null = null;
-  if (!state) personalHint = txt(ko, "Policy state unavailable", "정책 상태 없음");
+  if (!state) personalHint = unavailable;
+  else if (lockedReason !== null) personalHint = lockedReason;
+  else if (!state.enabled) personalHint = txt(ko, "Inactive: module is disabled for the organization", "비활성: 조직에서 모듈 사용 안 함");
   else if (state.enforced) personalHint = txt(ko, "Inactive: organization enforced", "비활성: 조직 강제 적용 중");
   else if (!personalGuard.allowed) {
     personalHint = required && personalNext === false
@@ -422,6 +580,13 @@ function ModuleRow({ row, ko, controlsDisabled, onToggle, onResetPersonal, onRet
   } else if (required && state.personal === false) {
     personalHint = txt(ko, "Required module is off at personal level; turn on or reset", "필수 모듈이 개인 설정에서 꺼져 있음 — 켜거나 초기화");
   }
+  let resetHint: string | null = null;
+  if (!state) resetHint = unavailable;
+  else if (lockedReason !== null) resetHint = lockedReason;
+  else if (!state.enabled) resetHint = txt(ko, "Unavailable: module is disabled for the organization", "사용 불가: 조직에서 모듈 사용 안 함");
+  else if (state.enforced) resetHint = txt(ko, "Unavailable: organization enforced", "사용 불가: 조직 강제 적용 중");
+  else if (state.personal === null) resetHint = txt(ko, "No personal override to reset", "초기화할 개인 재정의 없음");
+  else if (!resetGuard.allowed) resetHint = resetGuard.message;
   const status = proposal?.status ?? null;
   const tone = proposal ? "proposal" : !state ? "unknown" : state.effective ? "on" : "off";
   const effLabel = state
@@ -537,11 +702,13 @@ function ModuleRow({ row, ko, controlsDisabled, onToggle, onResetPersonal, onRet
                 disabled={enforceDisabled}
                 onChange={() => { if (state) onToggle(row, "enforced", !state.enforced); }}
                 aria-label={`${name} (${row.id}): ${txt(ko, "organization enforcement", "조직 강제")}`}
-                title={!state ? txt(ko, "Policy state unavailable", "정책 상태 없음") : undefined}
+                aria-describedby={enforceHint ? enforceHintId : undefined}
+                title={enforceHint ?? undefined}
               />
               <span className="rc-cat-switch-track" aria-hidden="true"><span className="rc-cat-switch-thumb" /></span>
               <span className="rc-cat-switch-state">{formatEnabled(state?.enforced, ko)}</span>
             </label>
+            {enforceHint ? <span id={enforceHintId} className="rc-cat-sr">{enforceHint}</span> : null}
           </div>
           <div className="rc-cat-control is-personal">
             <span className="rc-cat-control-label">{txt(ko, "Personal override", "개인 재정의")}</span>
@@ -567,12 +734,15 @@ function ModuleRow({ row, ko, controlsDisabled, onToggle, onResetPersonal, onRet
                   onClick={() => onResetPersonal(row)}
                   disabled={resetPersonalDisabled}
                   aria-label={`${txt(ko, "Reset personal", "개인 설정 초기화")} ${row.id}`}
+                  aria-describedby={resetHint ? resetHintId : undefined}
+                  title={resetHint ?? undefined}
                 >
                   {txt(ko, "Reset personal", "개인 설정 초기화")}
                 </button>
               ) : null}
             </div>
             {personalHint ? <span id={personalHintId} className="rc-cat-sr">{personalHint}</span> : null}
+            {state && state.personal !== null && resetHint ? <span id={resetHintId} className="rc-cat-sr">{resetHint}</span> : null}
           </div>
         </div>
       )}
@@ -593,25 +763,55 @@ export function ModuleCatalog({ ko }: { ko: boolean }) {
   const [notice, setNotice] = useState<Notice | null>(null);
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
   const confirmRef = useRef<HTMLButtonElement | null>(null);
+  const requestGenerationRef = useRef(0);
+  const mutationRef = useRef(0);
+  const authorizedRef = useRef(false);
+
+  const revokePolicy = useCallback((failure: Failure, source: "load" | "action") => {
+    requestGenerationRef.current += 1;
+    mutationRef.current += 1;
+    authorizedRef.current = false;
+    setData(null);
+    setConfirm(null);
+    setLoading(false);
+    setBusyKey(null);
+    setNotice(null);
+    if (source === "action") {
+      setLoadError(null);
+      setActionError(failure);
+    } else {
+      setActionError(null);
+      setLoadError(failure);
+    }
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
     let active = true;
+    const generation = ++requestGenerationRef.current;
     setLoading(true);
     setLoadError(null);
+    setActionError(null);
     void (async () => {
       try {
         const raw = await api<unknown>("modules.list", {}, controller.signal);
-        if (!active || controller.signal.aborted) return;
+        if (!active || controller.signal.aborted || requestGenerationRef.current !== generation) return;
         const parsed = parseCatalog(raw);
         if (!parsed) {
           setLoadError({ kind: "invalid" });
           return;
         }
+        authorizedRef.current = true;
         setData(parsed);
       } catch (error) {
         if (!active || controller.signal.aborted) return;
-        setLoadError(classifyFailure(error));
+        const failure = classifyFailure(error);
+        if (failure.kind === "forbidden") {
+          revokePolicy(failure, "load");
+          return;
+        }
+        if (requestGenerationRef.current !== generation) return;
+        setLoadError(failure);
       } finally {
         if (active) setLoading(false);
       }
@@ -620,7 +820,7 @@ export function ModuleCatalog({ ko }: { ko: boolean }) {
       active = false;
       controller.abort();
     };
-  }, [api, reloadNonce]);
+  }, [api, reloadNonce, revokePolicy]);
 
   useEffect(() => {
     if (confirm) confirmRef.current?.focus();
@@ -746,7 +946,7 @@ export function ModuleCatalog({ ko }: { ko: boolean }) {
   const refresh = () => {
     if (busyKey !== null || loading) return;
     setNotice(null);
-    setActionError(null);
+    if (data) setActionError(null);
     setConfirm(null);
     setReloadNonce((value) => value + 1);
   };
@@ -762,7 +962,11 @@ export function ModuleCatalog({ ko }: { ko: boolean }) {
       name: "",
       danger: true,
       title: txt(ko, "Reset organization module policy?", "조직 모듈 정책을 초기화할까요?"),
-      body: txt(ko, `This replaces organization policy version v${data.version} with defaults and may clear organization overrides. Review the returned states after the reset.`, `조직 모듈 정책 버전 v${data.version}을(를) 기본값으로 되돌리며 조직 재정의가 지워질 수 있습니다. 초기화 후 반환된 상태를 확인하세요.`),
+      body: txt(
+        ko,
+        `This resets all organization module policy from version v${data.version} to defaults and clears all personal module values for every member in scope. Review the returned states after the reset.`,
+        `조직 모듈 정책 버전 v${data.version}을(를) 전체 기본값으로 초기화하고 적용 범위 내 모든 구성원의 모든 개인 모듈 설정 값을 지웁니다. 초기화 후 반환된 상태를 확인하세요.`,
+      ),
       confirmLabel: txt(ko, "Reset policy", "정책 초기화"),
     });
   };
@@ -779,7 +983,13 @@ export function ModuleCatalog({ ko }: { ko: boolean }) {
   };
 
   const handleResetPersonal = (row: Row) => {
-    if (!row.state || row.state.personal === null || busyKey !== null) return;
+    if (!row.state || busyKey !== null) return;
+    const guard = guardChange(row, "personal", null, ko);
+    if (!guard.allowed) {
+      setActionError(null);
+      setNotice({ kind: "info", text: guard.message });
+      return;
+    }
     setActionError(null);
     setNotice(null);
     const name = moduleName(row.id, row.manifest, ko);
@@ -797,10 +1007,28 @@ export function ModuleCatalog({ ko }: { ko: boolean }) {
   };
 
   const runMutation = async (request: ConfirmRequest) => {
-    if (!data) return;
+    if (!data || !authorizedRef.current) return;
     setActionError(null);
     setNotice(null);
+    if (request.kind !== "policyReset") {
+      const row = request.id ? rows.find((item) => item.id === request.id) ?? null : null;
+      if (!row) {
+        setConfirm(null);
+        setActionError({ kind: "invalid" });
+        return;
+      }
+      const kind: ChangeKind = request.kind === "personalReset" ? "personal" : request.kind;
+      const value = request.kind === "personalReset" ? null : request.value;
+      const guard = guardChange(row, kind, value, ko);
+      if (!guard.allowed) {
+        setConfirm(null);
+        setNotice({ kind: "info", text: guard.message });
+        return;
+      }
+    }
     const key = request.kind === "policyReset" ? "policyReset" : `${request.id ?? ""}:${request.kind}`;
+    const generation = ++requestGenerationRef.current;
+    const mutationId = ++mutationRef.current;
     setBusyKey(key);
     try {
       let raw: unknown;
@@ -813,12 +1041,14 @@ export function ModuleCatalog({ ko }: { ko: boolean }) {
         setConfirm(null);
         return;
       }
+      if (requestGenerationRef.current !== generation) return;
       const next = parseCatalog(raw);
       if (!next) {
         setConfirm(null);
         setActionError({ kind: "invalid" });
         return;
       }
+      authorizedRef.current = true;
       setData(next);
       setConfirm(null);
       const saved = request.kind === "policyReset"
@@ -828,19 +1058,29 @@ export function ModuleCatalog({ ko }: { ko: boolean }) {
           : txt(ko, `Saved policy change for ${request.name}.`, `${request.name}의 정책 변경을 저장했습니다.`);
       setNotice({ kind: "success", text: saved });
     } catch (error) {
+      const failure = classifyFailure(error);
+      if (failure.kind === "forbidden") {
+        revokePolicy(failure, "action");
+        return;
+      }
+      if (requestGenerationRef.current !== generation) return;
+      const { status, code } = readConsoleError(error);
       setConfirm(null);
-      const { status } = readConsoleError(error);
       if (status === 409) {
-        setNotice({
-          kind: "conflict",
-          text: txt(ko, "Module policy changed elsewhere. Reloading the latest version — review it, then try again.", "다른 곳에서 모듈 정책이 변경되었습니다. 최신 버전을 다시 불러오니 확인 후 다시 시도하세요."),
-        });
-        setReloadNonce((value) => value + 1);
+        if (isStaleRevisionCode(code)) {
+          setNotice({
+            kind: "conflict",
+            text: txt(ko, "Module policy changed elsewhere. Reloading the latest version — review it, then try again.", "다른 곳에서 모듈 정책이 변경되었습니다. 최신 버전을 다시 불러오니 확인 후 다시 시도하세요."),
+          });
+          setReloadNonce((value) => value + 1);
+        } else {
+          setActionError({ kind: "policy", status, code: code ?? undefined });
+        }
       } else {
-        setActionError(classifyFailure(error));
+        setActionError(failure);
       }
     } finally {
-      setBusyKey(null);
+      if (mutationRef.current === mutationId) setBusyKey(null);
     }
   };
 
@@ -871,6 +1111,8 @@ export function ModuleCatalog({ ko }: { ko: boolean }) {
       : activeTabDef?.hint ?? txt(ko, "No modules match your search or filter.", "검색 또는 필터에 맞는 모듈이 없습니다.");
 
   const controlsDisabled = loading || busyKey !== null;
+  const blockingError: Failure | null = loadError ?? actionError;
+  const blockingErrorArea: "load" | "action" = loadError ? "load" : "action";
 
   return (
     <section className="rc-cat" aria-labelledby="rc-cat-title">
@@ -902,10 +1144,10 @@ export function ModuleCatalog({ ko }: { ko: boolean }) {
           <span className="rc-cat-spinner" aria-hidden="true" />
           <p>{txt(ko, "Loading module policy…", "모듈 정책을 불러오는 중…")}</p>
         </div>
-      ) : loadError && !data ? (
+      ) : blockingError && !data ? (
         <div className="rc-cat-state is-error" role="alert">
-          {loadError.kind === "forbidden" ? <IconShield size={24} /> : <IconWarn size={24} />}
-          <p>{failureMessage(loadError, ko, "load")}</p>
+          {blockingError.kind === "forbidden" ? <IconShield size={24} /> : <IconWarn size={24} />}
+          <p>{failureMessage(blockingError, ko, blockingErrorArea)}</p>
           <button type="button" className="rc-cat-btn is-primary" onClick={refresh} disabled={loading}>
             <IconRefresh size={14} />{txt(ko, "Retry", "다시 시도")}
           </button>

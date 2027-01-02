@@ -1035,6 +1035,70 @@ test('console step-up requires fresh admin login with valid MFA auth_time claims
   assert.deepEqual(auth.consoleStepUp(verified), { verified: false, expiresAt: null });
 });
 
+test('fresh approval returnTo redirects only the exact literal without open redirects', async (t) => {
+  const setup = await fixture(t);
+  const { auth, grant, configuredMember } = setup;
+  const wallStart = Math.floor(Date.now() / 1000) * 1000;
+  const monotonic = 100.25;
+  t.mock.method(Date, 'now', () => wallStart);
+  t.mock.method(performance, 'now', () => monotonic);
+  const claims = { amr: ['pwd', 'mfa'], auth_time: wallStart / 1000 };
+
+  async function complete(path, code, expectedLocation) {
+    const response = await request(auth, 'GET', path);
+    assert.equal(response.status, 302);
+    const params = new URL(response.headers.location).searchParams;
+    assert.equal(params.get('response_type'), 'code');
+    assert.equal(params.get('scope'), 'openid');
+    assert.equal(params.get('code_challenge_method'), 'S256');
+    assert.equal(params.get('redirect_uri'), origin + '/auth/callback');
+    const browser = checkCookie(response.headers['set-cookie'], '__Host-rete-flow', 300);
+    const result = await request(
+      auth, 'GET', grant({ browser, params }, code, { claims }), { cookie: browser },
+    );
+    assert.equal(result.status, 302);
+    assert.equal(result.headers.location, expectedLocation);
+    assert.equal(result.headers['cache-control'], 'no-store');
+    assert.equal(result.headers['referrer-policy'], 'no-referrer');
+    const cookie = checkCookie(result.headers['set-cookie'][1], '__Host-rete-session', 1800);
+    return incoming('GET', '/api/management/me', { cookie });
+  }
+
+  const approval = await complete(
+    '/auth/fresh?returnTo=approval', 'fresh-return-approval', '/#/console/approval',
+  );
+  assert.equal(auth.member(approval), configuredMember);
+  assert.deepEqual(auth.consoleStepUp(approval), {
+    verified: true, expiresAt: wallStart + 300_000,
+  });
+
+  const ordinaryPaths = [
+    '/auth/login',
+    '/auth/login?returnTo=approval',
+    '/auth/login?returnTo=Approval',
+    '/auth/login?returnTo=%2F%23%2Fconsole%2Fapproval',
+    '/auth/login?returnTo=https://evil.example/console/approval',
+    '/auth/login?returnTo=//evil.example/console/approval',
+    '/auth/login?returnTo=approval&returnTo=approval',
+    '/auth/login?returnTo=approval&returnTo=https://evil.example/console/approval',
+  ];
+  const freshPaths = [
+    '/auth/fresh',
+    '/auth/fresh?returnTo=',
+    '/auth/fresh?returnTo=Approval',
+    '/auth/fresh?returnTo=%2F%23%2Fconsole%2Fapproval',
+    '/auth/fresh?returnTo=https://evil.example/console/approval',
+    '/auth/fresh?returnTo=//evil.example/console/approval',
+    '/auth/fresh?returnTo=approval&returnTo=approval',
+    '/auth/fresh?returnTo=approval&returnTo=https://evil.example/console/approval',
+  ];
+  let index = 0;
+  for (const path of [...ordinaryPaths, ...freshPaths]) {
+    const session = await complete(path, `return-${index++}`, '/');
+    assert.equal(auth.member(session), configuredMember);
+  }
+});
+
 test('my logins rejects invalid session revisions and preserves sessions on audit failure', async (t) => {
   const setup = await fixture(t);
   const { auth } = setup;

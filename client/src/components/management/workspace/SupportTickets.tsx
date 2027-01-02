@@ -48,8 +48,8 @@ type TicketTarget = {
 type TicketCounts = Readonly<Record<TicketFilter, number>>;
 
 type StaffReply =
-  | { readonly ok: true; readonly data: unknown }
-  | { readonly ok: false; readonly status: number; readonly code: string };
+  | { readonly ok: true; readonly data: unknown; readonly aborted: boolean }
+  | { readonly ok: false; readonly status: number; readonly code: string; readonly aborted: boolean };
 
 type Capability = "checking" | "enabled" | "disabled";
 type ListState = "idle" | "loading" | "ready" | "error";
@@ -76,9 +76,20 @@ type StatusNotice = {
   readonly pendingStart?: PendingStartNotice | undefined;
 };
 
+// Transient invitation shown in the console. `invitationId` is null only for
+// legacy issue replies that did not include one; no synthetic id is invented.
+type IssuedInvite = {
+  readonly agentCode: string;
+  readonly expiresAt: number;
+  readonly invitationId: string | null;
+};
+
+const CANONICAL_UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const INVITATION_AGENT_CODE = /^[0-9]{6}$/;
 const STAFF_ENDPOINT = "/api/management/support-tickets";
 const CAPABILITIES_ENDPOINT = "/api/support/capabilities";
 const REFRESH_INTERVAL_MS = 20_000;
+const SILENT_LOAD_TIMEOUT_MS = 10_000;
 const SESSION_LOST_COOLDOWN_MS = 10_000;
 
 // Only an opaque scope key and timestamp live here; nothing is persisted.
@@ -474,6 +485,17 @@ function parseCursor(value: unknown): { ok: true; next: string | null } | { ok: 
   return { ok: true, next: value.length > 0 ? value : null };
 }
 
+function hasValidInvitationConfirmation(envelope: Record<string, unknown>, selfId: string): boolean {
+  if (envelope.invitationActive !== true) return false;
+  if (!Array.isArray(envelope.items)) return false;
+  for (const entry of envelope.items) {
+    if (!parseTicket(entry)) return false;
+  }
+  if (envelope.counts !== undefined && envelope.counts !== null && !parseCounts(envelope.counts)) return false;
+  if (!parseCursor(envelope.next).ok) return false;
+  return parseTargets(envelope.targets, selfId) !== null;
+}
+
 export type SupportTicketsProps = {
   readonly session: SupportTicketSession;
   readonly onSessionLost?: () => void;
@@ -494,10 +516,11 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
   const [cursorStack, setCursorStack] = useState<readonly (string | undefined)[]>([]);
   const [listState, setListState] = useState<ListState>("idle");
   const [listError, setListError] = useState<string | null>(null);
+  const [listBlocked, setListBlocked] = useState(false);
   const [pending, setPending] = useState<string | null>(null);
   const [actionError, setActionError] = useState<{ code: string; text: string } | null>(null);
   const [statusNote, setStatusNote] = useState<StatusNotice | null>(null);
-  const [invite, setInvite] = useState<{ agentCode: string; expiresAt: number } | null>(null);
+  const [invite, setInvite] = useState<IssuedInvite | null>(null);
   const [handoffTo, setHandoffTo] = useState<Readonly<Record<string, string>>>({});
   const [filter, setFilter] = useState<TicketFilter>("all");
   const [now, setNow] = useState(() => Date.now());
@@ -509,7 +532,13 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
   const preserveErrorOnReturnRef = useRef(false);
   const silentLoadActiveRef = useRef(false);
   const silentLoadTokenRef = useRef(0);
+  const silentAbortRef = useRef<AbortController | null>(null);
+  const silentTimerRef = useRef<number | null>(null);
+  const pageHiddenRef = useRef(false);
+  const blurredRef = useRef(false);
+  const pendingSilentReloadRef = useRef(false);
   const pendingRef = useRef<string | null>(null);
+  const listBlockedRef = useRef(false);
   const hostStartAvailableRef = useRef(false);
   const sessionLostRef = useRef(onSessionLost);
   const sessionLostNotifiedRef = useRef(false);
@@ -519,6 +548,9 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
   const previousScopeRef = useRef(scopeKey);
   const filterRef = useRef<TicketFilter>("all");
   const cursorRef = useRef<string | undefined>(undefined);
+  // Mirrors the displayed invitation so list requests can carry its id without
+  // making the list loader depend on invitation state.
+  const inviteRef = useRef<IssuedInvite | null>(null);
   scopeKeyRef.current = scopeKey;
 
   useEffect(() => {
@@ -537,16 +569,75 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
     for (const controller of controllers) controller.abort();
   }, []);
 
+  const stopSilentTimer = useCallback(() => {
+    if (silentTimerRef.current !== null) {
+      window.clearTimeout(silentTimerRef.current);
+      silentTimerRef.current = null;
+    }
+  }, []);
+
+  const cancelSilentLoad = useCallback(() => {
+    silentLoadTokenRef.current += 1;
+    silentLoadActiveRef.current = false;
+    pendingSilentReloadRef.current = false;
+    stopSilentTimer();
+    const controller = silentAbortRef.current;
+    silentAbortRef.current = null;
+    if (controller !== null) controller.abort();
+  }, [stopSilentTimer]);
+
+  const isSensitiveHidden = useCallback(() => (
+    document.hidden || pageHiddenRef.current || blurredRef.current
+  ), []);
+
+  const clearInvite = useCallback((expected?: IssuedInvite | null) => {
+    if (expected !== undefined && inviteRef.current !== expected) return;
+    inviteRef.current = null;
+    setInvite(null);
+  }, []);
+
   useEffect(() => {
     aliveRef.current = true;
     return () => {
       aliveRef.current = false;
       pendingRef.current = null;
-      silentLoadTokenRef.current += 1;
-      silentLoadActiveRef.current = false;
+      cancelSilentLoad();
       const controllers = Array.from(activeRequests.current);
       activeRequests.current.clear();
       for (const controller of controllers) controller.abort();
+    };
+  }, [cancelSilentLoad]);
+
+  // Remember genuine backgrounding independently of whether the surface is
+  // currently allowed to run its visibility effects.
+  useEffect(() => {
+    const trackBlur = () => { blurredRef.current = true; };
+    const trackFocus = () => {
+      blurredRef.current = false;
+      pageHiddenRef.current = false;
+    };
+    const trackPageHide = () => { pageHiddenRef.current = true; };
+    const trackPageShow = () => {
+      pageHiddenRef.current = false;
+      blurredRef.current = false;
+    };
+    const trackVisibility = () => {
+      if (!document.hidden) {
+        blurredRef.current = false;
+        pageHiddenRef.current = false;
+      }
+    };
+    window.addEventListener("blur", trackBlur);
+    window.addEventListener("focus", trackFocus);
+    window.addEventListener("pagehide", trackPageHide);
+    window.addEventListener("pageshow", trackPageShow);
+    document.addEventListener("visibilitychange", trackVisibility);
+    return () => {
+      window.removeEventListener("blur", trackBlur);
+      window.removeEventListener("focus", trackFocus);
+      window.removeEventListener("pagehide", trackPageHide);
+      window.removeEventListener("pageshow", trackPageShow);
+      document.removeEventListener("visibilitychange", trackVisibility);
     };
   }, []);
 
@@ -557,8 +648,7 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
     previousScopeRef.current = scopeKey;
     seqRef.current += 1;
     abortOutstanding();
-    silentLoadTokenRef.current += 1;
-    silentLoadActiveRef.current = false;
+    cancelSilentLoad();
     deferredList.current = false;
     mutationActive.current = false;
     pendingRef.current = null;
@@ -574,14 +664,16 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
     setNextCursor(null);
     setTargets([]);
     setCursorStack([]);
-    setInvite(null);
+    clearInvite();
     setHandoffTo({});
     setStatusNote(null);
     setActionError(null);
     setPending(null);
+    listBlockedRef.current = false;
+    setListBlocked(false);
     setListState("idle");
     setListError(null);
-  }, [abortOutstanding, applyHostStartAvailable, scopeKey]);
+  }, [abortOutstanding, applyHostStartAvailable, cancelSilentLoad, clearInvite, scopeKey]);
 
   // Capability check: fail closed whenever the endpoint is absent or not explicitly enabled.
   useEffect(() => {
@@ -616,8 +708,11 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
     };
   }, []);
 
-  const request = useCallback(async (body: Record<string, unknown>): Promise<StaffReply> => {
-    const controller = new AbortController();
+  const request = useCallback(async (
+    body: Record<string, unknown>,
+    providedController?: AbortController,
+  ): Promise<StaffReply> => {
+    const controller = providedController ?? new AbortController();
     activeRequests.current.add(controller);
     try {
       const response = await fetch(STAFF_ENDPOINT, {
@@ -633,13 +728,16 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
         signal: controller.signal,
       });
       const payload: unknown = await response.json().catch(() => null);
-      if (response.status === 200) return { ok: true, data: payload };
+      if (response.status === 200) {
+        return { ok: true, data: payload, aborted: controller.signal.aborted };
+      }
       const code = payload && typeof payload === "object" && typeof (payload as { error?: unknown }).error === "string"
         ? (payload as { error: string }).error
         : "unknown";
-      return { ok: false, status: response.status, code };
+      return { ok: false, status: response.status, code, aborted: controller.signal.aborted };
     } catch {
-      return { ok: false, status: 0, code: "network" };
+      const aborted = controller.signal.aborted;
+      return { ok: false, status: 0, code: aborted ? "aborted" : "network", aborted };
     } finally {
       activeRequests.current.delete(controller);
     }
@@ -652,25 +750,24 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
     setNextCursor(null);
     setTargets([]);
     setCursorStack([]);
-    setInvite(null);
+    clearInvite();
     setHandoffTo({});
     setStatusNote(null);
     setActionError(null);
     setPending(null);
     setListError(null);
-  }, [applyHostStartAvailable]);
+  }, [applyHostStartAvailable, clearInvite]);
 
   const invalidateOperations = useCallback(() => {
     seqRef.current += 1;
     abortOutstanding();
-    silentLoadTokenRef.current += 1;
-    silentLoadActiveRef.current = false;
+    cancelSilentLoad();
     deferredList.current = false;
     mutationActive.current = false;
     pendingRef.current = null;
     cursorRef.current = undefined;
     preserveErrorOnReturnRef.current = false;
-  }, [abortOutstanding]);
+  }, [abortOutstanding, cancelSilentLoad]);
 
   const notifySessionLostOnce = useCallback((force = false) => {
     const callback = sessionLostRef.current;
@@ -696,6 +793,8 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
   const blockListAccess = useCallback((status: 403 | 409, code: string, forceNotify = false) => {
     invalidateOperations();
     clearSensitiveState();
+    listBlockedRef.current = true;
+    setListBlocked(true);
     setAuthorityBlock(status === 409 ? "conflict" : "denied");
     setListState("error");
     setListError(errorText(status, code, ko));
@@ -711,28 +810,93 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
   const degradeToHostEvidence = useCallback(() => {
     setHandoffTo({});
     setTargets([]);
-    if (document.hidden) setItems([]);
+    if (isSensitiveHidden()) setItems([]);
     else setItems(retainHostEvidence);
-  }, []);
+  }, [isSensitiveHidden]);
+
+  const failList = useCallback((message: string) => {
+    degradeToHostEvidence();
+    applyHostStartAvailable(false);
+    cursorRef.current = undefined;
+    setCounts(null);
+    setNextCursor(null);
+    setCursorStack([]);
+    clearInvite();
+    listBlockedRef.current = true;
+    setListBlocked(true);
+    setListState("error");
+    setListError(message);
+  }, [applyHostStartAvailable, clearInvite, degradeToHostEvidence]);
+
+  const settleStaleInviteReadback = useCallback((
+    reply: StaffReply,
+    inviteAtCall: IssuedInvite | null,
+    requestedInvitationId: string | null,
+  ) => {
+    if (inviteAtCall === null || inviteRef.current !== inviteAtCall) return;
+    if (reply.ok) {
+      const envelope = reply.data && typeof reply.data === "object" && !Array.isArray(reply.data)
+        ? reply.data as Record<string, unknown>
+        : null;
+      if (requestedInvitationId !== null && envelope !== null
+        && hasValidInvitationConfirmation(envelope, session.principal.id)) {
+        return;
+      }
+    }
+    clearInvite(inviteAtCall);
+  }, [clearInvite, session.principal.id]);
 
   type LoadOptions = {
     readonly preserveActionError?: boolean;
     readonly silent?: boolean;
+    readonly supersedeSilent?: boolean;
     readonly manual?: boolean;
     readonly state?: TicketFilter;
     readonly cursor?: string | undefined;
   };
 
-  const loadList = useCallback(async (options?: LoadOptions) => {
+  const loadList = useCallback(async (options?: LoadOptions): Promise<void> => {
     if (mutationActive.current) { deferredList.current = true; return; }
     const preserveActionError = options?.preserveActionError ?? false;
     const silent = options?.silent ?? false;
     const manual = options?.manual ?? false;
-    if (silent && (silentLoadActiveRef.current || pendingRef.current)) return;
+    const supersedeSilent = options?.supersedeSilent ?? false;
+    if (silent && pendingRef.current) return;
+    if (silent && silentLoadActiveRef.current) {
+      if (!supersedeSilent) {
+        pendingSilentReloadRef.current = true;
+        return;
+      }
+      cancelSilentLoad();
+    } else if (!silent && silentLoadActiveRef.current) {
+      cancelSilentLoad();
+    }
+    pendingSilentReloadRef.current = false;
+    let inviteAtCall: IssuedInvite | null = null;
+    let scopeAtCall = scopeKeyRef.current;
     const silentToken = silent ? silentLoadTokenRef.current + 1 : 0;
+    let silentController: AbortController | null = null;
     if (silent) {
       silentLoadTokenRef.current = silentToken;
       silentLoadActiveRef.current = true;
+      silentController = new AbortController();
+      silentAbortRef.current = silentController;
+      stopSilentTimer();
+      const controller = silentController;
+      silentTimerRef.current = window.setTimeout(() => {
+        if (silentLoadTokenRef.current !== silentToken || silentAbortRef.current !== controller) return;
+        silentLoadTokenRef.current += 1;
+        silentLoadActiveRef.current = false;
+        silentAbortRef.current = null;
+        silentTimerRef.current = null;
+        pendingSilentReloadRef.current = false;
+        controller.abort();
+        if (aliveRef.current && scopeKeyRef.current === scopeAtCall
+          && inviteAtCall !== null
+          && inviteRef.current === inviteAtCall) {
+          clearInvite(inviteAtCall);
+        }
+      }, SILENT_LOAD_TIMEOUT_MS);
     }
     const state = options?.state ?? filterRef.current;
     const pageCursor = options && Object.prototype.hasOwnProperty.call(options, "cursor")
@@ -746,20 +910,40 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
       setListError(null);
     }
     if (!preserveActionError) setActionError(null);
+    inviteAtCall = inviteRef.current;
+    const requestedInvitationId = inviteAtCall !== null
+      && inviteAtCall.invitationId !== null
+      && Number.isFinite(inviteAtCall.expiresAt)
+      && inviteAtCall.expiresAt > Date.now()
+      ? inviteAtCall.invitationId
+      : null;
     const body: Record<string, unknown> = { action: "list" };
     if (state !== "all") body.state = state;
     if (pageCursor) body.cursor = pageCursor;
-    const scopeAtCall = scopeKeyRef.current;
+    if (requestedInvitationId !== null) body.invitationId = requestedInvitationId;
+    scopeAtCall = scopeKeyRef.current;
     let reply: StaffReply;
     try {
-      reply = await request(body);
+      reply = await request(body, silentController ?? undefined);
     } finally {
       if (silent && silentLoadTokenRef.current === silentToken) {
+        stopSilentTimer();
         silentLoadActiveRef.current = false;
+        silentAbortRef.current = null;
       }
     }
+    try {
     if (!aliveRef.current || scopeKeyRef.current !== scopeAtCall) return;
+    if (silent && silentLoadTokenRef.current !== silentToken) return;
+    if (reply.aborted) {
+      if (!silent && seq === seqRef.current && pendingRef.current === "list") {
+        pendingRef.current = null;
+        setPending(null);
+      }
+      return;
+    }
     if (seq !== seqRef.current) {
+      settleStaleInviteReadback(reply, inviteAtCall, requestedInvitationId);
       if (reply.ok) return;
       if (reply.status === 401) loseAccess();
       else if (reply.status === 403) denyAccess(manual);
@@ -767,16 +951,12 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
       else applyHostStartAvailable(false);
       return;
     }
-    if (!silent) {
+    if (!silent && pendingRef.current === "list") {
       pendingRef.current = null;
       setPending(null);
     }
     const invalidList = () => {
-      degradeToHostEvidence();
-      applyHostStartAvailable(false);
-      if (silent) return;
-      setListState("error");
-      setListError(tr(
+      failList(tr(
         ko,
         "지원 티켓 목록 형식이 올바르지 않습니다. · invalid list response",
         "지원 티켓 목록 형식이 올바르지 않습니다.",
@@ -796,11 +976,7 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
         blockListAccess(409, reply.code);
         return;
       }
-      degradeToHostEvidence();
-      applyHostStartAvailable(false);
-      if (silent) return;
-      setListState("error");
-      setListError(errorText(reply.status, reply.code, ko));
+      failList(errorText(reply.status, reply.code, ko));
       return;
     }
     const envelope = reply.data && typeof reply.data === "object" && !Array.isArray(reply.data)
@@ -835,6 +1011,27 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
       invalidList();
       return;
     }
+    if (isSensitiveHidden()) {
+      if (silent) {
+        pendingSilentReloadRef.current = false;
+      } else if (pendingRef.current === "list") {
+        pendingRef.current = null;
+        setPending(null);
+      }
+      applyHostStartAvailable(false);
+      setItems([]);
+      setTargets([]);
+      setNextCursor(null);
+      clearInvite();
+      setHandoffTo({});
+      return;
+    }
+    // Only an explicit confirmation for the invitation this request carried
+    // keeps it visible; legacy (id-less) invites and unverified readbacks hide.
+    if (inviteAtCall !== null && inviteRef.current === inviteAtCall
+      && (requestedInvitationId === null || envelope.invitationActive !== true)) {
+      clearInvite(inviteAtCall);
+    }
     const loadedAt = Date.now();
     const visible = parsed
       .filter(ticket => !isExpiredLiveTicket(ticket, loadedAt)
@@ -858,12 +1055,24 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
       }
       return changed ? next : current;
     });
+    listBlockedRef.current = false;
+    setListBlocked(false);
     setListState("ready");
     setListError(null);
     setHidden(false);
     setAuthorityBlock(null);
     sessionLostNotifiedRef.current = false;
-  }, [applyHostStartAvailable, blockListAccess, degradeToHostEvidence, denyAccess, ko, loseAccess, request, session.principal.id]);
+    } finally {
+      if (silent && silentLoadTokenRef.current === silentToken && pendingSilentReloadRef.current) {
+        pendingSilentReloadRef.current = false;
+        if (aliveRef.current && scopeKeyRef.current === scopeAtCall
+          && !isSensitiveHidden() && !mutationActive.current && !pendingRef.current
+          && !listBlockedRef.current) {
+          void loadList({ preserveActionError: true, silent: true });
+        }
+      }
+    }
+  }, [applyHostStartAvailable, blockListAccess, cancelSilentLoad, clearInvite, denyAccess, failList, isSensitiveHidden, ko, loseAccess, request, session.principal.id, settleStaleInviteReadback, stopSilentTimer]);
 
   const revalidateAfterQualityMissing = useCallback((ticket: StaffTicket) => {
     degradeToHostEvidence();
@@ -896,20 +1105,33 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
   }, [items]);
 
   const reloadAfterMutation = useCallback(async (preserveActionError: boolean) => {
-    if (document.hidden) {
+    if (isSensitiveHidden()) {
       deferredList.current = false;
       pendingRef.current = null;
       setPending(null);
+      setItems([]);
+      setTargets([]);
+      setNextCursor(null);
+      clearInvite();
+      setHandoffTo({});
       if (preserveActionError) preserveErrorOnReturnRef.current = true;
       return;
     }
     await loadList({ preserveActionError });
-  }, [loadList]);
+  }, [clearInvite, isSensitiveHidden, loadList]);
 
-  // Re-render when a support code or active ticket expires so gating stays accurate.
+  // Re-render when an invitation, support code, or active ticket expires so gating stays accurate.
   useEffect(() => {
     const current = Date.now();
+    if (invite !== null && Number.isFinite(invite.expiresAt)
+      && invite.expiresAt <= current) {
+      clearInvite(invite);
+    }
     let next = Number.POSITIVE_INFINITY;
+    if (invite !== null && Number.isFinite(invite.expiresAt)
+      && invite.expiresAt > current && invite.expiresAt < next) {
+      next = invite.expiresAt;
+    }
     for (const item of items) {
       if (item.codeExpiresAt !== null && Number.isFinite(item.codeExpiresAt)
         && item.codeExpiresAt > current && item.codeExpiresAt < next) {
@@ -925,6 +1147,9 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
     const timer = window.setTimeout(() => {
       const at = Date.now();
       setNow(at);
+      const inviteExpired = invite !== null && Number.isFinite(invite.expiresAt)
+        && invite.expiresAt <= at;
+      if (inviteExpired) clearInvite(invite);
       const ticketExpired = items.some(item => isExpiredLiveTicket(item, at));
       if (ticketExpired) {
         setItems(currentItems => currentItems
@@ -939,7 +1164,7 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
       }
     }, delay);
     return () => window.clearTimeout(timer);
-  }, [items, now, loadList]);
+  }, [clearInvite, invite, items, loadList, now]);
 
   const runList = useCallback(async (manual = false) => {
     if (pendingRef.current) return;
@@ -952,7 +1177,7 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
   }, [capability, runList]);
 
   function changeFilter(next: TicketFilter) {
-    if (next === filter) return;
+    if (next === filter || listBlockedRef.current) return;
     filterRef.current = next;
     cursorRef.current = undefined;
     setFilter(next);
@@ -965,7 +1190,7 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
   }
 
   function goNextPage() {
-    if (!nextCursor || pendingRef.current) return;
+    if (!nextCursor || pendingRef.current || listBlockedRef.current) return;
     const currentCursor = cursorRef.current;
     const newStack = [...cursorStack, currentCursor];
     cursorRef.current = nextCursor;
@@ -978,7 +1203,7 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
   }
 
   function goPrevPage() {
-    if (cursorStack.length === 0 || pendingRef.current) return;
+    if (cursorStack.length === 0 || pendingRef.current || listBlockedRef.current) return;
     const target = cursorStack[cursorStack.length - 1];
     const newStack = cursorStack.slice(0, -1);
     cursorRef.current = target;
@@ -995,13 +1220,15 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
   useEffect(() => {
     if (capability !== "enabled" || hidden || authorityBlock !== null) return;
     const clearSensitive = () => {
+      cancelSilentLoad();
       applyHostStartAvailable(false);
       if (mutationActive.current) {
         deferredList.current = true;
         setItems([]);
-        setInvite(null);
-        setHandoffTo({});
         setTargets([]);
+        setNextCursor(null);
+        clearInvite();
+        setHandoffTo({});
         return;
       }
       seqRef.current += 1;
@@ -1009,7 +1236,7 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
       setItems([]);
       setTargets([]);
       setNextCursor(null);
-      setInvite(null);
+      clearInvite();
       setHandoffTo({});
       setPending(null);
     };
@@ -1023,49 +1250,87 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
       void loadList({ preserveActionError });
     };
     const handleVisibility = () => {
-      if (document.hidden) handleHide();
-      else handleReturn();
+      if (document.hidden) {
+        handleHide();
+      } else {
+        blurredRef.current = false;
+        pageHiddenRef.current = false;
+        handleReturn();
+      }
+    };
+    const handlePageHide = () => {
+      pageHiddenRef.current = true;
+      handleHide();
+    };
+    const handlePageShow = () => {
+      pageHiddenRef.current = false;
+      blurredRef.current = false;
+      handleReturn();
+    };
+    const handleBlur = () => {
+      blurredRef.current = true;
+      handleHide();
+    };
+    const handleFocus = () => {
+      blurredRef.current = false;
+      pageHiddenRef.current = false;
+      handleReturn();
     };
     document.addEventListener("visibilitychange", handleVisibility);
-    window.addEventListener("pagehide", handleHide);
-    window.addEventListener("pageshow", handleReturn);
-    window.addEventListener("focus", handleReturn);
+    window.addEventListener("pagehide", handlePageHide);
+    window.addEventListener("pageshow", handlePageShow);
+    window.addEventListener("blur", handleBlur);
+    window.addEventListener("focus", handleFocus);
     return () => {
       document.removeEventListener("visibilitychange", handleVisibility);
-      window.removeEventListener("pagehide", handleHide);
-      window.removeEventListener("pageshow", handleReturn);
-      window.removeEventListener("focus", handleReturn);
+      window.removeEventListener("pagehide", handlePageHide);
+      window.removeEventListener("pageshow", handlePageShow);
+      window.removeEventListener("blur", handleBlur);
+      window.removeEventListener("focus", handleFocus);
     };
-  }, [applyHostStartAvailable, authorityBlock, capability, hidden, loadList]);
+  }, [applyHostStartAvailable, authorityBlock, cancelSilentLoad, capability, clearInvite, hidden, loadList]);
 
   useEffect(() => {
     if (capability !== "enabled" || hidden || authorityBlock !== null) return;
     const timer = window.setInterval(() => {
-      if (document.hidden || pendingRef.current || mutationActive.current || silentLoadActiveRef.current) return;
+      if (isSensitiveHidden() || pendingRef.current || mutationActive.current || silentLoadActiveRef.current) return;
       void loadList({ preserveActionError: true, silent: true });
     }, REFRESH_INTERVAL_MS);
     return () => window.clearInterval(timer);
-  }, [authorityBlock, capability, hidden, loadList]);
+  }, [authorityBlock, capability, hidden, isSensitiveHidden, loadList]);
 
   async function inviteAgent() {
-    if (pendingRef.current) return;
+    if (pendingRef.current || listBlockedRef.current) return;
+    cancelSilentLoad();
     const seq = ++seqRef.current;
     const scopeAtCall = scopeKeyRef.current;
     pendingRef.current = "invite";
     setPending("invite");
     setActionError(null);
     setStatusNote(null);
+    mutationActive.current = true;
     const reply = await request({ action: "invite" });
     if (!aliveRef.current || scopeKeyRef.current !== scopeAtCall) return;
     if (seq !== seqRef.current) {
       if (reply.ok) return;
+      if (reply.aborted) return;
       if (reply.status === 401) loseAccess();
       else if (reply.status === 403) denyAccess();
       else if (reply.status === 409) blockListAccess(409, reply.code);
       return;
     }
-    pendingRef.current = null;
-    setPending(null);
+    if (reply.aborted) {
+      mutationActive.current = false;
+      if (pendingRef.current === "invite") {
+        deferredList.current = false;
+        pendingRef.current = null;
+        setPending(null);
+      }
+      return;
+    }
+    mutationActive.current = false;
+    const needsList = deferredList.current || isSensitiveHidden();
+    deferredList.current = false;
     if (!reply.ok) {
       if (reply.status === 401) {
         loseAccess();
@@ -1079,16 +1344,37 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
         blockListAccess(409, reply.code);
         return;
       }
-      setInvite(null);
+      clearInvite();
       setActionError({ code: reply.code, text: errorText(reply.status, reply.code, ko) });
+      if (needsList) {
+        await reloadAfterMutation(true);
+      } else if (pendingRef.current === "invite") {
+        pendingRef.current = null;
+        setPending(null);
+      }
       return;
     }
     const envelope = reply.data && typeof reply.data === "object"
-      ? reply.data as { agentCode?: unknown; expiresAt?: unknown }
+      ? reply.data as { agentCode?: unknown; expiresAt?: unknown; invitationId?: unknown }
       : null;
-    if (!envelope || typeof envelope.agentCode !== "string" || envelope.agentCode.length === 0
-      || typeof envelope.expiresAt !== "number" || !Number.isFinite(envelope.expiresAt)) {
-      setInvite(null);
+    const issuedAt = Date.now();
+    const rawInvitationId = envelope?.invitationId;
+    // Absent invitationId means a legacy reply; present values must be a
+    // canonical lowercase UUIDv4 distinct from the code, never synthesized.
+    const invitationId = rawInvitationId === undefined
+      ? null
+      : typeof rawInvitationId === "string"
+        && CANONICAL_UUID_V4.test(rawInvitationId)
+        && rawInvitationId !== envelope?.agentCode
+        ? rawInvitationId
+        : undefined;
+    if (!envelope || typeof envelope.agentCode !== "string"
+      || envelope.agentCode.length !== 6
+      || !INVITATION_AGENT_CODE.test(envelope.agentCode)
+      || typeof envelope.expiresAt !== "number" || !Number.isFinite(envelope.expiresAt)
+      || envelope.expiresAt <= issuedAt
+      || invitationId === undefined) {
+      clearInvite();
       setActionError({
         code: "invalid-response",
         text: tr(
@@ -1098,9 +1384,29 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
           "The invitation response is invalid.",
         ),
       });
+      if (needsList) {
+        await reloadAfterMutation(true);
+      } else if (pendingRef.current === "invite") {
+        pendingRef.current = null;
+        setPending(null);
+      }
       return;
     }
-    setInvite({ agentCode: envelope.agentCode, expiresAt: envelope.expiresAt });
+    const issued: IssuedInvite = { agentCode: envelope.agentCode, expiresAt: envelope.expiresAt, invitationId };
+    if (pendingRef.current === "invite") {
+      pendingRef.current = null;
+      setPending(null);
+    }
+    if (isSensitiveHidden()) {
+      clearInvite();
+      setItems([]);
+      setTargets([]);
+      setNextCursor(null);
+      setHandoffTo({});
+      return;
+    }
+    inviteRef.current = issued;
+    setInvite(issued);
     setStatusNote({
       text: tr(
         ko,
@@ -1109,15 +1415,17 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
         "Agent invitation code issued.",
       ),
     });
+    await loadList({ preserveActionError: true, silent: true, supersedeSilent: true });
   }
 
   async function mutate(ticket: StaffTicket, action: TicketAction, extra?: Record<string, unknown>) {
-    if (pendingRef.current) return;
+    if (pendingRef.current || listBlockedRef.current) return;
     if (action === "start" && hostStartAvailableRef.current !== true) {
       setStatusNote(null);
       setActionError({ code: "host-unavailable", text: errorText(503, "host-unavailable", ko) });
       return;
     }
+    cancelSilentLoad();
     const key = `${action}:${ticket.id}`;
     const seq = ++seqRef.current;
     const scopeAtCall = scopeKeyRef.current;
@@ -1130,14 +1438,24 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
     if (!aliveRef.current || scopeKeyRef.current !== scopeAtCall) return;
     if (seq !== seqRef.current) {
       if (reply.ok) return;
+      if (reply.aborted) return;
       if (reply.status === 401) loseAccess();
       else if (reply.status === 403) denyAccess();
       else if (reply.status === 409) blockListAccess(409, reply.code);
       else if (reply.status === 503 && reply.code === "host-unavailable") applyHostStartAvailable(false);
       return;
     }
+    if (reply.aborted) {
+      mutationActive.current = false;
+      if (pendingRef.current === key) {
+        deferredList.current = false;
+        pendingRef.current = null;
+        setPending(null);
+      }
+      return;
+    }
     mutationActive.current = false;
-    const needsList = deferredList.current;
+    const needsList = deferredList.current || isSensitiveHidden();
     deferredList.current = false;
     if (!reply.ok) {
       if (reply.status === 401) {
@@ -1168,8 +1486,19 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
     }
     if (needsList) {
       setItems([]);
-      if (!document.hidden) await loadList({ preserveActionError: false });
-      else { pendingRef.current = null; setPending(null); }
+      if (!isSensitiveHidden()) {
+        await loadList({ preserveActionError: false });
+      } else {
+        applyHostStartAvailable(false);
+        setTargets([]);
+        setNextCursor(null);
+        clearInvite();
+        setHandoffTo({});
+        if (pendingRef.current === key) {
+          pendingRef.current = null;
+          setPending(null);
+        }
+      }
       return;
     }
     const envelope = reply.data && typeof reply.data === "object" && !Array.isArray(reply.data)
@@ -1190,8 +1519,10 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
       await reloadAfterMutation(true);
       return;
     }
-    pendingRef.current = null;
-    setPending(null);
+    if (pendingRef.current === key) {
+      pendingRef.current = null;
+      setPending(null);
+    }
     // Handoff always invalidates the previous customer consent; the new
     // assignee needs a fresh explicit customer confirmation. Keep the reported
     // host lifecycle (for example a pending stop) visible until proven otherwise.
@@ -1229,11 +1560,13 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
         return next;
       });
     }
-    if (!document.hidden) void loadList({ preserveActionError: true, silent: true });
+    if (!isSensitiveHidden()) {
+      void loadList({ preserveActionError: true, silent: true, supersedeSilent: true });
+    }
   }
 
   function handoff(ticket: StaffTicket) {
-    if (pendingRef.current) return;
+    if (pendingRef.current || listBlockedRef.current) return;
     const selected = (handoffTo[ticket.id] ?? "").trim();
     const target = targets.find(entry => entry.id === selected && entry.id !== session.principal.id);
     if (!selected || !target) {
@@ -1248,7 +1581,7 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
   }
 
   function startTicket(ticket: StaffTicket) {
-    if (pendingRef.current) return;
+    if (pendingRef.current || listBlockedRef.current) return;
     const at = Date.now();
     setNow(at);
     if (hostStartAvailableRef.current !== true) {
@@ -1280,6 +1613,11 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
   const busy = pending !== null;
   const listBusy = listState === "idle" || listState === "loading";
   const showPager = nextCursor !== null || cursorStack.length > 0;
+  const liveInvite = !listBlocked && invite !== null
+    && Number.isFinite(invite.expiresAt)
+    && invite.expiresAt > Math.max(now, Date.now())
+    ? invite
+    : null;
 
   const renderRow = (ticket: StaffTicket) => {
     const rowProps: TicketRowProps = {
@@ -1289,7 +1627,9 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
       pending,
       handoffTo: handoffTo[ticket.id] ?? "",
       targets,
-      onHandoffToChange: value => setHandoffTo(current => ({ ...current, [ticket.id]: value })),
+      onHandoffToChange: value => {
+        if (!listBlockedRef.current) setHandoffTo(current => ({ ...current, [ticket.id]: value }));
+      },
       onClaim: () => { void mutate(ticket, "claim"); },
       onStart: () => startTicket(ticket),
       onHandoff: () => handoff(ticket),
@@ -1312,7 +1652,7 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
   const waitingCount = counts ? counts.waiting : null;
   const activeCount = counts ? counts.active : null;
   const pendingStopCount = items.filter(item => item.hostState === "stopping").length;
-  const showFilters = redesigned && listState !== "error";
+  const showFilters = redesigned && !listBlocked && listState !== "error";
   const outboundArrow = (
     <svg className="support-tickets__arrow" width="12" height="12" viewBox="0 0 12 12"
       fill="none" aria-hidden="true" focusable="false">
@@ -1373,7 +1713,7 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
             <a className="support-tickets__portal-link" data-testid="ticket-portal-customer" href="/customer/">
               고객 포털 · Customer portal
             </a>
-            <button type="button" className="org-button" data-testid="ticket-invite" disabled={busy}
+            <button type="button" className="org-button" data-testid="ticket-invite" disabled={busy || listBlocked}
               aria-label="에이전트 초대 코드 발급"
               onClick={() => { void inviteAgent(); }}>
               {pending === "invite" ? "초대 코드 발급 중…" : "에이전트 초대 코드 발급"}
@@ -1405,7 +1745,7 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
                   </p>
                 </div>
                 <button type="button" className="org-button support-tickets__invite-button"
-                  data-testid="ticket-invite" disabled={busy}
+                  data-testid="ticket-invite" disabled={busy || listBlocked}
                   aria-label={ko ? "에이전트 초대 코드 발급" : "Issue agent invitation code"}
                   onClick={() => { void inviteAgent(); }}>
                   {pending === "invite"
@@ -1413,19 +1753,19 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
                     : (ko ? "초대 코드 발급" : "Issue invitation code")}
                 </button>
               </div>
-              {invite ? (
+              {liveInvite ? (
                 <div className="support-tickets__invite support-tickets__invite--inline"
                   data-testid="ticket-invite-result">
                   <p className="support-tickets__invite-title">
                     {ko ? "에이전트 초대 코드" : "Agent invitation code"}
                   </p>
                   <output className="support-tickets__agent-code" data-testid="ticket-agent-code">
-                    {invite.agentCode}
+                    {liveInvite.agentCode}
                   </output>
                   <p className="support-tickets__hint">
                     {ko
-                      ? `1회용 코드 · ${formatTime(invite.expiresAt, ko)}까지 유효`
-                      : `One-time code · valid until ${formatTime(invite.expiresAt, ko)}`}
+                      ? `1회용 코드 · ${formatTime(liveInvite.expiresAt, ko)}까지 유효`
+                      : `One-time code · valid until ${formatTime(liveInvite.expiresAt, ko)}`}
                   </p>
                 </div>
               ) : (
@@ -1460,14 +1800,14 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
         </>
       )}
 
-      {ko === undefined && invite && (
+      {ko === undefined && liveInvite && (
         <div className="support-tickets__invite" data-testid="ticket-invite-result">
           <p className="support-tickets__invite-title">
             <>에이전트 초대 코드 <span className="support-tickets__en" lang="en">Agent invitation code</span></>
           </p>
-          <output className="support-tickets__agent-code" data-testid="ticket-agent-code">{invite.agentCode}</output>
+          <output className="support-tickets__agent-code" data-testid="ticket-agent-code">{liveInvite.agentCode}</output>
           <p className="support-tickets__hint">
-            {`6자리 코드 · ${formatTime(invite.expiresAt, ko)}까지 유효`}
+            {`6자리 코드 · ${formatTime(liveInvite.expiresAt, ko)}까지 유효`}
           </p>
         </div>
       )}
@@ -1509,7 +1849,7 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
               const label = filterLabel(id);
               return (
                 <button key={id} type="button" className="rc-ticket-filters__tab"
-                  data-filter={id} aria-pressed={filter === id}
+                  data-filter={id} aria-pressed={filter === id} disabled={busy || listBlocked}
                   onClick={() => changeFilter(id)}>
                   {ko ? label.ko : label.en}
                   {counts !== null && <span className="rc-ticket-filters__count">{counts[id]}</span>}
@@ -1589,7 +1929,7 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
         <nav className="support-tickets__pager" data-testid="ticket-pager"
           aria-label={tr(ko, "지원 티켓 페이지", "지원 티켓 페이지", "Support ticket pages")}>
           <button type="button" className="org-button" data-testid="ticket-prev-page"
-            disabled={busy || cursorStack.length === 0}
+            disabled={busy || listBlocked || cursorStack.length === 0}
             aria-label={localized(PREV_PAGE, ko)}
             onClick={goPrevPage}>
             ← {tr(ko, "이전", "이전", "Previous")}
@@ -1598,7 +1938,7 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
             {localized(PAGE_LABEL, ko)} {cursorStack.length + 1}
           </span>
           <button type="button" className="org-button" data-testid="ticket-next-page"
-            disabled={busy || nextCursor === null}
+            disabled={busy || listBlocked || nextCursor === null}
             aria-label={localized(NEXT_PAGE, ko)}
             onClick={goNextPage}>
             {tr(ko, "다음", "다음", "Next")} →

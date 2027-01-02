@@ -44,6 +44,7 @@ const FULL_ACCESS = Object.freeze({
 const TOPICS = ['apple', 'banana', 'peach', 'grape', 'pineapple'];
 const STATES = ['waiting', 'assigned', 'active', 'cancelled', 'closed', 'expired'];
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID_V4_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 function createHarness(t, options = {}) {
   let current = START;
@@ -241,6 +242,22 @@ function assertValidTicket(ticket, { key } = {}) {
 
 function assertAdvanced(before, after) {
   assert.ok(after.version > before.version, 'mutations must advance the ticket version');
+}
+
+function containsIdentifier(value, needle, { skipUuids = false } = {}) {
+  if (typeof value === 'string') {
+    return !(skipUuids && UUID_RE.test(value) && value !== needle) && value.includes(needle);
+  }
+  if (Array.isArray(value)) {
+    return value.some((entry) => containsIdentifier(entry, needle, { skipUuids }));
+  }
+  if (value && typeof value === 'object') {
+    return Object.entries(value).some(
+      ([key, entry]) => key.includes(needle)
+        || containsIdentifier(entry, needle, { skipUuids }),
+    );
+  }
+  return false;
 }
 
 test('create is idempotent and returns the customer-safe ticket shape', (t) => {
@@ -3064,4 +3081,703 @@ test('workflow-only reopen retains legacy starting host evidence without inferri
   assert.equal(closedStopped.hostState, 'stopped');
   assert.equal(closedStopped.state, 'closed');
   assert.equal(closedStopped.version, closed.version);
+});
+
+test('invitation verification reports active only to the issuing adviser and never leaks identifiers', (t) => {
+  const h = createHarness(t);
+  const invitation = h.store.advisor(ALICE, { action: 'invite' });
+  assert.equal(typeof invitation.invitationId, 'string');
+  assert.equal(UUID_V4_RE.test(invitation.invitationId), true, 'invitation ids are canonical random UUID v4 values');
+  assert.equal(/^\d{6}$/.test(invitation.agentCode), true, 'invitation codes have six digits');
+  assert.equal(invitation.invitationId !== invitation.agentCode, true, 'invitation id differs from invitation code');
+  assert.ok(Number.isInteger(invitation.expiresAt));
+  assert.ok(invitation.expiresAt > h.clock.now());
+
+  const list = (actor, extra = {}) => h.store.advisor(actor, { action: 'list', ...extra });
+  const baseline = list(ALICE);
+  assert.equal(
+    Object.hasOwn(baseline, 'invitationActive'),
+    false,
+    'omitting the flag keeps the legacy list envelope',
+  );
+  assert.equal(Object.hasOwn(baseline, 'invitationId'), false);
+
+  const active = list(ALICE, { invitationId: invitation.invitationId });
+  assert.equal(active.invitationActive, true);
+  assert.equal(Object.hasOwn(active, 'invitationId'), false, 'list must not echo the invitation id');
+  assert.equal(list(ALICE, { invitationId: invitation.invitationId }).invitationActive, true, 'verification is read-only');
+
+  const bobActive = list(BOB, { invitationId: invitation.invitationId });
+  assert.equal(bobActive.invitationActive, false, 'other staff never receive invitation state');
+  assert.equal(Object.hasOwn(bobActive, 'invitationId'), false);
+  assert.equal(
+    list(ALICE, { invitationId: randomUUID() }).invitationActive,
+    false,
+    'missing invitations read as inactive',
+  );
+
+  const firstKey = randomUUID();
+  const assigned = createTicket(h.store, firstKey, { topic: 'peach', agentCode: invitation.agentCode });
+  assertValidTicket(assigned, { key: firstKey });
+  assert.equal(assigned.state, 'assigned');
+  assert.equal(assigned.ownerId, ALICE.id);
+  assert.deepEqual(assigned.permissions, NO_GRANTS, 'an invitation grants no permissions');
+  const plainAfterConsume = list(ALICE);
+  assert.equal(Object.hasOwn(plainAfterConsume, 'invitationActive'), false);
+  assert.equal(
+    list(ALICE, { invitationId: invitation.invitationId }).invitationActive,
+    false,
+    'consumed invitations read as inactive even after a successful list',
+  );
+  assert.equal(list(BOB, { invitationId: invitation.invitationId }).invitationActive, false);
+  assert.equal(list(ALICE, { invitationId: randomUUID() }).invitationActive, false);
+  assert.equal(
+    customerTicket(h.store, { action: 'status', key: firstKey }).version,
+    assigned.version,
+    'verification must not mutate the assigned ticket',
+  );
+
+  h.clock.advance(MINUTE);
+  const second = h.store.advisor(ALICE, { action: 'invite' });
+  const third = h.store.advisor(BOB, { action: 'invite' });
+  assert.equal(second.expiresAt, third.expiresAt, 'simultaneous invitations share an issuance time');
+  assert.equal(UUID_V4_RE.test(second.invitationId), true, 'second invitation id is a canonical UUID v4');
+  assert.equal(UUID_V4_RE.test(third.invitationId), true, 'third invitation id is a canonical UUID v4');
+  assert.equal(second.invitationId !== third.invitationId, true, 'simultaneous invitations have distinct ids');
+  assert.equal(invitation.invitationId !== second.invitationId, true, 'second invitation id differs from the first');
+  assert.equal(invitation.invitationId !== third.invitationId, true, 'third invitation id differs from the first');
+  assert.equal(list(ALICE, { invitationId: second.invitationId }).invitationActive, true);
+  assert.equal(list(BOB, { invitationId: third.invitationId }).invitationActive, true);
+  assert.equal(
+    list(ALICE, { invitationId: third.invitationId }).invitationActive,
+    false,
+    "another adviser's invitation is not visible",
+  );
+  assert.equal(list(BOB, { invitationId: second.invitationId }).invitationActive, false);
+  assert.equal(list(ALICE, { invitationId: invitation.invitationId }).invitationActive, false);
+
+  const secondKey = randomUUID();
+  const secondAssigned = createTicket(h.store, secondKey, { topic: 'banana', agentCode: second.agentCode });
+  assert.equal(secondAssigned.state, 'assigned');
+  assert.equal(secondAssigned.ownerId, ALICE.id);
+  assert.deepEqual(secondAssigned.permissions, NO_GRANTS);
+  assert.equal(list(ALICE, { invitationId: second.invitationId }).invitationActive, false);
+  assert.equal(
+    list(BOB, { invitationId: third.invitationId }).invitationActive,
+    true,
+    'simultaneous invitations are disambiguated',
+  );
+  list(ALICE);
+  assert.equal(list(ALICE, { invitationId: second.invitationId }).invitationActive, false);
+
+  const views = [
+    baseline,
+    active,
+    list(ALICE),
+    list(ALICE, { invitationId: invitation.invitationId }),
+    list(ALICE, { invitationId: second.invitationId }),
+    list(BOB, { invitationId: third.invitationId }),
+  ];
+  for (const view of views) {
+    assert.equal(containsIdentifier(view, invitation.invitationId), false);
+    assert.equal(containsIdentifier(view, second.invitationId), false);
+    assert.equal(containsIdentifier(view, third.invitationId), false);
+    for (const source of [invitation, second, third]) {
+      assert.equal(
+        containsIdentifier(view, source.agentCode, { skipUuids: true }),
+        false,
+        'list must never contain an invitation code',
+      );
+    }
+    for (const item of view.items) {
+      assert.equal(Object.hasOwn(item, 'invitationId'), false);
+      assert.equal(Object.hasOwn(item, 'agentCode'), false);
+      assert.equal(Object.hasOwn(item, 'invitationActive'), false);
+    }
+  }
+
+  h.clock.advance(third.expiresAt - h.clock.now() + 1);
+  const expired = list(BOB, { invitationId: third.invitationId });
+  assert.equal(expired.invitationActive, false, 'expired invitations read as inactive');
+  assert.equal(list(ALICE, { invitationId: second.invitationId }).invitationActive, false);
+  assert.equal(list(ALICE, { invitationId: invitation.invitationId }).invitationActive, false);
+  assert.equal(containsIdentifier(expired, third.invitationId), false);
+  assert.equal(containsIdentifier(expired, third.agentCode, { skipUuids: true }), false);
+});
+
+test('pre-upgrade invitation schema upgrades idempotently across reopens and preserves legacy rows', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'rete-ticket-upgrade-'));
+  const filename = join(dir, 'tickets.sqlite');
+  let store = null;
+  t.after(() => {
+    try {
+      store?.close();
+    } catch {
+      // Cleanup only.
+    }
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const legacyCode = '654321';
+  const legacyExpiresAt = START + 10 * MINUTE;
+  const legacy = new DatabaseSync(filename);
+  legacy.exec(`
+    CREATE TABLE support_invitations (
+      site TEXT NOT NULL,
+      code TEXT NOT NULL,
+      adviser_id TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL,
+      PRIMARY KEY (site, code)
+    );
+  `);
+  legacy
+    .prepare(
+      'INSERT INTO support_invitations (site, code, adviser_id, created_at, expires_at) VALUES (?, ?, ?, ?, ?)',
+    )
+    .run(SITE, legacyCode, ALICE.id, START, legacyExpiresAt);
+  legacy.close();
+
+  const options = {
+    filename,
+    site: SITE,
+    now: () => START,
+    members: [ALICE, BOB],
+  };
+
+  store = openTicketStore(options);
+  const firstInvite = store.advisor(ALICE, { action: 'invite' });
+  assert.equal(
+    store.advisor(ALICE, { action: 'list', invitationId: firstInvite.invitationId }).invitationActive,
+    true,
+    'new invitation is active after the first upgrade open',
+  );
+  store.close();
+
+  store = openTicketStore(options);
+  assert.equal(
+    store.advisor(ALICE, { action: 'list', invitationId: firstInvite.invitationId }).invitationActive,
+    true,
+    'existing invitation remains active after reopening the upgraded store',
+  );
+  const secondInvite = store.advisor(BOB, { action: 'invite' });
+  assert.equal(
+    store.advisor(BOB, { action: 'list', invitationId: secondInvite.invitationId }).invitationActive,
+    true,
+    'new invitation is active after reopening the upgraded store',
+  );
+  store.close();
+  store = null;
+
+  const verify = new DatabaseSync(filename);
+  const columns = verify
+    .prepare('PRAGMA table_info(support_invitations)')
+    .all()
+    .map((column) => column.name);
+  assert.equal(
+    columns.filter((name) => name === 'invitation_id').length === 1,
+    true,
+    'invitation id column exists exactly once after two upgrade opens',
+  );
+  const indexes = verify
+    .prepare('PRAGMA index_list(support_invitations)')
+    .all()
+    .filter((index) => index.name === 'idx_support_invitations_site_invitation');
+  assert.equal(indexes.length === 1, true, 'invitation id index exists exactly once');
+  const indexColumns = verify
+    .prepare('PRAGMA index_info(idx_support_invitations_site_invitation)')
+    .all()
+    .map((column) => column.name);
+  assert.equal(
+    indexColumns.includes('invitation_id'),
+    true,
+    'invitation id index covers the invitation id column',
+  );
+  const legacyRow = verify
+    .prepare(
+      `SELECT COUNT(*) AS count FROM support_invitations
+        WHERE site = ? AND code = ? AND adviser_id = ? AND expires_at = ? AND invitation_id IS NULL`,
+    )
+    .get(SITE, legacyCode, ALICE.id, legacyExpiresAt);
+  assert.equal(
+    Number(legacyRow.count) === 1,
+    true,
+    'legacy invitation row is preserved with a null invitation id',
+  );
+  verify.close();
+});
+
+test('staff operations revalidate caller eligibility inside the transaction after maintenance', (t) => {
+  const invitationCount = (filename) => {
+    const db = new DatabaseSync(filename);
+    try {
+      const row = db
+        .prepare(
+          'SELECT COUNT(*) AS count FROM support_invitations WHERE site = ? AND adviser_id = ?',
+        )
+        .get(SITE, ALICE.id);
+      return Number(row.count);
+    } finally {
+      db.close();
+    }
+  };
+
+  for (const verdict of ['ineligible', 'unknown']) {
+    for (const operation of ['invite', 'list', 'list-invitation']) {
+      let mode = 'eligible';
+      let aliceChecks = 0;
+      const h = createHarness(t, {
+        isStaffEligible: (id) => {
+          assert.equal(typeof id, 'string', 'eligibility hook receives a staff id');
+          if (id !== ALICE.id || mode === 'eligible') return true;
+          aliceChecks += 1;
+          if (aliceChecks === 1) return true;
+          if (verdict === 'ineligible') return false;
+          throw new Error('registry unavailable');
+        },
+      });
+
+      // Maintain one active invitation so maintenance checks the actor and
+      // primes the per-call eligibility cache before the actual operation.
+      const invitation = h.store.advisor(ALICE, { action: 'invite' });
+      assert.equal(typeof invitation.invitationId, 'string', 'setup issues an active invitation');
+      assert.equal(typeof invitation.agentCode, 'string', 'setup issues an invitation code');
+
+      mode = verdict;
+      aliceChecks = 0;
+      const body = operation === 'invite'
+        ? { action: 'invite' }
+        : operation === 'list'
+          ? { action: 'list' }
+          : { action: 'list', invitationId: invitation.invitationId };
+      const expected = verdict === 'ineligible'
+        ? { status: 403, code: 'forbidden' }
+        : { status: 409, code: 'conflict' };
+
+      assert.throws(
+        () => h.store.advisor(ALICE, body),
+        (error) => {
+          assert.equal(error.status, expected.status);
+          assert.equal(error.code, expected.code);
+          return true;
+        },
+      );
+      assert.equal(
+        aliceChecks >= 2,
+        true,
+        'caller eligibility is revalidated inside the advisor transaction',
+      );
+
+      h.store.close();
+      assert.equal(
+        invitationCount(h.filename) === 1,
+        true,
+        'the rejected operation must not create another invitation',
+      );
+    }
+  }
+});
+
+function transitionEligibility(targetId) {
+  let mode = 'eligible';
+  let checks = 0;
+  return {
+    isStaffEligible(id) {
+      if (id !== targetId || mode === 'eligible') return true;
+      checks += 1;
+      if (checks === 1) return true;
+      if (mode === 'ineligible') return false;
+      throw new Error('registry unavailable');
+    },
+    arm(verdict) {
+      mode = verdict;
+      checks = 0;
+    },
+    restore() {
+      mode = 'eligible';
+      checks = 0;
+    },
+    get checks() {
+      return checks;
+    },
+  };
+}
+
+test('customer invitation consumption revalidates the issuer inside the create transaction', (t) => {
+  for (const verdict of ['ineligible', 'unknown']) {
+    const gate = transitionEligibility(ALICE.id);
+    const h = createHarness(t, { isStaffEligible: gate.isStaffEligible });
+    const invitation = h.store.advisor(ALICE, { action: 'invite' });
+    const key = randomUUID();
+
+    gate.arm(verdict);
+    const error = expectFailure(() =>
+      h.store.customer({
+        action: 'create',
+        key,
+        topic: 'apple',
+        agentCode: invitation.agentCode,
+      }),
+    );
+    assert.equal(
+      error.status === (verdict === 'ineligible' ? 400 : 409),
+      true,
+      'the create transaction refuses an issuer whose eligibility changed after maintenance',
+    );
+    assert.equal(
+      gate.checks >= 2,
+      true,
+      'issuer eligibility is rechecked inside the create transaction',
+    );
+    gate.restore();
+    expectFailure(() => h.store.customer({ action: 'status', key }));
+
+    if (verdict === 'unknown') {
+      const assigned = createTicket(h.store, key, {
+        topic: 'apple',
+        agentCode: invitation.agentCode,
+      });
+      assert.equal(assigned.state === 'assigned', true, 'unknown eligibility preserves the invitation');
+      assert.equal(
+        assigned.ownerId === ALICE.id,
+        true,
+        'restored eligibility autoassigns the preserved invitation',
+      );
+    } else {
+      const freshInvitation = h.store.advisor(ALICE, { action: 'invite' });
+      const assigned = createTicket(h.store, key, {
+        topic: 'apple',
+        agentCode: freshInvitation.agentCode,
+      });
+      assert.equal(
+        assigned.state === 'assigned',
+        true,
+        'a fresh invitation autoassigns after eligibility is restored',
+      );
+      assert.equal(assigned.ownerId === ALICE.id, true, 'restored eligibility binds the owner');
+    }
+  }
+});
+
+test('confirmedSession returns null when the read transaction sees ineligible or unknown eligibility', (t) => {
+  const gate = transitionEligibility(ALICE.id);
+  const h = createHarness(t, {
+    requireConsentVersion: true,
+    isStaffEligible: gate.isStaffEligible,
+  });
+  const key = randomUUID();
+  const claimed = claim(h.store, ALICE, createTicket(h.store, key));
+  const issued = issueStrict(h.store, key, claimed, VIEW_ONLY);
+  const active = start(h.store, ALICE, issued);
+  const startIntent = hostIntent(h.store, active);
+  const connected = h.store.confirmHost(hostReceipt(h.store, active, 'connected'));
+  assert.equal(connected.hostState === 'connected', true, 'setup establishes a connected session');
+
+  for (const verdict of ['ineligible', 'unknown']) {
+    gate.arm(verdict);
+    const confirmed = h.store.confirmedSession(ALICE, active.id, active.version);
+    assert.equal(
+      confirmed === null,
+      true,
+      'confirmedSession requires current positive eligibility in its read transaction',
+    );
+    assert.equal(
+      gate.checks >= 2,
+      true,
+      'confirmedSession rechecks eligibility after maintenance',
+    );
+    gate.restore();
+    const recovered = h.store.confirmedSession(ALICE, active.id, active.version);
+    assert.equal(
+      recovered === startIntent.sessionId,
+      true,
+      'restored eligibility confirms the original session',
+    );
+    const status = customerTicket(h.store, { action: 'status', key });
+    assert.equal(status.state === 'active', true, 'ticket stays active through the refused read');
+    assert.equal(status.hostState === 'connected', true, 'host state is unchanged by the refused read');
+    assert.equal(status.ownerId === ALICE.id, true, 'ownership is unchanged by the refused read');
+    assert.equal(status.version === active.version, true, 'version is unchanged by the refused read');
+  }
+});
+
+test('hostIntent revalidates eligibility in its read transaction and preserves stop-intent semantics', (t) => {
+  const gate = transitionEligibility(ALICE.id);
+  const h = createHarness(t, {
+    requireConsentVersion: true,
+    isStaffEligible: gate.isStaffEligible,
+  });
+
+  const startingKey = randomUUID();
+  const startingClaimed = claim(h.store, ALICE, createTicket(h.store, startingKey));
+  const startingIssued = issueStrict(h.store, startingKey, startingClaimed, VIEW_ONLY);
+  const startingActive = start(h.store, ALICE, startingIssued);
+  const startIntent = hostIntent(h.store, startingActive);
+
+  gate.arm('ineligible');
+  const ineligibleIntent = h.store.hostIntent(startingActive.id);
+  assert.equal(
+    ineligibleIntent !== null && ineligibleIntent.action === 'stop',
+    true,
+    'an ineligible owner of a starting session receives a stop intent, never a start',
+  );
+  assert.equal(gate.checks >= 2, true, 'hostIntent rechecks the owner inside the read transaction');
+  assert.equal(
+    ineligibleIntent.sessionId === startIntent.sessionId,
+    true,
+    'the stop intent keeps the original session',
+  );
+  assert.equal(
+    ineligibleIntent.version === startIntent.version,
+    true,
+    'the stop intent keeps the original version',
+  );
+  assert.equal(
+    ineligibleIntent.ownerId === startIntent.ownerId,
+    true,
+    'the stop intent keeps the original owner',
+  );
+  assert.equal(
+    ineligibleIntent.deadline === startIntent.deadline,
+    true,
+    'the stop intent keeps the original deadline',
+  );
+  assert.equal(
+    JSON.stringify(ineligibleIntent.permissions) === JSON.stringify(startIntent.permissions),
+    true,
+    'the stop intent keeps the original permissions',
+  );
+  gate.restore();
+  const stillStarting = customerTicket(h.store, { action: 'status', key: startingKey });
+  assert.equal(stillStarting.state === 'active', true, 'maintenance saw an eligible owner and did not offboard');
+  assert.equal(stillStarting.hostState === 'starting', true, 'maintenance kept the starting host state');
+  assert.equal(stillStarting.ownerId === ALICE.id, true, 'maintenance kept ownership');
+  assert.equal(stillStarting.version === startingActive.version, true, 'hostIntent is read-only');
+
+  gate.arm('unknown');
+  const unknownIntent = h.store.hostIntent(startingActive.id);
+  assert.equal(unknownIntent === null, true, 'unknown eligibility never issues a start intent');
+  assert.equal(gate.checks >= 2, true, 'hostIntent rechecks unknown eligibility inside the read transaction');
+  gate.restore();
+  const afterUnknown = customerTicket(h.store, { action: 'status', key: startingKey });
+  assert.equal(afterUnknown.state === 'active', true, 'unknown eligibility is not an offboarding');
+  assert.equal(afterUnknown.hostState === 'starting', true, 'unknown eligibility keeps the starting host state');
+  assert.equal(afterUnknown.version === startingActive.version, true, 'unknown eligibility does not mutate the ticket');
+
+  const connectedKey = randomUUID();
+  const connectedClaimed = claim(h.store, ALICE, createTicket(h.store, connectedKey));
+  const connectedIssued = issueStrict(h.store, connectedKey, connectedClaimed, VIEW_ONLY);
+  const connectedActive = start(h.store, ALICE, connectedIssued);
+  const connectedIntent = hostIntent(h.store, connectedActive);
+  const connected = h.store.confirmHost(hostReceipt(h.store, connectedActive, 'connected'));
+  assert.equal(connected.hostState === 'connected', true, 'setup establishes a connected session');
+
+  gate.arm('ineligible');
+  const connectedIneligible = h.store.hostIntent(connectedActive.id);
+  assert.equal(
+    connectedIneligible !== null && connectedIneligible.action === 'stop',
+    true,
+    'a connected session with an ineligible owner yields a stop intent',
+  );
+  assert.equal(
+    gate.checks >= 2,
+    true,
+    'connected hostIntent rechecks the owner inside the read transaction',
+  );
+  assert.equal(
+    connectedIneligible.sessionId === connectedIntent.sessionId,
+    true,
+    'the connected stop intent keeps the original session',
+  );
+  gate.restore();
+  const connectedAfterIneligible = customerTicket(h.store, { action: 'status', key: connectedKey });
+  assert.equal(
+    connectedAfterIneligible.hostState === 'connected',
+    true,
+    'maintenance keeps a connected session intact',
+  );
+  assert.equal(connectedAfterIneligible.ownerId === ALICE.id, true, 'maintenance keeps the connected owner');
+
+  gate.arm('unknown');
+  const connectedUnknown = h.store.hostIntent(connectedActive.id);
+  assert.equal(
+    connectedUnknown === null,
+    true,
+    'unknown eligibility keeps a healthy connected session without host action',
+  );
+  assert.equal(
+    gate.checks >= 2,
+    true,
+    'connected hostIntent rechecks unknown eligibility inside the read transaction',
+  );
+  gate.restore();
+  const connectedAfterUnknown = customerTicket(h.store, { action: 'status', key: connectedKey });
+  assert.equal(connectedAfterUnknown.hostState === 'connected', true, 'unknown eligibility keeps the connected session');
+  assert.equal(connectedAfterUnknown.version === connectedActive.version, true, 'connected hostIntent is read-only');
+
+  const stoppingKey = randomUUID();
+  const stoppingClaimed = claim(h.store, ALICE, createTicket(h.store, stoppingKey));
+  const stoppingIssued = issueStrict(h.store, stoppingKey, stoppingClaimed, VIEW_ONLY);
+  const stoppingActive = start(h.store, ALICE, stoppingIssued);
+  const stoppingIntent = hostIntent(h.store, stoppingActive);
+  const revoked = revoke(h.store, stoppingKey, stoppingActive);
+  assert.equal(revoked.hostState === 'stopping', true, 'setup establishes a stopping session');
+
+  for (const verdict of ['ineligible', 'unknown']) {
+    gate.arm(verdict);
+    const stopIntent = h.store.hostIntent(stoppingActive.id);
+    assert.equal(
+      stopIntent !== null && stopIntent.action === 'stop',
+      true,
+      'a stopping session always yields a stop intent',
+    );
+    assert.equal(
+      stopIntent.sessionId === stoppingIntent.sessionId,
+      true,
+      'the stop intent keeps the original stopping session',
+    );
+    assert.equal(
+      stopIntent.version === stoppingIntent.version,
+      true,
+      'the stop intent keeps the original stopping version',
+    );
+    assert.equal(
+      stopIntent.ownerId === stoppingIntent.ownerId,
+      true,
+      'the stop intent keeps the original stopping owner',
+    );
+    assert.equal(
+      JSON.stringify(stopIntent.permissions) === JSON.stringify(stoppingIntent.permissions),
+      true,
+      'the stop intent keeps the original stopping permissions',
+    );
+    gate.restore();
+    const status = customerTicket(h.store, { action: 'status', key: stoppingKey });
+    assert.equal(status.hostState === 'stopping', true, 'stopping evidence survives eligibility outages');
+    assert.equal(status.state === 'assigned', true, 'stopping evidence does not revive active state');
+    assert.equal(status.ownerId === ALICE.id, true, 'maintenance saw an eligible owner and kept ownership');
+    assert.equal(status.version === revoked.version, true, 'hostIntent does not change the ticket version');
+  }
+});
+
+test('confirmHost rejects connected receipts when eligibility changes after maintenance', (t) => {
+  const gate = transitionEligibility(ALICE.id);
+  const h = createHarness(t, {
+    requireConsentVersion: true,
+    isStaffEligible: gate.isStaffEligible,
+  });
+  const key = randomUUID();
+  const claimed = claim(h.store, ALICE, createTicket(h.store, key));
+  const issued = issueStrict(h.store, key, claimed, VIEW_ONLY);
+  const active = start(h.store, ALICE, issued);
+  const startIntent = hostIntent(h.store, active);
+  const connectedReceipt = {
+    id: active.id,
+    version: startIntent.version,
+    ownerId: startIntent.ownerId,
+    sessionId: startIntent.sessionId,
+    outcome: 'connected',
+    permissions: startIntent.permissions,
+  };
+
+  for (const verdict of ['ineligible', 'unknown']) {
+    gate.arm(verdict);
+    const error = expectFailure(() => h.store.confirmHost({ ...connectedReceipt }));
+    assert.equal(
+      error.status === 409,
+      true,
+      'confirmHost refuses a connected receipt without current eligibility',
+    );
+    assert.equal(error.code === 'conflict', true, 'the connected receipt refusal is a conflict');
+    assert.equal(
+      gate.checks >= 2,
+      true,
+      'confirmHost rechecks owner eligibility inside the transaction',
+    );
+    gate.restore();
+    const unchanged = customerTicket(h.store, { action: 'status', key });
+    assert.equal(
+      unchanged.hostState === 'starting',
+      true,
+      'a refused connected receipt does not advance host state',
+    );
+    assert.equal(unchanged.version === active.version, true, 'a refused receipt does not change the version');
+    assert.equal(unchanged.state === 'active', true, 'ticket remains active after the refusal');
+    assert.equal(unchanged.ownerId === ALICE.id, true, 'owner remains bound after the refusal');
+    assert.equal(
+      h.store.audit(active.id).some((row) => row.action === 'host_connected') === false,
+      true,
+      'a refused connected receipt is not audited as connected',
+    );
+  }
+
+  gate.restore();
+  const connected = h.store.confirmHost({ ...connectedReceipt });
+  assert.equal(
+    connected.hostState === 'connected',
+    true,
+    'the exact receipt is accepted once eligibility is restored',
+  );
+  assert.equal(connected.version === active.version, true, 'confirmation preserves ticket version');
+  assert.equal(
+    h.store.confirmedSession(ALICE, active.id, active.version) === startIntent.sessionId,
+    true,
+    'restored confirmation binds the original session',
+  );
+});
+
+test('failed ineligible invitation consumption rejects all outstanding invitations from that adviser', (t) => {
+  const gate = transitionEligibility(ALICE.id);
+  const h = createHarness(t, { isStaffEligible: gate.isStaffEligible });
+  const first = h.store.advisor(ALICE, { action: 'invite' });
+  const second = h.store.advisor(ALICE, { action: 'invite' });
+  const unrelated = h.store.advisor(BOB, { action: 'invite' });
+
+  gate.arm('ineligible');
+  const error = expectFailure(() =>
+    createTicket(h.store, randomUUID(), { topic: 'apple', agentCode: first.agentCode }),
+  );
+  assert.equal(error.status === 400, true, 'ineligible invitation consumption keeps the existing refusal');
+  assert.equal(gate.checks >= 2, true, 'issuer eligibility is rechecked inside the create transaction');
+  gate.restore();
+
+  expectFailure(() =>
+    createTicket(h.store, randomUUID(), { topic: 'apple', agentCode: first.agentCode }),
+  );
+  expectFailure(() =>
+    createTicket(h.store, randomUUID(), { topic: 'apple', agentCode: second.agentCode }),
+  );
+  const assigned = createTicket(h.store, randomUUID(), {
+    topic: 'apple',
+    agentCode: unrelated.agentCode,
+  });
+  assert.equal(assigned.ownerId === BOB.id, true, "an unrelated adviser's invitation remains valid");
+  assert.equal(assigned.state === 'assigned', true, "an unrelated adviser's invitation still auto-assigns");
+});
+
+test('unknown eligibility during invitation consumption leaves every outstanding invitation usable', (t) => {
+  const gate = transitionEligibility(ALICE.id);
+  const h = createHarness(t, { isStaffEligible: gate.isStaffEligible });
+  const first = h.store.advisor(ALICE, { action: 'invite' });
+  const second = h.store.advisor(ALICE, { action: 'invite' });
+
+  gate.arm('unknown');
+  expectFailure(() =>
+    createTicket(h.store, randomUUID(), { topic: 'banana', agentCode: first.agentCode }),
+  );
+  assert.equal(gate.checks >= 2, true, 'issuer eligibility is rechecked inside the create transaction');
+  gate.restore();
+
+  const firstAssigned = createTicket(h.store, randomUUID(), {
+    topic: 'banana',
+    agentCode: first.agentCode,
+  });
+  assert.equal(firstAssigned.ownerId === ALICE.id, true, 'unknown eligibility preserves the refused invitation');
+  assert.equal(firstAssigned.state === 'assigned', true, 'the preserved invitation still auto-assigns');
+  const secondAssigned = createTicket(h.store, randomUUID(), {
+    topic: 'banana',
+    agentCode: second.agentCode,
+  });
+  assert.equal(secondAssigned.ownerId === ALICE.id, true, 'other outstanding invitations survive unknown eligibility');
+  assert.equal(secondAssigned.state === 'assigned', true, 'other outstanding invitations remain usable');
 });

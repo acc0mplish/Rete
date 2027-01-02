@@ -5,6 +5,52 @@ import "./approvalQueue.css";
 const AUTO_REFRESH_MS = 15_000;
 const MAX_AUTO_REFRESH_MS = 60_000;
 const MAX_AUTO_FAILURES = 5;
+const PENDING_PAGE_SIZE = 100;
+const HISTORY_PAGE_SIZE = 100;
+const MAX_APPROVAL_ID_LENGTH = 128;
+const APPROVAL_ID_PATTERN = /^[A-Za-z0-9_-]+$/;
+const STALE_CURSOR_STATUS = 409;
+const STALE_CURSOR_CODE = "stale-approval-cursor";
+const STALE_SCOPE_CODE = "stale-scope";
+const STALE_SESSION_CODE = "stale-session";
+const DISPLAYABLE_ERROR_CODES: ReadonlySet<string> = new Set<string>([
+  "aborted",
+  "already-approved",
+  "already-decided",
+  "already-denied",
+  "approval-already-decided",
+  "approval-conflict",
+  "approval-expired",
+  "approval-not-found",
+  "approval-not-pending",
+  "audit-unavailable",
+  "conflict",
+  "forbidden",
+  "fresh-auth-required",
+  "fresh-verification-required",
+  "independent-approver-required",
+  "invalid-request",
+  "malformed-response",
+  "mfa-required",
+  "network-error",
+  "not-found",
+  "not-pending",
+  "own-approval",
+  "permission-denied",
+  "rate-limited",
+  "reverification-required",
+  "same-admin",
+  "same-operator",
+  "self-approval",
+  "stale-approval-cursor",
+  "stale-scope",
+  "stale-session",
+  "timeout",
+  "unauthorized",
+  "unavailable",
+  "unknown",
+  "verification-required",
+]);
 
 type ActionKind = "approve" | "deny" | "revoke";
 type Busy = { requestId: string; kind: ActionKind };
@@ -58,7 +104,46 @@ type ApprovalSnapshot = {
   enrollUrl: string | null;
   recoveryUrl: string | null;
   vaultUrl: string | null;
+  nextAfter?: string | null;
+  nextHistoryAfter?: string | null;
 };
+
+type PageState = {
+  cursor: string | null;
+  stack: (string | null)[];
+  nextAfter: string | null;
+  historyAfter: string | null;
+  historyStack: (string | null)[];
+  nextHistoryAfter: string | null;
+};
+
+type PagerKind = "pending" | "history";
+type PagerDirection = "previous" | "next";
+type PagingFocusIntent = {
+  pager: PagerKind;
+  direction: PagerDirection;
+  phase: "loading" | "failed";
+  viaRetry: boolean;
+  target: PageState;
+};
+
+function sameCursorTrail(
+  a: (string | null)[],
+  b: (string | null)[],
+): boolean {
+  return a.length === b.length && a.every((value, index) => value === b[index]);
+}
+
+function emptyPage(): PageState {
+  return {
+    cursor: null,
+    stack: [],
+    nextAfter: null,
+    historyAfter: null,
+    historyStack: [],
+    nextHistoryAfter: null,
+  };
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -87,6 +172,8 @@ function isApproval(value: unknown): value is Approval {
 
 function isSnapshot(value: unknown): value is ApprovalSnapshot {
   if (!isRecord(value)) return false;
+  const nextAfter = value.nextAfter;
+  const nextHistoryAfter = value.nextHistoryAfter;
   return typeof value.verified === "boolean" &&
     (value.expiresAt === null ||
       (typeof value.expiresAt === "number" && Number.isFinite(value.expiresAt))) &&
@@ -94,7 +181,87 @@ function isSnapshot(value: unknown): value is ApprovalSnapshot {
     Array.isArray(value.items) && value.items.every(isApproval) &&
     Array.isArray(value.history) && value.history.every(isApproval) &&
     isNullableString(value.enrollUrl) && isNullableString(value.recoveryUrl) &&
-    isNullableString(value.vaultUrl);
+    isNullableString(value.vaultUrl) &&
+    (nextAfter === undefined || nextAfter === null || typeof nextAfter === "string") &&
+    (nextHistoryAfter === undefined || nextHistoryAfter === null ||
+      typeof nextHistoryAfter === "string");
+}
+
+function isValidApprovalId(value: string): boolean {
+  return value.length > 0 && value.length <= MAX_APPROVAL_ID_LENGTH &&
+    APPROVAL_ID_PATTERN.test(value);
+}
+
+type PagingValidation =
+  | { ok: true; nextAfter: string | null }
+  | { ok: false };
+
+function validatePaging(
+  snapshot: ApprovalSnapshot,
+  currentCursor: string | null,
+  stack: (string | null)[],
+): PagingValidation {
+  const items = snapshot.items;
+  if (items.length > PENDING_PAGE_SIZE) return { ok: false };
+  const requestIds = new Set<string>();
+  for (const item of items) {
+    if (requestIds.has(item.requestId)) return { ok: false };
+    requestIds.add(item.requestId);
+  }
+  const raw = snapshot.nextAfter;
+  if (raw === undefined || raw === null) return { ok: true, nextAfter: null };
+  if (typeof raw !== "string" || !isValidApprovalId(raw)) return { ok: false };
+  if (items.length !== PENDING_PAGE_SIZE) return { ok: false };
+  const last = items[items.length - 1];
+  if (!last || last.requestId !== raw) return { ok: false };
+  if (raw === currentCursor || stack.includes(raw)) return { ok: false };
+  return { ok: true, nextAfter: raw };
+}
+
+type HistoryPagingValidation =
+  | { ok: true; nextHistoryAfter: string | null }
+  | { ok: false };
+
+function isActiveHistoryEntry(item: Approval): boolean {
+  const approval = item.approval.toLowerCase();
+  const state = item.state.toLowerCase();
+  return approval === "approved" && (state === "approved" || state === "pending");
+}
+
+function validateHistoryPaging(
+  snapshot: ApprovalSnapshot,
+  currentCursor: string | null,
+  stack: (string | null)[],
+): HistoryPagingValidation {
+  const raw = snapshot.nextHistoryAfter;
+  if (raw !== undefined && raw !== null &&
+    (typeof raw !== "string" || !isValidApprovalId(raw))) {
+    return { ok: false };
+  }
+  const paged = (raw !== undefined && raw !== null) || currentCursor !== null;
+  const history = snapshot.history;
+  if (paged) {
+    const requestIds = new Set<string>();
+    for (const entry of history) {
+      if (!isValidApprovalId(entry.requestId) || requestIds.has(entry.requestId)) {
+        return { ok: false };
+      }
+      requestIds.add(entry.requestId);
+    }
+  }
+  let activeCount = 0;
+  let lastActiveRequestId: string | null = null;
+  for (const entry of history) {
+    if (isActiveHistoryEntry(entry)) {
+      activeCount += 1;
+      lastActiveRequestId = entry.requestId;
+    }
+  }
+  if (raw === undefined || raw === null) return { ok: true, nextHistoryAfter: null };
+  if (activeCount !== HISTORY_PAGE_SIZE) return { ok: false };
+  if (lastActiveRequestId === null || lastActiveRequestId !== raw) return { ok: false };
+  if (raw === currentCursor || stack.includes(raw)) return { ok: false };
+  return { ok: true, nextHistoryAfter: raw };
 }
 
 function approvalFingerprint(item: Approval): string {
@@ -135,9 +302,14 @@ function findApproval(
   )) ?? null;
 }
 
+function isStaleAccessFailure(info: { code: string; status: number }): boolean {
+  const code = info.code.toLowerCase();
+  return code === STALE_SCOPE_CODE || code === STALE_SESSION_CODE;
+}
+
 function isUnauthorized(info: { code: string; status: number }): boolean {
   const code = info.code.toLowerCase();
-  return info.status === 401 || info.status === 403 ||
+  return isStaleAccessFailure(info) || info.status === 401 || info.status === 403 ||
     code.includes("unauthorized") || code.includes("forbidden") ||
     code.includes("permission") || code.includes("session") ||
     code.includes("fresh") || code.includes("mfa") ||
@@ -180,6 +352,10 @@ function isAmbiguousFailure(info: { code: string; status: number }): boolean {
   return info.status < 400;
 }
 
+function isStaleCursorFailure(info: { code: string; status: number }): boolean {
+  return info.status === STALE_CURSOR_STATUS && info.code === STALE_CURSOR_CODE;
+}
+
 function isActionConfirmed(item: Approval, action: ActionKind): boolean {
   const state = item.state.toLowerCase();
   const approval = item.approval.toLowerCase();
@@ -213,7 +389,8 @@ function errorReason(failure: Failure, ko: boolean): string {
       : "Refused because audit recording was unavailable.";
   }
   if (code.includes("fresh") || code.includes("mfa") || code.includes("verif") ||
-    code.includes("reverif") || code.includes("session") || status === 401) {
+    code.includes("reverif") || code.includes("session") ||
+    code.includes(STALE_SCOPE_CODE) || status === 401) {
     return ko ? "새 관리자 인증이 필요합니다." : "Fresh admin verification required.";
   }
   if (code.includes("same") || code.includes("independent") || code.includes("self")) {
@@ -487,6 +664,8 @@ export function ApprovalQueue({ ko }: { ko: boolean }) {
   const [autoNonce, setAutoNonce] = useState(0);
   const [busy, setBusy] = useState<Busy | null>(null);
   const [confirm, setConfirm] = useState<Confirmation | null>(null);
+  const [listing, setListing] = useState(false);
+  const [page, setPage] = useState<PageState>(emptyPage);
   const [, setTick] = useState(0);
 
   const mountedRef = useRef(true);
@@ -496,22 +675,54 @@ export function ApprovalQueue({ ko }: { ko: boolean }) {
   const mutationInFlightRef = useRef(false);
   const confirmButtonRef = useRef<HTMLButtonElement | null>(null);
   const triggerRef = useRef<HTMLElement | null>(null);
+  const pendingPreviousRef = useRef<HTMLButtonElement | null>(null);
+  const pendingNextRef = useRef<HTMLButtonElement | null>(null);
+  const historyPreviousRef = useRef<HTMLButtonElement | null>(null);
+  const historyNextRef = useRef<HTMLButtonElement | null>(null);
+  const retryButtonRef = useRef<HTMLButtonElement | null>(null);
+  const pendingHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const historyHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const pagingFocusRef = useRef<PagingFocusIntent | null>(null);
+  // Boolean-only recovery marker so a purge after a manual read can restore
+  // focus without retaining any snapshot, cursor, or page target.
+  const focusRecoveryRef = useRef(false);
+  const accessLostRef = useRef(false);
   const autoFailuresRef = useRef(0);
   const snapshotRef = useRef<ApprovalSnapshot | null>(null);
   const clockBaseRef = useRef<ClockBase | null>(null);
+  const pageRef = useRef<PageState>(emptyPage());
   snapshotRef.current = snapshot;
   clockBaseRef.current = clockBase;
+
+  const commitPage = useCallback((next: PageState) => {
+    pageRef.current = next;
+    setPage(next);
+  }, []);
+
+  const purge = useCallback(() => {
+    pagingFocusRef.current = null;
+    snapshotRef.current = null;
+    clockBaseRef.current = null;
+    setSnapshot(null);
+    setClockBase(null);
+    setConfirm(null);
+    commitPage(emptyPage());
+  }, [commitPage]);
 
   const applySnapshot = useCallback((
     raw: ApprovalSnapshot,
     source: "manual" | "auto" | "action",
     baseMono: number,
+    nextPage: PageState,
   ) => {
+    commitPage(nextPage);
     setSnapshot(raw);
     setClockBase({ serverNow: raw.now, mono: baseMono });
     setStale(false);
     setLoading(false);
     setRefreshing(false);
+    accessLostRef.current = false;
+    focusRecoveryRef.current = false;
     autoFailuresRef.current = 0;
     setAutoPaused(false);
     setConfirm((previous) => {
@@ -533,32 +744,151 @@ export function ApprovalQueue({ ko }: { ko: boolean }) {
       return isActionReconciled(previous, raw) ? null : previous;
     });
     notifyApprovalChanged();
-  }, []);
+  }, [commitPage]);
 
-  const load = useCallback(async (mode: "initial" | "manual" | "auto"): Promise<boolean> => {
+  const load = useCallback(async (
+    mode: "initial" | "manual" | "auto",
+    targetPage?: PageState,
+  ): Promise<boolean> => {
     if (!mountedRef.current || listInFlightRef.current || mutationInFlightRef.current) {
       return false;
+    }
+    if (mode === "auto" &&
+      (pagingFocusRef.current !== null || accessLostRef.current)) {
+      return true;
     }
     const controller = new AbortController();
     listAbortRef.current = controller;
     listInFlightRef.current = true;
+    setListing(true);
     if (mode !== "auto") {
       setRefreshing(true);
       setConfirm(null);
     }
-    if (mode === "initial") setLoading(true);
-    const requestStart = monotonicNow();
-    try {
-      const result = await api<ApprovalSnapshot>("approval.list", {}, controller.signal);
-      if (!mountedRef.current || controller.signal.aborted) return false;
-      if (!isSnapshot(result)) {
-        setFailure({ scope: "load", code: "malformed-response", status: 502 });
-        setStale(true);
-        setConfirm(null);
-        return false;
+    if (mode === "initial") {
+      setLoading(true);
+      commitPage(emptyPage());
+    }
+    const committedPage = mode === "initial" ? emptyPage() : pageRef.current;
+    const basePage = mode === "initial" ? null : targetPage ?? pageRef.current;
+    let requestedAfter: string | null = basePage ? basePage.cursor : null;
+    let trail: (string | null)[] = basePage ? basePage.stack : [];
+    let requestedHistoryAfter: string | null = basePage ? basePage.historyAfter : null;
+    let historyTrail: (string | null)[] = basePage ? basePage.historyStack : [];
+    let retriedCommitted = false;
+    let fellBackToFirst = false;
+    const rejectMalformed = () => {
+      setFailure({ scope: "load", code: "malformed-response", status: 502 });
+      setStale(true);
+      setConfirm(null);
+      if (snapshotRef.current === null) {
+        if (mode === "manual") focusRecoveryRef.current = true;
+        purge();
       }
-      applySnapshot(result, mode === "auto" ? "auto" : "manual", requestStart);
-      return true;
+    };
+    try {
+      for (;;) {
+        // Record the exact cursor pair and both trails of this attempt before
+        // calling out, so a retry replaces a stale target with what actually
+        // failed. Continuation cursors are cleared: they belong to the old page.
+        const pendingIntent = pagingFocusRef.current;
+        if (pendingIntent !== null) {
+          pagingFocusRef.current = {
+            ...pendingIntent,
+            target: {
+              cursor: requestedAfter,
+              stack: [...trail],
+              nextAfter: null,
+              historyAfter: requestedHistoryAfter,
+              historyStack: [...historyTrail],
+              nextHistoryAfter: null,
+            },
+          };
+        }
+        const requestStart = monotonicNow();
+        const params = requestedAfter !== null
+          ? (requestedHistoryAfter !== null
+            ? { after: requestedAfter, historyAfter: requestedHistoryAfter }
+            : { after: requestedAfter })
+          : (requestedHistoryAfter !== null
+            ? { historyAfter: requestedHistoryAfter }
+            : {});
+        let result: unknown;
+        try {
+          result = await api<ApprovalSnapshot>("approval.list", params, controller.signal);
+        } catch (error) {
+          if (!mountedRef.current || controller.signal.aborted) return false;
+          const info = errorInfo(error);
+          if (isStaleCursorFailure(info)) {
+            const matchesCommitted =
+              requestedAfter === committedPage.cursor &&
+              requestedHistoryAfter === committedPage.historyAfter &&
+              sameCursorTrail(trail, committedPage.stack) &&
+              sameCursorTrail(historyTrail, committedPage.historyStack);
+            const isFirstPage =
+              requestedAfter === null && requestedHistoryAfter === null &&
+              trail.length === 0 && historyTrail.length === 0;
+            if (!retriedCommitted && !matchesCommitted) {
+              retriedCommitted = true;
+              requestedAfter = committedPage.cursor;
+              trail = [...committedPage.stack];
+              requestedHistoryAfter = committedPage.historyAfter;
+              historyTrail = [...committedPage.historyStack];
+              continue;
+            }
+            if (!fellBackToFirst && !isFirstPage) {
+              fellBackToFirst = true;
+              requestedAfter = null;
+              trail = [];
+              requestedHistoryAfter = null;
+              historyTrail = [];
+              continue;
+            }
+          }
+          throw error;
+        }
+        if (!mountedRef.current || controller.signal.aborted) return false;
+        if (!isSnapshot(result)) {
+          rejectMalformed();
+          return false;
+        }
+        const paging = validatePaging(result, requestedAfter, trail);
+        if (!paging.ok) {
+          rejectMalformed();
+          return false;
+        }
+        const historyPaging = validateHistoryPaging(result, requestedHistoryAfter, historyTrail);
+        if (!historyPaging.ok) {
+          rejectMalformed();
+          return false;
+        }
+        let restart = false;
+        if (requestedAfter !== null && result.items.length === 0) {
+          requestedAfter = null;
+          trail = [];
+          restart = true;
+        }
+        if (requestedHistoryAfter !== null && result.history.length === 0) {
+          requestedHistoryAfter = null;
+          historyTrail = [];
+          restart = true;
+        }
+        if (restart) continue;
+        applySnapshot(
+          result,
+          mode === "auto" ? "auto" : "manual",
+          requestStart,
+          {
+            cursor: requestedAfter,
+            stack: trail,
+            nextAfter: paging.nextAfter,
+            historyAfter: requestedHistoryAfter,
+            historyStack: historyTrail,
+            nextHistoryAfter: historyPaging.nextHistoryAfter,
+          },
+        );
+        return true;
+      }
     } catch (error) {
       if (!mountedRef.current || controller.signal.aborted) return false;
       const info = errorInfo(error);
@@ -566,8 +896,12 @@ export function ApprovalQueue({ ko }: { ko: boolean }) {
       setStale(true);
       setConfirm(null);
       if (isUnauthorized(info)) {
-        setSnapshot(null);
-        setClockBase(null);
+        accessLostRef.current = true;
+        if (mode === "manual") focusRecoveryRef.current = true;
+        purge();
+      } else if (snapshotRef.current === null) {
+        if (mode === "manual") focusRecoveryRef.current = true;
+        purge();
       }
       return false;
     } finally {
@@ -577,10 +911,11 @@ export function ApprovalQueue({ ko }: { ko: boolean }) {
         if (mountedRef.current) {
           setLoading(false);
           setRefreshing(false);
+          setListing(false);
         }
       }
     }
-  }, [api, applySnapshot]);
+  }, [api, applySnapshot, commitPage, purge]);
 
   const executeAction = useCallback(async (
     kind: ActionKind,
@@ -588,11 +923,14 @@ export function ApprovalQueue({ ko }: { ko: boolean }) {
     generation: number,
   ): Promise<void> => {
     if (!mountedRef.current || mutationInFlightRef.current) return;
+    pagingFocusRef.current = null;
+    focusRecoveryRef.current = false;
     if (listAbortRef.current) {
       listAbortRef.current.abort();
       listAbortRef.current = null;
       listInFlightRef.current = false;
       setRefreshing(false);
+      setListing(false);
     }
     const controller = new AbortController();
     mutationAbortRef.current = controller;
@@ -614,8 +952,25 @@ export function ApprovalQueue({ ko }: { ko: boolean }) {
         controller.signal.aborted) {
         return;
       }
+      let actionSnapshot: ApprovalSnapshot | null = null;
+      let actionPage: PageState | null = null;
       if (isSnapshot(result)) {
-        applySnapshot(result, "action", requestStart);
+        const paging = validatePaging(result, null, []);
+        const historyPaging = validateHistoryPaging(result, null, []);
+        if (paging.ok && historyPaging.ok) {
+          actionSnapshot = result;
+          actionPage = {
+            cursor: null,
+            stack: [],
+            nextAfter: paging.nextAfter,
+            historyAfter: null,
+            historyStack: [],
+            nextHistoryAfter: historyPaging.nextHistoryAfter,
+          };
+        }
+      }
+      if (actionSnapshot !== null && actionPage !== null) {
+        applySnapshot(actionSnapshot, "action", requestStart, actionPage);
       } else {
         setFailure({
           scope: "action",
@@ -627,6 +982,7 @@ export function ApprovalQueue({ ko }: { ko: boolean }) {
           generation,
         });
         notifyApprovalChanged();
+        commitPage(emptyPage());
         setStale(true);
         setConfirm(null);
         refreshAfter = true;
@@ -648,9 +1004,12 @@ export function ApprovalQueue({ ko }: { ko: boolean }) {
         requestId,
         generation,
       });
-      if (!ambiguous && isUnauthorized(info)) {
-        setSnapshot(null);
-        setClockBase(null);
+      // A 401/403 action denial always loses access, even when the error code
+      // text (for example "unavailable") would otherwise look ambiguous.
+      if (isStaleAccessFailure(info) || info.status === 401 || info.status === 403 ||
+        (!ambiguous && isUnauthorized(info))) {
+        accessLostRef.current = true;
+        purge();
       }
     } finally {
       const current = mutationAbortRef.current === controller;
@@ -663,16 +1022,21 @@ export function ApprovalQueue({ ko }: { ko: boolean }) {
         if (refreshAfter) void load("manual");
       }
     }
-  }, [api, applySnapshot, load]);
+  }, [api, applySnapshot, commitPage, load, purge]);
 
   useEffect(() => {
     mountedRef.current = true;
+    pagingFocusRef.current = null;
+    focusRecoveryRef.current = false;
+    accessLostRef.current = false;
     setBusy(null);
     setFailure(null);
     setRefreshing(false);
     void load("initial");
     return () => {
       mountedRef.current = false;
+      pagingFocusRef.current = null;
+      focusRecoveryRef.current = false;
       listAbortRef.current?.abort();
       listAbortRef.current = null;
       listInFlightRef.current = false;
@@ -718,6 +1082,10 @@ export function ApprovalQueue({ ko }: { ko: boolean }) {
           schedule();
           return;
         }
+        if (pagingFocusRef.current !== null || accessLostRef.current) {
+          schedule();
+          return;
+        }
         void load("auto").then((ok) => {
           if (cancelled) return;
           if (!ok && mutationInFlightRef.current) {
@@ -752,6 +1120,14 @@ export function ApprovalQueue({ ko }: { ko: boolean }) {
     : null;
   const locked = snapshot === null || clockBase === null || stale || refreshing ||
     loading || busy !== null;
+  const pagerLocked = locked || listing;
+  const canPrevious = page.stack.length > 0;
+  const canNext = page.nextAfter !== null;
+  const showPager = snapshot !== null && snapshot.items.length > 0 &&
+    (canPrevious || canNext);
+  const canPreviousHistory = page.historyStack.length > 0;
+  const canNextHistory = page.nextHistoryAfter !== null;
+  const showHistoryPager = snapshot !== null && (canPreviousHistory || canNextHistory);
 
   const confirmItem: Approval | null = confirm && snapshot
     ? findApproval(snapshot, confirm.requestId, confirm.generation)
@@ -772,6 +1148,75 @@ export function ApprovalQueue({ ko }: { ko: boolean }) {
       confirmButtonRef.current.focus();
     }
   }, [confirm]);
+
+  useEffect(() => {
+    const intent = pagingFocusRef.current;
+    if (!intent || intent.phase !== "loading") return;
+    if (refreshing || listing || loading || listInFlightRef.current) return;
+    const invoked = intent.pager === "pending"
+      ? (intent.direction === "previous"
+        ? pendingPreviousRef.current
+        : pendingNextRef.current)
+      : (intent.direction === "previous"
+        ? historyPreviousRef.current
+        : historyNextRef.current);
+    const sibling = intent.pager === "pending"
+      ? (intent.direction === "previous"
+        ? pendingNextRef.current
+        : pendingPreviousRef.current)
+      : (intent.direction === "previous"
+        ? historyNextRef.current
+        : historyPreviousRef.current);
+    const heading = intent.pager === "pending"
+      ? pendingHeadingRef.current
+      : historyHeadingRef.current;
+    const failed = failure !== null && failure.scope === "load";
+    if (failed) {
+      pagingFocusRef.current = { ...intent, phase: "failed" };
+    } else {
+      pagingFocusRef.current = null;
+    }
+    if (typeof document === "undefined") return;
+    const active = document.activeElement;
+    const focusLost = active === null || active === document.body ||
+      active === document.documentElement || active === invoked ||
+      (intent.viaRetry && active === retryButtonRef.current);
+    if (!focusLost) return;
+    const focusCandidate = (target: HTMLElement | null): boolean => {
+      if (!target || !target.isConnected ||
+        (target as HTMLButtonElement).disabled === true ||
+        typeof target.focus !== "function") {
+        return false;
+      }
+      target.focus();
+      return document.activeElement === target;
+    };
+    if (focusCandidate(invoked)) return;
+    if (focusCandidate(sibling)) return;
+    if (failed && focusCandidate(retryButtonRef.current)) return;
+    void focusCandidate(heading);
+  }, [refreshing, listing, loading, failure, snapshot]);
+
+  useEffect(() => {
+    if (!focusRecoveryRef.current) return;
+    if (refreshing || listing || loading || listInFlightRef.current) return;
+    if (failure === null || failure.scope !== "load") return;
+    if (typeof document === "undefined") return;
+    const active = document.activeElement;
+    const focusLost = active === null || active === document.body ||
+      active === document.documentElement;
+    if (!focusLost) {
+      focusRecoveryRef.current = false;
+      return;
+    }
+    const retry = retryButtonRef.current;
+    if (!retry || !retry.isConnected || retry.disabled === true ||
+      typeof retry.focus !== "function") {
+      return;
+    }
+    focusRecoveryRef.current = false;
+    retry.focus();
+  }, [refreshing, listing, loading, failure, snapshot]);
 
   const cancelConfirm = () => {
     setConfirm(null);
@@ -822,7 +1267,95 @@ export function ApprovalQueue({ ko }: { ko: boolean }) {
 
   const goFresh = () => {
     setConfirm(null);
-    if (typeof window !== "undefined") window.location.assign("/auth/fresh");
+    if (typeof window !== "undefined") window.location.assign("/auth/fresh?returnTo=approval");
+  };
+
+  const refreshManual = () => {
+    if (!mountedRef.current || listInFlightRef.current || mutationInFlightRef.current) return;
+    pagingFocusRef.current = null;
+    focusRecoveryRef.current = false;
+    void load("manual");
+  };
+
+  const retryManualLoad = () => {
+    if (!mountedRef.current || refreshing || loading || listing || busy !== null ||
+      listInFlightRef.current || mutationInFlightRef.current) {
+      return;
+    }
+    focusRecoveryRef.current = false;
+    const previous = pagingFocusRef.current;
+    if (failure?.scope === "load" && previous?.phase === "failed") {
+      pagingFocusRef.current = { ...previous, phase: "loading", viaRetry: true };
+      void load("manual", previous.target);
+    } else {
+      pagingFocusRef.current = null;
+      void load("manual");
+    }
+  };
+
+  const goToPage = (direction: "previous" | "next") => {
+    if (locked || listing || listInFlightRef.current || mutationInFlightRef.current) return;
+    const current = pageRef.current;
+    let target: PageState;
+    if (direction === "previous") {
+      if (current.stack.length === 0) return;
+      const cursor = current.stack[current.stack.length - 1] ?? null;
+      target = { ...current, cursor, stack: current.stack.slice(0, -1), nextAfter: null };
+    } else {
+      const cursor = current.nextAfter;
+      if (cursor === null || cursor === current.cursor || current.stack.includes(cursor)) {
+        return;
+      }
+      target = { ...current, cursor, stack: [...current.stack, current.cursor], nextAfter: null };
+    }
+    pagingFocusRef.current = {
+      pager: "pending",
+      direction,
+      phase: "loading",
+      viaRetry: false,
+      target,
+    };
+    triggerRef.current = null;
+    setConfirm(null);
+    void load("manual", target);
+  };
+
+  const goToHistoryPage = (direction: "previous" | "next") => {
+    if (locked || listing || listInFlightRef.current || mutationInFlightRef.current) return;
+    const current = pageRef.current;
+    let target: PageState;
+    if (direction === "previous") {
+      if (current.historyStack.length === 0) return;
+      const historyAfter = current.historyStack[current.historyStack.length - 1] ?? null;
+      target = {
+        ...current,
+        historyAfter,
+        historyStack: current.historyStack.slice(0, -1),
+        nextHistoryAfter: null,
+      };
+    } else {
+      const cursor = current.nextHistoryAfter;
+      if (cursor === null || cursor === current.historyAfter ||
+        current.historyStack.includes(cursor)) {
+        return;
+      }
+      target = {
+        ...current,
+        historyAfter: cursor,
+        historyStack: [...current.historyStack, current.historyAfter],
+        nextHistoryAfter: null,
+      };
+    }
+    pagingFocusRef.current = {
+      pager: "history",
+      direction,
+      phase: "loading",
+      viaRetry: false,
+      target,
+    };
+    triggerRef.current = null;
+    setConfirm(null);
+    void load("manual", target);
   };
 
   const blockedReason = (
@@ -1047,6 +1580,9 @@ export function ApprovalQueue({ ko }: { ko: boolean }) {
         : "No response was received, so the outcome is not confirmed. Refresh to check the status.")
       : errorReason(failure, ko)
     : "";
+  const displayedCode = failure && DISPLAYABLE_ERROR_CODES.has(failure.code)
+    ? failure.code
+    : null;
 
   return (
     <section className="rp-approval" aria-labelledby="rp-approval-title">
@@ -1142,13 +1678,18 @@ export function ApprovalQueue({ ko }: { ko: boolean }) {
 
       <section className="rp-approval__queue" aria-labelledby="rp-approval-queue-title">
         <div className="rp-approval__section-head">
-          <h2 id="rp-approval-queue-title" className="rp-approval__section-title">
+          <h2
+            id="rp-approval-queue-title"
+            ref={pendingHeadingRef}
+            tabIndex={-1}
+            className="rp-approval__section-title"
+          >
             {ko ? "승인 대기" : "Pending approvals"}
           </h2>
           <button
             type="button"
             className="rp-approval__button"
-            onClick={() => void load("manual")}
+            onClick={refreshManual}
             disabled={refreshing || loading || busy !== null}
           >
             {refreshing
@@ -1161,13 +1702,17 @@ export function ApprovalQueue({ ko }: { ko: boolean }) {
             <div className="rp-approval__alert-body">
               <strong>{failureTitle}</strong>
               <span>
-                {failureReason} <code className="rp-approval__code">{failure.code}</code>
+                {failureReason}
+                {displayedCode !== null && (
+                  <> <code className="rp-approval__code">{displayedCode}</code></>
+                )}
               </span>
             </div>
             <button
+              ref={retryButtonRef}
               type="button"
               className="rp-approval__button"
-              onClick={() => void load("manual")}
+              onClick={retryManualLoad}
               disabled={refreshing || loading || busy !== null}
             >
               {failure.scope === "action"
@@ -1187,11 +1732,43 @@ export function ApprovalQueue({ ko }: { ko: boolean }) {
           </p>
         )}
         {snapshot && renderPending(snapshot)}
+        {showPager && (
+          <nav
+            className="rp-approval__pager"
+            aria-label={ko ? "승인 대기 페이지" : "Pending approval pages"}
+          >
+            <button
+              ref={pendingPreviousRef}
+              type="button"
+              className="rp-approval__button"
+              onClick={() => goToPage("previous")}
+              disabled={pagerLocked || !canPrevious}
+              aria-label={ko ? "이전 페이지" : "Previous page"}
+            >
+              {ko ? "이전" : "Previous"}
+            </button>
+            <button
+              ref={pendingNextRef}
+              type="button"
+              className="rp-approval__button"
+              onClick={() => goToPage("next")}
+              disabled={pagerLocked || !canNext}
+              aria-label={ko ? "다음 페이지" : "Next page"}
+            >
+              {ko ? "다음" : "Next"}
+            </button>
+          </nav>
+        )}
       </section>
 
       <section className="rp-approval__history" aria-labelledby="rp-approval-history-title">
         <div className="rp-approval__section-head">
-          <h2 id="rp-approval-history-title" className="rp-approval__section-title">
+          <h2
+            id="rp-approval-history-title"
+            ref={historyHeadingRef}
+            tabIndex={-1}
+            className="rp-approval__section-title"
+          >
             {ko ? "만료 및 처리 기록" : "Expired & handled history"}
           </h2>
         </div>
@@ -1270,6 +1847,31 @@ export function ApprovalQueue({ ko }: { ko: boolean }) {
             {ko ? "기록이 없습니다." : "No history yet."}
           </p>
         ) : null}
+        {showHistoryPager && (
+          <nav
+            className="rp-approval__pager"
+            aria-label={ko ? "승인 기록 페이지" : "Approval history pages"}
+          >
+            <button
+              ref={historyPreviousRef}
+              type="button"
+              className="rp-approval__button"
+              onClick={() => goToHistoryPage("previous")}
+              disabled={pagerLocked || !canPreviousHistory}
+            >
+              {ko ? "이전 기록 페이지" : "Previous history page"}
+            </button>
+            <button
+              ref={historyNextRef}
+              type="button"
+              className="rp-approval__button"
+              onClick={() => goToHistoryPage("next")}
+              disabled={pagerLocked || !canNextHistory}
+            >
+              {ko ? "다음 기록 페이지" : "Next history page"}
+            </button>
+          </nav>
+        )}
       </section>
     </section>
   );

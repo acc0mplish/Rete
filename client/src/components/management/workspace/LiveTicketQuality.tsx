@@ -52,53 +52,72 @@ function qualityKey(scopeRevision: string, ticket: LiveTicketQualityTicket, prin
   return JSON.stringify([scopeRevision, principalId, ticket.id, ticket.version]);
 }
 
-function isFiniteNumber(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value);
+const TARGET_KEYS: readonly string[] = ["codec", "fps"];
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function hasExactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
+  const actual = Object.keys(value);
+  if (actual.length !== keys.length) return false;
+  return keys.every((key) => Object.prototype.hasOwnProperty.call(value, key));
 }
 
 function isCodec(value: unknown): value is string {
   return typeof value === "string" && CODECS.includes(value);
 }
 
-function isNonNegative(value: unknown): value is number {
-  return isFiniteNumber(value) && value >= 0;
-}
-
-function isPositiveInt(value: unknown): value is number {
-  return isFiniteNumber(value) && Number.isInteger(value) && value > 0;
+// Mirrors the server's isSafeNonNegativeInteger: only safe integers pass, so
+// fractions, NaN, infinities, strings, and missing values are rejected.
+function isSafeNonNegativeInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
 function parseSample(value: unknown): QualitySample | null {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const raw = value as Record<string, unknown>;
-  if (typeof raw.sessionId !== "string" || raw.sessionId.length === 0 || raw.sessionId.length > 200) return null;
-  if (!isFiniteNumber(raw.observedAt) || raw.observedAt <= 0) return null;
-  if (!isCodec(raw.codec)) return null;
-  if (!isNonNegative(raw.rttMs)) return null;
-  if (raw.lossPermille !== null) {
-    if (!isFiniteNumber(raw.lossPermille) || raw.lossPermille < 0 || raw.lossPermille > 1000) return null;
-  }
-  if (!isNonNegative(raw.fps)) return null;
-  if (!isPositiveInt(raw.width) || !isPositiveInt(raw.height)) return null;
+  if (!isPlainObject(value)) return null;
+  const sessionId = value.sessionId;
+  const observedAt = value.observedAt;
+  const codec = value.codec;
+  const rttMs = value.rttMs;
+  const lossPermille = value.lossPermille;
+  const fps = value.fps;
+  const width = value.width;
+  const height = value.height;
+  const targetValue = value.target;
 
-  let target: { codec: string; fps: number } | null = null;
-  if (raw.target !== null) {
-    if (!raw.target || typeof raw.target !== "object" || Array.isArray(raw.target)) return null;
-    const rawTarget = raw.target as Record<string, unknown>;
-    if (!isCodec(rawTarget.codec)) return null;
-    if (!isFiniteNumber(rawTarget.fps) || rawTarget.fps <= 0) return null;
-    target = { codec: rawTarget.codec, fps: rawTarget.fps };
+  if (typeof sessionId !== "string" || sessionId.length === 0 || sessionId.length > 200) return null;
+  if (!isSafeNonNegativeInteger(observedAt)) return null;
+  if (!isCodec(codec)) return null;
+  if (!isSafeNonNegativeInteger(rttMs)) return null;
+  // lossPermille must be an explicit JSON null (unknown) or a safe integer in
+  // 0..1000 inclusive. A missing key, string, fraction, or infinity is invalid,
+  // never coerced to null or rounded.
+  if (lossPermille !== null) {
+    if (!isSafeNonNegativeInteger(lossPermille) || lossPermille > 1000) return null;
+  }
+  if (!isSafeNonNegativeInteger(fps)) return null;
+  if (!isSafeNonNegativeInteger(width) || !isSafeNonNegativeInteger(height)) return null;
+
+  let target: { readonly codec: string; readonly fps: number } | null = null;
+  if (targetValue !== null) {
+    if (!isPlainObject(targetValue) || !hasExactKeys(targetValue, TARGET_KEYS)) return null;
+    const targetCodec = targetValue.codec;
+    const targetFps = targetValue.fps;
+    if (!isCodec(targetCodec)) return null;
+    if (!isSafeNonNegativeInteger(targetFps)) return null;
+    target = { codec: targetCodec, fps: targetFps };
   }
 
   return {
-    sessionId: raw.sessionId,
-    observedAt: raw.observedAt,
-    codec: raw.codec,
-    rttMs: raw.rttMs,
-    lossPermille: raw.lossPermille,
-    fps: raw.fps,
-    width: raw.width,
-    height: raw.height,
+    sessionId,
+    observedAt,
+    codec,
+    rttMs,
+    lossPermille,
+    fps,
+    width,
+    height,
     target,
   };
 }

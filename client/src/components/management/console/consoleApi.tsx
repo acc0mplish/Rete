@@ -366,7 +366,10 @@ export function ConsoleApiProvider({
                   ? "이 작업을 수행할 권한이 없습니다."
                   : "You do not have permission for this action."}
               </p>
-              <code>{denial.action} · {denial.code}</code>
+              <code>
+                {denial.action}
+                {isPlainForbiddenCode(denial.code) ? ` · ${denial.code}` : ""}
+              </code>
             </div>
             <button type="button" onClick={() => setDenial(null)}>
               {ko ? "닫기" : "Dismiss"}

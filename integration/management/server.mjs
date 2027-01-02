@@ -701,7 +701,7 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
     }
     if (hasBody(req)) return rejectRequest(res, 400, 'invalid-request');
     if (path === '/auth/fresh' && req.method === 'GET') {
-      if (req.url !== path || params.size || hasBody(req)) {
+      if ((req.url !== path && req.url !== '/auth/fresh?returnTo=approval') || hasBody(req)) {
         return rejectRequest(res, 400, 'invalid-request');
       }
       if (typeof auth.loginFresh !== 'function') return fail(res, 503, 'unavailable');

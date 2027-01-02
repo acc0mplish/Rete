@@ -336,6 +336,9 @@ function readNotifications(db, actor) {
 
 const APPROVAL_TABLE = 'console_connection_request';
 const APPROVAL_BADGE_SAVEPOINT = 'rete_console_shell_approval_badge';
+const APPROVAL_BADGE_MAX_PAGES = 100;
+const APPROVAL_BADGE_PAGE_LIMIT = 100;
+const APPROVAL_CURSOR_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
 // Production approval queries are only meaningful once their real connection
 // request table exists. Other console domains create similarly named tables
@@ -360,25 +363,57 @@ function rollbackApprovalSavepoint(db) {
   db.exec(`RELEASE "${APPROVAL_BADGE_SAVEPOINT}"`);
 }
 
+function approvalRequestId(item) {
+  if (!isPlainObject(item)) return null;
+  const id = item.requestId;
+  if (typeof id !== 'string' || id.trim().length === 0) return null;
+  return id;
+}
+
+// Upper bound for the number of pending candidate rows the production
+// projection can ever return for one organization. It only bounds pagination;
+// the badge count itself always comes from the verified pages. The statement is
+// fixed SQL (bind parameter only) and stays on pending rows so it never reads
+// active or terminal decision history.
+function pendingCandidateLimit(db, organizationId) {
+  try {
+    const row = db.prepare(
+      `SELECT COUNT(*) AS count
+       FROM console_connection_request
+       WHERE organization_id = ?
+         AND state = 'pending'
+         AND approval_state = 'pending'`,
+    ).get(organizationId);
+    const count = row?.count;
+    return Number.isSafeInteger(count) && count >= 0 ? count : null;
+  } catch {
+    return null;
+  }
+}
+
 // The approval queue badge is optional state: only verified admins with an
 // eligible membership receive it, and only when the approval domain can give a
 // real actor-scoped answer. Missing tables or duty data omit the key rather
-// than reporting a misleading zero. Production reads run inside a rollback-only
-// savepoint: approval.list may lazily expire requests and write audit rows, and
-// a shell read must not commit those changes (or leave an unaudited expiry
-// behind when the audit write fails). Session liveness reconciliation runs
-// inside that savepoint before approval.list, matching the gateway's real
-// approval.list pre-action. Rollback or release failures propagate so the
-// enclosing gateway transaction aborts instead of committing unaudited state.
-// Injected test approval handlers keep their direct behavior.
+// than reporting a misleading zero. Production reads use the pending-only
+// projection and never load active or terminal decision history to count
+// pending tasks. They run inside a rollback-only savepoint: lazy expiry may
+// write audit rows, and a shell read must not commit those changes (or leave
+// an unaudited expiry behind when the audit write fails). Session liveness
+// reconciliation runs inside that savepoint before the pending projection,
+// matching the gateway's real approval.list pre-action. Rollback or release
+// failures propagate so the enclosing gateway transaction aborts instead of
+// committing unaudited state. Injected test approval handlers keep their
+// direct approval(ctx, 'approval.list', payload) behavior.
 function readApprovalBadge(ctx, actor) {
   if (ctx?.admin !== true || !actor.admin) return null;
   const injected = typeof ctx?.approval === 'function' ? ctx.approval : null;
-  const list = injected ?? approvalDomain.approval;
-  if (typeof list !== 'function') return null;
+  const production = injected === null;
+  if (production && typeof approvalDomain.pendingDecisionPage !== 'function') {
+    return null;
+  }
   const db = ctx?.db;
   let savepoint = false;
-  if (injected === null) {
+  if (production) {
     if (!approvalTableExists(db)) return null;
     try {
       db.exec(`SAVEPOINT "${APPROVAL_BADGE_SAVEPOINT}"`);
@@ -387,9 +422,19 @@ function readApprovalBadge(ctx, actor) {
       return null;
     }
   }
-  let result;
+  let count = 0;
+  let cursor = null;
+  let pages = 0;
+  let observed = 0;
+  let pendingLimit = null;
+  const cursors = new Set();
+  const requestIds = new Set();
   try {
-    if (injected === null && typeof ctx.isConsoleSessionActive === 'function') {
+    if (production) {
+      pendingLimit = pendingCandidateLimit(db, actor.organizationId);
+      if (pendingLimit === null) return null;
+    }
+    if (production && typeof ctx.isConsoleSessionActive === 'function') {
       reconcileConnectionSessions({
         db,
         config: ctx.config,
@@ -398,16 +443,58 @@ function readApprovalBadge(ctx, actor) {
         isActive: ctx.isConsoleSessionActive,
       });
     }
-    result = list(ctx, 'approval.list', {});
+    while (true) {
+      const payload = cursor === null ? {} : { after: cursor };
+      const result = production
+        ? approvalDomain.pendingDecisionPage(ctx, payload)
+        : injected(ctx, 'approval.list', payload);
+      pages += 1;
+      if (!result || typeof result !== 'object' || !Array.isArray(result.items)) {
+        return null;
+      }
+      const items = result.items;
+      if (items.length > APPROVAL_BADGE_PAGE_LIMIT) return null;
+      if (production) {
+        observed += items.length;
+        if (observed > pendingLimit) return null;
+      }
+      const hasNext = Object.hasOwn(result, 'nextAfter');
+      const paginated = hasNext || cursor !== null;
+      let next = null;
+      if (paginated) {
+        if (items.length === 0) return null;
+        for (const item of items) {
+          const id = approvalRequestId(item);
+          if (id === null || requestIds.has(id)) return null;
+          requestIds.add(id);
+        }
+        if (hasNext) {
+          next = result.nextAfter;
+          if (typeof next !== 'string' || !APPROVAL_CURSOR_PATTERN.test(next)) {
+            return null;
+          }
+          if (items[items.length - 1].requestId !== next) return null;
+          if (cursors.has(next) || (cursor !== null && next === cursor)) return null;
+        }
+      }
+      for (const item of items) {
+        if (item && typeof item === 'object' && item.canDecide === true) count += 1;
+      }
+      if (!hasNext) break;
+      if (production) {
+        // A continued page must contribute at least one new request id, so
+        // reaching the pending-row bound before another page is ambiguous.
+        if (observed >= pendingLimit) return null;
+      } else if (pages >= APPROVAL_BADGE_MAX_PAGES) {
+        return null;
+      }
+      cursors.add(next);
+      cursor = next;
+    }
   } catch {
     return null;
   } finally {
     if (savepoint) rollbackApprovalSavepoint(db);
-  }
-  if (!result || typeof result !== 'object' || !Array.isArray(result.items)) return null;
-  let count = 0;
-  for (const item of result.items) {
-    if (item && typeof item === 'object' && item.canDecide === true) count += 1;
   }
   return count;
 }

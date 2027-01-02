@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { createRegistry } from '../registry.mjs'
+import { reconcileReports } from '../registry/reports.mjs'
 import { RequestError } from '../server/http.mjs'
 import { jobs } from './jobs.mjs'
 
@@ -42,6 +43,7 @@ function setup(t) {
   })
   return {
     consoleDb,
+    registryDb,
     openRegistry(device = pc) {
       const registry = createRegistry({
         db: registryDb,
@@ -91,6 +93,25 @@ function call(ctx, action, payload) {
   }
 }
 
+function snapshotSqlite(db) {
+  const tables = db.prepare(`
+    SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name
+  `).all()
+  return Object.fromEntries(tables.map(({ name }) =>
+    [name, db.prepare(`SELECT * FROM "${name.replaceAll('"', '""')}"`).all()]))
+}
+
+function insertRow(db, table, row) {
+  const columns = Object.keys(row)
+  const sql = `INSERT INTO "${table}" (${columns.map(column => `"${column}"`).join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`
+  db.prepare(sql).run(...columns.map(column => row[column]))
+}
+
+function replaceBindingEvidence(db, binding, rows) {
+  db.prepare('DELETE FROM report_watch_evidence WHERE binding = ?').run(binding)
+  for (const row of rows) insertRow(db, 'report_watch_evidence', row)
+}
+
 function resetCache(env, db) {
   try { db.close() } catch { /* already closed */ }
   for (const suffix of ['', '-wal', '-shm', '-journal']) {
@@ -116,6 +137,92 @@ function report(registry, sequence, extra = {}) {
     version: '1.0.0',
     ...extra,
   })
+}
+
+function assertReceivedPreflight(snapshot, { operationId, sequence, at, expected = preflight }) {
+  assert.equal(snapshot.status, 'confirmed')
+  assert.equal(snapshot.retryable, false)
+  assert.equal(snapshot.watch.operationId, operationId)
+  assert.equal(snapshot.watch.state, 'received')
+  assert.equal(snapshot.watch.sequence, sequence)
+  assert.equal(snapshot.watch.finishedAt, new Date(at).toISOString())
+  assert.equal(snapshot.preflightSource, 'report')
+  assert.equal(snapshot.preflightFresh, true)
+  assert.equal(snapshot.preflight.receivedAt, new Date(at).toISOString())
+  assert.deepEqual({ ...snapshot.preflight, receivedAt: undefined }, { ...expected, receivedAt: undefined })
+}
+
+function assertConfirmedReportEvidence(snapshot, at) {
+  assertReceivedPreflight(snapshot, { operationId: op1, sequence: 1, at })
+}
+
+function assertReceivedWithoutPreflight(snapshot, { operationId, sequence, at }) {
+  assert.equal(snapshot.status, 'failed')
+  assert.equal(snapshot.retryable, true)
+  assert.equal(snapshot.watch.operationId, operationId)
+  assert.equal(snapshot.watch.state, 'received')
+  assert.equal(snapshot.watch.sequence, sequence)
+  assert.equal(snapshot.watch.finishedAt, new Date(at).toISOString())
+  assert.equal(snapshot.preflight, null)
+  assert.equal(snapshot.preflightSource, null)
+  assert.equal(snapshot.preflightFresh, false)
+}
+
+function assertUnavailable(error) {
+  assert.ok(error instanceof RequestError, `expected RequestError, got ${error}`)
+  assert.equal(error.status, 503)
+  assert.equal(error.code, 'unavailable')
+  assert.doesNotMatch(error.message, /no transaction/i)
+  return true
+}
+
+function seedReceivedWatchWithStaleEvidence(t, { registry, db, inspect }) {
+  let currentRegistry = registry
+  const audit = []
+  const make = () => context({ registry: currentRegistry, db, audit: (...args) => audit.push(args) })
+  const firstAt = start + 1_000
+  const currentAt = start + 3_000
+  const currentPreflight = { ...preflight, requiredMiB: 256 }
+
+  call(make(), 'jobs.start', {
+    deviceId: pc.id, generation: 1, revision: revision(registry), operationId: op1,
+  })
+  t.mock.timers.setTime(firstAt)
+  report(registry, 1, { preflight })
+  assertConfirmedReportEvidence(call(make(), 'jobs.read', { deviceId: pc.id }), firstAt)
+
+  const first = inspect.prepare('SELECT binding FROM report_watch_evidence LIMIT 1').get()
+  assert.ok(first, 'expected evidence for the first received watch')
+  const binding = first.binding
+  const oldRows = inspect.prepare('SELECT * FROM report_watch_evidence WHERE binding = ?').all(binding)
+  assert.equal(oldRows.length > 0, true)
+  assert.equal(oldRows.every(row => row.operation_id === op1), true)
+
+  t.mock.timers.setTime(start + 2_000)
+  const restarted = call(make(), 'jobs.start', {
+    deviceId: pc.id, generation: 1, revision: revision(registry), operationId: op2,
+  })
+  assert.equal(restarted.watch.operationId, op2)
+  assert.equal(restarted.watch.state, 'waiting')
+
+  t.mock.timers.setTime(currentAt)
+  report(registry, 2, { preflight: currentPreflight })
+  const currentRows = inspect.prepare('SELECT * FROM report_watch_evidence WHERE binding = ?').all(binding)
+  assert.equal(currentRows.some(row => row.operation_id === op2 && row.sequence === 2), true)
+  replaceBindingEvidence(inspect, binding, oldRows)
+  const staleRows = inspect.prepare('SELECT * FROM report_watch_evidence WHERE binding = ?').all(binding)
+  assert.equal(staleRows.length, oldRows.length)
+  assert.equal(staleRows.every(row => row.operation_id === op1), true)
+  const watch = inspect.prepare('SELECT state FROM report_watch WHERE operation_id = ?').get(op2)
+  assert.equal(watch.state, 'received')
+
+  return {
+    audit,
+    currentAt,
+    currentPreflight,
+    make,
+    setRegistry(next) { currentRegistry = next },
+  }
 }
 
 test('requires admin, rejects malformed payloads, and reads an idle truthful snapshot', t => {
@@ -312,6 +419,128 @@ test('a received report confirms the watch with fresh reported preflight evidenc
     deviceId: pc.id, generation: 1, revision: confirmed.revision,
     operationId: op2, parentOperationId: op1,
   }), error => error instanceof RequestError && error.status === 409 && error.code === 'stale-job')
+})
+
+test('a later report without preflight keeps confirmed historical evidence intact', t => {
+  const env = setup(t)
+  const registry = env.openRegistry()
+  const db = env.openConsole()
+  const audit = []
+  const make = () => context({ registry, db, audit: (...args) => audit.push(args) })
+  const confirmedAt = start + 2_000
+  const laterAt = start + 7_000
+
+  const pending = call(make(), 'jobs.start', {
+    deviceId: pc.id, generation: 1, revision: revision(registry), operationId: op1,
+  })
+  assert.equal(pending.status, 'pending')
+  assert.equal(pending.watch.operationId, op1)
+
+  t.mock.timers.setTime(confirmedAt)
+  report(registry, 1, { preflight })
+  const confirmed = call(make(), 'jobs.read', { deviceId: pc.id })
+  assert.equal(confirmed.status, 'confirmed')
+  assert.equal(confirmed.watch.sequence, 1)
+  assert.equal(confirmed.watch.finishedAt, new Date(confirmedAt).toISOString())
+  assert.equal(confirmed.preflight.receivedAt, confirmed.watch.finishedAt)
+  assert.equal(confirmed.retryable, false)
+
+  t.mock.timers.setTime(laterAt)
+  report(registry, 2)
+  const after = call(make(), 'jobs.read', { deviceId: pc.id })
+  assert.equal(after.status, 'confirmed')
+  assert.equal(after.retryable, false)
+  assert.equal(after.watch.operationId, op1)
+  assert.equal(after.watch.state, 'received')
+  assert.equal(after.watch.sequence, 1)
+  assert.equal(after.watch.finishedAt, confirmed.watch.finishedAt)
+  assert.equal(after.preflightSource, 'report')
+  assert.equal(after.preflightFresh, true)
+  assert.equal(after.preflight.receivedAt, after.watch.finishedAt)
+  assert.equal(after.preflight.receivedAt, new Date(confirmedAt).toISOString())
+  assert.deepEqual(
+    { ...after.preflight, receivedAt: undefined },
+    { ...preflight, receivedAt: undefined },
+  )
+  assert.equal(after.asOf, new Date(laterAt).toISOString())
+  assert.equal(audit.length, 1)
+})
+
+test('confirmed historical evidence survives no read until after a later report and cache loss', t => {
+  const env = setup(t)
+  const registry = env.openRegistry()
+  let db = env.openConsole()
+  const audit = []
+  const make = () => context({ registry, db, audit: (...args) => audit.push(args) })
+  const confirmedAt = start + 3_000
+  const laterAt = start + 9_000
+
+  call(make(), 'jobs.start', {
+    deviceId: pc.id, generation: 1, revision: revision(registry), operationId: op1,
+  })
+  t.mock.timers.setTime(confirmedAt)
+  report(registry, 1, { preflight })
+  t.mock.timers.setTime(laterAt)
+  report(registry, 2)
+  db = resetCache(env, db)
+
+  const after = call(make(), 'jobs.read', { deviceId: pc.id })
+  assert.equal(after.status, 'confirmed')
+  assert.equal(after.retryable, false)
+  assert.equal(after.watch.operationId, op1)
+  assert.equal(after.watch.state, 'received')
+  assert.equal(after.watch.sequence, 1)
+  assert.equal(after.watch.finishedAt, new Date(confirmedAt).toISOString())
+  assert.equal(after.preflightSource, 'report')
+  assert.equal(after.preflightFresh, true)
+  assert.equal(after.preflight.receivedAt, after.watch.finishedAt)
+  assert.deepEqual(
+    { ...after.preflight, receivedAt: undefined },
+    { ...preflight, receivedAt: undefined },
+  )
+  assert.equal(audit.length, 1)
+})
+
+test('a later preflight report never upgrades a watch that received without preflight', t => {
+  const env = setup(t)
+  const registry = env.openRegistry()
+  let db = env.openConsole()
+  const audit = []
+  const make = () => context({ registry, db, audit: (...args) => audit.push(args) })
+  const receivedAt = start + 4_000
+  const laterAt = start + 11_000
+
+  call(make(), 'jobs.start', {
+    deviceId: pc.id, generation: 1, revision: revision(registry), operationId: op1,
+  })
+  t.mock.timers.setTime(receivedAt)
+  report(registry, 1)
+  const failed = call(make(), 'jobs.read', { deviceId: pc.id })
+  assert.equal(failed.status, 'failed')
+  assert.equal(failed.retryable, true)
+  assert.equal(failed.preflightFresh, false)
+  assert.equal(failed.preflight, null)
+  assert.equal(failed.preflightSource, null)
+  assert.equal(failed.watch.sequence, 1)
+  assert.equal(failed.watch.finishedAt, new Date(receivedAt).toISOString())
+
+  t.mock.timers.setTime(laterAt)
+  report(registry, 2, { preflight })
+  const after = call(make(), 'jobs.read', { deviceId: pc.id })
+  db = resetCache(env, db)
+  const recovered = call(make(), 'jobs.read', { deviceId: pc.id })
+  for (const snapshot of [after, recovered]) {
+    assert.equal(snapshot.status, 'failed')
+    assert.equal(snapshot.retryable, true)
+    assert.equal(snapshot.watch.operationId, op1)
+    assert.equal(snapshot.watch.state, 'received')
+    assert.equal(snapshot.watch.sequence, 1)
+    assert.equal(snapshot.watch.finishedAt, new Date(receivedAt).toISOString())
+    assert.equal(snapshot.preflight, null)
+    assert.equal(snapshot.preflightSource, null)
+    assert.equal(snapshot.preflightFresh, false)
+  }
+  assert.equal(audit.length, 1)
 })
 
 test('a received report missing fresh preflight is failed and retryable', t => {
@@ -721,4 +950,531 @@ test('durable cancel receipts replay without cache, duplicate audits, or unautho
     deviceId: pc.id, generation: 2, revision: next, operationId: op1,
   }), error => error instanceof RequestError && error.status === 409 && error.code === 'stale-watch')
   assert.equal(audit.length, 2)
+})
+
+test('pre-upgrade received evidence stays confirmed after snapshot loss and history pruning', t => {
+  const env = setup(t)
+  let registry = env.openRegistry()
+  const db = env.openConsole()
+  const audit = []
+  const make = () => context({ registry, db, audit: (...args) => audit.push(args) })
+  const confirmedAt = start + 1_000
+
+  call(make(), 'jobs.start', {
+    deviceId: pc.id, generation: 1, revision: revision(registry), operationId: op1,
+  })
+  t.mock.timers.setTime(confirmedAt)
+  report(registry, 1, { preflight })
+  registry.close()
+  const raw = new DatabaseSync(env.registryDb)
+  try {
+    raw.exec('DELETE FROM report_watch_evidence')
+    assert.equal(raw.prepare('SELECT COUNT(*) AS count FROM report_watch_evidence').get().count, 0)
+  } finally {
+    raw.close()
+  }
+  registry = env.openRegistry()
+  for (let sequence = 2; sequence <= 24; sequence += 1) {
+    t.mock.timers.setTime(confirmedAt + (sequence - 1) * 1_000)
+    report(registry, sequence)
+  }
+  const inspect = new DatabaseSync(env.registryDb)
+  t.after(() => { try { inspect.close() } catch { /* already closed */ } })
+  assert.equal(inspect.prepare('SELECT COUNT(*) AS count FROM report_history WHERE sequence = 1').get().count, 0)
+
+  const after = call(make(), 'jobs.read', { deviceId: pc.id })
+  assertConfirmedReportEvidence(after, confirmedAt)
+  assert.equal(audit.length, 1)
+})
+
+test('pre-upgrade received evidence stays confirmed after in-process snapshot loss and history pruning', t => {
+  const env = setup(t)
+  const registry = env.openRegistry()
+  const db = env.openConsole()
+  const audit = []
+  const make = () => context({ registry, db, audit: (...args) => audit.push(args) })
+  const confirmedAt = start + 1_000
+  call(make(), 'jobs.start', {
+    deviceId: pc.id, generation: 1, revision: revision(registry), operationId: op1,
+  })
+  t.mock.timers.setTime(confirmedAt)
+  report(registry, 1, { preflight })
+  const raw = new DatabaseSync(env.registryDb)
+  try {
+    raw.exec('DELETE FROM report_watch_evidence')
+    assert.equal(raw.prepare('SELECT COUNT(*) AS count FROM report_watch_evidence').get().count, 0)
+    assert.equal(raw.prepare('SELECT COUNT(*) AS count FROM report_history WHERE sequence = 1').get().count, 1)
+  } finally { raw.close() }
+  for (let sequence = 2; sequence <= 23; sequence += 1) {
+    t.mock.timers.setTime(confirmedAt + (sequence - 1) * 1_000)
+    report(registry, sequence)
+  }
+  const inspect = new DatabaseSync(env.registryDb)
+  t.after(() => { try { inspect.close() } catch { /* already closed */ } })
+  assert.equal(inspect.prepare('SELECT COUNT(*) AS count FROM report_history WHERE sequence = 1').get().count, 0)
+  assertConfirmedReportEvidence(call(make(), 'jobs.read', { deviceId: pc.id }), confirmedAt)
+  assert.equal(audit.length, 1)
+})
+
+test('migration preserves original oldest matching evidence before a restored terminal report prunes it', t => {
+  const env = setup(t)
+  let registry = env.openRegistry()
+  const db = env.openConsole()
+  const audit = []
+  const make = () => context({ registry, db, audit: (...args) => audit.push(args) })
+  const confirmedAt = start + 1_000
+  call(make(), 'jobs.start', {
+    deviceId: pc.id, generation: 1, revision: revision(registry), operationId: op1,
+  })
+  t.mock.timers.setTime(confirmedAt)
+  report(registry, 1, { preflight })
+  for (let sequence = 2; sequence <= 20; sequence += 1) {
+    t.mock.timers.setTime(confirmedAt + (sequence - 1) * 1_000)
+    report(registry, sequence)
+  }
+  registry.close()
+  const raw = new DatabaseSync(env.registryDb)
+  t.after(() => { try { raw.close() } catch { /* already closed */ } })
+  raw.exec('DELETE FROM report_watch_evidence')
+  assert.equal(raw.prepare('SELECT COUNT(*) AS count FROM report_history WHERE sequence = 1').get().count, 1)
+  const last = raw.prepare('SELECT sequence, received_at FROM installation WHERE id = ?').get(pc.id)
+  const next = last.sequence + 1
+  raw.prepare('UPDATE installation SET sequence = ?, received_at = ? WHERE id = ?')
+    .run(next, new Date(Date.parse(last.received_at) + 1_000).toISOString(), pc.id)
+  registry = env.openRegistry()
+  assert.equal(raw.prepare('SELECT COUNT(*) AS count FROM report_history WHERE sequence = 1').get().count, 0)
+  assert.equal(raw.prepare('SELECT COUNT(*) AS count FROM report_history WHERE sequence = ?').get(next).count, 1)
+  assertConfirmedReportEvidence(call(make(), 'jobs.read', { deviceId: pc.id }), confirmedAt)
+  assert.equal(audit.length, 1)
+})
+
+test('a failed evidence clear for a new watch returns 503 and preserves prior values', t => {
+  const env = setup(t)
+  const registry = env.openRegistry()
+  const db = env.openConsole()
+  const audit = []
+  const make = () => context({ registry, db, audit: (...args) => audit.push(args) })
+  const inspect = new DatabaseSync(env.registryDb)
+  t.after(() => { try { inspect.close() } catch { /* already closed */ } })
+  const confirmedAt = start + 1_000
+  const nextAt = start + 5_000
+
+  call(make(), 'jobs.start', {
+    deviceId: pc.id, generation: 1, revision: revision(registry), operationId: op1,
+  })
+  t.mock.timers.setTime(confirmedAt)
+  report(registry, 1, { preflight })
+  assert.equal(call(make(), 'jobs.read', { deviceId: pc.id }).status, 'confirmed')
+
+  t.mock.timers.setTime(nextAt)
+  const before = { registry: snapshotSqlite(inspect), console: snapshotSqlite(db) }
+  for (const action of ['SELECT RAISE(IGNORE)', "SELECT RAISE(ABORT,'qa evidence abort')"]) {
+    inspect.exec(`
+      CREATE TRIGGER ignore_evidence_delete BEFORE DELETE ON report_watch_evidence
+      BEGIN ${action}; END;
+    `)
+    try {
+      assert.throws(() => call(make(), 'jobs.start', {
+        deviceId: pc.id, generation: 1, revision: revision(registry), operationId: op2,
+      }), error => error.status === 503 && error.code === 'unavailable')
+      assert.deepEqual({ registry: snapshotSqlite(inspect), console: snapshotSqlite(db) }, before)
+    } finally {
+      inspect.exec('DROP TRIGGER ignore_evidence_delete')
+    }
+  }
+
+  const restarted = call(make(), 'jobs.start', {
+    deviceId: pc.id, generation: 1, revision: revision(registry), operationId: op2,
+  })
+  assert.equal(restarted.watch.operationId, op2)
+  assert.equal(restarted.watch.state, 'waiting')
+  assert.equal(inspect.prepare('SELECT COUNT(*) AS count FROM report_watch_evidence').get().count, 0)
+})
+
+test('an extra audit change while saving evidence returns 503 and preserves prior values', t => {
+  const env = setup(t)
+  const registry = env.openRegistry()
+  const db = env.openConsole()
+  const audit = []
+  const make = () => context({ registry, db, audit: (...args) => audit.push(args) })
+  const inspect = new DatabaseSync(env.registryDb)
+  t.after(() => { try { inspect.close() } catch { /* already closed */ } })
+  const firstAt = start + 1_000
+  const nextAt = start + 6_000
+  const receiptAt = start + 8_000
+
+  call(make(), 'jobs.start', {
+    deviceId: pc.id, generation: 1, revision: revision(registry), operationId: op1,
+  })
+  t.mock.timers.setTime(firstAt)
+  report(registry, 1, { preflight })
+  assert.equal(call(make(), 'jobs.read', { deviceId: pc.id }).status, 'confirmed')
+
+  t.mock.timers.setTime(nextAt)
+  assert.equal(call(make(), 'jobs.start', {
+    deviceId: pc.id, generation: 1, revision: revision(registry), operationId: op2,
+  }).watch.state, 'waiting')
+
+  t.mock.timers.setTime(receiptAt)
+  const before = { registry: snapshotSqlite(inspect), console: snapshotSqlite(db) }
+  inspect.exec(`
+    CREATE TRIGGER extra_evidence_audit AFTER INSERT ON report_watch_evidence
+    BEGIN
+      INSERT INTO report_watch_audit
+        (id, generation, binding, operation_id, actor, state, recorded_at, sequence)
+      VALUES
+        (NEW.id, NEW.generation, NEW.binding, NEW.operation_id, 'unexpected', 'received',
+         NEW.finished_at, NEW.sequence);
+    END;
+  `)
+  try {
+    assert.throws(() => report(registry, 2, { preflight }),
+      error => error.status === 503 && error.code === 'unavailable')
+    assert.deepEqual({ registry: snapshotSqlite(inspect), console: snapshotSqlite(db) }, before)
+    assert.equal(inspect.prepare('SELECT state FROM report_watch WHERE operation_id = ?').get(op2).state, 'waiting')
+    assert.equal(inspect.prepare('SELECT sequence FROM installation WHERE id = ?').get(pc.id).sequence, 1)
+  } finally {
+    inspect.exec('DROP TRIGGER extra_evidence_audit')
+  }
+
+  t.mock.timers.setTime(receiptAt + 1_000)
+  report(registry, 2, { preflight })
+  const confirmed = call(make(), 'jobs.read', { deviceId: pc.id })
+  assert.equal(confirmed.status, 'confirmed')
+  assert.equal(confirmed.watch.operationId, op2)
+  assert.equal(confirmed.watch.sequence, 2)
+  assert.equal(confirmed.preflightSource, 'report')
+  assert.equal(confirmed.preflightFresh, true)
+})
+
+test('reopening the registry keeps a restarted pending watch and cleared evidence isolated', t => {
+  const env = setup(t)
+  let registry = env.openRegistry()
+  const db = env.openConsole()
+  const audit = []
+  const make = () => context({ registry, db, audit: (...args) => audit.push(args) })
+  const inspect = new DatabaseSync(env.registryDb)
+  t.after(() => { try { inspect.close() } catch { /* already closed */ } })
+  const confirmedAt = start + 1_000
+  const restartedAt = start + 5_000
+  const reopenedAt = start + 6_000
+
+  call(make(), 'jobs.start', {
+    deviceId: pc.id, generation: 1, revision: revision(registry), operationId: op1,
+  })
+  t.mock.timers.setTime(confirmedAt)
+  report(registry, 1, { preflight })
+  assert.equal(call(make(), 'jobs.read', { deviceId: pc.id }).status, 'confirmed')
+  const binding = inspect.prepare('SELECT binding FROM report_watch_evidence LIMIT 1').get().binding
+  const evidenceCount = inspect.prepare(
+    'SELECT COUNT(*) AS count FROM report_watch_evidence WHERE binding = ?',
+  )
+
+  t.mock.timers.setTime(restartedAt)
+  const restarted = call(make(), 'jobs.start', {
+    deviceId: pc.id, generation: 1, revision: revision(registry), operationId: op2,
+  })
+  assert.equal(restarted.status, 'pending')
+  assert.equal(restarted.watch.operationId, op2)
+  assert.equal(restarted.watch.state, 'waiting')
+  assert.equal(evidenceCount.get(binding).count, 0)
+
+  registry.close()
+  registry = env.openRegistry()
+  t.mock.timers.setTime(reopenedAt)
+
+  const after = call(make(), 'jobs.read', { deviceId: pc.id })
+  assert.equal(after.status, 'pending')
+  assert.equal(after.watch.operationId, op2)
+  assert.equal(after.watch.state, 'waiting')
+  assert.equal(after.preflight, null)
+  assert.equal(after.preflightFresh, false)
+  assert.equal(evidenceCount.get(binding).count, 0)
+})
+
+test('restart restores matching received evidence despite a stale same-binding row before history pruning', t => {
+  const env = setup(t)
+  let registry = env.openRegistry()
+  const db = env.openConsole()
+  const inspect = new DatabaseSync(env.registryDb)
+  t.after(() => { try { inspect.close() } catch { /* already closed */ } })
+  const seeded = seedReceivedWatchWithStaleEvidence(t, { registry, db, inspect })
+  const historyHas = sequence =>
+    inspect.prepare('SELECT COUNT(*) AS count FROM report_history WHERE sequence = ?').get(sequence).count
+  assert.equal(historyHas(2), 1)
+
+  registry.close()
+  registry = env.openRegistry()
+  seeded.setRegistry(registry)
+  const restored = inspect.prepare(
+    'SELECT sequence, finished_at FROM report_watch_evidence WHERE operation_id = ?',
+  ).all(op2)
+  assert.equal(restored.length, 1)
+  assert.equal(restored[0].sequence, 2)
+  assert.equal(restored[0].finished_at, new Date(seeded.currentAt).toISOString())
+
+  for (let sequence = 3; sequence <= 24; sequence += 1) {
+    t.mock.timers.setTime(seeded.currentAt + (sequence - 2) * 1_000)
+    report(registry, sequence)
+  }
+  assert.equal(historyHas(2), 0)
+  assertReceivedPreflight(call(seeded.make(), 'jobs.read', { deviceId: pc.id }), {
+    operationId: op2, sequence: 2, at: seeded.currentAt, expected: seeded.currentPreflight,
+  })
+  assert.equal(seeded.audit.length, 2)
+})
+
+test('report ingestion restores matching received evidence despite a stale same-binding row before history pruning', t => {
+  const env = setup(t)
+  const registry = env.openRegistry()
+  const db = env.openConsole()
+  const inspect = new DatabaseSync(env.registryDb)
+  t.after(() => { try { inspect.close() } catch { /* already closed */ } })
+  const seeded = seedReceivedWatchWithStaleEvidence(t, { registry, db, inspect })
+  const historyHas = sequence =>
+    inspect.prepare('SELECT COUNT(*) AS count FROM report_history WHERE sequence = ?').get(sequence).count
+  assert.equal(historyHas(2), 1)
+
+  for (let sequence = 3; sequence <= 24; sequence += 1) {
+    t.mock.timers.setTime(seeded.currentAt + (sequence - 2) * 1_000)
+    report(registry, sequence)
+  }
+  assert.equal(historyHas(2), 0)
+  const restored = inspect.prepare(
+    'SELECT sequence, finished_at FROM report_watch_evidence WHERE operation_id = ?',
+  ).all(op2)
+  assert.equal(restored.length, 1)
+  assert.equal(restored[0].sequence, 2)
+  assert.equal(restored[0].finished_at, new Date(seeded.currentAt).toISOString())
+  assertReceivedPreflight(call(seeded.make(), 'jobs.read', { deviceId: pc.id }), {
+    operationId: op2, sequence: 2, at: seeded.currentAt, expected: seeded.currentPreflight,
+  })
+  assert.equal(seeded.audit.length, 2)
+})
+
+test('RAISE(ROLLBACK) on evidence delete returns 503 unavailable and preserves state', t => {
+  const env = setup(t)
+  const registry = env.openRegistry()
+  const db = env.openConsole()
+  const audit = []
+  const make = () => context({ registry, db, audit: (...args) => audit.push(args) })
+  const inspect = new DatabaseSync(env.registryDb)
+  t.after(() => { try { inspect.close() } catch { /* already closed */ } })
+
+  call(make(), 'jobs.start', {
+    deviceId: pc.id, generation: 1, revision: revision(registry), operationId: op1,
+  })
+  t.mock.timers.setTime(start + 1_000)
+  report(registry, 1, { preflight })
+  assert.equal(call(make(), 'jobs.read', { deviceId: pc.id }).status, 'confirmed')
+  const before = { registry: snapshotSqlite(inspect), console: snapshotSqlite(db) }
+  inspect.exec(`
+    CREATE TRIGGER rollback_evidence_delete BEFORE DELETE ON report_watch_evidence
+    BEGIN SELECT RAISE(ROLLBACK, 'qa evidence delete rollback'); END;
+  `)
+  try {
+    assert.throws(() => call(make(), 'jobs.start', {
+      deviceId: pc.id, generation: 1, revision: revision(registry), operationId: op2,
+    }), error => assertUnavailable(error))
+    assert.deepEqual({ registry: snapshotSqlite(inspect), console: snapshotSqlite(db) }, before)
+    assert.equal(call(make(), 'jobs.read', { deviceId: pc.id }).status, 'confirmed')
+  } finally {
+    inspect.exec('DROP TRIGGER rollback_evidence_delete')
+  }
+
+  const restarted = call(make(), 'jobs.start', {
+    deviceId: pc.id, generation: 1, revision: revision(registry), operationId: op2,
+  })
+  assert.equal(restarted.watch.operationId, op2)
+  assert.equal(restarted.watch.state, 'waiting')
+  assert.equal(inspect.prepare('SELECT COUNT(*) AS count FROM report_watch_evidence').get().count, 0)
+})
+
+test('RAISE(ROLLBACK) on evidence insert returns 503 unavailable and preserves state', t => {
+  const env = setup(t)
+  const registry = env.openRegistry()
+  const db = env.openConsole()
+  const audit = []
+  const make = () => context({ registry, db, audit: (...args) => audit.push(args) })
+  const inspect = new DatabaseSync(env.registryDb)
+  t.after(() => { try { inspect.close() } catch { /* already closed */ } })
+
+  call(make(), 'jobs.start', {
+    deviceId: pc.id, generation: 1, revision: revision(registry), operationId: op1,
+  })
+  const before = { registry: snapshotSqlite(inspect), console: snapshotSqlite(db) }
+  inspect.exec(`
+    CREATE TRIGGER rollback_evidence_insert BEFORE INSERT ON report_watch_evidence
+    BEGIN SELECT RAISE(ROLLBACK, 'qa evidence insert rollback'); END;
+  `)
+  const receiptAt = start + 1_000
+  try {
+    t.mock.timers.setTime(receiptAt)
+    assert.throws(() => report(registry, 1, { preflight }),
+      error => error instanceof Error && error.status === 503 && error.code === 'unavailable')
+    assert.deepEqual({ registry: snapshotSqlite(inspect), console: snapshotSqlite(db) }, before)
+    assert.equal(inspect.prepare('SELECT COUNT(*) AS count FROM report_watch_evidence').get().count, 0)
+    assert.equal(inspect.prepare('SELECT state FROM report_watch WHERE operation_id = ?').get(op1).state, 'waiting')
+  } finally {
+    inspect.exec('DROP TRIGGER rollback_evidence_insert')
+  }
+
+  t.mock.timers.setTime(receiptAt + 1_000)
+  report(registry, 1, { preflight })
+  const confirmed = call(make(), 'jobs.read', { deviceId: pc.id })
+  assertReceivedPreflight(confirmed, { operationId: op1, sequence: 1, at: receiptAt + 1_000 })
+  assert.equal(audit.length, 1)
+})
+
+test('reconcileReports on existing watch tables restores missing evidence before pruning history', t => {
+  const env = setup(t)
+  let registry = env.openRegistry()
+  const db = env.openConsole()
+  const audit = []
+  const make = () => context({ registry, db, audit: (...args) => audit.push(args) })
+  const confirmedAt = start + 1_000
+
+  call(make(), 'jobs.start', {
+    deviceId: pc.id, generation: 1, revision: revision(registry), operationId: op1,
+  })
+  t.mock.timers.setTime(confirmedAt)
+  report(registry, 1, { preflight })
+  for (let sequence = 2; sequence <= 20; sequence += 1) {
+    t.mock.timers.setTime(confirmedAt + (sequence - 1) * 1_000)
+    report(registry, sequence)
+  }
+  registry.close()
+
+  const inspect = new DatabaseSync(env.registryDb)
+  t.after(() => { try { inspect.close() } catch { /* already closed */ } })
+  const watchTables = inspect.prepare(`
+    SELECT COUNT(*) AS count FROM sqlite_master
+    WHERE type = 'table' AND name IN ('report_watch', 'report_watch_evidence')
+  `).get().count
+  assert.equal(watchTables, 2)
+  inspect.exec('DELETE FROM report_watch_evidence')
+  assert.equal(inspect.prepare('SELECT COUNT(*) AS count FROM report_watch_evidence').get().count, 0)
+  assert.equal(inspect.prepare('SELECT COUNT(*) AS count FROM report_history WHERE sequence = 1').get().count, 1)
+  const last = inspect.prepare('SELECT sequence, received_at FROM installation WHERE id = ?').get(pc.id)
+  const next = last.sequence + 1
+  inspect.prepare('UPDATE installation SET sequence = ?, received_at = ? WHERE id = ?')
+    .run(next, new Date(Date.parse(last.received_at) + 1_000).toISOString(), pc.id)
+
+  reconcileReports(inspect)
+  assert.equal(inspect.prepare('SELECT COUNT(*) AS count FROM report_history WHERE sequence = 1').get().count, 0)
+  assert.equal(inspect.prepare('SELECT COUNT(*) AS count FROM report_history WHERE sequence = ?').get(next).count, 1)
+  const restored = inspect.prepare(
+    'SELECT sequence, finished_at FROM report_watch_evidence WHERE operation_id = ?',
+  ).all(op1)
+  assert.equal(restored.length, 1)
+  assert.equal(restored[0].sequence, 1)
+  assert.equal(restored[0].finished_at, new Date(confirmedAt).toISOString())
+
+  registry = env.openRegistry()
+  assertConfirmedReportEvidence(call(make(), 'jobs.read', { deviceId: pc.id }), confirmedAt)
+  assert.equal(audit.length, 1)
+})
+
+test('legacy reportWatch without watchEvidence does not confirm from a same-millisecond later sequence', t => {
+  const env = setup(t)
+  const registry = env.openRegistry()
+  let db = env.openConsole()
+  const audit = []
+  const make = () => context({ registry, db, audit: (...args) => audit.push(args) })
+  const originalReportWatch = registry.reportWatch
+  assert.equal(typeof originalReportWatch, 'function')
+  let stripped = false
+  registry.reportWatch = (...args) => {
+    const result = originalReportWatch.apply(registry, args)
+    if (!result || typeof result !== 'object' || !('watchEvidence' in result)) return result
+    const legacy = { ...result }
+    delete legacy.watchEvidence
+    stripped = true
+    return legacy
+  }
+  const receivedAt = start + 4_000
+
+  call(make(), 'jobs.start', {
+    deviceId: pc.id, generation: 1, revision: revision(registry), operationId: op1,
+  })
+  t.mock.timers.setTime(receivedAt)
+  report(registry, 1)
+  assertReceivedWithoutPreflight(call(make(), 'jobs.read', { deviceId: pc.id }), {
+    operationId: op1, sequence: 1, at: receivedAt,
+  })
+
+  report(registry, 2, { preflight })
+  const after = call(make(), 'jobs.read', { deviceId: pc.id })
+  db = resetCache(env, db)
+  const recovered = call(make(), 'jobs.read', { deviceId: pc.id })
+  for (const snapshot of [after, recovered]) {
+    assertReceivedWithoutPreflight(snapshot, { operationId: op1, sequence: 1, at: receivedAt })
+  }
+  assert.equal(stripped, true)
+  assert.equal(audit.length, 1)
+})
+
+test('read before restart recovers original report evidence after a later report and a missing snapshot', async t => {
+  for (const [name, laterOffset] of [
+    ['same-millisecond later report', 0],
+    ['later report at a different time', 4_000],
+  ]) {
+    await t.test(name, t => {
+      const env = setup(t)
+      const registry = env.openRegistry()
+      const db = env.openConsole()
+      const audit = []
+      const make = () => context({ registry, db, audit: (...args) => audit.push(args) })
+      const inspect = new DatabaseSync(env.registryDb)
+      t.after(() => { try { inspect.close() } catch { /* already closed */ } })
+      const originalAt = start + 1_000
+      const laterAt = originalAt + laterOffset
+
+      call(make(), 'jobs.start', {
+        deviceId: pc.id, generation: 1, revision: revision(registry), operationId: op1,
+      })
+      t.mock.timers.setTime(originalAt)
+      report(registry, 1, { preflight })
+      t.mock.timers.setTime(laterAt)
+      report(registry, 2)
+
+      const historyHas = sequence =>
+        inspect.prepare('SELECT COUNT(*) AS count FROM report_history WHERE sequence = ?').get(sequence).count
+      assert.equal(historyHas(1), 1)
+      assert.equal(historyHas(2), 1)
+      assert.equal(inspect.prepare('SELECT sequence FROM installation WHERE id = ?').get(pc.id).sequence, 2)
+      assert.equal(inspect.prepare('SELECT state FROM report_watch WHERE operation_id = ?').get(op1).state, 'received')
+      const historyBefore = inspect.prepare('SELECT * FROM report_history WHERE sequence = 1').all()
+      assert.equal(historyBefore.length, 1)
+      assert.equal(historyBefore[0].sequence, 1)
+
+      const seq1Evidence = inspect.prepare(
+        'SELECT * FROM report_watch_evidence WHERE operation_id = ? AND sequence = 1',
+      ).all(op1)
+      assert.equal(seq1Evidence.length > 0, true)
+      const otherEvidenceBefore = inspect.prepare(
+        'SELECT * FROM report_watch_evidence WHERE operation_id != ? OR sequence != 1',
+      ).all(op1)
+      const removed = inspect.prepare(
+        'DELETE FROM report_watch_evidence WHERE operation_id = ? AND sequence = 1',
+      ).run(op1)
+      assert.equal(Number(removed.changes), seq1Evidence.length)
+      assert.equal(inspect.prepare(
+        'SELECT COUNT(*) AS count FROM report_watch_evidence WHERE operation_id = ? AND sequence = 1',
+      ).get(op1).count, 0)
+      assert.deepEqual(inspect.prepare(
+        'SELECT * FROM report_watch_evidence WHERE operation_id != ? OR sequence != 1',
+      ).all(op1), otherEvidenceBefore)
+      assert.deepEqual(inspect.prepare('SELECT * FROM report_history WHERE sequence = 1').all(), historyBefore)
+
+      const after = call(make(), 'jobs.read', { deviceId: pc.id })
+      assertConfirmedReportEvidence(after, originalAt)
+      assert.equal(audit.length, 1)
+
+      assert.throws(() => call(make(), 'jobs.retry', {
+        deviceId: pc.id, generation: 1, revision: after.revision,
+        operationId: op2, parentOperationId: op1,
+      }), error => error instanceof RequestError && error.status === 409 && error.code === 'stale-job')
+    })
+  }
 })

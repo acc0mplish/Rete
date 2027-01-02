@@ -4,7 +4,7 @@ import type { ManagementSession } from "../contracts.ts";
 import { ConsoleError, useConsoleApi } from "./consoleApi.tsx";
 import { IconMonitor, IconTerminal, IconSettings, IconGlobe, IconSun, IconMoon, IconSearch, IconShield, IconHistory, IconGrid, IconLayers, IconClose, IconRefresh, IconLogOut, IconInfo, IconChevron, IconKey, IconServer, IconCpu, IconLink, IconEye, IconBolt, IconShieldCheck, IconWarn } from "../../Icons.tsx";
 import {
-  CONSOLE_SETTINGS_EVENT, FRAME_SETTINGS_SOURCE, SHELL_DEFAULTS, badgeCount, browserKorean,
+  CONSOLE_SETTINGS_EVENT, FRAME_SETTINGS_SOURCE, SHELL_DEFAULTS, approvalBadgeCount, badgeCount, browserKorean,
   clearRememberedLanguage, formatBadge,
   FrameApprovalChip, FrameClientOpen, FrameMobileTools, FrameNotifications,
   FrameShortcuts, normalizeSnapshot, resolvedTheme, shellErrorText,
@@ -150,6 +150,10 @@ export function ConsoleFrame({ session, sessionRevision, ko, onRefresh, onLogout
   const [loading, setLoading] = useState(true);
   const [shellError, setShellError] = useState<ShellErrorInfo | null>(null);
   const [acking, setAcking] = useState<string | "all" | null>(null);
+  const [desktopSwitching, setDesktopSwitching] = useState(false);
+  const [mobileSwitching, setMobileSwitching] = useState(false);
+  const [approvalInvalidated, setApprovalInvalidated] = useState(false);
+  const [approvalSideCountState, setApprovalSideCount] = useState<number | null | undefined>(undefined);
   const [themePref, setThemePref] = useState<ThemePref>(initialTheme);
   const [prefersLight, setPrefersLight] = useState<boolean>(systemLight);
   const root = useRef<HTMLDivElement>(null);
@@ -166,6 +170,11 @@ export function ConsoleFrame({ session, sessionRevision, ko, onRefresh, onLogout
   const snapshotRef = useRef<ShellSnapshot | null>(null);
   const readAbort = useRef<AbortController | null>(null);
   const readSeq = useRef(0);
+  const approvalEpochRef = useRef(0);
+  const approvalInvalidatedRef = useRef(false);
+  const requestSeqRef = useRef(0);
+  const appliedSeqRef = useRef(0);
+  const appliedApprovalSourceRef = useRef(0);
   const saveChain = useRef<Promise<void>>(Promise.resolve());
   const ackingRef = useRef(false);
   const queuedSaveRef = useRef<Partial<ShellSettings> | null>(null);
@@ -175,7 +184,7 @@ export function ConsoleFrame({ session, sessionRevision, ko, onRefresh, onLogout
   const committedLanguageRef = useRef<CommittedLanguage>({ kind: "local", ko });
   const koRef = useRef(ko);
   const onLanguageRef = useRef(onLanguage);
-  const loadRef = useRef<(initial: boolean) => void>(() => {});
+  const loadRef = useRef<(initial: boolean, broadcast?: boolean) => void>(() => {});
   const saveRef = useRef<(patch: Partial<ShellSettings>) => void>(() => {});
   drawerRef.current = drawer;
 
@@ -215,7 +224,13 @@ export function ConsoleFrame({ session, sessionRevision, ko, onRefresh, onLogout
   const settings = snapshot?.settings ?? SHELL_DEFAULTS;
   const badges = snapshot?.badges ?? {};
   const destinations = snapshot?.destinations ?? {};
-  const approvalCount = admin && !restricted ? badgeCount(badges, "approval") : 0;
+  const approvalSideCount = approvalInvalidated
+    ? null
+    : approvalSideCountState !== undefined
+      ? approvalSideCountState
+      : approvalBadgeCount(badges);
+  const approvalCount = admin && !restricted ? approvalSideCount : null;
+  const orgSwitching = desktopSwitching || mobileSwitching;
   const organization = { id: session.organization.id, label: session.organization.label };
   const current = ALL_ITEMS.find((item) => item.key === route);
   const pageTitle = current !== undefined && canAccessRoute(dutyState, current.key)
@@ -237,13 +252,17 @@ export function ConsoleFrame({ session, sessionRevision, ko, onRefresh, onLogout
   const themeLabel = theme === "dark" ? (ko ? "라이트 테마로 전환" : "Switch to light theme") : (ko ? "다크 테마로 전환" : "Switch to dark theme");
   const collapseLabel = collapsed ? (ko ? "사이드바 펼치기" : "Expand sidebar") : (ko ? "사이드바 접기" : "Collapse sidebar");
 
-  const acceptSnapshot = useCallback((next: ShellSnapshot) => {
+  const acceptSnapshot = useCallback((next: ShellSnapshot, seq: number): boolean => {
+    const applied = snapshotRef.current;
+    if (seq <= appliedSeqRef.current) return false;
+    if (applied !== null && next.revision < applied.revision) return false;
+    appliedSeqRef.current = seq;
     snapshotRef.current = next;
     setSnapshot(next);
     if (next.settingsFromServer === false) {
       pendingThemeRef.current = null;
       pendingLanguageRef.current = null;
-      return;
+      return true;
     }
     const incoming = next.settings;
     committedThemeRef.current = incoming.theme;
@@ -271,11 +290,37 @@ export function ConsoleFrame({ session, sessionRevision, ko, onRefresh, onLogout
         onLanguageRef.current(true);
       }
     }
+    return true;
   }, []);
 
-  const loadShell = useCallback(async (initialLoad: boolean) => {
+  const invalidateApproval = useCallback(() => {
+    approvalInvalidatedRef.current = true;
+    setApprovalInvalidated(true);
+  }, []);
+
+  const acceptReadApproval = useCallback((next: ShellSnapshot, approvalEpoch: number, approvalSource: number) => {
+    if (approvalEpochRef.current !== approvalEpoch) return;
+    if (approvalSource > appliedApprovalSourceRef.current) {
+      appliedApprovalSourceRef.current = approvalSource;
+      setApprovalSideCount(approvalBadgeCount(next.badges));
+    }
+    approvalInvalidatedRef.current = false;
+    setApprovalInvalidated(false);
+  }, []);
+
+  const acceptWriteApproval = useCallback((next: ShellSnapshot, approvalEpoch: number, approvalSource: number) => {
+    if (approvalInvalidatedRef.current || approvalEpochRef.current !== approvalEpoch) return;
+    if (approvalSource <= appliedApprovalSourceRef.current) return;
+    appliedApprovalSourceRef.current = approvalSource;
+    setApprovalSideCount(approvalBadgeCount(next.badges));
+  }, []);
+
+  const loadShell = useCallback(async (initialLoad: boolean, broadcast = false) => {
+    const approvalEpoch = approvalEpochRef.current;
+    const seq = ++requestSeqRef.current;
+    const approvalSource = seq;
     readSeq.current += 1;
-    const seq = readSeq.current;
+    const readId = readSeq.current;
     readAbort.current?.abort();
     const controller = new AbortController();
     readAbort.current = controller;
@@ -285,29 +330,38 @@ export function ConsoleFrame({ session, sessionRevision, ko, onRefresh, onLogout
     }
     try {
       const raw = await api<unknown>("shell.read", {}, controller.signal);
-      if (controller.signal.aborted || seq !== readSeq.current) return;
+      if (controller.signal.aborted || readId !== readSeq.current) return;
       const next = normalizeSnapshot(raw);
       if (!next) {
+        invalidateApproval();
         setShellError({ status: 0, code: "invalid_response" });
         return;
       }
-      acceptSnapshot(next);
+      const accepted = acceptSnapshot(next, seq);
+      acceptReadApproval(next, approvalEpoch, approvalSource);
+      if (!accepted) return;
       setShellError(null);
+      if (broadcast && typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent(CONSOLE_SETTINGS_EVENT, {
+          detail: { source: FRAME_SETTINGS_SOURCE, snapshot: next },
+        }));
+      }
       const queued = queuedSaveRef.current;
       if (queued) {
         queuedSaveRef.current = null;
         saveRef.current(queued);
       }
     } catch (error) {
-      if (controller.signal.aborted || seq !== readSeq.current || isAbort(error)) return;
+      if (controller.signal.aborted || readId !== readSeq.current || isAbort(error)) return;
+      invalidateApproval();
       setShellError(errorInfo(error));
     } finally {
-      if (seq === readSeq.current) {
+      if (readId === readSeq.current) {
         setLoading(false);
         readAbort.current = null;
       }
     }
-  }, [api, acceptSnapshot]);
+  }, [api, acceptSnapshot, acceptReadApproval, invalidateApproval]);
 
   const restoreCommittedTheme = useCallback(() => {
     setThemePref(committedThemeRef.current);
@@ -354,6 +408,8 @@ export function ConsoleFrame({ session, sessionRevision, ko, onRefresh, onLogout
     saveChain.current = saveChain.current.catch(() => undefined).then(async () => {
       const currentSnapshot = snapshotRef.current;
       if (!currentSnapshot) return;
+      const approvalEpoch = approvalEpochRef.current;
+      const seq = ++requestSeqRef.current;
       try {
         const raw = await api<unknown>("shell.save", { revision: currentSnapshot.revision, settings: patch });
         const next = normalizeSnapshot(raw);
@@ -369,7 +425,23 @@ export function ConsoleFrame({ session, sessionRevision, ko, onRefresh, onLogout
             committedLanguageRef.current = { kind: "local", ko: nextKo };
           }
         }
-        acceptSnapshot(next);
+        const latest = snapshotRef.current;
+        const revisionRegressed = latest !== null && next.revision < latest.revision;
+        const accepted = acceptSnapshot(next, seq);
+        if (!accepted) {
+          // The committing write answered with a snapshot older than the one already
+          // applied (by issuance order or revision). Keep the optimistic theme/language
+          // choice, record the committed settings that are not older than the applied
+          // snapshot, and re-read so the write is not lost from the visible snapshot.
+          if (next.settingsFromServer !== false && !revisionRegressed) {
+            if (patch.theme !== undefined) committedThemeRef.current = patch.theme;
+            if (patch.language !== undefined) committedLanguageRef.current = { kind: "server", pref: patch.language };
+          }
+          acceptWriteApproval(next, approvalEpoch, seq);
+          loadRef.current(false, true);
+          return;
+        }
+        acceptWriteApproval(next, approvalEpoch, seq);
         setShellError(null);
         if (typeof window !== "undefined") {
           window.dispatchEvent(new CustomEvent(CONSOLE_SETTINGS_EVENT, {
@@ -384,7 +456,7 @@ export function ConsoleFrame({ session, sessionRevision, ko, onRefresh, onLogout
         if (info.status === 409) loadRef.current(false);
       }
     });
-  }, [api, acceptSnapshot, rollbackSettings]);
+  }, [api, acceptSnapshot, acceptWriteApproval, rollbackSettings]);
 
   const ackNotifications = useCallback((ids: readonly string[]) => {
     if (ids.length === 0 || ackingRef.current) return;
@@ -394,6 +466,8 @@ export function ConsoleFrame({ session, sessionRevision, ko, onRefresh, onLogout
       let ok = true;
       try {
         for (const id of ids) {
+          const approvalEpoch = approvalEpochRef.current;
+          const seq = ++requestSeqRef.current;
           const raw = await api<unknown>("shell.ack", { id });
           const next = normalizeSnapshot(raw);
           if (!next) {
@@ -401,7 +475,9 @@ export function ConsoleFrame({ session, sessionRevision, ko, onRefresh, onLogout
             ok = false;
             break;
           }
-          acceptSnapshot(next);
+          const accepted = acceptSnapshot(next, seq);
+          acceptWriteApproval(next, approvalEpoch, seq);
+          if (!accepted) loadRef.current(false, true);
         }
         if (ok) setShellError(null);
       } catch (error) {
@@ -411,13 +487,13 @@ export function ConsoleFrame({ session, sessionRevision, ko, onRefresh, onLogout
         setAcking(null);
       }
     });
-  }, [api, acceptSnapshot]);
+  }, [api, acceptSnapshot, acceptWriteApproval]);
 
   useEffect(() => {
     koRef.current = ko;
     if (pendingLanguageRef.current === ko) pendingLanguageRef.current = null;
     onLanguageRef.current = onLanguage;
-    loadRef.current = (initialLoad) => { void loadShell(initialLoad); };
+    loadRef.current = (initialLoad, broadcast) => { void loadShell(initialLoad, broadcast); };
     saveRef.current = saveSettings;
   });
 
@@ -443,11 +519,13 @@ export function ConsoleFrame({ session, sessionRevision, ko, onRefresh, onLogout
 
   useEffect(() => {
     const onApprovalChanged = () => {
+      approvalEpochRef.current += 1;
+      invalidateApproval();
       void loadShell(false);
     };
     window.addEventListener(APPROVAL_CHANGED_EVENT, onApprovalChanged);
     return () => window.removeEventListener(APPROVAL_CHANGED_EVENT, onApprovalChanged);
-  }, [loadShell]);
+  }, [invalidateApproval, loadShell]);
 
   useEffect(() => {
     const portal = root.current?.closest<HTMLElement>(".rete-portal")
@@ -573,13 +651,21 @@ export function ConsoleFrame({ session, sessionRevision, ko, onRefresh, onLogout
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (canSearch && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        closeDrawer(false);
-        releaseInert();
-        onSearch();
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        if (orgSwitching) {
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
+        if (canSearch) {
+          e.preventDefault();
+          closeDrawer(false);
+          releaseInert();
+          onSearch();
+        }
         return;
       }
+      if (orgSwitching) return;
       if (e.key === "Tab" && drawer) {
         if (e.metaKey || e.ctrlKey || e.altKey) return;
         const sidebarEl = sidebar.current;
@@ -605,7 +691,7 @@ export function ConsoleFrame({ session, sessionRevision, ko, onRefresh, onLogout
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [profile, drawer, onSearch, canSearch, closeDrawer, releaseInert]);
+  }, [profile, drawer, onSearch, canSearch, closeDrawer, releaseInert, orgSwitching]);
 
   const handleLockStart = useCallback(() => {
     closeDrawer(false);
@@ -678,13 +764,17 @@ export function ConsoleFrame({ session, sessionRevision, ko, onRefresh, onLogout
                 {items.map((item) => {
                   const Icon = item.icon;
                   const label = itemLabel(item, ko, dutyState);
-                  const count = badgeCount(badges, item.key);
-                  const badgeText = count > 0 ? formatBadge(count) : null;
+                  const count: number | null = item.key === "approval" ? approvalSideCount : badgeCount(badges, item.key);
+                  const unavailable = item.key === "approval" && count === null;
+                  const badgeText = unavailable ? "—" : count !== null && count > 0 ? formatBadge(count) : null;
+                  const navLabel = unavailable
+                    ? (ko ? `${label}, 건수를 확인할 수 없음` : `${label}, count unavailable`)
+                    : badgeText ? (ko ? `${label}, ${badgeText}개` : `${label}, ${badgeText}`) : label;
                   return (
                     <a
                       key={item.key}
                       href={item.href}
-                      aria-label={badgeText ? (ko ? `${label}, ${badgeText}개` : `${label}, ${badgeText}`) : label}
+                      aria-label={navLabel}
                       aria-current={route === item.key ? "page" : undefined}
                       title={badgeText ? `${label} (${badgeText})` : label}
                       onClick={onNav}
@@ -727,6 +817,7 @@ export function ConsoleFrame({ session, sessionRevision, ko, onRefresh, onLogout
                 organization={organization}
                 ko={ko}
                 onRefresh={onRefresh}
+                onSwitchingChange={setDesktopSwitching}
               />
             ) : (
               <span>{organization.label}</span>
@@ -777,6 +868,8 @@ export function ConsoleFrame({ session, sessionRevision, ko, onRefresh, onLogout
                 onLogout={onLogout}
                 onAck={ackNotifications}
                 onRetry={retryShell}
+                orgSwitching={orgSwitching}
+                onOrgSwitchingChange={setMobileSwitching}
               />
             )}
             <div ref={profileRef} className="rc-profile">

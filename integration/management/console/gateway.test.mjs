@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -42,11 +42,13 @@ function createFixture(t, {
   registry,
   dispatch,
   config,
+  members,
 } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'rete-console-gateway-'));
   const dbPath = join(directory, 'management.sqlite');
   const effectiveConfig = config ?? {
     db: dbPath, origin: ORIGIN, organization: { id: 'org-1', label: 'Org' },
+    ...(members === undefined ? {} : { members }),
   };
   const state = { member, session, sessionRevision };
   const effectiveAuth = auth ?? {
@@ -1829,6 +1831,211 @@ test('console gateway reconciliation keeps authoritative liveness while badge re
   assert.deepEqual({ ...handoff }, { state: 'revoked', reason: 'session-invalid' });
 });
 
+function approvalTestDevice() {
+  return {
+    id: 'device-1',
+    name: 'Laptop One',
+    site: 'site-1',
+    binding: 'binding-1',
+    generation: 1,
+    sequence: 1,
+    hasReport: true,
+    suspended: false,
+  };
+}
+
+function approvalTestRegistry(device) {
+  return {
+    me: () => makeSession(ADMIN_MEMBER, true),
+    consoleDevice: (member, id) => {
+      assert.equal(member.id, ADMIN_MEMBER.id);
+      if (id !== device.id) return undefined;
+      return { ...device };
+    },
+    detail: (member, id) => {
+      assert.equal(member.id, ADMIN_MEMBER.id);
+      assert.equal(id, device.id);
+      return {
+        device: { name: device.name, group: 'Ops' },
+        member: { id: member.id, subject: 'identity-subject' },
+      };
+    },
+  };
+}
+
+function approvalTestAuth() {
+  return {
+    member: () => ADMIN_MEMBER,
+    sessionRevision: () => SESSION_REVISION,
+    peekConsoleSessionActive: () => true,
+  };
+}
+
+function createApprovalFixture(t, device) {
+  return createFixture(t, {
+    auth: approvalTestAuth(),
+    registry: approvalTestRegistry(device),
+    dispatch: defaultDispatch,
+    members: [ADMIN_MEMBER, VIEWER_MEMBER],
+  });
+}
+
+function insertApprovalPending(db, {
+  requestId,
+  organizationId = 'org-1',
+  deviceId = 'device-1',
+  binding = 'binding-1',
+  operatorKey = actorKey(VIEWER_MEMBER),
+  issuedAt = 1_000,
+  expiresAt = 9_999_999_999_999,
+}) {
+  db.prepare(`
+    INSERT INTO console_connection_request
+      (organization_id, request_id, device_id, binding, generation, mode, client,
+       attempt_id, operator_key, session_revision_hash, state, consent_state,
+       approval_state, issued_at, expires_at, updated_at)
+    VALUES (?, ?, ?, ?, 1, 'desktop', 'app', ?, ?, ?, 'pending', 'none',
+      'pending', ?, ?, ?)
+  `).run(
+    organizationId, requestId, deviceId, binding, randomUUID(), operatorKey,
+    sessionHash(SESSION_REVISION), issuedAt, expiresAt, issuedAt,
+  );
+}
+
+function snapshotApprovalDatabase(fixture) {
+  return fixture.gateway.withDatabase(db => {
+    const hasAudit = db.prepare(`
+      SELECT COUNT(*) AS count FROM sqlite_master
+      WHERE type = 'table' AND name = 'console_audit'
+    `).get().count > 0;
+    const requests = db.prepare(
+      'SELECT * FROM console_connection_request ORDER BY organization_id, request_id',
+    ).all().map(row => ({ ...row }));
+    const audits = hasAudit
+      ? db.prepare('SELECT * FROM console_audit ORDER BY id').all().map(row => ({ ...row }))
+      : [];
+    return { requests, audits };
+  });
+}
+
+function assertGenericStale(response, cursorId) {
+  assert.equal(response.status, 409);
+  assert.deepEqual(Object.keys(response.body), ['code']);
+  assert.equal(typeof response.body.code, 'string');
+  assert.match(response.body.code, /^[a-z][a-z0-9-]*$/);
+  assert.match(response.body.code, /stale/);
+  assert.equal(response.body.code.includes(cursorId), false);
+  return response.body.code;
+}
+
+async function exerciseStaleApprovalCursor(t, kind) {
+  const device = approvalTestDevice();
+  const fixture = createApprovalFixture(t, device);
+  const cursorId = `conn_cursor_${kind}`;
+  const laterId = `conn_after_${kind}`;
+  fixture.gateway.runTransaction(({ db, now }) => {
+    createHandoffTable(fixture, db, now);
+    insertApprovalPending(db, { requestId: laterId, issuedAt: 2_000 });
+    insertApprovalPending(db, { requestId: cursorId, issuedAt: 1_000 });
+    return {};
+  });
+
+  const body = { action: 'approval.list', payload: { after: cursorId } };
+  const baseline = await send(fixture.gateway, makeRequest({ body }));
+  assert.equal(baseline.status, 200, `${kind}: anchored cursor must start valid`);
+  assert.equal(
+    baseline.body.data.items.some(item => item.requestId === laterId),
+    true,
+    `${kind}: valid cursor must anchor to later pending work`,
+  );
+
+  if (kind === 'suspended') {
+    device.suspended = true;
+  } else {
+    fixture.gateway.withDatabase(db => db.prepare(`
+      UPDATE console_connection_request SET expires_at = ?
+      WHERE organization_id = 'org-1' AND request_id = ?
+    `).run(1, cursorId));
+  }
+
+  const expectedState = kind === 'suspended' ? 'revoked' : 'expired';
+  const expectedEvent = `connection.${expectedState}`;
+  const terminalAudits = snapshot => snapshot.audits.filter(row =>
+    (row.event === 'connection.revoked' || row.event === 'connection.expired') &&
+    row.target === device.id);
+
+  const first = await send(fixture.gateway, makeRequest({ body }));
+  const code = assertGenericStale(first, cursorId);
+  const afterFirst = snapshotApprovalDatabase(fixture);
+  const cursorRow = afterFirst.requests.find(row =>
+    row.organization_id === 'org-1' && row.request_id === cursorId);
+  const laterRow = afterFirst.requests.find(row =>
+    row.organization_id === 'org-1' && row.request_id === laterId);
+  assert.equal(cursorRow.state, expectedState);
+  assert.equal(laterRow.state, 'pending');
+  const firstTerminalAudits = terminalAudits(afterFirst);
+  assert.equal(firstTerminalAudits.length, 1);
+  assert.equal(firstTerminalAudits[0].event, expectedEvent);
+  assert.equal(firstTerminalAudits[0].org, 'org-1');
+  assert.equal(firstTerminalAudits[0].actor, actorKey(ADMIN_MEMBER));
+  assert.equal(firstTerminalAudits[0].target, device.id);
+  assert.equal(firstTerminalAudits[0].summary.includes(cursorId), true);
+
+  const second = await send(fixture.gateway, makeRequest({ body }));
+  assert.equal(assertGenericStale(second, cursorId), code);
+  const afterSecond = snapshotApprovalDatabase(fixture);
+  assert.deepEqual(afterSecond.requests, afterFirst.requests);
+  assert.deepEqual(terminalAudits(afterSecond), firstTerminalAudits);
+  return code;
+}
+
+test('approval.list rejects a newly stale after cursor with a committed terminal audit once', async t => {
+  const suspendedCode = await exerciseStaleApprovalCursor(t, 'suspended');
+  const expiredCode = await exerciseStaleApprovalCursor(t, 'expired');
+  assert.equal(suspendedCode, expiredCode, 'stale cursor rejection must not reveal the reason');
+});
+
+test('approval.list rejects missing, foreign, and malformed cursors without mutating state', async t => {
+  const device = approvalTestDevice();
+  const fixture = createApprovalFixture(t, device);
+  fixture.gateway.runTransaction(({ db, now }) => {
+    createHandoffTable(fixture, db, now);
+    insertApprovalPending(db, { requestId: 'conn_control_after', issuedAt: 2_000 });
+    insertApprovalPending(db, { requestId: 'conn_control_cursor', issuedAt: 1_000 });
+    insertApprovalPending(db, {
+      requestId: 'conn_foreign_cursor', organizationId: 'org-2', issuedAt: 1_500,
+    });
+    return {};
+  });
+  const baseline = await send(fixture.gateway, makeRequest({
+    body: { action: 'approval.list', payload: { after: 'conn_control_cursor' } },
+  }));
+  assert.equal(baseline.status, 200);
+  assert.equal(
+    baseline.body.data.items.some(item => item.requestId === 'conn_control_after'),
+    true,
+  );
+
+  for (const [name, after, expectedStatus] of [
+    ['missing', 'conn_missing_cursor', null],
+    ['foreign', 'conn_foreign_cursor', null],
+    ['malformed', 'bad id', 400],
+  ]) {
+    const before = snapshotApprovalDatabase(fixture);
+    const response = await send(fixture.gateway, makeRequest({
+      body: { action: 'approval.list', payload: { after } },
+    }));
+    if (expectedStatus === null) {
+      assert.ok(response.status >= 400 && response.status < 500, `${name}: ${response.status}`);
+    } else {
+      assert.equal(response.status, expectedStatus, name);
+      assert.equal(response.body.code, 'invalid-payload', name);
+    }
+    assert.equal(typeof response.body.code, 'string', name);
+    assert.deepEqual(snapshotApprovalDatabase(fixture), before, `${name} mutated state`);
+  }
+});
+
 const POLICY_ID = 'policy-1';
 const POLICY_GROUP_ID = 'group-a';
 const policyDispatch = (ctx, action, payload) => {
@@ -1938,5 +2145,792 @@ test('console gateway migrates legacy audit tables without inventing policy grou
     assert.deepEqual(auditGroups(fixture.consoleDb).slice(-1), [
       { id: seed.length + 2, event: 'policy.rollback', group_id: POLICY_GROUP_ID },
     ], name);
+  }
+});
+
+function approvalLifetimeAuth(lifetime) {
+  return {
+    ...lifetime.auth,
+    peekConsoleSessionActive: hash => lifetime.activeHashes.has(hash),
+  };
+}
+
+function createLifetimeApprovalFixture(t, device, lifetime) {
+  return createFixture(t, {
+    auth: approvalLifetimeAuth(lifetime),
+    registry: approvalTestRegistry(device),
+    dispatch: defaultDispatch,
+    members: [ADMIN_MEMBER, VIEWER_MEMBER],
+  });
+}
+
+function insertLifetimeApprovalPending(db, {
+  requestId,
+  sessionRevisionHash = sessionHash(SESSION_REVISION),
+  organizationId = 'org-1',
+  deviceId = 'device-1',
+  binding = 'binding-1',
+  operatorKey = actorKey(VIEWER_MEMBER),
+  issuedAt = 1_000,
+  expiresAt = 9_999_999_999_999,
+}) {
+  db.prepare(`
+    INSERT INTO console_connection_request
+      (organization_id, request_id, device_id, binding, generation, mode, client,
+       attempt_id, operator_key, session_revision_hash, state, consent_state,
+       approval_state, issued_at, expires_at, updated_at)
+    VALUES (?, ?, ?, ?, 1, 'desktop', 'app', ?, ?, ?, 'pending', 'none',
+      'pending', ?, ?, ?)
+  `).run(
+    organizationId, requestId, deviceId, binding, randomUUID(), operatorKey,
+    sessionRevisionHash, issuedAt, expiresAt, issuedAt,
+  );
+}
+
+function cursorTerminalAudits(snapshot, deviceId, requestId) {
+  return snapshot.audits.filter(row =>
+    (row.event === 'connection.revoked' || row.event === 'connection.expired') &&
+    row.target === deviceId && row.summary.includes(requestId));
+}
+
+test('approval.list with session lifetime rejects invalid after cursors without reconciling unrelated handoffs', async t => {
+  const currentHash = sessionHash(SESSION_REVISION);
+  const inactiveHash = sessionHash('d'.repeat(32));
+  for (const [name, after, expectedStatus] of [
+    ['malformed', 'bad id', 400],
+    ['unknown', 'conn_missing_cursor', null],
+    ['foreign', 'conn_foreign_cursor', null],
+  ]) {
+    const device = approvalTestDevice();
+    const lifetime = lifetimeAuth({ activeHashes: new Set([currentHash]) });
+    const fixture = createLifetimeApprovalFixture(t, device, lifetime);
+    assert.equal(lifetime.callbacks.length, 1, `${name}: lifetime invalidation must be bound`);
+    fixture.gateway.runTransaction(({ db, now }) => {
+      createHandoffTable(fixture, db, now);
+      insertLifetimeApprovalPending(db, { requestId: 'conn_control_after', issuedAt: 2_000 });
+      insertLifetimeApprovalPending(db, { requestId: 'conn_control_cursor', issuedAt: 1_000 });
+      insertLifetimeApprovalPending(db, {
+        requestId: 'conn_foreign_cursor', organizationId: 'org-2', issuedAt: 1_500,
+      });
+      return {};
+    });
+    const baseline = await send(fixture.gateway, makeRequest({
+      body: { action: 'approval.list', payload: { after: 'conn_control_cursor' } },
+    }));
+    assert.equal(baseline.status, 200, `${name}: anchored cursor must start valid`);
+    assert.equal(
+      baseline.body.data.items.some(item => item.requestId === 'conn_control_after'),
+      true,
+      `${name}: baseline must anchor to later pending work`,
+    );
+
+    fixture.gateway.runTransaction(({ db }) => {
+      insertLifetimeApprovalPending(db, {
+        requestId: 'conn_unrelated_overdue', issuedAt: 500, expiresAt: 1,
+      });
+      insertLifetimeApprovalPending(db, {
+        requestId: 'conn_unrelated_inactive',
+        sessionRevisionHash: inactiveHash,
+        issuedAt: 600,
+      });
+      return {};
+    });
+    const before = snapshotApprovalDatabase(fixture);
+    const beforeOverdue = before.requests.find(row =>
+      row.organization_id === 'org-1' && row.request_id === 'conn_unrelated_overdue');
+    const beforeInactive = before.requests.find(row =>
+      row.organization_id === 'org-1' && row.request_id === 'conn_unrelated_inactive');
+    assert.equal(beforeOverdue.state, 'pending', name);
+    assert.equal(beforeInactive.state, 'pending', name);
+
+    const response = await send(fixture.gateway, makeRequest({
+      body: { action: 'approval.list', payload: { after } },
+    }));
+    if (expectedStatus === null) {
+      assert.ok(response.status >= 400 && response.status < 500, `${name}: ${response.status}`);
+    } else {
+      assert.equal(response.status, expectedStatus, name);
+      assert.equal(response.body.code, 'invalid-payload', name);
+    }
+    assert.equal(typeof response.body.code, 'string', name);
+    assert.equal(JSON.stringify(response.body).includes(after), false, `${name}: cursor echoed`);
+
+    const afterSnapshot = snapshotApprovalDatabase(fixture);
+    assert.deepEqual(afterSnapshot, before, `${name} reconciled unrelated handoffs`);
+    assert.deepEqual(cursorTerminalAudits(afterSnapshot, device.id, 'conn_unrelated_overdue'), [], name);
+    assert.deepEqual(cursorTerminalAudits(afterSnapshot, device.id, 'conn_unrelated_inactive'), [], name);
+    const serializedAudits = JSON.stringify(afterSnapshot.audits);
+    for (const value of [currentHash, inactiveHash, SESSION_REVISION]) {
+      assert.equal(serializedAudits.includes(value), false, name);
+    }
+  }
+});
+
+async function exerciseLifetimeStaleApprovalCursor(t, kind) {
+  const device = approvalTestDevice();
+  const currentHash = sessionHash(SESSION_REVISION);
+  const lifetime = lifetimeAuth({ activeHashes: new Set([currentHash]) });
+  const fixture = createLifetimeApprovalFixture(t, device, lifetime);
+  assert.equal(lifetime.callbacks.length, 1, `${kind}: lifetime invalidation must be bound`);
+  const cursorId = `conn_lifetime_cursor_${kind}`;
+  const laterId = `conn_lifetime_after_${kind}`;
+  fixture.gateway.runTransaction(({ db, now }) => {
+    createHandoffTable(fixture, db, now);
+    insertLifetimeApprovalPending(db, { requestId: laterId, issuedAt: 2_000 });
+    insertLifetimeApprovalPending(db, { requestId: cursorId, issuedAt: 1_000 });
+    return {};
+  });
+
+  const body = { action: 'approval.list', payload: { after: cursorId } };
+  const baseline = await send(fixture.gateway, makeRequest({ body }));
+  assert.equal(baseline.status, 200, `${kind}: anchored cursor must start valid`);
+  assert.equal(
+    baseline.body.data.items.some(item => item.requestId === laterId),
+    true,
+    `${kind}: valid cursor must anchor to later pending work`,
+  );
+
+  if (kind === 'suspended') {
+    device.suspended = true;
+  } else {
+    fixture.gateway.withDatabase(db => db.prepare(`
+      UPDATE console_connection_request SET expires_at = ?
+      WHERE organization_id = 'org-1' AND request_id = ?
+    `).run(1, cursorId));
+  }
+
+  const expectedState = kind === 'suspended' ? 'revoked' : 'expired';
+  const expectedEvent = `connection.${expectedState}`;
+  const first = await send(fixture.gateway, makeRequest({ body }));
+  const code = assertGenericStale(first, cursorId);
+  const afterFirst = snapshotApprovalDatabase(fixture);
+  const cursorRow = afterFirst.requests.find(row =>
+    row.organization_id === 'org-1' && row.request_id === cursorId);
+  const laterRow = afterFirst.requests.find(row =>
+    row.organization_id === 'org-1' && row.request_id === laterId);
+  assert.equal(cursorRow.state, expectedState, kind);
+  assert.equal(laterRow.state, 'pending', kind);
+  const terminal = cursorTerminalAudits(afterFirst, device.id, cursorId);
+  assert.equal(terminal.length, 1, kind);
+  assert.equal(terminal[0].event, expectedEvent, kind);
+  assert.equal(terminal[0].org, 'org-1', kind);
+  assert.equal(terminal[0].actor, actorKey(ADMIN_MEMBER), kind);
+  assert.notEqual(terminal[0].actor, RECONCILE_ACTOR, kind);
+  assert.notEqual(terminal[0].actor, actorKey(VIEWER_MEMBER), kind);
+  assert.equal(terminal[0].target, device.id, kind);
+  assert.equal(terminal[0].summary.includes(cursorId), true, kind);
+  const serializedAudits = JSON.stringify(afterFirst.audits);
+  for (const value of [currentHash, SESSION_REVISION]) {
+    assert.equal(serializedAudits.includes(value), false, kind);
+  }
+
+  const second = await send(fixture.gateway, makeRequest({ body }));
+  assert.equal(assertGenericStale(second, cursorId), code, kind);
+  const afterSecond = snapshotApprovalDatabase(fixture);
+  assert.deepEqual(afterSecond.requests, afterFirst.requests, kind);
+  assert.deepEqual(cursorTerminalAudits(afterSecond, device.id, cursorId), terminal, kind);
+  return code;
+}
+
+test('approval.list with session lifetime rejects newly stale cursors with one current-actor terminal audit', async t => {
+  const suspendedCode = await exerciseLifetimeStaleApprovalCursor(t, 'suspended');
+  const expiredCode = await exerciseLifetimeStaleApprovalCursor(t, 'expired');
+  assert.equal(suspendedCode, expiredCode, 'stale cursor rejection must not reveal the reason');
+});
+
+async function exerciseStaleSessionApprovalCursor(t, mode) {
+  const device = approvalTestDevice();
+  const currentHash = sessionHash(SESSION_REVISION);
+  const cursorRevision = 'd'.repeat(32);
+  const laterRevision = 'e'.repeat(32);
+  const cursorHash = sessionHash(cursorRevision);
+  const laterHash = sessionHash(laterRevision);
+  const lifetime = lifetimeAuth({
+    activeHashes: new Set([currentHash, cursorHash, laterHash]),
+  });
+  const fixture = createLifetimeApprovalFixture(t, device, lifetime);
+  assert.equal(lifetime.callbacks.length, 1, `${mode}: lifetime invalidation must be bound`);
+  const cursorId = 'conn_lifetime_session_cursor';
+  const laterId = 'conn_lifetime_session_after';
+  fixture.gateway.runTransaction(({ db, now }) => {
+    createHandoffTable(fixture, db, now);
+    insertLifetimeApprovalPending(db, {
+      requestId: laterId, sessionRevisionHash: laterHash, issuedAt: 2_000,
+    });
+    insertLifetimeApprovalPending(db, {
+      requestId: cursorId, sessionRevisionHash: cursorHash, issuedAt: 1_000,
+    });
+    return {};
+  });
+  const body = { action: 'approval.list', payload: { after: cursorId } };
+  const baseline = await send(fixture.gateway, makeRequest({ body }));
+  assert.equal(baseline.status, 200, `${mode}: anchored cursor must start valid`);
+  assert.equal(
+    baseline.body.data.items.some(item => item.requestId === laterId),
+    true,
+    `${mode}: baseline must anchor to later pending work`,
+  );
+
+  lifetime.activeHashes.delete(cursorHash);
+  if (mode === 'invalidation') {
+    lifetime.callbacks[0]();
+    await new Promise(resolve => setImmediate(resolve));
+    const mid = snapshotApprovalDatabase(fixture);
+    const midCursor = mid.requests.find(row =>
+      row.organization_id === 'org-1' && row.request_id === cursorId);
+    assert.equal(midCursor.state, 'revoked', mode);
+    assert.equal(midCursor.reason, 'session-invalid', mode);
+  }
+
+  const first = await send(fixture.gateway, makeRequest({ body }));
+  const code = assertGenericStale(first, cursorId);
+  const afterFirst = snapshotApprovalDatabase(fixture);
+  const cursorRow = afterFirst.requests.find(row =>
+    row.organization_id === 'org-1' && row.request_id === cursorId);
+  const laterRow = afterFirst.requests.find(row =>
+    row.organization_id === 'org-1' && row.request_id === laterId);
+  assert.equal(cursorRow.state, 'revoked', mode);
+  assert.equal(cursorRow.reason, 'session-invalid', mode);
+  assert.equal(laterRow.state, 'pending', mode);
+  const terminal = cursorTerminalAudits(afterFirst, device.id, cursorId);
+  assert.equal(terminal.length, 1, mode);
+  assert.equal(terminal[0].event, 'connection.revoked', mode);
+  assert.equal(terminal[0].org, 'org-1', mode);
+  assert.equal(terminal[0].target, device.id, mode);
+  assert.equal(terminal[0].summary.includes(cursorId), true, mode);
+  assert.equal(
+    [actorKey(ADMIN_MEMBER), RECONCILE_ACTOR].includes(terminal[0].actor),
+    true,
+    mode,
+  );
+  assert.notEqual(terminal[0].actor, actorKey(VIEWER_MEMBER), mode);
+  const serializedAudits = JSON.stringify(afterFirst.audits);
+  for (const value of [
+    currentHash, cursorHash, laterHash, SESSION_REVISION, cursorRevision, laterRevision,
+  ]) {
+    assert.equal(serializedAudits.includes(value), false, mode);
+  }
+
+  const second = await send(fixture.gateway, makeRequest({ body }));
+  assert.equal(assertGenericStale(second, cursorId), code, mode);
+  const afterSecond = snapshotApprovalDatabase(fixture);
+  assert.deepEqual(afterSecond.requests, afterFirst.requests, mode);
+  assert.deepEqual(cursorTerminalAudits(afterSecond, device.id, cursorId), terminal, mode);
+  return code;
+}
+
+test('approval.list with session lifetime fails closed for a stale-session anchored cursor', async t => {
+  const livenessCode = await exerciseStaleSessionApprovalCursor(t, 'liveness');
+  const invalidationCode = await exerciseStaleSessionApprovalCursor(t, 'invalidation');
+  assert.equal(livenessCode, invalidationCode, 'stale session rejection must not reveal the reason');
+});
+
+function createPeekUnavailableApprovalFixture(t, device, lifetime, mode) {
+  const auth = { ...lifetime.auth };
+  if (mode === 'missing') {
+    delete auth.peekConsoleSessionActive;
+  } else if (mode === 'throwing') {
+    auth.peekConsoleSessionActive = () => {
+      throw new Error('session peek unavailable');
+    };
+  } else {
+    throw new Error(`unknown peek mode: ${mode}`);
+  }
+  return createFixture(t, {
+    auth,
+    registry: approvalTestRegistry(device),
+    dispatch: defaultDispatch,
+    members: [ADMIN_MEMBER, VIEWER_MEMBER],
+  });
+}
+
+function seedLiveApprovalRows(fixture, anchorId, laterId) {
+  fixture.gateway.runTransaction(({ db, now }) => {
+    createHandoffTable(fixture, db, now);
+    insertLifetimeApprovalPending(db, { requestId: laterId, issuedAt: 2_000 });
+    insertLifetimeApprovalPending(db, { requestId: anchorId, issuedAt: 1_000 });
+    return {};
+  });
+}
+
+test('approval.list fails safe without mutating live handoffs when pure session peek is missing or throws', async t => {
+  for (const mode of ['missing', 'throwing']) {
+    const device = approvalTestDevice();
+    const currentHash = sessionHash(SESSION_REVISION);
+    const lifetime = lifetimeAuth({ activeHashes: new Set([currentHash]) });
+    const fixture = createPeekUnavailableApprovalFixture(t, device, lifetime, mode);
+    assert.equal(lifetime.callbacks.length, 1, `${mode}: invalidation listener bound`);
+    const anchorId = `conn_peek_${mode}_anchor`;
+    const laterId = `conn_peek_${mode}_later`;
+    seedLiveApprovalRows(fixture, anchorId, laterId);
+
+    for (const [label, payload] of [
+      ['anchored', { after: anchorId }],
+      ['live rows', {}],
+    ]) {
+      const before = snapshotApprovalDatabase(fixture);
+      assert.equal(before.requests.length > 0, true, `${mode}/${label}: target rows exist`);
+      assert.equal(
+        before.requests.every(row => row.state === 'pending'),
+        true,
+        `${mode}/${label}: target rows start live`,
+      );
+      const response = await send(fixture.gateway, makeRequest({
+        body: { action: 'approval.list', payload },
+      }));
+      assert.equal(
+        response.status >= 500 && response.status < 600,
+        true,
+        `${mode}/${label}: unavailable liveness must fail safe, got ${response.status}`,
+      );
+      assert.equal(typeof response.body.code, 'string', `${mode}/${label}: error code`);
+      assert.equal(Object.hasOwn(response.body, 'data'), false, `${mode}/${label}: no data committed`);
+      assert.equal(
+        JSON.stringify(response.body).includes(anchorId),
+        false,
+        `${mode}/${label}: cursor must not be echoed`,
+      );
+
+      const after = snapshotApprovalDatabase(fixture);
+      assert.deepEqual(after, before, `${mode}/${label}: fail-safe response mutated state`);
+      assert.equal(
+        after.requests.every(row => row.state === 'pending'),
+        true,
+        `${mode}/${label}: live rows stay pending`,
+      );
+      assert.equal(
+        cursorTerminalAudits(after, device.id, anchorId).length,
+        0,
+        `${mode}/${label}: anchor must not be fabricated as rejected`,
+      );
+      assert.equal(
+        cursorTerminalAudits(after, device.id, laterId).length,
+        0,
+        `${mode}/${label}: live later row must not be fabricated as rejected`,
+      );
+      const serializedAudits = JSON.stringify(after.audits);
+      for (const value of [currentHash, SESSION_REVISION]) {
+        assert.equal(
+          serializedAudits.includes(value),
+          false,
+          `${mode}/${label}: session hash must not be audited`,
+        );
+      }
+    }
+  }
+});
+
+test('approval.list distinguishes genuine false pure peek from unavailable liveness', async t => {
+  const device = approvalTestDevice();
+  const currentHash = sessionHash(SESSION_REVISION);
+  const cursorHash = sessionHash('d'.repeat(32));
+  const lifetime = lifetimeAuth({ activeHashes: new Set([currentHash, cursorHash]) });
+  const fixture = createLifetimeApprovalFixture(t, device, lifetime);
+  assert.equal(lifetime.callbacks.length, 1, 'invalidation listener bound');
+  const anchorId = 'conn_genuine_false_anchor';
+  const laterId = 'conn_genuine_false_later';
+  fixture.gateway.runTransaction(({ db, now }) => {
+    createHandoffTable(fixture, db, now);
+    insertLifetimeApprovalPending(db, {
+      requestId: laterId, sessionRevisionHash: currentHash, issuedAt: 2_000,
+    });
+    insertLifetimeApprovalPending(db, {
+      requestId: anchorId, sessionRevisionHash: cursorHash, issuedAt: 1_000,
+    });
+    return {};
+  });
+
+  const body = { action: 'approval.list', payload: { after: anchorId } };
+  const baseline = await send(fixture.gateway, makeRequest({ body }));
+  assert.equal(baseline.status, 200, 'anchored cursor starts valid');
+  assert.equal(
+    baseline.body.data.items.length > 0,
+    true,
+    'baseline anchors to later live work',
+  );
+
+  lifetime.activeHashes.delete(cursorHash);
+  const response = await send(fixture.gateway, makeRequest({ body }));
+  assert.equal(response.status === 503, false, 'genuine false is not unavailable');
+  assert.equal(response.status, 409, 'genuine false cursor is stale');
+  assert.equal(typeof response.body.code, 'string', 'stale rejection has a code');
+  assert.equal(JSON.stringify(response.body).includes(anchorId), false, 'cursor not echoed');
+
+  const after = snapshotApprovalDatabase(fixture);
+  const anchorRow = after.requests.find(row =>
+    row.organization_id === 'org-1' && row.request_id === anchorId);
+  const laterRow = after.requests.find(row =>
+    row.organization_id === 'org-1' && row.request_id === laterId);
+  assert.equal(anchorRow.state, 'revoked', 'stale cursor is revoked');
+  assert.equal(anchorRow.reason, 'session-invalid', 'stale cursor keeps its reason');
+  assert.equal(laterRow.state, 'pending', 'later live row remains pending');
+  assert.equal(
+    cursorTerminalAudits(after, device.id, anchorId).length,
+    1,
+    'genuine false cursor records one terminal audit',
+  );
+  assert.equal(
+    after.audits.filter(row => row.event === 'console.denied').length,
+    0,
+    'genuine false is not audited as an infrastructure rejection',
+  );
+});
+
+test('console gateway badge context does not fall back to authoritative liveness when pure peek throws', async t => {
+  const authoritative = [];
+  const auth = {
+    member: () => ADMIN_MEMBER,
+    sessionRevision: () => SESSION_REVISION,
+    isConsoleSessionActive(hash) {
+      authoritative.push(hash);
+      return true;
+    },
+    peekConsoleSessionActive() {
+      throw new Error('session peek unavailable');
+    },
+    bindConsoleSessionInvalidation() { return () => {}; },
+  };
+  let observed;
+  const dispatch = ctx => {
+    observed = ctx.isConsoleSessionActive(sessionHash(SESSION_REVISION));
+    return { observed };
+  };
+  const fixture = createFixture(t, { auth, dispatch });
+  const response = await send(fixture.gateway, makeRequest({
+    body: { action: 'shell.read', payload: {} },
+  }));
+  assert.equal(response.status, 200, 'badge availability remains a read-only view');
+  assert.equal(observed, false, 'throwing peek fails closed for the badge');
+  assert.equal(response.body.data.observed, false, 'badge data reports unavailable as inactive');
+  assert.deepEqual(
+    authoritative,
+    [],
+    'throwing peek must not fall back to authoritative liveness',
+  );
+});
+
+function createMutableLifetimeApprovalFixture(t, device, lifetime) {
+  const mode = { authoritative: 'live', peek: 'live' };
+  const base = approvalLifetimeAuth(lifetime);
+  const auth = {
+    ...base,
+    isConsoleSessionActive(hash) {
+      if (mode.authoritative === 'throw') throw new Error('authoritative session check failed');
+      if (mode.authoritative === 'undefined') return undefined;
+      return base.isConsoleSessionActive(hash);
+    },
+    peekConsoleSessionActive(hash) {
+      if (mode.peek === 'throw') throw new Error('pure session peek failed');
+      return base.peekConsoleSessionActive(hash);
+    },
+  };
+  const fixture = createFixture(t, {
+    auth,
+    registry: approvalTestRegistry(device),
+    dispatch: defaultDispatch,
+    members: [ADMIN_MEMBER, VIEWER_MEMBER],
+  });
+  return { fixture, mode };
+}
+
+function terminalConnectionAudits(snapshot, deviceId) {
+  return snapshot.audits.filter(row =>
+    (row.event === 'connection.revoked' || row.event === 'connection.expired') &&
+    row.target === deviceId);
+}
+
+test('approval.list without cursor fails closed without mutating pending handoffs when authoritative session checks are indeterminate', async t => {
+  for (const authoritative of ['throw', 'undefined']) {
+    const device = approvalTestDevice();
+    const currentHash = sessionHash(SESSION_REVISION);
+    const lifetime = lifetimeAuth({ activeHashes: new Set([currentHash]) });
+    const { fixture, mode } = createMutableLifetimeApprovalFixture(t, device, lifetime);
+    assert.equal(lifetime.callbacks.length, 1, `${authoritative}: invalidation listener bound`);
+    const firstId = `conn_auth_${authoritative}_first`;
+    const secondId = `conn_auth_${authoritative}_second`;
+    fixture.gateway.runTransaction(({ db, now }) => {
+      createHandoffTable(fixture, db, now);
+      insertLifetimeApprovalPending(db, { requestId: secondId, issuedAt: 2_000 });
+      insertLifetimeApprovalPending(db, { requestId: firstId, issuedAt: 1_000 });
+      return {};
+    });
+
+    const baseline = await send(fixture.gateway, makeRequest({
+      body: { action: 'approval.list', payload: {} },
+    }));
+    assert.equal(baseline.status, 200, `${authoritative}: live baseline succeeds`);
+    assert.deepEqual(
+      baseline.body.data.items.map(item => item.requestId).sort(),
+      [firstId, secondId].sort(),
+      `${authoritative}: live baseline lists both pending rows`,
+    );
+
+    mode.authoritative = authoritative;
+    const before = snapshotApprovalDatabase(fixture);
+    assert.equal(
+      before.requests.every(row => row.state === 'pending'),
+      true,
+      `${authoritative}: seeded rows start pending`,
+    );
+    assert.deepEqual(
+      terminalConnectionAudits(before, device.id),
+      [],
+      `${authoritative}: baseline has no terminal audit`,
+    );
+
+    const response = await send(fixture.gateway, makeRequest({
+      body: { action: 'approval.list', payload: {} },
+    }));
+    assert.equal(response.status, 503, `${authoritative}: indeterminate liveness fails closed`);
+    assert.deepEqual(response.body, { code: 'unavailable' }, `${authoritative}: unavailable code`);
+    assert.equal(Object.hasOwn(response.body, 'data'), false, `${authoritative}: no data`);
+    for (const id of [firstId, secondId]) {
+      assert.equal(
+        JSON.stringify(response.body).includes(id),
+        false,
+        `${authoritative}: response must not echo ${id}`,
+      );
+    }
+
+    const after = snapshotApprovalDatabase(fixture);
+    assert.deepEqual(after, before, `${authoritative}: fail-closed response mutated state`);
+    assert.equal(
+      after.requests.every(row => row.state === 'pending'),
+      true,
+      `${authoritative}: pending rows remain pending`,
+    );
+    assert.deepEqual(
+      terminalConnectionAudits(after, device.id),
+      [],
+      `${authoritative}: no terminal audit committed`,
+    );
+    assert.equal(
+      after.audits.filter(row => row.event === 'console.denied').length,
+      0,
+      `${authoritative}: 503 must not append a denied row-mutation audit`,
+    );
+    for (const value of [currentHash, SESSION_REVISION]) {
+      assert.equal(
+        JSON.stringify(after.audits).includes(value),
+        false,
+        `${authoritative}: session hash must not be audited`,
+      );
+    }
+  }
+});
+
+test('approval.list without cursor rolls back mixed live and expired handoffs when pure peek throws with authoritative liveness true', async t => {
+  const device = approvalTestDevice();
+  const currentHash = sessionHash(SESSION_REVISION);
+  const lifetime = lifetimeAuth({ activeHashes: new Set([currentHash]) });
+  const { fixture, mode } = createMutableLifetimeApprovalFixture(t, device, lifetime);
+  assert.equal(lifetime.callbacks.length, 1, 'invalidation listener bound');
+  const liveId = 'conn_mixed_live';
+  const expiredId = 'conn_mixed_expired';
+  fixture.gateway.runTransaction(({ db, now }) => {
+    createHandoffTable(fixture, db, now);
+    insertLifetimeApprovalPending(db, { requestId: liveId, issuedAt: 2_000 });
+    insertLifetimeApprovalPending(db, {
+      requestId: expiredId, issuedAt: 1_000, expiresAt: 1,
+    });
+    return {};
+  });
+  assert.equal(lifetime.activeHashes.has(currentHash), true, 'authoritative liveness stays true');
+
+  const before = snapshotApprovalDatabase(fixture);
+  const seeded = before.requests.filter(row => row.organization_id === 'org-1');
+  assert.equal(seeded.length, 2, 'mixed fixture seeds both rows');
+  const beforeExpired = seeded.find(row => row.request_id === expiredId);
+  const beforeLive = seeded.find(row => row.request_id === liveId);
+  assert.equal(beforeExpired.state, 'pending', 'overdue row starts pending before cleanup');
+  assert.equal(beforeExpired.expires_at, 1, 'overdue row retains its deadline');
+  assert.equal(beforeLive.state, 'pending', 'live row starts pending');
+  assert.deepEqual(
+    terminalConnectionAudits(before, device.id),
+    [],
+    'no terminal audit before failure',
+  );
+
+  mode.authoritative = 'live';
+  mode.peek = 'throw';
+  const response = await send(fixture.gateway, makeRequest({
+    body: { action: 'approval.list', payload: {} },
+  }));
+  assert.equal(response.status, 503);
+  assert.deepEqual(response.body, { code: 'unavailable' });
+  assert.equal(Object.hasOwn(response.body, 'data'), false, 'failed listing returns no data');
+  for (const id of [liveId, expiredId]) {
+    assert.equal(
+      JSON.stringify(response.body).includes(id),
+      false,
+      `response must not echo ${id}`,
+    );
+  }
+
+  const after = snapshotApprovalDatabase(fixture);
+  assert.deepEqual(after, before, '503 must roll back live and expired row changes');
+  const expiredRow = after.requests.find(row =>
+    row.organization_id === 'org-1' && row.request_id === expiredId);
+  const liveRow = after.requests.find(row =>
+    row.organization_id === 'org-1' && row.request_id === liveId);
+  assert.equal(expiredRow.state, 'pending', 'expired cleanup must be rolled back');
+  assert.equal(expiredRow.reason, null, 'rolled-back row retains no terminal reason');
+  assert.equal(liveRow.state, 'pending', 'live row remains pending');
+  assert.deepEqual(
+    terminalConnectionAudits(after, device.id),
+    [],
+    'no committed terminal audit',
+  );
+  assert.equal(
+    after.audits.filter(row =>
+      row.event === 'console.denied' && row.target === 'approval.list').length,
+    0,
+    '503 must not append a denied row-mutation audit',
+  );
+  for (const value of [currentHash, SESSION_REVISION]) {
+    assert.equal(
+      JSON.stringify(after.audits).includes(value),
+      false,
+      'session hash must not be audited',
+    );
+  }
+});
+
+function insertUnpagedApprovalRow(db, {
+  requestId,
+  sessionRevisionHash,
+  approvalState = 'pending',
+  approverKey = null,
+  issuedAt = 1_000,
+  expiresAt = 9_999_999_999_999,
+}) {
+  db.prepare(`
+    INSERT INTO console_connection_request
+      (organization_id, request_id, device_id, binding, generation, mode, client,
+       attempt_id, operator_key, session_revision_hash, state, consent_state,
+       approval_state, approver_key, issued_at, expires_at, updated_at)
+    VALUES (?, ?, 'device-1', 'binding-1', 1, 'desktop', 'app', ?, ?, ?,
+      'pending', 'none', ?, ?, ?, ?, ?)
+  `).run(
+    'org-1', requestId, randomUUID(), actorKey(VIEWER_MEMBER), sessionRevisionHash,
+    approvalState, approverKey, issuedAt, expiresAt, issuedAt,
+  );
+}
+
+function unpagedApprovalAuth(lifetime) {
+  return {
+    ...approvalLifetimeAuth(lifetime),
+    consoleStepUp: () => ({ verified: true, expiresAt: Date.now() + 120_000 }),
+  };
+}
+
+function createUnpagedApprovalFixture(t, device, lifetime) {
+  return createFixture(t, {
+    auth: unpagedApprovalAuth(lifetime),
+    registry: approvalTestRegistry(device),
+    dispatch: defaultDispatch,
+    members: [ADMIN_MEMBER, VIEWER_MEMBER],
+  });
+}
+
+async function exerciseUnpagedApprovalTerminal(t, action, scenario) {
+  const revoke = action === 'approval.revoke';
+  const device = approvalTestDevice();
+  const currentHash = sessionHash(SESSION_REVISION);
+  const liveHash = sessionHash('1'.repeat(32));
+  const targetHash = sessionHash('2'.repeat(32));
+  const lifetime = lifetimeAuth({
+    activeHashes: new Set([currentHash, liveHash, targetHash]),
+  });
+  const fixture = createUnpagedApprovalFixture(t, device, lifetime);
+  assert.equal(lifetime.callbacks.length, 1, `${action}/${scenario}: invalidation bound`);
+  const slug = action.replace('.', '_');
+  const controlId = `conn_${slug}_control`;
+  const targetId = `conn_${slug}_target`;
+  fixture.gateway.runTransaction(({ db, now }) => {
+    createHandoffTable(fixture, db, now);
+    for (const [requestId, sessionRevisionHash, issuedAt] of [
+      [controlId, liveHash, 1_000],
+      [targetId, targetHash, 2_000],
+    ]) {
+      insertUnpagedApprovalRow(db, {
+        requestId,
+        sessionRevisionHash,
+        approvalState: revoke ? 'approved' : 'pending',
+        approverKey: revoke ? actorKey(ADMIN_MEMBER) : null,
+        issuedAt,
+      });
+    }
+    return {};
+  });
+  const bodyFor = id => ({
+    action,
+    payload: revoke ? { requestId: id } : { requestId: id, allow: true },
+  });
+
+  const control = await send(fixture.gateway, makeRequest({ body: bodyFor(controlId) }));
+  assert.equal(control.status, 200, `${action}/${scenario}: live positive control succeeds`);
+  const afterControl = snapshotApprovalDatabase(fixture);
+  const controlRow = afterControl.requests.find(row =>
+    row.organization_id === 'org-1' && row.request_id === controlId);
+  assert.ok(controlRow, `${action}/${scenario}: control row persisted`);
+  assert.equal(controlRow.state, revoke ? 'revoked' : 'pending');
+  if (revoke) {
+    assert.equal(controlRow.reason, 'approval-revoked');
+  } else {
+    assert.equal(controlRow.approval_state, 'approved');
+    assert.equal(controlRow.approver_key, actorKey(ADMIN_MEMBER));
+  }
+  const seededTarget = afterControl.requests.find(row =>
+    row.organization_id === 'org-1' && row.request_id === targetId);
+  assert.ok(seededTarget, `${action}/${scenario}: target row seeded`);
+  assert.equal(seededTarget.state, 'pending');
+  assert.equal(seededTarget.approval_state, revoke ? 'approved' : 'pending');
+  assert.equal(cursorTerminalAudits(afterControl, device.id, targetId).length, 0);
+
+  if (scenario === 'session-invalid') {
+    lifetime.activeHashes.delete(targetHash);
+    assert.equal(lifetime.activeHashes.has(liveHash), true);
+    assert.equal(lifetime.activeHashes.has(currentHash), true);
+  } else {
+    fixture.gateway.withDatabase(db => db.prepare(`
+      UPDATE console_connection_request SET expires_at = 1
+      WHERE organization_id = 'org-1' AND request_id = ?
+    `).run(targetId));
+  }
+  const expectedState = scenario === 'session-invalid' ? 'revoked' : 'expired';
+  const expectedReason = scenario === 'session-invalid' ? 'session-invalid' : 'expired';
+
+  const first = await send(fixture.gateway, makeRequest({ body: bodyFor(targetId) }));
+  assert.equal(first.status, 409, `${action}/${scenario}: terminal target returns 409`);
+  const afterFirst = snapshotApprovalDatabase(fixture);
+  const targetRow = afterFirst.requests.find(row =>
+    row.organization_id === 'org-1' && row.request_id === targetId);
+  assert.equal(targetRow.state, expectedState, `${action}/${scenario}: target state commits`);
+  assert.equal(targetRow.reason, expectedReason, `${action}/${scenario}: target reason commits`);
+  const terminalAudits = snapshot => cursorTerminalAudits(snapshot, device.id, targetId);
+  const firstTerminal = terminalAudits(afterFirst);
+  assert.equal(firstTerminal.length, 1, `${action}/${scenario}: exactly one terminal audit`);
+  assert.equal(firstTerminal[0].event, `connection.${expectedState}`);
+  assert.equal(firstTerminal[0].org, 'org-1');
+  assert.equal(firstTerminal[0].target, device.id);
+  assert.equal(firstTerminal[0].summary.includes(targetId), true);
+  if (scenario === 'session-invalid') {
+    assert.equal(firstTerminal[0].summary.includes('session-invalid'), true);
+  }
+
+  const replay = await send(fixture.gateway, makeRequest({ body: bodyFor(targetId) }));
+  assert.equal(replay.status, 409, `${action}/${scenario}: replay returns 409`);
+  const afterReplay = snapshotApprovalDatabase(fixture);
+  assert.deepEqual(afterReplay.requests, afterFirst.requests);
+  assert.deepEqual(terminalAudits(afterReplay), firstTerminal);
+  assert.equal(afterReplay.audits.length, afterFirst.audits.length);
+}
+
+test('unpaged approval actions commit terminal reconciliation state and one durable audit', async t => {
+  for (const action of ['approval.decide', 'approval.revoke']) {
+    for (const scenario of ['session-invalid', 'expired']) {
+      await exerciseUnpagedApprovalTerminal(t, action, scenario);
+    }
   }
 });

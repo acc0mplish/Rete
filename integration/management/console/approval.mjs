@@ -14,7 +14,14 @@ const MAX_COUNTER = Number.MAX_SAFE_INTEGER;
 const CONTROL = /[\u0000-\u001f\u007f]/;
 const HISTORY_LIMIT = 40;
 const HISTORY_SCAN_LIMIT = 500;
+const HISTORY_PAGE_LIMIT = 100;
+const HISTORY_BATCH_LIMIT = 100;
 const PENDING_JOIN_LIMIT = 100;
+const HISTORY_COLUMNS = `request_id, device_id, binding, generation, mode, client,
+  operator_key, approver_key, state, consent_state, approval_state, issued_at,
+  expires_at, updated_at, reason`;
+const ACTIVE_HISTORY_COLUMNS = `${HISTORY_COLUMNS}, session_revision_hash,
+  COALESCE(approval_at, issued_at) AS sort_at`;
 const URL_ENV = Object.freeze([
   ['enrollUrl', 'RETE_CONSOLE_MFA_ENROLL_URL'],
   ['recoveryUrl', 'RETE_CONSOLE_MFA_RECOVERY_URL'],
@@ -97,6 +104,13 @@ function stepUpState(ctx) {
 function requireFreshMfa(ctx) {
   const status = stepUpState(ctx);
   if (!status.verified) throw new RequestError(403, 'fresh-mfa-required');
+}
+
+function ensureApprovalSchema(ctx) {
+  if (typeof connection.ensureSchema !== 'function') {
+    throw new RequestError(503, 'unavailable');
+  }
+  connection.ensureSchema(ctx.db);
 }
 
 function trustedHttpsUrl(raw) {
@@ -193,9 +207,10 @@ function connectionView(row) {
   };
 }
 
-function canRevokeRow(row, actorKey) {
+function canRevokeRow(row, actorKey, now) {
   return row.approval_state === 'approved' &&
     (row.state === 'pending' || row.state === 'approved') &&
+    Number.isSafeInteger(row.expires_at) && row.expires_at > now &&
     typeof row.approver_key === 'string' && row.approver_key === actorKey &&
     row.approver_key !== row.operator_key && row.operator_key !== actorKey;
 }
@@ -277,11 +292,29 @@ function historyEligible(ctx, row, cache) {
   return row.binding === record.binding && row.generation === record.generation;
 }
 
-function buildList(ctx) {
+function activeHistoryEligible(ctx, row, devices, now) {
+  return isPlainObject(row) &&
+    typeof row.device_id === 'string' && row.device_id.length > 0 &&
+    row.approval_state === 'approved' &&
+    (row.state === 'pending' || row.state === 'approved') &&
+    Number.isSafeInteger(row.expires_at) && row.expires_at > now &&
+    historyEligible(ctx, row, devices) &&
+    connection.sessionActiveForRow(ctx, row) === true;
+}
+
+function parseListAfter(payload) {
+  if (hasExactKeys(payload, [])) return null;
+  if (hasExactKeys(payload, ['after']) && validId(payload.after)) return payload.after;
+  throw new RequestError(400, 'invalid-payload');
+}
+
+function buildPendingDecisionPage(ctx, after = null) {
   const { organization, actorKey, now } = requireAdmin(ctx);
   const { labels, known } = memberActorIndex(ctx);
   const targets = new Map();
-  const pending = connection.pendingConnections(ctx);
+  const pendingPage = connection.pendingConnectionPage(
+    ctx, after === null ? {} : { after });
+  const pending = pendingPage.items;
   const metadata = loadPendingMetadata(ctx.db, organization,
     pending.map(item => item?.requestId));
   const items = [];
@@ -298,9 +331,119 @@ function buildList(ctx) {
       target: targetName(ctx, view.id, targets),
       canDecide: independent && requesterKnown,
       canReject: independent,
-      canRevoke: row !== null && canRevokeRow(row, actorKey),
+      canRevoke: row !== null && canRevokeRow(row, actorKey, now),
     });
   }
+  const page = { items };
+  if (pendingPage.nextAfter !== null && pendingPage.nextAfter !== undefined &&
+      items.length > 0) {
+    page.nextAfter = pendingPage.nextAfter;
+  }
+  return { organization, actorKey, now, labels, targets, page };
+}
+
+function parseListPayload(payload) {
+  if (!isPlainObject(payload)) throw new RequestError(400, 'invalid-payload');
+  for (const key of Object.keys(payload)) {
+    if (key !== 'after' && key !== 'historyAfter') {
+      throw new RequestError(400, 'invalid-payload');
+    }
+  }
+  let after = null;
+  let historyAfter = null;
+  if (Object.hasOwn(payload, 'after')) {
+    if (!validId(payload.after)) throw new RequestError(400, 'invalid-payload');
+    after = payload.after;
+  }
+  if (Object.hasOwn(payload, 'historyAfter')) {
+    if (!validId(payload.historyAfter)) throw new RequestError(400, 'invalid-payload');
+    historyAfter = payload.historyAfter;
+  }
+  return { after, historyAfter };
+}
+
+function validateHistoryCursor(ctx, organization, now, historyAfter) {
+  const row = ctx.db.prepare(`
+    SELECT ${ACTIVE_HISTORY_COLUMNS}
+    FROM console_connection_request
+    WHERE organization_id = ? AND request_id = ?
+  `).get(organization, historyAfter);
+  const devices = new Map();
+  if (!isPlainObject(row) ||
+      row.request_id !== historyAfter ||
+      typeof row.device_id !== 'string' || row.device_id.length === 0 ||
+      typeof row.binding !== 'string' ||
+      !Number.isSafeInteger(row.generation) ||
+      !Number.isSafeInteger(row.sort_at) ||
+      !Number.isSafeInteger(row.issued_at) ||
+      !activeHistoryEligible(ctx, row, devices, now)) {
+    throw new RequestError(409, 'stale-approval-cursor');
+  }
+  return row;
+}
+
+function loadActiveHistory(ctx, organization, now, devices, anchor) {
+  const rows = [];
+  let hasMore = false;
+  let cursor = anchor === null ? null : {
+    sort_at: anchor.sort_at,
+    issued_at: anchor.issued_at,
+    request_id: anchor.request_id,
+  };
+  while (true) {
+    let keyset = '';
+    const params = [organization, now];
+    if (cursor !== null) {
+      keyset = `
+        AND (
+          COALESCE(approval_at, issued_at) < ?
+          OR (COALESCE(approval_at, issued_at) = ? AND issued_at < ?)
+          OR (COALESCE(approval_at, issued_at) = ? AND issued_at = ?
+            AND request_id < ?)
+        )`;
+      params.push(cursor.sort_at, cursor.sort_at, cursor.issued_at,
+        cursor.sort_at, cursor.issued_at, cursor.request_id);
+    }
+    const batch = ctx.db.prepare(`
+      SELECT ${ACTIVE_HISTORY_COLUMNS}
+      FROM console_connection_request
+      WHERE organization_id = ?
+        AND approval_state = 'approved'
+        AND state IN ('pending', 'approved')
+        AND expires_at > ?
+        ${keyset}
+      ORDER BY COALESCE(approval_at, issued_at) DESC, issued_at DESC,
+        request_id DESC
+      LIMIT ${HISTORY_BATCH_LIMIT}
+    `).all(...params);
+    if (batch.length === 0) break;
+    for (const row of batch) {
+      if (!activeHistoryEligible(ctx, row, devices, now)) continue;
+      if (rows.length >= HISTORY_PAGE_LIMIT) {
+        hasMore = true;
+        break;
+      }
+      rows.push(row);
+    }
+    if (hasMore) break;
+    const last = batch[batch.length - 1];
+    cursor = {
+      sort_at: last.sort_at,
+      issued_at: last.issued_at,
+      request_id: last.request_id,
+    };
+    if (batch.length < HISTORY_BATCH_LIMIT) break;
+  }
+  const nextHistoryAfter = hasMore && rows.length === HISTORY_PAGE_LIMIT
+    ? rows[rows.length - 1].request_id
+    : null;
+  return { rows, nextHistoryAfter };
+}
+
+function buildList(ctx, after = null, anchor = null) {
+  const { organization, actorKey, now, labels, targets, page } =
+    buildPendingDecisionPage(ctx, after);
+  const items = page.items;
   const devices = new Map();
   const history = [];
   const pushHistoryRow = (row) => {
@@ -312,26 +455,15 @@ function buildList(ctx) {
       target: targetName(ctx, row.device_id, targets),
       canDecide: false,
       canReject: false,
-      canRevoke: canRevokeRow(row, actorKey),
+      canRevoke: canRevokeRow(row, actorKey, now),
     });
   };
-  const historyColumns = `request_id, device_id, binding, generation, mode, client,
-    operator_key, approver_key, state, consent_state, approval_state, issued_at,
-    expires_at, updated_at, reason`;
-  const activeRows = ctx.db.prepare(`
-    SELECT ${historyColumns}
-    FROM console_connection_request
-    WHERE organization_id = ?
-      AND approval_state = 'approved'
-      AND state IN ('pending', 'approved')
-    ORDER BY updated_at DESC, issued_at DESC, request_id DESC
-  `).all(organization);
-  for (const row of activeRows) {
-    if (!historyEligible(ctx, row, devices)) continue;
+  const active = loadActiveHistory(ctx, organization, now, devices, anchor);
+  for (const row of active.rows) {
     pushHistoryRow(row);
   }
   const terminalRows = ctx.db.prepare(`
-    SELECT ${historyColumns}
+    SELECT ${HISTORY_COLUMNS}
     FROM console_connection_request
     WHERE organization_id = ?
       AND state IN ('expired', 'revoked', 'rejected', 'cancelled', 'released')
@@ -346,7 +478,7 @@ function buildList(ctx) {
     terminalCount += 1;
   }
   const status = stepUpState(ctx);
-  return {
+  const result = {
     verified: status.verified,
     expiresAt: status.expiresAt,
     now: ctx.now,
@@ -354,12 +486,31 @@ function buildList(ctx) {
     history,
     ...providerLinks(),
   };
+  if (Object.hasOwn(page, 'nextAfter')) result.nextAfter = page.nextAfter;
+  if (active.nextHistoryAfter !== null) result.nextHistoryAfter = active.nextHistoryAfter;
+  return result;
 }
 
 function listApproval(ctx, payload) {
+  const { organization, now } = requireAdmin(ctx);
+  const { after, historyAfter } = parseListPayload(payload);
+  ensureApprovalSchema(ctx);
+  const anchor = historyAfter === null
+    ? null
+    : validateHistoryCursor(ctx, organization, now, historyAfter);
+  return buildList(ctx, after, anchor);
+}
+
+// Internal pending-only projection for the console shell badge. It applies the
+// same admin authorization, request metadata validation and canDecide
+// projection as approval.list, but builds only the pending page before any
+// active or terminal decision history is loaded.
+export function pendingDecisionPage(ctx, payload) {
   requireAdmin(ctx);
-  if (!hasExactKeys(payload, [])) throw new RequestError(400, 'invalid-payload');
-  return buildList(ctx);
+  const after = parseListAfter(payload);
+  ensureApprovalSchema(ctx);
+  const { page } = buildPendingDecisionPage(ctx, after);
+  return page;
 }
 
 function decideApproval(ctx, payload) {
@@ -369,6 +520,7 @@ function decideApproval(ctx, payload) {
     throw new RequestError(400, 'invalid-payload');
   }
   requireFreshMfa(ctx);
+  ensureApprovalSchema(ctx);
   if (payload.allow) {
     const request = ctx.db.prepare(`
       SELECT operator_key FROM console_connection_request
@@ -398,6 +550,7 @@ function revokeApproval(ctx, payload) {
     throw new RequestError(400, 'invalid-payload');
   }
   requireFreshMfa(ctx);
+  ensureApprovalSchema(ctx);
   if (typeof connection.revokeApproval !== 'function') {
     throw new RequestError(503, 'unavailable');
   }

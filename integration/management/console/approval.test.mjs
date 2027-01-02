@@ -1,6 +1,6 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { approval } from './approval.mjs';
 import * as connection from './connections.mjs';
@@ -81,7 +81,7 @@ function makeDevices() {
   ]);
 }
 
-function harness() {
+function harness(options = {}) {
   const db = new DatabaseSync(':memory:');
   const devices = makeDevices();
   const auditEvents = [];
@@ -174,7 +174,7 @@ function harness() {
     WHERE organization_id = ? AND request_id = ?
   `).get(ORG, requestId);
 
-  connection.pendingConnections(h.ctx('owner-1'));
+  if (options.seeded !== false) connection.pendingConnections(h.ctx('owner-1'));
   return h;
 }
 
@@ -773,4 +773,915 @@ test('approval enforces strict input and admin gating', () => {
   const noGuard = h.ctx('owner-1');
   delete noGuard.requireAdmin;
   assert.throws(() => approval(noGuard, 'approval.list', {}), errorWith(503, 'unavailable'));
+});
+
+test('approval.list pages beyond 100 oldest rows and keeps scope and self-decision rules', () => {
+  const h = harness();
+  const own = [];
+  for (let index = 0; index < 100; index += 1) {
+    own.push(h.insert({
+      request_id: `req-page-${String(index).padStart(3, '0')}`,
+      issued_at: NOW - 10_000 + index,
+      attempt_id: randomUUID(),
+    }));
+  }
+  const eligible = h.insert({
+    request_id: 'req-page-eligible',
+    operator_key: approverKey(),
+    issued_at: NOW - 5_000,
+    attempt_id: randomUUID(),
+  });
+  h.insert({
+    organization_id: 'org-2',
+    request_id: 'req-org2-oldest',
+    operator_key: approverKey(),
+    issued_at: NOW - 20_000,
+    attempt_id: randomUUID(),
+  });
+
+  const owner = h.ctx('owner-1');
+  const first = approval(owner, 'approval.list', {});
+  assert.equal(first.nextAfter, own[99].request_id);
+  assert.deepEqual(first.items.map(item => item.requestId), own.map(row => row.request_id));
+  assert.equal(first.items.every(item =>
+    item.own && !item.canDecide && !item.canReject), true);
+
+  const second = approval(owner, 'approval.list', { after: first.nextAfter });
+  assert.deepEqual(second.items.map(item => item.requestId), [eligible.request_id]);
+  assert.equal('nextAfter' in second, false);
+  const [item] = second.items;
+  assert.deepEqual(Object.keys(item).sort(), ITEM_KEYS);
+  assert.equal(item.own, false);
+  assert.equal(item.canDecide, true);
+  assert.equal(item.canReject, true);
+  assert.equal(item.requester, 'Approver One');
+  assert.equal(item.target, 'Lobby Mac');
+
+  assert.throws(
+    () => approval(owner, 'approval.decide', { requestId: own[0].request_id, allow: true }),
+    errorWith(403, 'forbidden'),
+  );
+  assert.equal(h.read(own[0].request_id).approval_state, 'pending');
+
+  const text = JSON.stringify({ first, second });
+  for (const hidden of [ownerKey(), approverKey(), 'a'.repeat(64), 'req-org2-oldest',
+    'sub-owner', 'sub-approver']) {
+    assert.equal(text.includes(hidden), false, hidden);
+  }
+});
+
+const BULK_DEFAULTS = {
+  organization_id: ORG,
+  request_id: '',
+  device_id: 'dev-1',
+  binding: 'binding-1',
+  generation: 1,
+  mode: 'desktop',
+  client: 'web',
+  operator_key: ownerKey(),
+  session_revision_hash: 'a'.repeat(64),
+  state: 'pending',
+  consent_state: 'none',
+  approval_state: 'pending',
+  approver_key: null,
+  issued_at: NOW - 1000,
+  expires_at: NOW + 120_000,
+  updated_at: NOW - 1000,
+  consent_at: null,
+  consent_sequence: null,
+  consent_policy_version: null,
+  consent_binding: null,
+  consent_generation: null,
+  approval_at: null,
+  opened_at: null,
+  opened_by_key: null,
+  ended_at: null,
+  reason: null,
+};
+
+function bulkInsert(h, count, overridesFor) {
+  const columns = Object.keys(BULK_DEFAULTS);
+  const statement = h.db.prepare(`
+    INSERT INTO console_connection_request (${columns.join(', ')})
+    VALUES (${columns.map(() => '?').join(', ')})
+  `);
+  const rows = [];
+  h.db.exec('BEGIN');
+  try {
+    for (let index = 0; index < count; index += 1) {
+      const row = {
+        ...BULK_DEFAULTS,
+        request_id: `req-bulk-${String(index).padStart(5, '0')}`,
+        ...overridesFor(index),
+      };
+      statement.run(...columns.map(column => row[column]));
+      rows.push(row);
+    }
+    h.db.exec('COMMIT');
+  } catch (error) {
+    h.db.exec('ROLLBACK');
+    throw error;
+  }
+  return rows;
+}
+
+function compareHistoryDesc(a, b) {
+  const aKey = a.approval_at ?? a.issued_at;
+  const bKey = b.approval_at ?? b.issued_at;
+  if (aKey !== bKey) return bKey - aKey;
+  if (a.issued_at !== b.issued_at) return b.issued_at - a.issued_at;
+  if (a.request_id === b.request_id) return 0;
+  return a.request_id < b.request_id ? 1 : -1;
+}
+
+function activeHistory(result) {
+  return result.history.filter(item =>
+    item.state === 'pending' || item.state === 'approved');
+}
+
+function terminalHistory(result) {
+  return result.history.filter(item =>
+    item.state !== 'pending' && item.state !== 'approved');
+}
+
+test('pending first page finds eligible entry after 10,000 ineligible nonexpired rows', () => {
+  const h = harness();
+  bulkInsert(h, 10_000, index => {
+    const suspended = index % 2 === 0;
+    return {
+      request_id: `req-scan-${String(index).padStart(5, '0')}`,
+      device_id: suspended ? 'dev-suspended' : 'dev-1',
+      binding: suspended ? 'binding-s' : 'binding-wrong',
+      generation: 1,
+      issued_at: NOW - 100_000 + index,
+      updated_at: NOW - 100_000 + index,
+      expires_at: NOW + 120_000,
+    };
+  });
+  const eligible = h.insert({
+    request_id: 'req-scan-eligible',
+    device_id: 'dev-1',
+    binding: 'binding-1',
+    generation: 1,
+    operator_key: approverKey(),
+    issued_at: NOW - 1,
+    updated_at: NOW - 1,
+    expires_at: NOW + 120_000,
+  });
+
+  const result = approval(h.ctx('owner-1'), 'approval.list', {});
+  assert.deepEqual(result.items.map(item => item.requestId), [eligible.request_id]);
+  assert.equal('nextAfter' in result, false);
+  const [item] = result.items;
+  assert.equal(item.own, false);
+  assert.equal(item.canDecide, true);
+  assert.equal(item.requester, 'Approver One');
+  assert.equal(item.target, 'Lobby Mac');
+  assert.equal(result.history.some(entry => entry.requestId === eligible.request_id), false);
+});
+
+test('overdue approved history is never shown active revocable after expiry budget exhaustion', () => {
+  const h = harness();
+  bulkInsert(h, 10_000, index => {
+    const suspended = index % 2 === 0;
+    return {
+      request_id: `req-overdue-${String(index).padStart(5, '0')}`,
+      device_id: suspended ? 'dev-suspended' : 'dev-1',
+      binding: suspended ? 'binding-s' : 'binding-old',
+      generation: 1,
+      state: 'pending',
+      approval_state: 'approved',
+      approver_key: approverKey(),
+      issued_at: NOW - 3000 - index,
+      updated_at: NOW - 3000 - index,
+      expires_at: NOW - 1000,
+    };
+  });
+  const overdue = h.insert({
+    request_id: 'req-overdue-approved',
+    device_id: 'dev-1',
+    binding: 'binding-1',
+    generation: 1,
+    state: 'pending',
+    approval_state: 'approved',
+    approver_key: approverKey(),
+    issued_at: NOW - 20_000,
+    updated_at: NOW - 20_000,
+    expires_at: NOW - 1000,
+  });
+
+  const result = approval(h.ctx('approver-1'), 'approval.list', {});
+  const overdueEntry = result.history.find(item => item.requestId === overdue.request_id);
+  if (overdueEntry !== undefined) {
+    assert.notEqual(overdueEntry.state, 'pending');
+    assert.notEqual(overdueEntry.state, 'approved');
+    assert.equal(overdueEntry.canRevoke, false);
+  }
+  const activeIds = activeHistory(result).map(item => item.requestId);
+  assert.equal(activeIds.includes(overdue.request_id), false);
+  assert.equal(
+    result.history.some(item => item.requestId === overdue.request_id && item.canRevoke === true),
+    false,
+  );
+});
+
+test('live approved history pages 100 active rows in stable order with nextHistoryAfter', () => {
+  const h = harness();
+  const inserted = bulkInsert(h, 101, index => ({
+    request_id: `req-live-${String(index).padStart(3, '0')}`,
+    device_id: 'dev-1',
+    binding: 'binding-1',
+    generation: 1,
+    state: index % 2 === 0 ? 'pending' : 'approved',
+    approval_state: 'approved',
+    approver_key: approverKey(),
+    issued_at: NOW - 50_000 + (index % 3),
+    updated_at: NOW - 40_000 + Math.floor(index / 4),
+    expires_at: NOW + 120_000,
+  }));
+  const expected = [...inserted].sort(compareHistoryDesc)
+    .map(row => row.request_id);
+  const ctx = h.ctx('approver-1');
+
+  const first = approval(ctx, 'approval.list', {});
+  const firstActive = activeHistory(first);
+  assert.equal(firstActive.length, 100);
+  assert.deepEqual(firstActive.map(item => item.requestId), expected.slice(0, 100));
+  assert.equal(first.nextHistoryAfter, expected[99]);
+  for (const item of firstActive) {
+    assert.deepEqual(Object.keys(item).sort(), ITEM_KEYS);
+    assert.equal(item.canRevoke, true);
+    assert.equal(item.canDecide, false);
+    assert.equal(item.canReject, false);
+  }
+
+  const second = approval(ctx, 'approval.list', { historyAfter: first.nextHistoryAfter });
+  const secondActive = activeHistory(second);
+  assert.deepEqual(secondActive.map(item => item.requestId), [expected[100]]);
+  assert.equal(second.nextHistoryAfter ?? null, null);
+});
+
+test('exactly 100 active history rows omit nextHistoryAfter', () => {
+  const h = harness();
+  bulkInsert(h, 100, index => ({
+    request_id: `req-exact-${String(index).padStart(3, '0')}`,
+    state: 'pending',
+    approval_state: 'approved',
+    approver_key: approverKey(),
+    issued_at: NOW - 2000 + index,
+    updated_at: NOW - 1000 + index,
+    expires_at: NOW + 120_000,
+  }));
+  const result = approval(h.ctx('approver-1'), 'approval.list', {});
+  assert.equal(activeHistory(result).length, 100);
+  assert.equal(result.nextHistoryAfter ?? null, null);
+});
+
+test('historyAfter composes with unrelated pending after cursor', () => {
+  const h = harness();
+  const pendingRows = bulkInsert(h, 101, index => ({
+    request_id: `req-pend-${String(index).padStart(3, '0')}`,
+    operator_key: ownerKey(),
+    issued_at: NOW - 100_000 + index,
+    updated_at: NOW - 100_000 + index,
+    expires_at: NOW + 120_000,
+  }));
+  const activeRows = bulkInsert(h, 101, index => ({
+    request_id: `req-hist-${String(index).padStart(3, '0')}`,
+    state: 'pending',
+    approval_state: 'approved',
+    approver_key: approverKey(),
+    issued_at: NOW - 50_000 + index,
+    updated_at: NOW - 40_000 + index,
+    expires_at: NOW + 120_000,
+  }));
+  const expectedActive = [...activeRows].sort(compareHistoryDesc)
+    .map(row => row.request_id);
+  const ctx = h.ctx('owner-1');
+
+  const first = approval(ctx, 'approval.list', {});
+  assert.deepEqual(
+    first.items.map(item => item.requestId),
+    pendingRows.slice(0, 100).map(row => row.request_id),
+  );
+  assert.equal(typeof first.nextAfter, 'string');
+  assert.equal(first.nextHistoryAfter, expectedActive[99]);
+
+  const historyOnly = approval(ctx, 'approval.list', { historyAfter: first.nextHistoryAfter });
+  assert.deepEqual(
+    historyOnly.items.map(item => item.requestId),
+    first.items.map(item => item.requestId),
+  );
+  assert.equal(historyOnly.nextAfter, first.nextAfter);
+  assert.deepEqual(activeHistory(historyOnly).map(item => item.requestId), [expectedActive[100]]);
+
+  const combined = approval(ctx, 'approval.list', {
+    after: first.nextAfter,
+    historyAfter: first.nextHistoryAfter,
+  });
+  assert.deepEqual(
+    combined.items.map(item => item.requestId),
+    [pendingRows[100].request_id],
+  );
+  assert.equal('nextAfter' in combined, false);
+  assert.deepEqual(activeHistory(combined).map(item => item.requestId), [expectedActive[100]]);
+  assert.equal(combined.nextHistoryAfter ?? null, null);
+});
+
+test('invalid and foreign history cursors are rejected without exposing other orgs', () => {
+  const h = harness();
+  const pendingAnchor = h.insert({ request_id: 'req-local-pending' });
+  const local = h.insert({
+    request_id: 'req-local-active',
+    state: 'pending',
+    approval_state: 'approved',
+    approver_key: approverKey(),
+    updated_at: NOW - 100,
+    issued_at: NOW - 100,
+    expires_at: NOW + 120_000,
+  });
+  const terminal = h.insert({
+    request_id: 'req-local-terminal',
+    state: 'cancelled',
+    reason: 'operator-cancelled',
+    updated_at: NOW - 200,
+    issued_at: NOW - 200,
+  });
+  const foreign = h.insert({
+    organization_id: 'org-2',
+    request_id: 'req-foreign-active',
+    state: 'pending',
+    approval_state: 'approved',
+    approver_key: approverKey(),
+    updated_at: NOW - 50,
+    issued_at: NOW - 50,
+    expires_at: NOW + 120_000,
+  });
+  const ctx = h.ctx('owner-1');
+
+  for (const payload of [
+    { historyAfter: 'bad id' },
+    { historyAfter: '' },
+    { historyAfter: 42 },
+    { historyAfter: 'a'.repeat(65) },
+    { historyAfter: null },
+    { after: pendingAnchor.request_id, historyAfter: 'bad id' },
+    { historyAfter: local.request_id, extra: true },
+  ]) {
+    assert.throws(
+      () => approval(ctx, 'approval.list', payload),
+      errorWith(400, 'invalid-payload'),
+      JSON.stringify(payload),
+    );
+  }
+
+  for (const historyAfter of [foreign.request_id, 'req-missing-history', terminal.request_id]) {
+    let thrown = null;
+    try {
+      approval(ctx, 'approval.list', { historyAfter });
+    } catch (error) {
+      thrown = error;
+    }
+    assert.ok(thrown !== null, historyAfter);
+    assert.ok(thrown.status >= 400 && thrown.status < 500, historyAfter);
+    assert.equal(JSON.stringify(thrown).includes('org-2'), false);
+  }
+
+  const listed = approval(ctx, 'approval.list', {});
+  assert.equal(activeHistory(listed).some(item => item.requestId === local.request_id), true);
+  for (const section of [listed.items, listed.history]) {
+    assert.equal(section.some(item => item.requestId === foreign.request_id), false);
+  }
+  const text = JSON.stringify(listed);
+  for (const hidden of [foreign.request_id, 'org-2', ownerKey(), approverKey()]) {
+    assert.equal(text.includes(hidden), false, hidden);
+  }
+});
+
+test('terminal history remains separate from active history pagination limit', () => {
+  const h = harness();
+  const activeRows = bulkInsert(h, 101, index => ({
+    request_id: `req-term-act-${String(index).padStart(3, '0')}`,
+    state: 'pending',
+    approval_state: 'approved',
+    approver_key: approverKey(),
+    issued_at: NOW - 60_000 + index,
+    updated_at: NOW - 50_000 + index,
+    expires_at: NOW + 120_000,
+  }));
+  const terminalRows = bulkInsert(h, 45, index => ({
+    request_id: `req-term-end-${String(index).padStart(2, '0')}`,
+    state: 'cancelled',
+    reason: 'operator-cancelled',
+    issued_at: NOW - 30_000 + index,
+    updated_at: NOW - 20_000 + index,
+    expires_at: NOW + 120_000,
+  }));
+  const expectedActive = [...activeRows].sort(compareHistoryDesc)
+    .map(row => row.request_id);
+  const ctx = h.ctx('approver-1');
+
+  const first = approval(ctx, 'approval.list', {});
+  assert.deepEqual(activeHistory(first).map(item => item.requestId), expectedActive.slice(0, 100));
+  assert.equal(first.nextHistoryAfter, expectedActive[99]);
+  const firstTerminal = terminalHistory(first);
+  assert.equal(firstTerminal.length, 40);
+  assert.equal(
+    firstTerminal.every(item => item.state === 'cancelled' && item.canRevoke === false),
+    true,
+  );
+  assert.equal(firstTerminal[0].requestId, terminalRows[44].request_id);
+  assert.equal(firstTerminal.at(-1).requestId, terminalRows[5].request_id);
+  assert.equal(
+    firstTerminal.some(item => item.requestId === terminalRows[0].request_id),
+    false,
+  );
+
+  const second = approval(ctx, 'approval.list', { historyAfter: first.nextHistoryAfter });
+  assert.deepEqual(
+    activeHistory(second).map(item => item.requestId),
+    [expectedActive[100]],
+  );
+  const secondTerminal = terminalHistory(second);
+  assert.equal(secondTerminal.length, 40);
+  assert.equal(secondTerminal[0].requestId, terminalRows[44].request_id);
+  assert.equal(second.nextHistoryAfter ?? null, null);
+});
+
+function ineligiblePendingOverrides(prefix, index, eligible) {
+  const suspended = index % 2 === 0;
+  return {
+    request_id: `${prefix}${String(index).padStart(5, '0')}`,
+    device_id: eligible ? 'dev-1' : (suspended ? 'dev-suspended' : 'dev-1'),
+    binding: eligible ? 'binding-1' : (suspended ? 'binding-s' : 'binding-wrong'),
+    generation: 1,
+    operator_key: eligible ? approverKey() : ownerKey(),
+    issued_at: NOW - 100_000 + index,
+    updated_at: NOW - 100_000 + index,
+    expires_at: NOW + 120_000,
+  };
+}
+
+test('pending single eligible at position 10,000 is returned without nextAfter', () => {
+  const h = harness();
+  bulkInsert(h, 9_999, index =>
+    ineligiblePendingOverrides('req-edge-inel-', index, false));
+  const eligible = h.insert({
+    request_id: 'req-edge-last',
+    device_id: 'dev-1',
+    binding: 'binding-1',
+    generation: 1,
+    operator_key: approverKey(),
+    issued_at: NOW - 1,
+    updated_at: NOW - 1,
+    expires_at: NOW + 120_000,
+  });
+
+  const result = approval(h.ctx('owner-1'), 'approval.list', {});
+  assert.deepEqual(result.items.map(item => item.requestId), [eligible.request_id]);
+  assert.equal('nextAfter' in result, false);
+  const [item] = result.items;
+  assert.equal(item.own, false);
+  assert.equal(item.canDecide, true);
+  assert.equal(item.canReject, true);
+  assert.equal(item.requester, 'Approver One');
+  assert.equal(item.target, 'Lobby Mac');
+  assert.equal(result.history.some(entry => entry.requestId === eligible.request_id), false);
+});
+
+test('exact 10,000 boundary with a few eligible rows omits nextAfter', () => {
+  const h = harness();
+  const firstEligible = 9_997;
+  const inserted = bulkInsert(h, 10_000, index =>
+    ineligiblePendingOverrides('req-bound-', index, index >= firstEligible));
+  const expected = inserted.slice(firstEligible).map(row => row.request_id);
+  assert.equal(expected.length, 3);
+
+  const result = approval(h.ctx('owner-1'), 'approval.list', {});
+  assert.deepEqual(result.items.map(item => item.requestId), expected);
+  assert.equal('nextAfter' in result, false);
+  for (const item of result.items) {
+    assert.deepEqual(Object.keys(item).sort(), ITEM_KEYS);
+    assert.equal(item.own, false);
+    assert.equal(item.canDecide, true);
+    assert.equal(item.canReject, true);
+  }
+});
+
+test('full pending page plus one eligible is the only continuation cursor', () => {
+  const h = harness();
+  const firstEligible = 9_899;
+  const inserted = bulkInsert(h, 10_000, index =>
+    ineligiblePendingOverrides('req-cont-', index, index >= firstEligible));
+  const expected = inserted.slice(firstEligible).map(row => row.request_id);
+  assert.equal(expected.length, 101);
+  const ctx = h.ctx('owner-1');
+
+  const first = approval(ctx, 'approval.list', {});
+  assert.equal(first.items.length, 100);
+  assert.deepEqual(first.items.map(item => item.requestId), expected.slice(0, 100));
+  assert.equal(first.nextAfter, expected[99]);
+  assert.equal(
+    first.items.every(item => !item.own && item.canDecide && item.canReject),
+    true,
+  );
+
+  const second = approval(ctx, 'approval.list', { after: first.nextAfter });
+  assert.deepEqual(second.items.map(item => item.requestId), [expected[100]]);
+  assert.equal('nextAfter' in second, false);
+  const [tail] = second.items;
+  assert.equal(tail.own, false);
+  assert.equal(tail.canDecide, true);
+  assert.equal(tail.canReject, true);
+});
+
+test('active history consults opt-in session verdict with the hash only and skips ended rows', () => {
+  const h = harness();
+  const activeHash = 'b'.repeat(64);
+  const endedHash = 'c'.repeat(64);
+  const live = h.insert({
+    request_id: 'req-session-live',
+    operator_key: ownerKey(),
+    session_revision_hash: activeHash,
+    state: 'pending',
+    approval_state: 'approved',
+    approver_key: approverKey(),
+    approval_at: NOW - 400,
+    updated_at: NOW - 400,
+    issued_at: NOW - 400,
+    expires_at: NOW + 120_000,
+  });
+  const ended = h.insert({
+    request_id: 'req-session-ended',
+    operator_key: ownerKey(),
+    session_revision_hash: endedHash,
+    state: 'pending',
+    approval_state: 'approved',
+    approver_key: approverKey(),
+    approval_at: NOW - 300,
+    updated_at: NOW - 300,
+    issued_at: NOW - 300,
+    expires_at: NOW + 120_000,
+  });
+  const ctx = h.ctx('approver-1');
+  const calls = [];
+  ctx.isConsoleSessionActive = (...args) => {
+    calls.push(args);
+    return args.length === 1 && args[0] === activeHash;
+  };
+
+  const listed = approval(ctx, 'approval.list', {});
+  const listedIds = listed.history.map(item => item.requestId);
+  assert.equal(listedIds.includes(live.request_id), true);
+  assert.equal(listedIds.includes(ended.request_id), false);
+  const liveItem = listed.history.find(item => item.requestId === live.request_id);
+  assert.ok(liveItem);
+  assert.equal(liveItem.own, false);
+  assert.equal(liveItem.requester, 'Owner One');
+  assert.equal(liveItem.state, 'pending');
+  assert.equal(liveItem.approval, 'approved');
+  assert.equal(liveItem.canRevoke, true);
+
+  assert.ok(calls.length > 0);
+  for (const args of calls) {
+    assert.equal(args.length, 1);
+    assert.equal(typeof args[0], 'string');
+    assert.equal(/^[0-9a-f]{64}$/.test(args[0]), true);
+  }
+  const consulted = new Set(calls.map(args => args[0]));
+  assert.equal(consulted.size, 2);
+  assert.equal(consulted.has(activeHash), true, 'active entry consulted');
+  assert.equal(consulted.has(endedHash), true, 'ended entry consulted');
+
+  const text = JSON.stringify(listed);
+  for (const hidden of [activeHash, endedHash, ownerKey(), approverKey()]) {
+    assert.equal(text.includes(hidden), false, 'raw identifier leaked');
+  }
+
+  let stale = null;
+  try {
+    approval(ctx, 'approval.list', { historyAfter: ended.request_id });
+  } catch (error) {
+    stale = error;
+  }
+  assert.ok(stale !== null, 'ended anchor rejected');
+  assert.equal(stale.status, 409);
+  assert.equal(stale.code, 'stale-approval-cursor');
+  const staleText = JSON.stringify(stale);
+  assert.equal(staleText.includes(activeHash), false, 'active hash leaked');
+  assert.equal(staleText.includes(endedHash), false, 'ended hash leaked');
+
+  const anchored = approval(ctx, 'approval.list', { historyAfter: live.request_id });
+  assert.equal(activeHistory(anchored).length, 0);
+  assert.equal(anchored.nextHistoryAfter ?? null, null);
+});
+
+test('missing or throwing session verdict never treats rows as confirmed dead', () => {
+  for (const kind of ['absent', 'undefined', 'throwing']) {
+    const h = harness();
+    const pending = h.insert({
+      request_id: 'req-verdict-pending',
+      session_revision_hash: 'd'.repeat(64),
+      issued_at: NOW - 500,
+      updated_at: NOW - 500,
+    });
+    const active = h.insert({
+      request_id: 'req-verdict-active',
+      session_revision_hash: 'e'.repeat(64),
+      state: 'pending',
+      approval_state: 'approved',
+      approver_key: approverKey(),
+      approval_at: NOW - 400,
+      issued_at: NOW - 400,
+      updated_at: NOW - 400,
+      expires_at: NOW + 120_000,
+    });
+    const ctx = h.ctx('approver-1');
+    let calls = 0;
+    if (kind === 'undefined') {
+      ctx.isConsoleSessionActive = () => {
+        calls += 1;
+        return undefined;
+      };
+    } else if (kind === 'throwing') {
+      ctx.isConsoleSessionActive = () => {
+        calls += 1;
+        throw new Error('session store unavailable');
+      };
+    }
+
+    if (kind === 'absent') {
+      const listed = approval(ctx, 'approval.list', {});
+      assert.equal(
+        listed.items.some(item => item.requestId === pending.request_id),
+        true,
+        kind,
+      );
+      const activeItem = listed.history.find(item => item.requestId === active.request_id);
+      assert.ok(activeItem, kind);
+      assert.equal(activeItem.canRevoke, true, kind);
+      assert.equal(calls, 0, kind);
+    } else {
+      assert.throws(
+        () => approval(ctx, 'approval.list', {}),
+        errorWith(503, 'unavailable'),
+        kind,
+      );
+      assert.throws(
+        () => approval(ctx, 'approval.decide', {
+          requestId: pending.request_id,
+          allow: true,
+        }),
+        errorWith(503, 'unavailable'),
+        kind,
+      );
+      assert.ok(calls > 0, kind);
+      assert.equal(h.auditEvents.length, 0, kind);
+    }
+
+    for (const row of [pending, active]) {
+      const stored = h.read(row.request_id);
+      assert.equal(stored.state, row.state, kind);
+      assert.equal(stored.approval_state, row.approval_state, kind);
+      assert.equal(stored.reason, null, kind);
+      assert.equal(stored.updated_at, row.updated_at, kind);
+    }
+    assert.equal(
+      h.auditEvents.some(event => event.event === 'connection.revoked'),
+      false,
+      kind,
+    );
+  }
+});
+
+test('approval.revoke treats unavailable session verdict as 503 and false as session-invalid', () => {
+  for (const kind of ['undefined', 'throwing']) {
+    const h = harness();
+    const hash = 'b'.repeat(64);
+    const row = h.insert({
+      request_id: `req-revoke-${kind}`,
+      device_id: 'dev-1',
+      binding: 'binding-1',
+      generation: 1,
+      state: 'pending',
+      approval_state: 'approved',
+      approver_key: approverKey(),
+      session_revision_hash: hash,
+      approval_at: NOW - 500,
+      issued_at: NOW - 500,
+      updated_at: NOW - 500,
+      expires_at: NOW + 120_000,
+    });
+    const ctx = h.ctx('approver-1');
+    const calls = [];
+    ctx.isConsoleSessionActive = (...args) => {
+      calls.push(args);
+      if (kind === 'throwing') throw new Error('session store unavailable');
+      return undefined;
+    };
+    assert.throws(
+      () => approval(ctx, 'approval.revoke', { requestId: row.request_id }),
+      errorWith(503, 'unavailable'),
+      kind,
+    );
+    assert.ok(calls.length > 0, kind);
+    for (const args of calls) assert.deepEqual(args, [hash], kind);
+    const stored = h.read(row.request_id);
+    assert.equal(stored.state, 'pending', kind);
+    assert.equal(stored.approval_state, 'approved', kind);
+    assert.equal(stored.reason, null, kind);
+    assert.equal(stored.updated_at, row.updated_at, kind);
+    assert.equal(stored.ended_at, null, kind);
+    assert.equal(h.auditEvents.length, 0, kind);
+  }
+
+  const h = harness();
+  const hash = 'c'.repeat(64);
+  const row = h.insert({
+    request_id: 'req-revoke-false',
+    device_id: 'dev-1',
+    binding: 'binding-1',
+    generation: 1,
+    state: 'pending',
+    approval_state: 'approved',
+    approver_key: approverKey(),
+    session_revision_hash: hash,
+    approval_at: NOW - 500,
+    issued_at: NOW - 500,
+    updated_at: NOW - 500,
+    expires_at: NOW + 120_000,
+  });
+  const ctx = h.ctx('approver-1');
+  const calls = [];
+  ctx.isConsoleSessionActive = (...args) => {
+    calls.push(args);
+    return false;
+  };
+  let blocked = null;
+  try {
+    approval(ctx, 'approval.revoke', { requestId: row.request_id });
+  } catch (error) {
+    blocked = error;
+  }
+  assert.ok(blocked !== null, 'session-invalid must block revoke');
+  assert.equal(blocked.status, 409);
+  assert.ok(blocked.code === 'revoked' || blocked.code === 'session-invalid',
+    `unexpected code ${blocked.code}`);
+  assert.notEqual(blocked.code, 'approval-revoked');
+  assert.ok(calls.length > 0);
+  for (const args of calls) assert.deepEqual(args, [hash]);
+  const stored = h.read(row.request_id);
+  assert.equal(stored.state, 'revoked');
+  assert.equal(stored.reason, 'session-invalid');
+  const revokedEvents = h.auditEvents.filter(event => event.event === 'connection.revoked');
+  assert.equal(revokedEvents.length, 1);
+  assert.equal(revokedEvents[0].summary.includes('session-invalid'), true);
+  assert.equal(revokedEvents[0].summary.includes('approval-revoked'), false);
+  assert.equal(h.auditEvents.some(event => event.summary.includes('approval-revoked')), false);
+});
+
+test('first historyAfter on an unseeded empty database is a clean stale cursor', () => {
+  const h = harness({ seeded: false });
+  assert.throws(
+    () => approval(h.ctx('owner-1'), 'approval.list', {
+      historyAfter: 'req-empty-anchor',
+    }),
+    errorWith(409, 'stale-approval-cursor'),
+  );
+});
+
+test('active history paging stays complete when a later row updated_at moves past the cursor', () => {
+  const h = harness();
+  const count = 105;
+  const rows = bulkInsert(h, count, index => {
+    const time = NOW - 5_000 - index;
+    return {
+      request_id: `req-move-${String(index).padStart(3, '0')}`,
+      device_id: 'dev-1',
+      binding: 'binding-1',
+      generation: 1,
+      state: index % 2 === 0 ? 'pending' : 'approved',
+      approval_state: 'approved',
+      approver_key: approverKey(),
+      issued_at: time,
+      approval_at: index % 2 === 0 ? time : null,
+      updated_at: time,
+      expires_at: NOW + 120_000,
+    };
+  });
+  const expected = [...rows].sort(compareHistoryDesc).map(row => row.request_id);
+  const ctx = h.ctx('approver-1');
+
+  const first = approval(ctx, 'approval.list', {});
+  const firstActive = activeHistory(first);
+  assert.equal(firstActive.length, 100);
+  assert.deepEqual(firstActive.map(item => item.requestId), expected.slice(0, 100));
+  assert.equal(first.nextHistoryAfter, expected[99]);
+
+  const movedId = expected[101];
+  const movedAt = NOW + 4_000;
+  const anchor = rows.find(row => row.request_id === expected[99]);
+  assert.ok(movedAt > anchor.updated_at);
+  const changed = h.db.prepare(`
+    UPDATE console_connection_request
+    SET opened_at = ?, opened_by_key = ?, updated_at = ?
+    WHERE organization_id = ? AND request_id = ?
+  `).run(NOW, ownerKey(), movedAt, ORG, movedId);
+  assert.equal(changed.changes, 1);
+
+  const second = approval(ctx, 'approval.list', { historyAfter: first.nextHistoryAfter });
+  const secondActive = activeHistory(second);
+  assert.deepEqual(secondActive.map(item => item.requestId), expected.slice(100));
+  assert.equal(second.nextHistoryAfter ?? null, null);
+  const combined = [...firstActive, ...secondActive].map(item => item.requestId);
+  assert.equal(new Set(combined).size, count);
+  assert.deepEqual([...combined].sort(), [...expected].sort());
+});
+
+test('active history paging stays complete when the anchor updated_at changes between reads', () => {
+  const h = harness();
+  const count = 105;
+  const rows = bulkInsert(h, count, index => {
+    const time = NOW - 7_000 - index;
+    return {
+      request_id: `req-anchor-${String(index).padStart(3, '0')}`,
+      device_id: 'dev-1',
+      binding: 'binding-1',
+      generation: 1,
+      state: index % 2 === 0 ? 'pending' : 'approved',
+      approval_state: 'approved',
+      approver_key: approverKey(),
+      issued_at: time,
+      approval_at: index % 3 === 0 ? time : null,
+      updated_at: time,
+      expires_at: NOW + 120_000,
+    };
+  });
+  const expected = [...rows].sort(compareHistoryDesc).map(row => row.request_id);
+  const ctx = h.ctx('approver-1');
+
+  const first = approval(ctx, 'approval.list', {});
+  const firstActive = activeHistory(first);
+  assert.equal(firstActive.length, 100);
+  assert.deepEqual(firstActive.map(item => item.requestId), expected.slice(0, 100));
+  assert.equal(first.nextHistoryAfter, expected[99]);
+
+  const changed = h.db.prepare(`
+    UPDATE console_connection_request
+    SET opened_at = ?, opened_by_key = ?, updated_at = ?
+    WHERE organization_id = ? AND request_id = ?
+  `).run(NOW, ownerKey(), NOW + 9_000, ORG, expected[99]);
+  assert.equal(changed.changes, 1);
+
+  const second = approval(ctx, 'approval.list', { historyAfter: first.nextHistoryAfter });
+  const secondActive = activeHistory(second);
+  assert.deepEqual(secondActive.map(item => item.requestId), expected.slice(100));
+  assert.equal(second.nextHistoryAfter ?? null, null);
+  const combined = [...firstActive, ...secondActive].map(item => item.requestId);
+  assert.equal(new Set(combined).size, count);
+  assert.deepEqual([...combined].sort(), [...expected].sort());
+});
+
+test('active history orders by immutable approval time rather than updated_at', () => {
+  const h = harness();
+  const count = 101;
+  const rows = bulkInsert(h, count, index => {
+    const issuedAt = NOW - 30_000 - index;
+    const approvalAt = index % 3 === 0 ? NOW - 20_000 - index : null;
+    return {
+      request_id: `req-order-${String(index).padStart(3, '0')}`,
+      device_id: 'dev-1',
+      binding: 'binding-1',
+      generation: 1,
+      state: index % 2 === 0 ? 'pending' : 'approved',
+      approval_state: 'approved',
+      approver_key: approverKey(),
+      issued_at: issuedAt,
+      approval_at: approvalAt,
+      updated_at: NOW - 1_000 + index,
+      expires_at: NOW + 120_000,
+    };
+  });
+  const expected = [...rows].sort(compareHistoryDesc).map(row => row.request_id);
+  const updatedAtOrder = [...rows]
+    .sort((a, b) => b.updated_at - a.updated_at ||
+      b.issued_at - a.issued_at ||
+      (a.request_id === b.request_id ? 0 : (a.request_id < b.request_id ? 1 : -1)))
+    .map(row => row.request_id);
+  assert.notDeepEqual(expected.slice(0, 100), updatedAtOrder.slice(0, 100));
+
+  const ctx = h.ctx('approver-1');
+  const first = approval(ctx, 'approval.list', {});
+  const firstActive = activeHistory(first);
+  assert.equal(firstActive.length, 100);
+  assert.deepEqual(firstActive.map(item => item.requestId), expected.slice(0, 100));
+  assert.equal(first.nextHistoryAfter, expected[99]);
+
+  const second = approval(ctx, 'approval.list', { historyAfter: first.nextHistoryAfter });
+  const secondActive = activeHistory(second);
+  assert.deepEqual(secondActive.map(item => item.requestId), expected.slice(100));
+  assert.equal(second.nextHistoryAfter ?? null, null);
+  const combined = [...firstActive, ...secondActive].map(item => item.requestId);
+  assert.equal(new Set(combined).size, count);
+  assert.deepEqual([...combined].sort(), [...expected].sort());
 });

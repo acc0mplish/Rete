@@ -224,7 +224,6 @@ export function FleetTools({
   const tabCount = (tab: FleetTab): number | null => {
     if (tab.kind === "attention") return page?.attentionTotal ?? null;
     if (tab.kind === "below") return versionCounts?.below ?? null;
-    if (attentionSelected) return null;
     if (tab.kind === "all") return total;
     if (page === null || tab.status === null) return null;
     return page.counts[tab.status];
@@ -334,8 +333,16 @@ export function FleetTools({
   }, [filters.q]);
 
   useEffect(() => {
+    if (searchRequest <= 0) {
+      if (lastSearchRequest.current !== 0) lastSearchRequest.current = 0;
+      return;
+    }
     if (searchRequest === lastSearchRequest.current) return;
     lastSearchRequest.current = searchRequest;
+    const attention = attentionSupport === "unsupported" ? null : "summary";
+    if ((filters.attention ?? null) !== attention || filters.status !== null || (filters.versionState ?? null) !== null) {
+      onFilters({ ...filters, attention, status: null, versionState: null });
+    }
     setOpenPopover(null);
     setMoreOpen(false);
     setSearchOpen(true);

@@ -34,6 +34,8 @@ const MAX_ID_LENGTH = 200;
 const MAX_NAME_LENGTH = 40;
 const MAX_NOTE_LENGTH = 500;
 const MAX_SESSION_LENGTH = 512;
+const INVITATION_ID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 const LIVE_STATES_SQL = "('waiting','assigned','active')";
 const TERMINAL_STATES_SQL = "('cancelled','closed','expired')";
@@ -47,6 +49,7 @@ const REQUEST_DOMAIN = 'rete.support.create.v1:';
 const ELIGIBLE = 'eligible';
 const INELIGIBLE = 'ineligible';
 const UNKNOWN = 'unknown';
+const INVALID_INVITATION = Symbol('invalid invitation');
 
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS support_tickets (
@@ -82,6 +85,7 @@ CREATE TABLE IF NOT EXISTS support_invitations (
   adviser_id TEXT NOT NULL,
   created_at INTEGER NOT NULL,
   expires_at INTEGER NOT NULL,
+  invitation_id TEXT,
   PRIMARY KEY (site, code)
 );
 CREATE INDEX IF NOT EXISTS idx_support_invitations_site_expires
@@ -232,6 +236,13 @@ function validateOwnerId(value, label = 'ownerId') {
   return value;
 }
 
+function validateInvitationId(value) {
+  if (typeof value !== 'string' || !INVITATION_ID_PATTERN.test(value)) {
+    throw invalid('invalid invitation id');
+  }
+  return value;
+}
+
 function validateSessionId(value) {
   if (typeof value !== 'string' || value.length === 0 || value.length > MAX_SESSION_LENGTH) {
     throw invalid('invalid host session');
@@ -324,6 +335,36 @@ export function openTicketStore(options = {}) {
       // In-memory or restricted filesystems may not support WAL.
     }
     db.exec(SCHEMA_SQL);
+    // Idempotent upgrade for databases created before invitation ids existed.
+    // Legacy invitation rows keep NULL and therefore never verify as active.
+    // Serialize the column check, ALTER and index creation so concurrent first
+    // opens of the same legacy database cannot both observe a missing column.
+    let upgradeInTransaction = false;
+    try {
+      db.exec('BEGIN IMMEDIATE');
+      upgradeInTransaction = true;
+      const invitationColumns = db
+        .prepare('PRAGMA table_info(support_invitations)')
+        .all();
+      if (!invitationColumns.some((column) => column.name === 'invitation_id')) {
+        db.exec('ALTER TABLE support_invitations ADD COLUMN invitation_id TEXT');
+      }
+      db.exec(
+        `CREATE INDEX IF NOT EXISTS idx_support_invitations_site_invitation
+          ON support_invitations (site, invitation_id)`
+      );
+      db.exec('COMMIT');
+      upgradeInTransaction = false;
+    } catch (err) {
+      if (upgradeInTransaction) {
+        try {
+          db.exec('ROLLBACK');
+        } catch {
+          // Ignore rollback failures; the original error wins.
+        }
+      }
+      throw err;
+    }
   } catch (err) {
     try {
       db.close();
@@ -343,7 +384,10 @@ export function openTicketStore(options = {}) {
     db.exec('BEGIN IMMEDIATE');
     let result;
     try {
-      result = fn();
+      // Eligibility verdicts live only as long as this transaction. Each
+      // transaction gets a fresh cache, so maintenance and the following
+      // operation cannot share a memoized decision after commit.
+      result = withEligibilityCache(fn);
     } catch (err) {
       try {
         db.exec('ROLLBACK');
@@ -374,9 +418,11 @@ export function openTicketStore(options = {}) {
   }
 
   // Eligibility is resolved synchronously at most once per actor within a
-  // single public store call. A throw or non-boolean answer is "unknown"
-  // (never an authoritative removal); legacy mode without a checker treats
-  // everything as eligible.
+  // single transaction. withTx installs a fresh cache for each transaction,
+  // so no verdict survives commit and maintenance cannot mask an obsolete
+  // result for the following operation. A throw or non-boolean answer is
+  // "unknown" (never an authoritative removal); legacy mode without a checker
+  // treats everything as eligible.
   let activeEligibilityCache = null;
 
   function withEligibilityCache(fn) {
@@ -912,11 +958,11 @@ export function openTicketStore(options = {}) {
       if (typeof isStaffEligible === 'function') {
         const verdict = resolveEligibility(invitation.adviser_id);
         if (verdict === INELIGIBLE) {
-          db.prepare('DELETE FROM support_invitations WHERE site = ? AND code = ?').run(
+          db.prepare('DELETE FROM support_invitations WHERE site = ? AND adviser_id = ?').run(
             site,
-            invitation.code
+            invitation.adviser_id
           );
-          throw invalid('agentCode is not an active invitation');
+          return INVALID_INVITATION;
         }
         if (verdict !== ELIGIBLE) {
           throw conflict('staff eligibility is unavailable');
@@ -1121,11 +1167,26 @@ export function openTicketStore(options = {}) {
     if (activeTotal >= MAX_ACTIVE_INVITATIONS) throw limited('invitation capacity reached');
 
     const agentCode = issueAgentCode();
+    const invitationId = randomUUID();
     const expiresAt = t + INVITATION_TTL_MS;
     db.prepare(
-      'INSERT INTO support_invitations (site, code, adviser_id, created_at, expires_at) VALUES (?, ?, ?, ?, ?)'
-    ).run(site, agentCode, actor.id, t, expiresAt);
-    return { agentCode, expiresAt };
+      `INSERT INTO support_invitations
+        (site, code, adviser_id, created_at, expires_at, invitation_id)
+       VALUES (?, ?, ?, ?, ?, ?)`
+    ).run(site, agentCode, actor.id, t, expiresAt, invitationId);
+    return { agentCode, expiresAt, invitationId };
+  }
+
+  function invitationIsActive(actor, invitationId, t) {
+    return Boolean(
+      db
+        .prepare(
+          `SELECT 1 AS found FROM support_invitations
+            WHERE site = ? AND invitation_id = ? AND adviser_id = ? AND expires_at > ?
+            LIMIT 1`
+        )
+        .get(site, invitationId, actor.id, t)
+    );
   }
 
   function transition(actor, body, t) {
@@ -1382,64 +1443,62 @@ export function openTicketStore(options = {}) {
     ) {
       throw invalid('invalid ticket id');
     }
-    return withEligibilityCache(() => {
-      withTx(() => {
-        maintain(clock());
-      });
-      return withTx(() => {
-        const t = clock();
-        const row = loadTicketById(ticketId);
-        if (!row) return null;
-        const raw = loadState(row.id);
-        if (!raw) return null;
-        const state = stateObject(raw);
-        if (
-          state.startVersion === null ||
-          state.startOwnerId === null ||
-          state.startDeadline === null ||
-          state.startPermissions === null ||
-          state.sessionId === null
-        ) {
-          return null;
-        }
-        const binding = {
-          id: row.id,
-          version: state.startVersion,
-          ownerId: state.startOwnerId,
-          sessionId: state.sessionId,
-          permissions: parseStoredPermissions(state.startPermissions),
-          deadline: state.startDeadline
-        };
-        const stopIntent = () => ({ ...binding, action: 'stop' });
+    withTx(() => {
+      maintain(clock());
+    });
+    return withTx(() => {
+      const t = clock();
+      const row = loadTicketById(ticketId);
+      if (!row) return null;
+      const raw = loadState(row.id);
+      if (!raw) return null;
+      const state = stateObject(raw);
+      if (
+        state.startVersion === null ||
+        state.startOwnerId === null ||
+        state.startDeadline === null ||
+        state.startPermissions === null ||
+        state.sessionId === null
+      ) {
+        return null;
+      }
+      const binding = {
+        id: row.id,
+        version: state.startVersion,
+        ownerId: state.startOwnerId,
+        sessionId: state.sessionId,
+        permissions: parseStoredPermissions(state.startPermissions),
+        deadline: state.startDeadline
+      };
+      const stopIntent = () => ({ ...binding, action: 'stop' });
 
-        // Stopping/failed sessions always need an explicit stop of the exact
-        // original binding, even after revocation, expiry or offboarding.
-        if (state.hostState === 'stopping' || state.hostState === 'failed') {
+      // Stopping/failed sessions always need an explicit stop of the exact
+      // original binding, even after revocation, expiry or offboarding.
+      if (state.hostState === 'stopping' || state.hostState === 'failed') {
+        return stopIntent();
+      }
+      if (state.hostState === 'connected') {
+        if (!bindingStillGranted(row, state, t)) return stopIntent();
+        if (
+          typeof isStaffEligible === 'function' &&
+          resolveEligibility(state.startOwnerId) === INELIGIBLE
+        ) {
           return stopIntent();
         }
-        if (state.hostState === 'connected') {
-          if (!bindingStillGranted(row, state, t)) return stopIntent();
-          if (
-            typeof isStaffEligible === 'function' &&
-            resolveEligibility(state.startOwnerId) === INELIGIBLE
-          ) {
-            return stopIntent();
-          }
-          // Healthy connected sessions need no host action. A transient
-          // UNKNOWN eligibility answer is not an invalidation.
-          return null;
-        }
-        if (state.hostState === 'starting') {
-          if (!bindingStillGranted(row, state, t)) return stopIntent();
-          if (typeof isStaffEligible === 'function') {
-            const verdict = resolveEligibility(state.startOwnerId);
-            if (verdict === UNKNOWN) return null;
-            if (verdict !== ELIGIBLE) return stopIntent();
-          }
-          return { ...binding, action: 'start' };
-        }
+        // Healthy connected sessions need no host action. A transient
+        // UNKNOWN eligibility answer is not an invalidation.
         return null;
-      });
+      }
+      if (state.hostState === 'starting') {
+        if (!bindingStillGranted(row, state, t)) return stopIntent();
+        if (typeof isStaffEligible === 'function') {
+          const verdict = resolveEligibility(state.startOwnerId);
+          if (verdict === UNKNOWN) return null;
+          if (verdict !== ELIGIBLE) return stopIntent();
+        }
+        return { ...binding, action: 'start' };
+      }
+      return null;
     });
   }
 
@@ -1466,36 +1525,34 @@ export function openTicketStore(options = {}) {
       return null;
     }
     if (!Number.isInteger(version) || version < 0) return null;
-    return withEligibilityCache(() => {
-      withTx(() => {
-        maintain(clock());
-      });
-      return withTx(() => {
-        const t = clock();
-        const row = loadTicketById(ticketId);
-        if (!row) return null;
-        if (row.owner_id !== actor.id) return null;
-        if (row.state !== 'active') return null;
-        if (Number(row.version) !== version) return null;
-        const raw = loadState(row.id);
-        if (!raw) return null;
-        const state = stateObject(raw);
-        if (state.hostState !== 'connected') return null;
-        if (state.consentState !== 'granted') return null;
-        if (state.startOwnerId !== actor.id) return null;
-        if (state.startVersion !== version) return null;
-        if (!bindingStillGranted(row, state, t)) return null;
-        if (typeof state.sessionId !== 'string' || state.sessionId.length === 0) {
-          return null;
-        }
-        if (
-          typeof isStaffEligible === 'function' &&
-          resolveEligibility(actor.id) !== ELIGIBLE
-        ) {
-          return null;
-        }
-        return state.sessionId;
-      });
+    withTx(() => {
+      maintain(clock());
+    });
+    return withTx(() => {
+      const t = clock();
+      const row = loadTicketById(ticketId);
+      if (!row) return null;
+      if (row.owner_id !== actor.id) return null;
+      if (row.state !== 'active') return null;
+      if (Number(row.version) !== version) return null;
+      const raw = loadState(row.id);
+      if (!raw) return null;
+      const state = stateObject(raw);
+      if (state.hostState !== 'connected') return null;
+      if (state.consentState !== 'granted') return null;
+      if (state.startOwnerId !== actor.id) return null;
+      if (state.startVersion !== version) return null;
+      if (!bindingStillGranted(row, state, t)) return null;
+      if (typeof state.sessionId !== 'string' || state.sessionId.length === 0) {
+        return null;
+      }
+      if (
+        typeof isStaffEligible === 'function' &&
+        resolveEligibility(actor.id) !== ELIGIBLE
+      ) {
+        return null;
+      }
+      return state.sessionId;
     });
   }
 
@@ -1504,11 +1561,10 @@ export function openTicketStore(options = {}) {
   // stopped or failed.
   function confirmHost(payload) {
     ensureOpen();
-    return withEligibilityCache(() => {
-      withTx(() => {
-        maintain(clock());
-      });
-      return withTx(() => {
+    withTx(() => {
+      maintain(clock());
+    });
+    return withTx(() => {
       const t = clock();
       const input = requireBodyObject(payload);
       if (
@@ -1689,7 +1745,6 @@ export function openTicketStore(options = {}) {
       }
       recordAudit('host_stopped', row.id, Number(row.version), 'host', t);
       return rowToTicket(loadTicketById(row.id), t);
-      });
     });
   }
 
@@ -1697,70 +1752,86 @@ export function openTicketStore(options = {}) {
 
   function customer(body) {
     ensureOpen();
-    return withEligibilityCache(() => {
-      withTx(() => {
-        maintain(clock());
-      });
-      return withTx(() => {
-        const t = clock();
-        const input = requireBodyObject(body);
-        switch (input.action) {
-          case 'create':
-            return { ticket: createTicket(input, t) };
-          case 'status':
-            return { ticket: statusTicket(input, t) };
-          case 'cancel':
-            return { ticket: cancelTicket(input, t) };
-          case 'issue':
-            return { ticket: issuePermissions(input, t) };
-          case 'revoke':
-            return { ticket: revokePermissions(input, t) };
-          default:
-            throw invalid('unknown support action');
-        }
-      });
+    withTx(() => {
+      maintain(clock());
     });
+    const result = withTx(() => {
+      const t = clock();
+      const input = requireBodyObject(body);
+      switch (input.action) {
+        case 'create': {
+          const ticket = createTicket(input, t);
+          return ticket === INVALID_INVITATION ? INVALID_INVITATION : { ticket };
+        }
+        case 'status':
+          return { ticket: statusTicket(input, t) };
+        case 'cancel':
+          return { ticket: cancelTicket(input, t) };
+        case 'issue':
+          return { ticket: issuePermissions(input, t) };
+        case 'revoke':
+          return { ticket: revokePermissions(input, t) };
+        default:
+          throw invalid('unknown support action');
+      }
+    });
+    if (result === INVALID_INVITATION) {
+      throw invalid('agentCode is not an active invitation');
+    }
+    return result;
   }
 
   function advisor(actor, body) {
     ensureOpen();
-    return withEligibilityCache(() => {
-      withTx(() => {
-        maintain(clock());
-      });
-      return withTx(() => {
-        const t = clock();
-        const member = validateActor(actor);
-        // With a live checker installed, the caller must be positively
-        // eligible on this call; ineligible or unknown callers cannot list,
-        // invite, claim, or act on stale ownership. Legacy stores without a
-        // checker keep their existing behavior.
-        if (typeof isStaffEligible === 'function') {
-          const verdict = resolveEligibility(member.id);
-          if (verdict === INELIGIBLE) {
-            throw fail(403, 'forbidden', 'staff member is not eligible');
-          }
-          if (verdict !== ELIGIBLE) {
-            throw conflict('staff eligibility is unavailable');
-          }
+    // Maintenance and the actual staff operation are separate transactions
+    // with independent eligibility caches: the operation always freshly checks
+    // the caller after maintenance commits.
+    withTx(() => {
+      maintain(clock());
+    });
+    return withTx(() => {
+      const t = clock();
+      const member = validateActor(actor);
+      // With a live checker installed, the caller must be positively
+      // eligible inside this operation transaction, independently of the
+      // maintenance verdict; ineligible or unknown callers cannot list,
+      // invite, claim, or act on stale ownership. Legacy stores without a
+      // checker keep their existing behavior.
+      if (typeof isStaffEligible === 'function') {
+        const verdict = resolveEligibility(member.id);
+        if (verdict === INELIGIBLE) {
+          throw fail(403, 'forbidden', 'staff member is not eligible');
         }
-        const input = requireBodyObject(body);
-        const action = input.action;
-        if (
-          action === 'list' ||
-          action === 'invite' ||
-          action === 'claim' ||
-          action === 'start' ||
-          action === 'handoff' ||
-          action === 'close'
-        ) {
-          rememberMember(member, t);
-          if (action === 'list') return { items: listTickets(member, t) };
-          if (action === 'invite') return invite(member, t);
-          return { ticket: transition(member, input, t) };
+        if (verdict !== ELIGIBLE) {
+          throw conflict('staff eligibility is unavailable');
         }
-        throw invalid('unknown support action');
-      });
+      }
+      const input = requireBodyObject(body);
+      const action = input.action;
+      if (
+        action === 'list' ||
+        action === 'invite' ||
+        action === 'claim' ||
+        action === 'start' ||
+        action === 'handoff' ||
+        action === 'close'
+      ) {
+        rememberMember(member, t);
+        if (action === 'list') {
+          const items = listTickets(member, t);
+          if (!Object.hasOwn(input, 'invitationId') || input.invitationId === undefined) {
+            return { items };
+          }
+          const invitationId = validateInvitationId(input.invitationId);
+          return {
+            items,
+            invitationActive: invitationIsActive(member, invitationId, t)
+          };
+        }
+        if (action === 'invite') return invite(member, t);
+        return { ticket: transition(member, input, t) };
+      }
+      throw invalid('unknown support action');
     });
   }
 
@@ -1799,17 +1870,15 @@ export function openTicketStore(options = {}) {
   // member removed while the store was closed is offboarded even if their
   // eligibility is restored before any ticket request arrives. Unknown or
   // unavailable eligibility and legacy stores without a checker are preserved.
-  withEligibilityCache(() => {
-    withTx(() => {
-      const stamp = clock();
-      if (seedMembers.length > 0) {
-        const insert = db.prepare(
-          'INSERT OR IGNORE INTO support_members (site, id, first_seen_at) VALUES (?, ?, ?)'
-        );
-        for (const id of seedMembers) insert.run(site, id, stamp);
-      }
-      maintain(stamp);
-    });
+  withTx(() => {
+    const stamp = clock();
+    if (seedMembers.length > 0) {
+      const insert = db.prepare(
+        'INSERT OR IGNORE INTO support_members (site, id, first_seen_at) VALUES (?, ?, ?)'
+      );
+      for (const id of seedMembers) insert.run(site, id, stamp);
+    }
+    maintain(stamp);
   });
 
   return {

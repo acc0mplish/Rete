@@ -317,19 +317,44 @@ function projectAttempts(attempts) {
   })
 }
 
+function parseWatchEvidence(evidence, watch) {
+  if (evidence === null) return null
+  if (!isPlainObject(evidence) ||
+      !hasExactKeys(evidence, ['operationId', 'sequence', 'finishedAt', 'preflight']) ||
+      !watch || watch.state !== 'received' ||
+      !isOperationId(evidence.operationId) || evidence.operationId !== watch.operationId ||
+      !Number.isSafeInteger(evidence.sequence) || evidence.sequence !== watch.sequence ||
+      !isTimestamp(evidence.finishedAt) || evidence.finishedAt !== watch.finishedAt) {
+    throw new RequestError(503, 'unavailable')
+  }
+  if (evidence.preflight !== null) {
+    if (!isPlainObject(evidence.preflight) || !isTimestamp(evidence.preflight.receivedAt) ||
+        evidence.preflight.receivedAt !== watch.finishedAt) {
+      throw new RequestError(503, 'unavailable')
+    }
+  }
+  return { preflight: evidence.preflight }
+}
+
 function readWatchState(ctx, deviceId) {
-  const result = callRegistry(() => ctx.registry.reportWatch(ctx.member, deviceId, undefined, true))
+  const result = callRegistry(() =>
+    ctx.registry.reportWatch(ctx.member, deviceId, undefined, true, undefined, true))
   if (!isPlainObject(result) || result.id !== deviceId ||
       !Number.isSafeInteger(result.generation) || result.generation < 1 ||
       typeof result.revision !== 'string' || !HEX64.test(result.revision) ||
       !(result.watch === null || isPlainObject(result.watch))) {
     throw new RequestError(503, 'unavailable')
   }
+  const watch = projectWatch(result.watch)
+  const hasProjection = Object.hasOwn(result, 'watchEvidence')
+  const evidence = hasProjection ? parseWatchEvidence(result.watchEvidence, watch) : null
   return {
     generation: result.generation,
     revision: result.revision,
-    watch: projectWatch(result.watch),
+    watch,
     attempts: projectAttempts(result.attempts),
+    evidence,
+    hasProjection,
   }
 }
 
@@ -361,20 +386,50 @@ function pickPreflight(preflight) {
   return selected
 }
 
-function preflightEvidence(device, watch) {
-  const none = { preflight: null, preflightFresh: false, preflightSource: null }
-  if (!watch) return none
+function displayedPreflight(device, watch) {
   const preflight = device.preflight
-  if (!isPlainObject(preflight) || !isTimestamp(preflight.receivedAt)) return none
+  if (!isPlainObject(preflight) || !isTimestamp(preflight.receivedAt)) return null
   const received = Date.parse(preflight.receivedAt)
   const started = Date.parse(watch.startedAt)
   // Only report evidence that actually arrived after this watch began; a
   // stale preflight from an earlier report is never presented as fresh.
-  if (!(received >= started)) return none
-  const fresh = watch.state === 'received' && watch.finishedAt === preflight.receivedAt
+  if (!(received >= started)) return null
+  return preflight
+}
+
+function currentReportSequence(device) {
+  if (Number.isSafeInteger(device.sequence) && device.sequence >= 0) return device.sequence
+  const latest = Array.isArray(device.recentReports) ? device.recentReports[0] : null
+  const sequence = latest?.sequence
+  return Number.isSafeInteger(sequence) && sequence >= 0 ? sequence : null
+}
+
+function preflightEvidence(device, watch, evidence, hasProjection) {
+  const none = { preflight: null, preflightFresh: false, preflightSource: null }
+  if (!watch) return none
+  if (hasProjection) {
+    if (watch.state === 'received' && evidence && evidence.preflight !== null) {
+      return {
+        preflight: pickPreflight(evidence.preflight),
+        preflightFresh: true,
+        preflightSource: 'report',
+      }
+    }
+    // The exact receipt had no preflight, or no matching verified snapshot
+    // exists: later evidence is never inferred for this watch.
+    return none
+  }
+  const preflight = displayedPreflight(device, watch)
+  if (preflight === null) return none
+  if (watch.state === 'received') {
+    // Without a projection, the displayed preflight belongs to the current
+    // device report; only the exact current sequence proves this watch.
+    const sequence = currentReportSequence(device)
+    if (sequence === null || sequence !== watch.sequence) return none
+  }
   return {
     preflight: pickPreflight(preflight),
-    preflightFresh: fresh,
+    preflightFresh: watch.state === 'received' && watch.finishedAt === preflight.receivedAt,
     preflightSource: 'report',
   }
 }
@@ -406,7 +461,9 @@ function snapshot(ctx, deviceId, organization, store, nowMs) {
   if (watchState.generation !== detail.generation) throw new RequestError(409, 'stale-job')
   if (watchState.revision !== detail.revision) throw new RequestError(409, 'stale-job')
   const { watch, attempts } = watchState
-  const evidence = preflightEvidence(detail.device, watch)
+  const evidence = preflightEvidence(
+    detail.device, watch, watchState.evidence, watchState.hasProjection,
+  )
   const status = watch === null
     ? 'idle'
     : watch.state === 'waiting'
@@ -560,7 +617,9 @@ function retryAction(ctx, action, payload, store, organization, actor, recordedA
         }
         throw new RequestError(409, 'stale-job')
       }
-      const evidence = preflightEvidence(detail.device, watch)
+      const evidence = preflightEvidence(
+        detail.device, watch, watchState.evidence, watchState.hasProjection,
+      )
       if (!canRetryWatch(watch, evidence)) throw new RequestError(409, 'stale-job')
     }
   }

@@ -70,6 +70,28 @@ def listed_ticket(body, ticket_id):
     require(len(matches) == 1, "reloaded ticket missing or duplicated in staff list")
     return matches[0]
 
+def require_displayed_invite_code(page, invite_body):
+    issued_code = invite_body.get("agentCode") if isinstance(invite_body, dict) else None
+    code_nodes = page.locator(
+        '[data-testid="ticket-invite-result"] .support-tickets__agent-code, '
+        '[data-testid="ticket-invite-result"] [data-testid="ticket-agent-code"]'
+    )
+    shown_code = None
+    if (
+        isinstance(issued_code, str)
+        and re.fullmatch(r"[0-9]{6}", issued_code) is not None
+        and code_nodes.count() == 1
+        and code_nodes.is_visible()
+    ):
+        shown_code = code_nodes.inner_text()
+    require(
+        isinstance(shown_code, str)
+        and re.fullmatch(r"[0-9]{6}", shown_code) is not None
+        and shown_code == issued_code,
+        "displayed invite code check failed",
+    )
+    return shown_code
+
 def check(browser, origin, expect):
     contexts = []
     customer_options = {"locale": "ko-KR", "viewport": {"width": 1280, "height": 800}}
@@ -545,6 +567,68 @@ def check(browser, origin, expect):
         require(cancelled.get("state") in {"canceled", "cancelled"}, "second ticket did not cancel")
         wait_terminal(cancelled["state"])
         no_secret(second)
+        reload(p)
+        invite_button = p.get_by_test_id("ticket-invite")
+        expect(invite_button).to_be_visible(timeout=8000)
+        expect(invite_button).to_be_enabled(timeout=8000)
+        invite_body = op(p, "invite", invite_button)
+        require(isinstance(invite_body, dict), "staff invite response is not a top-level object")
+        invite_code = invite_body.get("agentCode")
+        require(
+            isinstance(invite_code, str) and re.fullmatch(r"[0-9]{6}", invite_code) is not None,
+            "staff invite agentCode must be a six-digit string",
+        )
+        require(is_int(invite_body.get("expiresAt")), "staff invite expiresAt must be a number")
+        expect(p.get_by_test_id("ticket-invite-result")).to_be_visible(timeout=9000)
+        require_displayed_invite_code(p, invite_body)
+        reload(p)
+        expect(p.get_by_test_id("ticket-invite-result")).to_be_visible(timeout=9000)
+        verified_displayed_code = require_displayed_invite_code(p, invite_body)
+        require(
+            v.evaluate("() => window.location.origin") == origin,
+            "second customer page is not on the disposable local origin",
+        )
+        invited_result = v.evaluate(
+            """async ({agentCode}) => {
+                const response = await fetch('/api/support/ticket', {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({
+                        action: 'create',
+                        key: crypto.randomUUID(),
+                        topic: 'apple',
+                        agentCode,
+                    }),
+                });
+                let body = null;
+                try { body = await response.json(); } catch (_) {}
+                return {status: response.status, body};
+            }""",
+            {"agentCode": verified_displayed_code},
+        )
+        require(
+            isinstance(invited_result, dict) and invited_result.get("status") == 200,
+            "invited customer create was not HTTP 200",
+        )
+        invited = ticket_of(invited_result.get("body"))
+        no_auto_issue(invited)
+        require(invited["id"] != second["id"], "invited ticket reused the canceled ticket")
+        invited_listing = reload(p)
+        invited_listed = listed_ticket(invited_listing, invited["id"])
+        require(
+            invited_listed.get("ownerId") == OWNER
+            and invited_listed.get("state") == "assigned",
+            "staff refresh did not show invite-assigned ticket",
+        )
+        require(
+            invited_listed.get("hostState") == "none",
+            "invite-assigned ticket started the host without an explicit start",
+        )
+        invited_row = p.get_by_test_id("ticket-row-" + invited["id"])
+        expect(invited_row).to_be_visible(timeout=9000)
+        expect(invited_row).to_have_attribute("data-owner", "self", timeout=9000)
+        expect(p.get_by_test_id("ticket-invite-result")).to_be_hidden(timeout=9000)
         return host_start_available
     finally:
         for context in contexts:

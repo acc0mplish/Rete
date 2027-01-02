@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -220,6 +220,114 @@ function insertConnectionRequest(db, options) {
     issuedAt, expiresAt, updatedAt,
   );
   return requestId;
+}
+
+function paginationRow(requestId, canDecide) {
+  return { requestId, canDecide };
+}
+
+function watchDecisionHistoryReads(db) {
+  const hadOwnPrepare = Object.hasOwn(db, 'prepare');
+  const originalPrepare = db.prepare;
+  const violations = [];
+  let requestQueries = 0;
+  const normalized = sql => String(sql).replace(/\s+/g, ' ').toLowerCase();
+  const isHistorySql = sql => {
+    const text = normalized(sql);
+    if (!text.includes('console_connection_request')) return false;
+    return /\b(?:state|approval_state)\s*(?:=|<>|!=|in)\s*\(?\s*['"](?:approved|opened|revoked|expired|rejected|cancelled)['"]/.test(text)
+      || /\b(?:state|approval_state)\s*(?:<>|!=|not\s+in)\b/.test(text)
+      || /\b(?:state|approval_state)\s+is\s+not\s+['"]pending['"]/.test(text);
+  };
+  const isHistoryRow = row => {
+    if (!row || typeof row !== 'object') return false;
+    const state = row.state ?? row.request_state;
+    const approvalState = row.approval_state ?? row.approvalState;
+    return (state !== undefined && state !== 'pending')
+      || (approvalState !== undefined && approvalState !== 'pending');
+  };
+  const record = (sql, reason, row) => {
+    violations.push({ sql: normalized(sql), reason, row });
+  };
+  const inspectRows = (sql, value) => {
+    if (value === undefined || value === null) return;
+    const rows = Array.isArray(value) ? value : [value];
+    for (const row of rows) {
+      if (isHistoryRow(row)) record(sql, 'history-row', row);
+    }
+  };
+
+  db.prepare = function prepare(sql) {
+    const statement = originalPrepare.call(this, sql);
+    const text = String(sql);
+    const recordSql = () => {
+      if (normalized(text).includes('console_connection_request')) requestQueries += 1;
+      if (isHistorySql(text)) record(text, 'history-sql');
+    };
+    return new Proxy(statement, {
+      get(target, property) {
+        if (property === 'all') {
+          return (...args) => {
+            recordSql();
+            const rows = target.all(...args);
+            inspectRows(text, rows);
+            return rows;
+          };
+        }
+        if (property === 'get') {
+          return (...args) => {
+            recordSql();
+            const row = target.get(...args);
+            inspectRows(text, row);
+            return row;
+          };
+        }
+        if (property === 'iterate') {
+          return (...args) => {
+            recordSql();
+            const iterator = target.iterate(...args);
+            return (function* () {
+              for (const row of iterator) {
+                inspectRows(text, row);
+                yield row;
+              }
+            })();
+          };
+        }
+        if (property === 'run') {
+          return (...args) => {
+            recordSql();
+            return target.run(...args);
+          };
+        }
+        if (property === Symbol.iterator) {
+          return () => {
+            recordSql();
+            const iterator = target.iterate();
+            return (function* () {
+              for (const row of iterator) {
+                inspectRows(text, row);
+                yield row;
+              }
+            })();
+          };
+        }
+        const value = Reflect.get(target, property, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+  };
+
+  return {
+    violations,
+    get requestQueries() {
+      return requestQueries;
+    },
+    restore() {
+      if (hadOwnPrepare) db.prepare = originalPrepare;
+      else delete db.prepare;
+    },
+  };
 }
 
 test('shell.read returns defaults, organization and empty notifications', t => {
@@ -1142,4 +1250,322 @@ test('unread totals count every scoped row and acking advances the bounded unrea
        )`,
   ).get(VIEWER_KEY, VIEWER_KEY);
   assert.equal(storedUnread.count, acked.unread);
+});
+
+test('production approval badge counts eligible work beyond the first 100 pending rows', t => {
+  isolateEnv(t);
+  const store = makeStore(t);
+  initializeConnectionSchema(store.db);
+  for (let index = 0; index < 100; index += 1) {
+    insertConnectionRequest(store.db, {
+      requestId: `own-${String(index).padStart(3, '0')}`,
+      operatorKey: ADMIN_KEY,
+      attemptId: randomUUID(),
+      issuedAt: START - 10_000 + index,
+      expiresAt: START + 120_000,
+    });
+  }
+  insertConnectionRequest(store.db, {
+    requestId: 'eligible-101',
+    operatorKey: VIEWER_KEY,
+    attemptId: randomUUID(),
+    issuedAt: START - 5_000,
+    expiresAt: START + 120_000,
+  });
+  const ctx = ctxFor({ db: store.db, member: ADMIN, actorKey: ADMIN_KEY });
+  stubConsoleDevice(ctx);
+  const state = shell(ctx, 'shell.read', {});
+  assert.equal(state.unread, 0);
+  assert.deepEqual(state.badges, { notifications: 0, approval: 1 });
+});
+
+test('approval badge follows injected pagination with valid requestId rows and keeps the legacy single page', t => {
+  isolateEnv(t);
+  const store = makeStore(t);
+  const firstItems = Array.from({ length: 100 }, (_, index) =>
+    paginationRow(`req-page-${String(index).padStart(3, '0')}`, index === 0 || index === 99));
+  const secondItems = [
+    paginationRow('req-page-100', true),
+    paginationRow('req-page-101', false),
+  ];
+  const calls = [];
+  const approval = (ctx, action, payload) => {
+    calls.push({ action, payload, actorKey: ctx.actorKey, org: ctx.config.organization.id });
+    if (payload.after === undefined) {
+      return { items: firstItems, nextAfter: firstItems.at(-1).requestId };
+    }
+    if (payload.after === firstItems.at(-1).requestId) return { items: secondItems };
+    throw new Error(`unexpected approval cursor: ${payload.after}`);
+  };
+  const adminCtx = ctxFor({ db: store.db, member: ADMIN, actorKey: ADMIN_KEY, approval });
+  const state = shell(adminCtx, 'shell.read', {});
+  assert.deepEqual(state.badges, { notifications: 0, approval: 3 });
+  assert.deepEqual(calls, [
+    { action: 'approval.list', payload: {}, actorKey: ADMIN_KEY, org: 'org-a' },
+    {
+      action: 'approval.list',
+      payload: { after: firstItems.at(-1).requestId },
+      actorKey: ADMIN_KEY,
+      org: 'org-a',
+    },
+  ]);
+  const serialized = JSON.stringify(state);
+  for (const hidden of [
+    'req-page-000', 'req-page-099', 'req-page-100', 'req-page-101', 'canDecide',
+  ]) {
+    assert.equal(serialized.includes(hidden), false, `leaked ${hidden}`);
+  }
+
+  const singleCalls = [];
+  const singleCtx = ctxFor({
+    db: store.db,
+    member: ADMIN,
+    actorKey: ADMIN_KEY,
+    approval: (ctx, action, payload) => {
+      singleCalls.push({ action, payload });
+      return {
+        items: [
+          paginationRow('req-single-1', true),
+          paginationRow('req-single-2', false),
+        ],
+      };
+    },
+  });
+  const singleState = shell(singleCtx, 'shell.read', {});
+  assert.deepEqual(singleState.badges, { notifications: 0, approval: 1 });
+  assert.deepEqual(singleCalls, [{ action: 'approval.list', payload: {} }]);
+});
+
+test('approval badge is omitted when injected pagination misanchors, duplicates ids, or exceeds a page', t => {
+  isolateEnv(t);
+  const store = makeStore(t);
+  const assertOmitted = (approval, label) => {
+    const ctx = ctxFor({ db: store.db, member: ADMIN, actorKey: ADMIN_KEY, approval });
+    const state = shell(ctx, 'shell.read', {});
+    assert.deepEqual(state.badges, { notifications: 0 }, label);
+    assert.equal('approval' in state.badges, false, label);
+  };
+
+  const anchored = [
+    paginationRow('req-anchor-1', true),
+    paginationRow('req-anchor-2', true),
+  ];
+  assertOmitted((ctx, action, payload) => {
+    if (payload.after === undefined) return { items: anchored, nextAfter: 'req-other' };
+    if (payload.after === 'req-other') {
+      return { items: [paginationRow('req-anchor-3', true)] };
+    }
+    return { items: [] };
+  }, 'nextAfter must match the last requestId');
+
+  const duplicateFirst = [
+    paginationRow('req-duplicate-1', true),
+    paginationRow('req-duplicate-2', true),
+  ];
+  assertOmitted((ctx, action, payload) => {
+    if (payload.after === undefined) {
+      return { items: duplicateFirst, nextAfter: duplicateFirst.at(-1).requestId };
+    }
+    if (payload.after === duplicateFirst.at(-1).requestId) {
+      return {
+        items: [
+          paginationRow('req-duplicate-2', true),
+          paginationRow('req-duplicate-3', true),
+        ],
+      };
+    }
+    return { items: [] };
+  }, 'duplicate requestId across pages');
+
+  const oversized = Array.from({ length: 101 }, (_, index) =>
+    paginationRow(`req-over-${String(index).padStart(3, '0')}`, true));
+  assertOmitted(() => ({ items: oversized }), 'page larger than 100 items');
+});
+
+test('production approval badge counts eligible pending rows beyond 100 without reading decision history', t => {
+  isolateEnv(t);
+  const store = makeStore(t);
+  initializeConnectionSchema(store.db);
+  insertConnectionRequest(store.db, {
+    requestId: 'history-active-approved',
+    operatorKey: VIEWER_KEY,
+    attemptId: randomUUID(),
+    state: 'pending',
+    approvalState: 'approved',
+    issuedAt: START - 2_000,
+    expiresAt: START + 120_000,
+    updatedAt: START,
+  });
+  const historyRows = [
+    { state: 'revoked', approvalState: 'approved' },
+    { state: 'expired', approvalState: 'pending' },
+    { state: 'rejected', approvalState: 'rejected' },
+    { state: 'cancelled', approvalState: 'pending' },
+  ];
+  historyRows.forEach(({ state, approvalState }, index) => {
+    insertConnectionRequest(store.db, {
+      requestId: `history-${state}-${index}`,
+      operatorKey: VIEWER_KEY,
+      attemptId: randomUUID(),
+      state,
+      approvalState,
+      issuedAt: START - 2_500 + index,
+      expiresAt: state === 'expired' ? START - 1 : START + 120_000,
+      updatedAt: START + index + 1,
+    });
+  });
+  const eligibleCount = 105;
+  for (let index = 0; index < eligibleCount; index += 1) {
+    insertConnectionRequest(store.db, {
+      requestId: `eligible-${String(index).padStart(3, '0')}`,
+      operatorKey: VIEWER_KEY,
+      attemptId: randomUUID(),
+      issuedAt: START - 10_000 + index,
+      expiresAt: START + 120_000,
+      updatedAt: START - 10_000 + index,
+    });
+  }
+  const ctx = ctxFor({ db: store.db, member: ADMIN, actorKey: ADMIN_KEY });
+  stubConsoleDevice(ctx);
+  const historyReads = watchDecisionHistoryReads(store.db);
+  let state;
+  let observedRequestQueries;
+  try {
+    state = shell(ctx, 'shell.read', {});
+    observedRequestQueries = historyReads.requestQueries;
+  } finally {
+    historyReads.restore();
+  }
+  assert.ok(observedRequestQueries > 0, 'badge must read pending rows through the real database');
+  assert.deepEqual(historyReads.violations, []);
+  assert.equal(state.unread, 0);
+  assert.deepEqual(state.badges, { notifications: 0, approval: eligibleCount });
+});
+
+function insertPendingBatch(db, options) {
+  const {
+    requestPrefix,
+    count,
+    operatorKey,
+    deviceId = CONNECTION_DEVICE_ID,
+    attemptPrefix = '00000000-0000-4000-8000-',
+  } = options;
+  const issuedBase = START - 20_000;
+  db.prepare(`
+    WITH RECURSIVE seq(i) AS (
+      SELECT 0
+      UNION ALL
+      SELECT i + 1 FROM seq WHERE i < ?
+    )
+    INSERT INTO console_connection_request (
+      organization_id, request_id, device_id, binding, generation, mode, client,
+      attempt_id, operator_key, session_revision_hash, state, consent_state,
+      approval_state, approver_key, issued_at, expires_at, updated_at, consent_at,
+      consent_sequence, consent_policy_version, consent_binding, consent_generation,
+      approval_at, opened_at, opened_by_key, ended_at, reason
+    )
+    SELECT
+      ?, ? || printf('%05d', i), ?, ?, 1, 'desktop', 'app',
+      ? || printf('%012d', i), ?, ?, 'pending', 'none',
+      'pending', NULL, ? + i, ?, ? + i, NULL,
+      NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+    FROM seq
+  `).run(
+    count - 1,
+    ORG_A.id, requestPrefix, deviceId, CONNECTION_BINDING,
+    attemptPrefix, operatorKey, CONNECTION_SESSION_HASH,
+    issuedBase, START + 120_000, issuedBase,
+  );
+}
+
+function fingerprintRows(db, sql) {
+  const rows = db.prepare(sql).all();
+  return {
+    rows: rows.length,
+    digest: createHash('sha256').update(JSON.stringify(rows)).digest('hex'),
+  };
+}
+
+test('production approval badge finds one independent pending request after 10,000 own requests', t => {
+  isolateEnv(t);
+  const store = makeStore(t);
+  initializeConnectionSchema(store.db);
+  store.db.exec('BEGIN');
+  try {
+    insertPendingBatch(store.db, {
+      requestPrefix: 'own-',
+      count: 10_000,
+      operatorKey: ADMIN_KEY,
+    });
+    insertConnectionRequest(store.db, {
+      requestId: 'zz-eligible-10001',
+      operatorKey: VIEWER_KEY,
+      attemptId: '22222222-2222-4222-8222-222222222222',
+      issuedAt: START - 1_000,
+      expiresAt: START + 120_000,
+      updatedAt: START,
+    });
+    store.db.exec('COMMIT');
+  } catch (error) {
+    store.db.exec('ROLLBACK');
+    throw error;
+  }
+  const ctx = ctxFor({ db: store.db, member: ADMIN, actorKey: ADMIN_KEY });
+  stubConsoleDevice(ctx);
+  const state = shell(ctx, 'shell.read', {});
+  assert.equal(state.unread, 0);
+  assert.deepEqual(state.badges, { notifications: 0, approval: 1 });
+});
+
+test('production approval badge skips 10,000 suspended requests and leaves decisions and audit untouched', t => {
+  isolateEnv(t);
+  const store = makeStore(t);
+  initializeConnectionSchema(store.db);
+  const suspendedDeviceId = 'device-suspended';
+  store.db.exec('BEGIN');
+  try {
+    insertPendingBatch(store.db, {
+      requestPrefix: 'suspended-',
+      count: 10_000,
+      operatorKey: VIEWER_KEY,
+      deviceId: suspendedDeviceId,
+      attemptPrefix: '00000000-0000-4000-9000-',
+    });
+    insertConnectionRequest(store.db, {
+      requestId: 'zz-eligible-10001',
+      operatorKey: VIEWER_KEY,
+      attemptId: '33333333-3333-4333-8333-333333333333',
+      issuedAt: START - 1_000,
+      expiresAt: START + 120_000,
+      updatedAt: START,
+    });
+    store.db.exec('COMMIT');
+  } catch (error) {
+    store.db.exec('ROLLBACK');
+    throw error;
+  }
+  const decisionsBefore = fingerprintRows(
+    store.db, 'SELECT * FROM console_connection_request ORDER BY request_id',
+  );
+  const auditBefore = fingerprintRows(store.db, 'SELECT * FROM console_audit ORDER BY id');
+  const ctx = ctxFor({ db: store.db, member: ADMIN, actorKey: ADMIN_KEY });
+  const activeDevice = stubConsoleDevice(ctx);
+  const suspendedDevice = { ...activeDevice, id: suspendedDeviceId, suspended: true };
+  const lookup = ctx.registry.consoleDevice;
+  ctx.registry.consoleDevice = (member, id) => {
+    if (id !== suspendedDevice.id) return lookup(member, id);
+    assert.equal(member, ctx.member);
+    return suspendedDevice;
+  };
+  const state = shell(ctx, 'shell.read', {});
+  assert.equal(state.unread, 0);
+  assert.deepEqual(state.badges, { notifications: 0, approval: 1 });
+  assert.deepEqual(
+    fingerprintRows(store.db, 'SELECT * FROM console_connection_request ORDER BY request_id'),
+    decisionsBefore,
+  );
+  assert.deepEqual(
+    fingerprintRows(store.db, 'SELECT * FROM console_audit ORDER BY id'),
+    auditBefore,
+  );
 });

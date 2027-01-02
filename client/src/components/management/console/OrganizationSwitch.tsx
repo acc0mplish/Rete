@@ -344,13 +344,12 @@ export function OrganizationSwitch({
     })();
 
     return () => {
-      const switchingInFlight = busyRef.current;
-      if (!switchingInFlight && generationRef.current === generation) generationRef.current += 1;
+      // Session change or unmount invalidates every in-flight switch, including
+      // one awaiting server logout, so stale work can never navigate or set state.
+      generationRef.current += 1;
       controller.abort();
-      if (!switchingInFlight) {
-        selectControllerRef.current?.abort();
-        selectControllerRef.current = null;
-      }
+      selectControllerRef.current?.abort();
+      selectControllerRef.current = null;
     };
   }, [api, organization.id, sessionRevision]);
 
@@ -409,6 +408,35 @@ export function OrganizationSwitch({
     };
   }, [closePopover, open]);
 
+  useEffect(() => {
+    if (!switching) return;
+    const focusDialog = () => {
+      const popover = popoverRef.current;
+      if (popover === null || !busyRef.current) return;
+      const active = document.activeElement;
+      if (active instanceof Node && popover.contains(active)) return;
+      popover.focus({ preventScroll: true });
+    };
+    // The confirm button becomes disabled while busy, so move focus off it
+    // and onto the dialog itself (which stays focusable via tabIndex={-1}).
+    popoverRef.current?.focus({ preventScroll: true });
+    const onFocusIn = (event: FocusEvent) => {
+      const popover = popoverRef.current;
+      if (popover === null || !busyRef.current) return;
+      if (event.target instanceof Node && popover.contains(event.target)) return;
+      popover.focus({ preventScroll: true });
+    };
+    const onFocusOut = () => {
+      queueMicrotask(focusDialog);
+    };
+    document.addEventListener("focusin", onFocusIn, true);
+    document.addEventListener("focusout", onFocusOut, true);
+    return () => {
+      document.removeEventListener("focusin", onFocusIn, true);
+      document.removeEventListener("focusout", onFocusOut, true);
+    };
+  }, [switching]);
+
   const togglePopover = () => {
     if (busyRef.current || list.kind !== "ready") return;
     if (open) {
@@ -447,9 +475,11 @@ export function OrganizationSwitch({
     setSwitchError(null);
     const controller = new AbortController();
     selectControllerRef.current = controller;
+    const live = () =>
+      generationRef.current === generation && !controller.signal.aborted;
 
     const fail = (message: string) => {
-      if (generationRef.current !== generation) return;
+      if (!live()) return;
       busyRef.current = false;
       setSwitching(false);
       onSwitchingChangeRef.current?.(false);
@@ -466,11 +496,7 @@ export function OrganizationSwitch({
           controller.signal,
         );
       } catch (error) {
-        if (
-          controller.signal.aborted ||
-          generationRef.current !== generation ||
-          isAbortError(error)
-        ) {
+        if (!live() || isAbortError(error)) {
           return;
         }
         fail(
@@ -485,7 +511,7 @@ export function OrganizationSwitch({
         return;
       }
 
-      if (controller.signal.aborted || generationRef.current !== generation) {
+      if (!live()) {
         return;
       }
       const destination = revalidateDestination(raw, selected);
@@ -499,7 +525,10 @@ export function OrganizationSwitch({
       }
 
       const loggedOut = await requestServerLogout(revision);
-      if (generationRef.current !== generation) return;
+      // The logout settled after an unmount or session change: never navigate
+      // from the stale attempt. In an active, unchanged session this still
+      // performs the single verified navigate to the chosen console login.
+      if (!live()) return;
       if (!loggedOut) {
         fail(
           ko
@@ -572,6 +601,7 @@ export function OrganizationSwitch({
               role="dialog"
               aria-labelledby={titleId}
               aria-busy={switching}
+              tabIndex={-1}
             >
               <div className="rc-org-switch__header">
                 <h2 id={titleId} className="rc-org-switch__title">

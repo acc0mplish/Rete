@@ -42,6 +42,11 @@ function parseHosts(value: unknown): TerminalHost[] | null {
   return hosts;
 }
 
+function isStaleAccessCode(code: string): boolean {
+  const compact = code.toLowerCase().replace(/[^a-z0-9]/g, "");
+  return compact.includes("stale") && (compact.includes("session") || compact.includes("scope"));
+}
+
 function errorKind(error: unknown): ErrorKind | "unsupported" {
   let status = 0;
   let code = "";
@@ -58,6 +63,7 @@ function errorKind(error: unknown): ErrorKind | "unsupported" {
   if (status === 503) return "unavailable";
   if (status === 404 || status === 405 || status === 501) return "unsupported";
   const lower = code.toLowerCase();
+  if (isStaleAccessCode(code)) return "auth";
   if (["unknown", "unsupported", "not_found", "not-found", "unimplemented"].some(part => lower.includes(part))) return "unsupported";
   if (["scope", "forbidden", "unauthorized", "permission", "access_denied"].some(part => lower.includes(part))) return "auth";
   return status === 400 || status === 502 ? "unexpected" : "network";
@@ -235,7 +241,7 @@ export function TerminalWorkspace({ session, ko }: TerminalWorkspaceProps) {
     return 2;
   }
   function onPaneKeyDown(event: KeyboardEvent<HTMLDivElement>, index: number) {
-    if (event.target !== event.currentTarget || locked) return;
+    if (event.target !== event.currentTarget || locked || index >= layout) return;
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
       setActive(index);
@@ -293,6 +299,7 @@ export function TerminalWorkspace({ session, ko }: TerminalWorkspaceProps) {
   const hostGroups = [...groupMap.values()].sort((a, b) => a.site.localeCompare(b.site) || (a.group ?? "").localeCompare(b.group ?? ""));
   const starredHosts = visibleHosts.filter(host => stars.has(host.id));
   const activePane = panes[active] ?? null;
+  const hiddenAssignedCount = panes.reduce((count, pane, index) => count + (index >= layout && pane !== null ? 1 : 0), 0);
   const eligibleCount = hosts?.length ?? 0;
   const listReady = listState === "ready" && error === null && hosts !== null;
   const countLabel = listReady ? String(eligibleCount) : "—";
@@ -396,32 +403,41 @@ export function TerminalWorkspace({ session, ko }: TerminalWorkspaceProps) {
                 <button type="button" data-testid="terminal-retry" disabled={refreshing} onClick={() => { void fetchHosts(hosts === null); }}>{text(ko, "Try again", "다시 시도")}</button>
               </div>
             )}
+            {hiddenAssignedCount > 0 && (
+              <p className="rc-term__control-reason" role="status" data-testid="terminal-hidden-panes">
+                {text(ko, `${hiddenAssignedCount} assigned pane${hiddenAssignedCount === 1 ? "" : "s"} hidden by the current split layout. Choose a larger split to view.`, `현재 분할 레이아웃에서 할당된 창 ${hiddenAssignedCount}개가 숨겨져 있습니다. 더 큰 분할을 선택하세요.`)}
+              </p>
+            )}
             <div className="rc-term__grid" data-layout={layout} role="group" aria-label={text(ko, "Handoff panes", "인계 창")}>
-              {panes.slice(0, layout).map((pane, index) => (
-                <div key={index} className="rc-term__pane" data-testid={`terminal-pane-${index}`} data-active={index === active ? "true" : "false"} data-empty={pane === null ? "true" : "false"} role="group" aria-label={pane !== null ? text(ko, `Pane ${index + 1}: ${pane.name}`, `${index + 1}번 창: ${pane.name}`) : text(ko, `Pane ${index + 1}: empty`, `${index + 1}번 창: 비어 있음`)} tabIndex={locked ? -1 : 0} ref={element => { paneRefs.current[index] = element; }} onPointerDown={() => { if (!locked) setActive(index); }} onKeyDown={event => onPaneKeyDown(event, index)}>
-                  <header className="rc-term__pane-head">
-                    <div className="rc-term__pane-title">
-                      <span className="rc-term__pane-index" aria-hidden="true">{index + 1}</span>
-                      {pane !== null ? (<>
-                        <strong className="rc-term__pane-host">{pane.name}</strong><span className="rc-term__pane-gen">v{pane.generation}</span>
-                        <span className="rc-term__pane-status">{text(ko, "Handoff only", "인계 전용")}</span>
-                      </>) : <span className="rc-term__pane-empty">{text(ko, "No host assigned", "할당된 호스트 없음")}</span>}
-                    </div>
-                    <div className="rc-term__pane-actions">
-                      <button type="button" className="rc-term__pane-btn" data-testid={`terminal-pane-hosts-${index}`} disabled={locked} aria-label={text(ko, `Go to host list from pane ${index + 1}`, `${index + 1}번 창에서 호스트 목록으로`)} onClick={() => focusHostList(index)}>{text(ko, "Hosts", "호스트")}</button>
-                      {pane !== null && <button type="button" className="rc-term__pane-btn" data-testid={`terminal-pane-close-${index}`} disabled={locked} aria-label={text(ko, `Close pane ${index + 1}`, `${index + 1}번 창 닫기`)} onClick={() => clearPane(index)}>{text(ko, "Close", "닫기")}</button>}
-                    </div>
-                  </header>
-                  {pane !== null ? (
-                    <div className="rc-term__pane-body">
-                      <p className="rc-term__pane-meta">{pane.site}{pane.group !== null ? ` · ${pane.group}` : ""} · {text(ko, "Not connected — not a live session", "연결 전 — 실시간 세션 아님")}</p>
-                      <ConnectionPanel key={`${pane.id}:${pane.generation}`} session={session} row={{ id: pane.id }} admin={admin} ko={ko} terminalOnly expectedGeneration={pane.generation} onPermissionDenied={denyAccess} />
-                    </div>
-                  ) : (
-                    <div className="rc-term__pane-body rc-term__pane-body--empty"><p>{emptyPaneNote}</p></div>
-                  )}
-                </div>
-              ))}
+              {panes.map((pane, index) => {
+                const offLayout = index >= layout;
+                if (offLayout && pane === null) return null;
+                return (
+                  <div key={index} className="rc-term__pane" data-testid={`terminal-pane-${index}`} data-active={!offLayout && index === active ? "true" : "false"} data-empty={pane === null ? "true" : "false"} role="group" aria-label={pane !== null ? text(ko, `Pane ${index + 1}: ${pane.name}`, `${index + 1}번 창: ${pane.name}`) : text(ko, `Pane ${index + 1}: empty`, `${index + 1}번 창: 비어 있음`)} hidden={offLayout || undefined} aria-hidden={offLayout || undefined} inert={offLayout || undefined} style={offLayout ? { display: "none" } : undefined} tabIndex={locked || offLayout ? -1 : 0} ref={element => { paneRefs.current[index] = offLayout ? null : element; }} onPointerDown={() => { if (!locked && !offLayout) setActive(index); }} onKeyDown={event => onPaneKeyDown(event, index)}>
+                    <header className="rc-term__pane-head">
+                      <div className="rc-term__pane-title">
+                        <span className="rc-term__pane-index" aria-hidden="true">{index + 1}</span>
+                        {pane !== null ? (<>
+                          <strong className="rc-term__pane-host">{pane.name}</strong><span className="rc-term__pane-gen">v{pane.generation}</span>
+                          <span className="rc-term__pane-status">{text(ko, "Handoff only", "인계 전용")}</span>
+                        </>) : <span className="rc-term__pane-empty">{text(ko, "No host assigned", "할당된 호스트 없음")}</span>}
+                      </div>
+                      <div className="rc-term__pane-actions">
+                        <button type="button" className="rc-term__pane-btn" data-testid={`terminal-pane-hosts-${index}`} disabled={locked} aria-label={text(ko, `Go to host list from pane ${index + 1}`, `${index + 1}번 창에서 호스트 목록으로`)} onClick={() => focusHostList(index)}>{text(ko, "Hosts", "호스트")}</button>
+                        {pane !== null && <button type="button" className="rc-term__pane-btn" data-testid={`terminal-pane-close-${index}`} disabled={locked} aria-label={text(ko, `Close pane ${index + 1}`, `${index + 1}번 창 닫기`)} onClick={() => clearPane(index)}>{text(ko, "Close", "닫기")}</button>}
+                      </div>
+                    </header>
+                    {pane !== null ? (
+                      <div className="rc-term__pane-body">
+                        <p className="rc-term__pane-meta">{pane.site}{pane.group !== null ? ` · ${pane.group}` : ""} · {text(ko, "Not connected — not a live session", "연결 전 — 실시간 세션 아님")}</p>
+                        <ConnectionPanel key={`${pane.id}:${pane.generation}`} session={session} row={{ id: pane.id }} admin={admin} ko={ko} terminalOnly expectedGeneration={pane.generation} onPermissionDenied={denyAccess} />
+                      </div>
+                    ) : (
+                      <div className="rc-term__pane-body rc-term__pane-body--empty"><p>{emptyPaneNote}</p></div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>

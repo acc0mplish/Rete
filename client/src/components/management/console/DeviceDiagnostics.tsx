@@ -18,6 +18,9 @@ export interface TelemetryHistoryItem {
   readonly event: string;
   readonly version: number | null;
   readonly changedKeys: readonly string[];
+  readonly changedPermissions?: readonly PermissionKey[];
+  readonly requestedVersion?: number | null;
+  readonly appliedVersion?: number | null;
 }
 
 export interface Telemetry {
@@ -48,6 +51,8 @@ export const PERMISSION_KEYS: readonly PermissionKey[] = [
   "privacy",
   "requireOtp",
 ];
+
+const PERMISSION_KEY_SET: ReadonlySet<string> = new Set(PERMISSION_KEYS);
 
 export const INITIAL_POLICY_DRAFT: Readonly<Record<PermissionKey, boolean>> = {
   desktop: false,
@@ -106,6 +111,9 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 const isFiniteNumber = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value);
 
+const isVersionNumber = (value: unknown): value is number =>
+  isFiniteNumber(value) && Number.isSafeInteger(value) && value >= 0;
+
 export function parseTelemetry(raw: unknown, expectedId: string): Telemetry | null {
   if (!isObject(raw)) return null;
   if (typeof raw.id !== "string" || raw.id !== expectedId) return null;
@@ -160,7 +168,21 @@ export function parseTelemetry(raw: unknown, expectedId: string): Telemetry | nu
           : Array.isArray(item.keys) ? item.keys
             : [];
       const changedKeys = changedRaw.filter((key): key is string => typeof key === "string");
-      history.push({ at: item.at, event: item.event, version: itemVersion, changedKeys });
+      const changedPermissionsRaw: readonly unknown[] = Array.isArray(item.changedPermissions) ? item.changedPermissions : [];
+      const changedPermissions = changedPermissionsRaw.filter(
+        (key): key is PermissionKey => typeof key === "string" && PERMISSION_KEY_SET.has(key),
+      );
+      const requestedVersion = isVersionNumber(item.requestedVersion) ? item.requestedVersion : null;
+      const appliedVersion = isVersionNumber(item.appliedVersion) ? item.appliedVersion : null;
+      history.push({
+        at: item.at,
+        event: item.event,
+        version: itemVersion,
+        changedKeys,
+        changedPermissions,
+        requestedVersion,
+        appliedVersion,
+      });
     }
   }
 
@@ -985,6 +1007,11 @@ export interface HistoryEntry {
   readonly sequence: number | null;
   readonly version: string | null;
   readonly os: string | null;
+  readonly event?: string | null;
+  readonly changedKeys?: readonly string[];
+  readonly changedPermissions?: readonly PermissionKey[];
+  readonly requestedVersion?: number | null;
+  readonly appliedVersion?: number | null;
 }
 
 function entryFromIso(rawValue: unknown): { readonly at: number | null; readonly rawTime: string | null } {
@@ -1054,20 +1081,28 @@ export function collectHistory(record: DeviceRecord, telemetry: Telemetry | null
 
   if (telemetry) {
     telemetry.history.forEach((item, index) => {
-      const changed = item.changedKeys.length > 0
-        ? ` [${item.changedKeys.map((key) => redactSecrets(key)).join(", ")}]`
+      const event = redactSecrets(item.event);
+      const changedKeys = (item.changedKeys ?? []).map((key) => redactSecrets(key));
+      const changedPermissions = (item.changedPermissions ?? []).filter((key) => PERMISSION_KEY_SET.has(key));
+      const changed = changedKeys.length > 0
+        ? ` [${changedKeys.join(", ")}]`
         : "";
       entries.push({
         key: `telemetry:${index}:${item.at}`,
         at: item.at,
         rawTime: null,
         source: "telemetry",
-        text: `${redactSecrets(item.event)}${changed}`,
+        text: `${event}${changed}`,
         action: null,
         actor: null,
         sequence: null,
-        version: item.version === null ? null : String(item.version),
+        version: item.version === null || item.version === undefined ? null : String(item.version),
         os: null,
+        event,
+        changedKeys,
+        changedPermissions,
+        requestedVersion: item.requestedVersion ?? null,
+        appliedVersion: item.appliedVersion ?? null,
       });
     });
   }
@@ -1090,6 +1125,21 @@ function historyOsLabel(value: string, ko: boolean): string {
   return value.trim() ? redactSecrets(value.trim()) : l("Unknown OS", "알 수 없는 OS");
 }
 
+const HISTORY_SOURCES: readonly HistorySource[] = ["record", "reportControl", "recentReports", "telemetry"];
+
+interface HistoryFilterOption {
+  readonly value: string;
+  readonly label: string;
+  readonly matches: (entry: HistoryEntry) => boolean;
+}
+
+export interface HistorySelection {
+  readonly scopeKey: string;
+  readonly deviceId: string | null;
+  readonly generation: number | null;
+  readonly value: string;
+}
+
 function historySourceLabel(source: HistorySource, ko: boolean): string {
   const l = (en: string, kor: string) => (ko ? kor : en);
   switch (source) {
@@ -1098,6 +1148,24 @@ function historySourceLabel(source: HistorySource, ko: boolean): string {
     case "recentReports": return l("Accepted report", "수신된 보고");
     case "telemetry": return l("Host telemetry", "호스트 진단");
   }
+}
+
+function historyEventLabel(event: string, ko: boolean): string | null {
+  switch (event) {
+    case "permissions-requested":
+      return ko ? "권한 요청됨" : "Permissions requested";
+    case "version-applied":
+      return ko ? "버전 적용됨" : "Version applied";
+    default:
+      return null;
+  }
+}
+
+function historyPermissionList(keys: readonly PermissionKey[], ko: boolean): string {
+  return keys.map((key) => {
+    const label = PERMISSION_LABELS[key];
+    return `${ko ? label.ko : label.en} (${key})`;
+  }).join(", ");
 }
 
 function historyTimeLabel(entry: HistoryEntry, ko: boolean): string {
@@ -1135,9 +1203,38 @@ function HistoryItem({ entry, ko }: { readonly entry: HistoryEntry; readonly ko:
       extra = parts.length > 0 ? parts.join(" · ") : null;
       break;
     }
-    case "telemetry":
-      title = entry.text || l("(No event text)", "(이벤트 내용 없음)");
+    case "telemetry": {
+      const rawEvent = entry.event ?? null;
+      const localizedEvent = rawEvent !== null ? historyEventLabel(rawEvent, ko) : null;
+      const fallbackText = redactSecrets(entry.text || rawEvent || "");
+      title = localizedEvent ?? (fallbackText || l("(No event text)", "(이벤트 내용 없음)"));
+      const legacyChanged = entry.changedKeys ?? [];
+      const changedPermissions = entry.changedPermissions ?? [];
+      const legacyInTitle = rawEvent !== null && localizedEvent === null && legacyChanged.length > 0;
+      const details: string[] = [];
+      const requestedVersion = entry.requestedVersion ?? null;
+      const appliedVersion = entry.appliedVersion ?? null;
+      if (requestedVersion !== null) {
+        details.push(l(`Requested version v${requestedVersion}`, `요청 버전 v${requestedVersion}`));
+      }
+      if (appliedVersion !== null) {
+        details.push(l(`Applied version v${appliedVersion}`, `적용 버전 v${appliedVersion}`));
+      }
+      if (requestedVersion === null && appliedVersion === null && entry.version) {
+        const version = redactSecrets(entry.version);
+        details.push(l(`Version ${version}`, `버전 ${version}`));
+      }
+      if (changedPermissions.length > 0) {
+        details.push(l(
+          `Changed permissions: ${historyPermissionList(changedPermissions, false)}`,
+          `변경된 권한: ${historyPermissionList(changedPermissions, true)}`,
+        ));
+      } else if (legacyChanged.length > 0 && !legacyInTitle) {
+        details.push(`[${legacyChanged.map((key) => redactSecrets(key)).join(", ")}]`);
+      }
+      extra = details.length > 0 ? details.join(" · ") : null;
       break;
+    }
   }
   const dateTime = isoTime(entry.at);
   return (
@@ -1152,16 +1249,92 @@ function HistoryItem({ entry, ko }: { readonly entry: HistoryEntry; readonly ko:
   );
 }
 
-export function HistoryList({ record, telemetry, telemetryLoading, telemetryError, ko }: {
+export function HistoryList({ record, telemetry, telemetryLoading, telemetryError, ko, scopeKey = "", selection, onSelectionChange }: {
   readonly record: DeviceRecord;
   readonly telemetry: Telemetry | null;
   readonly telemetryLoading: boolean;
   readonly telemetryError: DiagnosticsError | null;
   readonly ko: boolean;
+  readonly scopeKey?: string;
+  readonly selection?: HistorySelection | null;
+  readonly onSelectionChange?: (next: HistorySelection) => void;
 }) {
   const l = (en: string, kor: string) => (ko ? kor : en);
+  const filterId = useId();
   const entries = collectHistory(record, telemetry);
   const recordMissing = record.history.kind === "missing";
+  const [localSelection, setLocalSelection] = useState<HistorySelection | null>(null);
+  const controlled = selection !== undefined;
+  const activeSelection: HistorySelection | null = controlled ? selection ?? null : localSelection;
+
+  const presentSources = new Set<HistorySource>();
+  const presentEvents = new Set<string>();
+  for (const entry of entries) {
+    presentSources.add(entry.source);
+    if (entry.source === "telemetry" && typeof entry.event === "string" && entry.event.trim().length > 0) {
+      presentEvents.add(entry.event);
+    }
+  }
+  const allOption: HistoryFilterOption = { value: "all", label: l("All", "전체"), matches: () => true };
+  const options: readonly HistoryFilterOption[] = [
+    allOption,
+    ...HISTORY_SOURCES.filter((source) => presentSources.has(source)).map((source): HistoryFilterOption => ({
+      value: `source:${source}`,
+      label: historySourceLabel(source, ko),
+      matches: (entry) => entry.source === source,
+    })),
+    ...[...presentEvents].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).map((event): HistoryFilterOption => ({
+      value: `event:${event}`,
+      label: historyEventLabel(event, ko) ?? redactSecrets(event.trim()),
+      matches: (entry) => entry.source === "telemetry" && entry.event === event,
+    })),
+  ];
+  const scopedSelection: HistorySelection = activeSelection !== null && activeSelection.scopeKey === scopeKey
+    ? activeSelection
+    : { scopeKey, deviceId: null, generation: null, value: allOption.value };
+  const boundaryChanged = telemetry !== null
+    && scopedSelection.deviceId !== null
+    && (scopedSelection.deviceId !== telemetry.id || scopedSelection.generation !== telemetry.generation);
+  const nextDeviceId = telemetry !== null ? telemetry.id : scopedSelection.deviceId;
+  const nextGeneration = telemetry !== null ? telemetry.generation : scopedSelection.generation;
+  const candidateValue = boundaryChanged ? allOption.value : scopedSelection.value;
+  const candidatePresent = options.some((option) => option.value === candidateValue);
+  const waitingForTelemetry = telemetryLoading || telemetryError !== null;
+  const candidateEvent = candidateValue.startsWith("event:") ? candidateValue.slice("event:".length) : null;
+  const candidateIsTelemetryFilter = candidateEvent !== null || candidateValue === "source:telemetry";
+  const keepPending = candidateValue !== allOption.value
+    && !candidatePresent
+    && waitingForTelemetry
+    && candidateIsTelemetryFilter;
+  const nextStoredValue = candidatePresent || keepPending ? candidateValue : allOption.value;
+  const pendingOption: HistoryFilterOption | null = keepPending
+    ? {
+        value: candidateValue,
+        label: candidateEvent !== null
+          ? historyEventLabel(candidateEvent, ko) ?? redactSecrets(candidateEvent.trim())
+          : historySourceLabel("telemetry", ko),
+        matches: candidateEvent !== null
+          ? (entry: HistoryEntry) => entry.source === "telemetry" && entry.event === candidateEvent
+          : (entry: HistoryEntry) => entry.source === "telemetry",
+      }
+    : null;
+  const visibleOptions = pendingOption ? [...options, pendingOption] : options;
+  const selectedValue = visibleOptions.some((option) => option.value === nextStoredValue)
+    ? nextStoredValue
+    : allOption.value;
+  useEffect(() => {
+    const unchanged = activeSelection !== null
+      && activeSelection.scopeKey === scopeKey
+      && activeSelection.deviceId === nextDeviceId
+      && activeSelection.generation === nextGeneration
+      && activeSelection.value === nextStoredValue;
+    if (unchanged) return;
+    const next: HistorySelection = { scopeKey, deviceId: nextDeviceId, generation: nextGeneration, value: nextStoredValue };
+    if (!controlled) setLocalSelection(next);
+    onSelectionChange?.(next);
+  }, [activeSelection, controlled, onSelectionChange, scopeKey, nextDeviceId, nextGeneration, nextStoredValue]);
+  const activeOption = visibleOptions.find((option) => option.value === selectedValue) ?? allOption;
+  const visibleEntries = entries.filter(activeOption.matches);
 
   let emptyText: string | null = null;
   if (entries.length === 0) {
@@ -1176,13 +1349,45 @@ export function HistoryList({ record, telemetry, telemetryLoading, telemetryErro
   return (
     <section className="rc-section rc-hist-section" aria-label={l("Change history", "변경 이력")}>
       <h3>{l("Change history", "변경 이력")}</h3>
+      {entries.length > 0 && (
+        <div className="rc-hist-filter">
+          <label className="rc-hist-filter-label" htmlFor={filterId}>
+            {l("Filter history", "이력 필터")}
+          </label>
+          <select
+            id={filterId}
+            className="rc-hist-filter-select"
+            value={selectedValue}
+            onChange={(event) => {
+              const next = event.target.value;
+              const nextSelection: HistorySelection = {
+                scopeKey,
+                deviceId: nextDeviceId,
+                generation: nextGeneration,
+                value: visibleOptions.some((option) => option.value === next) ? next : allOption.value,
+              };
+              if (!controlled) setLocalSelection(nextSelection);
+              onSelectionChange?.(nextSelection);
+            }}
+          >
+            {visibleOptions.map((option) => (
+              <option key={option.value} value={option.value}>{option.label}</option>
+            ))}
+          </select>
+        </div>
+      )}
       {recordMissing && entries.length > 0 && (
         <p className="rc-muted rc-hist-note">{l("Device change history is unavailable; showing other available event records.", "기기 변경 이력을 확인할 수 없습니다. 다른 사용 가능한 이벤트 기록을 표시합니다.")}</p>
       )}
       {emptyText && <p className="rc-muted">{emptyText}</p>}
-      {entries.length > 0 && (
+      {entries.length > 0 && visibleEntries.length === 0 && (
+        <p className="rc-muted rc-hist-empty" role="status">
+          {l("No history entries match the selected filter.", "선택한 필터와 일치하는 이력 항목이 없습니다.")}
+        </p>
+      )}
+      {visibleEntries.length > 0 && (
         <ol className="rc-history rc-hist-list">
-          {entries.map((entry) => <HistoryItem key={entry.key} entry={entry} ko={ko} />)}
+          {visibleEntries.map((entry) => <HistoryItem key={entry.key} entry={entry} ko={ko} />)}
         </ol>
       )}
       {telemetryLoading && (

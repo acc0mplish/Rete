@@ -62,6 +62,10 @@ const SESSION_RECONCILE_ACTIONS = new Set([
   'approval.revoke',
   'connection.open',
 ]);
+const APPROVAL_RECONCILE_PROOF_ACTIONS = new Set([
+  'approval.decide',
+  'approval.revoke',
+]);
 // Deterministic system actor derived only from this local constant, never host or session data.
 const SESSION_RECONCILE_ACTOR = createHash('sha256')
   .update('console-system:session-reconcile:v1')
@@ -207,8 +211,13 @@ function terminalMarker(error) {
 }
 
 function commitsTerminal(action, error, trustedConsent = false) {
-  if (!trustedConsent && !TERMINAL_ACTIONS.has(action)) return false;
-  return terminalMarker(error) !== null;
+  if (trustedConsent) return terminalMarker(error) !== null;
+  if (TERMINAL_ACTIONS.has(action)) return terminalMarker(error) !== null;
+  if (action === 'approval.list' && error instanceof RequestError &&
+      error.status === 409 && error.code === 'stale-approval-cursor') {
+    return terminalMarker(error) !== null;
+  }
+  return false;
 }
 
 function deniedErrorCode(error) {
@@ -358,6 +367,14 @@ export function openConsoleGateway({ auth, registry, config, dispatch } = {}) {
     }
   }
 
+  // Strict authoritative validation for approval reconciliation: preserve the
+  // provider's raw result and exceptions so the reconciler can distinguish an
+  // explicit false from an unavailable liveness source.
+  function strictConsoleSessionActive(hash) {
+    if (typeof hash !== 'string' || hash.length === 0) return false;
+    return auth.isConsoleSessionActive(hash);
+  }
+
   // Pure badge inspection: never falls back to the mutating authoritative check.
   function consoleSessionPeek(hash) {
     if (typeof hash !== 'string' || hash.length === 0) return false;
@@ -368,6 +385,23 @@ export function openConsoleGateway({ auth, registry, config, dispatch } = {}) {
       // Fail closed when pure liveness inspection is unavailable.
       return false;
     }
+  }
+
+  // Strict pure inspection for approval workflows: never mutates, and any
+  // unavailable or indeterminate result fails closed as unavailable.
+  function strictConsoleSessionPeek(hash) {
+    if (typeof hash !== 'string' || hash.length === 0) return false;
+    if (typeof auth.peekConsoleSessionActive !== 'function') {
+      throw new RequestError(503, 'unavailable');
+    }
+    let active;
+    try {
+      active = auth.peekConsoleSessionActive(hash);
+    } catch {
+      throw new RequestError(503, 'unavailable');
+    }
+    if (typeof active !== 'boolean') throw new RequestError(503, 'unavailable');
+    return active;
   }
 
   function consoleFilename() {
@@ -547,11 +581,9 @@ export function openConsoleGateway({ auth, registry, config, dispatch } = {}) {
     return ensureDb();
   }
 
-  function reconcileSessionsNow() {
-    if (!sessionLifetime || closed || reconciling) return;
-    const database = reconcileDatabase();
-    if (database === null) return;
-    const at = currentTime();
+  function runSessionReconcile(
+    database, at, strictSessionLiveness, onReconciledTerminal = null,
+  ) {
     const organizationId = config.organization?.id;
     const audit = (event, target, summary) => {
       const auditId = writeAuditRow(database, {
@@ -564,13 +596,32 @@ export function openConsoleGateway({ auth, registry, config, dispatch } = {}) {
       });
       enqueueAuditEvent(database, organizationId, SESSION_RECONCILE_ACTOR, at, event, auditId);
     };
+    const options = {
+      db: database,
+      config,
+      now: at,
+      audit,
+      isActive: strictSessionLiveness === true
+        ? strictConsoleSessionActive
+        : consoleSessionActive,
+    };
+    if (strictSessionLiveness === true) options.strictSessionLiveness = true;
+    if (typeof onReconciledTerminal === 'function') {
+      options.onReconciledTerminal = onReconciledTerminal;
+    }
+    reconcileConnectionSessions(options);
+  }
+
+  function reconcileSessionsNow() {
+    if (!sessionLifetime || closed || reconciling) return;
+    const database = reconcileDatabase();
+    if (database === null) return;
+    const at = currentTime();
     reconciling = true;
     try {
       database.exec('BEGIN IMMEDIATE');
       try {
-        reconcileConnectionSessions({
-          db: database, config, now: at, audit, isActive: consoleSessionActive,
-        });
+        runSessionReconcile(database, at, false);
         database.exec('COMMIT');
       } catch (error) {
         try {
@@ -692,7 +743,14 @@ export function openConsoleGateway({ auth, registry, config, dispatch } = {}) {
       },
     };
     if (options.accessAuditProjection === true) context.accessAuditProjection = true;
-    if (sessionLifetime) context.isConsoleSessionActive = consoleSessionPeek;
+    if (options.reconciliationTerminal !== undefined) {
+      context.reconciliationTerminal = options.reconciliationTerminal;
+    }
+    if (sessionLifetime) {
+      context.isConsoleSessionActive = options.strictSessionLiveness === true
+        ? strictConsoleSessionPeek
+        : consoleSessionPeek;
+    }
     return context;
   }
 
@@ -772,7 +830,18 @@ export function openConsoleGateway({ auth, registry, config, dispatch } = {}) {
     }
     requireSameAccess(before, after);
     const { action, payload } = parseConsoleBody(body);
-    if (sessionLifetime && SESSION_RECONCILE_ACTIONS.has(action)) {
+    const paginatedApprovalList = action === 'approval.list' &&
+      (Object.hasOwn(payload, 'after') || Object.hasOwn(payload, 'historyAfter'));
+    const strictApprovalLiveness = sessionLifetime && realDefaultDispatch &&
+      action.startsWith('approval.');
+    if (strictApprovalLiveness &&
+        typeof auth.peekConsoleSessionActive !== 'function') {
+      throw new RequestError(503, 'unavailable');
+    }
+    const deferredApprovalReconcile = strictApprovalLiveness &&
+      SESSION_RECONCILE_ACTIONS.has(action) && !paginatedApprovalList;
+    if (sessionLifetime && SESSION_RECONCILE_ACTIONS.has(action) &&
+        !paginatedApprovalList && !deferredApprovalReconcile) {
       reconcileBeforeAction();
     }
 
@@ -818,6 +887,8 @@ export function openConsoleGateway({ auth, registry, config, dispatch } = {}) {
 
     let auditAt = null;
     let result;
+    let approvalReconcileAttempted = false;
+    let approvalPendingBefore = false;
     try {
       result = transact(database => {
         auditAt = currentTime();
@@ -829,10 +900,48 @@ export function openConsoleGateway({ auth, registry, config, dispatch } = {}) {
         const stepUp = captureStepUp(auth, req);
         const at = currentTime();
         auditAt = at;
-        const ctx = buildContext(database, access, at, stepUp);
+        let reconciliationTerminal = null;
+        if (deferredApprovalReconcile) {
+          approvalPendingBefore = pendingInvalidation;
+          pendingInvalidation = false;
+          approvalReconcileAttempted = true;
+          const requestedId = APPROVAL_RECONCILE_PROOF_ACTIONS.has(action) &&
+            typeof payload.requestId === 'string'
+            ? payload.requestId
+            : null;
+          let proof = null;
+          const onReconciledTerminal = requestedId === null
+            ? null
+            : (requestId, state) => {
+                if (requestId !== requestedId || proof !== null) return;
+                if (state !== 'expired' && state !== 'revoked') return;
+                proof = Object.freeze({ requestId, state });
+              };
+          const wasReconciling = reconciling;
+          reconciling = true;
+          try {
+            runSessionReconcile(database, at, true, onReconciledTerminal);
+          } finally {
+            reconciling = wasReconciling;
+          }
+          if (proof !== null && proof.requestId === payload.requestId) {
+            reconciliationTerminal = proof;
+          }
+        }
+        const ctx = buildContext(database, access, at, stepUp, {
+          strictSessionLiveness: strictApprovalLiveness,
+          ...(reconciliationTerminal !== null
+            ? { reconciliationTerminal }
+            : {}),
+        });
         return dispatchConsole(ctx, action, payload);
       }, error => commitsTerminal(action, error));
     } catch (error) {
+      if (approvalReconcileAttempted && approvalPendingBefore &&
+          !pendingInvalidation && !commitsTerminal(action, error)) {
+        pendingInvalidation = true;
+        scheduleSessionReconciliation();
+      }
       if (auditAt !== null) recordDeniedAudit(after, action, auditAt, error);
       throw error;
     }

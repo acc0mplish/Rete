@@ -12,6 +12,7 @@ import {
   RiskCard,
   parseTelemetry,
   type DiagnosticsError,
+  type HistorySelection,
   type PermissionKey,
   type PermissionNotice,
   type PermissionPending,
@@ -75,6 +76,18 @@ const classifyTelemetryError = (caught: unknown): DiagnosticsError => {
   return { kind: "http", status };
 };
 
+const isAccessLost = (caught: unknown): boolean => {
+  const status = telemetryStatus(caught);
+  if (status === 401 || status === 403) return true;
+  if (status !== 409) return false;
+  const code = caught instanceof ConsoleError
+    ? caught.code
+    : typeof caught === "object" && caught !== null && "code" in caught
+      ? (caught as { code?: unknown }).code
+      : undefined;
+  return typeof code === "string" && /^stale[-_]?(session|scope)$/i.test(code);
+};
+
 export function Inspector({ session, inventory, ko, onRefresh, admin, row, onClose, onChanged }: {
   session: ManagementSession; inventory: Inventory<LiveInventoryRequest>; ko: boolean; onRefresh: () => void; admin: boolean;
   row: DeviceRow; onClose: () => void; onChanged: (conflict?: boolean) => void;
@@ -105,10 +118,15 @@ export function Inspector({ session, inventory, ko, onRefresh, admin, row, onClo
   const scopeKey = `${row.id}|${session.organization.id}|${session.principal.id}|${session.scopeRevision}`;
   const scopeKeyRef = useRef(scopeKey);
   scopeKeyRef.current = scopeKey;
+  const [historySelection, setHistorySelection] = useState<HistorySelection | null>(null);
 
   useLayoutEffect(() => {
     onRefreshRef.current = onRefresh;
   });
+
+  useLayoutEffect(() => {
+    setHistorySelection(null);
+  }, [scopeKey]);
 
   useLayoutEffect(() => {
     if (blockedRow.current === row.id) return;
@@ -120,7 +138,7 @@ export function Inspector({ session, inventory, ko, onRefresh, admin, row, onClo
     inventory.getDevice(row.id, { scopeRevision, signal: controller.signal }).then((res) => {
       if (controller.signal.aborted || current !== seq.current) return;
       if (!res.ok) {
-        setRecord(null); setLoading(false);
+        setRecord(null); setLoading(false); setHistorySelection(null);
         const status = res.error.status;
         if (status === 401) {
           blockedRow.current = row.id;
@@ -137,14 +155,14 @@ export function Inspector({ session, inventory, ko, onRefresh, admin, row, onClo
       }
       if (res.data.scopeRevision !== scopeRevision || res.data.device.id !== row.id) {
         blockedRow.current = row.id;
-        setRecord(null); setError({ kind: "stale" }); setLoading(false);
+        setRecord(null); setError({ kind: "stale" }); setLoading(false); setHistorySelection(null);
         onRefreshRef.current();
         return;
       }
       setRecord(res.data.device); setLoading(false);
     }).catch(() => {
       if (controller.signal.aborted || current !== seq.current) return;
-      setRecord(null);
+      setRecord(null); setHistorySelection(null);
       setError({ kind: "network" }); setLoading(false);
     });
     return () => { controller.abort(); };
@@ -184,6 +202,7 @@ export function Inspector({ session, inventory, ko, onRefresh, admin, row, onClo
         setTelemetryLoading(false);
       } catch (caught: unknown) {
         if (controller.signal.aborted || current !== telemetrySeq.current || scopeKeyRef.current !== requestedScope) return;
+        if (isAccessLost(caught)) setHistorySelection(null);
         setTelemetry(null);
         setTelemetryError(classifyTelemetryError(caught));
         setTelemetryLoading(false);
@@ -250,19 +269,22 @@ export function Inspector({ session, inventory, ko, onRefresh, admin, row, onClo
     } catch (caught: unknown) {
       if (controller.signal.aborted || current !== permSeq.current || scopeKeyRef.current !== requestedScope) return;
       const status = telemetryStatus(caught);
-      if (status === 409) {
+      if (isAccessLost(caught)) {
+        telemetrySeq.current += 1;
+        setTelemetry(null);
+        setTelemetryLoading(false);
+        setTelemetryError(classifyTelemetryError(caught));
+        setHistorySelection(null);
+        setPermissionPending(null);
+        setPermissionSaving(false);
+        setPermissionNotice(status === 401 ? { kind: "unauthorized" } : status === 403 ? { kind: "forbidden" } : { kind: "conflict" });
+      } else if (status === 409) {
         setPermissionPending(null);
         setPermissionNotice({ kind: "conflict" });
         setTelemetryNonce((value) => value + 1);
       } else if (status === 404 || status === 405 || status === 501) {
         setPermissionPending(null);
         setPermissionNotice({ kind: "unsupported" });
-      } else if (status === 403) {
-        setPermissionPending(null);
-        setPermissionNotice({ kind: "forbidden" });
-      } else if (status === 401) {
-        setPermissionPending(null);
-        setPermissionNotice({ kind: "unauthorized" });
       } else {
         setPermissionNotice({ kind: "error", status });
       }
@@ -381,7 +403,16 @@ export function Inspector({ session, inventory, ko, onRefresh, admin, row, onClo
           </>
         )}
         {!loading && record && tab === "history" && (
-          <HistoryList record={record} telemetry={telemetry} telemetryLoading={telemetryLoading} telemetryError={telemetryError} ko={ko} />
+          <HistoryList
+            record={record}
+            telemetry={telemetry}
+            telemetryLoading={telemetryLoading}
+            telemetryError={telemetryError}
+            ko={ko}
+            scopeKey={scopeKey}
+            selection={historySelection}
+            onSelectionChange={setHistorySelection}
+          />
         )}
         {!loading && !revoked && !error && !record && <div className="rc-state">{l("No details available.", "표시할 상세 정보가 없습니다.")}</div>}
       </div>

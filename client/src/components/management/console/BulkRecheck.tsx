@@ -43,6 +43,32 @@ function parseJob(raw: unknown, deviceId: string): Job | null {
   }
   return { deviceId, generation, revision, status: status as JobStatus, watch: null, retryable, preflightFresh };
 }
+const sameWatchIdentity = (shown: Job | null, latest: Job | null): boolean =>
+  shown !== null && latest !== null &&
+  shown.deviceId === latest.deviceId &&
+  shown.generation === latest.generation &&
+  shown.watch !== null && latest.watch !== null &&
+  shown.watch.operationId === latest.watch.operationId;
+const samePinnedIdentity = (pinned: Job, latest: Job): boolean =>
+  pinned.deviceId === latest.deviceId &&
+  pinned.generation === latest.generation &&
+  (pinned.watch === null
+    ? latest.watch === null
+    : latest.watch !== null && latest.watch.operationId === pinned.watch.operationId);
+type RecheckDecision = "start" | "retry" | "skip" | "not-retryable";
+const decideRecheck = (pinned: Job, latest: Job): RecheckDecision => {
+  if (pinned.status === "pending") return "skip";
+  if (latest.status === "pending") return "skip";
+  if (pinned.status === "failed") {
+    if (pinned.retryable && pinned.watch !== null) {
+      if (latest.status === "failed") return latest.retryable && latest.watch !== null ? "retry" : "not-retryable";
+      return "skip";
+    }
+    return latest.status === "failed" && latest.retryable && latest.watch !== null ? "skip" : "not-retryable";
+  }
+  if (latest.status === "failed") return latest.retryable && latest.watch !== null ? "skip" : "not-retryable";
+  return "start";
+};
 function buildTargets(rows: readonly Row[]): Target[] {
   const seen = new Set<string>(), out: Target[] = [];
   for (const row of rows) {
@@ -136,32 +162,36 @@ export function BulkRecheck({ rows, ko, scopeRevision, onAccessError, onStale }:
     const kind = classifyError(error);
     if (kind === "unsupported") {
       setUnsupported(true);
-      patch(target.id, { phase: "failed", note: "unsupported" });
+      patch(target.id, { job: null, phase: "failed", note: "unsupported" });
       return { stop: false, job: null };
     }
     if (kind === "stop") {
       const stale = error instanceof ConsoleError && (error.code === "stale-scope" || error.code === "stale-session");
-      patch(target.id, { phase: "stopped", note: "access" });
+      patch(target.id, { job: null, phase: "stopped", note: "access" });
       (stale ? callbacksRef.current.onStale : callbacksRef.current.onAccessError)?.();
       return { stop: true, job: null };
     }
-    if (kind === "version") { patch(target.id, { phase: "blocked", note: "version" }); return { stop: false, job: null }; }
-    if (kind === "conflict") { patch(target.id, { phase: "blocked", note: "conflict" }); return { stop: false, job: null }; }
-    patch(target.id, { phase: mode === "write" ? "unverified" : "failed", note: mode === "write" ? "write" : "read" });
+    if (kind === "version") { patch(target.id, { job: null, phase: "blocked", note: "version" }); return { stop: false, job: null }; }
+    if (kind === "conflict") { patch(target.id, { job: null, phase: "blocked", note: "conflict" }); return { stop: false, job: null }; }
+    patch(target.id, mode === "write" ? { phase: "unverified", note: "write" } : { job: null, phase: "failed", note: "read" });
     return { stop: false, job: null };
   };
 
-  const readJob = async (target: Target, id: number, signal: AbortSignal, requireVersion: boolean): Promise<Step> => {
-    patch(target.id, { phase: "reading", note: null });
+  const readJob = async (target: Target, id: number, signal: AbortSignal, requireVersion: boolean, expected?: Job, match: (shown: Job, latest: Job) => boolean = sameWatchIdentity): Promise<Step> => {
+    patch(target.id, { job: null, phase: "reading", note: null });
     try {
       const raw = await api<unknown>("jobs.read", { deviceId: target.id }, signal);
       if (!alive(id, signal)) return { stop: true, job: null };
       const job = parseJob(raw, target.id);
-      if (!job) { patch(target.id, { phase: "unverified", note: "reply" }); return { stop: false, job: null }; }
+      if (!job) { patch(target.id, { job: null, phase: "unverified", note: "reply" }); return { stop: false, job: null }; }
+      if (expected !== undefined && !match(expected, job)) {
+        patch(target.id, { job: null, phase: "blocked", note: "conflict" });
+        return { stop: false, job: null };
+      }
       if (requireVersion) {
         const serverKey = normalizeEdit(isRecord(raw) ? raw.editVersion : undefined);
         if (target.versionKey === null || serverKey === null || serverKey !== target.versionKey) {
-          patch(target.id, { job, phase: "blocked", note: "version" });
+          patch(target.id, { job: null, phase: "blocked", note: "version" });
           return { stop: false, job: null };
         }
       }
@@ -174,7 +204,25 @@ export function BulkRecheck({ rows, ko, scopeRevision, onAccessError, onStale }:
   };
 
   const act = async (target: Target, intent: Intent, id: number, signal: AbortSignal): Promise<boolean> => {
-    const read = await readJob(target, id, signal, intent === "recheck" || intent === "retry");
+    const explicit = intent === "cancel" || intent === "retry";
+    const shown = target.job;
+    if (explicit && (shown === null || shown.watch === null || shown.deviceId !== target.id)) {
+      patch(target.id, { job: null, phase: "blocked", note: "conflict" });
+      return false;
+    }
+    let pinned: Job | undefined;
+    if (intent === "recheck") {
+      if (target.phase !== "job" || shown === null || shown.deviceId !== target.id) return false;
+      pinned = shown;
+    }
+    const read = await readJob(
+      target,
+      id,
+      signal,
+      true,
+      explicit ? (shown ?? undefined) : pinned,
+      pinned !== undefined ? samePinnedIdentity : sameWatchIdentity,
+    );
     if (read.stop) return true;
     const job = read.job;
     if (!job) return false;
@@ -189,11 +237,11 @@ export function BulkRecheck({ rows, ko, scopeRevision, onAccessError, onStale }:
     } else if (intent === "retry") {
       if (!(job.status === "failed" && job.watch && job.retryable)) { patch(target.id, { phase: "job", note: "not-retryable" }); return false; }
       kind = "retry";
-    } else if (job.status === "pending") {
-      patch(target.id, { phase: "job", note: null });
-      return false;
-    } else if (job.status === "failed" && job.watch && job.retryable) {
-      kind = "retry";
+    } else if (pinned !== undefined) {
+      const decision = decideRecheck(pinned, job);
+      if (decision === "skip") { patch(target.id, { phase: "job", note: null }); return false; }
+      if (decision === "not-retryable") { patch(target.id, { phase: "job", note: "not-retryable" }); return false; }
+      kind = decision;
     } else {
       kind = "start";
     }
@@ -246,13 +294,31 @@ export function BulkRecheck({ rows, ko, scopeRevision, onAccessError, onStale }:
         if (!alive(id, controller.signal)) break;
         setProgress({ done: i + 1, total: work.length });
         if (stop) {
-          for (const rest of work.slice(i + 1)) patch(rest.target.id, { phase: "stopped", note: null });
+          for (const rest of work.slice(i + 1)) patch(rest.target.id, { job: null, phase: "stopped", note: null });
           break;
         }
       }
       if (runRef.current?.id === id) { runRef.current = null; setRunning(false); setProgress(null); }
     })();
   };
+
+  const togglePanel = () => {
+    if (open) { setOpen(false); return; }
+    setOpen(true);
+    if (!started) start(targets.map(target => ({ target, intent: "refresh" as Intent })));
+  };
+
+  const prefetch = { confirmed: 0, pending: 0, retryableFailed: 0, otherFailed: 0, idle: 0, unverified: 0 };
+  for (const target of targets) {
+    if (target.phase === "job" && target.job) {
+      if (target.job.status === "pending") prefetch.pending += 1;
+      else if (target.job.status === "failed") {
+        if (target.job.retryable && target.job.watch !== null) prefetch.retryableFailed += 1;
+        else prefetch.otherFailed += 1;
+      } else if (target.job.status === "confirmed") prefetch.confirmed += 1;
+      else prefetch.idle += 1;
+    } else if (target.phase !== "job") prefetch.unverified += 1;
+  }
 
   const tally = { idle: 0, pending: 0, confirmed: 0, cancelled: 0, failed: 0, blocked: 0, unverified: 0, stopped: 0 };
   for (const target of targets) {
@@ -274,7 +340,7 @@ export function BulkRecheck({ rows, ko, scopeRevision, onAccessError, onStale }:
 
   return (
     <div className="rc-bulk-recheck" role="group" aria-label={ko ? "실제 재확인" : "Actual recheck"}>
-      <button type="button" className="rc-recheck-trigger" onClick={() => setOpen(value => !value)} aria-expanded={open} aria-controls={panelId} disabled={running || count === 0}>
+      <button type="button" className="rc-recheck-trigger" onClick={togglePanel} aria-expanded={open} aria-controls={panelId} disabled={running || count === 0}>
         {ko ? `실제 재확인 (${count}개)` : `Run actual recheck (${count})`}
       </button>
       {open && (
@@ -291,6 +357,29 @@ export function BulkRecheck({ rows, ko, scopeRevision, onAccessError, onStale }:
                 : `Starts real recheck jobs on ${count} selected devices (max 120 distinct). This is separate from the preview.`}</p>
               {distinct > count && <p className="rc-recheck-note">{ko ? `고유 대상 ${distinct}개 중 처음 ${count}개만 처리합니다.` : `Only the first ${count} of ${distinct} distinct targets will be processed.`}</p>}
               {actionable < count && <p className="rc-recheck-warn">{ko ? `${count - actionable}개 장치는 편집 버전이 없어 확인이 필요합니다.` : `${count - actionable} devices lack an edit version and will be checked before any action.`}</p>}
+              {running ? (
+                <p className="rc-recheck-note" role="status">
+                  {ko ? "현재 작업 상태를 읽는 중입니다. 읽기가 끝날 때까지 확인할 수 없습니다." : "Reading current job status. Confirm is disabled until the read finishes."}
+                </p>
+              ) : (
+                <>
+                  <p className="rc-recheck-summary" role="status" aria-live="polite">
+                    {ko
+                      ? `사전 확인: 확인됨 ${prefetch.confirmed}개 · 대기 중 ${prefetch.pending}개 · 재시도 가능한 실패 ${prefetch.retryableFailed}개 · 기타 실패 ${prefetch.otherFailed}개 · 작업 없음 ${prefetch.idle}개${prefetch.unverified > 0 ? ` · 미확인 ${prefetch.unverified}개` : ""}`
+                      : `Prefetch: ${prefetch.confirmed} confirmed · ${prefetch.pending} pending · ${prefetch.retryableFailed} failed (retryable) · ${prefetch.otherFailed} failed (not retryable) · ${prefetch.idle} no job${prefetch.unverified > 0 ? ` · ${prefetch.unverified} unverified` : ""}`}
+                  </p>
+                  <p className="rc-recheck-note">
+                    {ko
+                      ? `표시된 재시도 가능한 실패 작업 ${prefetch.retryableFailed}개는 확인 시 재시도되고, 대기 중인 작업 ${prefetch.pending}개는 건너뜁니다.`
+                      : `${prefetch.retryableFailed} retryable failed job(s) shown will be retried on confirm; ${prefetch.pending} pending job(s) will be skipped.`}
+                  </p>
+                  {prefetch.unverified > 0 && (
+                    <p className="rc-recheck-warn">
+                      {ko ? `확인되지 않은 대상 ${prefetch.unverified}개는 전송하지 않습니다.` : `${prefetch.unverified} unverified target(s) will not be sent.`}
+                    </p>
+                  )}
+                </>
+              )}
               <div className="rc-recheck-actions">
                 <button type="button" className="rc-recheck-primary" onClick={() => { setStarted(true); start(targets.map(target => ({ target, intent: "recheck" as Intent }))); }} disabled={running || count === 0}>
                   {ko ? `확인 후 ${count}개 실행` : `Confirm and run ${count}`}
@@ -329,7 +418,7 @@ export function BulkRecheck({ rows, ko, scopeRevision, onAccessError, onStale }:
                         {target.job && (target.phase === "job" || target.phase === "unverified") && target.job.status === "failed" && target.job.retryable && target.job.watch && (
                           <button type="button" onClick={() => start([{ target, intent: "retry" }])}>{ko ? "재시도" : "Retry"}</button>
                         )}
-                        {target.job && (target.phase === "job" || target.phase === "unverified") && target.job.status === "pending" && (
+                        {target.job && target.job.watch !== null && target.job.watch.canCancel === true && (target.phase === "job" || target.phase === "unverified") && target.job.status === "pending" && (
                           <button type="button" onClick={() => start([{ target, intent: "cancel" }])}>{ko ? "작업 취소" : "Cancel job"}</button>
                         )}
                         <button type="button" onClick={() => start([{ target, intent: "refresh" }])}>{ko ? "새로고침" : "Refresh"}</button>

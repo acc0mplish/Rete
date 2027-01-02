@@ -910,7 +910,15 @@ function AuditView({ ko }: { ko: boolean }) {
                 <td className="ins-nowrap">{fmtDateTime(item.at, ko)}</td>
                 <td title={item.actor || undefined}>{item.actor || "—"}</td>
                 <td><span className="ins-event">{item.event || "—"}</span></td>
-                <td title={item.target || undefined}>{item.target || "—"}</td>
+                <td title={item.target || undefined}>
+                  <span style={{ overflowWrap: "anywhere" }}>{item.target || "—"}</span>
+                  {item.group !== null && item.group.trim() !== "" && (
+                    <span style={{ display: "block", overflowWrap: "anywhere" }}>
+                      {ko ? "그룹" : "Group"}{": "}
+                      <span title={item.group}>{item.group}</span>
+                    </span>
+                  )}
+                </td>
                 <td className="ins-summary" title={item.summary || undefined}>{item.summary || "—"}</td>
               </tr>
             ))}
@@ -984,7 +992,7 @@ function DepartmentRow({ dept, ko }: { dept: DepartmentStat; ko: boolean }) {
     ? normal / evaluated
     : null;
   const evaluatedFraction = `${fmtNumber(normal, ko)}/${fmtNumber(evaluated, ko)}`;
-  const rateLabel = `${fmtPercent(normalShare, ko)} ${ko ? "평가 대상 중" : "of evaluated"} (${evaluatedFraction})`;
+  const rateLabel = `${fmtPercent(normalShare, ko)} ${ko ? "평가된 보고 중 정상" : "normal reports of evaluated"} (${evaluatedFraction})`;
   const width = (count: number | null): number => (
     hasTotal && total !== null && count !== null ? (count / total) * 100 : 0
   );
@@ -1208,15 +1216,24 @@ function AnalyticsView({ ko }: { ko: boolean }) {
         </section>
       </div>
 
-      <section className="ins-depts" aria-labelledby={`${baseId}-depts`}>
+      <section
+        className="ins-depts"
+        aria-labelledby={`${baseId}-depts`}
+        aria-describedby={`${baseId}-depts-note`}
+      >
         <div className="ins-depts-head">
-          <h2 id={`${baseId}-depts`} className="ins-subtitle">{ko ? "부서별 준수 현황" : "Compliance by department"}</h2>
+          <h2 id={`${baseId}-depts`} className="ins-subtitle">{ko ? "기기 그룹별 보고 상태" : "Reporting status by device group"}</h2>
           <ul className="ins-legend" aria-hidden="true">
             <li><span className="ins-dot ins-dot--normal" />{ko ? "정상" : "Normal"}</li>
             <li><span className="ins-dot ins-dot--unknown" />{ko ? "미확인" : "Unknown"}</li>
             <li><span className="ins-dot ins-dot--overdue" />{ko ? "지연" : "Overdue"}</li>
           </ul>
         </div>
+        <p id={`${baseId}-depts-note`} className="ins-panel-sub">
+          {ko
+            ? "조직 부서 매핑은 제공되지 않으며, 각 기기 그룹의 정상 보고 현황을 표시합니다."
+            : "Organizational department mapping is unavailable; rows show normal report status by device group."}
+        </p>
         {currentData !== null && currentData.departments.length > 0 ? (
           <ul className="ins-dept-list">
             {currentData.departments.map((dept) => <DepartmentRow key={dept.id} dept={dept} ko={ko} />)}
@@ -1225,7 +1242,7 @@ function AnalyticsView({ ko }: { ko: boolean }) {
           <p className="ins-empty ins-empty--inline">
             {currentLoading && currentData === null
               ? (ko ? "불러오는 중…" : "Loading…")
-              : (ko ? "부서 데이터가 없습니다." : "No department data.")}
+              : (ko ? "기기 그룹 데이터가 없습니다." : "No device group data.")}
           </p>
         )}
       </section>

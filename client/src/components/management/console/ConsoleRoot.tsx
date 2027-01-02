@@ -18,7 +18,8 @@ import { browserKorean, CONSOLE_LANGUAGE_KEY } from "./FrameTools.tsx";
 import { Fleet } from "./Fleet.tsx";
 import { Operations } from "./Operations.tsx";
 import {
-  EmployeeDesk, canAccessRoute, dutyUntilMillis, isDutyExpired, parseSessionDuty, restrictedDevicesMode,
+  EmployeeDesk, canAccessRoute, dutyRoleLabel, dutyTimeLimitLabel, dutyUntilMillis, isDutyExpired,
+  parseSessionDuty, restrictedDevicesMode,
 } from "./EmployeeDesk.tsx";
 import "./root.css";
 
@@ -400,16 +401,24 @@ function SettingsPage({
   readonly admin: boolean;
   readonly blocked?: LoginState;
 }) {
+  const dutyState = parseSessionDuty(session);
+  const restrictedDuty = dutyState.kind === "restricted" ? dutyState.duty : null;
+  const restrictedMode = dutyState.kind !== "none";
   const duty = workspaceDuty(session);
   const none = ko ? "없음" : "None";
   const yesNo = (value: boolean) => (ko ? (value ? "예" : "아니요") : (value ? "Yes" : "No"));
-  const dutyValue = duty === "admin"
-    ? (ko ? dutyLabel(duty) : "Organization admin")
-    : duty === "roster"
-      ? (ko ? dutyLabel(duty) : "Roster manager")
-      : duty === "devices"
-        ? (ko ? dutyLabel(duty) : "Device reader")
-        : none;
+  const dutyValue = restrictedDuty !== null
+    ? dutyRoleLabel(restrictedDuty.role, ko)
+    : dutyState.kind === "invalid"
+      ? (ko ? "확인할 수 없는 업무" : "Unrecognized duty")
+      : duty === "admin"
+        ? (ko ? dutyLabel(duty) : "Organization admin")
+        : duty === "roster"
+          ? (ko ? dutyLabel(duty) : "Roster manager")
+          : duty === "devices"
+            ? (ko ? dutyLabel(duty) : "Device reader")
+            : none;
+  const reportControl = restrictedMode ? false : canControlReports(session);
   const sites = session.scope.sites;
   const groups = session.scope.groups;
   const systems = session.scope.os;
@@ -446,6 +455,34 @@ function SettingsPage({
               <div><dt>{ko ? "계정 ID" : "Account ID"}</dt><dd>{session.principal.id}</dd></div>
               <div><dt>{ko ? "역할" : "Role"}</dt><dd>{session.principal.role}</dd></div>
               <div><dt>{ko ? "업무" : "Duty"}</dt><dd>{dutyValue}</dd></div>
+              {restrictedDuty !== null && (
+                <>
+                  <div>
+                    <dt>{ko ? "권한 부여" : "Grants"}</dt>
+                    <dd>
+                      {restrictedDuty.grants.length === 0 ? none : (
+                        <ul className="rc-list">
+                          {restrictedDuty.grants.map((grant, index) => (
+                            <li key={`${grant}:${index}`}><span className="rc-tag">{grant}</span></li>
+                          ))}
+                        </ul>
+                      )}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>{ko ? "만료" : "Expiry"}</dt>
+                    <dd>{dutyTimeLimitLabel(restrictedDuty, ko)}</dd>
+                  </div>
+                  <div>
+                    <dt>{ko ? "권한 해제" : "Revocation"}</dt>
+                    <dd>
+                      {restrictedDuty.pendingRevocation
+                        ? (ko ? "대기 중" : "Pending")
+                        : (ko ? "대기 중 아님" : "Not pending")}
+                    </dd>
+                  </div>
+                </>
+              )}
             </dl>
           </section>
           <section className="rc-card" aria-labelledby="rc-settings-permissions">
@@ -461,7 +498,7 @@ function SettingsPage({
               </div>
               <div>
                 <dt>{ko ? "보고 제어" : "Report control"}</dt>
-                <dd>{yesNo(canControlReports(session))}</dd>
+                <dd>{yesNo(reportControl)}</dd>
               </div>
             </dl>
           </section>
@@ -523,7 +560,8 @@ export function ConsoleRoot({
   const sessionLost = onSessionLost ?? onRefresh;
   const dutyState = parseSessionDuty(session);
   const restricted = dutyState.kind !== "none";
-  const devicesMode = restrictedDevicesMode(dutyState);
+  const clientsAllowed = session.permissions.clients === true;
+  const devicesMode = restrictedDevicesMode(dutyState, clientsAllowed);
   const restrictedDuty = dutyState.kind === "restricted" ? dutyState.duty : null;
   const expiryAt = restrictedDuty !== null
     && (restrictedDuty.role === "employee" || restrictedDuty.role === "delegate")
@@ -553,6 +591,12 @@ export function ConsoleRoot({
     arm();
     return () => window.clearTimeout(timer);
   }, [expiryAt]);
+
+  useEffect(() => {
+    if (route === "devices") return;
+    setSearchRequest(0);
+    setLocalSearchRequest(0);
+  }, [route]);
 
   useEffect(() => {
     const resolve = (hash: string) => routeFromHashFor(hash, restricted);
@@ -622,14 +666,17 @@ export function ConsoleRoot({
 
   const goDevices = () => {
     setSearchRequest(value => value + 1);
-    if (routeFromHash(window.location.hash) !== "devices") {
+    if (routeFromHashFor(window.location.hash, restricted) !== "devices") {
       window.location.hash = ROUTES.devices;
-      setRoute("devices");
     }
+    setRoute("devices");
   };
 
   const goLocalSearch = () => {
-    if (route !== "devices") {
+    if (
+      route !== "devices"
+      || routeFromHashFor(window.location.hash, restricted) !== "devices"
+    ) {
       window.location.hash = ROUTES.devices;
       setRoute("devices");
     }
@@ -641,7 +688,7 @@ export function ConsoleRoot({
       goDevices();
       return;
     }
-    if (!canAccessRoute(dutyState, "devices")) return;
+    if (!canAccessRoute(dutyState, "devices", clientsAllowed)) return;
     if (devicesMode === "summary") return;
     if (devicesMode === "employee") {
       goLocalSearch();
@@ -689,7 +736,7 @@ export function ConsoleRoot({
       } else {
         body = forbidden;
       }
-    } else if (route === "support" && dutyState.kind === "restricted" && canAccessRoute(dutyState, "support")) {
+    } else if (route === "support" && dutyState.kind === "restricted" && canAccessRoute(dutyState, "support", clientsAllowed)) {
       body = (
         <RoutePage route="support" empty={ko ? "지원 티켓 기능을 사용할 수 없습니다." : "Support tickets are unavailable."}>
           <SupportTickets session={session} ko={ko} onSessionLost={onRefresh} />

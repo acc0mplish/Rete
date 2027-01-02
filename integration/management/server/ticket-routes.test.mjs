@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import test from 'node:test';
 import { createSupportRoutes, createSupportStaffCheck } from './ticket-routes.mjs';
@@ -9,6 +10,8 @@ const PUBLIC_TICKET = '/api/support/ticket';
 const STAFF_PATH = '/api/management/support-tickets';
 const ISSUER = 'issuer';
 const ISSUER_SUBJECT = id => `subject-${id}`;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID_V4_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 function member(id, label) {
   return { id, issuer: ISSUER, subject: ISSUER_SUBJECT(id), label, role: 'viewer', sites: ['site-a'] };
@@ -136,6 +139,22 @@ async function perform(route, req, path = STAFF_PATH) {
   assert.equal(res.writableEnded, true);
   const payload = res.body.length > 0 ? JSON.parse(res.body) : null;
   return { status: res.statusCode, payload, headers: res.headers, body: res.body };
+}
+
+function containsIdentifier(value, needle, { skipUuids = false } = {}) {
+  if (typeof value === 'string') {
+    return !(skipUuids && UUID_RE.test(value) && value !== needle) && value.includes(needle);
+  }
+  if (Array.isArray(value)) {
+    return value.some(entry => containsIdentifier(entry, needle, { skipUuids }));
+  }
+  if (value && typeof value === 'object') {
+    return Object.entries(value).some(
+      ([key, entry]) => key.includes(needle)
+        || containsIdentifier(entry, needle, { skipUuids }),
+    );
+  }
+  return false;
 }
 
 function createFixture({
@@ -1566,4 +1585,210 @@ test('workflow-only SQLite staff routes reject start with host-unavailable while
   assert.equal(closed.status, 200);
   assert.equal(closed.payload.ticket.state, 'closed');
   assert.equal(closed.payload.ticket.version, revoked.version + 1);
+});
+
+test('staff list forwards a canonical invitationId to the store for standard and filtered lists and rejects malformed ids', async () => {
+  const alice = member('alice', 'Alice Support');
+  const sessions = {
+    alice: session('alice', 'Alice Support', { clients: false, sites: [], duty: duty() }),
+  };
+  const tickets = [
+    ticket('t1', 'waiting', '2027-01-02T00:00:02.000Z'),
+    ticket('t2', 'active', '2027-01-02T00:00:01.000Z'),
+  ];
+  const invitationId = randomUUID();
+  const { route, advisorCalls } = createFixture({
+    sessions,
+    members: [alice],
+    tickets,
+    handlers: {
+      list: (actor, body) => ({
+        items: tickets.filter(item => item.site === actor.site),
+        ...(body.invitationId !== undefined
+          ? { invitationActive: body.invitationId === invitationId }
+          : {}),
+      }),
+    },
+  });
+  const list = extra => perform(route, makeRequest({
+    actorMember: alice, body: { action: 'list', ...extra },
+  }));
+
+  const standard = await list({ invitationId });
+  assert.equal(standard.status, 200);
+  assert.equal(standard.payload.invitationActive, true);
+  assert.deepEqual(standard.payload.items.map(item => item.id), ['t1', 't2']);
+  assert.equal(advisorCalls.at(-1).body.action, 'list');
+  assert.equal(
+    advisorCalls.at(-1).body.invitationId === invitationId,
+    true,
+    'standard list forwards the canonical invitation id',
+  );
+  assert.equal(containsIdentifier(standard.payload, invitationId), false);
+  assert.equal(Object.hasOwn(standard.payload, 'invitationId'), false);
+
+  const filtered = await list({ state: 'active', invitationId });
+  assert.equal(filtered.status, 200);
+  assert.equal(filtered.payload.invitationActive, true);
+  assert.deepEqual(filtered.payload.items.map(item => item.id), ['t2']);
+  assert.equal(advisorCalls.at(-1).body.action, 'list');
+  assert.equal(
+    advisorCalls.at(-1).body.invitationId === invitationId,
+    true,
+    'filtered list forwards the canonical invitation id',
+  );
+  assert.equal(containsIdentifier(filtered.payload, invitationId), false);
+
+  const omitted = await list({});
+  assert.equal(omitted.status, 200);
+  assert.equal(advisorCalls.at(-1).body.action, 'list');
+  assert.equal(
+    advisorCalls.at(-1).body.invitationId === undefined,
+    true,
+    'omitted list does not forward an invitation id',
+  );
+  assert.equal(Object.hasOwn(omitted.payload, 'invitationActive'), false);
+  assert.deepEqual(
+    Object.keys(omitted.payload).sort(),
+    ['counts', 'hostStartAvailable', 'items', 'next', 'targets'].sort(),
+  );
+
+  const callsBefore = advisorCalls.length;
+  const invalidIds = [
+    123,
+    null,
+    true,
+    [],
+    {},
+    '',
+    'not-a-uuid',
+    '550e8400-e29b-11d4-a716-446655440000',
+    '550e8400-e29b-41d4-c716-446655440000',
+    ` ${invitationId} `,
+    invitationId.replace(/-/g, ''),
+  ];
+  for (const invalidId of invalidIds) {
+    const result = await list({ invitationId: invalidId });
+    assert.equal(result.status === 400, true, 'every invalid invitation id form is rejected');
+    assert.equal(result.payload.error, 'invalid-ticket');
+  }
+  assert.equal(advisorCalls.length, callsBefore, 'invalid invitation ids are rejected before the store');
+});
+
+test('SQLite route invitation verification is active only for the issuer until consumption and never leaks identifiers', async (t) => {
+  const alice = member('alice', 'Alice Support');
+  const bob = member('bob', 'Bob Support');
+  const sessions = {
+    alice: session('alice', 'Alice Support', { clients: false, sites: [], duty: duty() }),
+    bob: session('bob', 'Bob Support', { clients: false, sites: [], duty: duty() }),
+  };
+  const now = 1_800_000_000_000;
+  const store = openTicketStore({
+    filename: ':memory:',
+    site: 'site-a',
+    now: () => now,
+    members: [alice.id, bob.id],
+  });
+  t.after(() => store.close());
+  const { route } = createFixture({
+    sessions,
+    members: [alice, bob],
+    memberIds: new Set([alice.id, bob.id]),
+    store,
+  });
+  const list = (actor, extra = {}) => perform(route, makeRequest({
+    actorMember: actor, body: { action: 'list', ...extra },
+  }));
+
+  const invite = await perform(route, makeRequest({
+    actorMember: alice, body: { action: 'invite' },
+  }));
+  assert.equal(invite.status, 200);
+  assert.deepEqual(
+    Object.keys(invite.payload).sort(),
+    ['agentCode', 'expiresAt', 'invitationId'].sort(),
+  );
+  const { invitationId, agentCode } = invite.payload;
+  assert.equal(UUID_V4_RE.test(invitationId), true, 'invitation id is a canonical UUID v4');
+  assert.equal(/^\d{6}$/.test(agentCode), true, 'invitation code has six digits');
+  assert.equal(invitationId !== agentCode, true, 'invitation id differs from invitation code');
+  assert.equal(typeof invite.payload.expiresAt, 'number');
+
+  const baseline = await list(alice);
+  assert.equal(baseline.status, 200);
+  assert.equal(Object.hasOwn(baseline.payload, 'invitationActive'), false);
+  assert.deepEqual(
+    Object.keys(baseline.payload).sort(),
+    ['counts', 'hostStartAvailable', 'items', 'next', 'targets'].sort(),
+  );
+  assert.equal(containsIdentifier(baseline.payload, invitationId), false);
+  assert.equal(containsIdentifier(baseline.payload, agentCode, { skipUuids: true }), false);
+
+  const active = await list(alice, { invitationId });
+  assert.equal(active.status, 200);
+  assert.equal(active.payload.invitationActive, true);
+  assert.equal(Object.hasOwn(active.payload, 'invitationId'), false);
+  assert.equal(containsIdentifier(active.payload, invitationId), false);
+  assert.equal(containsIdentifier(active.payload, agentCode, { skipUuids: true }), false);
+  assert.equal((await list(alice, { invitationId })).payload.invitationActive, true);
+
+  const activeFiltered = await list(alice, { invitationId, state: 'waiting' });
+  assert.equal(activeFiltered.status, 200);
+  assert.equal(activeFiltered.payload.invitationActive, true);
+  assert.equal(containsIdentifier(activeFiltered.payload, invitationId), false);
+  assert.equal(containsIdentifier(activeFiltered.payload, agentCode, { skipUuids: true }), false);
+
+  const bobActive = await list(bob, { invitationId });
+  assert.equal(bobActive.status, 200);
+  assert.equal(bobActive.payload.invitationActive, false);
+  assert.equal(containsIdentifier(bobActive.payload, invitationId), false);
+  assert.equal(containsIdentifier(bobActive.payload, agentCode, { skipUuids: true }), false);
+
+  const missing = await list(alice, { invitationId: randomUUID() });
+  assert.equal(missing.status, 200);
+  assert.equal(missing.payload.invitationActive, false);
+
+  const key = 'key-invited';
+  const created = await perform(route, makeRequest({
+    url: PUBLIC_TICKET,
+    body: { action: 'create', key, topic: 'apple', name: '', note: '', agentCode },
+  }), PUBLIC_TICKET);
+  assert.equal(created.status, 200);
+  assert.equal(created.payload.ticket.state, 'assigned');
+  assert.equal(created.payload.ticket.ownerId, alice.id);
+  assert.deepEqual(created.payload.ticket.permissions, {
+    allowViewScreen: false,
+    allowMouseKeyboard: false,
+    allowFileClipboard: false,
+    enablePrivacyScreen: false,
+  });
+
+  const plainAfterConsume = await list(alice);
+  assert.equal(plainAfterConsume.status, 200);
+  assert.equal(Object.hasOwn(plainAfterConsume.payload, 'invitationActive'), false);
+  assert.ok(plainAfterConsume.payload.items.some(item => item.id === created.payload.ticket.id));
+
+  for (const extra of [{ invitationId }, { invitationId, state: 'assigned' }]) {
+    const consumed = await list(alice, extra);
+    assert.equal(consumed.status, 200);
+    assert.equal(consumed.payload.invitationActive, false);
+    assert.ok(consumed.payload.items.some(item => item.id === created.payload.ticket.id));
+    assert.equal(Object.hasOwn(consumed.payload, 'invitationId'), false);
+    assert.equal(containsIdentifier(consumed.payload, invitationId), false);
+    assert.equal(containsIdentifier(consumed.payload, agentCode, { skipUuids: true }), false);
+    for (const item of consumed.payload.items) {
+      assert.equal(Object.hasOwn(item, 'invitationId'), false);
+      assert.equal(Object.hasOwn(item, 'agentCode'), false);
+      assert.equal(Object.hasOwn(item, 'invitationActive'), false);
+    }
+  }
+
+  const bobAfter = await list(bob, { invitationId });
+  assert.equal(bobAfter.status, 200);
+  assert.equal(bobAfter.payload.invitationActive, false);
+  const baselineAfter = await list(alice);
+  assert.equal(Object.hasOwn(baselineAfter.payload, 'invitationActive'), false);
+  const afterPlain = await list(alice, { invitationId });
+  assert.equal(afterPlain.status, 200);
+  assert.equal(afterPlain.payload.invitationActive, false);
 });

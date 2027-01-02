@@ -61,8 +61,9 @@ import { createReportLease, reconcileReportLease } from './registry/report-lease
 import { validateReportLease } from './registry/report-lease-input.mjs'
 import { createReportRecovery, reconcileReportRecovery } from './registry/report-recovery.mjs'
 import { createWatchAttempts } from './registry/watch-attempts.mjs'
-import { createReportWatch, reconcileReportWatch } from './registry/report-watch.mjs'
+import { createReportWatch } from './registry/report-watch.mjs'
 import { createReportWatchAudit, reconcileReportWatchAudit } from './registry/report-watch-audit.mjs'
+import { createWatchEvidence } from './registry/watch-evidence.mjs'
 import {
   createMobileLive, mobileReportsEnabled, reconcileMobileLive,
 } from './registry/mobile-live.mjs'
@@ -104,7 +105,9 @@ function transaction(db, operation, begin = 'BEGIN IMMEDIATE') {
     db.exec('COMMIT')
     return result
   } catch (error) {
-    db.exec('ROLLBACK')
+    if (db.isTransaction) {
+      try { db.exec('ROLLBACK') } catch {}
+    }
     throw error
   }
 }
@@ -221,7 +224,6 @@ function reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidat
     reconcileRetiredRecoveryAudit(db)
     reconcileFieldReturn(db)
     reconcileFieldQueue(db)
-    reconcileReportWatch(db)
     reconcileReportLease(db)
     reconcileBatchWatch(db)
     reconcileBatchDevice(db)
@@ -335,7 +337,9 @@ export function createRegistry(config, dependencies = {}) {
     const policyObservations = createPolicyObservations(db)
     const reportControl = createReportControl(db, startup)
     const reportLeases = createReportLease(db)
-    const reportWatches = createReportWatch(db, reportLeases.finish, createWatchAttempts(db, reportLeases.settle))
+    const reportWatchEvidence = createWatchEvidence(db)
+    const reportWatches = createReportWatch(db, reportLeases.finish,
+      createWatchAttempts(db, reportLeases.settle), reportWatchEvidence)
     const readReportWatchAudit = createReportWatchAudit(db, organization.id)
     const reportRecovery = createReportRecovery(db, outages)
     const saveRecoveryImpactAudit = createRecoveryImpactAudit(db, organization.id)
@@ -964,7 +968,7 @@ export function createRegistry(config, dependencies = {}) {
         if (error) fail(400, error)
         return page
       },
-      reportWatch(member, id, body, includeAttempts, job) {
+      reportWatch(member, id, body, includeAttempts, job, includeWatchEvidence = false) {
         const result = transaction(db, () => {
           const { configured, admin, allowed } = scope(member)
           if (!admin) fail(403, 'forbidden')
@@ -972,7 +976,9 @@ export function createRegistry(config, dependencies = {}) {
           if (!saved || !inScope(saved, allowed)) fail(404, 'not-found')
           const revision = reportControl.read(saved).revision
           if (job === undefined || body === undefined) {
-            return reportWatches.request(saved, configured, revision, body, includeAttempts)
+            const value = reportWatches.request(saved, configured, revision, body, includeAttempts)
+            if (includeWatchEvidence !== true || value === null) return value
+            return { ...value, watchEvidence: reportWatchEvidence.read(saved, value.watch) }
           }
           checkActiveBinding(saved)
           const fields = parseConsoleJob(job, body)
@@ -1003,7 +1009,8 @@ export function createRegistry(config, dependencies = {}) {
               ? (value.watch?.finishedAt ?? value.watch?.startedAt ?? new Date().toISOString())
               : (value.watch?.startedAt ?? new Date().toISOString()),
           })
-          return value
+          if (includeWatchEvidence !== true) return value
+          return { ...value, watchEvidence: reportWatchEvidence.read(saved, value.watch) }
         })
         // Time-based transitions and their audits commit even when the command conflicts.
         if (result === null) fail(409, 'stale-watch')

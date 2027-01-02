@@ -81,10 +81,24 @@ export const SHELL_DEFAULTS: ShellSettings = {
   idleMinutes: 0,
 };
 
+const APPROVAL_BADGE_ALIASES = [
+  "approval", "approvals", "pendingApproval", "pendingApprovals", "pending_approvals",
+  "remoteApproval", "remoteApprovals", "remote-approval", "approval-pending",
+  "otpApproval", "approvalCount", "otp",
+] as const;
+
 type Glyph = ComponentType<{ size?: number; className?: string }>;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isApprovalBadgeKey(key: string): boolean {
+  return (APPROVAL_BADGE_ALIASES as readonly string[]).includes(key);
+}
+
+function validApprovalCount(value: unknown): number | null {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
 function pickId<T extends string>(value: unknown, allowed: readonly T[], fallback: T): T {
@@ -146,6 +160,11 @@ export function normalizeSnapshot(raw: unknown): ShellSnapshot | null {
   const badges: Record<string, number> = {};
   if (isRecord(raw.badges)) {
     for (const [key, value] of Object.entries(raw.badges)) {
+      if (isApprovalBadgeKey(key)) {
+        if (typeof value === "number" && Number.isFinite(value) && value > 0) badges[key] = value;
+        else if (value === 0) badges[key] = 0;
+        continue;
+      }
       if (typeof value === "number" && Number.isFinite(value) && value > 0) badges[key] = Math.floor(value);
     }
   }
@@ -185,7 +204,7 @@ export function safeDestinationUrl(value: string | undefined): string | null {
 }
 
 const BADGE_ALIASES: Readonly<Record<string, readonly string[]>> = {
-  approval: ["approval", "approvals", "pendingApproval", "pendingApprovals", "pending_approvals", "remoteApproval", "remoteApprovals", "remote-approval", "approval-pending", "otpApproval", "approvalCount", "otp"],
+  approval: APPROVAL_BADGE_ALIASES,
   support: ["support", "supportQueue", "support-queue", "supportTickets", "support-tickets", "tickets"],
   devices: ["devices", "deviceManagement", "device-management", "fleet"],
   groups: ["groups", "policies", "groups-policies"],
@@ -209,6 +228,14 @@ export function badgeCount(badges: Readonly<Record<string, number>>, key: string
     if (typeof value === "number" && Number.isFinite(value) && value > 0) return Math.floor(value);
   }
   return 0;
+}
+
+export function approvalBadgeCount(badges: Readonly<Record<string, number>>): number | null {
+  for (const name of APPROVAL_BADGE_ALIASES) {
+    if (!Object.prototype.hasOwnProperty.call(badges, name)) continue;
+    return validApprovalCount(badges[name]);
+  }
+  return null;
 }
 
 export function formatBadge(count: number): string {
@@ -252,15 +279,17 @@ function usePopover(locked = false) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const lockedRef = useRef(locked);
+  lockedRef.current = locked;
   useEffect(() => {
     if (!open) return;
     const onPointer = (event: PointerEvent) => {
-      if (locked) return;
+      if (lockedRef.current) return;
       const wrap = wrapRef.current;
       if (wrap && event.target instanceof Node && !wrap.contains(event.target)) setOpen(false);
     };
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || locked) return;
+      if (event.key !== "Escape" || lockedRef.current) return;
       event.stopPropagation();
       setOpen(false);
       triggerRef.current?.focus();
@@ -271,7 +300,7 @@ function usePopover(locked = false) {
       document.removeEventListener("pointerdown", onPointer);
       document.removeEventListener("keydown", onKey, true);
     };
-  }, [locked, open]);
+  }, [open]);
   useEffect(() => {
     if (!open) return;
     wrapRef.current?.querySelector<HTMLElement>("[data-popover]")?.focus();
@@ -384,9 +413,14 @@ export function FrameClientOpen({ ko, destinations }: FrameClientOpenProps) {
   );
 }
 
-export function FrameApprovalChip({ ko, count }: { readonly ko: boolean; readonly count: number }) {
-  const value = Number.isFinite(count) && count > 0 ? Math.floor(count) : 0;
-  const label = ko ? `원격 승인 대기 ${formatBadge(value)}건` : `${formatBadge(value)} pending remote approvals`;
+export function FrameApprovalChip({ ko, count }: { readonly ko: boolean; readonly count: number | null }) {
+  const known = validApprovalCount(count);
+  const unavailable = known === null;
+  const value = known ?? 0;
+  const text = unavailable ? "—" : formatBadge(value);
+  const label = unavailable
+    ? (ko ? "원격 승인 대기 건수를 확인할 수 없음" : "Pending remote approvals count unavailable")
+    : (ko ? `원격 승인 대기 ${text}건` : `${text} pending remote approvals`);
   return (
     <a
       className="rc-approval-chip rc-desktop-tool"
@@ -396,7 +430,7 @@ export function FrameApprovalChip({ ko, count }: { readonly ko: boolean; readonl
     >
       <IconShieldCheck size={16} />
       <span className="rc-approval-label">{ko ? "승인" : "Approvals"}</span>
-      <span className="rc-approval-count" data-zero={value === 0 ? "true" : "false"} aria-hidden="true">{formatBadge(value)}</span>
+      <span className="rc-approval-count" data-zero={!unavailable && value === 0 ? "true" : "false"} aria-hidden="true">{text}</span>
     </a>
   );
 }
@@ -589,7 +623,7 @@ export type FrameMobileToolsProps = {
   readonly sessionRevision?: string;
   readonly organization: { readonly id: string; readonly label: string };
   readonly admin: boolean;
-  readonly approvalCount: number;
+  readonly approvalCount: number | null;
   readonly destinations: ShellDestinations;
   readonly snapshot: ShellSnapshot | null;
   readonly loading: boolean;
@@ -602,16 +636,30 @@ export type FrameMobileToolsProps = {
   readonly onLogout: () => void;
   readonly onAck: (ids: readonly string[]) => void;
   readonly onRetry: () => void;
+  readonly orgSwitching?: boolean;
+  readonly onOrgSwitchingChange?: (switching: boolean) => void;
 };
 
 export function FrameMobileTools({
   ko, sessionRevision = "", organization, admin, approvalCount, destinations, snapshot, loading, error, acking,
   theme, onTheme, onLanguage, onRefresh = () => {}, onLogout, onAck, onRetry,
+  orgSwitching: externalOrgSwitching = false, onOrgSwitchingChange,
 }: FrameMobileToolsProps) {
-  const [orgSwitching, setOrgSwitching] = useState(false);
+  const [localOrgSwitching, setLocalOrgSwitching] = useState(false);
+  const orgSwitching = localOrgSwitching || externalOrgSwitching;
+  const handleOrgSwitchingChange = (active: boolean) => {
+    setLocalOrgSwitching(active);
+    onOrgSwitchingChange?.(active);
+  };
   const { open, setOpen, wrapRef, triggerRef } = usePopover(orgSwitching);
   const links = destinationLinks(destinations);
-  const count = Number.isFinite(approvalCount) && approvalCount > 0 ? Math.floor(approvalCount) : 0;
+  const approvalKnown = validApprovalCount(approvalCount);
+  const approvalUnavailable = approvalKnown === null;
+  const count = approvalKnown ?? 0;
+  const approvalText = approvalUnavailable ? "—" : formatBadge(count);
+  const approvalAria = approvalUnavailable
+    ? (ko ? "원격 승인 대기, 건수를 확인할 수 없음" : "Pending remote approvals, count unavailable")
+    : undefined;
   const triggerLabel = ko ? "도구 더보기" : "More tools";
   return (
     <div ref={wrapRef} className="rc-tools rc-more">
@@ -640,73 +688,82 @@ export function FrameMobileTools({
               organization={organization}
               ko={ko}
               onRefresh={onRefresh}
-              onSwitchingChange={setOrgSwitching}
+              onSwitchingChange={handleOrgSwitchingChange}
             />
           </div>
-          {admin && (
-            <div className="rc-tools-section">
-              <a href="#/console/approval" className="rc-tools-item" onClick={() => setOpen(false)}>
-                <IconShieldCheck size={16} />
-                <span className="rc-tools-item-label">{ko ? "원격 승인 대기" : "Pending remote approvals"}</span>
-                <span className="rc-approval-count" data-zero={count === 0 ? "true" : "false"}>{formatBadge(count)}</span>
-              </a>
-            </div>
-          )}
-          {links.length > 0 && (
-            <div className="rc-tools-section">
-              <div className="rc-tools-section-label">{ko ? "열기" : "Open"}</div>
-              {links.map((link) => {
-                const Icon = link.icon;
-                const label = ko ? link.ko : link.en;
-                return (
+          {!orgSwitching && (
+            <>
+              {admin && (
+                <div className="rc-tools-section">
                   <a
-                    key={link.key}
-                    href={link.href}
-                    target="_blank"
-                    rel="noopener noreferrer"
+                    href="#/console/approval"
                     className="rc-tools-item"
-                    title={ko ? `${label} — 새 창` : `${label} — opens in a new tab`}
+                    aria-label={approvalAria}
                     onClick={() => setOpen(false)}
                   >
-                    <Icon size={16} />
-                    <span className="rc-tools-item-label">{label}</span>
-                    <IconArrow size={13} className="rc-shortcut-ext" />
+                    <IconShieldCheck size={16} />
+                    <span className="rc-tools-item-label">{ko ? "원격 승인 대기" : "Pending remote approvals"}</span>
+                    <span className="rc-approval-count" data-zero={!approvalUnavailable && count === 0 ? "true" : "false"}>{approvalText}</span>
                   </a>
-                );
-              })}
-            </div>
+                </div>
+              )}
+              {links.length > 0 && (
+                <div className="rc-tools-section">
+                  <div className="rc-tools-section-label">{ko ? "열기" : "Open"}</div>
+                  {links.map((link) => {
+                    const Icon = link.icon;
+                    const label = ko ? link.ko : link.en;
+                    return (
+                      <a
+                        key={link.key}
+                        href={link.href}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="rc-tools-item"
+                        title={ko ? `${label} — 새 창` : `${label} — opens in a new tab`}
+                        onClick={() => setOpen(false)}
+                      >
+                        <Icon size={16} />
+                        <span className="rc-tools-item-label">{label}</span>
+                        <IconArrow size={13} className="rc-shortcut-ext" />
+                      </a>
+                    );
+                  })}
+                </div>
+              )}
+              <div className="rc-tools-section">
+                <button type="button" className="rc-tools-item" onClick={() => { onTheme(); setOpen(false); }}>
+                  {theme === "dark" ? <IconSun size={16} /> : <IconMoon size={16} />}
+                  <span className="rc-tools-item-label">
+                    {theme === "dark"
+                      ? (ko ? "라이트 테마로 전환" : "Switch to light theme")
+                      : (ko ? "다크 테마로 전환" : "Switch to dark theme")}
+                  </span>
+                </button>
+                <button type="button" className="rc-tools-item" onClick={() => { onLanguage(); setOpen(false); }}>
+                  <IconGlobe size={16} />
+                  <span className="rc-tools-item-label">{ko ? "영어로 전환" : "Switch to Korean"}</span>
+                </button>
+                <button type="button" className="rc-tools-item rc-tools-item--danger" onClick={() => { if (orgSwitching) return; setOpen(false); onLogout(); }}>
+                  <IconLogOut size={16} />
+                  <span className="rc-tools-item-label">{ko ? "로그아웃" : "Sign out"}</span>
+                </button>
+              </div>
+              <div className="rc-tools-section">
+                <div className="rc-tools-section-label">{ko ? "알림" : "Notifications"}</div>
+                <NotificationContent
+                  ko={ko}
+                  snapshot={snapshot}
+                  loading={loading}
+                  error={error}
+                  acking={acking}
+                  onAck={onAck}
+                  onRetry={onRetry}
+                  showTitle={false}
+                />
+              </div>
+            </>
           )}
-          <div className="rc-tools-section">
-            <button type="button" className="rc-tools-item" onClick={() => { onTheme(); setOpen(false); }}>
-              {theme === "dark" ? <IconSun size={16} /> : <IconMoon size={16} />}
-              <span className="rc-tools-item-label">
-                {theme === "dark"
-                  ? (ko ? "라이트 테마로 전환" : "Switch to light theme")
-                  : (ko ? "다크 테마로 전환" : "Switch to dark theme")}
-              </span>
-            </button>
-            <button type="button" className="rc-tools-item" onClick={() => { onLanguage(); setOpen(false); }}>
-              <IconGlobe size={16} />
-              <span className="rc-tools-item-label">{ko ? "영어로 전환" : "Switch to Korean"}</span>
-            </button>
-            <button type="button" className="rc-tools-item rc-tools-item--danger" onClick={() => { if (orgSwitching) return; setOpen(false); onLogout(); }}>
-              <IconLogOut size={16} />
-              <span className="rc-tools-item-label">{ko ? "로그아웃" : "Sign out"}</span>
-            </button>
-          </div>
-          <div className="rc-tools-section">
-            <div className="rc-tools-section-label">{ko ? "알림" : "Notifications"}</div>
-            <NotificationContent
-              ko={ko}
-              snapshot={snapshot}
-              loading={loading}
-              error={error}
-              acking={acking}
-              onAck={onAck}
-              onRetry={onRetry}
-              showTitle={false}
-            />
-          </div>
         </div>
       )}
     </div>

@@ -45,6 +45,9 @@ function remember(entries, key, record, capacity, remove = id => entries.delete(
 function redirect(res, location) {
   res.writeHead(302, { Location: location }).end();
 }
+function isApprovalReturnRequest(req) {
+  return req.method === 'GET' && req.url === '/auth/fresh?returnTo=approval';
+}
 function deny(res) {
   res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8' }).end(FORBIDDEN);
 }
@@ -401,7 +404,7 @@ export async function createAuth(config) {
     return { verified: true, expiresAt: now + remainingMs };
   }
 
-  async function login(req, res, fresh = false) {
+  async function login(req, res, fresh = false, approvalReturn = false) {
     const revision = currentSession(req)?.revision;
     const browserKey = randomBytes(32).toString('base64url');
     const state = oidc.randomState();
@@ -423,6 +426,7 @@ export async function createAuth(config) {
     remember(flows, browserKey, {
       state, nonce, verifier, revision, ...deadline, claimed: false,
       fresh: fresh === true, freshStartedAt: fresh === true ? Math.floor(flowNow / 1000) : null,
+      approvalReturn: fresh === true && approvalReturn === true,
     }, 1024, undefined, (flow, now) => !flow.active(now, performance.now()));
     res.setHeader('Set-Cookie', cookie(FLOW_COOKIE, browserKey, FLOW_SECONDS));
     redirect(res, destination.href);
@@ -437,7 +441,7 @@ export async function createAuth(config) {
       return false;
     }
     try {
-      return await login(req, res, true);
+      return await login(req, res, true, isApprovalReturnRequest(req));
     } catch {
       if (!res.headersSent) deny(res);
       return false;
@@ -551,7 +555,8 @@ export async function createAuth(config) {
         cookie(FLOW_COOKIE, '', 0),
         cookie(SESSION_COOKIE, sessionKey, SESSION_SECONDS),
       ]);
-      redirect(res, '/');
+      redirect(res, flow.approvalReturn === true && stepUp !== null
+        ? '/#/console/approval' : '/');
     } finally {
       if (flows.get(key) === flow) flows.delete(key);
     }
@@ -590,7 +595,7 @@ export async function createAuth(config) {
     try {
       if (!req.socket?.encrypted) deny(res);
       else if (isLogin) await login(req, res);
-      else if (isFresh) await login(req, res, true);
+      else if (isFresh) await login(req, res, true, isApprovalReturnRequest(req));
       else if (isCallback) await callback(req, res, url);
       else if (req.headers.origin !== origin) deny(res);
       else logout(req, res);

@@ -4470,3 +4470,48 @@ test('my logins HTTPS enforces the browser contract and persists only successful
     action, recorded_at: new Date(rows[i].recorded_at).toISOString(), other_count: count,
   })));
 });
+
+test('auth fresh forwards only exact browser GET targets to loginFresh', async t => {
+  const { config, browserPort } = await serverFixture(t);
+  const ca = await readFile(config.tls.deviceCa);
+  const marker = '/auth/fresh-test-marker';
+  const seen = [];
+  const loginFresh = t.mock.fn((req, res) => {
+    seen.push(req.url);
+    res.writeHead(302, { Location: marker });
+    res.end();
+    return true;
+  });
+  const server = await startServer(config, {
+    createAuth: () => ({ loginFresh }),
+    createRegistry: () => ({ close() {} }),
+  });
+  t.after(() => server.close());
+  const send = (path, headers = {}, body) => exchange({
+    port: browserPort, ca, servername: 'console.localhost', path,
+    headers: { Host: `console.localhost:${browserPort}`, ...headers },
+  }, body);
+
+  const valid = ['/auth/fresh', '/auth/fresh?returnTo=approval'];
+  for (const path of valid) {
+    const response = await send(path);
+    assert.equal(response.status, 302);
+    assert.equal(response.headers.location, marker);
+  }
+  for (const path of [
+    '/auth/fresh?', '/auth/fresh?returnTo=', '/auth/fresh?returnTo=other',
+    '/auth/fresh?returnTo=Approval', '/auth/fresh?returnTo=approval&returnTo=approval',
+    '/auth/fresh?returnTo=approval&returnTo=other', '/auth/fresh?returnTo=approval&extra=1',
+    '/auth/fresh?extra=1', '/auth/fresh?returnTo=%61pproval', '/auth/fresh?%72eturnTo=approval',
+    '/auth/fresh?returnTo=approval%2F', '/auth/fresh?returnTo=approval&',
+  ]) {
+    expectError(await send(path), 400, 'invalid-request');
+  }
+  for (const path of valid) {
+    for (const framing of [{ 'Content-Length': 2 }, { 'Transfer-Encoding': 'chunked' }]) {
+      expectError(await send(path, framing, '{}'), 400, 'invalid-request');
+    }
+  }
+  assert.equal(loginFresh.mock.callCount(), 2);
+  assert.deepEqual(seen, valid);
+});

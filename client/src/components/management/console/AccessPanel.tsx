@@ -23,7 +23,7 @@ type Device = { id: string; name: string; site: string; generation: number };
 type AccessData = { members: Member[]; sites: Site[]; devices: Device[]; auditProjectionPending?: boolean };
 type Draft = { role: EditRole; sites: string[]; devices: Record<string, number>; until: string; grants: string[] };
 type DraftBaseline = {
-  memberId: string; version: number; policyKey: string; boundDevices: Record<string, number>;
+  memberId: string; version: number; policyKey: string; draftKey: string; boundDevices: Record<string, number>;
 };
 type DriftReason = "member-missing" | "version" | "policy" | "device-generation";
 type SetPayload = {
@@ -55,6 +55,8 @@ const GRANT_LABEL: Record<string, Copy> = {
 const REVOCATION_CAUSES: readonly RevocationCause[] = ["assignment-change", "binding-change", "expiry", "identity-change"];
 const REVOCATION_EVENT_KEYS = ["at", "version", "cause", "siteCount", "deviceCount", "grantCount"] as const;
 const MAX_REVOCATION_EVENTS = 4;
+const MAX_EXPIRY_TIMER_MS = 2_147_483_647;
+const MAX_EXPIRY_DEDUPE = 64;
 const REVOCATION_CAUSE_LABEL: Record<RevocationCause, Copy> = {
   "assignment-change": { ko: "배정 변경", en: "Assignment change" },
   "binding-change": { ko: "바인딩 변경", en: "Binding change" },
@@ -138,6 +140,9 @@ function isConflictInfo(i: ErrorInfo) { return i.status === 409 || i.status === 
 function isAuthInfo(i: ErrorInfo) {
   return i.status === 401 || i.status === 403 || /unauth|forbidden|session|stale.?identity|identity.?stale|identity.?changed|identity.?mismatch|principal|scope.?lo(st|ss)|scope.?changed|authority.?changed/i.test(i.code);
 }
+function isStaleAuthorityConflict(i: ErrorInfo) {
+  return i.status === 409 && /scope|session/i.test(i.code);
+}
 function isUnavailableInfo(i: ErrorInfo) {
   return i.status === 404 || i.status === 405 || i.status === 501 || /not.?found|unknown.?action|unsupported|method|not.?implemented/i.test(i.code);
 }
@@ -194,6 +199,54 @@ function isAccessData(v: unknown): v is AccessData {
   if (v.auditProjectionPending !== undefined && typeof v.auditProjectionPending !== "boolean") return false;
   return v.members.every(isMember) && v.sites.every(isSite) && v.devices.every(isDevice);
 }
+function memberUntil(member: Member): number | null {
+  return typeof member.until === "number" && Number.isFinite(member.until) ? member.until : null;
+}
+function isMemberExpired(member: Member, at: number) {
+  const until = memberUntil(member);
+  return member.role !== "disabled" && until !== null && until <= at;
+}
+function effectiveRoleFor(member: Member, at: number): Role {
+  return isMemberExpired(member, at) ? "disabled" : member.role;
+}
+function upcomingExpiryDeadlines(data: AccessData | null, at: number): number[] {
+  if (!data) return [];
+  const deadlines = new Set<number>();
+  for (const member of data.members) {
+    if (member.role === "disabled") continue;
+    const until = memberUntil(member);
+    if (until !== null && until > at) deadlines.add(until);
+  }
+  return Array.from(deadlines).sort((a, b) => a - b);
+}
+function elapsedMemberKey(member: Member): string | null {
+  const until = memberUntil(member);
+  if (member.role === "disabled" || until === null) return null;
+  return JSON.stringify([member.id, member.role, member.version, until]);
+}
+function rememberElapsedKey(handled: Set<string>, key: string): boolean {
+  if (handled.has(key)) return false;
+  handled.add(key);
+  while (handled.size > MAX_EXPIRY_DEDUPE) {
+    const oldest = handled.values().next().value;
+    if (oldest === undefined) break;
+    handled.delete(oldest);
+  }
+  return true;
+}
+function collectExpiryDeadlines(data: AccessData | null, at: number, handled: Set<string>): number[] {
+  const deadlines = new Set<number>(upcomingExpiryDeadlines(data, at));
+  if (!data) return Array.from(deadlines).sort((a, b) => a - b);
+  for (const member of data.members) {
+    if (member.role === "disabled") continue;
+    const until = memberUntil(member);
+    if (until === null || until > at) continue;
+    const key = elapsedMemberKey(member);
+    if (!key || !rememberElapsedKey(handled, key)) continue;
+    deadlines.add(until);
+  }
+  return Array.from(deadlines).sort((a, b) => a - b);
+}
 function configuredSiteIds(member: Member, sites: Site[]) {
   return Array.isArray(member.configuredSites) ? member.configuredSites : sites.map((s) => s.id);
 }
@@ -210,11 +263,26 @@ function policyKeyFor(member: Member, sites: Site[]) {
     until: typeof member.until === "number" && Number.isFinite(member.until) ? member.until : null,
   });
 }
-function createDraftSnapshot(member: Member, data: AccessData) {
+function draftKeyFor(draft: Draft) {
+  return JSON.stringify({
+    role: draft.role,
+    sites: [...draft.sites].sort(),
+    devices: Object.entries(draft.devices).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+    until: draft.until,
+    grants: [...draft.grants].sort(),
+  });
+}
+function isDraftExpired(draft: Draft, at: number) {
+  if (draft.role === "disabled") return false;
+  const until = parseLocalInput(draft.until);
+  return until !== null && until <= at;
+}
+function createDraftSnapshot(member: Member, data: AccessData, at: number = Date.now()) {
+  const expired = isMemberExpired(member, at);
   const configured = new Set(configuredSiteIds(member, data.sites));
   const memberDevices = stringList(member.devices);
   const devices: Record<string, number> = {};
-  if (member.role === "employee") {
+  if (!expired && member.role === "employee") {
     for (const device of data.devices) if (memberDevices.includes(device.id)) devices[device.id] = device.generation;
   }
   const deviceById = new Map(data.devices.map((device) => [device.id, device] as const));
@@ -224,16 +292,17 @@ function createDraftSnapshot(member: Member, data: AccessData) {
     if (device) boundDevices[id] = device.generation;
   }
   const draft: Draft = {
-    role: member.role === "admin" ? "viewer" : member.role,
-    sites: stringList(member.sites).filter((id) => configured.has(id)),
+    role: expired ? "disabled" : member.role === "admin" ? "viewer" : member.role,
+    sites: expired ? [] : stringList(member.sites).filter((id) => configured.has(id)),
     devices,
-    until: member.role === "admin" || member.role === "disabled" ? "" : toLocalInput(member.until),
-    grants: GRANT_KEYS.filter((grant) => stringList(member.grants).includes(grant)),
+    until: expired || member.role === "admin" || member.role === "disabled" ? "" : toLocalInput(member.until),
+    grants: expired ? [] : GRANT_KEYS.filter((grant) => stringList(member.grants).includes(grant)),
   };
   const baseline: DraftBaseline = {
     memberId: member.id,
     version: member.version,
     policyKey: policyKeyFor(member, data.sites),
+    draftKey: draftKeyFor(draft),
     boundDevices,
   };
   return { draft, baseline };
@@ -302,12 +371,23 @@ export function AccessPanel({ ko, onRefresh }: { ko: boolean; onRefresh: () => v
   const [rechecking, setRechecking] = useState(false);
   const [reloadingLatest, setReloadingLatest] = useState(false);
   const [recheckWarning, setRecheckWarning] = useState<ErrorInfo | null>(null);
+  const [clockNow, setClockNow] = useState(() => Date.now());
+  const [schedulerTick, setSchedulerTick] = useState(0);
   const loadSeq = useRef(0);
   const loadAbortRef = useRef<AbortController | null>(null);
   const saveAbortRef = useRef<AbortController | null>(null);
   const readSeqRef = useRef(0);
   const readAbortRef = useRef<AbortController | null>(null);
   const readInFlightRef = useRef(false);
+  const pendingDeadlinesRef = useRef<number[]>([]);
+  const expiryTimerRef = useRef<number | null>(null);
+  const expiryReadAbortRef = useRef<AbortController | null>(null);
+  const expiryReadSeqRef = useRef(0);
+  const expiryReadInFlightRef = useRef(false);
+  const expiryHandledRef = useRef<Set<string>>(new Set());
+  const draftRef = useRef<Draft | null>(null);
+  const baselineRef = useRef<DraftBaseline | null>(null);
+  const selectedIdRef = useRef<string | null>(null);
   const recheckWarningRef = useRef<ErrorInfo | null>(null);
   const savingRef = useRef(false);
   const selectionSeqRef = useRef(0);
@@ -329,6 +409,11 @@ export function AccessPanel({ ko, onRefresh }: { ko: boolean; onRefresh: () => v
     loadSeq.current += 1;
     const seq = loadSeq.current;
     loadAbortRef.current?.abort();
+    expiryReadSeqRef.current += 1;
+    expiryReadAbortRef.current?.abort();
+    expiryReadAbortRef.current = null;
+    expiryReadInFlightRef.current = false;
+    expiryHandledRef.current.clear();
     readSeqRef.current += 1;
     readInFlightRef.current = false;
     readAbortRef.current?.abort();
@@ -366,9 +451,17 @@ export function AccessPanel({ ko, onRefresh }: { ko: boolean; onRefresh: () => v
       selectionSeqRef.current += 1;
       readSeqRef.current += 1;
       readInFlightRef.current = false;
+      expiryReadSeqRef.current += 1;
+      expiryReadInFlightRef.current = false;
       loadAbortRef.current?.abort();
       saveAbortRef.current?.abort();
       readAbortRef.current?.abort();
+      expiryReadAbortRef.current?.abort();
+      expiryReadAbortRef.current = null;
+      if (expiryTimerRef.current !== null) {
+        window.clearTimeout(expiryTimerRef.current);
+        expiryTimerRef.current = null;
+      }
     };
   }, [load]);
 
@@ -386,9 +479,13 @@ export function AccessPanel({ ko, onRefresh }: { ko: boolean; onRefresh: () => v
   };
   const siteLabel = (id: string) => siteById.get(id)?.label ?? id;
   const deviceLabel = (id: string) => deviceById.get(id)?.name ?? id;
-  const now = Date.now();
+  const now = Math.max(clockNow, Date.now());
+  draftRef.current = draft;
+  baselineRef.current = baseline;
+  selectedIdRef.current = selectedId;
   const currentMember = useMemo(() => (data ? data.members.find((m) => m.id === selectedId) ?? null : null), [data, selectedId]);
   const selected = useMemo(() => currentMember ?? frozenMember, [currentMember, frozenMember]);
+  const selectedDisplayRole: Role = selected ? effectiveRoleFor(selected, now) : "disabled";
   const selectedEmail = selected?.email?.trim() ?? "";
   const selectedTeam = selected?.team?.trim() ?? "";
   const drift = useMemo<DriftReason | null>(() => {
@@ -422,19 +519,25 @@ export function AccessPanel({ ko, onRefresh }: { ko: boolean; onRefresh: () => v
   const filteredMembers = useMemo(() => {
     if (!data) return [];
     const q = query.trim().toLowerCase();
+    const at = Math.max(clockNow, Date.now());
     return data.members.filter((m) => {
-      if (roleFilter !== "all" && m.role !== roleFilter) return false;
+      const expired = isMemberExpired(m, at);
+      const role = expired ? "disabled" : m.role;
+      const sites = expired ? [] : m.sites;
+      const devices = expired ? [] : m.devices;
+      const grants = expired ? [] : m.grants;
+      if (roleFilter !== "all" && role !== roleFilter) return false;
       if (pendingOnly && !m.pendingRevocation) return false;
       if (!q) return true;
       const haystack = [
-        m.label, m.email ?? "", m.team ?? "", m.id, m.role, roleLabel(m.role, ko),
-        ...m.sites, ...m.sites.map((id) => siteById.get(id)?.label ?? ""),
-        ...m.devices, ...m.devices.map((id) => deviceById.get(id)?.name ?? ""),
-        ...m.grants, ...m.grants.map((g) => grantLabel(g, ko)),
+        m.label, m.email ?? "", m.team ?? "", m.id, role, roleLabel(role, ko),
+        ...sites, ...sites.map((id) => siteById.get(id)?.label ?? ""),
+        ...devices, ...devices.map((id) => deviceById.get(id)?.name ?? ""),
+        ...grants, ...grants.map((g) => grantLabel(g, ko)),
       ].join("\n").toLowerCase();
       return haystack.includes(q);
     });
-  }, [data, query, roleFilter, pendingOnly, ko, siteById, deviceById]);
+  }, [data, query, roleFilter, pendingOnly, ko, siteById, deviceById, clockNow]);
   const deviceChoices = useMemo(() => {
     if (!data || !draft || draft.role !== "employee") return [];
     const inSites = data.devices.filter((d) => draft.sites.includes(d.site));
@@ -492,9 +595,19 @@ export function AccessPanel({ ko, onRefresh }: { ko: boolean; onRefresh: () => v
     readSeqRef.current += 1;
     readInFlightRef.current = false;
     loadSeq.current += 1;
+    expiryReadSeqRef.current += 1;
+    expiryReadInFlightRef.current = false;
+    expiryHandledRef.current.clear();
+    pendingDeadlinesRef.current = [];
     readAbortRef.current?.abort();
     saveAbortRef.current?.abort();
     loadAbortRef.current?.abort();
+    expiryReadAbortRef.current?.abort();
+    expiryReadAbortRef.current = null;
+    if (expiryTimerRef.current !== null) {
+      window.clearTimeout(expiryTimerRef.current);
+      expiryTimerRef.current = null;
+    }
     saveAbortRef.current = null;
     savingRef.current = false;
     if (!mountedRef.current) return;
@@ -612,6 +725,10 @@ export function AccessPanel({ ko, onRefresh }: { ko: boolean; onRefresh: () => v
       setStep("edit"); setFormError(error);
       return;
     }
+    expiryReadSeqRef.current += 1;
+    expiryReadInFlightRef.current = false;
+    expiryReadAbortRef.current?.abort();
+    expiryReadAbortRef.current = null;
     saveAbortRef.current?.abort();
     const controller = new AbortController();
     saveAbortRef.current = controller;
@@ -644,6 +761,10 @@ export function AccessPanel({ ko, onRefresh }: { ko: boolean; onRefresh: () => v
   }
   async function recheck() {
     if (!draft || !baseline || !selectedId || loading || saving || savingRef.current || readBusy || readInFlightRef.current) return;
+    expiryReadSeqRef.current += 1;
+    expiryReadInFlightRef.current = false;
+    expiryReadAbortRef.current?.abort();
+    expiryReadAbortRef.current = null;
     const selectionToken = selectionSeqRef.current;
     readSeqRef.current += 1;
     const seq = readSeqRef.current;
@@ -661,7 +782,7 @@ export function AccessPanel({ ko, onRefresh }: { ko: boolean; onRefresh: () => v
     } catch (err) {
       if (controller.signal.aborted || seq !== readSeqRef.current || selectionToken !== selectionSeqRef.current || !mountedRef.current) return;
       const info = errorInfo(err);
-      if (isAuthInfo(info)) { handleAuthLoss(info); return; }
+      if (isAuthInfo(info) || isStaleAuthorityConflict(info)) { handleAuthLoss(info); return; }
       applyRecheckWarning(info);
     } finally {
       if (seq === readSeqRef.current) {
@@ -673,6 +794,10 @@ export function AccessPanel({ ko, onRefresh }: { ko: boolean; onRefresh: () => v
   }
   async function reloadLatest() {
     if (saving || savingRef.current || readBusy || readInFlightRef.current || loading || !baseline || !selectedId) return;
+    expiryReadSeqRef.current += 1;
+    expiryReadInFlightRef.current = false;
+    expiryReadAbortRef.current?.abort();
+    expiryReadAbortRef.current = null;
     const targetId = baseline.memberId;
     const selectionToken = selectionSeqRef.current;
     readSeqRef.current += 1;
@@ -703,13 +828,68 @@ export function AccessPanel({ ko, onRefresh }: { ko: boolean; onRefresh: () => v
     } catch (err) {
       if (controller.signal.aborted || seq !== readSeqRef.current || selectionToken !== selectionSeqRef.current || !mountedRef.current) return;
       const info = errorInfo(err);
-      if (isAuthInfo(info)) { handleAuthLoss(info); return; }
+      if (isAuthInfo(info) || isStaleAuthorityConflict(info)) { handleAuthLoss(info); return; }
       applyRecheckWarning(info);
     } finally {
       if (seq === readSeqRef.current) {
         readAbortRef.current = null;
         readInFlightRef.current = false;
         if (mountedRef.current) setReloadingLatest(false);
+      }
+    }
+  }
+  async function runExpiryRefresh() {
+    if (!mountedRef.current) return;
+    const at = Date.now();
+    const due = pendingDeadlinesRef.current.filter((deadline) => deadline <= at);
+    if (due.length === 0) return;
+    if (loading || saving || savingRef.current || rechecking || reloadingLatest || readInFlightRef.current || expiryReadInFlightRef.current) return;
+    pendingDeadlinesRef.current = pendingDeadlinesRef.current.filter((deadline) => deadline > at);
+    if (data) {
+      for (const member of data.members) {
+        if (member.role === "disabled") continue;
+        const until = memberUntil(member);
+        if (until === null || until > at) continue;
+        const key = elapsedMemberKey(member);
+        if (key) rememberElapsedKey(expiryHandledRef.current, key);
+      }
+    }
+    expiryReadSeqRef.current += 1;
+    const seq = expiryReadSeqRef.current;
+    expiryReadAbortRef.current?.abort();
+    const controller = new AbortController();
+    expiryReadAbortRef.current = controller;
+    expiryReadInFlightRef.current = true;
+    const loadToken = loadSeq.current;
+    try {
+      const res = await api<AccessData>("access.list", {}, controller.signal);
+      if (controller.signal.aborted || seq !== expiryReadSeqRef.current || !mountedRef.current) return;
+      if (loadToken !== loadSeq.current || savingRef.current || !isAccessData(res)) return;
+      applyRecheckWarning(null);
+      const targetId = selectedIdRef.current;
+      const currentDraft = draftRef.current;
+      const currentBaseline = baselineRef.current;
+      if (targetId && currentDraft && currentBaseline && currentBaseline.memberId === targetId && draftKeyFor(currentDraft) === currentBaseline.draftKey) {
+        const latest = res.members.find((m) => m.id === targetId) ?? null;
+        const atResolve = Date.now();
+        if (latest && (isMemberExpired(latest, atResolve) || isDraftExpired(currentDraft, atResolve))) {
+          const snapshot = createDraftSnapshot(latest, res, atResolve);
+          setDraft(snapshot.draft);
+          setBaseline(snapshot.baseline);
+          setFrozenMember(latest);
+        }
+      }
+      setData(res);
+    } catch (err) {
+      if (controller.signal.aborted || seq !== expiryReadSeqRef.current || !mountedRef.current) return;
+      if (loadToken !== loadSeq.current || savingRef.current) return;
+      const info = errorInfo(err);
+      if (isAuthInfo(info) || isStaleAuthorityConflict(info)) { handleAuthLoss(info); return; }
+    } finally {
+      if (expiryReadSeqRef.current === seq) {
+        expiryReadAbortRef.current = null;
+        expiryReadInFlightRef.current = false;
+        if (mountedRef.current) setSchedulerTick((n) => n + 1);
       }
     }
   }
@@ -753,6 +933,52 @@ export function AccessPanel({ ko, onRefresh }: { ko: boolean; onRefresh: () => v
     document.body.style.overflow = "hidden";
     return () => { document.body.style.overflow = previous; };
   }, [selectedId]);
+
+  useEffect(() => {
+    const stamp = Date.now();
+    pendingDeadlinesRef.current = collectExpiryDeadlines(data, stamp, expiryHandledRef.current);
+    setClockNow(stamp);
+    setSchedulerTick((n) => n + 1);
+  }, [data]);
+
+  useEffect(() => {
+    if (expiryTimerRef.current !== null) {
+      window.clearTimeout(expiryTimerRef.current);
+      expiryTimerRef.current = null;
+    }
+    const current = Date.now();
+    let next: number | null = null;
+    for (const deadline of pendingDeadlinesRef.current) {
+      if (deadline > current && (next === null || deadline < next)) next = deadline;
+    }
+    if (next === null) return;
+    const delay = Math.min(next - current, MAX_EXPIRY_TIMER_MS);
+    const timer = window.setTimeout(() => {
+      if (expiryTimerRef.current === timer) expiryTimerRef.current = null;
+      setClockNow(Date.now());
+      setSchedulerTick((n) => n + 1);
+    }, delay);
+    expiryTimerRef.current = timer;
+    return () => {
+      window.clearTimeout(timer);
+      if (expiryTimerRef.current === timer) expiryTimerRef.current = null;
+    };
+  }, [data, schedulerTick]);
+
+  useEffect(() => {
+    void runExpiryRefresh();
+  }, [data, schedulerTick, clockNow, loading, saving, rechecking, reloadingLatest]);
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== "visible") return;
+      setClockNow(Date.now());
+      setSchedulerTick((n) => n + 1);
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", onVisibilityChange);
+  }, []);
 
   const activeSiteItems = (ids: string[]) => ids.map((id) => ({ id, label: siteLabel(id) }));
   const activeDeviceItems = (ids: string[]) => ids.map((id) => ({ id, label: deviceLabel(id) }));
@@ -858,10 +1084,12 @@ export function AccessPanel({ ko, onRefresh }: { ko: boolean; onRefresh: () => v
                       const name = memberName(member);
                       const email = member.email?.trim() ?? "";
                       const team = member.team?.trim() ?? "";
-                      const untilText = formatWhen(member.until);
-                      const expired = member.until != null && Number.isFinite(member.until) && member.until <= now;
-                      const isAdmin = member.role === "admin";
-                      const noAccess = member.sites.length === 0 && member.devices.length === 0 && (member.role !== "delegate" || member.grants.length === 0);
+                      const until = memberUntil(member);
+                      const untilText = formatWhen(until);
+                      const expired = until !== null && until <= now;
+                      const effectiveRole = effectiveRoleFor(member, now);
+                      const isAdmin = effectiveRole === "admin";
+                      const noAccess = effectiveRole === "disabled" || (member.sites.length === 0 && member.devices.length === 0 && (effectiveRole !== "delegate" || member.grants.length === 0));
                       return (
                         <tr key={member.id} className="ap-row" onClick={(e) => {
                           if ((e.target as HTMLElement).closest("button, a, input, select, textarea")) return;
@@ -876,15 +1104,15 @@ export function AccessPanel({ ko, onRefresh }: { ko: boolean; onRefresh: () => v
                           <td className={`ap-col-team${team ? "" : " ap-empty"}`} data-label={t("부서", "Department")}>
                             {team ? <span className="ap-team">{team}</span> : <span className="ap-muted">{t("미지정", "Not set")}</span>}
                           </td>
-                          <td className="ap-col-role" data-label={t("역할", "Role")}><RoleChip role={member.role} ko={ko} /></td>
+                          <td className="ap-col-role" data-label={t("역할", "Role")}><RoleChip role={effectiveRole} ko={ko} /></td>
                           <td className="ap-col-access" data-label={t("접근", "Access")}>
                             <div className="ap-access-list">
                               {isAdmin ? <span className="ap-muted">{t("제한 없는 관리자", "Unrestricted admin")}</span>
-                                : member.role === "disabled" || noAccess ? <span className="ap-muted">{t("접근 없음", "No access")}</span>
+                                : effectiveRole === "disabled" || noAccess ? <span className="ap-muted">{t("접근 없음", "No access")}</span>
                                 : <>
                                     <Chips kind="site" items={activeSiteItems(member.sites)} />
                                     <Chips kind="device" items={activeDeviceItems(member.devices)} />
-                                    {member.role === "delegate" && <Chips kind="grant" items={activeGrantItems(member.grants)} />}
+                                    {effectiveRole === "delegate" && <Chips kind="grant" items={activeGrantItems(member.grants)} />}
                                   </>}
                             </div>
                             {member.pendingRevocation && (
@@ -923,7 +1151,7 @@ export function AccessPanel({ ko, onRefresh }: { ko: boolean; onRefresh: () => v
           <aside ref={drawerRef} id={drawerId} className="ap-drawer" role="dialog" aria-modal="true" aria-labelledby={drawerTitleId} aria-busy={saving || readBusy || undefined} tabIndex={-1} onKeyDown={handleDrawerKey}>
             <header className="ap-drawer-head">
               <div className="ap-drawer-head-text">
-                <p className="ap-drawer-kicker">{submitIssue ? t("동기화 필요", "Needs reload") : step === "confirm" ? t("변경 확인", "Review change") : selected.role === "admin" ? t("관리자 (읽기 전용)", "Administrator (read-only)") : t("구성원 접근 권한", "Member access")}</p>
+                <p className="ap-drawer-kicker">{submitIssue ? t("동기화 필요", "Needs reload") : step === "confirm" ? t("변경 확인", "Review change") : selectedDisplayRole === "admin" ? t("관리자 (읽기 전용)", "Administrator (read-only)") : t("구성원 접근 권한", "Member access")}</p>
                 <h2 id={drawerTitleId}>{memberName(selected)}</h2>
                 {(selectedEmail || selectedTeam) && (
                   <span className="ap-drawer-contact">
@@ -996,7 +1224,7 @@ export function AccessPanel({ ko, onRefresh }: { ko: boolean; onRefresh: () => v
                     </div>
                     <div>
                       <dt>{t("역할", "Role")}</dt>
-                      <dd>{selected.role === draft.role ? <span><RoleChip role={draft.role} ko={ko} /></span> : <span>{roleLabel(selected.role, ko)} → <RoleChip role={draft.role} ko={ko} /></span>}</dd>
+                      <dd>{selectedDisplayRole === draft.role ? <span><RoleChip role={draft.role} ko={ko} /></span> : <span>{roleLabel(selectedDisplayRole, ko)} → <RoleChip role={draft.role} ko={ko} /></span>}</dd>
                     </div>
                     <div>
                       <dt>{t("사이트", "Sites")}</dt>
@@ -1048,7 +1276,7 @@ export function AccessPanel({ ko, onRefresh }: { ko: boolean; onRefresh: () => v
                     })}
                   </div>
                 </div>
-              ) : selected.role === "admin" ? (
+              ) : selectedDisplayRole === "admin" ? (
                 <div className="ap-readonly">
                   <RoleChip role="admin" ko={ko} />
                   {selected.pendingRevocation && (
@@ -1192,7 +1420,7 @@ export function AccessPanel({ ko, onRefresh }: { ko: boolean; onRefresh: () => v
                     {saving ? t("적용 중…", "Applying…") : t("변경 적용", "Apply change")}
                   </Btn>
                 </>
-              ) : selected.role === "admin" ? (
+              ) : selectedDisplayRole === "admin" ? (
                 <Btn variant="primary" onClick={closeDrawer}>{t("닫기", "Close")}</Btn>
               ) : (
                 <>
