@@ -953,12 +953,69 @@ def settle_route(page, signals, route_name, role, mode, case=None):
     return read_ui(page, route_name, role, mode)
 
 
+# Root route containers whose horizontal overflow is measured; fixed class names only.
+ROOT_OVERFLOW_CLASSES = (
+    "rc-main",
+    "rc-content",
+    "rc-viewport",
+    "rc-route-host",
+    "rc-route-host__body",
+    "rc-page",
+    "rc-settings",
+    "rc-ap",
+)
+OVERFLOW_ROUNDING_PX = 1
+
+
+def overflow_fits(overflow):
+    if not isinstance(overflow, dict):
+        return False
+    doc_scroll = overflow.get("scroll")
+    doc_client = overflow.get("client")
+    nested = overflow.get("nested")
+    for value in (doc_scroll, doc_client, nested):
+        if isinstance(value, bool) or not isinstance(value, int):
+            return False
+    if doc_scroll < 0 or doc_client <= 0 or nested < 0:
+        return False
+    label = overflow.get("nested_class")
+    if label is not None and label not in ROOT_OVERFLOW_CLASSES:
+        return False
+    return doc_scroll <= doc_client and nested <= OVERFLOW_ROUNDING_PX
+
+
 def read_overflow(page):
     return page.evaluate(
-        """() => {
+        """(classes) => {
             const doc = document.documentElement;
-            return {scroll: doc.scrollWidth, client: doc.clientWidth};
-        }"""
+            const safeDelta = (value) => {
+                if (!Number.isFinite(value)) return 0;
+                return Math.max(0, Math.min(Math.round(value), Number.MAX_SAFE_INTEGER));
+            };
+            let nested = 0;
+            let nestedClass = null;
+            for (const name of classes) {
+                for (const el of document.querySelectorAll('.' + name)) {
+                    const rect = el.getBoundingClientRect();
+                    const style = getComputedStyle(el);
+                    if (!(rect.width > 0 && rect.height > 0)) continue;
+                    if (style.display === 'none' || style.visibility === 'hidden'
+                            || style.opacity === '0') continue;
+                    const delta = safeDelta(el.scrollWidth - el.clientWidth);
+                    if (delta > nested) {
+                        nested = delta;
+                        nestedClass = name;
+                    }
+                }
+            }
+            return {
+                scroll: safeDelta(doc.scrollWidth),
+                client: safeDelta(doc.clientWidth),
+                nested,
+                nested_class: nestedClass,
+            };
+        }""",
+        list(ROOT_OVERFLOW_CLASSES),
     )
 
 
@@ -1915,7 +1972,7 @@ def run_case(page, origin, pattern, role, route_name, width, lang, theme, mode,
             verify_session(page, role)
         ui = settle_route(page, signals, route_name, role, mode, case)
         overflow = read_overflow(page)
-        overflow_ok = overflow["client"] > 0 and overflow["scroll"] <= overflow["client"]
+        overflow_ok = overflow_fits(overflow)
         focus_ok = check_keyboard_focus(page)
         try:
             page.evaluate("() => { const el = document.activeElement; if (el && el.blur) el.blur(); window.scrollTo(0, 0); }")

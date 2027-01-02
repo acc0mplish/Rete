@@ -65,30 +65,95 @@ const TABS: readonly { readonly id: TabId; readonly ko: string; readonly en: str
   { id: "security", ko: "연결 · 보안", en: "Connection · Security" },
 ];
 
-const DEFAULT_PRESET = {
-  id: "classic",
-  ko: "기본",
-  en: "Classic",
-  accent: "#2f6bff",
-  accent2: "#7cb8ff",
-  swatch: ["#2f6bff", "#7cb8ff", "#12305f"],
-} as const;
-
-const PRESETS: readonly {
+type Palette = {
   readonly id: string;
   readonly ko: string;
   readonly en: string;
+  readonly purposeKo: string;
+  readonly purposeEn: string;
   readonly accent: string;
   readonly accent2: string;
   readonly swatch: readonly string[];
-}[] = [
-  DEFAULT_PRESET,
-  { id: "royal", ko: "로열", en: "Royal", accent: "#7c3aed", accent2: "#c084fc", swatch: ["#7c3aed", "#c084fc", "#2e1065"] },
-  { id: "ink", ko: "잉크", en: "Ink", accent: "#1f2937", accent2: "#64748b", swatch: ["#1f2937", "#64748b", "#0b1120"] },
-  { id: "forest", ko: "포레스트", en: "Forest", accent: "#15803d", accent2: "#86efac", swatch: ["#15803d", "#86efac", "#14532d"] },
-  { id: "amber", ko: "앰버", en: "Amber", accent: "#b45309", accent2: "#fcd34d", swatch: ["#b45309", "#fcd34d", "#78350f"] },
-  { id: "mono", ko: "모노", en: "Mono", accent: "#52525b", accent2: "#d4d4d8", swatch: ["#52525b", "#d4d4d8", "#27272a"] },
+};
+
+const CLASSIC_PRESET: Palette = {
+  id: "classic",
+  ko: "KLIC Blue × Rete",
+  en: "KLIC Blue × Rete",
+  purposeKo: "일상 운영을 위한 기본 블루",
+  purposeEn: "Default blue for everyday operations",
+  accent: "#245fc2",
+  accent2: "#f5dc3b",
+  swatch: ["#245fc2", "#2641b9", "#132c46", "#fbfcfe", "#f5dc3b"],
+};
+
+// Effective --rc-accent for the mono preset in frame.css's dark palette.
+const MONO_DARK_ACCENT = "#5a606c";
+
+const PRESETS: readonly Palette[] = [
+  CLASSIC_PRESET,
+  {
+    id: "royal-blue",
+    ko: "Royal Blue",
+    en: "Royal Blue",
+    purposeKo: "선명한 파랑 중심의 집중 작업",
+    purposeEn: "Vivid blue for focused work",
+    accent: "#2563eb",
+    accent2: "#f5dc3b",
+    swatch: ["#2563eb", "#3730a3", "#172554", "#f8faff", "#f5dc3b"],
+  },
+  {
+    id: "ink",
+    ko: "Ink Navy",
+    en: "Ink Navy",
+    purposeKo: "깊은 네이비의 차분한 관제 화면",
+    purposeEn: "Calm deep navy for monitoring",
+    accent: "#1e3a5f",
+    accent2: "#f5dc3b",
+    swatch: ["#1e3a5f", "#2b547e", "#132c46", "#f7f9fc", "#f5dc3b"],
+  },
+  {
+    id: "forest",
+    ko: "Emerald Ops",
+    en: "Emerald Ops",
+    purposeKo: "에메랄드 계열의 균형 잡힌 운영",
+    purposeEn: "Balanced emerald for operations",
+    accent: "#0f766e",
+    accent2: "#f5dc3b",
+    swatch: ["#0f766e", "#047857", "#102e2b", "#f6fbfa", "#f5dc3b"],
+  },
+  {
+    id: "royal",
+    ko: "Violet Studio",
+    en: "Violet Studio",
+    purposeKo: "보라 계열의 창작·기획 작업",
+    purposeEn: "Violet tone for creative planning",
+    accent: "#6d28d9",
+    accent2: "#f5dc3b",
+    swatch: ["#6d28d9", "#4338ca", "#241744", "#faf8ff", "#f5dc3b"],
+  },
+  {
+    id: "mono",
+    ko: "Rete 클래식",
+    en: "Rete Classic",
+    purposeKo: "흑백 대비를 살린 클래식 화면",
+    purposeEn: "High-contrast monochrome classic",
+    accent: "#111318",
+    accent2: "#f5dc3b",
+    swatch: ["#111318", "#5a606c", "#d4d8e0", "#ffffff", "#f5dc3b"],
+  },
 ];
+
+const LEGACY_AMBER: Palette = {
+  id: "amber",
+  ko: "레거시 앰버",
+  en: "Legacy Amber",
+  purposeKo: "이전 버전에서 저장된 앰버 팔레트",
+  purposeEn: "Amber palette saved from an earlier version",
+  accent: "#b45309",
+  accent2: "#fcd34d",
+  swatch: ["#b45309", "#fcd34d", "#78350f"],
+};
 
 const THEME_CHOICES: readonly Choice<ThemePref>[] = [
   { id: "system", ko: "시스템", en: "System" },
@@ -198,8 +263,9 @@ function mergeSettings(base: ShellSettings, source: ShellSettings, keys: readonl
   };
 }
 
-function presetOf(id: string) {
-  return PRESETS.find(preset => preset.id === id) ?? DEFAULT_PRESET;
+function presetOf(id: string): Palette {
+  if (id === LEGACY_AMBER.id) return LEGACY_AMBER;
+  return PRESETS.find(preset => preset.id === id) ?? CLASSIC_PRESET;
 }
 
 function choiceLabel(
@@ -258,7 +324,7 @@ function logoutLockReason(blocked: unknown, loadError: ErrorInfo | null, ko: boo
 }
 
 function SegmentedControl<T extends string>({
-  label, value, options, onChange, disabled, testId,
+  label, value, options, onChange, disabled, testId, row = false,
 }: {
   readonly label: string;
   readonly value: string;
@@ -266,9 +332,10 @@ function SegmentedControl<T extends string>({
   readonly onChange: (value: T) => void;
   readonly disabled: boolean;
   readonly testId?: string;
+  readonly row?: boolean;
 }) {
   return (
-    <div className="rc-ap-field" data-testid={testId}>
+    <div className={row ? "rc-ap-field rc-ap-field--row" : "rc-ap-field"} data-testid={testId}>
       <span className="rc-ap-field__label">{label}</span>
       <div className="rc-ap-seg" role="group" aria-label={label}>
         {options.map(option => (
@@ -296,10 +363,24 @@ function PresetGrid({
   readonly disabled: boolean;
   readonly ko: boolean;
 }) {
+  const legacySelected = value === LEGACY_AMBER.id;
+  const sectionLabel = text(ko, "색상 팔레트 · 6가지", "Color palettes · 6 colors");
   return (
-    <fieldset className="rc-ap-fieldset" disabled={disabled}>
-      <legend>{text(ko, "테마 프리셋", "Theme preset")}</legend>
-      <div className="rc-ap-presets" role="group" aria-label={text(ko, "테마 프리셋", "Theme preset")}>
+    <fieldset className="rc-ap-fieldset rc-ap-fieldset--palettes" disabled={disabled}>
+      <legend>{sectionLabel}</legend>
+      {legacySelected && (
+        <p className="rc-ap-legacy" data-testid="console-preset-amber">
+          <span className="rc-ap-legacy__swatch" aria-hidden="true">
+            {LEGACY_AMBER.swatch.map((color, index) => (
+              <span key={`amber-${index}`} style={{ background: color }} />
+            ))}
+          </span>
+          <span>
+            {text(ko, "현재 선택: 레거시 앰버 (이전 프리셋)", "Current selection: Legacy Amber (earlier preset)")}
+          </span>
+        </p>
+      )}
+      <div className="rc-ap-presets" role="group" aria-label={sectionLabel}>
         {PRESETS.map(preset => {
           const selected = preset.id === value;
           return (
@@ -312,13 +393,18 @@ function PresetGrid({
               data-testid={`console-preset-${preset.id}`}
               onClick={() => onChange(preset.id)}
             >
+              <span className="rc-ap-preset__head">
+                <span className="rc-ap-preset__name">{ko ? preset.ko : preset.en}</span>
+                <span className="rc-ap-preset__check" aria-hidden="true">
+                  {selected && <IconCheck size={14} />}
+                </span>
+              </span>
               <span className="rc-ap-preset__swatch" aria-hidden="true">
                 {preset.swatch.map((color, index) => (
                   <span key={`${preset.id}-${index}`} style={{ background: color }} />
                 ))}
               </span>
-              <span className="rc-ap-preset__name">{ko ? preset.ko : preset.en}</span>
-              {selected && <IconCheck size={14} />}
+              <span className="rc-ap-preset__purpose">{ko ? preset.purposeKo : preset.purposeEn}</span>
             </button>
           );
         })}
@@ -336,13 +422,13 @@ function PreviewStrip({
 }) {
   const preset = presetOf(settings.preset);
   const theme = resolvedTheme(settings.theme, systemLight);
-  const chips = [
-    ko ? preset.ko : preset.en,
-    choiceLabel(THEME_CHOICES, settings.theme, ko),
-    choiceLabel(SURFACE_CHOICES, settings.surface, ko),
-    choiceLabel(FONT_CHOICES, settings.font, ko),
-    choiceLabel(DENSITY_CHOICES, settings.density, ko),
-    choiceLabel(RADIUS_CHOICES, settings.radius, ko),
+  const accent = preset.id === "mono" && theme === "dark" ? MONO_DARK_ACCENT : preset.accent;
+  const statusItems: readonly { readonly key: string; readonly label: string; readonly value: string }[] = [
+    { key: "surface", label: text(ko, "표면", "Surface"), value: choiceLabel(SURFACE_CHOICES, settings.surface, ko) },
+    { key: "font", label: text(ko, "글꼴", "Font"), value: choiceLabel(FONT_CHOICES, settings.font, ko) },
+    { key: "density", label: text(ko, "밀도", "Density"), value: choiceLabel(DENSITY_CHOICES, settings.density, ko) },
+    { key: "radius", label: text(ko, "모서리", "Radius"), value: choiceLabel(RADIUS_CHOICES, settings.radius, ko) },
+    { key: "motion", label: text(ko, "모션", "Motion"), value: choiceLabel(MOTION_CHOICES, settings.motion, ko) },
   ];
   return (
     <section
@@ -355,29 +441,26 @@ function PreviewStrip({
       data-preview-density={settings.density}
       data-preview-radius={settings.radius}
       data-preview-motion={settings.motion}
-      style={{ "--rc-ap-accent": preset.accent, "--rc-ap-accent-2": preset.accent2 } as CSSProperties}
+      style={{ "--rc-ap-accent": accent, "--rc-ap-accent-2": preset.accent2 } as CSSProperties}
     >
-      <div className="rc-ap-preview__highlight" aria-hidden="true" />
       <div className="rc-ap-preview__top">
         <span className="rc-ap-preview__badge">{text(ko, "미리 보기", "Preview")}</span>
         <span className="rc-ap-preview__hint">
-          {text(ko, "샘플 세션 카드 — 실제 계정 정보 없음", "Sample session card — no real account data")}
+          {text(ko, "예시 화면 — 실제 기기·세션 정보 없음", "Illustrative sample — no real device or session data")}
         </span>
       </div>
       <div className="rc-ap-preview__card">
-        <span className="rc-ap-preview__avatar" aria-hidden="true">S</span>
+        <span className="rc-ap-preview__mark" aria-hidden="true" />
         <div className="rc-ap-preview__body">
-          <strong>{text(ko, "샘플 세션", "Sample session")}</strong>
-          <p>
-            {text(
-              ko,
-              "선택한 테마와 표면, 글꼴, 간격이 실시간으로 반영됩니다.",
-              "Theme, surface, type and spacing update live.",
-            )}
+          <strong className="rc-ap-preview__title">{ko ? preset.ko : preset.en}</strong>
+          <p className="rc-ap-preview__status">
+            {statusItems.map(item => (
+              <span key={item.key} className="rc-ap-preview__item">
+                <span className="rc-ap-preview__key">{item.label}</span>{" "}
+                <span className="rc-ap-preview__value">{item.value}</span>
+              </span>
+            ))}
           </p>
-          <div className="rc-ap-preview__chips">
-            {chips.map((chip, index) => <span key={`${index}-${chip}`}>{chip}</span>)}
-          </div>
         </div>
       </div>
     </section>
@@ -998,6 +1081,7 @@ function ConsoleAppearancePanel({
 
       <PreviewStrip settings={draft} systemLight={systemLight} ko={ko} />
 
+      <div className="rc-ap-surface">
       <div className="rc-ap-tabs" role="tablist" aria-label={text(ko, "환경 설정 항목", "Appearance sections")} onKeyDown={onTabKeyDown}>
         {TABS.map(item => (
           <button
@@ -1011,7 +1095,10 @@ function ConsoleAppearancePanel({
             tabIndex={tab === item.id ? 0 : -1}
             onClick={() => setTab(item.id)}
           >
-            {ko ? item.ko : item.en}
+            {item.id === "security" && (
+              <span className="rc-ap-tabs__icon" aria-hidden="true"><IconShieldCheck size={14} /></span>
+            )}
+            <span className="rc-ap-tabs__label">{ko ? item.ko : item.en}</span>
           </button>
         ))}
       </div>
@@ -1025,22 +1112,25 @@ function ConsoleAppearancePanel({
       >
         {tab === "theme" && (
           <div className="rc-ap-tab-body">
+            <div className="rc-ap-theme-quick">
+              <SegmentedControl
+                label={text(ko, "화면 테마", "Color theme")}
+                value={draft.theme}
+                options={THEME_CHOICES.map(choice => ({ id: choice.id, label: ko ? choice.ko : choice.en }))}
+                onChange={value => update("theme", value)}
+                disabled={disabled}
+                testId="console-theme-mode"
+                row
+              />
+              <p className="rc-ap-note">
+                {text(
+                  ko,
+                  "시스템 테마는 운영체제의 라이트/다크 설정을 따릅니다.",
+                  "System theme follows your operating system light or dark setting.",
+                )}
+              </p>
+            </div>
             <PresetGrid value={draft.preset} onChange={value => update("preset", value)} disabled={disabled} ko={ko} />
-            <SegmentedControl
-              label={text(ko, "화면 테마", "Color theme")}
-              value={draft.theme}
-              options={THEME_CHOICES.map(choice => ({ id: choice.id, label: ko ? choice.ko : choice.en }))}
-              onChange={value => update("theme", value)}
-              disabled={disabled}
-              testId="console-theme-mode"
-            />
-            <p className="rc-ap-note">
-              {text(
-                ko,
-                "시스템 테마는 운영체제의 라이트/다크 설정을 따릅니다.",
-                "System theme follows your operating system light or dark setting.",
-              )}
-            </p>
           </div>
         )}
 
@@ -1141,6 +1231,7 @@ function ConsoleAppearancePanel({
             onIdleMinutes={value => update("idleMinutes", value)}
           />
         )}
+      </div>
       </div>
 
       <footer className="rc-ap-foot">

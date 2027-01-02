@@ -29,7 +29,7 @@
 .rc-recheck-trigger:focus-visible,
 .rc-recheck-actions button:focus-visible,
 .rc-recheck-item-actions button:focus-visible {
-  outline: 2px solid var(--rp-accent, currentColor);
+  outline: 2px solid var(--rp-focus, var(--rp-accent, currentColor));
   outline-offset: 2px;
 }
 

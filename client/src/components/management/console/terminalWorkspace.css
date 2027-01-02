@@ -95,7 +95,7 @@
 
 .rc-term__split[aria-pressed="true"] {
   background: var(--rp-accent-soft, rgba(37, 99, 235, 0.14));
-  color: var(--rp-accent, #2563eb);
+  color: var(--rc-accent-ink, var(--rp-text));
 }
 
 .rc-term__tool,

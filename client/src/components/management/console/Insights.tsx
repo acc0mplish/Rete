@@ -781,7 +781,14 @@ function AuditView({ ko }: { ko: boolean }) {
   return (
     <section className="ins-root" aria-labelledby={titleId} data-mode="audit">
       <header className="ins-head">
-        <h1 id={titleId} className="ins-title">{ko ? "감사 로그" : "Audit log"}</h1>
+        <div className="ins-head-main">
+          <div className="ins-head-titles">
+            <h1 id={titleId} className="ins-title">{ko ? "감사 로그" : "Audit log"}</h1>
+            <p className="ins-sub">
+              {ko ? "선택한 범위에 기록된 활동을 검토합니다." : "Review activity recorded in the selected scope."}
+            </p>
+          </div>
+        </div>
         <button
           type="button"
           className="ins-btn ins-btn--primary"
@@ -869,7 +876,13 @@ function AuditView({ ko }: { ko: boolean }) {
         </section>
       )}
 
-      <div className="ins-table-wrap" aria-busy={visibleLoading}>
+      <div
+        className="ins-table-wrap"
+        role="region"
+        tabIndex={0}
+        aria-label={ko ? "감사 기록" : "Audit entries"}
+        aria-busy={visibleLoading}
+      >
         <table className="ins-table">
           <caption className="ins-sr">{ko ? "감사 기록" : "Audit entries"}</caption>
           <thead>
@@ -985,7 +998,7 @@ function DepartmentRow({ dept, ko }: { dept: DepartmentStat; ko: boolean }) {
       <div className="ins-dept-top">
         <span className="ins-dept-name">{label}</span>
         <span className="ins-dept-counts">
-          <span className="ins-dept-rate" aria-label={rateLabel}>{rateLabel}</span>
+          <span className="ins-dept-rate">{rateLabel}</span>
           {" · "}{ko ? "정상" : "Normal"} {fmtNumber(normal, ko)}
           {" · "}{ko ? "미확인" : "Unknown"} {fmtNumber(unknown, ko)}
           {" · "}{ko ? "지연" : "Overdue"} {fmtNumber(overdue, ko)}
@@ -1124,7 +1137,16 @@ function AnalyticsView({ ko }: { ko: boolean }) {
     <section className="ins-root" aria-labelledby={titleId} data-mode="analytics">
       <header className="ins-head">
         <div className="ins-head-main">
-          <h1 id={titleId} className="ins-title">{ko ? "분석" : "Analytics"}</h1>
+          <div className="ins-head-titles">
+            <h1 id={titleId} className="ins-title">
+              {ko ? "리소스 및 연결 현황" : "Resource and connection status"}
+            </h1>
+            <p className="ins-sub">
+              {ko
+                ? "선택한 범위의 리소스 및 연결 상태를 확인합니다."
+                : "Review resource and connection status for the selected scope."}
+            </p>
+          </div>
           <span className="ins-meta">{ko ? "기준 시각" : "As of"} {fmtDateTime(currentData?.asOf ?? null, ko)}</span>
         </div>
         <div className="ins-head-actions">

@@ -20,7 +20,7 @@
 .rc-inspector .rc-diag-head h3{margin:0;color:var(--rp-muted);font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase}
 .rc-inspector .rc-diag-chip{flex:none;padding:0 7px;border:1px solid var(--rp-line);border-radius:999px;color:var(--rp-muted);font-size:10px;font-weight:700;line-height:1.6;background:transparent}
 .rc-inspector .rc-diag-chip.is-stale{color:var(--rp-yellow-ink);border-color:color-mix(in srgb,var(--rp-yellow-ink) 50%,var(--rp-line))}
-.rc-inspector .rc-diag-chip.is-unknown{color:var(--rp-blue);border-color:color-mix(in srgb,var(--rp-blue) 45%,var(--rp-line))}
+.rc-inspector .rc-diag-chip.is-unknown{color:var(--rc-accent-ink,var(--rp-blue-ink,var(--rp-blue)));border-color:color-mix(in srgb,var(--rp-blue) 45%,var(--rp-line))}
 .rc-inspector .rc-diag-state{display:flex;align-items:flex-start;gap:7px;padding:2px 0;border:0;border-radius:0;background:transparent;color:var(--rp-muted);font-size:11.5px;line-height:1.4}
 .rc-inspector .rc-diag-state>svg{flex:none;margin-top:1px}
 .rc-inspector .rc-diag-state strong{display:block;color:var(--rp-text);font-size:12px}
@@ -116,7 +116,7 @@
 .rc-inspector .rc-hist-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
 .rc-inspector .rc-hist-list li.rc-hist-item .rc-hist-meta time{display:block;color:var(--rp-muted);font-size:10.5px;line-height:1.35;font-variant-numeric:tabular-nums;white-space:nowrap;flex:none}
 .rc-inspector .rc-hist-source{display:inline-flex;align-items:center;max-width:100%;padding:0 6px;border:1px solid var(--rp-line);border-radius:999px;font-size:10px;font-weight:700;line-height:1.6;color:var(--rp-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.rc-inspector .rc-hist-source-record{color:var(--rp-blue);border-color:color-mix(in srgb,var(--rp-blue) 45%,var(--rp-line))}
+.rc-inspector .rc-hist-source-record{color:var(--rc-accent-ink,var(--rp-blue-ink,var(--rp-blue)));border-color:color-mix(in srgb,var(--rp-blue) 45%,var(--rp-line))}
 .rc-inspector .rc-hist-source-reportControl{color:var(--rp-yellow-ink);border-color:color-mix(in srgb,var(--rp-yellow-ink) 45%,var(--rp-line))}
 .rc-inspector .rc-hist-source-recentReports{color:var(--rp-green);border-color:color-mix(in srgb,var(--rp-green) 45%,var(--rp-line))}
 .rc-inspector .rc-hist-source-telemetry{color:var(--rp-cyan);border-color:color-mix(in srgb,var(--rp-cyan) 45%,var(--rp-line))}

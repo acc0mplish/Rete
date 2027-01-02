@@ -312,7 +312,7 @@
 .rc-cat-banner-btn {
   min-height: 26px;
   padding: 2px 8px;
-  color: var(--cat-accent);
+  color: var(--rc-accent-ink, var(--rp-blue-ink, var(--cat-accent)));
   background: transparent;
   border: 1px solid var(--cat-border);
   border-radius: 7px;
@@ -381,7 +381,7 @@
 }
 
 .rc-cat-tab.is-active {
-  color: var(--cat-accent);
+  color: var(--rc-accent-ink, var(--rp-blue-ink, var(--cat-accent)));
   background: transparent;
   border-bottom-color: var(--cat-accent);
 }
@@ -406,7 +406,7 @@
 }
 
 .rc-cat-tab.is-active .rc-cat-tab-count {
-  color: var(--cat-accent);
+  color: var(--rc-accent-ink, var(--rp-blue-ink, var(--cat-accent)));
   background: transparent;
 }
 
@@ -610,7 +610,7 @@
 }
 
 .rc-cat-badge.is-enforced {
-  color: var(--cat-accent);
+  color: var(--rc-accent-ink, var(--rp-blue-ink, var(--cat-accent)));
   background: var(--cat-accent-weak);
   border-color: var(--cat-accent);
 }
@@ -628,7 +628,7 @@
 }
 
 .rc-cat-eff.is-proposal {
-  color: var(--cat-accent);
+  color: var(--rc-accent-ink, var(--rp-blue-ink, var(--cat-accent)));
   background: var(--cat-accent-weak);
   border-color: var(--cat-accent);
 }
@@ -646,7 +646,7 @@
 }
 
 .rc-cat-issue {
-  color: var(--cat-accent);
+  color: var(--rc-accent-ink, var(--rp-blue-ink, var(--cat-accent)));
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.7rem;
   font-weight: 700;
@@ -759,7 +759,7 @@
 
 .rc-cat-chip.is-development,
 .rc-cat-chip.is-entitlement {
-  color: var(--cat-accent);
+  color: var(--rc-accent-ink, var(--rp-blue-ink, var(--cat-accent)));
   background: var(--cat-accent-weak);
   border-color: var(--cat-accent);
 }
@@ -962,7 +962,7 @@
 .rc-cat-link {
   min-height: 24px;
   padding: 0;
-  color: var(--cat-accent);
+  color: var(--rc-accent-ink, var(--rp-blue-ink, var(--cat-accent)));
   background: transparent;
   border: 0;
   font: inherit;
@@ -1073,7 +1073,7 @@
 
 .rc-cat-dialog-head svg {
   margin-top: 2px;
-  color: var(--cat-accent);
+  color: var(--rc-accent-ink, var(--cat-accent));
 }
 
 .rc-cat-dialog-head h2 {

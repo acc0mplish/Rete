@@ -330,7 +330,7 @@
 
 .rc-approval-count[data-zero="true"] {
   background: color-mix(in srgb, var(--rp-text) 12%, transparent);
-  color: var(--rp-muted);
+  color: var(--rp-text);
 }
 
 /* Sidebar shortcuts */

@@ -548,7 +548,7 @@
 .rc-page .support-tickets__state--assigned {
   background: color-mix(in srgb, var(--rp-blue) 16%, var(--rp-panel));
   border-color: color-mix(in srgb, var(--rp-blue) 45%, var(--rp-panel));
-  color: var(--rp-blue);
+  color: var(--rp-blue-ink);
 }
 
 .rc-page .support-tickets__state--active {
@@ -567,7 +567,7 @@
 
 .rc-page .support-tickets__badge {
   background: var(--rp-blue);
-  color: var(--rp-canvas);
+  color: var(--rp-accent-contrast, #fff);
 }
 
 .rc-page .support-tickets__field input,
@@ -580,7 +580,7 @@
 .rc-page .support-tickets__portal-link {
   background: var(--rp-panel-raised);
   border-color: var(--rp-line);
-  color: var(--rp-blue);
+  color: var(--rp-blue-ink);
 }
 
 .rc-page .support-tickets__host--none,
@@ -601,7 +601,7 @@
 .rc-page .support-tickets__host--stopping {
   background: color-mix(in srgb, var(--rp-blue) 16%, var(--rp-panel));
   border-color: color-mix(in srgb, var(--rp-blue) 45%, var(--rp-panel));
-  color: var(--rp-blue);
+  color: var(--rp-blue-ink);
 }
 
 .rc-page .support-tickets__host--stopped,
@@ -659,7 +659,7 @@
 }
 
 .rc-page .rc-ticket-filters button[aria-pressed="true"] {
-  color: var(--rp-canvas);
+  color: var(--rp-accent-contrast, #fff);
   background: var(--rp-blue);
   border-color: var(--rp-blue);
 }
@@ -812,11 +812,11 @@
 .rc-page .support-tickets__link--primary {
   border-color: var(--rp-blue);
   background: var(--rp-blue);
-  color: var(--rp-canvas);
+  color: var(--rp-accent-contrast, #fff);
 }
 
 .rc-page .support-tickets__link--primary .support-tickets__arrow {
-  color: var(--rp-canvas);
+  color: var(--rp-accent-contrast, #fff);
 }
 
 .support-tickets__arrow {
@@ -1026,9 +1026,13 @@
 }
 
 .rc-page .support-tickets__filters button[aria-pressed="true"] {
-  border-color: var(--rp-blue);
-  background: var(--rp-blue);
-  color: var(--rp-canvas);
+  border-color: var(--rc-accent, var(--rp-blue));
+  background: var(--rc-accent, var(--rp-blue));
+  color: #ffffff;
+}
+
+.rc-page .support-tickets__filters .rc-ticket-filters__count {
+  opacity: 1;
 }
 
 .support-tickets__filters .rc-ticket-filters__count {

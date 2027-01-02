@@ -467,6 +467,7 @@ export function AccessPanel({ ko, onRefresh }: { ko: boolean; onRefresh: () => v
   const driftCopy = drift ? DRIFT_COPY[drift][ko ? "ko" : "en"] : null;
   const readBusy = rechecking || reloadingLatest;
   const saveBlocked = saving || readBusy || !!drift || !!recheckWarning;
+  const drawerOpen = selected !== null && draft !== null;
 
   function restoreFocus() {
     const el = returnFocusRef.current;
@@ -765,9 +766,12 @@ export function AccessPanel({ ko, onRefresh }: { ko: boolean; onRefresh: () => v
             <div className="ap-title-row">
               <h1 id={titleId}>{t("조직 및 접근 권한", "Organization access")}</h1>
               {data && (
-                <span className="ap-total" aria-label={t(`총 ${data.members.length}명`, `${data.members.length} total members`)}>
-                  {t(`총 ${data.members.length}명`, `${data.members.length} total`)}
-                </span>
+                <>
+                  <span className="ap-sr">{t(`총 ${data.members.length}명`, `${data.members.length} total members`)}</span>
+                  <span className="ap-total" aria-hidden="true">
+                    {t(`총 ${data.members.length}명`, `${data.members.length} total`)}
+                  </span>
+                </>
               )}
             </div>
             <p className="ap-sub">{t("구성원의 역할과 접근 범위를 관리합니다. 초대와 계정 생성은 조직의 인증 서비스에서 처리합니다.", "Manage member roles and access scope. Your organization's identity service handles invitations and account creation.")}</p>
@@ -897,7 +901,7 @@ export function AccessPanel({ ko, onRefresh }: { ko: boolean; onRefresh: () => v
                           <td className="ap-col-edit">
                             <button
                               type="button" className="ap-edit-btn" onClick={(e) => { e.stopPropagation(); openMember(member, e.currentTarget); }}
-                              disabled={loading || saving} aria-haspopup="dialog" aria-expanded={selectedId === member.id} aria-controls={drawerId}
+                              disabled={loading || saving} aria-haspopup="dialog" aria-expanded={drawerOpen && selectedId === member.id} aria-controls={drawerOpen && selectedId === member.id ? drawerId : undefined}
                               aria-label={isAdmin ? t(`${name} 접근 권한 보기 (관리자, 읽기 전용)`, `View access for ${name} (administrator, read-only)`) : t(`${name} 접근 권한 편집`, `Edit access for ${name}`)}
                             >
                               {isAdmin ? t("보기", "View") : t("편집", "Edit")}

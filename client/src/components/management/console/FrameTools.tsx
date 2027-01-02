@@ -61,7 +61,7 @@ export function clearRememberedLanguage(): void {
   }
 }
 
-export const PRESET_IDS = ["classic", "royal", "ink", "forest", "amber", "mono"] as const;
+export const PRESET_IDS = ["classic", "royal-blue", "ink", "forest", "royal", "mono", "amber"] as const;
 export const SURFACE_IDS = ["solid", "glass"] as const;
 export const FONT_IDS = ["system", "sans", "mono"] as const;
 export const DENSITY_IDS = ["compact", "normal", "comfortable"] as const;
@@ -412,7 +412,7 @@ export function FrameShortcuts({ ko, destinations, collapsed }: FrameShortcutsPr
   if (links.length === 0) return null;
   const heading = ko ? "바로 가기" : "Shortcuts";
   return (
-    <div className="rc-shortcuts" aria-label={heading}>
+    <div className="rc-shortcuts" role="group" aria-label={heading}>
       <div className="rc-group-label rc-shortcuts-label">{heading}</div>
       {links.map((link) => {
         const Icon = link.icon;

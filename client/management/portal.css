@@ -95,6 +95,20 @@
   color-scheme: light;
 }
 
+/* Scoped shell accent overrides: independent action fill and muted/status inks
+   for the organization console without changing the rest of the portal skin. */
+.rete-portal .rc-shell {
+  --rp-blue: #2f6fd6;
+  --rp-blue-hover: #245fc2;
+}
+
+.rete-portal[data-rete-theme="light"] .rc-shell {
+  --rp-blue: #245fc2;
+  --rp-blue-hover: #1d4fa3;
+  --rp-muted: #52647c;
+  --rp-green: #126b4b;
+}
+
 html[data-rete-portal-theme="dark"],
 html[data-rete-portal-theme="dark"] body {
   background-color: #0b111b;

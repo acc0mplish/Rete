@@ -7,7 +7,7 @@
 .rc-sort{appearance:none;border:1px solid transparent;background:transparent;color:var(--rp-muted);font:inherit;font-size:11px;font-weight:600;line-height:1;padding:5px 6px;border-radius:6px;cursor:pointer;display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
 .rc-sort:hover{color:var(--rp-text);background:color-mix(in srgb,var(--rp-text) 7%,transparent)}
 .rc-sort[data-active="true"]{color:var(--rp-text);background:color-mix(in srgb,var(--rp-blue) 15%,transparent)}
-.rc-arrow{font-size:11px;color:var(--rp-blue)}
+.rc-arrow{font-size:11px;color:var(--rp-text)}
 .rc-sort:focus-visible,.rc-dev:focus-visible,.rc-cb:focus-visible,.rc-tile-open:focus-visible{outline:2px solid var(--rp-blue);outline-offset:2px;border-radius:4px}
 .rc-table{width:100%;max-width:100%;min-width:0;table-layout:fixed;border-collapse:separate;border-spacing:0}
 .rc-table th,.rc-table td{text-align:start;vertical-align:middle;padding:0 6px;overflow:hidden;min-width:0}

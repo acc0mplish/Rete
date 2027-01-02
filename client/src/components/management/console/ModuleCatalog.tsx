@@ -877,10 +877,11 @@ export function ModuleCatalog({ ko }: { ko: boolean }) {
       <header className="rc-cat-head">
         <div className="rc-cat-title-row">
           <h1 id="rc-cat-title" className="rc-cat-title">{txt(ko, "Rete modules", "Rete 모듈 관리")}</h1>
+          <span className="rc-cat-sr">{data ? txt(ko, `${stats.effective} of ${stats.policyRows} modules effective by server policy`, `서버 정책상 전체 ${stats.policyRows}개 중 ${stats.effective}개 모듈 유효`) : txt(ko, `Module policy state is loading; ${rows.length} modules`, `모듈 정책 상태를 불러오는 중입니다. ${rows.length}개 모듈이 있습니다.`)}</span>
           <span
             className="rc-cat-count"
             title={data ? txt(ko, "Effective modules / total modules (server policy)", "정책상 유효 모듈 / 전체 모듈 (서버 정책)") : txt(ko, "Module policy state is loading", "모듈 정책 상태를 불러오는 중")}
-            aria-label={data ? txt(ko, `${stats.effective} of ${stats.policyRows} modules effective by server policy`, `서버 정책상 전체 ${stats.policyRows}개 중 ${stats.effective}개 모듈 유효`) : txt(ko, `Module policy state is loading; ${rows.length} modules`, `모듈 정책 상태를 불러오는 중입니다. ${rows.length}개 모듈이 있습니다.`)}
+            aria-hidden="true"
           >
             {data ? `${stats.effective}/${stats.policyRows}` : `—/${rows.length}`}
             <span className="rc-cat-count-unit">{txt(ko, "enabled", "사용")}</span>

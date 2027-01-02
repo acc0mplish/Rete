@@ -15,7 +15,7 @@ SHELL_KEYS = {
 SETTINGS = {
     "theme": {"light", "dark", "system"},
     "language": {"ko", "en", "system"},
-    "preset": {"classic", "royal", "ink", "forest", "amber", "mono"},
+    "preset": {"classic", "royal-blue", "ink", "forest", "royal", "mono", "amber"},
     "surface": {"solid", "glass"},
     "font": {"system", "sans", "mono"},
     "density": {"compact", "normal", "comfortable"},

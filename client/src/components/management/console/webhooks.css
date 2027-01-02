@@ -5,7 +5,7 @@
   --wh-muted: var(--rp-muted, light-dark(#586575, #98a6b7));
   --wh-border: var(--rp-border, light-dark(#d7dee7, #2b3642));
   --wh-accent: var(--rp-accent, light-dark(#1f5fd1, #79a9ff));
-  --wh-accent-ink: var(--rp-accent-ink, light-dark(#ffffff, #0b1420));
+  --wh-accent-ink: var(--rp-accent-contrast, light-dark(#ffffff, #0b1420));
   --wh-danger: var(--rp-danger, light-dark(#b42318, #ff8a80));
   --wh-warning: var(--rp-warning, light-dark(#9a5b00, #f5c26b));
   --wh-success: var(--rp-success, light-dark(#167348, #6ddba0));
@@ -122,7 +122,7 @@
 .webhooks select:focus-visible,
 .webhooks input:focus-visible,
 .webhooks a:focus-visible {
-  outline: 2px solid var(--wh-accent);
+  outline: 2px solid var(--rp-focus, var(--wh-accent));
   outline-offset: 2px;
 }
 
@@ -512,7 +512,7 @@
 }
 
 .webhooks__badge--delivering {
-  color: var(--wh-accent);
+  color: var(--rc-accent-ink, var(--wh-accent));
 }
 
 .webhooks__badge--sent {
@@ -524,7 +524,7 @@
 }
 
 .webhooks__badge--test {
-  color: var(--wh-accent);
+  color: var(--rc-accent-ink, var(--wh-accent));
 }
 
 .webhooks__outcome,

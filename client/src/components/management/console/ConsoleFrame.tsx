@@ -787,7 +787,7 @@ export function ConsoleFrame({ session, sessionRevision, ko, onRefresh, onLogout
                 onClick={() => setProfile((v) => !v)}
                 aria-haspopup="menu"
                 aria-expanded={profile}
-                aria-controls="rc-profile-menu"
+                aria-controls={profile ? "rc-profile-menu" : undefined}
                 aria-label={ko ? `${session.principal.label} 계정 메뉴` : `${session.principal.label} account menu`}
               >
                 <span className="rc-avatar" aria-hidden="true">{initial}</span><span className="rc-profile-name">{session.principal.label}</span><IconChevron size={16} />

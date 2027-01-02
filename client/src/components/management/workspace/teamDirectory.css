@@ -571,14 +571,21 @@
   box-shadow: none;
 }
 
+.rc-page .team-directory__eyebrow {
+  color: var(--rp-blue-ink, var(--td-accent));
+}
+
 .rc-page .team-directory__row:hover {
   border-color: var(--rp-line-strong);
   box-shadow: none;
 }
 
-.rc-page .team-directory__button--primary,
+.rc-page .team-directory__button--primary {
+  color: var(--rp-accent-contrast, #fff);
+}
+
 .rc-page .team-directory__button--danger {
-  color: var(--rp-canvas);
+  color: var(--rp-danger-contrast, #ffffff);
 }
 
 .rc-page .team-directory__button:focus-visible {

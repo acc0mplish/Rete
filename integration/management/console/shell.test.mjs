@@ -293,6 +293,119 @@ test('settings persist per organization and actor across reopen, with stale revi
   assert.equal(next.settings.theme, 'dark');
 });
 
+test('preset royal-blue round-trips and legacy amber and royal are never remapped', t => {
+  isolateEnv(t);
+  const store = makeStore(t);
+  const auditLog = [];
+  const adminCtx = ctxFor({ db: store.db, member: ADMIN, actorKey: ADMIN_KEY, auditLog });
+
+  const saved = shell(adminCtx, 'shell.save', {
+    revision: 1,
+    settings: { preset: 'royal-blue' },
+  });
+  assert.equal(saved.revision, 2);
+  assert.equal(saved.settings.preset, 'royal-blue');
+  assert.equal(saved.settings.theme, 'system');
+  assert.deepEqual(auditLog.map(entry => entry.event), ['shell.settings.save']);
+
+  const stored = store.db.prepare(
+    'SELECT settings FROM console_shell_settings WHERE organization_id = ? AND actor_key = ?',
+  ).get(ORG_A.id, ADMIN_KEY);
+  assert.deepEqual(JSON.parse(stored.settings), { ...DEFAULT_SETTINGS, preset: 'royal-blue' });
+
+  const reread = shell(adminCtx, 'shell.read', {});
+  assert.equal(reread.revision, 2);
+  assert.equal(reread.settings.preset, 'royal-blue');
+
+  const unrelated = shell(adminCtx, 'shell.save', { revision: 2, settings: { theme: 'dark' } });
+  assert.equal(unrelated.revision, 3);
+  assert.equal(unrelated.settings.preset, 'royal-blue');
+
+  const reopened = store.reopen();
+  const reopenedAdmin = ctxFor({ db: reopened, member: ADMIN, actorKey: ADMIN_KEY });
+  const persisted = shell(reopenedAdmin, 'shell.read', {});
+  assert.equal(persisted.revision, 3);
+  assert.equal(persisted.settings.preset, 'royal-blue');
+  assert.equal(persisted.settings.theme, 'dark');
+
+  const viewerCtx = ctxFor({ db: reopened, member: VIEWER, actorKey: VIEWER_KEY });
+  assert.equal(shell(viewerCtx, 'shell.read', {}).settings.preset, 'classic');
+  const viewerRoyal = shell(viewerCtx, 'shell.save', {
+    revision: 1, settings: { preset: 'royal' },
+  });
+  assert.equal(viewerRoyal.settings.preset, 'royal');
+  const viewerAmber = shell(viewerCtx, 'shell.save', {
+    revision: 2, settings: { preset: 'amber' },
+  });
+  assert.equal(viewerAmber.settings.preset, 'amber');
+  assert.equal(shell(viewerCtx, 'shell.read', {}).settings.preset, 'amber');
+
+  const otherOrg = ctxFor({ db: reopened, member: ADMIN, actorKey: ADMIN_KEY, org: ORG_B });
+  assert.equal(shell(otherOrg, 'shell.read', {}).settings.preset, 'classic');
+  assert.equal(shell(reopenedAdmin, 'shell.read', {}).settings.preset, 'royal-blue');
+
+  reopened.prepare(
+    `INSERT INTO console_shell_settings
+     (organization_id, actor_key, settings, revision, updated_at)
+     VALUES (?, ?, ?, ?, ?)`,
+  ).run(
+    ORG_A.id, OTHER_VIEWER_KEY,
+    JSON.stringify({ ...DEFAULT_SETTINGS, preset: 'amber' }), 4, START,
+  );
+  const legacyCtx = ctxFor({ db: reopened, member: OTHER_VIEWER, actorKey: OTHER_VIEWER_KEY });
+  const legacy = shell(legacyCtx, 'shell.read', {});
+  assert.equal(legacy.revision, 4);
+  assert.equal(legacy.settings.preset, 'amber');
+  const legacySaved = shell(legacyCtx, 'shell.save', {
+    revision: 4, settings: { preset: 'amber' },
+  });
+  assert.equal(legacySaved.revision, 5);
+  assert.equal(legacySaved.settings.preset, 'amber');
+  const legacyRoyal = shell(legacyCtx, 'shell.save', {
+    revision: 5, settings: { preset: 'royal' },
+  });
+  assert.equal(legacyRoyal.settings.preset, 'royal');
+  assert.equal(shell(reopenedAdmin, 'shell.read', {}).settings.preset, 'royal-blue');
+});
+
+test('preset reset returns to classic and unknown preset ids are rejected without side effects', t => {
+  isolateEnv(t);
+  const store = makeStore(t);
+  const auditLog = [];
+  const ctx = ctxFor({ db: store.db, member: ADMIN, actorKey: ADMIN_KEY, auditLog });
+
+  const saved = shell(ctx, 'shell.save', {
+    revision: 1,
+    settings: { preset: 'royal-blue' },
+  });
+  assert.equal(saved.settings.preset, 'royal-blue');
+  for (const preset of ['royalBlue', 'neon', 'purple', 'violet', 'default', '', 'CLASSIC', 'royal-blue ']) {
+    throwsRequest(
+      () => shell(ctx, 'shell.save', { revision: saved.revision, settings: { preset } }),
+      400, 'invalid-payload',
+    );
+  }
+  const unchanged = shell(ctx, 'shell.read', {});
+  assert.equal(unchanged.revision, saved.revision);
+  assert.equal(unchanged.settings.preset, 'royal-blue');
+  assert.deepEqual(auditLog.map(entry => entry.event), ['shell.settings.save']);
+
+  const reset = shell(ctx, 'shell.save', {
+    revision: saved.revision,
+    settings: { ...DEFAULT_SETTINGS },
+  });
+  assert.equal(reset.revision, saved.revision + 1);
+  assert.deepEqual(reset.settings, { ...DEFAULT_SETTINGS });
+  assert.equal(reset.settings.preset, 'classic');
+  assert.deepEqual(
+    auditLog.map(entry => entry.event),
+    ['shell.settings.save', 'shell.settings.reset'],
+  );
+  const after = shell(ctx, 'shell.read', {});
+  assert.equal(after.revision, reset.revision);
+  assert.deepEqual(after.settings, { ...DEFAULT_SETTINGS });
+});
+
 test('invalid payloads and unknown actions are rejected without side effects', t => {
   isolateEnv(t);
   const store = makeStore(t);

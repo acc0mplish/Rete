@@ -301,7 +301,7 @@
   padding: 0;
   border: 0;
   background: none;
-  color: var(--ap-accent);
+  color: var(--rc-accent-ink, var(--rp-blue-ink, var(--ap-accent)));
   font-weight: 600;
   text-decoration: underline;
   text-underline-offset: 2px;
@@ -522,7 +522,7 @@
 }
 
 .ap-role-admin {
-  color: var(--ap-accent);
+  color: var(--rc-accent-ink, var(--rp-blue-ink, var(--ap-accent)));
 }
 
 .ap-role-viewer {
@@ -567,7 +567,7 @@
 .ap-chip-site {
   border-color: transparent;
   background: var(--ap-accent-soft);
-  color: var(--ap-accent);
+  color: var(--rc-accent-ink, var(--rp-blue-ink, var(--ap-accent)));
 }
 
 .ap-chip-device {
@@ -649,7 +649,7 @@
 .ap-edit-btn:hover:not(:disabled) {
   border-color: var(--ap-accent);
   background: var(--ap-accent-soft);
-  color: var(--ap-accent);
+  color: var(--rc-accent-ink, var(--rp-blue-ink, var(--ap-accent)));
 }
 
 .ap-edit-btn:disabled {

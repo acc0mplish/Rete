@@ -27,7 +27,7 @@ const DEFAULT_SETTINGS = Object.freeze({
 const SETTING_VALUES = Object.freeze({
   theme: Object.freeze(['light', 'dark', 'system']),
   language: Object.freeze(['ko', 'en', 'system']),
-  preset: Object.freeze(['classic', 'royal', 'ink', 'forest', 'amber', 'mono']),
+  preset: Object.freeze(['classic', 'royal-blue', 'ink', 'forest', 'royal', 'mono', 'amber']),
   surface: Object.freeze(['solid', 'glass']),
   font: Object.freeze(['system', 'sans', 'mono']),
   density: Object.freeze(['compact', 'normal', 'comfortable']),
