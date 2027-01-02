@@ -1,4 +1,4 @@
-import { Children, useCallback, useEffect, useRef, useState } from "react";
+import { Children, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ComponentType, FocusEvent, ReactNode } from "react";
 import type { ManagementSession } from "../contracts.ts";
 import { ConsoleError, useConsoleApi } from "./consoleApi.tsx";
@@ -220,6 +220,31 @@ export function ConsoleFrame({ session, sessionRevision, ko, onRefresh, onLogout
     if (restore) focusMenuButton();
   }, [cancelDrawerFocus, releaseInert, setSidebarInert, focusMenuButton]);
 
+  useLayoutEffect(() => {
+    if (typeof document === "undefined") return;
+    const rootElement = document.documentElement;
+    if (!rootElement || typeof rootElement.getAttribute !== "function") return;
+    const previous = rootElement.getAttribute("lang");
+    return () => {
+      if (typeof document === "undefined") return;
+      const currentRoot = document.documentElement;
+      if (!currentRoot) return;
+      if (previous === null) {
+        if (typeof currentRoot.removeAttribute === "function") currentRoot.removeAttribute("lang");
+      } else if (typeof currentRoot.setAttribute === "function") {
+        currentRoot.setAttribute("lang", previous);
+      }
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (typeof document === "undefined") return;
+    const rootElement = document.documentElement;
+    if (!rootElement || typeof rootElement.setAttribute !== "function") return;
+    rootElement.setAttribute("lang", ko ? "ko" : "en");
+  }, [ko]);
+
+  const validDuty = dutyState.kind === "none" || dutyState.kind === "restricted";
   const theme = resolvedTheme(themePref, prefersLight);
   const settings = snapshot?.settings ?? SHELL_DEFAULTS;
   const badges = snapshot?.badges ?? {};
@@ -838,7 +863,7 @@ export function ConsoleFrame({ session, sessionRevision, ko, onRefresh, onLogout
             />
             <button type="button" className="rc-icon-btn rc-desktop-tool" onClick={toggleLanguage} aria-label={ko ? "영어로 전환" : "Switch to Korean"} title={ko ? "English" : "한국어"}><IconGlobe size={18} /></button>
             <button type="button" className="rc-icon-btn rc-desktop-tool" onClick={toggleTheme} aria-label={themeLabel} title={themeLabel}>{theme === "dark" ? <IconSun size={18} /> : <IconMoon size={18} />}</button>
-            {!restricted && (
+            {validDuty && (
               <FrameNotifications
                 ko={ko}
                 snapshot={snapshot}
@@ -849,7 +874,7 @@ export function ConsoleFrame({ session, sessionRevision, ko, onRefresh, onLogout
                 onRetry={retryShell}
               />
             )}
-            {!restricted && (
+            {validDuty && (
               <FrameMobileTools
                 ko={ko}
                 sessionRevision={sessionRevision}
@@ -870,6 +895,7 @@ export function ConsoleFrame({ session, sessionRevision, ko, onRefresh, onLogout
                 onRetry={retryShell}
                 orgSwitching={orgSwitching}
                 onOrgSwitchingChange={setMobileSwitching}
+                restricted={restricted}
               />
             )}
             <div ref={profileRef} className="rc-profile">

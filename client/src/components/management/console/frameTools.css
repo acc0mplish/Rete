@@ -115,6 +115,12 @@
   background: color-mix(in srgb, var(--rp-text) 7%, transparent);
 }
 
+.rc-tools-item:focus-visible {
+  outline: 2px solid var(--rp-focus, var(--rp-blue));
+  outline-offset: -2px;
+  background: color-mix(in srgb, var(--rp-text) 7%, transparent);
+}
+
 .rc-tools-item svg {
   flex: 0 0 auto;
 }
@@ -153,6 +159,11 @@
 
 .rc-tools-link:hover:not(:disabled) {
   background: var(--rc-accent-soft, var(--rp-blue-soft));
+}
+
+.rc-tools-link:focus-visible {
+  outline: 2px solid var(--rp-focus, var(--rp-blue));
+  outline-offset: 1px;
 }
 
 .rc-tools-link:disabled {
@@ -523,6 +534,10 @@
     width: auto;
     max-width: none;
     max-height: calc(100dvh - 76px);
+  }
+
+  .rc-more-pop[data-restricted="true"] .rc-more-options .rc-tools-item {
+    min-height: 40px;
   }
 }
 

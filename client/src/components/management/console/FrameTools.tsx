@@ -520,7 +520,11 @@ function NotificationContent({
         </div>
         {unreadIds.length > 0 && (
           <button type="button" className="rc-tools-link" disabled={busy} onClick={() => onAck(unreadIds)}>
-            {acking === "all" ? (ko ? "처리 중…" : "Marking…") : (ko ? "모두 읽음" : "Mark all read")}
+            {acking === "all"
+              ? (ko ? "처리 중…" : "Marking…")
+              : unread > unreadIds.length
+                ? (ko ? `표시된 ${unreadIds.length}건 읽음` : `Mark ${unreadIds.length} shown as read`)
+                : (ko ? "모두 읽음" : "Mark all read")}
           </button>
         )}
       </div>
@@ -638,12 +642,44 @@ export type FrameMobileToolsProps = {
   readonly onRetry: () => void;
   readonly orgSwitching?: boolean;
   readonly onOrgSwitchingChange?: (switching: boolean) => void;
+  readonly restricted?: boolean;
 };
+
+type FrameMobileOptionsProps = {
+  readonly ko: boolean;
+  readonly theme: "light" | "dark";
+  readonly onTheme: () => void;
+  readonly onLanguage: () => void;
+  readonly onLogout: () => void;
+};
+
+function FrameMobileOptions({ ko, theme, onTheme, onLanguage, onLogout }: FrameMobileOptionsProps) {
+  return (
+    <div className="rc-tools-section rc-more-options">
+      <button type="button" className="rc-tools-item" onClick={onTheme}>
+        {theme === "dark" ? <IconSun size={16} /> : <IconMoon size={16} />}
+        <span className="rc-tools-item-label">
+          {theme === "dark"
+            ? (ko ? "라이트 테마로 전환" : "Switch to light theme")
+            : (ko ? "다크 테마로 전환" : "Switch to dark theme")}
+        </span>
+      </button>
+      <button type="button" className="rc-tools-item" onClick={onLanguage}>
+        <IconGlobe size={16} />
+        <span className="rc-tools-item-label">{ko ? "영어로 전환" : "Switch to Korean"}</span>
+      </button>
+      <button type="button" className="rc-tools-item rc-tools-item--danger" onClick={onLogout}>
+        <IconLogOut size={16} />
+        <span className="rc-tools-item-label">{ko ? "로그아웃" : "Sign out"}</span>
+      </button>
+    </div>
+  );
+}
 
 export function FrameMobileTools({
   ko, sessionRevision = "", organization, admin, approvalCount, destinations, snapshot, loading, error, acking,
   theme, onTheme, onLanguage, onRefresh = () => {}, onLogout, onAck, onRetry,
-  orgSwitching: externalOrgSwitching = false, onOrgSwitchingChange,
+  orgSwitching: externalOrgSwitching = false, onOrgSwitchingChange, restricted = false,
 }: FrameMobileToolsProps) {
   const [localOrgSwitching, setLocalOrgSwitching] = useState(false);
   const orgSwitching = localOrgSwitching || externalOrgSwitching;
@@ -680,20 +716,22 @@ export function FrameMobileTools({
         <IconSliders size={18} />
       </button>
       {open && (
-        <div className="rc-tools-pop rc-more-pop" role="dialog" aria-label={ko ? "도구" : "Tools"} data-popover="true" tabIndex={-1}>
-          <div className="rc-tools-section">
-            <div className="rc-tools-section-label">{ko ? "조직" : "Organization"}</div>
-            <OrganizationSwitch
-              sessionRevision={sessionRevision}
-              organization={organization}
-              ko={ko}
-              onRefresh={onRefresh}
-              onSwitchingChange={handleOrgSwitchingChange}
-            />
-          </div>
+        <div className="rc-tools-pop rc-more-pop" role="dialog" aria-label={ko ? "도구" : "Tools"} data-popover="true" data-restricted={restricted ? "true" : undefined} tabIndex={-1}>
+          {!restricted && (
+            <div className="rc-tools-section">
+              <div className="rc-tools-section-label">{ko ? "조직" : "Organization"}</div>
+              <OrganizationSwitch
+                sessionRevision={sessionRevision}
+                organization={organization}
+                ko={ko}
+                onRefresh={onRefresh}
+                onSwitchingChange={handleOrgSwitchingChange}
+              />
+            </div>
+          )}
           {!orgSwitching && (
             <>
-              {admin && (
+              {admin && !restricted && (
                 <div className="rc-tools-section">
                   <a
                     href="#/console/approval"
@@ -707,7 +745,7 @@ export function FrameMobileTools({
                   </a>
                 </div>
               )}
-              {links.length > 0 && (
+              {!restricted && links.length > 0 && (
                 <div className="rc-tools-section">
                   <div className="rc-tools-section-label">{ko ? "열기" : "Open"}</div>
                   {links.map((link) => {
@@ -731,24 +769,21 @@ export function FrameMobileTools({
                   })}
                 </div>
               )}
-              <div className="rc-tools-section">
-                <button type="button" className="rc-tools-item" onClick={() => { onTheme(); setOpen(false); }}>
-                  {theme === "dark" ? <IconSun size={16} /> : <IconMoon size={16} />}
-                  <span className="rc-tools-item-label">
-                    {theme === "dark"
-                      ? (ko ? "라이트 테마로 전환" : "Switch to light theme")
-                      : (ko ? "다크 테마로 전환" : "Switch to dark theme")}
-                  </span>
-                </button>
-                <button type="button" className="rc-tools-item" onClick={() => { onLanguage(); setOpen(false); }}>
-                  <IconGlobe size={16} />
-                  <span className="rc-tools-item-label">{ko ? "영어로 전환" : "Switch to Korean"}</span>
-                </button>
-                <button type="button" className="rc-tools-item rc-tools-item--danger" onClick={() => { if (orgSwitching) return; setOpen(false); onLogout(); }}>
-                  <IconLogOut size={16} />
-                  <span className="rc-tools-item-label">{ko ? "로그아웃" : "Sign out"}</span>
-                </button>
-              </div>
+              <FrameMobileOptions
+                ko={ko}
+                theme={theme}
+                onTheme={() => {
+                  onTheme();
+                  setOpen(false);
+                  triggerRef.current?.focus({ preventScroll: true });
+                }}
+                onLanguage={() => {
+                  onLanguage();
+                  setOpen(false);
+                  triggerRef.current?.focus({ preventScroll: true });
+                }}
+                onLogout={() => { if (orgSwitching) return; setOpen(false); onLogout(); }}
+              />
               <div className="rc-tools-section">
                 <div className="rc-tools-section-label">{ko ? "알림" : "Notifications"}</div>
                 <NotificationContent
