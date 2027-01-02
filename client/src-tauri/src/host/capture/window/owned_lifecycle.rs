@@ -28,7 +28,15 @@ fn window_capture_owned_same_title_lifecycle() {
         };
         let probe = match source(None) {
             Ok(probe) => probe,
-            Err(_) => panic!("D3D_SOURCE_FAILED"),
+            Err(error) => match d3d_source_stage(&error) {
+                Some("D3D_DEVICE_FAILED") => panic!("D3D_DEVICE_FAILED"),
+                Some("D3D_DEVICE_NULL") => panic!("D3D_DEVICE_NULL"),
+                Some("D3D_CONTEXT_NULL") => panic!("D3D_CONTEXT_NULL"),
+                Some("D3D_VIDEO_UNAVAILABLE") => panic!("D3D_VIDEO_UNAVAILABLE"),
+                Some("D3D_MULTITHREAD_FAILED") => panic!("D3D_MULTITHREAD_FAILED"),
+                Some("D3D_ADAPTER_DESC_FAILED") => panic!("D3D_ADAPTER_DESC_FAILED"),
+                _ => panic!("D3D_SOURCE_FAILED"),
+            },
         };
         let dxgi: IDXGIDevice = match probe.device().cast::<IDXGIDevice>() {
             Ok(dxgi) => dxgi,
@@ -275,4 +283,43 @@ fn window_capture_owned_same_title_lifecycle() {
         }
         panic!("capture workers did not release both slots");
     });
+}
+
+fn d3d_source_stage(error: &anyhow::Error) -> Option<&'static str> {
+    for context in error.chain() {
+        match context.to_string().as_str() {
+            "D3D11CreateDevice" => return Some("D3D_DEVICE_FAILED"),
+            "D3D11 device is null" => return Some("D3D_DEVICE_NULL"),
+            "D3D11 context is null" => return Some("D3D_CONTEXT_NULL"),
+            "the device has no video support" => return Some("D3D_VIDEO_UNAVAILABLE"),
+            "ID3D11Multithread" => return Some("D3D_MULTITHREAD_FAILED"),
+            "IDXGIAdapter::GetDesc" => return Some("D3D_ADAPTER_DESC_FAILED"),
+            _ => {}
+        }
+    }
+    None
+}
+
+#[test]
+fn d3d_source_stage_maps_exact_context_only() {
+    let cases = [
+        ("D3D11CreateDevice", Some("D3D_DEVICE_FAILED")),
+        ("D3D11 device is null", Some("D3D_DEVICE_NULL")),
+        ("D3D11 context is null", Some("D3D_CONTEXT_NULL")),
+        ("the device has no video support", Some("D3D_VIDEO_UNAVAILABLE")),
+        ("ID3D11Multithread", Some("D3D_MULTITHREAD_FAILED")),
+        ("IDXGIAdapter::GetDesc", Some("D3D_ADAPTER_DESC_FAILED")),
+    ];
+    for (context, expected) in cases {
+        let error = anyhow::Error::msg("root").context(context);
+        assert_eq!(d3d_source_stage(&error), expected, "{context}");
+    }
+    let nested = anyhow::Error::msg("D3D11CreateDevice").context("outer failure");
+    assert_eq!(d3d_source_stage(&nested), Some("D3D_DEVICE_FAILED"));
+    let unknown = anyhow::Error::msg("root").context("unknown context");
+    assert_eq!(d3d_source_stage(&unknown), None);
+    for near in ["D3D11CreateDevice: ", " D3D11CreateDevice", "d3d11createdevice", "ID3D11MultithreadX"] {
+        let error = anyhow::Error::msg("root").context(near);
+        assert_eq!(d3d_source_stage(&error), None, "{near}");
+    }
 }

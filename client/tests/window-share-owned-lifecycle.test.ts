@@ -217,6 +217,12 @@ test("owned WGC lifecycle preflights the D3D capture stack before creating fixtu
     "D3D_SOURCE_FAILED",
     "D3D_DXGI_FAILED",
     "D3D_WINRT_FAILED",
+    "D3D_DEVICE_FAILED",
+    "D3D_DEVICE_NULL",
+    "D3D_CONTEXT_NULL",
+    "D3D_VIDEO_UNAVAILABLE",
+    "D3D_MULTITHREAD_FAILED",
+    "D3D_ADAPTER_DESC_FAILED",
   ]);
   for (const panic of d3dPanics) {
     assert.ok(
@@ -224,6 +230,11 @@ test("owned WGC lifecycle preflights the D3D capture stack before creating fixtu
       `expected ${panic.label} to be raised during the preflight before fixture windows`,
     );
   }
+  assert.match(
+    fixture,
+    /\.\s*chain\s*\(\s*\)/,
+    "expected source(None) failures to classify through error.chain()",
+  );
 });
 
 test("owned WGC lifecycle freezes the retired slot after destruction and awaits shutdown", () => {
