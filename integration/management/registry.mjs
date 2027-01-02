@@ -11,6 +11,7 @@ import { beginBindingCheck, createActiveBindingGuard, createOrganizationGuard } 
 import { createBulkPreflight, reportState } from './registry/bulk-preflight.mjs'
 import { createConsoleLoginAudit } from './registry/console-login-audit.mjs'
 import { createDesktopBuildStore, reconcileDesktopBuild } from './registry/desktop-build.mjs'
+import { indexDeviceDepartments, validDeviceDepartments } from './registry/device-department.mjs'
 import { bindPolicyAuditWrite } from './registry/policy-audit-write.mjs'
 import { createDeviceAuditStore } from './registry/device-audit-store.mjs'
 import { createEnrollmentAudit, reconcileEnrollmentAudit } from './registry/enrollment-audit.mjs'
@@ -278,11 +279,13 @@ function deviceRow(device, site, saved, asOf, outage, versionTargets) {
 }
 export function createRegistry(config, dependencies = {}) {
   if (!validOrganizationInput(config)) fail(400, 'organization-mismatch')
+  if (!validDeviceDepartments(config.devices, validId)) fail(400, 'invalid-device-department')
   const rollout = parseTrustRollout(config)
   if (!validVersionTargets(config.versionTargets)) fail(400, 'invalid-version-targets')
   const targets = Object.assign(Object.create(null), config.versionTargets)
   const versionTargets = Object.keys(targets).length === 0 ? null : targets
   const devices = new Map(config.devices.map(device => [device.id, { ...device }]))
+  const departments = indexDeviceDepartments(config.devices)
   const sites = new Map(config.sites.map(site => [site.id, { id: site.id, label: site.label }]))
   const outages = new Map([...validateOutages(config.collectionOutages, sites)].map(
     ([id, lastConfirmedAt]) => [id, { site: sites.get(id), lastConfirmedAt }],
@@ -533,8 +536,10 @@ export function createRegistry(config, dependencies = {}) {
       return scoped.map(saved => {
         const device = devices.get(saved.id)
         const row = deviceRow(device, sites.get(device.site), saved, asOf, outages.get(device.site), versionTargets)
+        const department = admin ? departments.get(saved.id) : undefined
         return {
           ...row, ...metadata.get(saved.id),
+          ...(department ? { department: { id: department.id, label: department.label } } : {}),
           ...(includeGeneration ? { generation: saved.generation } : {}),
         }
       })

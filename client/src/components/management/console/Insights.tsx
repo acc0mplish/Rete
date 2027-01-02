@@ -112,8 +112,28 @@ type DepartmentStat = {
 };
 type AnalyticsData = {
   asOf: number; version: VersionStat; relay: RelayStat;
-  sessions: SessionStat; departments: DepartmentStat[]; stale: boolean;
+  sessions: SessionStat; departments: DepartmentStat[];
+  organizationDepartments: DepartmentStat[] | null; stale: boolean;
 };
+
+function parseDepartmentStats(raw: unknown): DepartmentStat[] {
+  const rows: DepartmentStat[] = [];
+  if (!Array.isArray(raw)) return rows;
+  for (const entry of raw) {
+    if (!isRecord(entry)) continue;
+    const id = text(entry.id);
+    if (id === null) continue;
+    rows.push({
+      id,
+      label: text(entry.label) ?? id,
+      normal: finite(entry.normal),
+      total: finite(entry.total),
+      unknown: finite(entry.unknown),
+      overdue: finite(entry.overdue),
+    });
+  }
+  return rows;
+}
 
 function parseAnalytics(raw: unknown): AnalyticsData {
   if (!isRecord(raw)) throw new Error("malformed");
@@ -122,28 +142,17 @@ function parseAnalytics(raw: unknown): AnalyticsData {
   const v = isRecord(raw.version) ? raw.version : {};
   const r = isRecord(raw.relay) ? raw.relay : {};
   const s = isRecord(raw.sessions) ? raw.sessions : {};
-  const departments: DepartmentStat[] = [];
-  if (Array.isArray(raw.departments)) {
-    for (const entry of raw.departments) {
-      if (!isRecord(entry)) continue;
-      const id = text(entry.id);
-      if (id === null) continue;
-      departments.push({
-        id,
-        label: text(entry.label) ?? id,
-        normal: finite(entry.normal),
-        total: finite(entry.total),
-        unknown: finite(entry.unknown),
-        overdue: finite(entry.overdue),
-      });
-    }
-  }
+  const departments = parseDepartmentStats(raw.departments);
+  const organizationDepartments = Array.isArray(raw.organizationDepartments)
+    ? parseDepartmentStats(raw.organizationDepartments)
+    : null;
   return {
     asOf,
     version: { met: finite(v.met), total: finite(v.total), unknown: finite(v.unknown) },
     relay: { meanMs: finite(r.meanMs), samples: finite(r.samples) },
     sessions: { groups: finite(s.groups), participants: finite(s.participants), guests: finite(s.guests) },
     departments,
+    organizationDepartments,
     stale: raw.stale === true,
   };
 }
@@ -1026,6 +1035,53 @@ function DepartmentRow({ dept, ko }: { dept: DepartmentStat; ko: boolean }) {
   );
 }
 
+function StatusLegend({ ko }: { ko: boolean }) {
+  return (
+    <ul className="ins-legend" aria-hidden="true">
+      <li><span className="ins-dot ins-dot--normal" />{ko ? "정상" : "Normal"}</li>
+      <li><span className="ins-dot ins-dot--unknown" />{ko ? "미확인" : "Unknown"}</li>
+      <li><span className="ins-dot ins-dot--overdue" />{ko ? "지연" : "Overdue"}</li>
+    </ul>
+  );
+}
+
+type StatusChartProps = {
+  readonly titleId: string;
+  readonly noteId: string;
+  readonly title: string;
+  readonly note: string;
+  readonly rows: readonly DepartmentStat[];
+  readonly loading: boolean;
+  readonly emptyText: string;
+  readonly rowKeyPrefix: string;
+  readonly ko: boolean;
+};
+
+function StatusChart({
+  titleId, noteId, title, note, rows, loading, emptyText, rowKeyPrefix, ko,
+}: StatusChartProps) {
+  return (
+    <section className="ins-depts" aria-labelledby={titleId} aria-describedby={noteId}>
+      <div className="ins-depts-head">
+        <h2 id={titleId} className="ins-subtitle">{title}</h2>
+        <StatusLegend ko={ko} />
+      </div>
+      <p id={noteId} className="ins-panel-sub">{note}</p>
+      {rows.length > 0 ? (
+        <ul className="ins-dept-list">
+          {rows.map((dept) => (
+            <DepartmentRow key={`${rowKeyPrefix}-${dept.id}`} dept={dept} ko={ko} />
+          ))}
+        </ul>
+      ) : (
+        <p className="ins-empty ins-empty--inline">
+          {loading ? (ko ? "불러오는 중…" : "Loading…") : emptyText}
+        </p>
+      )}
+    </section>
+  );
+}
+
 function AnalyticsView({ ko }: { ko: boolean }) {
   const api = useConsoleApi();
   const revision = useConsoleRevision();
@@ -1140,6 +1196,16 @@ function AnalyticsView({ ko }: { ko: boolean }) {
   const guests = currentData?.sessions.guests ?? null;
   const showError = currentError !== null;
   const showStale = !showError && currentData?.stale === true;
+  const statusLoading = currentLoading && currentData === null;
+  const groupRows = currentData?.departments ?? [];
+  const departmentRows = currentData?.organizationDepartments ?? null;
+  const groupNote = departmentRows !== null
+    ? (ko
+        ? "각 기기 그룹의 정상 보고 현황을 표시합니다."
+        : "Rows show normal report status by device group.")
+    : (ko
+        ? "조직 부서 매핑은 제공되지 않으며, 각 기기 그룹의 정상 보고 현황을 표시합니다."
+        : "Organizational department mapping is unavailable; rows show normal report status by device group.");
 
   return (
     <section className="ins-root" aria-labelledby={titleId} data-mode="analytics">
@@ -1216,36 +1282,33 @@ function AnalyticsView({ ko }: { ko: boolean }) {
         </section>
       </div>
 
-      <section
-        className="ins-depts"
-        aria-labelledby={`${baseId}-depts`}
-        aria-describedby={`${baseId}-depts-note`}
-      >
-        <div className="ins-depts-head">
-          <h2 id={`${baseId}-depts`} className="ins-subtitle">{ko ? "기기 그룹별 보고 상태" : "Reporting status by device group"}</h2>
-          <ul className="ins-legend" aria-hidden="true">
-            <li><span className="ins-dot ins-dot--normal" />{ko ? "정상" : "Normal"}</li>
-            <li><span className="ins-dot ins-dot--unknown" />{ko ? "미확인" : "Unknown"}</li>
-            <li><span className="ins-dot ins-dot--overdue" />{ko ? "지연" : "Overdue"}</li>
-          </ul>
-        </div>
-        <p id={`${baseId}-depts-note`} className="ins-panel-sub">
-          {ko
-            ? "조직 부서 매핑은 제공되지 않으며, 각 기기 그룹의 정상 보고 현황을 표시합니다."
-            : "Organizational department mapping is unavailable; rows show normal report status by device group."}
-        </p>
-        {currentData !== null && currentData.departments.length > 0 ? (
-          <ul className="ins-dept-list">
-            {currentData.departments.map((dept) => <DepartmentRow key={dept.id} dept={dept} ko={ko} />)}
-          </ul>
-        ) : (
-          <p className="ins-empty ins-empty--inline">
-            {currentLoading && currentData === null
-              ? (ko ? "불러오는 중…" : "Loading…")
-              : (ko ? "기기 그룹 데이터가 없습니다." : "No device group data.")}
-          </p>
-        )}
-      </section>
+      {departmentRows !== null && (
+        <StatusChart
+          titleId={`${baseId}-departments`}
+          noteId={`${baseId}-departments-note`}
+          title={ko ? "부서별 보고 상태" : "Reporting status by department"}
+          note={ko
+            ? "조직 부서별 정상 보고 현황을 표시합니다."
+            : "Rows show normal report status by organizational department."}
+          rows={departmentRows}
+          loading={statusLoading}
+          emptyText={ko ? "부서 데이터가 없습니다." : "No department data."}
+          rowKeyPrefix="department"
+          ko={ko}
+        />
+      )}
+
+      <StatusChart
+        titleId={`${baseId}-depts`}
+        noteId={`${baseId}-depts-note`}
+        title={ko ? "기기 그룹별 보고 상태" : "Reporting status by device group"}
+        note={groupNote}
+        rows={groupRows}
+        loading={statusLoading}
+        emptyText={ko ? "기기 그룹 데이터가 없습니다." : "No device group data."}
+        rowKeyPrefix="group"
+        ko={ko}
+      />
     </section>
   );
 }

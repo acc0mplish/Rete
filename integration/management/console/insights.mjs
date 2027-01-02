@@ -10,6 +10,8 @@ const MAX_CELL_LENGTH = 4096;
 const MAX_LIST_PAGES = 20;
 const MAX_TELEMETRY_DEVICES = 100;
 const MAX_FILTER_LENGTH = 256;
+const UNASSIGNED_DEPARTMENT_ID = 'unassigned';
+const UNASSIGNED_DEPARTMENT_LABEL = 'Unassigned';
 
 const VERSION_STATES = new Set(['met', 'below', 'unconfigured', 'unknown']);
 const AUDIT_HEADER = Object.freeze([
@@ -169,6 +171,26 @@ function normalizeSiteId(raw) {
   return null;
 }
 
+function normalizeDepartment(raw) {
+  if (raw === undefined || raw === null) return null;
+  if (!isPlainObject(raw)) throw new RequestError(503, 'unavailable');
+  for (const key of Reflect.ownKeys(raw)) {
+    if (key !== 'id' && key !== 'label') throw new RequestError(503, 'unavailable');
+  }
+  if (typeof raw.id !== 'string' ||
+      raw.id.length === 0 ||
+      raw.id.length > MAX_FILTER_LENGTH ||
+      raw.id === UNASSIGNED_DEPARTMENT_ID) {
+    throw new RequestError(503, 'unavailable');
+  }
+  if (typeof raw.label !== 'string' ||
+      raw.label.length === 0 ||
+      raw.label.length > MAX_FILTER_LENGTH) {
+    throw new RequestError(503, 'unavailable');
+  }
+  return { id: raw.id, label: raw.label };
+}
+
 function normalizeDevice(item) {
   if (!isPlainObject(item) ||
       typeof item.id !== 'string' ||
@@ -185,6 +207,7 @@ function normalizeDevice(item) {
     : 'unknown';
   return {
     id: item.id,
+    department: normalizeDepartment(item.department),
     group: normalizeGroup(item.group),
     reportState,
     reportSuspended: item.reportSuspended === true,
@@ -262,6 +285,7 @@ function scopedDeviceList(ctx) {
   const list = [...devices.values()];
   const byId = new Map();
   const groups = new Map();
+  const departmentLabels = new Map();
   for (const device of list) {
     if (device.siteId !== null && outageSites.has(device.siteId)) {
       device.outage = true;
@@ -269,6 +293,14 @@ function scopedDeviceList(ctx) {
     byId.set(device.id, device);
     if (device.group) {
       if (!groups.has(device.group.id)) groups.set(device.group.id, device.group);
+    }
+    if (device.department) {
+      const knownLabel = departmentLabels.get(device.department.id);
+      if (knownLabel === undefined) {
+        departmentLabels.set(device.department.id, device.department.label);
+      } else if (knownLabel !== device.department.label) {
+        throw new RequestError(503, 'unavailable');
+      }
     }
   }
   return { list, byId, groups, outageSites };
@@ -707,6 +739,9 @@ function analyticsRead(ctx, payload) {
   let stale = scope.outageSites.size > 0;
   const departments = new Map();
   let unassigned = null;
+  const organizationDepartments = new Map();
+  let organizationUnassigned = null;
+  let hasMappedOrganizationDepartment = false;
   for (const device of scope.list) {
     const kind = reportKind(device);
     const fresh = kind === 'normal';
@@ -727,9 +762,35 @@ function analyticsRead(ctx, payload) {
     }
     department.total += 1;
     department[kind] += 1;
+    let organizationDepartment;
+    if (device.department) {
+      hasMappedOrganizationDepartment = true;
+      organizationDepartment = organizationDepartments.get(device.department.id);
+      if (!organizationDepartment) {
+        organizationDepartment = departmentSummary(
+          device.department.id,
+          device.department.label,
+        );
+        organizationDepartments.set(device.department.id, organizationDepartment);
+      }
+    } else {
+      if (organizationUnassigned === null) {
+        organizationUnassigned = departmentSummary(
+          UNASSIGNED_DEPARTMENT_ID,
+          UNASSIGNED_DEPARTMENT_LABEL,
+        );
+      }
+      organizationDepartment = organizationUnassigned;
+    }
+    organizationDepartment.total += 1;
+    organizationDepartment[kind] += 1;
   }
   const departmentList = [...departments.values()];
   if (unassigned !== null) departmentList.push(unassigned);
+  const organizationDepartmentList = [...organizationDepartments.values()];
+  if (hasMappedOrganizationDepartment && organizationUnassigned !== null) {
+    organizationDepartmentList.push(organizationUnassigned);
+  }
 
   let rttSum = 0;
   let samples = 0;
@@ -774,7 +835,7 @@ function analyticsRead(ctx, payload) {
     sessions = parseSessionStats(raw);
   }
 
-  return {
+  const result = {
     asOf: now,
     version: { met, total: met + below, unknown },
     relay: { meanMs: samples === 0 ? null : rttSum / samples, samples },
@@ -782,6 +843,10 @@ function analyticsRead(ctx, payload) {
     departments: departmentList,
     stale,
   };
+  if (hasMappedOrganizationDepartment) {
+    result.organizationDepartments = organizationDepartmentList;
+  }
+  return result;
 }
 
 export function insights(ctx, action, payload) {

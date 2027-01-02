@@ -56,6 +56,10 @@ function assertRequestError(fn, status, code) {
   });
 }
 
+function indexById(rows) {
+  return Object.fromEntries(rows.map(row => [row.id, row]));
+}
+
 function makeCtx(overrides = {}) {
   const admin = Object.hasOwn(overrides, 'admin') ? overrides.admin : true;
   const requireAdmin = overrides.requireAdmin ?? (() => {
@@ -84,6 +88,7 @@ function makeDevice(id, options = {}) {
       : null,
   };
   if (options.omitSite === true) delete device.site;
+  if (options.department !== undefined) device.department = options.department;
   if (options.omitReportState !== true) {
     device.reportState = options.reportState ?? 'normal';
   }
@@ -1450,4 +1455,156 @@ test('group-scoped audit includes policy publish and rollback by stored group wi
   assert.ok(finExport.csv.includes('policy id collides with ops group'));
   assert.ok(!finExport.csv.includes('published version 1'));
   assert.ok(!finExport.csv.includes('global policy'));
+});
+
+test('analytics.read aggregates mapped organization departments across paginated groups', () => {
+  const db = makeDb();
+  createTelemetryTables(db);
+  const pages = [[
+    makeDevice('dev-1', {
+      group: { id: 'grp-ops', label: 'Operations' },
+      reportState: 'normal',
+      versionTarget: { state: 'met', target: 10 },
+    }),
+  ], [
+    makeDevice('dev-2', {
+      group: { id: 'grp-ops', label: 'Operations' },
+      department: { id: 'dept-eng', label: 'Engineering' },
+      reportState: 'normal',
+      versionTarget: { state: 'met', target: 10 },
+    }),
+    makeDevice('dev-3', {
+      group: { id: 'grp-fin', label: 'Finance' },
+      department: { id: 'dept-support', label: 'Support' },
+      reportState: 'delayed',
+      versionTarget: { state: 'below', target: 10 },
+    }),
+  ], [
+    makeDevice('dev-4', {
+      group: { id: 'grp-fin', label: 'Finance' },
+      department: { id: 'dept-eng', label: 'Engineering' },
+      reportState: 'unknown',
+      versionTarget: { state: 'unknown', target: null },
+    }),
+    makeDevice('dev-5', {
+      group: { id: 'grp-product', label: 'Product' },
+      reportState: 'normal',
+      versionTarget: { state: 'met', target: 10 },
+    }),
+  ]];
+  const registry = pageRegistry(pages);
+  const result = insights(makeCtx({ db, registry }), 'analytics.read', {});
+
+  assert.equal(Object.hasOwn(result, 'organizationDepartments'), true);
+  assert.deepEqual(indexById(result.departments), {
+    'grp-ops': {
+      id: 'grp-ops', label: 'Operations', normal: 2, total: 2, unknown: 0, overdue: 0,
+    },
+    'grp-fin': {
+      id: 'grp-fin', label: 'Finance', normal: 0, total: 2, unknown: 1, overdue: 1,
+    },
+    'grp-product': {
+      id: 'grp-product', label: 'Product', normal: 1, total: 1, unknown: 0, overdue: 0,
+    },
+  });
+  assert.deepEqual(indexById(result.organizationDepartments), {
+    'dept-eng': {
+      id: 'dept-eng', label: 'Engineering', normal: 1, total: 2, unknown: 1, overdue: 0,
+    },
+    'dept-support': {
+      id: 'dept-support', label: 'Support', normal: 0, total: 1, unknown: 0, overdue: 1,
+    },
+    unassigned: {
+      id: 'unassigned', label: 'Unassigned', normal: 2, total: 2, unknown: 0, overdue: 0,
+    },
+  });
+  assert.equal(result.departments.length, 3);
+  assert.equal(result.organizationDepartments.length, 3);
+  assert.equal(result.stale, true);
+  assert.equal(registry.calls.length, 3);
+  assert.equal(registry.calls[0].hasCursor, false);
+  assert.equal(registry.calls[1].cursor, 'p1');
+  assert.equal(registry.calls[2].cursor, 'p2');
+});
+
+test('analytics.read omits organization departments when no device is mapped', () => {
+  const db = makeDb();
+  createTelemetryTables(db);
+  const registry = pageRegistry([[
+    makeDevice('dev-1', { group: { id: 'grp-ops', label: 'Operations' } }),
+    makeDevice('dev-2', { group: { id: 'grp-ops', label: 'Operations' } }),
+  ]]);
+  const result = insights(makeCtx({ db, registry }), 'analytics.read', {});
+
+  assert.equal(Object.hasOwn(result, 'organizationDepartments'), false);
+  assert.deepEqual(indexById(result.departments), {
+    'grp-ops': {
+      id: 'grp-ops', label: 'Operations', normal: 2, total: 2, unknown: 0, overdue: 0,
+    },
+  });
+});
+
+test('analytics.read applies collection outages to mapped organization departments', () => {
+  const db = makeDb();
+  createTelemetryTables(db);
+  const pages = [[
+    makeDevice('dev-1', {
+      site: { id: 'site-1', label: 'HQ' },
+      group: { id: 'grp-ops', label: 'Operations' },
+      department: { id: 'dept-eng', label: 'Engineering' },
+      reportState: 'normal',
+      versionTarget: { state: 'met', target: 10 },
+    }),
+    makeDevice('dev-2', {
+      site: { id: 'site-2', label: 'Branch' },
+      group: { id: 'grp-fin', label: 'Finance' },
+      department: { id: 'dept-eng', label: 'Engineering' },
+      reportState: 'delayed',
+      versionTarget: { state: 'met', target: 10 },
+    }),
+  ], [
+    makeDevice('dev-3', {
+      site: { id: 'site-1', label: 'HQ' },
+      group: { id: 'grp-ops', label: 'Operations' },
+      department: { id: 'dept-support', label: 'Support' },
+      reportState: 'delayed',
+      versionTarget: { state: 'below', target: 10 },
+    }),
+    makeDevice('dev-4', {
+      site: { id: 'site-2', label: 'Branch' },
+      group: { id: 'grp-fin', label: 'Finance' },
+      department: { id: 'dept-support', label: 'Support' },
+      reportState: 'normal',
+      versionTarget: { state: 'met', target: 10 },
+    }),
+  ]];
+  const registry = pageRegistry(pages, {
+    collections: [
+      [],
+      [{ site: { id: 'site-2', label: 'Branch' }, reason: 'unreachable' }],
+    ],
+  });
+  const result = insights(makeCtx({ db, registry }), 'analytics.read', {});
+
+  assert.deepEqual(indexById(result.organizationDepartments), {
+    'dept-eng': {
+      id: 'dept-eng', label: 'Engineering', normal: 1, total: 2, unknown: 1, overdue: 0,
+    },
+    'dept-support': {
+      id: 'dept-support', label: 'Support', normal: 0, total: 2, unknown: 1, overdue: 1,
+    },
+  });
+  assert.deepEqual(indexById(result.departments), {
+    'grp-ops': {
+      id: 'grp-ops', label: 'Operations', normal: 1, total: 2, unknown: 0, overdue: 1,
+    },
+    'grp-fin': {
+      id: 'grp-fin', label: 'Finance', normal: 0, total: 2, unknown: 2, overdue: 0,
+    },
+  });
+  assert.equal(result.organizationDepartments.length, 2);
+  assert.equal(result.stale, true);
+  assert.equal(registry.calls.length, 2);
+  assert.equal(registry.calls[0].hasCursor, false);
+  assert.equal(registry.calls[1].cursor, 'p1');
 });

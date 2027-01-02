@@ -1,5 +1,6 @@
 import { open, realpath, stat } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
+import { validDeviceDepartments } from '../registry/device-department.mjs'
 import { validEnrollmentCandidates } from '../registry/enrollment-review.mjs';
 import { validMemberTeams } from '../registry/member-teams.mjs';
 import { validOrganizationInput } from '../registry/organization-input.mjs';
@@ -114,6 +115,7 @@ export function validateConfig(config) {
     unique(deviceIds, device.id, 'device ID');
     unique(fingerprints, device.fingerprint, 'device fingerprint');
   }
+  requireField(validDeviceDepartments(config.devices, validId), 'devices.department');
   requireField(validPlannedAssets(config.plannedAssets, siteIds, deviceIds), 'plannedAssets');
   requireField(validEnrollmentCandidates(config.enrollmentCandidates, config.plannedAssets), 'enrollmentCandidates');
 
