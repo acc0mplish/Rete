@@ -314,10 +314,10 @@ export function LiveTicketQuality({ session, ticket, onDenied, ko }: LiveTicketQ
           signal: controller.signal,
         });
         if (!live || stopped || myGeneration !== generation) return;
-        if (response.status === 401 || response.status === 403) {
+        if (response.status === 401 || response.status === 403 || response.status === 404) {
           stopped = true;
           stopPolling();
-          clearAll("denied");
+          clearAll(response.status === 404 ? "error" : "denied");
           deniedRef.current?.(response.status);
           return;
         }

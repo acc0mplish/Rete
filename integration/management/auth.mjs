@@ -118,6 +118,14 @@ export async function createAuth(config) {
       throw new Error('console session invalidation already bound');
     }
     consoleSessionInvalidation = callback;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      if (consoleSessionInvalidation === callback) {
+        consoleSessionInvalidation = null;
+      }
+    };
   }
 
   function signalConsoleSessionInvalidation() {
@@ -140,6 +148,60 @@ export async function createAuth(config) {
       return false;
     }
     return validSession(key, session, Date.now(), performance.now()) !== null;
+  }
+
+  function peekConsoleSessionActive(hash) {
+    if (typeof hash !== 'string' || !SESSION_HASH_PATTERN.test(hash)) return false;
+    const key = sessionHashes.get(hash);
+    if (key === undefined) return false;
+    const session = sessions.get(key);
+    if (!session) return false;
+    if (typeof session.revision !== 'string' ||
+        sessionRevisionHash(session.revision) !== hash) return false;
+    if (typeof session.subject !== 'string' || typeof session.memberId !== 'string') return false;
+    const member = findMember(session.subject);
+    if (!member || member.issuer !== issuerId || member.subject !== session.subject ||
+        member.id !== session.memberId) {
+      return false;
+    }
+    const now = Date.now();
+    const nowMonotonic = performance.now();
+    let role = member.role;
+    let dutyRemainingMs = Infinity;
+    if (consoleAuthority) {
+      let authority;
+      try {
+        authority = resolveConsoleAuthority(member);
+      } catch {
+        return false;
+      }
+      const snapshot = session.authority;
+      if (!snapshot || authority.role === 'disabled' ||
+          authority.key !== snapshot.key || authority.until !== snapshot.until ||
+          authority.pendingRevocation !== snapshot.pendingRevocation) {
+        return false;
+      }
+      role = authority.role;
+      if (authority.until !== null) {
+        const authorityRemaining = Math.min(
+          snapshot.remainingMs,
+          authority.until - now,
+          Math.ceil(snapshot.monotonicExpiry - nowMonotonic),
+        );
+        if (!(authorityRemaining > 0)) return false;
+        dutyRemainingMs = authorityRemaining;
+      }
+    }
+    if (role !== 'admin') return false;
+    const remainingMs = Math.min(
+      session.remainingMs,
+      session.expires - now,
+      Math.ceil(session.monotonicExpiry - nowMonotonic),
+      dutyRemainingMs,
+    );
+    if (!(remainingMs > 0)) return false;
+    if (adminMfaRequired && !session.mfaSatisfied) return false;
+    return true;
   }
 
   function resolveConsoleAuthority(member) {
@@ -541,6 +603,6 @@ export async function createAuth(config) {
   return {
     handle, member, sessionRevision, sessionRemainingMs, sessionAuthTimeMs, loginFresh,
     myLogins, observeLogin, bindConsoleAuthority, consoleStepUp,
-    isConsoleSessionActive, bindConsoleSessionInvalidation,
+    isConsoleSessionActive, peekConsoleSessionActive, bindConsoleSessionInvalidation,
   };
 }

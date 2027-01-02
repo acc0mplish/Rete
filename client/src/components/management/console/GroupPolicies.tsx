@@ -6,6 +6,14 @@ type PolicyMode = "enforce" | "recommend";
 type PolicyAction = "deny" | "approval_required" | "allow";
 type PolicyModule = "terminal" | "clipboard.text-image";
 
+type PolicyDelivery = {
+  pending: number;
+  received: number;
+  applied: number;
+  rejected: number;
+  unverified: number;
+};
+
 type PolicyItem = {
   id: string;
   title: string;
@@ -19,6 +27,7 @@ type PolicyItem = {
   targets: number;
   compliant: number;
   unknown: number;
+  delivery: PolicyDelivery;
   source: string;
   versions: number[];
 };
@@ -96,6 +105,13 @@ type RollbackState = {
 const MODULES: PolicyModule[] = ["terminal", "clipboard.text-image"];
 const ACTIONS: PolicyAction[] = ["deny", "approval_required", "allow"];
 const MODES: PolicyMode[] = ["enforce", "recommend"];
+const DELIVERY_KEYS: Array<keyof PolicyDelivery> = [
+  "pending",
+  "received",
+  "applied",
+  "rejected",
+  "unverified",
+];
 const ROLLBACK_PREVIEW_TTL_MS = 5 * 60 * 1000;
 
 function makeRollbackPreviewKey(itemId: string, version: number, targetVersion: number): string {
@@ -108,6 +124,35 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
+}
+
+function isSafeCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function parseDelivery(value: unknown, targets: number): PolicyDelivery | null {
+  if (value === undefined) {
+    const unverified = isSafeCount(targets) ? targets : 0;
+    return { pending: 0, received: 0, applied: 0, rejected: 0, unverified };
+  }
+  if (!isRecord(value)) return null;
+  const counts: Partial<Record<keyof PolicyDelivery, number>> = {};
+  let sum = 0;
+  for (const key of DELIVERY_KEYS) {
+    const raw = value[key];
+    if (!isSafeCount(raw)) return null;
+    counts[key] = raw;
+    sum += raw;
+    if (!Number.isSafeInteger(sum)) return null;
+  }
+  if (!isSafeCount(targets) || sum !== targets) return null;
+  return {
+    pending: counts.pending as number,
+    received: counts.received as number,
+    applied: counts.applied as number,
+    rejected: counts.rejected as number,
+    unverified: counts.unverified as number,
+  };
 }
 
 function isModule(value: unknown): value is PolicyModule {
@@ -201,6 +246,8 @@ function parseList(value: unknown): PolicyListResponse | null {
     ) {
       return null;
     }
+    const delivery = parseDelivery(entry.delivery, targets);
+    if (!delivery) return null;
     const rawVersions = entry.versions === undefined ? [] : entry.versions;
     if (!Array.isArray(rawVersions)) return null;
     const versions: number[] = [];
@@ -221,6 +268,7 @@ function parseList(value: unknown): PolicyListResponse | null {
       targets,
       compliant,
       unknown: unknownCount,
+      delivery,
       source,
       versions,
     });
@@ -314,12 +362,15 @@ export function GroupPolicies({ ko, onRefresh }: { ko: boolean; onRefresh: () =>
     "loading",
   );
   const [loadError, setLoadError] = useState("");
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshError, setRefreshError] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [rollback, setRollback] = useState<RollbackState | null>(null);
   const [rollbackNow, setRollbackNow] = useState(() => Date.now());
 
   const mountedRef = useRef(true);
+  const hasReadyRef = useRef(false);
   const loadSeqRef = useRef(0);
   const loadAbortRef = useRef<AbortController | null>(null);
   const previewSeqRef = useRef(0);
@@ -348,44 +399,92 @@ export function GroupPolicies({ ko, onRefresh }: { ko: boolean; onRefresh: () =>
     [ko],
   );
 
-  const loadList = useCallback(async () => {
-    const seq = ++loadSeqRef.current;
-    loadAbortRef.current?.abort();
-    const controller = new AbortController();
-    loadAbortRef.current = controller;
-    setLoadState("loading");
+  const applyListResult = useCallback((parsed: PolicyListResponse) => {
+    hasReadyRef.current = true;
+    setItems(parsed.items);
+    setGroups(parsed.groups);
+    setLoadState("ready");
     setLoadError("");
-    try {
-      const raw = await api<PolicyListResponse>("policy.list", {}, controller.signal);
-      if (!mountedRef.current || seq !== loadSeqRef.current) return;
-      const parsed = parseList(raw);
-      if (!parsed) {
-        setLoadError(
-          ko
-            ? "서버가 올바르지 않은 정책 목록을 반환했습니다."
-            : "The server returned an invalid policy list.",
-        );
-        setLoadState("error");
-        return;
-      }
-      setItems(parsed.items);
-      setGroups(parsed.groups);
-      setLoadState("ready");
-      setLoadError("");
-    } catch (err) {
-      if (!mountedRef.current || seq !== loadSeqRef.current || isAbortError(err)) return;
-      if (isUnsupportedError(err)) {
-        setLoadState("unsupported");
-      } else {
-        setLoadState("error");
-      }
-      setLoadError(
-        describeError(err, ko, ko ? "정책을 불러오지 못했습니다." : "Could not load policies."),
+    setRefreshError("");
+    setEditor((current) => {
+      if (!current || !current.confirmed) return current;
+      if (current.draft.id === null || !current.preview) return current;
+      const live = parsed.items.find((item) => item.id === current.draft.id) ?? null;
+      const stillValid = Boolean(
+        live &&
+          live.version === current.draft.version &&
+          current.preview.baseVersion === current.draft.version,
       );
-    } finally {
-      if (loadAbortRef.current === controller) loadAbortRef.current = null;
-    }
-  }, [api, ko]);
+      return stillValid ? current : { ...current, confirmed: false };
+    });
+  }, []);
+
+  function invalidatePendingListLoad() {
+    loadSeqRef.current += 1;
+    loadAbortRef.current?.abort();
+    loadAbortRef.current = null;
+    setRefreshing(false);
+  }
+
+  const loadList = useCallback(
+    async (options?: { silent?: boolean }) => {
+      const silent = options?.silent ?? hasReadyRef.current;
+      const seq = ++loadSeqRef.current;
+      loadAbortRef.current?.abort();
+      const controller = new AbortController();
+      loadAbortRef.current = controller;
+      if (silent) {
+        setRefreshing(true);
+        setRefreshError("");
+      } else {
+        setLoadState("loading");
+        setLoadError("");
+        setRefreshError("");
+        setRefreshing(false);
+      }
+      try {
+        const raw = await api<PolicyListResponse>("policy.list", {}, controller.signal);
+        if (!mountedRef.current || seq !== loadSeqRef.current) return;
+        const parsed = parseList(raw);
+        if (!parsed) {
+          const message = ko
+            ? "서버가 올바르지 않은 정책 목록을 반환했습니다."
+            : "The server returned an invalid policy list.";
+          if (silent) {
+            setRefreshError(message);
+          } else {
+            setLoadError(message);
+            setLoadState("error");
+          }
+          return;
+        }
+        applyListResult(parsed);
+      } catch (err) {
+        if (!mountedRef.current || seq !== loadSeqRef.current || isAbortError(err)) return;
+        const message = describeError(
+          err,
+          ko,
+          ko ? "정책을 불러오지 못했습니다." : "Could not load policies.",
+        );
+        if (silent) {
+          setRefreshError(message);
+        } else {
+          if (isUnsupportedError(err)) {
+            setLoadState("unsupported");
+          } else {
+            setLoadState("error");
+          }
+          setLoadError(message);
+        }
+      } finally {
+        if (loadAbortRef.current === controller) {
+          loadAbortRef.current = null;
+          if (silent) setRefreshing(false);
+        }
+      }
+    },
+    [api, ko, applyListResult],
+  );
 
   const editorSaving = editor?.saveState === "saving";
   const rollbackSaving = rollback?.state === "saving";
@@ -400,6 +499,8 @@ export function GroupPolicies({ ko, onRefresh }: { ko: boolean; onRefresh: () =>
     editorDraftId !== null
       ? (items.find((item) => item.id === editorDraftId) ?? null)
       : null;
+  const editorDeliveryItem =
+    editor && editor.original ? (liveEditorItem ?? editor.original) : null;
   const editorEdited = editor
     ? !editorPreview || draftSignature(editor.draft) !== editorPreview.signature
     : false;
@@ -632,6 +733,47 @@ export function GroupPolicies({ ko, onRefresh }: { ko: boolean; onRefresh: () =>
     if (value === "enforce") return l("Enforced", "강제");
     if (value === "recommend") return l("Recommended", "권고");
     return `${value} (${l("unsupported", "지원 안 됨")})`;
+  }
+
+  function deliveryLabel(key: keyof PolicyDelivery): string {
+    if (key === "pending") return l("Pending", "대기");
+    if (key === "received") return l("Received", "수신");
+    if (key === "applied") return l("Applied", "적용");
+    if (key === "rejected") return l("Rejected", "거부");
+    return l("Unverified", "미확인");
+  }
+
+  function deliveryAriaLabel(delivery: PolicyDelivery, targets: number): string {
+    return l(
+      `Delivery for ${targets} targets: ${delivery.pending} pending, ${delivery.received} received (receipt only), ${delivery.applied} applied (device-reported), ${delivery.rejected} rejected, ${delivery.unverified} unverified. Received is a receipt only; applied is reported by devices; compliance observations are separate.`,
+      `대상 ${targets}대 전달: 대기 ${delivery.pending}, 수신 ${delivery.received}(접수만), 적용 ${delivery.applied}(기기 보고), 거부 ${delivery.rejected}, 미확인 ${delivery.unverified}. 수신은 접수만을 뜻하며 적용은 기기 보고입니다. 준수 관측치는 별도입니다.`,
+    );
+  }
+
+  function renderDeliveryCounts(delivery: PolicyDelivery, targets: number) {
+    return (
+      <div
+        className="gp-delivery"
+        role="group"
+        aria-label={deliveryAriaLabel(delivery, targets)}
+      >
+        <span className="gp-delivery-heading">{l("Delivery", "전달")}</span>
+        <span className="gp-delivery-grid">
+          {DELIVERY_KEYS.map((key) => (
+            <span className="gp-delivery-stat" key={key}>
+              <span className="gp-delivery-label">{deliveryLabel(key)}</span>
+              <span className="gp-delivery-value">{delivery[key]}</span>
+            </span>
+          ))}
+        </span>
+        <span className="gp-delivery-note">
+          {l(
+            "Received = receipt only · Applied = device-reported · Compliance is separate",
+            "수신 = 접수만 · 적용 = 기기 보고 · 준수 수치는 별도",
+          )}
+        </span>
+      </div>
+    );
   }
 
   function groupLabel(groupId: string | null): string {
@@ -1019,15 +1161,13 @@ export function GroupPolicies({ ko, onRefresh }: { ko: boolean; onRefresh: () =>
         );
         return;
       }
-      setItems(parsed.items);
-      setGroups(parsed.groups);
-      setLoadState("ready");
-      setLoadError("");
+      invalidatePendingListLoad();
+      applyListResult(parsed);
       closeEditor();
       setNotice(
         l(
-          "Policy published. Effective compliance counts reflect received device reports.",
-          "정책을 게시했습니다. 적용 준수 수치는 수신된 기기 보고를 반영합니다.",
+          "Policy published. Delivery counts show receipt progress; compliance counts reflect received device reports.",
+          "정책을 게시했습니다. 전달 수치는 접수 진행 상황을, 준수 수치는 수신된 기기 보고를 반영합니다.",
         ),
       );
       onRefresh();
@@ -1104,21 +1244,19 @@ export function GroupPolicies({ ko, onRefresh }: { ko: boolean; onRefresh: () =>
         );
         return;
       }
-      setItems(parsed.items);
-      setGroups(parsed.groups);
-      setLoadState("ready");
-      setLoadError("");
+      invalidatePendingListLoad();
+      applyListResult(parsed);
       const updated = parsed.items.find((item) => item.id === itemId);
       closeRollback();
       setNotice(
         updated
           ? l(
-              `Rolled back to v${targetVersion}. Active version is now v${updated.version}; effective counts reflect device reports.`,
-              `v${targetVersion}로 롤백했습니다. 현재 활성 버전은 v${updated.version}이며 적용 수치는 기기 보고를 반영합니다.`,
+              `Rolled back to v${targetVersion}. Active version is now v${updated.version}; delivery counts show receipt progress and compliance reflects device reports.`,
+              `v${targetVersion}로 롤백했습니다. 현재 활성 버전은 v${updated.version}이며 전달 수치는 접수 진행 상황을, 준수 수치는 기기 보고를 반영합니다.`,
             )
           : l(
-              `Rolled back to v${targetVersion}. Effective counts reflect device reports.`,
-              `v${targetVersion}로 롤백했습니다. 적용 수치는 기기 보고를 반영합니다.`,
+              `Rolled back to v${targetVersion}. Delivery counts show receipt progress and compliance reflects device reports.`,
+              `v${targetVersion}로 롤백했습니다. 전달 수치는 접수 진행 상황을, 준수 수치는 기기 보고를 반영합니다.`,
             ),
       );
       onRefresh();
@@ -1160,6 +1298,23 @@ export function GroupPolicies({ ko, onRefresh }: { ko: boolean; onRefresh: () =>
               {l(`${activeCount} active`, `${activeCount}개 활성`)}
             </span>
           )}
+          {loadState === "ready" && (
+            <button
+              type="button"
+              className="gp-secondary gp-refresh-button"
+              onClick={() => void loadList({ silent: true })}
+              disabled={refreshing}
+              aria-busy={refreshing}
+              title={l(
+                "Refresh delivery progress and compliance reports",
+                "전달 진행 상황과 준수 보고 새로고침",
+              )}
+            >
+              {refreshing
+                ? l("Refreshing…", "새로고침 중…")
+                : l("Refresh", "새로고침")}
+            </button>
+          )}
           {loadState !== "unsupported" && (
             <button
               type="button"
@@ -1184,6 +1339,12 @@ export function GroupPolicies({ ko, onRefresh }: { ko: boolean; onRefresh: () =>
           >
             ×
           </button>
+        </div>
+      )}
+
+      {refreshError && loadState === "ready" && (
+        <div className="gp-error-block gp-refresh-error" role="alert">
+          <p className="gp-error">{refreshError}</p>
         </div>
       )}
 
@@ -1278,6 +1439,13 @@ export function GroupPolicies({ ko, onRefresh }: { ko: boolean; onRefresh: () =>
                         {l("Source", "출처")} {item.source || "—"}
                       </span>
                     </div>
+                    {item.enabled ? (
+                      renderDeliveryCounts(item.delivery, item.targets)
+                    ) : (
+                      <span className="gp-delivery-inactive">
+                        {l("No active delivery while inactive", "비활성 상태로 활성 전달 없음")}
+                      </span>
+                    )}
                   </div>
                 </div>
                 {item.enabled ? (
@@ -1285,8 +1453,8 @@ export function GroupPolicies({ ko, onRefresh }: { ko: boolean; onRefresh: () =>
                     className="gp-compliance"
                     role="group"
                     aria-label={l(
-                      `${item.compliant} compliant of ${item.targets} targets, ${item.unknown} unknown reports`,
-                      `대상 ${item.targets}대 중 ${item.compliant}대 준수, ${item.unknown}대 미확인`,
+                      `${item.compliant} compliant of ${item.targets} targets, ${item.unknown} unknown reports (compliance observations, separate from delivery)`,
+                      `대상 ${item.targets}대 중 ${item.compliant}대 준수, ${item.unknown}대 미확인 (전달과 별도의 준수 관측치)`,
                     )}
                   >
                     <span className="gp-compliance-count">
@@ -1533,6 +1701,30 @@ export function GroupPolicies({ ko, onRefresh }: { ko: boolean; onRefresh: () =>
                   </div>
                 </form>
 
+                {editorDeliveryItem && (
+                  <section
+                    className="gp-delivery-panel"
+                    aria-labelledby="gp-delivery-panel-title"
+                  >
+                    <div className="gp-delivery-panel-header">
+                      <h3 id="gp-delivery-panel-title" className="gp-section-title">
+                        {l("Current delivery progress", "현재 전달 진행 상황")}
+                      </h3>
+                      <span className="gp-delivery-version">v{editorDeliveryItem.version}</span>
+                    </div>
+                    {editorDeliveryItem.enabled ? (
+                      renderDeliveryCounts(editorDeliveryItem.delivery, editorDeliveryItem.targets)
+                    ) : (
+                      <p className="gp-muted">
+                        {l(
+                          "This policy is inactive, so it has no active delivery.",
+                          "이 정책은 비활성 상태이므로 활성 전달이 없습니다.",
+                        )}
+                      </p>
+                    )}
+                  </section>
+                )}
+
                 <section
                   className="gp-preview"
                   aria-labelledby="gp-preview-title"
@@ -1660,23 +1852,38 @@ export function GroupPolicies({ ko, onRefresh }: { ko: boolean; onRefresh: () =>
                         <p>
                           {!editor.draft.enabled
                             ? l(
-                                "After disabling, other policies and device settings apply.",
-                                "해제 후 다른 정책과 기기 설정을 따릅니다.",
+                                "No active delivery while disabled; other policies and device settings apply.",
+                                "비활성 상태에서는 활성 전달이 없으며 다른 정책과 기기 설정을 따릅니다.",
                               )
-                            : editor.draft.action === "approval_required"
-                              ? l(
-                                  `Approval required: ${editorPreview.result.targets} target(s) must request approval before this action is allowed.`,
-                                  `승인 필요: 대상 ${editorPreview.result.targets}대는 이 작업을 허용받기 전에 승인을 요청해야 합니다.`,
-                                )
-                              : editor.draft.action === "deny"
+                            : editor.draft.mode === "recommend"
+                              ? editor.draft.action === "approval_required"
                                 ? l(
-                                    `No approval step: the action is denied on ${editorPreview.result.targets} target(s).`,
-                                    `별도 승인 없음: 대상 ${editorPreview.result.targets}대에서 작업이 차단됩니다.`,
+                                    `Recommended: ${editorPreview.result.targets} target(s) should require approval before this action is allowed. This is a recommendation only; devices are not guaranteed to enforce it.`,
+                                    `권고: 대상 ${editorPreview.result.targets}대는 이 작업을 허용하기 전에 승인을 요구하는 것이 권장됩니다. 권고 사항일 뿐이며 기기가 이를 강제 적용한다고 보장할 수 없습니다.`,
                                   )
-                                : l(
-                                    `No approval step: the action is allowed on ${editorPreview.result.targets} target(s).`,
-                                    `별도 승인 없음: 대상 ${editorPreview.result.targets}대에서 작업이 허용됩니다.`,
-                                  )}
+                                : editor.draft.action === "deny"
+                                  ? l(
+                                      `Recommended: ${editorPreview.result.targets} target(s) should deny this action. This is a recommendation only; devices are not guaranteed to enforce it.`,
+                                      `권고: 대상 ${editorPreview.result.targets}대는 이 작업을 거부하는 것이 권장됩니다. 권고 사항일 뿐이며 기기가 이를 강제 적용한다고 보장할 수 없습니다.`,
+                                    )
+                                  : l(
+                                      `Recommended: ${editorPreview.result.targets} target(s) should allow this action. This is a recommendation only; devices are not guaranteed to enforce it.`,
+                                      `권고: 대상 ${editorPreview.result.targets}대는 이 작업을 허용하는 것이 권장됩니다. 권고 사항일 뿐이며 기기가 이를 강제 적용한다고 보장할 수 없습니다.`,
+                                    )
+                              : editor.draft.action === "approval_required"
+                                ? l(
+                                    `Approval requested for ${editorPreview.result.targets} target(s) before this action is allowed. Publishing does not guarantee enforcement; check delivery and device reports.`,
+                                    `대상 ${editorPreview.result.targets}대에 이 작업 허용 전 승인을 요청합니다. 게시만으로 강제 적용이 보장되지 않으므로 전달 및 기기 보고를 확인하세요.`,
+                                  )
+                                : editor.draft.action === "deny"
+                                  ? l(
+                                      `Requested: deny this action on ${editorPreview.result.targets} target(s). Publishing does not guarantee enforcement; check delivery and device reports.`,
+                                      `요청: 대상 ${editorPreview.result.targets}대에서 이 작업을 거부합니다. 게시만으로 강제 적용이 보장되지 않으므로 전달 및 기기 보고를 확인하세요.`,
+                                    )
+                                  : l(
+                                      `Requested: allow this action on ${editorPreview.result.targets} target(s). Publishing does not guarantee enforcement; check delivery and device reports.`,
+                                      `요청: 대상 ${editorPreview.result.targets}대에서 이 작업을 허용합니다. 게시만으로 강제 적용이 보장되지 않으므로 전달 및 기기 보고를 확인하세요.`,
+                                    )}
                         </p>
                         <p className="gp-muted">
                           {`${editor.draft.title.trim() || l("Untitled policy", "제목 없는 정책")} · ${moduleLabel(editor.draft.module)} · ${actionLabel(editor.draft.action)} · ${modeLabel(editor.draft.mode)} · ${groupLabel(editor.draft.groupId)}`}

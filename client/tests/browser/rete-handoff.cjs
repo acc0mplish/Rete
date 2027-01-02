@@ -10,7 +10,11 @@ assert.ok(base.protocol === "http:" || base.protocol === "https:", "BASE_URL mus
 const localHosts = new Set(["localhost", "127.0.0.1", "[::1]", "::1", "0.0.0.0"]);
 assert.ok(localHosts.has(base.hostname), "BASE_URL must target localhost");
 
-const AGENT_CODE = "482913";
+const PRIVATE_NAME = "Private Name ALPHA";
+const PRIVATE_NOTE = "Private note OMEGA";
+const PRIVATE_VALUES = [PRIVATE_NAME, PRIVATE_NOTE];
+const FORBIDDEN_CODE_LABEL =
+  /(?:지원\s*(?:코드|번호)|상담원\s*(?:코드|번호)|고객\s*지원\s*코드|Support\s*code|Agent\s*(?:code|number)|Ticket\s*(?:ID|number))/i;
 const CASES = [
   { name: "ko-mobile", locale: "ko-KR", viewport: { width: 390, height: 844 }, mobile: true },
   { name: "ko-desktop", locale: "ko-KR", viewport: { width: 1440, height: 900 }, mobile: false },
@@ -123,17 +127,55 @@ async function gotoAndWait(page, path, cardPrefix) {
   await page.locator(`[data-testid^="${cardPrefix}"]:visible`).first().waitFor({ state: "visible", timeout: 15000 });
 }
 
-async function assertNoAgentCode(page, context, requests, label) {
-  assert.ok(!page.url().includes(AGENT_CODE), `${label}: agent code remains in URL`);
+async function assertNoPrivateData(page, context, requests, label) {
+  const url = page.url();
   const storage = await page.evaluate(() => {
     const dump = (store) =>
       Object.fromEntries(Array.from({ length: store.length }, (_, i) => [store.key(i), store.getItem(store.key(i))]));
     return { local: dump(localStorage), session: dump(sessionStorage), cookie: document.cookie };
   });
   const cookies = await context.cookies();
-  assert.ok(!JSON.stringify(storage).includes(AGENT_CODE), `${label}: agent code found in storage`);
-  assert.ok(!JSON.stringify(cookies).includes(AGENT_CODE), `${label}: agent code found in cookies`);
-  assert.ok(!JSON.stringify(requests).includes(AGENT_CODE), `${label}: agent code found in requests`);
+  const storageJson = JSON.stringify(storage);
+  const cookiesJson = JSON.stringify(cookies);
+  const requestsJson = JSON.stringify(requests);
+  for (const value of PRIVATE_VALUES) {
+    const encoded = encodeURIComponent(value);
+    assert.ok(
+      !url.includes(value) && !url.includes(encoded),
+      `${label}: private input remains in URL`,
+    );
+    assert.ok(!storageJson.includes(value), `${label}: private input found in storage`);
+    assert.ok(!cookiesJson.includes(value), `${label}: private input found in cookies`);
+    assert.ok(
+      !requestsJson.includes(value) && !requestsJson.includes(encoded),
+      `${label}: private input found in requests`,
+    );
+  }
+}
+
+async function assertNoCodeOrTicketIdUi(page, label) {
+  assert.equal(
+    await page.locator('[data-testid="customer-agent-code-input"]:visible').count(),
+    0,
+    `${label}: customer agent code input is still shown`,
+  );
+  assert.equal(
+    await page.locator('input[name="agentCode"], input[name="agent-code"], input[name="supportCode"], input[name="support-code"]').count(),
+    0,
+    `${label}: a support code input remains in the form`,
+  );
+  assert.equal(
+    await page.locator('[data-testid="customer-ticket-id"]:visible, [data-testid="support-ticket-id"]:visible').count(),
+    0,
+    `${label}: a visible ticket id element is rendered`,
+  );
+  const text = await page.locator("body").innerText();
+  assert.doesNotMatch(text, FORBIDDEN_CODE_LABEL, `${label}: agent number/support code label is visible`);
+  assert.doesNotMatch(
+    text,
+    /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i,
+    `${label}: ticket UUID is visible`,
+  );
 }
 
 async function assertHandoffPrivate(page, context, requests, label) {
@@ -142,7 +184,7 @@ async function assertHandoffPrivate(page, context, requests, label) {
   assert.equal(finalUrl.search, "", `${label}: customer search was not cleaned`);
   assert.equal(finalUrl.hash, "", `${label}: customer hash was not cleaned`);
   assert.doesNotMatch(finalUrl.pathname + finalUrl.search + finalUrl.hash, /\d/, `${label}: digits remain in URL`);
-  await assertNoAgentCode(page, context, requests, label);
+  await assertNoPrivateData(page, context, requests, label);
 }
 
 async function runCase(browser, testCase) {
@@ -183,23 +225,40 @@ async function runCase(browser, testCase) {
     const supportGrape = await visible(page, "fruit-card-grape");
     if (!(await isSelected(supportGrape))) await supportGrape.click();
     await waitSelected(page, supportGrape, true, `${name}: fruit-card-grape`);
+    await assertNoCodeOrTicketIdUi(page, `${name}: support`);
 
     requests.length = 0;
-    const codeInput = await visible(page, "customer-agent-code-input");
-    await codeInput.fill(AGENT_CODE);
-    assert.equal(await codeInput.inputValue(), AGENT_CODE, `${name}: agent code input did not accept digits`);
+    const nameInput = await visible(page, "customer-name-input");
+    await nameInput.fill(PRIVATE_NAME);
+    assert.equal(
+      await nameInput.inputValue(),
+      PRIVATE_NAME,
+      `${name}: customer name input did not accept the private value`,
+    );
+    const noteInput = await visible(page, "customer-note-input");
+    await noteInput.fill(PRIVATE_NOTE);
+    assert.equal(
+      await noteInput.inputValue(),
+      PRIVATE_NOTE,
+      `${name}: customer note input did not accept the private value`,
+    );
 
     const supportPathBeforeDismiss = new URL(page.url()).pathname;
     await clickWithConfirm(
       page,
       await visible(page, "open-customer-client"),
       false,
-      `${name}: dismiss dirty-code confirm`,
+      `${name}: dismiss unsaved-input confirm`,
     );
     assert.equal(
-      await codeInput.inputValue(),
-      AGENT_CODE,
-      `${name}: dismissed confirm cleared the agent code input`,
+      await nameInput.inputValue(),
+      PRIVATE_NAME,
+      `${name}: dismissed confirm cleared the customer name input`,
+    );
+    assert.equal(
+      await noteInput.inputValue(),
+      PRIVATE_NOTE,
+      `${name}: dismissed confirm cleared the customer note input`,
     );
     assert.equal(
       new URL(page.url()).pathname,
@@ -216,7 +275,7 @@ async function runCase(browser, testCase) {
       page,
       await visible(page, "open-customer-client"),
       true,
-      `${name}: accept dirty-code confirm`,
+      `${name}: accept unsaved-input confirm`,
     );
     await page.waitForFunction(() => /\/customer\/?$/.test(location.pathname), null, { timeout: 15000 });
     await page.waitForFunction(() => location.search === "" && location.hash === "", null, { timeout: 5000 });
@@ -224,6 +283,7 @@ async function runCase(browser, testCase) {
     const clientGrape = await visible(page, "client-fruit-grape");
     await waitSelected(page, clientGrape, true, `${name}: client-fruit-grape`);
     await assertHandoffPrivate(page, context, requests, name);
+    await assertNoCodeOrTicketIdUi(page, `${name}: customer`);
 
     const permission = await visible(page, "customer-perm-allowMouseKeyboard");
     if (await readToggle(permission)) {
@@ -254,7 +314,12 @@ async function runCase(browser, testCase) {
     await page.waitForFunction(() => /\/support\/?$/.test(location.pathname), null, { timeout: 15000 });
     const supportPeach = await visible(page, "fruit-card-peach");
     await waitSelected(page, supportPeach, true, `${name}: fruit-card-peach`);
-    await assertNoAgentCode(page, context, requests, `${name}: after return`);
+    await assertNoPrivateData(page, context, requests, `${name}: after return`);
+    await assertNoCodeOrTicketIdUi(page, `${name}: support after return`);
+    const returnedName = await visible(page, "customer-name-input");
+    assert.equal(await returnedName.inputValue(), "", `${name}: private name survived the handoff return`);
+    const returnedNote = await visible(page, "customer-note-input");
+    assert.equal(await returnedNote.inputValue(), "", `${name}: private note survived the handoff return`);
 
     await gotoAndWait(page, "/support/#%E0%A4%A", "fruit-card-");
     await gotoAndWait(page, "/customer/#%E0%A4%A", "client-fruit-");

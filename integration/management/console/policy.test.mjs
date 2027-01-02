@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { RequestError } from '../server/http.mjs';
 import { policy, desiredPolicies } from './policy.mjs';
+import { readPolicyDeliveryState } from './policy-delivery-state.mjs';
 
 const PREVIEW_TTL_MS = 5 * 60 * 1000;
 
@@ -61,6 +62,191 @@ function cloneDevice(device) {
     site: device.site ? { ...device.site } : device.site,
     group: device.group ? { ...device.group } : device.group,
   };
+}
+
+function makeTargetRecord(device, overrides = {}) {
+  return {
+    id: device.id,
+    site: device.site.id,
+    generation: 1,
+    binding: hex(`binding:${device.id}`),
+    sequence: 1,
+    groupId: device.group ? device.group.id : null,
+    editVersion: device.editVersion,
+    ...overrides,
+  };
+}
+
+function targetMap(devices, overridesFor = () => ({})) {
+  return new Map(
+    devices.map((device) => [device.id, makeTargetRecord(device, overridesFor(device))]),
+  );
+}
+
+function installTargets(h, records) {
+  const calls = [];
+  h.registry.consolePolicyTargets = (member, revision) => {
+    calls.push({ member, revision });
+    return typeof records === 'function' ? records(member, revision) : records;
+  };
+  return calls;
+}
+
+function installReader(h, read) {
+  const calls = [];
+  h.ctx.readPolicyDeliveryState = (args) => {
+    calls.push(args);
+    return read(args);
+  };
+  return calls;
+}
+
+function deliveryCounts(overrides = {}) {
+  return {
+    pending: 0,
+    received: 0,
+    applied: 0,
+    rejected: 0,
+    unverified: 0,
+    ...overrides,
+  };
+}
+
+function tableCount(db, table) {
+  return Number(db.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get().count);
+}
+
+function previewUsedAt(db, digest) {
+  const row = db.prepare('SELECT used_at AS usedAt FROM console_policy_previews WHERE digest = ?').get(digest);
+  return row ? row.usedAt : undefined;
+}
+
+function insertCeilingPolicy(h) {
+  const now = h.ctx.now;
+  const version = Number.MAX_SAFE_INTEGER;
+  h.db.prepare(
+    `INSERT INTO console_policies
+       (organization_id, id, active_version, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?)`,
+  ).run('org-1', 'ceiling-policy', version, now, now);
+  h.db.prepare(
+    `INSERT INTO console_policy_versions
+       (organization_id, policy_id, version, title, module, action, group_id,
+        mode, enabled, source, restored_from, created_at, created_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    'org-1',
+    'ceiling-policy',
+    version,
+    'Ceiling',
+    'terminal',
+    'deny',
+    'group-b',
+    'enforce',
+    0,
+    'console',
+    null,
+    now,
+    'member-1',
+  );
+}
+
+function createDeliveryFixture() {
+  const db = new DatabaseSync(':memory:');
+  db.exec(`
+    CREATE TABLE console_device_policy_delivery (
+      organization_id TEXT NOT NULL,
+      device_id TEXT NOT NULL,
+      binding TEXT NOT NULL,
+      delivery_id TEXT NOT NULL,
+      revision INTEGER NOT NULL,
+      generation INTEGER NOT NULL,
+      site TEXT NOT NULL,
+      group_id TEXT,
+      edit_version TEXT NOT NULL,
+      content_json TEXT NOT NULL,
+      issued_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL
+    );
+    CREATE TABLE console_device_policy_receipt (
+      sequence_id INTEGER PRIMARY KEY AUTOINCREMENT,
+      organization_id TEXT NOT NULL,
+      device_id TEXT NOT NULL,
+      binding TEXT NOT NULL,
+      delivery_id TEXT NOT NULL,
+      revision INTEGER NOT NULL,
+      generation INTEGER NOT NULL,
+      site TEXT NOT NULL,
+      group_id TEXT,
+      edit_version TEXT NOT NULL,
+      report_sequence INTEGER NOT NULL,
+      outcome TEXT NOT NULL,
+      observations_json TEXT NOT NULL,
+      policies_json TEXT NOT NULL,
+      recorded_at INTEGER NOT NULL
+    );
+  `);
+  const device = makeDevice('d1');
+  const record = makeTargetRecord(device, { sequence: 5 });
+  const policies = [{
+    id: 'policy-1',
+    module: 'terminal',
+    action: 'deny',
+    mode: 'enforce',
+    version: 1,
+  }];
+  const deliveryId = '11111111-1111-4111-8111-111111111111';
+  const contentJson = JSON.stringify(policies);
+  db.prepare(`
+    INSERT INTO console_device_policy_delivery
+      (organization_id, device_id, binding, delivery_id, revision, generation,
+       site, group_id, edit_version, content_json, issued_at, expires_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    'org-1',
+    record.id,
+    record.binding,
+    deliveryId,
+    1,
+    record.generation,
+    record.site,
+    record.groupId,
+    record.editVersion,
+    contentJson,
+    1000,
+    61000,
+  );
+  const appliedObservations = JSON.stringify([{
+    id: 'policy-1',
+    version: 1,
+    local: 'allow',
+    effective: 'allow',
+  }]);
+  function addReceipt({ outcome, reportSequence, recordedAt }) {
+    db.prepare(`
+      INSERT INTO console_device_policy_receipt
+        (organization_id, device_id, binding, delivery_id, revision, generation,
+         site, group_id, edit_version, report_sequence, outcome,
+         observations_json, policies_json, recorded_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      'org-1',
+      record.id,
+      record.binding,
+      deliveryId,
+      1,
+      record.generation,
+      record.site,
+      record.groupId,
+      record.editVersion,
+      reportSequence,
+      outcome,
+      outcome === 'applied' ? appliedObservations : '[]',
+      contentJson,
+      recordedAt,
+    );
+  }
+  return { db, record, policies, addReceipt };
 }
 
 function createHarness(options = {}) {
@@ -1062,4 +1248,777 @@ test('preview compares current effective value while published compliance requir
     .find((item) => item.id === published.id);
   assert.equal(compliant.compliant, 1);
   assert.equal(compliant.unknown, 0);
+});
+
+test('legacy registries without delivery targets report unverified without changing observed compliance', () => {
+  const now = 1_000_000;
+  const h = createHarness({
+    devices: [makeDevice('d1'), makeDevice('d2')],
+    evidence: { d1: { terminal: makeEvidence(1, 'deny', now - 1000) }, d2: {} },
+    now,
+  });
+
+  const { item } = publishNew(h, { title: 'Legacy delivery', action: 'deny' });
+  assert.equal(item.version, 2);
+  assert.notEqual(item.version, 1);
+  assert.equal(item.targets, 2);
+  assert.deepEqual(item.delivery, deliveryCounts({ unverified: 2 }));
+  assert.equal(item.compliant, 0);
+  assert.equal(item.unknown, 1);
+
+  h.setNow(now + 2000);
+  h.evidence.d1.terminal = makeEvidence(item.version, 'deny', now + 1000);
+  const listed = policy(h.ctx, 'policy.list', {}).items[0];
+  assert.deepEqual(listed.delivery, deliveryCounts({ unverified: 2 }));
+  assert.equal(listed.compliant, 1);
+  assert.equal(listed.unknown, 1);
+});
+
+test('delivery reports distinct receipt states from exact desired policies without deriving compliance', () => {
+  const now = 1_000_000;
+  const devices = ['d1', 'd2', 'd3', 'd4', 'd5'].map((id) => makeDevice(id));
+  const h = createHarness({ devices, evidence: {}, now });
+  const statuses = new Map([
+    [hex('binding:d1'), 'pending'],
+    [hex('binding:d2'), 'received'],
+    [hex('binding:d3'), 'applied'],
+    [hex('binding:d4'), 'rejected'],
+    [hex('binding:d5'), 'unverified'],
+  ]);
+  const targetCalls = installTargets(h, targetMap(devices));
+  const reads = installReader(h, (args) => {
+    assert.equal(args.db, h.db);
+    assert.equal(args.organization, 'org-1');
+    assert.equal(args.now, now);
+    assert.deepEqual(
+      args.policies,
+      desiredPolicies({ db: h.db, organizationId: 'org-1', groupId: 'group-a' }),
+    );
+    return statuses.get(args.record.binding);
+  });
+
+  const { item } = publishNew(h, { title: 'Delivery', action: 'deny' });
+  assert.equal(item.targets, 5);
+  assert.deepEqual(item.delivery, deliveryCounts({
+    pending: 1,
+    received: 1,
+    applied: 1,
+    rejected: 1,
+    unverified: 1,
+  }));
+  assert.deepEqual(Object.keys(item.delivery).sort(), [
+    'applied', 'pending', 'received', 'rejected', 'unverified',
+  ]);
+  const serialized = JSON.stringify(item.delivery);
+  assert.equal(serialized.includes('binding'), false);
+  for (const device of devices) {
+    assert.equal(serialized.includes(device.id), false);
+  }
+  assert.equal(item.compliant, 0);
+  assert.equal(item.unknown, 5);
+  assert.equal(reads.length, 5);
+  assert.equal(targetCalls.length, 1);
+
+  const listed = policy(h.ctx, 'policy.list', {}).items[0];
+  assert.deepEqual(listed.delivery, item.delivery);
+  assert.equal(listed.compliant, 0);
+  assert.equal(listed.unknown, 5);
+  assert.equal(reads.length, 10);
+  assert.equal(targetCalls.length, 2);
+});
+
+test('delivery reports pending for a current binding with no pull receipt', () => {
+  const now = 1_000_000;
+  const device = makeDevice('d1');
+  const h = createHarness({ devices: [device], evidence: {}, now });
+  installTargets(h, targetMap([device]));
+  const reads = installReader(h, (args) => {
+    assert.equal(args.record.binding, hex('binding:d1'));
+    assert.deepEqual(args.policies.map((entry) => [entry.module, entry.version]), [['terminal', 1]]);
+    return 'pending';
+  });
+
+  const { item } = publishNew(h, { title: 'No pull', action: 'deny' });
+  assert.deepEqual(item.delivery, deliveryCounts({ pending: 1 }));
+  assert.equal(item.compliant, 0);
+  assert.equal(item.unknown, 1);
+  assert.equal(reads.length, 1);
+});
+
+test('missing, mismatched or invalid delivery records fall back to unverified', () => {
+  const now = 1_000_000;
+
+  function deliveryFor(records, device = makeDevice('d1')) {
+    const h = createHarness({ devices: [device], evidence: {}, now });
+    installTargets(h, records);
+    const reads = installReader(h, () => 'applied');
+    const { item } = publishNew(h, { title: 'Mismatch' });
+    return { item, reads };
+  }
+
+  const validDevice = makeDevice('d1');
+  const valid = deliveryFor(targetMap([validDevice]));
+  assert.deepEqual(valid.item.delivery, deliveryCounts({ applied: 1 }));
+  assert.equal(valid.reads.length, 1);
+
+  const siteObject = deliveryFor(new Map([['d1', makeTargetRecord(validDevice, {
+    site: { id: 'site-1', label: 'Site 1' },
+  })]]));
+  assert.deepEqual(siteObject.item.delivery, deliveryCounts({ applied: 1 }));
+
+  const invalidCases = [
+    new Map(),
+    new Map([['d1', null]]),
+    new Map([['d1', makeTargetRecord(validDevice, { id: 'd2' })]]),
+    new Map([['d1', makeTargetRecord(validDevice, { editVersion: editVersion('d1', 2) })]]),
+    new Map([['d1', makeTargetRecord(validDevice, { editVersion: 'A'.repeat(64) })]]),
+    new Map([['d1', makeTargetRecord(validDevice, { groupId: 'group-b' })]]),
+    new Map([['d1', makeTargetRecord(validDevice, { site: 'site-2' })]]),
+    new Map([['d1', makeTargetRecord(validDevice, { site: undefined })]]),
+    new Map([['d1', makeTargetRecord(validDevice, { binding: '' })]]),
+    new Map([['d1', makeTargetRecord(validDevice, { binding: '   ' })]]),
+    new Map([['d1', makeTargetRecord(validDevice, { binding: 42 })]]),
+    new Map([['d1', makeTargetRecord(validDevice, { binding: 'bad\nbinding' })]]),
+  ];
+  for (const records of invalidCases) {
+    const { item, reads } = deliveryFor(records);
+    assert.deepEqual(item.delivery, deliveryCounts({ unverified: 1 }));
+    assert.equal(reads.length, 0);
+    assert.equal(item.compliant, 0);
+  }
+
+  const missingMap = deliveryFor(['not-a-map']);
+  assert.deepEqual(missingMap.item.delivery, deliveryCounts({ unverified: 1 }));
+});
+
+test('delivery target lookup uses the validated scope revision and propagates expected errors', () => {
+  const now = 1_000_000;
+
+  const device = makeDevice('d1');
+  const scoped = createHarness({ devices: [device], evidence: {}, now });
+  const targetCalls = installTargets(scoped, targetMap([device]));
+  installReader(scoped, () => 'applied');
+  const { item } = publishNew(scoped, { title: 'Scope' });
+  assert.ok(item);
+  assert.equal(targetCalls.length, 1);
+  assert.deepEqual(targetCalls[0], {
+    member: scoped.ctx.member,
+    revision: scoped.currentScope(),
+  });
+
+  scoped.setRegistryScopeRevision(scope('changed'));
+  assertRequestError(() => policy(scoped.ctx, 'policy.list', {}), 409, 'stale-scope');
+  assert.equal(targetCalls.length, 1);
+
+  const listHarness = createHarness({ devices: [device], evidence: {}, now });
+  publishNew(listHarness, { title: 'List errors' });
+  for (const [status, code] of [[401, 'unauthorized'], [403, 'forbidden'], [409, 'stale-scope']]) {
+    listHarness.registry.consolePolicyTargets = () => {
+      throw new RequestError(status, code);
+    };
+    assertRequestError(() => policy(listHarness.ctx, 'policy.list', {}), status, code);
+  }
+
+  const publishHarness = createHarness({ devices: [device], evidence: {}, now });
+  publishHarness.registry.consolePolicyTargets = () => {
+    throw new RequestError(403, 'forbidden');
+  };
+  const request = newPolicy();
+  const preview = pre(publishHarness.ctx, request);
+  assertRequestError(
+    () => pub(publishHarness.ctx, { ...request, digest: preview.digest }),
+    403,
+    'forbidden',
+  );
+
+  const rollbackHarness = createHarness({ devices: [device], evidence: {}, now });
+  const firstRequest = newPolicy({ title: 'Rollback v1' });
+  const first = pub(rollbackHarness.ctx, {
+    ...firstRequest,
+    digest: pre(rollbackHarness.ctx, firstRequest).digest,
+  }).items[0];
+  const secondRequest = {
+    ...newPolicy({ title: 'Rollback v2', action: 'allow' }),
+    id: first.id,
+    version: 1,
+  };
+  pub(rollbackHarness.ctx, {
+    ...secondRequest,
+    digest: pre(rollbackHarness.ctx, secondRequest).digest,
+  });
+  const rollbackPreview = preRollback(rollbackHarness.ctx, {
+    id: first.id,
+    version: 2,
+    targetVersion: 1,
+  });
+  rollbackHarness.registry.consolePolicyTargets = () => {
+    throw new RequestError(401, 'unauthorized');
+  };
+  assertRequestError(
+    () => rollback(rollbackHarness.ctx, {
+      id: first.id,
+      version: 2,
+      targetVersion: 1,
+      digest: rollbackPreview.digest,
+    }),
+    401,
+    'unauthorized',
+  );
+});
+
+test('disabled policies report unverified delivery with totals matching targets', () => {
+  const now = 1_000_000;
+  const device = makeDevice('d1');
+  const h = createHarness({ devices: [device], evidence: {}, now });
+  installTargets(h, targetMap([device]));
+  const reads = installReader(h, () => 'applied');
+
+  const { item } = publishNew(h, { title: 'Disable delivery', action: 'deny' });
+  assert.deepEqual(item.delivery, deliveryCounts({ applied: 1 }));
+  assert.equal(reads.length, 1);
+
+  const disableRequest = {
+    ...newPolicy({ title: 'Disable delivery', action: 'deny' }),
+    id: item.id,
+    version: item.version,
+    enabled: false,
+  };
+  const disabled = pub(h.ctx, {
+    ...disableRequest,
+    digest: pre(h.ctx, disableRequest).digest,
+  }).items[0];
+  assert.equal(disabled.enabled, false);
+  assert.equal(disabled.targets, 1);
+  assert.deepEqual(disabled.delivery, deliveryCounts({ unverified: 1 }));
+  assert.equal(reads.length, 1);
+
+  const listed = policy(h.ctx, 'policy.list', {}).items[0];
+  assert.deepEqual(listed.delivery, deliveryCounts({ unverified: 1 }));
+  assert.equal(reads.length, 1);
+});
+
+test('rollback delivery validates the restored current version and uses the module clock', () => {
+  const now = 1_000_000;
+  const device = makeDevice('d1');
+  const h = createHarness({ devices: [device], evidence: {}, now });
+  installTargets(h, targetMap([device]));
+  const reads = installReader(h, (args) => {
+    const terminal = args.policies.find((entry) => entry.module === 'terminal');
+    return terminal && terminal.version === 3 ? 'pending' : 'applied';
+  });
+
+  const firstRequest = newPolicy({ title: 'Version one', action: 'deny' });
+  const first = pub(h.ctx, {
+    ...firstRequest,
+    digest: pre(h.ctx, firstRequest).digest,
+  }).items[0];
+  assert.deepEqual(first.delivery, deliveryCounts({ applied: 1 }));
+
+  const secondRequest = {
+    ...newPolicy({ title: 'Version two', action: 'allow' }),
+    id: first.id,
+    version: 1,
+  };
+  pub(h.ctx, {
+    ...secondRequest,
+    digest: pre(h.ctx, secondRequest).digest,
+  });
+
+  const rollbackPreview = preRollback(h.ctx, { id: first.id, version: 2, targetVersion: 1 });
+  const rolled = rollback(h.ctx, {
+    id: first.id,
+    version: 2,
+    targetVersion: 1,
+    digest: rollbackPreview.digest,
+  }).items[0];
+  assert.equal(rolled.version, 3);
+  assert.deepEqual(rolled.delivery, deliveryCounts({ pending: 1 }));
+  const lastRead = reads.at(-1);
+  assert.equal(lastRead.now, now);
+  assert.deepEqual(
+    lastRead.policies,
+    desiredPolicies({ db: h.db, organizationId: 'org-1', groupId: 'group-a' }),
+  );
+  assert.equal(lastRead.policies.find((entry) => entry.module === 'terminal').version, 3);
+});
+
+test('list computes each device once and memoizes desired policies by group', () => {
+  const now = 1_000_000;
+  const devices = [
+    makeDevice('a1', { group: { id: 'group-a', label: 'Group A' } }),
+    makeDevice('a2', { group: { id: 'group-a', label: 'Group A' } }),
+    makeDevice('b1', { group: { id: 'group-b', label: 'Group B' } }),
+  ];
+  const h = createHarness({ devices, evidence: {}, now });
+  installTargets(h, targetMap(devices));
+  const reads = installReader(h, () => 'applied');
+
+  const terminalRequest = newPolicy({ title: 'Global terminal', groupId: null, action: 'deny' });
+  pub(h.ctx, {
+    ...terminalRequest,
+    digest: pre(h.ctx, terminalRequest).digest,
+  });
+  assert.equal(reads.length, 3);
+  const groupAReads = reads.filter((entry) => entry.record.groupId === 'group-a');
+  const groupBReads = reads.filter((entry) => entry.record.groupId === 'group-b');
+  assert.equal(groupAReads.length, 2);
+  assert.equal(groupAReads[0].policies, groupAReads[1].policies);
+  assert.equal(groupBReads.length, 1);
+  assert.notEqual(groupAReads[0].policies, groupBReads[0].policies);
+
+  const clipboardRequest = newPolicy({
+    title: 'Global clipboard',
+    groupId: null,
+    module: 'clipboard.text-image',
+    action: 'allow',
+  });
+  pub(h.ctx, {
+    ...clipboardRequest,
+    digest: pre(h.ctx, clipboardRequest).digest,
+  });
+  assert.equal(reads.length, 6);
+
+  const listed = policy(h.ctx, 'policy.list', {});
+  assert.equal(listed.items.length, 2);
+  assert.equal(reads.length, 9);
+  for (const item of listed.items) {
+    assert.deepEqual(item.delivery, deliveryCounts({ applied: 3 }));
+    assert.equal(item.targets, 3);
+  }
+});
+
+test('non-admin callers are rejected before delivery targets or receipts are read', () => {
+  const h = createHarness({ devices: [makeDevice('d1')] });
+  let targetCalls = 0;
+  let readCalls = 0;
+  h.registry.consolePolicyTargets = () => {
+    targetCalls += 1;
+    return new Map();
+  };
+  h.ctx.readPolicyDeliveryState = () => {
+    readCalls += 1;
+    return 'applied';
+  };
+  h.setAdmin(false);
+  assertRequestError(() => policy(h.ctx, 'policy.list', {}), 403, 'admin-required');
+  assert.equal(targetCalls, 0);
+  assert.equal(readCalls, 0);
+});
+
+test('ignored console_policies insert rolls back publish and records no success audit', () => {
+  const h = createHarness({ devices: [makeDevice('d1')] });
+  const request = newPolicy({ title: 'Ignored policy row' });
+  const preview = pre(h.ctx, request);
+  h.db.exec(`
+    CREATE TRIGGER ignore_policy_insert
+    BEFORE INSERT ON console_policies
+    BEGIN
+      SELECT RAISE(IGNORE);
+    END;
+  `);
+
+  assertRequestError(
+    () => pub(h.ctx, { ...request, digest: preview.digest }),
+    409,
+    'stale-version',
+  );
+  assert.equal(tableCount(h.db, 'console_policies'), 0);
+  assert.equal(tableCount(h.db, 'console_policy_versions'), 0);
+  assert.equal(previewUsedAt(h.db, preview.digest), null);
+  assert.equal(h.audits.length, 0);
+
+  h.db.exec('DROP TRIGGER ignore_policy_insert');
+  const published = pub(h.ctx, { ...request, digest: preview.digest });
+  assert.equal(published.items.length, 1);
+  assert.equal(h.audits.length, 1);
+  assert.equal(h.audits[0].event, 'policy.publish');
+});
+
+test('ignored version insert rolls back publish without active version, audit or consumed preview', () => {
+  const h = createHarness({ devices: [makeDevice('d1')] });
+  const request = newPolicy({ title: 'Ignored version row' });
+  const preview = pre(h.ctx, request);
+  h.db.exec(`
+    CREATE TRIGGER ignore_version_insert
+    BEFORE INSERT ON console_policy_versions
+    BEGIN
+      SELECT RAISE(IGNORE);
+    END;
+  `);
+
+  assertRequestError(
+    () => pub(h.ctx, { ...request, digest: preview.digest }),
+    409,
+    'stale-version',
+  );
+  assert.equal(tableCount(h.db, 'console_policies'), 0);
+  assert.equal(tableCount(h.db, 'console_policy_versions'), 0);
+  assert.equal(previewUsedAt(h.db, preview.digest), null);
+  assert.equal(h.audits.length, 0);
+
+  h.db.exec('DROP TRIGGER ignore_version_insert');
+  const published = pub(h.ctx, { ...request, digest: preview.digest });
+  const first = published.items[0];
+  assert.equal(first.version, 1);
+  assert.equal(h.audits.length, 1);
+
+  const update = {
+    ...newPolicy({ title: 'Ignored version update' }),
+    id: first.id,
+    version: 1,
+  };
+  const updatePreview = pre(h.ctx, update);
+  h.db.exec(`
+    CREATE TRIGGER ignore_version_update_insert
+    BEFORE INSERT ON console_policy_versions
+    WHEN NEW.version = 2
+    BEGIN
+      SELECT RAISE(IGNORE);
+    END;
+  `);
+
+  assertRequestError(
+    () => pub(h.ctx, { ...update, digest: updatePreview.digest }),
+    409,
+    'stale-version',
+  );
+  const active = h.db.prepare(
+    `SELECT active_version AS activeVersion
+       FROM console_policies
+      WHERE organization_id = ? AND id = ?`,
+  ).get('org-1', first.id);
+  assert.equal(Number(active.activeVersion), 1);
+  const versions = h.db.prepare(
+    `SELECT version
+       FROM console_policy_versions
+      WHERE organization_id = ? AND policy_id = ?
+      ORDER BY version ASC`,
+  ).all('org-1', first.id);
+  assert.deepEqual(versions.map((row) => Number(row.version)), [1]);
+  assert.equal(previewUsedAt(h.db, updatePreview.digest), null);
+  assert.equal(h.audits.length, 1);
+
+  h.db.exec('DROP TRIGGER ignore_version_update_insert');
+  const updated = pub(h.ctx, { ...update, digest: updatePreview.digest });
+  assert.equal(updated.items[0].version, 2);
+  assert.equal(h.audits.length, 2);
+});
+
+test('ignored version insert rolls back rollback without active version, audit or consumed preview', () => {
+  const h = createHarness({ devices: [makeDevice('d1')] });
+  const v1Request = newPolicy({ title: 'Rollback v1', action: 'deny' });
+  const v1 = pub(h.ctx, {
+    ...v1Request,
+    digest: pre(h.ctx, v1Request).digest,
+  }).items[0];
+  const v2Request = {
+    ...newPolicy({ title: 'Rollback v2', action: 'allow' }),
+    id: v1.id,
+    version: 1,
+  };
+  pub(h.ctx, { ...v2Request, digest: pre(h.ctx, v2Request).digest });
+
+  const preview = preRollback(h.ctx, { id: v1.id, version: 2, targetVersion: 1 });
+  h.db.exec(`
+    CREATE TRIGGER ignore_rollback_version_insert
+    BEFORE INSERT ON console_policy_versions
+    WHEN NEW.version = 3
+    BEGIN
+      SELECT RAISE(IGNORE);
+    END;
+  `);
+
+  assertRequestError(
+    () => rollback(h.ctx, {
+      id: v1.id,
+      version: 2,
+      targetVersion: 1,
+      digest: preview.digest,
+    }),
+    409,
+    'stale-version',
+  );
+  const active = h.db.prepare(
+    `SELECT active_version AS activeVersion
+       FROM console_policies
+      WHERE organization_id = ? AND id = ?`,
+  ).get('org-1', v1.id);
+  assert.equal(Number(active.activeVersion), 2);
+  const versions = h.db.prepare(
+    `SELECT version
+       FROM console_policy_versions
+      WHERE organization_id = ? AND policy_id = ?
+      ORDER BY version ASC`,
+  ).all('org-1', v1.id);
+  assert.deepEqual(versions.map((row) => Number(row.version)), [1, 2]);
+  assert.equal(previewUsedAt(h.db, preview.digest), null);
+  assert.equal(h.audits.length, 2);
+  assert.deepEqual(
+    desiredPolicies({ db: h.db, organizationId: 'org-1', groupId: 'group-a' }),
+    [{ id: v1.id, module: 'terminal', action: 'allow', mode: 'enforce', version: 2 }],
+  );
+
+  h.db.exec('DROP TRIGGER ignore_rollback_version_insert');
+  const rolled = rollback(h.ctx, {
+    id: v1.id,
+    version: 2,
+    targetVersion: 1,
+    digest: preview.digest,
+  });
+  assert.equal(rolled.items[0].version, 3);
+  assert.equal(h.audits.length, 3);
+  assert.equal(h.audits[2].event, 'policy.rollback');
+});
+
+test('safe-integer MAX version ceiling rejects create, update and rollback before consuming preview', () => {
+  const create = createHarness({ devices: [makeDevice('d1')] });
+  const createRequest = newPolicy({ title: 'Ceiling create' });
+  const createPreview = pre(create.ctx, createRequest);
+  insertCeilingPolicy(create);
+  assertRequestError(
+    () => pub(create.ctx, { ...createRequest, digest: createPreview.digest }),
+    409,
+    'stale-version',
+  );
+  assert.equal(previewUsedAt(create.db, createPreview.digest), null);
+  assert.equal(tableCount(create.db, 'console_policies'), 1);
+  assert.equal(tableCount(create.db, 'console_policy_versions'), 1);
+  assert.equal(create.audits.length, 0);
+
+  const existing = createHarness({ devices: [makeDevice('d1')] });
+  const v1Request = newPolicy({ title: 'Ceiling existing v1' });
+  const v1 = pub(existing.ctx, {
+    ...v1Request,
+    digest: pre(existing.ctx, v1Request).digest,
+  }).items[0];
+  const updateRequest = {
+    ...newPolicy({ title: 'Ceiling existing v2' }),
+    id: v1.id,
+    version: 1,
+  };
+  const updatePreview = pre(existing.ctx, updateRequest);
+  insertCeilingPolicy(existing);
+  assertRequestError(
+    () => pub(existing.ctx, { ...updateRequest, digest: updatePreview.digest }),
+    409,
+    'stale-version',
+  );
+  const activeAfterUpdate = existing.db.prepare(
+    `SELECT active_version AS activeVersion
+       FROM console_policies
+      WHERE organization_id = ? AND id = ?`,
+  ).get('org-1', v1.id);
+  assert.equal(Number(activeAfterUpdate.activeVersion), 1);
+  const updateVersions = existing.db.prepare(
+    `SELECT version
+       FROM console_policy_versions
+      WHERE organization_id = ? AND policy_id = ?
+      ORDER BY version ASC`,
+  ).all('org-1', v1.id);
+  assert.deepEqual(updateVersions.map((row) => Number(row.version)), [1]);
+  assert.equal(previewUsedAt(existing.db, updatePreview.digest), null);
+  assert.equal(existing.audits.length, 1);
+
+  const rolledBack = createHarness({ devices: [makeDevice('d1')] });
+  const rbV1Request = newPolicy({ title: 'Ceiling rollback v1' });
+  const rbV1 = pub(rolledBack.ctx, {
+    ...rbV1Request,
+    digest: pre(rolledBack.ctx, rbV1Request).digest,
+  }).items[0];
+  const rbV2Request = {
+    ...newPolicy({ title: 'Ceiling rollback v2', action: 'allow' }),
+    id: rbV1.id,
+    version: 1,
+  };
+  pub(rolledBack.ctx, {
+    ...rbV2Request,
+    digest: pre(rolledBack.ctx, rbV2Request).digest,
+  });
+  const rollbackPreview = preRollback(rolledBack.ctx, {
+    id: rbV1.id,
+    version: 2,
+    targetVersion: 1,
+  });
+  insertCeilingPolicy(rolledBack);
+  assertRequestError(
+    () => rollback(rolledBack.ctx, {
+      id: rbV1.id,
+      version: 2,
+      targetVersion: 1,
+      digest: rollbackPreview.digest,
+    }),
+    409,
+    'stale-version',
+  );
+  const activeAfterRollback = rolledBack.db.prepare(
+    `SELECT active_version AS activeVersion
+       FROM console_policies
+      WHERE organization_id = ? AND id = ?`,
+  ).get('org-1', rbV1.id);
+  assert.equal(Number(activeAfterRollback.activeVersion), 2);
+  const rollbackVersions = rolledBack.db.prepare(
+    `SELECT version
+       FROM console_policy_versions
+      WHERE organization_id = ? AND policy_id = ?
+      ORDER BY version ASC`,
+  ).all('org-1', rbV1.id);
+  assert.deepEqual(rollbackVersions.map((row) => Number(row.version)), [1, 2]);
+  assert.equal(previewUsedAt(rolledBack.db, rollbackPreview.digest), null);
+  assert.equal(rolledBack.audits.length, 2);
+});
+
+test('delivery state accepts equal recorded times and preserves replayed report sequences', () => {
+  const equal = createDeliveryFixture();
+  equal.addReceipt({ outcome: 'received', reportSequence: 1, recordedAt: 5000 });
+  equal.addReceipt({ outcome: 'applied', reportSequence: 2, recordedAt: 5000 });
+  assert.equal(
+    readPolicyDeliveryState({
+      db: equal.db,
+      organization: 'org-1',
+      record: equal.record,
+      policies: equal.policies,
+      now: 10_000,
+    }),
+    'applied',
+  );
+
+  const replay = createDeliveryFixture();
+  replay.addReceipt({ outcome: 'received', reportSequence: 1, recordedAt: 5000 });
+  replay.addReceipt({ outcome: 'applied', reportSequence: 1, recordedAt: 5000 });
+  assert.equal(
+    readPolicyDeliveryState({
+      db: replay.db,
+      organization: 'org-1',
+      record: replay.record,
+      policies: replay.policies,
+      now: 10_000,
+    }),
+    'applied',
+  );
+});
+
+test('delivery state marks a terminal receipt with an earlier time than received unverified', () => {
+  const reversed = createDeliveryFixture();
+  reversed.addReceipt({ outcome: 'received', reportSequence: 1, recordedAt: 6000 });
+  reversed.addReceipt({ outcome: 'applied', reportSequence: 2, recordedAt: 5000 });
+  assert.equal(
+    readPolicyDeliveryState({
+      db: reversed.db,
+      organization: 'org-1',
+      record: reversed.record,
+      policies: reversed.policies,
+      now: 10_000,
+    }),
+    'unverified',
+  );
+
+  const reversedSameSequence = createDeliveryFixture();
+  reversedSameSequence.addReceipt({ outcome: 'received', reportSequence: 1, recordedAt: 6000 });
+  reversedSameSequence.addReceipt({ outcome: 'applied', reportSequence: 1, recordedAt: 5000 });
+  assert.equal(
+    readPolicyDeliveryState({
+      db: reversedSameSequence.db,
+      organization: 'org-1',
+      record: reversedSameSequence.record,
+      policies: reversedSameSequence.policies,
+      now: 10_000,
+    }),
+    'unverified',
+  );
+
+  const regressedSequence = createDeliveryFixture();
+  regressedSequence.addReceipt({ outcome: 'received', reportSequence: 2, recordedAt: 4000 });
+  regressedSequence.addReceipt({ outcome: 'applied', reportSequence: 1, recordedAt: 5000 });
+  assert.equal(
+    readPolicyDeliveryState({
+      db: regressedSequence.db,
+      organization: 'org-1',
+      record: regressedSequence.record,
+      policies: regressedSequence.policies,
+      now: 10_000,
+    }),
+    'unverified',
+  );
+
+  const advancing = createDeliveryFixture();
+  advancing.addReceipt({ outcome: 'received', reportSequence: 1, recordedAt: 4000 });
+  advancing.addReceipt({ outcome: 'applied', reportSequence: 2, recordedAt: 5000 });
+  assert.equal(
+    readPolicyDeliveryState({
+      db: advancing.db,
+      organization: 'org-1',
+      record: advancing.record,
+      policies: advancing.policies,
+      now: 10_000,
+    }),
+    'applied',
+  );
+});
+
+test('ignored preview insert fails preview instead of returning a phantom digest', () => {
+  const h = createHarness({ devices: [makeDevice('d1')] });
+  policy(h.ctx, 'policy.list', {});
+  h.db.exec(`
+    CREATE TRIGGER ignore_preview_insert
+    BEFORE INSERT ON console_policy_previews
+    BEGIN
+      SELECT RAISE(IGNORE);
+    END;
+  `);
+
+  assertRequestError(() => pre(h.ctx, newPolicy()), 503, 'preview-unavailable');
+  assert.equal(tableCount(h.db, 'console_policy_previews'), 0);
+  assert.equal(h.audits.length, 0);
+
+  h.db.exec('DROP TRIGGER ignore_preview_insert');
+  const preview = pre(h.ctx, newPolicy());
+  assert.equal(preview.digest.length, 64);
+  assert.equal(tableCount(h.db, 'console_policy_previews'), 1);
+});
+
+test('ignored preview insert fails rollback preview instead of returning a phantom digest', () => {
+  const h = createHarness({ devices: [makeDevice('d1')] });
+  const firstRequest = newPolicy({ title: 'Rollback preview v1', action: 'deny' });
+  const first = pub(h.ctx, {
+    ...firstRequest,
+    digest: pre(h.ctx, firstRequest).digest,
+  }).items[0];
+  const secondRequest = {
+    ...newPolicy({ title: 'Rollback preview v2', action: 'allow' }),
+    id: first.id,
+    version: 1,
+  };
+  pub(h.ctx, {
+    ...secondRequest,
+    digest: pre(h.ctx, secondRequest).digest,
+  });
+
+  const before = tableCount(h.db, 'console_policy_previews');
+  h.db.exec(`
+    CREATE TRIGGER ignore_rollback_preview_insert
+    BEFORE INSERT ON console_policy_previews
+    BEGIN
+      SELECT RAISE(IGNORE);
+    END;
+  `);
+
+  assertRequestError(
+    () => preRollback(h.ctx, { id: first.id, version: 2, targetVersion: 1 }),
+    503,
+    'preview-unavailable',
+  );
+  assert.equal(tableCount(h.db, 'console_policy_previews'), before);
+  assert.equal(h.audits.length, 2);
+
+  h.db.exec('DROP TRIGGER ignore_rollback_preview_insert');
+  const preview = preRollback(h.ctx, { id: first.id, version: 2, targetVersion: 1 });
+  assert.equal(preview.digest.length, 64);
+  const rolled = rollback(h.ctx, {
+    id: first.id,
+    version: 2,
+    targetVersion: 1,
+    digest: preview.digest,
+  });
+  assert.equal(rolled.items[0].version, 3);
+  assert.equal(h.audits.length, 3);
 });

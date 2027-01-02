@@ -9,9 +9,10 @@
 // Trusted assumptions and limits:
 // - There is a single writer per snapshot: the runtime serializes child
 //   transitions and each child is torn down before its successor attaches.
-// - A stored ticket binds to this session through ticket.sessionId when that
-//   field is present; tickets without sessionId are treated as unbound and rely
-//   on the actor/site/owner checks.
+// - A stored ticket authorizes this session only when the trusted store proves
+//   the exact bound host session through store.confirmedSession(actor, id,
+//   version). Missing proof, a thrown lookup, or a session id mismatch fails
+//   closed; the optional public ticket.sessionId field is not trusted.
 // - The runtime exposes no failure signal for a child that exits unexpectedly
 //   for an unchanged identity, so such a child is not restarted until the
 //   ticket scope, session, or connection identity changes. The store and session
@@ -119,22 +120,38 @@ export function createTicketQualitySession(options = {}) {
     };
   }
 
-  function qualifies(item) {
+  function confirmedSessionFor(ticketId, version) {
+    try {
+      if (typeof store.confirmedSession !== 'function') return null;
+      const confirmed = store.confirmedSession(actorCopy, ticketId, version);
+      if (typeof confirmed !== 'string' || confirmed.length === 0) return null;
+      if (confirmed !== sessionId) return null;
+      return confirmed;
+    } catch {
+      return null;
+    }
+  }
+
+  function structurallyQualifies(item) {
+    if (!isObject(item)) return false;
     if (item.state !== 'active') return false;
     if (item.ownerId !== actorCopy.id) return false;
     if (!isObject(item.permissions) || item.permissions.allowViewScreen !== true) return false;
     if (item.site !== undefined && item.site !== actorCopy.site) return false;
-    if (item.sessionId !== undefined && item.sessionId !== sessionId) return false;
+    if (!validIdentifier(item.id) || !validVersion(item.version)) return false;
     return true;
   }
 
   function ticketFromItem(item) {
-    if (!validIdentifier(item.id) || !validVersion(item.version)) return null;
+    if (!structurallyQualifies(item)) return null;
+    const confirmed = confirmedSessionFor(item.id, item.version);
+    if (confirmed === null) return null;
     return Object.freeze({
       ticketId: item.id,
       version: item.version,
       ownerId: actorCopy.id,
       site: actorCopy.site,
+      sessionId: confirmed,
     });
   }
 
@@ -143,8 +160,9 @@ export function createTicketQualitySession(options = {}) {
   // malformed ones) are ignored, and duplicate entries for the same id fail
   // closed. Without a pinned id, exactly one qualifying active ticket owned by
   // the captured actor, with a valid version, screen consent, matching site
-  // (when present), and matching session binding (when present) authorizes the
-  // session; errors, malformed matches, and duplicate matches fail closed.
+  // (when present), and a store-confirmed session binding matching this session
+  // authorizes the session; errors, missing or mismatched confirmation proof,
+  // malformed matches, and duplicate matches fail closed.
   function resolveTicket() {
     try {
       const result = store.advisor(actorCopy, { action: 'list' });
@@ -159,7 +177,6 @@ export function createTicketQualitySession(options = {}) {
           match = item;
         }
         if (match === null) return null;
-        if (!qualifies(match)) return null;
         return ticketFromItem(match);
       }
 
@@ -170,14 +187,16 @@ export function createTicketQualitySession(options = {}) {
         if (item.ownerId !== actorCopy.id) continue;
         if (!isObject(item.permissions) || item.permissions.allowViewScreen !== true) continue;
         if (item.site !== undefined && item.site !== actorCopy.site) continue;
-        if (item.sessionId !== undefined && item.sessionId !== sessionId) continue;
         if (!validIdentifier(item.id) || !validVersion(item.version)) return null;
+        const confirmed = confirmedSessionFor(item.id, item.version);
+        if (confirmed === null) continue;
         if (found !== null) return null;
         found = Object.freeze({
           ticketId: item.id,
           version: item.version,
           ownerId: actorCopy.id,
           site: actorCopy.site,
+          sessionId: confirmed,
         });
       }
       return found;
@@ -252,7 +271,7 @@ export function createTicketQualitySession(options = {}) {
       version: ticket.version,
       ownerId: actorCopy.id,
       site: actorCopy.site,
-      sessionId,
+      sessionId: ticket.sessionId,
     });
     return { session, authority, scope };
   }

@@ -1,6 +1,8 @@
 import { createHash, X509Certificate } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:https';
+import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import { parseBatchDevice } from './registry/batch-device.mjs';
 import { parseRetiredQuery } from './registry/retired.mjs';
@@ -28,12 +30,14 @@ import {
 } from './server/service-readers.mjs';
 import { authorizedMember, TRUST_ROLLOUT_PATH, trustRolloutRoute } from './server/trust-rollout-route.mjs';
 import { createOrganizationRecovery, mountOrganizationRecovery, parseOrganizationRecovery } from './server/organization-recovery.mjs';
-import { createSupportPortals, createSupportRoutes } from './server/ticket-routes.mjs';
+import { createSupportPortals, createSupportRoutes, createSupportStaffCheck } from './server/ticket-routes.mjs';
 import { openTicketStore } from './server/ticket-store.mjs';
 import { CONSOLE_PATH, CONSOLE_TELEMETRY_PATH, openConsoleGateway } from './console/gateway.mjs';
+import { startWebhookDelivery } from './console/webhook-delivery.mjs';
 import { createAttentionReader } from './console/attention-reader.mjs';
 import { ingestTelemetry } from './console/telemetry.mjs';
 import { deviceConsent } from './console/connections.mjs';
+import { devicePolicy } from './console/device-policy.mjs';
 
 const API = '/api/management';
 
@@ -797,12 +801,16 @@ async function consoleTrustedRoute(consoleGateway, registry, config, req, res, e
 
 function reportRoutes(registry, syntheticDeviceAudits, consoleGateway, config) {
   const consentPath = `${API}/console/consent`;
+  const policyPath = `${API}/console/policy`;
   return async (req, res, { path, params }) => {
     if (path === CONSOLE_TELEMETRY_PATH) {
       return consoleTrustedRoute(consoleGateway, registry, config, req, res, CONSOLE_TELEMETRY_PATH, ingestTelemetry);
     }
     if (path === consentPath) {
       return consoleTrustedRoute(consoleGateway, registry, config, req, res, consentPath, deviceConsent);
+    }
+    if (path === policyPath) {
+      return consoleTrustedRoute(consoleGateway, registry, config, req, res, policyPath, devicePolicy);
     }
     if (path === DEVICE_AUDIT_PATH && !syntheticDeviceAudits) {
       return rejectRequest(res, 404, 'not-found');
@@ -848,6 +856,51 @@ async function stop(server) {
   await new Promise(resolve => {
     server.close(resolve);
     server.closeAllConnections();
+  });
+}
+
+function webhookDeliveryRequired(config) {
+  const configured = process.env.RETE_CONSOLE_WEBHOOKS_JSON;
+  if (typeof configured === 'string' && configured.trim() !== '') return true;
+  if (config.db === ':memory:') return false;
+  const filename = `${config.db}.console.sqlite`;
+  if (!existsSync(filename)) return false;
+  let database;
+  try {
+    database = new DatabaseSync(filename, { readOnly: true });
+    const pending = database.prepare(`
+      SELECT 1 AS pending FROM console_webhook_deliveries
+      WHERE organization_id = ? AND status IN ('queued', 'delivering')
+      LIMIT 1
+    `).get(config.organization?.id);
+    return pending !== undefined;
+  } catch {
+    return false;
+  } finally {
+    try {
+      database?.close();
+    } catch {
+      // Read-only backlog inspection must not affect startup.
+    }
+  }
+}
+
+// Keep aligned with the constant report(...) categories in console/webhook-delivery.mjs.
+const WEBHOOK_ERROR_CATEGORIES = new Set([
+  'claim_failed', 'handlers_unavailable', 'loop_error', 'settle_failed', 'unknown',
+]);
+const WEBHOOK_WARNING_WINDOW_MS = 60_000;
+let webhookWarningWindowStart = -Infinity;
+
+function reportWebhookDeliveryError(category) {
+  const time = Date.now();
+  if (time - webhookWarningWindowStart < WEBHOOK_WARNING_WINDOW_MS) return;
+  webhookWarningWindowStart = time;
+  const key = typeof category === 'string' ? category.toLowerCase() : '';
+  const safe = WEBHOOK_ERROR_CATEGORIES.has(key) ? key : 'unknown';
+  process.emitWarning(`Console webhook delivery transport error (${safe})`, {
+    code: 'RETE_WEBHOOK_DELIVERY_ERROR',
+    type: 'Warning',
   });
 }
 
@@ -913,22 +966,30 @@ export async function startServer(config, dependencies = {}) {
   let enrollmentLimit;
   let ticketStore;
   let ticketRoutes = null;
+  let webhookDelivery = null;
   let ready = false;
   let browser;
   let report;
   async function close() {
     ready = false;
-    await Promise.all([stop(browser), stop(report)]);
     try {
-      enrollmentLimit?.close();
+      await Promise.all([stop(browser), stop(report)]);
     } finally {
       try {
-        ticketStore?.close();
+        enrollmentLimit?.close();
       } finally {
         try {
-          consoleGateway?.close();
+          await webhookDelivery?.close();
         } finally {
-          registry?.close();
+          try {
+            ticketStore?.close();
+          } finally {
+            try {
+              consoleGateway?.close();
+            } finally {
+              registry?.close();
+            }
+          }
         }
       }
     }
@@ -977,12 +1038,17 @@ export async function startServer(config, dependencies = {}) {
     if (supportSite !== null) {
       ticketStore = openTicketStore({
         filename: `${config.db}.tickets.sqlite`, site: supportSite, members: [...supportMembers],
+        isStaffEligible: createSupportStaffCheck({
+          registry, site: supportSite, members: config.members, memberIds: supportMembers,
+        }),
+        requireConsentVersion: true,
+        workflowOnly: true,
       });
       let publicPortals = null;
       if (supportPublicDir !== null) publicPortals = await createSupportPortals(supportPublicDir);
       ticketRoutes = createSupportRoutes({
         auth, registry, store: ticketStore, site: supportSite, origin: config.origin,
-        memberIds: supportMembers, publicPortals,
+        memberIds: supportMembers, members: config.members, publicPortals,
       });
     }
     const browserRequest = mountOrganizationRecovery(handleRecovery,
@@ -994,6 +1060,13 @@ export async function startServer(config, dependencies = {}) {
           return browserRequest(req, res, address);
         }));
     report.on('request', listener(reportHost, reportRoutes(registry, syntheticDeviceAudits, consoleGateway, config)));
+    if (webhookDeliveryRequired(config)) {
+      webhookDelivery = startWebhookDelivery({
+        gateway: { runTransaction: consoleGateway.runWebhookTransaction },
+        config,
+        onError: reportWebhookDeliveryError,
+      });
+    }
     ready = true;
   } catch (error) {
     await close();

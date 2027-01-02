@@ -49,6 +49,7 @@ export type ConsoleRootProps = {
   readonly onSignIn: () => void;
   readonly onLogout: () => void;
   readonly onRefresh: () => void;
+  readonly onSessionLost?: () => void;
 };
 
 const ROUTES: Readonly<Record<ConsoleRoute, string>> = {
@@ -517,8 +518,9 @@ function SettingsPage({
 
 export function ConsoleRoot({
   session, liveSession, inventory, sessionRevision, sessionExpiryWarning, blocked,
-  onSignIn, onLogout, onRefresh,
+  onSignIn, onLogout, onRefresh, onSessionLost,
 }: ConsoleRootProps) {
+  const sessionLost = onSessionLost ?? onRefresh;
   const dutyState = parseSessionDuty(session);
   const restricted = dutyState.kind !== "none";
   const devicesMode = restrictedDevicesMode(dutyState);
@@ -582,6 +584,7 @@ export function ConsoleRoot({
         sessionRevision={sessionRevision ?? ""}
         scopeRevision={session.scopeRevision}
         onRefresh={onRefresh}
+        onSessionLost={sessionLost}
         ko={ko}
       >
         <style>{STYLES}</style>
@@ -606,6 +609,7 @@ export function ConsoleRoot({
         sessionRevision=""
         scopeRevision={session.scopeRevision}
         onRefresh={onRefresh}
+        onSessionLost={sessionLost}
         ko={ko}
       >
         <style>{STYLES}</style>
@@ -714,6 +718,7 @@ export function ConsoleRoot({
           inventory={inventory}
           liveSession={liveSession}
           onRefreshSession={onRefresh}
+          onSessionLost={sessionLost}
           sessionRevision={sessionRevision}
           backgroundCheck={false}
           sessionExpiryWarning={sessionExpiryWarning}
@@ -726,13 +731,18 @@ export function ConsoleRoot({
   } else if (route === "monitoring") {
     body = admin ? (
       <RoutePage route="monitoring" empty={ko ? "실시간 모니터링을 사용할 수 없습니다." : "Live monitoring is unavailable."}>
-        <Monitoring session={session} />
+        <Monitoring session={session} ko={ko} onSessionLost={sessionLost} />
       </RoutePage>
     ) : <ForbiddenPage ko={ko} />;
   } else if (route === "teams") {
     body = admin ? (
       <RoutePage route="teams" empty={ko ? "팀 디렉터리를 사용할 수 없습니다." : "Team directory is unavailable."}>
-        <TeamDirectory session={session} sessionRevision={sessionRevision} />
+        <TeamDirectory
+          session={session}
+          sessionRevision={sessionRevision}
+          ko={ko}
+          onSessionLost={sessionLost}
+        />
       </RoutePage>
     ) : <ForbiddenPage ko={ko} />;
   } else if (route === "support") {
@@ -779,6 +789,7 @@ export function ConsoleRoot({
       sessionRevision={sessionRevision}
       scopeRevision={session.scopeRevision}
       onRefresh={onRefresh}
+      onSessionLost={sessionLost}
       ko={ko}
     >
       <style>{STYLES}</style>

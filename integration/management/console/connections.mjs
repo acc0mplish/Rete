@@ -14,6 +14,10 @@ const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 const BINDING_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 const FINGERPRINT_PATTERN = /^[0-9a-f]{64}$/;
 const SESSION_HASH_PATTERN = /^[0-9a-f]{64}$/;
+const ATTEMPT_ID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const REQUEST_KEYS = Object.freeze(['id', 'generation', 'mode', 'client']);
+const REQUEST_ATTEMPT_KEYS = Object.freeze([...REQUEST_KEYS, 'attemptId']);
 const SITE_PATTERN = /^[\p{L}\p{M}\p{N} _-]{1,64}$/u;
 const MAX_COUNTER = Number.MAX_SAFE_INTEGER;
 const PERMISSION_KEYS = Object.freeze([
@@ -36,6 +40,7 @@ CREATE TABLE IF NOT EXISTS console_connection_request (
   generation INTEGER NOT NULL,
   mode TEXT NOT NULL,
   client TEXT NOT NULL,
+  attempt_id TEXT,
   operator_key TEXT NOT NULL,
   session_revision_hash TEXT,
   state TEXT NOT NULL,
@@ -78,6 +83,11 @@ function validId(value) {
 
 function validBinding(value) {
   return typeof value === 'string' && BINDING_PATTERN.test(value);
+}
+
+function validAttemptId(value) {
+  return typeof value === 'string' && value.length === 36 &&
+    ATTEMPT_ID_PATTERN.test(value);
 }
 
 function validSite(value) {
@@ -134,6 +144,18 @@ function ensureSchema(db) {
   if (column === undefined) {
     db.exec('ALTER TABLE console_connection_request ADD COLUMN session_revision_hash TEXT');
   }
+  const attemptColumn = db.prepare(
+    "SELECT 1 AS found FROM pragma_table_info('console_connection_request') WHERE name = 'attempt_id'",
+  ).get();
+  if (attemptColumn === undefined) {
+    db.exec('ALTER TABLE console_connection_request ADD COLUMN attempt_id TEXT');
+  }
+  db.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS console_connection_attempt_idx
+      ON console_connection_request
+        (organization_id, operator_key, session_revision_hash, attempt_id)
+      WHERE attempt_id IS NOT NULL AND session_revision_hash IS NOT NULL
+  `);
 }
 
 function hasTable(db, name) {
@@ -358,6 +380,21 @@ function loadRequest(db, organization, requestId) {
     SELECT * FROM console_connection_request
     WHERE organization_id = ? AND request_id = ?
   `).get(organization, requestId);
+}
+
+function loadAttemptRequest(db, organization, operatorKey, sessionHash, attemptId) {
+  return db.prepare(`
+    SELECT * FROM console_connection_request
+    WHERE organization_id = ? AND operator_key = ?
+      AND session_revision_hash = ? AND attempt_id = ?
+  `).get(organization, operatorKey, sessionHash, attemptId);
+}
+
+function attemptMatches(row, payload) {
+  return row.device_id === payload.id &&
+    row.generation === payload.generation &&
+    row.mode === payload.mode &&
+    row.client === payload.client;
 }
 
 function newRequestId(db, organization) {
@@ -612,15 +649,29 @@ function listConnections(ctx, payload) {
 
 function requestConnection(ctx, payload) {
   const auth = requireAdminContext(ctx, { requireActor: true });
-  if (!hasExactKeys(payload, ['id', 'generation', 'mode', 'client']) ||
+  const hasAttemptId = isPlainObject(payload) && Object.hasOwn(payload, 'attemptId');
+  if (!hasExactKeys(payload, hasAttemptId ? REQUEST_ATTEMPT_KEYS : REQUEST_KEYS) ||
       !validId(payload.id) || !validCounter(payload.generation, 1) ||
-      !MODES.has(payload.mode) || !CLIENTS.has(payload.client)) {
+      !MODES.has(payload.mode) || !CLIENTS.has(payload.client) ||
+      (hasAttemptId && !validAttemptId(payload.attemptId))) {
     throw new RequestError(400, 'invalid-payload');
   }
+  const attemptId = hasAttemptId ? payload.attemptId : null;
   const { organization, now, actorKey } = auth;
   const sessionHash = sessionRevisionHash(ctx);
   const audit = ctxAudit(ctx);
   const id = payload.id;
+  if (attemptId !== null) {
+    const existing = loadAttemptRequest(
+      ctx.db, organization, actorKey, sessionHash, attemptId);
+    if (existing) {
+      if (!attemptMatches(existing, payload)) {
+        throw new RequestError(409, 'conflict');
+      }
+      const reconciled = reconcileOwnedRequest(ctx, auth, existing.request_id);
+      return connectionView(reconciled.row);
+    }
+  }
   const record = authorizeDevice(ctx, id);
   if (record.generation !== payload.generation) {
     throw new RequestError(409, 'stale-generation');
@@ -638,14 +689,14 @@ function requestConnection(ctx, payload) {
   ctx.db.prepare(`
     INSERT INTO console_connection_request
       (organization_id, request_id, device_id, binding, generation, mode, client,
-       operator_key, session_revision_hash, state, consent_state, approval_state,
-       approver_key, issued_at, expires_at, updated_at, consent_at, consent_sequence,
-       consent_policy_version, consent_binding, consent_generation, approval_at,
-       opened_at, opened_by_key, ended_at, reason)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 'none', 'pending', NULL,
+       attempt_id, operator_key, session_revision_hash, state, consent_state,
+       approval_state, approver_key, issued_at, expires_at, updated_at, consent_at,
+       consent_sequence, consent_policy_version, consent_binding, consent_generation,
+       approval_at, opened_at, opened_by_key, ended_at, reason)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 'none', 'pending', NULL,
       ?, ?, ?, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL)
   `).run(organization, requestId, id, record.binding, record.generation,
-    payload.mode, payload.client, actorKey, sessionHash, now, expiresAt, now);
+    payload.mode, payload.client, attemptId, actorKey, sessionHash, now, expiresAt, now);
   const row = loadRequest(ctx.db, organization, requestId);
   audit('connection.requested', id,
     `request ${requestId} requested for ${payload.mode} via ${payload.client}`);
@@ -658,7 +709,7 @@ function statusConnection(ctx, payload) {
     throw new RequestError(400, 'invalid-payload');
   }
   const { row } = reconcileOwnedRequest(ctx, auth, payload.requestId);
-  return connectionView(row);
+  return { ...connectionView(row), opened: validCounter(row.opened_at, 0) };
 }
 
 function cancelConnection(ctx, payload) {

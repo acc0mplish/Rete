@@ -10,10 +10,12 @@ import { ApprovalQueue } from "./ApprovalQueue.tsx";
 import { GroupPolicies } from "./GroupPolicies.tsx";
 import { Insights } from "./Insights.tsx";
 import { ModuleReports } from "./ModuleReports.tsx";
+import { TerminalWorkspace } from "./TerminalWorkspace.tsx";
+import { Webhooks } from "./Webhooks.tsx";
 import { ServiceOperations } from "../RelayAlerts.tsx";
 import {
   IconGlobe, IconGrid, IconHistory, IconInfo, IconKey, IconMonitor,
-  IconServer, IconShield, IconTerminal, IconWarn,
+  IconServer, IconShield, IconTerminal,
 } from "../../Icons.tsx";
 import "./operations.css";
 
@@ -27,24 +29,18 @@ export type OperationsProps = {
 
 type Pair = readonly [string, string];
 type Meta = { t: Pair; c: Pair; i: ReactNode };
-type LimitCopy = { tag: Pair; body: Pair; alt: Pair; href: string; link: Pair };
 type T = (en: string, kr: string) => string;
 
 const META = {
   groups: { t: ["Groups", "그룹"], c: ["Read-only view of group health and applied policy state.", "그룹 상태와 적용된 정책을 읽기 전용으로 확인합니다."], i: <IconGrid size={18} /> },
-  members: { t: ["Members", "구성원"], c: ["Member scopes and team book audit records.", "구성원 범위와 팀북 감사 기록입니다."], i: <IconKey size={18} /> },
-  audit: { t: ["Audit", "감사"], c: ["Service, enrollment, and team book audit activity.", "서비스, 등록, 팀북 감사 기록입니다."], i: <IconHistory size={18} /> },
+  members: { t: ["Members", "구성원"], c: ["Member scopes and team directory change history.", "구성원 범위와 팀 주소록 변경 이력입니다."], i: <IconKey size={18} /> },
+  audit: { t: ["Audit", "감사"], c: ["Service, enrollment, and team directory change history.", "서비스, 등록, 팀 주소록 변경 이력입니다."], i: <IconHistory size={18} /> },
   analytics: { t: ["Analytics", "분석"], c: ["Accessible scope counts and group health comparison.", "접근 가능한 범위 현황과 그룹 상태 비교입니다."], i: <IconMonitor size={18} /> },
   modules: { t: ["Modules", "모듈"], c: ["Module report coverage for this session.", "이 세션의 모듈 보고 범위입니다."], i: <IconServer size={18} /> },
   terminal: { t: ["Terminal", "터미널"], c: ["Web remote CLI execution.", "웹 원격 CLI 실행."], i: <IconTerminal size={18} /> },
   approval: { t: ["Approval", "승인"], c: ["Admin OTP remote approval.", "관리자 OTP 원격 승인."], i: <IconShield size={18} /> },
   webhooks: { t: ["Webhooks", "웹훅"], c: ["Webhook configuration.", "웹훅 구성."], i: <IconGlobe size={18} /> },
   operations: { t: ["Operations", "운영"], c: ["Restricted operations area.", "제한된 운영 영역입니다."], i: <IconShield size={18} /> },
-} as const;
-
-const LIMITS = {
-  terminal: { tag: ["Not available in this web console", "이 웹 콘솔에서는 사용할 수 없음"], body: ["Remote CLI command execution is not supported from this web console; no terminal session is started here.", "이 웹 콘솔에서는 원격 CLI 명령 실행을 지원하지 않으며 여기서 터미널 세션을 시작하지 않습니다."], alt: ["Check live host status and alerts in", "실시간 호스트 상태와 알림은 다음에서 확인하세요:"], href: "#/console/monitoring", link: ["Monitoring", "모니터링"] },
-  webhooks: { tag: ["Not available in this web console", "이 웹 콘솔에서는 사용할 수 없음"], body: ["Webhook endpoints are not configured in this web console. No endpoints are created or edited here.", "이 웹 콘솔에서는 웹훅 엔드포인트를 구성하지 않습니다. 여기서 엔드포인트를 만들거나 편집하지 않습니다."], alt: ["Existing organization services are managed in", "기존 조직 서비스는 다음에서 관리합니다:"], href: "#/manage/organization", link: ["Organization", "조직 설정"] },
 } as const;
 
 function hasMethod(value: unknown, name: string): boolean {
@@ -85,16 +81,6 @@ function Note({ children }: { children: ReactNode }) {
   return <p className="rc-ops-note"><span className="rc-ops-note-icon" aria-hidden="true"><IconInfo size={16} /></span><span>{children}</span></p>;
 }
 
-function Limitation({ item, t }: { item: LimitCopy; t: T }) {
-  return (
-    <div className="rc-ops-card rc-ops-limit">
-      <p className="rc-ops-tag"><span aria-hidden="true"><IconWarn size={16} /></span>{t(item.tag[0], item.tag[1])}</p>
-      <p className="rc-ops-body">{t(item.body[0], item.body[1])}</p>
-      <p className="rc-ops-alt">{t(item.alt[0], item.alt[1])} <OpsLink href={item.href}>{t(item.link[0], item.link[1])}</OpsLink></p>
-    </div>
-  );
-}
-
 export function Operations({ route, session, inventory, ko, onRefresh }: OperationsProps) {
   const t: T = (en, kr) => (ko ? kr : en);
   const key = route.split("?")[0].split("/").filter(Boolean).pop() ?? "";
@@ -127,7 +113,7 @@ export function Operations({ route, session, inventory, ko, onRefresh }: Operati
     content = (
       <>
         <AccessPanel ko={ko} onRefresh={onRefresh} />
-        <Note>{t("Manage teams in ", "팀 관리: ")}<OpsLink href="#/console/teams">{t("Teams", "팀")}</OpsLink>.</Note>
+        <Note><OpsLink href="#/console/teams">{t("Open team directory", "팀 디렉터리 열기")}</OpsLink></Note>
         <details className="rc-ops-disclosure">
           <summary className="rc-ops-disclosure-summary">{t("Member scopes — site and group access", "구성원 범위 — 사이트 및 그룹 접근")}</summary>
           <div className="rc-ops-disclosure-body">
@@ -135,7 +121,7 @@ export function Operations({ route, session, inventory, ko, onRefresh }: Operati
           </div>
         </details>
         <details className="rc-ops-disclosure">
-          <summary className="rc-ops-disclosure-summary">{t("Team book audit — team and role history", "팀북 감사 — 팀 및 역할 기록")}</summary>
+          <summary className="rc-ops-disclosure-summary">{t("Team directory change history — teams and roles", "팀 주소록 변경 이력 — 팀 및 역할")}</summary>
           <div className="rc-ops-disclosure-body">
             <TeamBookAudit {...auth} />
           </div>
@@ -147,7 +133,7 @@ export function Operations({ route, session, inventory, ko, onRefresh }: Operati
       <>
         <Insights ko={ko} mode="audit" />
         <details className="rc-ops-disclosure">
-          <summary className="rc-ops-disclosure-summary">{t("Legacy audit records — service, enrollment, and team book", "기존 감사 기록 — 서비스, 등록, 팀북")}</summary>
+          <summary className="rc-ops-disclosure-summary">{t("Legacy audit records — service, enrollment, and team directory", "기존 감사 기록 — 서비스, 등록, 팀 주소록")}</summary>
           <div className="rc-ops-disclosure-body">
             {session.deviceAuditExportSupported === true
               ? <Note>{t("Per-device audit export is available in ", "기기별 감사 내보내기는 ")}<OpsLink href="#/manage/clients">{t("Clients", "클라이언트")}</OpsLink>.</Note>
@@ -177,17 +163,26 @@ export function Operations({ route, session, inventory, ko, onRefresh }: Operati
     content = <ModuleReports session={session} inventory={inventory} ko={ko} onRefresh={onRefresh} />;
   } else if (key === "approval") {
     content = <ApprovalQueue ko={ko} />;
-  } else if (key === "terminal" || key === "webhooks") {
+  } else if (key === "terminal") {
+    content = <TerminalWorkspace session={session} ko={ko} />;
+  } else if (key === "webhooks") {
     content = (
       <>
-        <Limitation item={LIMITS[key]} t={t} />
-        {key === "webhooks" && relayAvailable && <ServiceOperations {...auth} sessionKey={session.scopeRevision} refreshVersion={0} onRelayIncidentAccessError={onRefresh} />}
+        <Webhooks ko={ko} />
+        {relayAvailable && (
+          <details className="rc-ops-disclosure">
+            <summary className="rc-ops-disclosure-summary">{t("Relay service operations — incidents and notices", "릴레이 서비스 운영 — 인시던트 및 공지")}</summary>
+            <div className="rc-ops-disclosure-body">
+              <ServiceOperations {...auth} sessionKey={session.scopeRevision} refreshVersion={0} onRelayIncidentAccessError={onRefresh} />
+            </div>
+          </details>
+        )}
       </>
     );
   } else {
     content = <Note>{t("This operations section is not available. Open ", "이 운영 섹션은 사용할 수 없습니다. ")}<OpsLink href="#/console/monitoring">{t("Monitoring", "모니터링")}</OpsLink>.</Note>;
   }
 
-  const headed = !(allowed && (key === "members" || key === "modules" || key === "groups" || key === "audit" || key === "analytics" || key === "approval"));
+  const headed = !(allowed && (key === "members" || key === "modules" || key === "groups" || key === "audit" || key === "analytics" || key === "approval" || key === "terminal" || key === "webhooks"));
   return <Shell meta={allowed ? meta : META.operations} t={t} headed={headed}>{content}</Shell>;
 }

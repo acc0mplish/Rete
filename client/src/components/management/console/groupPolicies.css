@@ -324,6 +324,112 @@
   overflow-wrap: anywhere;
 }
 
+.gp-refresh-button {
+  white-space: nowrap;
+}
+
+.gp-refresh-error {
+  margin: 0 0 12px;
+}
+
+.gp-delivery {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+  margin-top: 4px;
+  color: var(--rp-muted, #6f6a5f);
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.gp-delivery-heading {
+  color: var(--rp-text, #1f1a10);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.gp-delivery-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 6px;
+  min-width: 0;
+}
+
+.gp-delivery-stat {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 1px 6px;
+  border: 1px solid var(--rp-line);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--rp-text, #1f1a10) 3%, transparent);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.gp-delivery-label {
+  color: var(--rp-muted, #6f6a5f);
+}
+
+.gp-delivery-value {
+  color: var(--rp-text, #1f1a10);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  font-weight: 600;
+}
+
+.gp-delivery-note {
+  flex: 1 1 100%;
+  min-width: 0;
+  color: var(--rp-muted, #6f6a5f);
+  font-size: 11px;
+  line-height: 15px;
+  overflow-wrap: anywhere;
+}
+
+.gp-delivery-inactive {
+  display: block;
+  margin-top: 4px;
+  color: var(--rp-muted, #6f6a5f);
+  font-size: 11px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+}
+
+.gp-delivery-panel {
+  margin-top: 18px;
+  padding: 12px;
+  border: 1px solid var(--rp-line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--rp-text, #1f1a10) 2%, transparent);
+}
+
+.gp-delivery-panel-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.gp-delivery-panel-header .gp-section-title {
+  margin: 0;
+}
+
+.gp-delivery-version {
+  flex: 0 0 auto;
+  color: var(--rp-muted, #6f6a5f);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.gp-delivery-panel .gp-delivery {
+  margin-top: 0;
+  font-size: 12px;
+}
+
 .gp-compliance {
   display: flex;
   flex-direction: column;
@@ -876,6 +982,10 @@
   }
 
   .gp-notice {
+    margin: 0 16px 12px;
+  }
+
+  .gp-refresh-error {
     margin: 0 16px 12px;
   }
 

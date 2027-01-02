@@ -30,11 +30,22 @@ function within(promise, label, timeout = WAIT_MS) {
 
 function readSnapshot(file) { try { const parsed = JSON.parse(fs.readFileSync(file, 'utf8')); return Array.isArray(parsed) ? parsed : null; } catch { return null; } }
 
+const VIEW_ONLY = Object.freeze({
+  allowViewScreen: true,
+  allowMouseKeyboard: false,
+  allowFileClipboard: false,
+  enablePrivacyScreen: false,
+});
+
 function makeSession(overrides = {}) {
+  if (typeof overrides.id !== 'string' || overrides.id.length === 0) {
+    throw new TypeError('makeSession requires an explicit session id');
+  }
   const listeners = new Set();
   const presentations = new Set();
   return {
-    id: 'session-1', state: 'live', mode: 'desktop', kind: 'desktop',
+    id: overrides.id,
+    state: 'live', mode: 'desktop', kind: 'desktop',
     qualityConnection: 1, transportEpoch: 1, sid: 1,
     stats: { rttMs: 10, width: 1920, height: 1080 },
     qualityEvidence: {
@@ -50,6 +61,49 @@ function makeSession(overrides = {}) {
     },
     listenerCount: () => listeners.size + presentations.size,
   };
+}
+
+function confirmPayload(intent, outcome) {
+  return {
+    id: intent.id,
+    version: intent.version,
+    ownerId: intent.ownerId,
+    sessionId: intent.sessionId,
+    permissions: intent.permissions,
+    outcome,
+  };
+}
+
+function confirmConnected(store, ticket) {
+  const intent = store.hostIntent(ticket.id);
+  assert.ok(intent, 'trusted host intent exists after start');
+  assert.equal(intent.action, 'start');
+  assert.equal(intent.id, ticket.id);
+  assert.equal(intent.version, ticket.version);
+  assert.equal(intent.ownerId, ticket.ownerId);
+  const confirmed = store.confirmHost(confirmPayload(intent, 'connected'));
+  assert.equal(confirmed.hostState, 'connected');
+  return intent;
+}
+
+function claim(store, actor, ticket) {
+  return store.advisor(actor, {
+    action: 'claim',
+    id: ticket.id,
+    version: ticket.version,
+  }).ticket;
+}
+
+function issue(store, key, permissions) {
+  return store.customer({ action: 'issue', key, permissions }).ticket;
+}
+
+function start(store, actor, ticket) {
+  return store.advisor(actor, {
+    action: 'start',
+    id: ticket.id,
+    version: ticket.version,
+  }).ticket;
 }
 
 function makeCell(initial) {
@@ -78,31 +132,41 @@ function setup(t) {
   const actor = { id: ownerId, site };
   const store = openTicketStore({ filename: dbPath, site });
   let active;
+  let intent;
   try {
     const { ticket: created } = store.customer({
       action: 'create', key: 'customer-key-1', topic: 'apple', name: 'Customer', note: 'Needs help',
     });
-    const { ticket: claimed } = store.advisor(actor, { action: 'claim', id: created.id, version: created.version });
-    const { ticket: issued } = store.customer({
-      action: 'issue', key: 'customer-key-1',
-      permissions: { allowViewScreen: true, allowMouseKeyboard: false, allowFileClipboard: false, enablePrivacyScreen: false },
-    });
-    const { ticket: started } = store.advisor(actor, { action: 'start', id: claimed.id, version: issued.version });
-    active = started;
+    const claimed = claim(store, actor, created);
+    const issued = issue(store, 'customer-key-1', VIEW_ONLY);
+    active = start(store, actor, issued);
+    assert.equal(active.state, 'active');
+    assert.ok(active.version > claimed.version);
+    intent = confirmConnected(store, active);
   } finally { store.close(); }
   assert.equal(active.state, 'active');
+  assert.ok(intent.sessionId, 'confirmed host session id was issued');
   for (const name of fs.readdirSync(root)) {
     if (name.startsWith('tickets.sqlite')) fs.chmodSync(path.join(root, name), 0o600);
   }
   const previousFile = process.env.RETE_SUPPORT_QUALITY_FILE;
   process.env.RETE_SUPPORT_QUALITY_FILE = file;
-  const session = makeSession();
+  const sessionId = intent.sessionId;
+  const session = makeSession({ id: sessionId });
   const authority = makeCell(true);
-  const scope = { ticketId: active.id, version: active.version, ownerId, site, sessionId: 'session-1' };
+  const scope = { ticketId: active.id, version: active.version, ownerId, site, sessionId };
   const source = makeCell({ session, authority, scope });
   const stops = [];
+  const reopenedStores = [];
   const c = {
-    dbPath, file, actor, session, authority, scope, source,
+    dbPath, file, site, actor, sessionId, session, authority, scope, source,
+    ticket: active,
+    startIntent: intent,
+    openStore() {
+      const handle = openTicketStore({ filename: dbPath, site });
+      reopenedStores.push(handle);
+      return handle;
+    },
     entry() {
       const snapshot = readSnapshot(file);
       if (snapshot === null) return null;
@@ -130,6 +194,9 @@ function setup(t) {
   };
   t.after(async () => {
     for (const stop of stops.reverse()) await stop();
+    for (const handle of reopenedStores.reverse()) {
+      try { handle.close(); } catch { /* Store teardown is best effort. */ }
+    }
     if (previousFile === undefined) delete process.env.RETE_SUPPORT_QUALITY_FILE;
     else process.env.RETE_SUPPORT_QUALITY_FILE = previousFile;
     fs.rmSync(root, { recursive: true, force: true });
@@ -142,11 +209,13 @@ test('publishes initial sample, clears on revoke, resumes on regrant and clears 
   const runtime = c.watch();
   assert.ok(c.source.listenerCount() > 0, 'watches source');
   const first = await waitFor(emitAndRead(c.session, c.entry), (e) => e !== null && e.fps === 29, 'initial sample publication');
+  assert.equal(c.scope.sessionId, c.sessionId);
+  assert.equal(c.session.id, c.sessionId);
   assert.equal(first.ticketId, c.scope.ticketId);
   assert.equal(first.version, c.scope.version);
   assert.equal(first.ownerId, c.actor.id);
   assert.equal(first.site, 'site-1');
-  assert.equal(first.sessionId, 'session-1');
+  assert.equal(first.sessionId, c.sessionId);
   assert.equal(first.codec, 'av1');
   assert.equal(first.rttMs, 10);
   assert.equal(first.width, 1920);
@@ -158,7 +227,7 @@ test('publishes initial sample, clears on revoke, resumes on regrant and clears 
   assert.ok(c.source.listenerCount() > 0, 'still watches source after revoke');
   c.authority.set(true);
   const resumed = await waitFor(emitAndRead(c.session, c.entry), (e) => e !== null && e.fps === 29 && e.rttMs === 10, 'regrant resumes');
-  assert.equal(resumed.sessionId, 'session-1');
+  assert.equal(resumed.sessionId, c.sessionId);
   assert.equal(c.snapshot().length, 1);
   c.source.set(null);
   await waitFor(() => c.cleared(), (ok) => ok === true, 'null source clears');
@@ -194,32 +263,68 @@ test('session replacement publishes only the new session metrics and releases th
   const c = setup(t);
   c.watch();
   await waitFor(emitAndRead(c.session, c.entry), (e) => e !== null && e.fps === 29, 'initial sample before replacement');
+
+  // Prove the old host session stopped, refresh consent and version, then
+  // confirm a distinct new start bound to a new server-issued session id.
+  const store = c.openStore();
+  const oldIntent = c.startIntent;
+  assert.equal(oldIntent.action, 'start');
+  assert.equal(oldIntent.sessionId, c.sessionId);
+  const stopped = store.confirmHost(confirmPayload(oldIntent, 'stopped'));
+  assert.equal(stopped.hostState, 'stopped');
+  assert.equal(stopped.state, 'assigned');
+
+  const refreshed = issue(store, 'customer-key-1', VIEW_ONLY);
+  assert.ok(refreshed.version > c.ticket.version);
+  assert.equal(refreshed.permissions.allowViewScreen, true);
+  assert.equal(refreshed.ownerId, c.actor.id);
+
+  const restarted = start(store, c.actor, refreshed);
+  assert.equal(restarted.state, 'active');
+  assert.ok(restarted.version > refreshed.version);
+  const newIntent = confirmConnected(store, restarted);
+  const newSessionId = newIntent.sessionId;
+  assert.ok(newSessionId);
+  assert.notEqual(newSessionId, c.sessionId, 'new start binds a distinct server session id');
+
   const session2 = makeSession({
-    id: 'session-2', qualityConnection: 2, transportEpoch: 2, sid: 2,
+    id: newSessionId,
+    qualityConnection: 2, transportEpoch: 2, sid: 2,
     stats: { rttMs: 77, width: 1280, height: 720 },
     qualityEvidence: {
       presentedFps: 48, encoderCodec: 'h264', requestedFps: 30,
       requestedCodec: 'av1', videoMode: 'active',
     },
   });
-  const scope2 = { ...c.scope, sessionId: 'session-2' };
+  const scope2 = {
+    ticketId: restarted.id,
+    version: restarted.version,
+    ownerId: c.actor.id,
+    site: c.site,
+    sessionId: newSessionId,
+  };
   let stale = null;
   const timer = setInterval(() => {
     const entry = c.entry();
-    if (entry && entry.sessionId === 'session-2' && (
+    if (entry && entry.sessionId === newSessionId && (
       entry.fps === 29 || entry.rttMs === 10 || entry.codec === 'av1'
       || entry.width === 1920 || entry.height === 1080
       || entry.target?.codec === 'h264' || entry.target?.fps === 60
+      || entry.version !== restarted.version
     )) stale = entry;
   }, 5);
   try {
     c.source.set({ session: session2, authority: c.authority, scope: scope2 });
-    const second = await waitFor(emitAndRead(session2, c.entry), (e) => e !== null && e.sessionId === 'session-2', 'replacement sample');
-    assert.equal(second.ticketId, c.scope.ticketId);
-    assert.equal(second.version, c.scope.version);
+    const second = await waitFor(
+      emitAndRead(session2, c.entry),
+      (e) => e !== null && e.sessionId === newSessionId && e.version === restarted.version,
+      'replacement sample'
+    );
+    assert.equal(second.ticketId, restarted.id);
+    assert.equal(second.version, restarted.version);
     assert.equal(second.ownerId, c.actor.id);
     assert.equal(second.site, 'site-1');
-    assert.equal(second.sessionId, 'session-2');
+    assert.equal(second.sessionId, newSessionId);
     assert.equal(second.fps, 48);
     assert.equal(second.codec, 'h264');
     assert.equal(second.rttMs, 77);
@@ -230,7 +335,8 @@ test('session replacement publishes only the new session metrics and releases th
     await new Promise((resolve) => setTimeout(resolve, 150));
     const steady = c.entry();
     assert.ok(steady, 'replacement entry remains published');
-    assert.equal(steady.sessionId, 'session-2');
+    assert.equal(steady.sessionId, newSessionId);
+    assert.equal(steady.version, restarted.version);
     assert.equal(steady.fps, 48);
     assert.equal(steady.rttMs, 77);
     assert.deepEqual(steady.target, { codec: 'av1', fps: 30 });
@@ -266,13 +372,14 @@ test('replacing authority or session object detaches old subscriptions and publi
   await waitFor(() => authority2.listenerCount(), (n) => n > 0, 'new authority attached');
   c.session.qualityEvidence.presentedFps = 31;
   const kept = await waitFor(emitAndRead(c.session, c.entry), (e) => e !== null && e.fps === 31, 'republish under new authority');
-  assert.equal(kept.sessionId, 'session-1');
+  assert.equal(kept.sessionId, c.sessionId);
   c.authority.set(false);
   await new Promise((resolve) => setTimeout(resolve, 100));
   assert.equal(c.entry()?.fps, 31, 'old authority revoke does not withdraw');
   assert.equal(c.snapshot().length, 1);
   // Same id, sid, qualityConnection and transportEpoch; only presented fps changes.
   const session2 = makeSession({
+    id: c.sessionId,
     qualityEvidence: {
       presentedFps: 52, encoderCodec: 'av1', requestedFps: 60,
       requestedCodec: 'h264', videoMode: 'active',
@@ -280,7 +387,7 @@ test('replacing authority or session object detaches old subscriptions and publi
   });
   c.source.set({ session: session2, authority: authority2, scope: c.scope });
   const next = await waitFor(emitAndRead(session2, c.entry), (e) => e !== null && e.fps === 52, 'new session fps published');
-  assert.equal(next.sessionId, 'session-1');
+  assert.equal(next.sessionId, c.sessionId);
   await waitFor(() => c.session.listenerCount(), (n) => n === 0, 'old session detached');
   assert.ok(session2.listenerCount() > 0, 'new session attached');
   c.session.emit();

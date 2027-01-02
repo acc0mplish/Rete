@@ -32,12 +32,12 @@ const statusText = (state: DeviceRow["reportState"], suspended: boolean | undefi
   return ko ? labels[state][1] : labels[state][0];
 };
 
-const osLabel = (value: unknown) => {
+const osLabel = (value: unknown, ko: boolean) => {
   const raw = String(value ?? "").trim().toLowerCase();
   if (raw === "windows" || raw === "win" || raw === "win32" || raw.startsWith("windows ")) return "Windows";
   if (raw === "macos" || raw === "mac" || raw === "darwin" || raw === "osx" || raw === "mac os" || raw.startsWith("macos ")) return "macOS";
   if (raw === "linux" || raw.startsWith("linux ")) return "Linux";
-  return "Unknown";
+  return ko ? "OS 미확인" : "Unknown";
 };
 
 const hasCollectionOutage = (value: unknown): boolean => {
@@ -311,7 +311,7 @@ export function Inspector({ session, inventory, ko, onRefresh, admin, row, onClo
           <h2 className="rc-title">{display.name}</h2>
           <button className="rc-close" type="button" onClick={onClose} aria-label={l("Close", "닫기")}><IconClose size={18} /></button>
         </div>
-        <div className="rc-sub">{osLabel(display.os)} · {display.group?.label ?? l("Ungrouped", "그룹 없음")}</div>
+        <div className="rc-sub">{osLabel(display.os, ko)} · {display.group?.label ?? l("Ungrouped", "그룹 없음")}</div>
         <div className="rc-badges">
           <span className={`rc-badge rc-${statusKey}`}>{statusText(display.reportState, display.reportSuspended, ko, outage)}</span>
           <span className="rc-version">{display.version}</span>

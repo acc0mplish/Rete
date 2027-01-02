@@ -8,12 +8,26 @@ const MAX_AUTO_FAILURES = 5;
 
 type ActionKind = "approve" | "deny" | "revoke";
 type Busy = { requestId: string; kind: ActionKind };
-type Confirmation = { requestId: string; generation: number; kind: ActionKind };
+type Confirmation = {
+  requestId: string;
+  generation: number;
+  kind: ActionKind;
+  fingerprint: string;
+  freshness: string;
+};
 type ClockBase = { serverNow: number; mono: number };
 type VerificationState = "unknown" | "required" | "expired" | "fresh";
 type Failure =
   | { scope: "load"; code: string; status: number }
-  | { scope: "action"; action: ActionKind; code: string; status: number };
+  | {
+      scope: "action";
+      action: ActionKind;
+      code: string;
+      status: number;
+      outcome: "denied" | "unconfirmed";
+      requestId: string;
+      generation: number;
+    };
 
 type Approval = {
   requestId: string;
@@ -30,6 +44,8 @@ type Approval = {
   requester: string | null;
   target: string | null;
   own: boolean;
+  canDecide: boolean;
+  canReject: boolean;
   canRevoke: boolean;
 };
 
@@ -63,7 +79,10 @@ function isApproval(value: unknown): value is Approval {
     typeof value.expiresAt === "number" && Number.isFinite(value.expiresAt) &&
     isNullableString(value.reason) && isNullableString(value.requester) &&
     isNullableString(value.target) &&
-    typeof value.own === "boolean" && typeof value.canRevoke === "boolean";
+    typeof value.own === "boolean" &&
+    typeof value.canDecide === "boolean" &&
+    typeof value.canReject === "boolean" &&
+    typeof value.canRevoke === "boolean";
 }
 
 function isSnapshot(value: unknown): value is ApprovalSnapshot {
@@ -76,6 +95,59 @@ function isSnapshot(value: unknown): value is ApprovalSnapshot {
     Array.isArray(value.history) && value.history.every(isApproval) &&
     isNullableString(value.enrollUrl) && isNullableString(value.recoveryUrl) &&
     isNullableString(value.vaultUrl);
+}
+
+function approvalFingerprint(item: Approval): string {
+  return JSON.stringify([
+    item.requestId,
+    item.id,
+    item.generation,
+    item.mode,
+    item.client,
+    item.state,
+    item.consent,
+    item.approval,
+    item.issuedAt,
+    item.expiresAt,
+    item.reason,
+    item.requester,
+    item.target,
+    item.own,
+    item.canDecide,
+    item.canReject,
+    item.canRevoke,
+  ]);
+}
+
+function snapshotFreshness(snapshot: ApprovalSnapshot): string {
+  return `${snapshot.verified ? "1" : "0"}:${snapshot.expiresAt ?? "none"}`;
+}
+
+function findApproval(
+  snapshot: ApprovalSnapshot,
+  requestId: string,
+  generation: number,
+): Approval | null {
+  return snapshot.items.find((item) => (
+    item.requestId === requestId && item.generation === generation
+  )) ?? snapshot.history.find((item) => (
+    item.requestId === requestId && item.generation === generation
+  )) ?? null;
+}
+
+function isUnauthorized(info: { code: string; status: number }): boolean {
+  const code = info.code.toLowerCase();
+  return info.status === 401 || info.status === 403 ||
+    code.includes("unauthorized") || code.includes("forbidden") ||
+    code.includes("permission") || code.includes("session") ||
+    code.includes("fresh") || code.includes("mfa") ||
+    code.includes("verif") || code.includes("reverif");
+}
+
+function notifyApprovalChanged(): void {
+  if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+    window.dispatchEvent(new Event("rete:approval-changed"));
+  }
 }
 
 function monotonicNow(): number {
@@ -96,6 +168,37 @@ function errorInfo(error: unknown): { code: string; status: number } {
     return { code, status };
   }
   return { code: "unknown", status: 0 };
+}
+
+function isAmbiguousFailure(info: { code: string; status: number }): boolean {
+  const code = info.code.toLowerCase();
+  if (code === "aborted" || code.includes("network") || code.includes("timeout") ||
+    code.includes("malformed") || code.includes("unavailable")) {
+    return true;
+  }
+  if (info.status === 0 || info.status === 408 || info.status >= 500) return true;
+  return info.status < 400;
+}
+
+function isActionConfirmed(item: Approval, action: ActionKind): boolean {
+  const state = item.state.toLowerCase();
+  const approval = item.approval.toLowerCase();
+  if (action === "approve") {
+    return approval === "approved" || state === "approved";
+  }
+  if (action === "deny") {
+    return approval === "denied" || approval === "rejected" ||
+      approval === "refused" || state === "denied" || state === "rejected" ||
+      state === "refused";
+  }
+  return approval === "revoked" || state === "revoked";
+}
+
+function isActionReconciled(failure: Failure, snapshot: ApprovalSnapshot): boolean {
+  if (failure.scope !== "action" || failure.outcome !== "unconfirmed") return false;
+  const item = findApproval(snapshot, failure.requestId, failure.generation);
+  if (!item) return false;
+  return isActionConfirmed(item, failure.action);
 }
 
 function errorReason(failure: Failure, ko: boolean): string {
@@ -196,14 +299,35 @@ function clientLabel(client: string, ko: boolean): string {
 
 function consentLabel(value: string, ko: boolean): string {
   switch (value.toLowerCase()) {
-    case "granted": case "approved": case "yes": case "true":
-      return ko ? "동의됨" : "Granted";
-    case "denied": case "refused": case "no": case "false":
+    case "allowed": case "granted": case "approved": case "yes": case "true":
+      return ko ? "허용됨" : "Allowed";
+    case "denied": case "refused": case "rejected": case "no": case "false":
       return ko ? "거부됨" : "Denied";
+    case "revoked":
+      return ko ? "철회됨" : "Revoked";
+    case "released":
+      return ko ? "해제됨" : "Released";
     case "pending": case "required": case "awaiting":
       return ko ? "대기 중" : "Pending";
     default:
-      return value || "—";
+      return ko ? "알 수 없음" : (value || "—");
+  }
+}
+
+function approvalLabel(value: string, ko: boolean): string {
+  switch (value.toLowerCase()) {
+    case "pending":
+      return ko ? "승인 대기" : "Pending approval";
+    case "approved":
+      return ko ? "승인됨" : "Approved";
+    case "rejected": case "denied":
+      return ko ? "거부됨" : "Rejected";
+    case "revoked":
+      return ko ? "철회됨" : "Revoked";
+    case "released":
+      return ko ? "해제됨" : "Released";
+    default:
+      return ko ? "알 수 없음" : (value || "—");
   }
 }
 
@@ -213,6 +337,7 @@ function stateLabel(state: string, ko: boolean): string {
     case "approved": return ko ? "승인됨" : "Approved";
     case "denied": case "rejected": return ko ? "거부됨" : "Denied";
     case "revoked": return ko ? "철회됨" : "Revoked";
+    case "released": return ko ? "해제됨" : "Released";
     case "expired": return ko ? "만료됨" : "Expired";
     case "cancelled": case "canceled": return ko ? "취소됨" : "Cancelled";
     case "consumed": return ko ? "사용됨" : "Consumed";
@@ -276,6 +401,12 @@ function isPending(item: Approval): boolean {
   return item.state.toLowerCase() === "pending";
 }
 
+function isRevokeApplicable(item: Approval): boolean {
+  if (item.approval.toLowerCase() !== "approved") return false;
+  const state = item.state.toLowerCase();
+  return state === "pending" || state === "approved";
+}
+
 function isEligible(
   item: Approval,
   snapshot: ApprovalSnapshot,
@@ -284,10 +415,13 @@ function isEligible(
 ): boolean {
   if (!snapshot.verified) return false;
   if (snapshot.expiresAt !== null && snapshot.expiresAt <= now) return false;
-  if (!isPending(item) || item.expiresAt <= now) return false;
   if (item.own) return false;
-  if (kind === "revoke" && !item.canRevoke) return false;
-  return true;
+  if (kind === "revoke") {
+    return item.canRevoke && isRevokeApplicable(item) && item.expiresAt > now;
+  }
+  if (!isPending(item) || item.expiresAt <= now) return false;
+  if (kind === "approve") return item.canDecide;
+  return item.canReject;
 }
 
 function DetailFields({
@@ -313,8 +447,12 @@ function DetailFields({
         <dd>{modeLabel(item.mode, ko)} · {clientLabel(item.client, ko)}</dd>
       </div>
       <div className="rp-approval__field">
-        <dt>{ko ? "동의" : "Consent"}</dt>
+        <dt>{ko ? "호스트 동의" : "Host consent"}</dt>
         <dd>{consentLabel(item.consent, ko)}</dd>
+      </div>
+      <div className="rp-approval__field">
+        <dt>{ko ? "관리자 승인" : "Admin approval"}</dt>
+        <dd>{approvalLabel(item.approval, ko)}</dd>
       </div>
       <div className="rp-approval__field">
         <dt>{ko ? "만료" : "Expires"}</dt>
@@ -356,6 +494,8 @@ export function ApprovalQueue({ ko }: { ko: boolean }) {
   const mutationAbortRef = useRef<AbortController | null>(null);
   const listInFlightRef = useRef(false);
   const mutationInFlightRef = useRef(false);
+  const confirmButtonRef = useRef<HTMLButtonElement | null>(null);
+  const triggerRef = useRef<HTMLElement | null>(null);
   const autoFailuresRef = useRef(0);
   const snapshotRef = useRef<ApprovalSnapshot | null>(null);
   const clockBaseRef = useRef<ClockBase | null>(null);
@@ -365,20 +505,34 @@ export function ApprovalQueue({ ko }: { ko: boolean }) {
   const applySnapshot = useCallback((
     raw: ApprovalSnapshot,
     source: "manual" | "auto" | "action",
+    baseMono: number,
   ) => {
     setSnapshot(raw);
-    setClockBase({ serverNow: raw.now, mono: monotonicNow() });
+    setClockBase({ serverNow: raw.now, mono: baseMono });
     setStale(false);
     setLoading(false);
     setRefreshing(false);
     autoFailuresRef.current = 0;
     setAutoPaused(false);
+    setConfirm((previous) => {
+      if (!previous) return previous;
+      const target = findApproval(raw, previous.requestId, previous.generation);
+      if (!target ||
+        approvalFingerprint(target) !== previous.fingerprint ||
+        snapshotFreshness(raw) !== previous.freshness ||
+        !isEligible(target, raw, raw.now, previous.kind)) {
+        return null;
+      }
+      return previous;
+    });
     if (source !== "auto") setAutoNonce((value) => value + 1);
-    setFailure((previous) => (
-      source === "action" || source === "manual"
-        ? null
-        : previous?.scope === "load" ? null : previous
-    ));
+    setFailure((previous) => {
+      if (!previous) return previous;
+      if (previous.scope === "load") return null;
+      if (source === "action") return null;
+      return isActionReconciled(previous, raw) ? null : previous;
+    });
+    notifyApprovalChanged();
   }, []);
 
   const load = useCallback(async (mode: "initial" | "manual" | "auto"): Promise<boolean> => {
@@ -393,20 +547,28 @@ export function ApprovalQueue({ ko }: { ko: boolean }) {
       setConfirm(null);
     }
     if (mode === "initial") setLoading(true);
+    const requestStart = monotonicNow();
     try {
       const result = await api<ApprovalSnapshot>("approval.list", {}, controller.signal);
       if (!mountedRef.current || controller.signal.aborted) return false;
       if (!isSnapshot(result)) {
         setFailure({ scope: "load", code: "malformed-response", status: 502 });
         setStale(true);
+        setConfirm(null);
         return false;
       }
-      applySnapshot(result, mode === "auto" ? "auto" : "manual");
+      applySnapshot(result, mode === "auto" ? "auto" : "manual", requestStart);
       return true;
     } catch (error) {
       if (!mountedRef.current || controller.signal.aborted) return false;
-      setFailure({ scope: "load", ...errorInfo(error) });
+      const info = errorInfo(error);
+      setFailure({ scope: "load", ...info });
       setStale(true);
+      setConfirm(null);
+      if (isUnauthorized(info)) {
+        setSnapshot(null);
+        setClockBase(null);
+      }
       return false;
     } finally {
       if (listAbortRef.current === controller) {
@@ -423,6 +585,7 @@ export function ApprovalQueue({ ko }: { ko: boolean }) {
   const executeAction = useCallback(async (
     kind: ActionKind,
     requestId: string,
+    generation: number,
   ): Promise<void> => {
     if (!mountedRef.current || mutationInFlightRef.current) return;
     if (listAbortRef.current) {
@@ -438,6 +601,7 @@ export function ApprovalQueue({ ko }: { ko: boolean }) {
     setConfirm(null);
     setFailure(null);
     let refreshAfter = false;
+    const requestStart = monotonicNow();
     try {
       const result = kind === "revoke"
         ? await api<unknown>("approval.revoke", { requestId }, controller.signal)
@@ -446,31 +610,66 @@ export function ApprovalQueue({ ko }: { ko: boolean }) {
           { requestId, allow: kind === "approve" },
           controller.signal,
         );
-      if (!mountedRef.current || controller.signal.aborted) return;
+      if (!mountedRef.current || mutationAbortRef.current !== controller ||
+        controller.signal.aborted) {
+        return;
+      }
       if (isSnapshot(result)) {
-        applySnapshot(result, "action");
+        applySnapshot(result, "action", requestStart);
       } else {
+        setFailure({
+          scope: "action",
+          action: kind,
+          code: "malformed-response",
+          status: 502,
+          outcome: "unconfirmed",
+          requestId,
+          generation,
+        });
+        notifyApprovalChanged();
         setStale(true);
+        setConfirm(null);
         refreshAfter = true;
       }
     } catch (error) {
-      if (!mountedRef.current || controller.signal.aborted) return;
+      if (!mountedRef.current || mutationAbortRef.current !== controller ||
+        controller.signal.aborted) {
+        return;
+      }
+      const info = errorInfo(error);
+      const ambiguous = isAmbiguousFailure(info);
       setStale(true);
-      setFailure({ scope: "action", action: kind, ...errorInfo(error) });
+      setConfirm(null);
+      setFailure({
+        scope: "action",
+        action: kind,
+        ...info,
+        outcome: ambiguous ? "unconfirmed" : "denied",
+        requestId,
+        generation,
+      });
+      if (!ambiguous && isUnauthorized(info)) {
+        setSnapshot(null);
+        setClockBase(null);
+      }
     } finally {
-      if (mutationAbortRef.current === controller) {
+      const current = mutationAbortRef.current === controller;
+      if (current) {
         mutationAbortRef.current = null;
         mutationInFlightRef.current = false;
-        if (mountedRef.current) {
-          setBusy(null);
-          if (refreshAfter) void load("manual");
-        }
+      }
+      if (current && mountedRef.current && !controller.signal.aborted) {
+        setBusy(null);
+        if (refreshAfter) void load("manual");
       }
     }
   }, [api, applySnapshot, load]);
 
   useEffect(() => {
     mountedRef.current = true;
+    setBusy(null);
+    setFailure(null);
+    setRefreshing(false);
     void load("initial");
     return () => {
       mountedRef.current = false;
@@ -484,7 +683,8 @@ export function ApprovalQueue({ ko }: { ko: boolean }) {
   }, [load]);
 
   const ticking = snapshot !== null && (
-    snapshot.items.some(isPending) ||
+    snapshot.items.some((item) => isPending(item) || isRevokeApplicable(item)) ||
+    snapshot.history.some((item) => isPending(item) || isRevokeApplicable(item)) ||
     (snapshot.verified && snapshot.expiresAt !== null)
   );
 
@@ -553,30 +753,54 @@ export function ApprovalQueue({ ko }: { ko: boolean }) {
   const locked = snapshot === null || clockBase === null || stale || refreshing ||
     loading || busy !== null;
 
-  const confirmItem = confirm && snapshot
-    ? snapshot.items.find((item) => (
-      item.requestId === confirm.requestId && item.generation === confirm.generation
-    )) ?? null
+  const confirmItem: Approval | null = confirm && snapshot
+    ? findApproval(snapshot, confirm.requestId, confirm.generation)
     : null;
   const confirmEligible = Boolean(
-    confirm && snapshot && confirmItem && isEligible(confirmItem, snapshot, now, confirm.kind),
+    confirm && snapshot && confirmItem && !locked &&
+    approvalFingerprint(confirmItem) === confirm.fingerprint &&
+    snapshotFreshness(snapshot) === confirm.freshness &&
+    isEligible(confirmItem, snapshot, now, confirm.kind),
   );
 
   useEffect(() => {
     if (confirm && !confirmEligible) setConfirm(null);
   }, [confirm, confirmEligible]);
 
-  const requestConfirm = (item: Approval, kind: ActionKind) => {
+  useEffect(() => {
+    if (confirm && confirmButtonRef.current) {
+      confirmButtonRef.current.focus();
+    }
+  }, [confirm]);
+
+  const cancelConfirm = () => {
+    setConfirm(null);
+    const trigger = triggerRef.current;
+    if (trigger && typeof trigger.focus === "function") {
+      trigger.focus();
+    }
+  };
+
+  const requestConfirm = (
+    item: Approval,
+    kind: ActionKind,
+    trigger: HTMLElement | null,
+  ) => {
     if (locked) return;
     const base = clockBaseRef.current;
     const current = snapshotRef.current;
     if (!base || !current) return;
     const freshNow = base.serverNow + Math.max(0, monotonicNow() - base.mono);
-    const target = current.items.find((entry) => (
-      entry.requestId === item.requestId && entry.generation === item.generation
-    ));
+    const target = findApproval(current, item.requestId, item.generation);
     if (!target || !isEligible(target, current, freshNow, kind)) return;
-    setConfirm({ requestId: target.requestId, generation: target.generation, kind });
+    triggerRef.current = trigger;
+    setConfirm({
+      requestId: target.requestId,
+      generation: target.generation,
+      kind,
+      fingerprint: approvalFingerprint(target),
+      freshness: snapshotFreshness(current),
+    });
   };
 
   const submitConfirm = () => {
@@ -585,14 +809,15 @@ export function ApprovalQueue({ ko }: { ko: boolean }) {
     const current = snapshotRef.current;
     if (!base || !current) return;
     const freshNow = base.serverNow + Math.max(0, monotonicNow() - base.mono);
-    const target = current.items.find((entry) => (
-      entry.requestId === confirm.requestId && entry.generation === confirm.generation
-    ));
-    if (!target || !isEligible(target, current, freshNow, confirm.kind)) {
+    const target = findApproval(current, confirm.requestId, confirm.generation);
+    if (!target ||
+      approvalFingerprint(target) !== confirm.fingerprint ||
+      snapshotFreshness(current) !== confirm.freshness ||
+      !isEligible(target, current, freshNow, confirm.kind)) {
       setConfirm(null);
       return;
     }
-    void executeAction(confirm.kind, target.requestId);
+    void executeAction(confirm.kind, target.requestId, target.generation);
   };
 
   const goFresh = () => {
@@ -600,9 +825,21 @@ export function ApprovalQueue({ ko }: { ko: boolean }) {
     if (typeof window !== "undefined") window.location.assign("/auth/fresh");
   };
 
-  const blockedReason = (item: Approval, expired: boolean): string | null => {
-    if (!isPending(item)) return null;
-    if (expired) return ko ? "만료된 요청입니다." : "Request expired.";
+  const blockedReason = (
+    item: Approval,
+    kind: "approve" | "deny" | "revoke",
+    expired: boolean,
+  ): string | null => {
+    if (kind === "revoke") {
+      if (!isRevokeApplicable(item) || !item.canRevoke) return null;
+      if (expired) return ko ? "만료된 요청입니다." : "Request expired.";
+    } else if (kind === "approve") {
+      if (!isPending(item) || !item.canDecide) return null;
+      if (expired) return ko ? "만료된 요청입니다." : "Request expired.";
+    } else {
+      if (!isPending(item) || !item.canReject) return null;
+      if (expired) return ko ? "만료된 요청입니다." : "Request expired.";
+    }
     if (!verificationValid) {
       return ko ? "새 인증이 필요합니다." : "Fresh sign-in required.";
     }
@@ -623,6 +860,52 @@ export function ApprovalQueue({ ko }: { ko: boolean }) {
     return null;
   };
 
+  const renderConfirmation = (item: Approval, confirmation: Confirmation) => (
+    <div
+      className="rp-approval__confirm"
+      role="group"
+      aria-label={confirmPrompt(confirmation.kind, item, ko)}
+    >
+      <p className="rp-approval__confirm-text">
+        {confirmPrompt(confirmation.kind, item, ko)}
+      </p>
+      <div className="rp-approval__confirm-actions">
+        <button
+          ref={confirmButtonRef}
+          type="button"
+          className="rp-approval__button rp-approval__button--primary"
+          onClick={submitConfirm}
+          disabled={locked || !confirmEligible}
+        >
+          {confirmButtonLabel(confirmation.kind, ko)}
+        </button>
+        <button
+          type="button"
+          className="rp-approval__button"
+          onClick={cancelConfirm}
+          disabled={busy !== null}
+        >
+          {ko ? "취소" : "Cancel"}
+        </button>
+      </div>
+    </div>
+  );
+
+  const confirmationFor = (
+    item: Approval,
+    current: ApprovalSnapshot,
+  ): Confirmation | null => {
+    if (!confirm ||
+      confirm.requestId !== item.requestId ||
+      confirm.generation !== item.generation ||
+      approvalFingerprint(item) !== confirm.fingerprint ||
+      snapshotFreshness(current) !== confirm.freshness ||
+      !isEligible(item, current, now, confirm.kind)) {
+      return null;
+    }
+    return confirm;
+  };
+
   const renderPending = (current: ApprovalSnapshot) => {
     if (current.items.length === 0) {
       return (
@@ -635,13 +918,25 @@ export function ApprovalQueue({ ko }: { ko: boolean }) {
       <ul className="rp-approval__list">
         {current.items.map((item) => {
           const pending = isPending(item);
+          const revocable = isRevokeApplicable(item);
+          const active = pending || revocable;
           const expired = item.expiresAt <= now;
-          const effectiveState = pending && expired ? "expired" : item.state;
-          const canApprove = !locked && isEligible(item, current, now, "approve");
-          const canRevoke = !locked && isEligible(item, current, now, "revoke");
-          const reason = pending ? blockedReason(item, expired) : null;
-          const confirmation = confirm && confirm.requestId === item.requestId &&
-            confirm.generation === item.generation ? confirm : null;
+          const effectiveState = active && expired ? "expired" : item.state;
+          const showApprove = pending && item.canDecide === true;
+          const showDeny = pending && item.canReject === true;
+          const showDecide = showApprove || showDeny;
+          const canApproveNow = !locked && isEligible(item, current, now, "approve");
+          const canDenyNow = !locked && isEligible(item, current, now, "deny");
+          const showRevoke = item.canRevoke === true && revocable;
+          const canRevokeNow = !locked && isEligible(item, current, now, "revoke");
+          const approveReason = showApprove
+            ? blockedReason(item, "approve", expired)
+            : null;
+          const denyReason = showDeny ? blockedReason(item, "deny", expired) : null;
+          const decideReason = approveReason ?? denyReason;
+          const revokeReason = showRevoke ? blockedReason(item, "revoke", expired) : null;
+          const reason = decideReason ?? revokeReason;
+          const confirmation = confirmationFor(item, current);
           const remaining = formatRemaining(item.expiresAt - now, ko);
           return (
             <li
@@ -663,7 +958,7 @@ export function ApprovalQueue({ ko }: { ko: boolean }) {
                   >
                     {stateLabel(effectiveState, ko)}
                   </span>
-                  {pending && (
+                  {active && (
                     <span
                       className={`rp-approval__countdown${expired ? " rp-approval__countdown--expired" : ""}`}
                       aria-label={ko ? `남은 시간 ${remaining}` : `Time remaining ${remaining}`}
@@ -674,30 +969,40 @@ export function ApprovalQueue({ ko }: { ko: boolean }) {
                 </div>
               </div>
               <DetailFields item={item} ko={ko} timestamp={pending ? "time" : "datetime"} />
-              {pending && (
+              {(showDecide || showRevoke) && (
                 <div className="rp-approval__actions">
-                  <button
-                    type="button"
-                    className="rp-approval__button rp-approval__button--primary"
-                    onClick={() => requestConfirm(item, "approve")}
-                    disabled={!canApprove}
-                  >
-                    {ko ? "승인" : "Approve"}
-                  </button>
-                  <button
-                    type="button"
-                    className="rp-approval__button"
-                    onClick={() => requestConfirm(item, "deny")}
-                    disabled={!canApprove}
-                  >
-                    {ko ? "거부" : "Deny"}
-                  </button>
-                  {item.canRevoke && (
+                  {showApprove && (
+                    <button
+                      type="button"
+                      className="rp-approval__button rp-approval__button--primary"
+                      onClick={(event) => (
+                        requestConfirm(item, "approve", event.currentTarget)
+                      )}
+                      disabled={!canApproveNow}
+                    >
+                      {ko ? "승인" : "Approve"}
+                    </button>
+                  )}
+                  {showDeny && (
                     <button
                       type="button"
                       className="rp-approval__button"
-                      onClick={() => requestConfirm(item, "revoke")}
-                      disabled={!canRevoke}
+                      onClick={(event) => (
+                        requestConfirm(item, "deny", event.currentTarget)
+                      )}
+                      disabled={!canDenyNow}
+                    >
+                      {ko ? "거부" : "Deny"}
+                    </button>
+                  )}
+                  {showRevoke && (
+                    <button
+                      type="button"
+                      className="rp-approval__button"
+                      onClick={(event) => (
+                        requestConfirm(item, "revoke", event.currentTarget)
+                      )}
+                      disabled={!canRevokeNow}
                     >
                       {ko ? "철회" : "Revoke"}
                     </button>
@@ -710,35 +1015,7 @@ export function ApprovalQueue({ ko }: { ko: boolean }) {
                 </div>
               )}
               {reason && <p className="rp-approval__reason">{reason}</p>}
-              {confirmation && (
-                <div
-                  className="rp-approval__confirm"
-                  role="group"
-                  aria-label={confirmPrompt(confirmation.kind, item, ko)}
-                >
-                  <p className="rp-approval__confirm-text">
-                    {confirmPrompt(confirmation.kind, item, ko)}
-                  </p>
-                  <div className="rp-approval__confirm-actions">
-                    <button
-                      type="button"
-                      className="rp-approval__button rp-approval__button--primary"
-                      onClick={submitConfirm}
-                      disabled={locked || !confirmEligible}
-                    >
-                      {confirmButtonLabel(confirmation.kind, ko)}
-                    </button>
-                    <button
-                      type="button"
-                      className="rp-approval__button"
-                      onClick={() => setConfirm(null)}
-                      disabled={busy !== null}
-                    >
-                      {ko ? "취소" : "Cancel"}
-                    </button>
-                  </div>
-                </div>
-              )}
+              {confirmation && renderConfirmation(item, confirmation)}
             </li>
           );
         })}
@@ -755,11 +1032,21 @@ export function ApprovalQueue({ ko }: { ko: boolean }) {
   const failureTitle = failure
     ? failure.scope === "load"
       ? (ko ? "승인 목록을 불러오지 못했습니다" : "Could not load approvals")
-      : (ko
-        ? `${actionLabel(failure.action, ko)} 요청이 거부되었습니다`
-        : `${actionLabel(failure.action, ko)} refused`)
+      : failure.outcome === "unconfirmed"
+        ? (ko
+          ? `${actionLabel(failure.action, ko)} 결과가 확인되지 않았습니다`
+          : `${actionLabel(failure.action, ko)} outcome not confirmed`)
+        : (ko
+          ? `${actionLabel(failure.action, ko)} 요청이 거부되었습니다`
+          : `${actionLabel(failure.action, ko)} refused`)
     : "";
-  const failureReason = failure ? errorReason(failure, ko) : "";
+  const failureReason = failure
+    ? failure.scope === "action" && failure.outcome === "unconfirmed"
+      ? (ko
+        ? "응답을 받지 못해 결과가 확인되지 않았습니다. 새로고침으로 상태를 확인하세요."
+        : "No response was received, so the outcome is not confirmed. Refresh to check the status.")
+      : errorReason(failure, ko)
+    : "";
 
   return (
     <section className="rp-approval" aria-labelledby="rp-approval-title">
@@ -818,14 +1105,12 @@ export function ApprovalQueue({ ko }: { ko: boolean }) {
             className="rp-approval__button rp-approval__button--primary"
             onClick={goFresh}
           >
-            {verificationValid
-              ? (ko ? "인증 새로고침" : "Refresh sign-in")
-              : (ko ? "새 인증으로 로그인" : "Sign in again")}
+            {ko ? "다시 로그인" : "Sign in again"}
           </button>
           <p className="rp-approval__hint">
             {ko
-              ? "/auth/fresh로 이동합니다. 이전 승인 대상은 남지 않으며 자동 승인되지 않습니다."
-              : "Goes to /auth/fresh. Any prior approval target is left behind; nothing is auto-approved."}
+              ? "다시 로그인해도 요청은 자동 승인되지 않습니다."
+              : "Signing in again does not auto-approve requests."}
           </p>
         </section>
 
@@ -912,29 +1197,73 @@ export function ApprovalQueue({ ko }: { ko: boolean }) {
         </div>
         {snapshot && snapshot.history.length > 0 ? (
           <ul className="rp-approval__list">
-            {snapshot.history.map((item) => (
-              <li
-                key={`${item.requestId}:${item.generation}`}
-                className="rp-approval__row rp-approval__row--history"
-              >
-                <div className="rp-approval__row-head">
-                  <div className="rp-approval__who">
-                    <span className="rp-approval__who-label">{ko ? "요청자" : "Operator"}</span>
-                    <strong className="rp-approval__operator">{item.requester ?? "—"}</strong>
-                    {item.own && (
-                      <span className="rp-approval__tag">{ko ? "본인" : "You"}</span>
-                    )}
+            {snapshot.history.map((item) => {
+              const revocable = isRevokeApplicable(item);
+              const active = isPending(item) || revocable;
+              const expired = active && item.expiresAt <= now;
+              const effectiveState = expired ? "expired" : item.state;
+              const remaining = formatRemaining(item.expiresAt - now, ko);
+              const showRevoke = item.canRevoke === true && revocable;
+              const canRevokeNow = !locked && isEligible(item, snapshot, now, "revoke");
+              const revokeReason = showRevoke
+                ? blockedReason(item, "revoke", item.expiresAt <= now)
+                : null;
+              const confirmation = confirmationFor(item, snapshot);
+              return (
+                <li
+                  key={`${item.requestId}:${item.generation}`}
+                  className="rp-approval__row rp-approval__row--history"
+                >
+                  <div className="rp-approval__row-head">
+                    <div className="rp-approval__who">
+                      <span className="rp-approval__who-label">{ko ? "요청자" : "Operator"}</span>
+                      <strong className="rp-approval__operator">{item.requester ?? "—"}</strong>
+                      {item.own && (
+                        <span className="rp-approval__tag">{ko ? "본인" : "You"}</span>
+                      )}
+                    </div>
+                    <div className="rp-approval__row-status">
+                      <span
+                        className="rp-approval__badge"
+                        data-state={effectiveState.toLowerCase()}
+                      >
+                        {stateLabel(effectiveState, ko)}
+                      </span>
+                      {active && (
+                        <span
+                          className={`rp-approval__countdown${expired ? " rp-approval__countdown--expired" : ""}`}
+                          aria-label={ko ? `남은 시간 ${remaining}` : `Time remaining ${remaining}`}
+                        >
+                          {remaining}
+                        </span>
+                      )}
+                    </div>
                   </div>
-                  <span
-                    className="rp-approval__badge"
-                    data-state={item.state.toLowerCase()}
-                  >
-                    {stateLabel(item.state, ko)}
-                  </span>
-                </div>
-                <DetailFields item={item} ko={ko} timestamp="datetime" />
-              </li>
-            ))}
+                  <DetailFields item={item} ko={ko} timestamp="datetime" />
+                  {showRevoke && (
+                    <div className="rp-approval__actions">
+                      <button
+                        type="button"
+                        className="rp-approval__button"
+                        onClick={(event) => (
+                          requestConfirm(item, "revoke", event.currentTarget)
+                        )}
+                        disabled={!canRevokeNow}
+                      >
+                        {ko ? "철회" : "Revoke"}
+                      </button>
+                      {busy?.requestId === item.requestId && (
+                        <span className="rp-approval__working" role="status">
+                          {ko ? "처리 중…" : "Processing…"}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                  {revokeReason && <p className="rp-approval__reason">{revokeReason}</p>}
+                  {confirmation && renderConfirmation(item, confirmation)}
+                </li>
+              );
+            })}
           </ul>
         ) : snapshot ? (
           <p className="rp-approval__empty">

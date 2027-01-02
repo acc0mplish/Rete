@@ -7,9 +7,12 @@ import { createServer } from 'node:https';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
+import { Readable } from 'node:stream';
 import { getCACertificates, setDefaultCACertificates } from 'node:tls';
 import { test } from 'node:test';
 import { createAuth } from './auth.mjs';
+import { connections } from './console/connections.mjs';
+import { actorKey, openConsoleGateway } from './console/gateway.mjs';
 
 const origin = 'https://console.localhost:9443';
 
@@ -1134,4 +1137,322 @@ test('console session activity expires and signals removal without recursion', a
   assert.equal(auth.isConsoleSessionActive(beforeHash), false);
   assert.equal(calls, 2);
   assert.equal(auth.member(beforeBinding), null);
+});
+
+test('console session invalidation binding returns an idempotent unsubscribe for that exact listener only', async (t) => {
+  const setup = await fixture(t);
+  const { auth } = setup;
+  const calls = [];
+  const listener = () => calls.push('listener');
+  const firstRelease = auth.bindConsoleSessionInvalidation(listener);
+  assert.equal(typeof firstRelease, 'function');
+  assert.throws(() => auth.bindConsoleSessionInvalidation(() => calls.push('other')), /already bound/);
+  await logoutSession(auth, signedIn(await mfaLogin(setup, 'first-listener')));
+  assert.deepEqual(calls, ['listener']);
+  firstRelease();
+  firstRelease();
+  await logoutSession(auth, signedIn(await mfaLogin(setup, 'released-listener')));
+  assert.deepEqual(calls, ['listener'], 'released listener is not called');
+
+  const secondRelease = auth.bindConsoleSessionInvalidation(listener);
+  firstRelease();
+  assert.throws(() => auth.bindConsoleSessionInvalidation(() => calls.push('other')), /already bound/,
+    'stale unsubscribe must not release a later binding');
+  await logoutSession(auth, signedIn(await mfaLogin(setup, 'rebound-listener')));
+  assert.deepEqual(calls, ['listener', 'listener']);
+  secondRelease();
+  secondRelease();
+  assert.throws(() => auth.bindConsoleSessionInvalidation('not-a-function'), /must be a function/);
+  const thirdRelease = auth.bindConsoleSessionInvalidation(() => calls.push('third'));
+  assert.throws(() => auth.bindConsoleSessionInvalidation(listener), /already bound/);
+  thirdRelease();
+  assert.equal(typeof auth.bindConsoleSessionInvalidation(listener), 'function');
+});
+
+test('pure console session peek matches admin liveness without mutating sessions or signaling invalidation', async (t) => {
+  const setup = await fixture(t, { withViewer: true });
+  const { auth } = setup;
+  const start = Date.now();
+  const startMonotonic = 100.25;
+  let wall = start;
+  let monotonic = startMonotonic;
+  t.mock.method(Date, 'now', () => wall);
+  t.mock.method(performance, 'now', () => monotonic);
+  const hashFor = revision => createHash('sha256').update(revision, 'utf8').digest('hex');
+
+  const first = signedIn(await mfaLogin(setup, 'peek-first'));
+  const firstHash = hashFor(auth.sessionRevision(first));
+  assert.equal(auth.peekConsoleSessionActive(firstHash), true);
+  for (const value of [undefined, null, '', 'A'.repeat(64), firstHash.slice(0, 63), firstHash + '0']) {
+    assert.equal(auth.peekConsoleSessionActive(value), false);
+  }
+
+  const viewer = signedIn(await mfaLogin(setup, 'peek-viewer', { subject: 'u2' }));
+  const viewerHash = hashFor(auth.sessionRevision(viewer));
+  assert.equal(auth.isConsoleSessionActive(viewerHash), true);
+  assert.equal(auth.peekConsoleSessionActive(viewerHash), false, 'non-admin sessions are not trusted');
+
+  const second = signedIn(await mfaLogin(setup, 'peek-second'));
+  const secondHash = hashFor(auth.sessionRevision(second));
+  let invalidations = 0;
+  auth.bindConsoleSessionInvalidation(() => { invalidations += 1; });
+
+  wall = start + 1_800_000;
+  monotonic = startMonotonic + 1_800_000;
+  assert.equal(auth.peekConsoleSessionActive(firstHash), false);
+  assert.equal(auth.peekConsoleSessionActive(secondHash), false);
+  assert.equal(invalidations, 0, 'peek does not signal invalidation');
+
+  wall = start + 1_799_999;
+  monotonic = startMonotonic + 1_799_999;
+  assert.equal(auth.peekConsoleSessionActive(firstHash), true, 'peek did not delete the session');
+  assert.equal(auth.peekConsoleSessionActive(secondHash), true, 'peek did not touch siblings');
+
+  monotonic = startMonotonic + 1_800_000;
+  assert.equal(auth.peekConsoleSessionActive(firstHash), false, 'monotonic expiry is enforced');
+  assert.equal(invalidations, 0);
+
+  wall = start + 1_800_000;
+  assert.equal(auth.isConsoleSessionActive(firstHash), false);
+  assert.equal(invalidations, 1, 'authoritative expiry still signals removal');
+  assert.equal(auth.isConsoleSessionActive(secondHash), false);
+  assert.equal(invalidations, 2);
+});
+
+test('pure console session peek checks authority, membership, finite duty and MFA without revoking', async (t) => {
+  const setup = await fixture(t);
+  const { auth, configuredMember } = setup;
+  const wallStart = Date.now();
+  const monotonicStart = 100.25;
+  let wall = wallStart;
+  let monotonic = monotonicStart;
+  t.mock.method(Date, 'now', () => wall);
+  t.mock.method(performance, 'now', () => monotonic);
+  const hashFor = revision => createHash('sha256').update(revision, 'utf8').digest('hex');
+  let profile = {
+    version: 1, role: 'admin', until: null,
+    sites: ['a'], devices: ['d1'], grants: ['g1'], pendingRevocation: false,
+  };
+  auth.bindConsoleAuthority(() => profile);
+  const session = signedIn(await mfaLogin(setup, 'peek-authority'));
+  const hash = hashFor(auth.sessionRevision(session));
+  assert.equal(auth.peekConsoleSessionActive(hash), true);
+
+  const unchanged = { ...profile };
+  profile = { ...profile, version: 2 };
+  assert.equal(auth.peekConsoleSessionActive(hash), false);
+  profile = unchanged;
+  assert.equal(auth.peekConsoleSessionActive(hash), true, 'peek did not revoke on profile mismatch');
+  profile = { ...profile, role: 'viewer' };
+  assert.equal(auth.peekConsoleSessionActive(hash), false, 'non-admin console role is rejected');
+  profile = { ...profile, role: 'disabled' };
+  assert.equal(auth.peekConsoleSessionActive(hash), false);
+  profile = unchanged;
+  assert.equal(auth.peekConsoleSessionActive(hash), true, 'peek did not revoke a disabled profile');
+  profile = new Error('authority unavailable');
+  assert.equal(auth.peekConsoleSessionActive(hash), false);
+  profile = unchanged;
+  assert.equal(auth.peekConsoleSessionActive(hash), true, 'peek did not revoke on resolver error');
+
+  const originalId = configuredMember.id;
+  configuredMember.id = 'reassigned';
+  assert.equal(auth.peekConsoleSessionActive(hash), false, 'member identity must match');
+  configuredMember.id = originalId;
+  assert.equal(auth.peekConsoleSessionActive(hash), true, 'peek did not revoke a mismatched session');
+
+  profile = { ...unchanged, until: wall + 1000 };
+  const expiring = signedIn(await mfaLogin(setup, 'peek-expiring'));
+  const expiringHash = hashFor(auth.sessionRevision(expiring));
+  assert.equal(auth.peekConsoleSessionActive(expiringHash), true);
+  wall += 400;
+  monotonic += 100;
+  assert.equal(auth.peekConsoleSessionActive(expiringHash), true);
+  wall += 600;
+  assert.equal(auth.peekConsoleSessionActive(expiringHash), false, 'wall duty expiry is enforced');
+  wall -= 600;
+  monotonic = monotonicStart + 1001;
+  assert.equal(auth.peekConsoleSessionActive(expiringHash), false, 'monotonic duty expiry is enforced');
+  wall = wallStart;
+  monotonic = monotonicStart;
+  assert.equal(auth.peekConsoleSessionActive(expiringHash), true, 'peek did not expire finite duty');
+  wall = wallStart + 1001;
+  assert.equal(auth.isConsoleSessionActive(expiringHash), false, 'authoritative expiry still revokes');
+});
+
+test('pure console session peek requires admin MFA evidence without removing non-MFA sessions', async (t) => {
+  const harness = await fixture(t, { policy: { requireAdminMfa: true } });
+  const { auth, configuredMember } = harness;
+  const hashFor = revision => createHash('sha256').update(revision, 'utf8').digest('hex');
+  configuredMember.role = 'viewer';
+  const session = signedIn(await mfaLogin(harness, 'peek-mfa-missing'));
+  const hash = hashFor(auth.sessionRevision(session));
+  assert.equal(auth.peekConsoleSessionActive(hash), false, 'viewer session is not admin');
+  configuredMember.role = 'admin';
+  assert.equal(auth.peekConsoleSessionActive(hash), false, 'admin without MFA is rejected');
+  configuredMember.role = 'viewer';
+  assert.equal(auth.isConsoleSessionActive(hash), true, 'peek did not remove the session');
+  configuredMember.role = 'admin';
+  assert.equal(auth.peekConsoleSessionActive(hash), false);
+  assert.equal(auth.isConsoleSessionActive(hash), false, 'authoritative expiry enforces MFA');
+  const approved = signedIn(await mfaLogin(harness, 'peek-mfa-approved', {
+    claims: { amr: ['pwd', 'mfa'] },
+  }));
+  assert.equal(auth.peekConsoleSessionActive(hashFor(auth.sessionRevision(approved))), true);
+});
+
+test('shell badge peek of an expired request preserves sessions and handoffs until authoritative expiry', async (t) => {
+  const setup = await fixture(t);
+  const { auth, configuredMember } = setup;
+  const start = Date.now();
+  const monotonicStart = 100.25;
+  let wall = start;
+  let monotonic = monotonicStart;
+  t.mock.method(Date, 'now', () => wall);
+  t.mock.method(performance, 'now', () => monotonic);
+  const hashFor = revision => createHash('sha256').update(revision, 'utf8').digest('hex');
+
+  async function adminLogin(code) {
+    const response = await mfaLogin(setup, code);
+    assert.equal(response.status, 302);
+    const cookie = checkCookie(response.headers['set-cookie'][1], '__Host-rete-session', 1800);
+    const revision = auth.sessionRevision(incoming('GET', '/api/management/me', { cookie }));
+    assert.match(revision, /^[a-f0-9]{32}$/);
+    return { cookie, revision, hash: hashFor(revision) };
+  }
+
+  const expired = await adminLogin('lifetime-expired');
+  wall += 600_000;
+  monotonic += 600_000;
+  const current = await adminLogin('lifetime-current');
+  const directory = await mkdtemp(join(tmpdir(), 'rete-console-lifetime-'));
+  const dbPath = join(directory, 'management.sqlite');
+  const scopeRevision = 'a'.repeat(64);
+  const sessionContext = {
+    organization: { id: 'org-1', label: 'Org' },
+    principal: { id: configuredMember.id, label: configuredMember.id, role: 'admin' },
+    permissions: { clients: true, organization: true },
+    scopeRevision,
+    scope: { sites: [], groups: [], os: [] },
+    syncedAt: 0,
+  };
+  const registry = { me: () => sessionContext };
+  const gatewayConfig = { db: dbPath, origin, organization: { id: 'org-1', label: 'Org' } };
+  const observedBadges = [];
+  const gateway = openConsoleGateway({
+    auth,
+    registry,
+    config: gatewayConfig,
+    dispatch: (ctx, action) => {
+      if (action === 'shell.read') {
+        observedBadges.push(ctx.isConsoleSessionActive(expired.hash));
+        return { actions: [] };
+      }
+      return {};
+    },
+  });
+  t.after(async () => {
+    gateway.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  gateway.withDatabase(db => {
+    connections({
+      db,
+      registry,
+      config: gatewayConfig,
+      member: configuredMember,
+      session: sessionContext,
+      sessionRevision: current.revision,
+      actorKey: actorKey(configuredMember),
+      now: wall,
+      admin: true,
+      requireAdmin() {},
+      audit() {},
+    }, 'connection.list', {});
+    db.prepare(`
+      INSERT INTO console_connection_request
+        (organization_id, request_id, device_id, binding, generation, mode, client,
+         operator_key, session_revision_hash, state, consent_state, approval_state,
+         issued_at, expires_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      'org-1', 'conn_expired', 'device-1', 'binding-1', 1, 'desktop', 'app',
+      'operator-key', expired.hash, 'pending', 'none', 'pending', 0, 9_999_999_999_999, 0,
+    );
+    return {};
+  });
+
+  wall = start + 1_800_001;
+  monotonic = monotonicStart + 1_800_001;
+  const req = Readable.from([Buffer.from(JSON.stringify({ action: 'shell.read', payload: {} }))]);
+  req.method = 'POST';
+  req.url = '/api/management/console';
+  req.headers = {
+    origin,
+    'content-type': 'application/json',
+    cookie: current.cookie,
+    'x-rete-session-revision': current.revision,
+    'x-rete-scope-revision': scopeRevision,
+  };
+  req.headersDistinct = Object.fromEntries(
+    Object.entries(req.headers).map(([name, value]) => [name, [value]]),
+  );
+  req.socket = { encrypted: true };
+  const res = {
+    status: null,
+    body: null,
+    headers: {},
+    headersSent: false,
+    destroyed: false,
+    writableEnded: false,
+    setHeader(name, value) { this.headers[name.toLowerCase()] = value; },
+    writeHead(status, responseHeaders = {}) {
+      this.status = status;
+      this.headersSent = true;
+      for (const [name, value] of Object.entries(responseHeaders)) {
+        this.headers[name.toLowerCase()] = value;
+      }
+    },
+    end(payload) {
+      this.writableEnded = true;
+      if (payload !== undefined) this.body = JSON.parse(payload);
+    },
+  };
+  await gateway.route(req, res);
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body, { scopeRevision, data: { actions: [] } });
+  assert.deepEqual(observedBadges, [false]);
+  await Promise.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+
+  const inspect = () => gateway.withDatabase(db => ({
+    handoff: {
+      ...db.prepare(
+        'SELECT state, reason FROM console_connection_request WHERE request_id = ?',
+      ).get('conn_expired'),
+    },
+    audits: db.prepare(
+      'SELECT actor, event, target, summary FROM console_audit ORDER BY id',
+    ).all().map(row => ({ ...row })),
+  }));
+  assert.deepEqual(inspect(), {
+    handoff: { state: 'pending', reason: null },
+    audits: [],
+  }, 'badge peek causes no durable revocation or audit changes');
+
+  wall = start + 1_700_000;
+  monotonic = monotonicStart + 1_700_000;
+  assert.equal(auth.peekConsoleSessionActive(expired.hash), true, 'badge peek kept the session alive');
+
+  wall = start + 1_800_001;
+  monotonic = monotonicStart + 1_800_001;
+  assert.equal(auth.isConsoleSessionActive(expired.hash), false);
+  await new Promise(resolve => setImmediate(resolve));
+  const afterExpiry = inspect();
+  assert.deepEqual(afterExpiry.handoff, { state: 'revoked', reason: 'session-invalid' });
+  assert.deepEqual(afterExpiry.audits, [{
+    actor: createHash('sha256').update('console-system:session-reconcile:v1').digest('hex'),
+    event: 'connection.revoked',
+    target: 'device-1',
+    summary: 'request conn_expired revoked (session-invalid)',
+  }]);
 });

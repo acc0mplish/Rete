@@ -41,6 +41,29 @@ function readSnapshot(file) {
   }
 }
 
+function confirmPayload(intent, outcome) {
+  return {
+    id: intent.id,
+    version: intent.version,
+    ownerId: intent.ownerId,
+    sessionId: intent.sessionId,
+    permissions: intent.permissions,
+    outcome,
+  };
+}
+
+function confirmConnected(store, ticket) {
+  const intent = store.hostIntent(ticket.id);
+  assert.ok(intent, 'trusted host intent exists after start');
+  assert.equal(intent.action, 'start');
+  assert.equal(intent.id, ticket.id);
+  assert.equal(intent.version, ticket.version);
+  assert.equal(intent.ownerId, ticket.ownerId);
+  const confirmed = store.confirmHost(confirmPayload(intent, 'connected'));
+  assert.equal(confirmed.hostState, 'connected');
+  return intent;
+}
+
 function setup(t) {
   // The child validates canonical, private paths, so use the real temp path.
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'rete-quality-child-')));
@@ -52,6 +75,7 @@ function setup(t) {
 
   const store = openTicketStore({ filename: dbPath, site });
   let active;
+  let sessionId;
   try {
     const { ticket: created } = store.customer({
       action: 'create',
@@ -81,10 +105,13 @@ function setup(t) {
       version: issued.version,
     });
     active = started;
+    const intent = confirmConnected(store, active);
+    sessionId = intent.sessionId;
   } finally {
     store.close();
   }
   assert.equal(active.state, 'active');
+  assert.ok(sessionId, 'confirmed host session id was issued');
   for (const name of fs.readdirSync(root)) {
     if (name.startsWith('tickets.sqlite')) fs.chmodSync(path.join(root, name), 0o600);
   }
@@ -96,7 +123,7 @@ function setup(t) {
   const sessionListeners = new Set();
   const presentationListeners = new Set();
   const session = {
-    id: 'session-1',
+    id: sessionId,
     state: 'live',
     mode: 'desktop',
     kind: 'desktop',
@@ -144,10 +171,11 @@ function setup(t) {
     dbPath,
     file,
     actor,
+    sessionId,
     session,
     authority,
     emitSample,
-    scope: { ticketId: active.id, version: active.version, ownerId, site, sessionId: 'session-1' },
+    scope: { ticketId: active.id, version: active.version, ownerId, site, sessionId },
     snapshot: () => readSnapshot(file),
     entry() {
       const snapshot = readSnapshot(file);
@@ -194,11 +222,13 @@ test('presents samples through the real child, follows changes, clears on dispos
     (entry) => entry !== null && entry.fps === 29,
     'initial presented sample'
   );
+  assert.equal(c.scope.sessionId, c.sessionId);
+  assert.equal(c.session.id, c.sessionId);
   assert.equal(first.ticketId, c.scope.ticketId);
   assert.equal(first.version, c.scope.version);
   assert.equal(first.ownerId, c.actor.id);
   assert.equal(first.site, 'site-1');
-  assert.equal(first.sessionId, 'session-1');
+  assert.equal(first.sessionId, c.sessionId);
   assert.equal(first.codec, 'av1');
   assert.equal(first.rttMs, 10);
   assert.equal(first.lossPermille, null);
@@ -255,7 +285,8 @@ test('presents samples through the real child, follows changes, clears on dispos
 
 test('out-of-scope session exits without requiring manual disposal', async (t) => {
   const c = setup(t);
-  const { handle, stop } = c.start({ ...c.scope, sessionId: 'other-session' });
+  const { handle, stop } = c.start({ ...c.scope, sessionId: `${c.sessionId}-other` });
+  assert.notEqual(`${c.sessionId}-other`, c.session.id);
   c.emitSample();
   await new Promise((resolve) => setTimeout(resolve, 100));
   assert.equal(c.entry(), null);
@@ -288,7 +319,9 @@ test('a live session ends and clears on permanent session identity change, not o
   assert.equal(exited, false, 'resumed video keeps the child alive');
 
   // Notify the child's actual subscribers; no manual dispose.
-  c.session.id = 'session-2';
+  const nextSessionId = `${c.sessionId}-next`;
+  assert.notEqual(nextSessionId, c.sessionId);
+  c.session.id = nextSessionId;
   c.emitSample();
   assert.equal(await within(handle.done, 'child exit on session identity change'), true);
   await waitFor(() => c.cleared(), (ok) => ok === true, 'clear on session identity change');

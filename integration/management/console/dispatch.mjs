@@ -10,6 +10,7 @@ import { connections } from './connections.mjs';
 import { policy } from './policy.mjs';
 import { approval } from './approval.mjs';
 import { insights } from './insights.mjs';
+import { webhooks } from './webhooks.mjs';
 
 function access(ctx, action, payload) {
   if (action !== 'access.self') {
@@ -19,7 +20,12 @@ function access(ctx, action, payload) {
   if (!ctx.registry || typeof ctx.registry.consoleAccess !== 'function') {
     throw new RequestError(503, 'unavailable');
   }
-  return ctx.registry.consoleAccess(ctx.member, action, payload, ctx.now);
+  const result = ctx.registry.consoleAccess(ctx.member, action, payload, ctx.now);
+  if (action === 'access.set' && ctx.accessAuditProjection !== true &&
+      typeof ctx.audit === 'function') {
+    ctx.audit('access.set', 'console-access', 'access updated');
+  }
+  return result;
 }
 
 function employee(ctx, action, payload) {
@@ -70,9 +76,21 @@ const DOMAINS = new Map([
   ['employee', employee],
   ['policy', policy],
   ['approval', approval],
+  ['webhook', webhooks],
   ['audit', insights],
   ['analytics', insights],
 ]);
+
+function requireWebhookAdmin(ctx) {
+  if (ctx === null || typeof ctx !== 'object') {
+    throw new RequestError(503, 'unavailable');
+  }
+  if (typeof ctx.requireAdmin !== 'function') {
+    throw new RequestError(503, 'unavailable');
+  }
+  ctx.requireAdmin();
+  if (ctx.admin !== true) throw new RequestError(403, 'forbidden');
+}
 
 export function dispatch(ctx, action, payload) {
   if (typeof action !== 'string') throw new RequestError(404, 'not-found');
@@ -82,6 +100,7 @@ export function dispatch(ctx, action, payload) {
   }
   const handler = DOMAINS.get(action.slice(0, separator));
   if (!handler) throw new RequestError(404, 'not-found');
+  if (action.startsWith('webhook.')) requireWebhookAdmin(ctx);
   if (!roleAllows(ctx, action)) throw new RequestError(403, 'forbidden');
   return handler(ctx, action, payload);
 }

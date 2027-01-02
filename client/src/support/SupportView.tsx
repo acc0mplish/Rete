@@ -10,7 +10,11 @@ import {
   available as supportAvailable,
   clearKey as clearTicketKey,
   ensureKey as ensureTicketKey,
+  forgetHostStop,
+  isTicketHostStopPending,
+  readHostStopId,
   readKey as readTicketKey,
+  rememberHostStop,
   ticket as sendTicket,
   type Permissions,
   type Ticket,
@@ -30,8 +34,8 @@ type Lang = "ko" | "en";
 type Theme = "dark" | "light";
 type FruitId = "apple" | "banana" | "peach" | "grape" | "pineapple";
 type PlatformId = "windows" | "macos" | "linux";
-type FieldKey = "name" | "agentCode" | "note";
-type ErrorCode = "nameTooLong" | "agentCodeInvalid" | "noteTooLong";
+type FieldKey = "name" | "note";
+type ErrorCode = "nameTooLong" | "noteTooLong";
 type SubmitStatus = "idle" | "unavailable";
 type ServiceState = "checking" | "enabled" | "disabled";
 type BusyAction = "none" | "submit" | "refresh" | "cancel";
@@ -43,11 +47,10 @@ const TERMINAL_STATES: readonly TicketState[] = ["cancelled", "closed", "expired
 const LANG_KEY = "rete.support.lang";
 const FRUITS: readonly FruitId[] = ["apple", "banana", "peach", "grape", "pineapple"];
 const PLATFORMS: readonly PlatformId[] = ["windows", "macos", "linux"];
-const FIELD_ORDER: readonly FieldKey[] = ["name", "agentCode", "note"];
+const FIELD_ORDER: readonly FieldKey[] = ["name", "note"];
 const BRAND_NAME = brandDisplayName(FALLBACK_PRODUCT_NAME);
 const MAX_NAME = 40;
 const MAX_NOTE = 500;
-const AGENT_CODE_PATTERN = /^\d{6}$/;
 
 interface TopicCopy {
   name: string;
@@ -63,8 +66,9 @@ interface PlatformCopy {
 
 interface ReceiptCopy {
   title: string;
-  ticketIdLabel: string;
   stateLabel: string;
+  hostStateLabel: string;
+  hostConnected: string;
   topicLabel: string;
   createdLabel: string;
   expiresLabel: string;
@@ -73,8 +77,8 @@ interface ReceiptCopy {
   permissionOff: string;
   noPermissions: string;
   noAccessNote: string;
-  states: Record<TicketState, string>;
-  hints: Record<TicketState, string>;
+  states: Record<string, string>;
+  hints: Record<string, string>;
   refresh: string;
   refreshing: string;
   cancel: string;
@@ -117,8 +121,6 @@ interface PortalCopy {
     intro: string;
     nameLabel: string;
     namePlaceholder: string;
-    agentCodeLabel: string;
-    agentCodePlaceholder: string;
     noteLabel: string;
     notePlaceholder: string;
     submit: string;
@@ -185,7 +187,7 @@ const COPY: Record<Lang, PortalCopy> = {
       title: "어떤 도움이 필요하신가요?",
       lead: "원격지원 요청 방법, 진행 절차, 자주 묻는 질문, 고객용 앱 다운로드까지 한곳에서 확인하세요. 현재는 미리보기 화면이며, 접수 서버가 아직 연결되지 않아 입력한 내용이 전송되거나 저장되지 않습니다.",
       enabledEyebrow: `${BRAND_NAME} 고객지원 · 접수 서버 연결됨`,
-      enabledLead: "원격지원 요청 방법, 진행 절차, 자주 묻는 질문, 고객용 앱 다운로드를 한곳에서 확인하세요. 요청을 보내면 이 탭에서 접수 번호와 상태를 확인하며, 상담원이 상담을 시작해 내가 허용하기 전까지는 아무도 내 기기를 제어할 수 없습니다.",
+      enabledLead: "원격지원 요청 방법, 진행 절차, 자주 묻는 질문, 고객용 앱 다운로드를 한곳에서 확인하세요. 요청을 보내면 이 탭에서 진행 상태를 확인할 수 있으며, 상담원이 연결을 요청하고 내가 허용하기 전까지는 아무도 내 기기를 제어할 수 없습니다.",
     },
     topics: {
       step: "01",
@@ -233,8 +235,6 @@ const COPY: Record<Lang, PortalCopy> = {
       intro: "모든 항목은 선택 사항입니다. 편한 내용만 간단히 적어주세요.",
       nameLabel: "성함 또는 부서",
       namePlaceholder: "예: 김레테 / 운영팀 (선택)",
-      agentCodeLabel: "상담원 지원 코드 (6자리, 선택)",
-      agentCodePlaceholder: "6자리 숫자 (예: 482917)",
       noteLabel: "어떤 도움이 필요한가요?",
       notePlaceholder: "겪고 있는 증상과 화면에 보이는 내용을 적어주세요. (선택, 500자 이하)",
       submit: "지원 요청 보내기",
@@ -245,8 +245,9 @@ const COPY: Record<Lang, PortalCopy> = {
         "접수 서버(고객 요청 생성 API)가 연결되지 않아 제출해도 실제로 전송·저장되지 않습니다. 입력한 내용은 이 탭의 메모리에만 남아 다시 시도할 수 있습니다.",
       unavailableTitle: "접수 서버가 아직 연결되지 않았습니다",
       unavailableBody:
-        "입력한 내용은 검증을 통과했지만 전송·접수되지는 않았습니다. 접수 번호가 발급되지 않았으며, 입력 내용은 이 탭의 메모리에만 남아 다시 시도할 수 있고 화면을 떠나면 사라집니다.",
-      enabledIntro: "모든 항목은 선택 사항입니다. 접수 번호와 진행 상태는 이 탭에서만 확인할 수 있으니 접수 후에는 이 탭을 닫지 마세요.",
+        "입력한 내용은 검증을 통과했지만 전송·접수되지는 않았습니다. 입력 내용은 이 탭의 메모리에만 남아 다시 시도할 수 있고 화면을 떠나면 사라집니다.",
+      enabledIntro:
+        "모든 항목은 선택 사항입니다. 접수 후 진행 상태는 이 탭에서만 확인할 수 있으니 이 탭을 닫지 마세요. 화면 공유와 기기 제어는 내가 직접 허용한 뒤에만 시작됩니다.",
       submitting: "보내는 중…",
       retrySubmit: "같은 요청 다시 보내기",
       flowErrors: {
@@ -262,8 +263,9 @@ const COPY: Record<Lang, PortalCopy> = {
       },
       receipt: {
         title: "접수 현황",
-        ticketIdLabel: "접수 번호",
         stateLabel: "진행 상태",
+        hostStateLabel: "기기 연결",
+        hostConnected: "연결 확인됨",
         topicLabel: "선택한 주제",
         createdLabel: "접수 시각",
         expiresLabel: "만료 시각",
@@ -275,23 +277,36 @@ const COPY: Record<Lang, PortalCopy> = {
           enablePrivacyScreen: "개인정보 보호 화면",
         },
         permissionOff: "허용 안 함",
-        noPermissions: "아직 허용한 항목이 없습니다. 기본값은 아무 권한도 허용하지 않는 것입니다.",
-        noAccessNote: "접수만으로 원격 기기 제어 권한이 자동으로 부여되지는 않습니다. 상담원이 상담을 시작할 때 내가 허용한 항목만 적용됩니다.",
+        noPermissions: "아직 허용한 항목이 없습니다. 기본값은 아무 권한도 허용하지 않으며, 직접 허용한 항목만 적용됩니다.",
+        noAccessNote:
+          "접수만으로 원격 기기 제어 권한이 자동으로 부여되지는 않습니다. 상담원이 연결을 요청할 때 내가 직접 허용한 항목만 적용되며, 상담원이 바뀌면 새 동의가 필요합니다.",
         states: {
           waiting: "대기 중",
           assigned: "상담원 배정됨",
-          active: "상담 진행 중",
+          active: "상담 처리 중",
           cancelled: "취소됨",
           closed: "종료됨",
           expired: "만료됨",
+          consentPending: "새 동의 대기 중",
+          cancelPending: "취소 처리 중",
+          stopPending: "연결 종료 처리 중",
+          hostStopPending: "기기 종료 확인 대기 중",
+          unknown: "상태 확인 필요",
         },
         hints: {
           waiting: "상담원 배정을 기다리고 있습니다. 이 화면에서 상태를 새로고침할 수 있습니다.",
-          assigned: "상담원이 배정되었습니다. 상담을 시작할 때 허용 항목을 확인하세요.",
-          active: "상담이 진행 중입니다. 내가 허용한 항목만 상담원과 공유됩니다.",
+          assigned: "상담원이 배정되었습니다. 연결을 요청하면 내가 허용할 항목을 직접 확인하세요.",
+          active: "상담원이 요청을 처리하고 있습니다. 화면 공유와 기기 제어는 내가 허용한 항목에 한해서만 적용됩니다.",
           cancelled: "이 요청은 취소되었습니다. 새 요청을 시작할 수 있습니다.",
           closed: "이 요청은 종료되었습니다. 새 요청을 시작할 수 있습니다.",
           expired: "이 요청은 만료되었습니다. 새 요청을 시작할 수 있습니다.",
+          consentPending:
+            "상담원이 변경되어 새 동의가 필요합니다. 내가 허용할 항목을 다시 확인해 주세요. 새 동의를 허용하기 전까지는 새 상담원이 기기를 제어할 수 없습니다.",
+          cancelPending: "요청 취소를 처리하고 있습니다. 처리가 끝나면 상태를 새로고침해 주세요.",
+          stopPending: "기기 연결 종료를 처리하고 있습니다. 종료가 확인되면 상태를 새로고침해 주세요.",
+          hostStopPending:
+            "요청은 종료되었지만 기기 연결이 완전히 멈췄다는 확인을 기다리고 있습니다. 기기 종료가 확인될 때까지 새 요청을 시작할 수 없습니다.",
+          unknown: "상태를 새로고침해 최신 정보를 확인해 주세요.",
         },
         refresh: "상태 새로고침",
         refreshing: "새로고침 중…",
@@ -304,7 +319,6 @@ const COPY: Record<Lang, PortalCopy> = {
       },
       errors: {
         nameTooLong: "성함 또는 부서는 40자 이하로 입력해 주세요.",
-        agentCodeInvalid: "상담원 지원 코드는 숫자 6자리로 입력해 주세요. (예: 482917)",
         noteTooLong: "내용은 500자 이하로 적어주세요.",
       },
     },
@@ -364,7 +378,7 @@ const COPY: Record<Lang, PortalCopy> = {
     footer: {
       rights: `${BRAND_NAME} 고객지원 포털`,
       privacy: "미리보기 화면에서는 입력한 내용이 전송·저장되지 않습니다.",
-      privacyEnabled: "입력한 이름과 내용은 접수 요청에만 사용되며, 이 탭에는 접수 키만 남습니다.",
+      privacyEnabled: "입력한 이름과 내용은 접수 요청에만 사용되며, 접수 현황은 이 탭에서만 확인할 수 있습니다.",
       clientLink: "고객 클라이언트",
     },
   },
@@ -383,7 +397,7 @@ const COPY: Record<Lang, PortalCopy> = {
       title: "What can we help you with?",
       lead: "Find remote support request steps, the support process, frequently asked questions, and customer app downloads in one place. This is a preview: the intake server isn't connected yet, so anything you enter isn't sent or saved.",
       enabledEyebrow: `${BRAND_NAME} Support · intake server connected`,
-      enabledLead: "Find remote support request steps, the support process, frequently asked questions, and customer app downloads in one place. After you send a request, you can check your ticket number and status in this tab. Nobody can control your device until an agent starts a session with your consent.",
+      enabledLead: "Find remote support request steps, the support process, frequently asked questions, and customer app downloads in one place. After you send a request, you can check its progress in this tab. Nobody can control your device until an agent requests a connection and you allow it.",
     },
     topics: {
       step: "01",
@@ -431,8 +445,6 @@ const COPY: Record<Lang, PortalCopy> = {
       intro: "All fields are optional. Add only the details you're comfortable sharing.",
       nameLabel: "Name or team",
       namePlaceholder: "e.g. Alex Kim / Operations (optional)",
-      agentCodeLabel: "Agent support code (6 digits, optional)",
-      agentCodePlaceholder: "6-digit number (e.g. 482917)",
       noteLabel: "What do you need help with?",
       notePlaceholder: "Describe the symptoms and what you see on screen. (optional, up to 500 characters)",
       submit: "Send support request",
@@ -443,8 +455,9 @@ const COPY: Record<Lang, PortalCopy> = {
         "The intake server (customer request creation API) isn't connected yet, so submitting won't send or store anything. Your details stay only in this tab's memory for a retry.",
       unavailableTitle: "The intake server isn't connected yet",
       unavailableBody:
-        "Your details passed validation, but nothing was sent or filed. No ticket number was issued; your text stays only in this tab's memory for a retry and disappears when you leave this page.",
-      enabledIntro: "All fields are optional. Your ticket number and status are shown only in this tab, so keep it open after submitting.",
+        "Your details passed validation, but nothing was sent or filed. Your text stays only in this tab's memory for a retry and disappears when you leave this page.",
+      enabledIntro:
+        "All fields are optional. After you submit, progress is shown only in this tab, so keep it open. Screen sharing and device control start only after you explicitly allow them.",
       submitting: "Sending…",
       retrySubmit: "Retry the same request",
       flowErrors: {
@@ -460,8 +473,9 @@ const COPY: Record<Lang, PortalCopy> = {
       },
       receipt: {
         title: "Ticket status",
-        ticketIdLabel: "Ticket number",
         stateLabel: "Status",
+        hostStateLabel: "Device connection",
+        hostConnected: "Connected",
         topicLabel: "Selected topic",
         createdLabel: "Filed at",
         expiresLabel: "Expires at",
@@ -473,23 +487,36 @@ const COPY: Record<Lang, PortalCopy> = {
           enablePrivacyScreen: "Privacy screen",
         },
         permissionOff: "Not allowed",
-        noPermissions: "You haven't allowed anything yet. By default, no permissions are granted.",
-        noAccessNote: "A ticket alone never grants remote access to your device. Only the items you consent to apply when an agent starts the session.",
+        noPermissions: "You haven't allowed anything yet. By default no permissions are granted; only what you explicitly allow applies.",
+        noAccessNote:
+          "A request alone never grants remote control automatically. Only the items you explicitly allow when an agent requests a connection apply, and a new consent is required after an agent change.",
         states: {
           waiting: "Waiting",
           assigned: "Agent assigned",
-          active: "Session active",
+          active: "Handling request",
           cancelled: "Cancelled",
           closed: "Closed",
           expired: "Expired",
+          consentPending: "Waiting for new consent",
+          cancelPending: "Cancelling request",
+          stopPending: "Stopping connection",
+          hostStopPending: "Waiting for device stop confirmation",
+          unknown: "Status needs review",
         },
         hints: {
           waiting: "Waiting for an agent to be assigned. You can refresh the status on this screen.",
-          assigned: "An agent has been assigned. Review the allowed items when the session starts.",
-          active: "A session is in progress. Only the permissions you allowed are shared with the agent.",
+          assigned: "An agent has been assigned. When they request a connection, review and allow each item yourself.",
+          active: "An agent is handling your request. Screen sharing and device control apply only to the permissions you allow.",
           cancelled: "This request was cancelled. You can start a new request.",
           closed: "This request was closed. You can start a new request.",
           expired: "This request expired. You can start a new request.",
+          consentPending:
+            "The agent changed, so a new consent is needed. Review the permissions you want to allow again. The new agent can't control your device until you consent.",
+          cancelPending: "Cancelling your request. Refresh the status once processing finishes.",
+          stopPending: "Stopping the device connection. Refresh the status to confirm once it has stopped.",
+          hostStopPending:
+            "The request has ended, but we're still waiting for the device connection to confirm it stopped. You can't start a new request until the stop is confirmed.",
+          unknown: "Refresh the status to check the latest update.",
         },
         refresh: "Refresh status",
         refreshing: "Refreshing…",
@@ -502,7 +529,6 @@ const COPY: Record<Lang, PortalCopy> = {
       },
       errors: {
         nameTooLong: "Keep your name or team at 40 characters or fewer.",
-        agentCodeInvalid: "Enter the agent support code as 6 digits (e.g. 482917).",
         noteTooLong: "Keep your message at 500 characters or fewer.",
       },
     },
@@ -562,7 +588,7 @@ const COPY: Record<Lang, PortalCopy> = {
     footer: {
       rights: `${BRAND_NAME} Support Portal`,
       privacy: "In this preview, nothing you enter is sent or stored.",
-      privacyEnabled: "Your name and message are used only for this request; only the ticket key stays in this tab.",
+      privacyEnabled: "Your name and message are used only for this request, and the request status is shown only in this tab.",
       clientLink: "Customer client",
     },
   },
@@ -610,7 +636,7 @@ const SUPPORT_INFO: Record<Lang, SupportInfoCopy> = {
     panel: {
       title: "고객지원 한눈에 보기",
       facts: [
-        { label: "온라인 접수", value: "24시간 접수 · 진행 중인 요청은 24시간 보관" },
+        { label: "온라인 접수", value: "24시간 접수 · 접수된 요청은 24시간 보관" },
         { label: "지원 절차", value: "도움 유형 선택 → 요청 작성 → 상담원 연결" },
         { label: "권한 보호", value: "상담을 시작할 때 내가 허용한 권한만 적용" },
         { label: "요청 확인", value: "도움 유형과 요청 내용으로 상담원이 확인" },
@@ -638,21 +664,21 @@ const SUPPORT_INFO: Record<Lang, SupportInfoCopy> = {
         {
           step: "02",
           title: "요청 내용 작성",
-          detail: "성함 또는 부서, 상담원 지원 코드 6자리, 증상을 적고 지원 요청을 보냅니다.",
+          detail: "성함 또는 부서와 증상을 적고 지원 요청을 보냅니다.",
         },
         {
           step: "03",
           title: "접수 현황 확인",
-          detail: "접수 번호와 대기·배정·진행 상태를 이 탭에서 확인하고, 필요하면 요청을 취소하거나 새로고침합니다.",
+          detail: "대기·배정·처리 상태를 이 탭에서 확인하고, 필요하면 요청을 취소하거나 새로고침합니다.",
         },
         {
           step: "04",
           title: "권한 확인 후 연결",
-          detail: "상담원이 연결되면 허용한 항목만 공유됩니다. 화면 보기, 마우스·키보드 조작, 파일·클립보드, 프라이버시 가림을 직접 고릅니다.",
+          detail: "상담원이 연결을 요청하면 내가 직접 허용한 항목만 공유됩니다. 화면 보기, 마우스·키보드 조작, 파일·클립보드, 프라이버시 가림을 직접 고릅니다.",
         },
       ],
       note:
-        "요청 접수 정보는 이 탭에만 남으므로 접수 후에는 탭을 닫지 마세요. 비밀번호나 인증 코드는 상담원에게 알려줄 필요가 없습니다.",
+        "요청 현황은 이 탭에만 남으므로 접수 후에는 탭을 닫지 마세요. 비밀번호나 인증 코드는 상담원에게 알려줄 필요가 없습니다.",
     },
     faq: {
       eyebrow: "도움말",
@@ -662,27 +688,25 @@ const SUPPORT_INFO: Record<Lang, SupportInfoCopy> = {
         {
           question: "원격지원 요청은 어떻게 보내나요?",
           answer:
-            "도움 유형을 고른 뒤 요청 양식에 선택 항목을 적고 지원 요청 보내기를 누르세요. 접수되면 접수 번호와 진행 상태가 이 탭에 표시됩니다.",
+            "도움 유형을 고른 뒤 요청 양식에 선택 항목을 적고 지원 요청 보내기를 누르세요. 접수되면 진행 상태가 이 탭에 표시됩니다.",
         },
         {
-          question: "상담원 지원 코드는 무엇인가요?",
+          question: "요청을 취소하거나 새로 시작하려면 어떻게 하나요?",
           answer:
-            "상담원에게 안내받은 6자리 숫자를 적는 선택 항목입니다. 모르면 비워 두어도 요청을 보낼 수 있습니다.",
+            "접수된 요청은 요청 취소를 누르고, 취소·종료·만료된 요청은 새 요청 시작으로 다시 접수할 수 있습니다.",
         },
         {
           question: "내 화면은 언제 볼 수 있나요?",
           answer:
-            "상담원이 상담을 시작하고 내가 허용한 권한 범위에서만 화면이 공유됩니다. 요청만으로 제어 권한이 자동으로 생기지 않습니다.",
+            "상담원이 연결을 요청하고 내가 직접 허용한 권한 범위에서만 화면이 공유됩니다. 요청만으로 제어 권한이 자동으로 생기지 않습니다.",
         },
         {
           question: "상담원은 내 요청을 어떻게 확인하나요?",
-          answer:
-            "선택한 도움 유형과 요청 내용, 허용한 권한을 보고 확인합니다. 별도 번호를 외워 불러줄 필요가 없습니다.",
+          answer: "선택한 도움 유형과 요청 내용, 내가 허용한 권한을 보고 확인합니다.",
         },
         {
           question: "요청은 얼마나 유지되나요?",
-          answer:
-            "진행 중인 요청은 접수 시점부터 24시간 동안 보관되며, 만료되면 새 요청을 시작할 수 있습니다.",
+          answer: "접수된 요청은 접수 시점부터 24시간 동안 보관되며, 만료되면 새 요청을 시작할 수 있습니다.",
         },
         {
           question: "고객용 앱은 어디서 받나요?",
@@ -703,7 +727,7 @@ const SUPPORT_INFO: Record<Lang, SupportInfoCopy> = {
     panel: {
       title: "Support at a glance",
       facts: [
-        { label: "Online intake", value: "Open 24/7 · active requests kept for 24 hours" },
+        { label: "Online intake", value: "Open 24/7 · submitted requests kept for 24 hours" },
         { label: "Support flow", value: "Pick a topic → write a request → connect with an agent" },
         { label: "Permission safety", value: "An agent controls only the permissions you allow" },
         { label: "Request review", value: "Agents review your topic and request details" },
@@ -731,21 +755,21 @@ const SUPPORT_INFO: Record<Lang, SupportInfoCopy> = {
         {
           step: "02",
           title: "Describe the request",
-          detail: "Add your name or team, an optional 6-digit agent support code, and what you see, then send the request.",
+          detail: "Add your name or team and what you see, then send the request.",
         },
         {
           step: "03",
-          title: "Track the ticket",
-          detail: "Check the ticket number and waiting, assigned, or active state in this tab. Refresh the status or cancel the request when needed.",
+          title: "Track the request",
+          detail: "Check waiting, assigned, or handling status in this tab. Refresh the status or cancel the request when needed.",
         },
         {
           step: "04",
           title: "Review permissions",
-          detail: "Only the permissions you allow are shared when an agent connects: screen view, mouse & keyboard control, files & clipboard, and privacy screen.",
+          detail: "Only the permissions you explicitly allow are shared when an agent requests a connection: screen view, mouse & keyboard control, files & clipboard, and privacy screen.",
         },
       ],
       note:
-        "Ticket details live only in this tab, so keep it open after submitting. Never share your password or sign-in codes with an agent.",
+        "Request details live only in this tab, so keep it open after submitting. Never share your password or sign-in codes with an agent.",
     },
     faq: {
       eyebrow: "Help",
@@ -755,27 +779,25 @@ const SUPPORT_INFO: Record<Lang, SupportInfoCopy> = {
         {
           question: "How do I send a remote support request?",
           answer:
-            "Choose a help topic, fill in the optional request fields, and select Send support request. Your ticket number and status appear in this tab after intake.",
+            "Choose a help topic, fill in the optional request fields, and select Send support request. Your progress status appears in this tab after intake.",
         },
         {
-          question: "What is the agent support code?",
+          question: "How do I cancel or start a new request?",
           answer:
-            "It is an optional 6-digit number given to you by an agent. Leave it blank if you don't have one; you can still send the request.",
+            "Use Cancel request for a submitted request. Once it is cancelled, closed, or expired, use Start a new request.",
         },
         {
           question: "When can an agent see my screen?",
           answer:
-            "Only when an agent starts a session and only within the permissions you allowed. Sending a request does not grant control automatically.",
+            "Only when an agent requests a connection and you explicitly allow it, within those permissions. Sending a request does not grant control automatically.",
         },
         {
           question: "How does an agent review my request?",
-          answer:
-            "An agent reviews the help topic you chose, your request details, and the permissions you allowed. There is no number to memorize or read aloud.",
+          answer: "An agent reviews the help topic you chose, your request details, and the permissions you allowed.",
         },
         {
           question: "How long is a request kept?",
-          answer:
-            "An active request is kept for 24 hours from intake. Once it expires, you can start a new request.",
+          answer: "A submitted request is kept for 24 hours from intake. Once it expires, you can start a new request.",
         },
         {
           question: "Where do I download the customer app?",
@@ -789,13 +811,12 @@ const SUPPORT_INFO: Record<Lang, SupportInfoCopy> = {
 
 interface FormValues {
   name: string;
-  agentCode: string;
   note: string;
 }
 
 type FieldErrors = Partial<Record<FieldKey, ErrorCode>>;
 
-const EMPTY_VALUES: FormValues = { name: "", agentCode: "", note: "" };
+const EMPTY_VALUES: FormValues = { name: "", note: "" };
 
 function detectInitialLanguage(): Lang {
   try {
@@ -837,10 +858,8 @@ function detectArchitecture(): ReleaseArch {
 function validateRequest(values: FormValues): FieldErrors {
   const errors: FieldErrors = {};
   const name = values.name.trim();
-  const agentCode = values.agentCode.trim();
   const note = values.note.trim();
   if (name.length > MAX_NAME) errors.name = "nameTooLong";
-  if (agentCode.length > 0 && !AGENT_CODE_PATTERN.test(agentCode)) errors.agentCode = "agentCodeInvalid";
   if (note.length > MAX_NOTE) errors.note = "noteTooLong";
   return errors;
 }
@@ -852,18 +871,131 @@ const PERMISSION_ORDER: readonly PermissionKey[] = [
   "enablePrivacyScreen",
 ];
 
-function classifyTicketError(error: unknown): { kind: FlowErrorKind; agentCode?: boolean } {
-  if (error instanceof SupportTicketError) {
-    if (error.uncertain || error.code === "network") return { kind: "network" };
-    if (error.status === 400 || error.status === 422) {
-      return { kind: "invalid", agentCode: /agent/i.test(error.code) };
-    }
-    if (error.status === 404 || error.status === 410) return { kind: "missing" };
-    if (error.status === 409) return { kind: "conflict" };
-    if (error.status === 429) return { kind: "limited" };
-    return { kind: "generic" };
+function hasLivePermissionGrant(record: Ticket | null, nowMs: number): boolean {
+  if (!record) return false;
+  if (record.consentState !== "granted") return false;
+  if (typeof record.ownerId !== "string" || record.ownerId.length === 0) return false;
+  if (TERMINAL_STATES.includes(record.state)) return false;
+  if (!Number.isFinite(record.expiresAt) || record.expiresAt <= nowMs) return false;
+  if (
+    typeof record.codeExpiresAt !== "number" ||
+    !Number.isFinite(record.codeExpiresAt) ||
+    record.codeExpiresAt <= nowMs
+  ) {
+    return false;
   }
-  return { kind: "generic" };
+  return true;
+}
+
+function isHostStoppedConfirmation(record: Ticket): boolean {
+  if (TERMINAL_STATES.includes(record.state) && record.hostState === "stopped") return true;
+  // A revoked active session can report stopped while the ticket is still assigned.
+  return record.hostState === "stopped";
+}
+
+function classifyTicketError(error: unknown): FlowErrorKind {
+  if (error instanceof SupportTicketError) {
+    if (error.uncertain || error.code === "network") return "network";
+    if (error.status === 400 || error.status === 422) return "invalid";
+    if (error.status === 404 || error.status === 410) return "missing";
+    if (error.status === 409) return "conflict";
+    if (error.status === 429) return "limited";
+    return "generic";
+  }
+  return "generic";
+}
+
+interface ReceiptMetadata {
+  hostState?: string;
+  consentState?: string;
+  transferState?: string;
+  stopState?: string;
+  cancelState?: string;
+  consentPending?: boolean;
+  awaitingConsent?: boolean;
+  needsConsent?: boolean;
+  requiresConsent?: boolean;
+  transferPending?: boolean;
+  cancelPending?: boolean;
+  cancelling?: boolean;
+  canceling?: boolean;
+  cancelRequested?: boolean;
+  stopPending?: boolean;
+  stopping?: boolean;
+  stopRequested?: boolean;
+}
+
+function receiptMetadata(record: Ticket): ReceiptMetadata {
+  return record as Ticket & ReceiptMetadata;
+}
+
+function requestIdentityOf(record: Ticket | null): string | null {
+  return record ? record.id : null;
+}
+
+function normalizeReceiptToken(value: unknown): string {
+  return typeof value === "string" ? value.replace(/[\s_-]+/g, "").toLowerCase() : "";
+}
+
+function isReceiptCancelPending(meta: ReceiptMetadata, state: string): boolean {
+  const cancelPattern = /^(cancel(pending|requested)|(pending|requested)cancel|cancell?ing)$/;
+  const cancelState = normalizeReceiptToken(meta.cancelState);
+  return (
+    meta.cancelPending === true ||
+    meta.cancelling === true ||
+    meta.canceling === true ||
+    meta.cancelRequested === true ||
+    cancelPattern.test(state) ||
+    cancelPattern.test(cancelState) ||
+    /^(pending|requested|awaiting)$/.test(cancelState)
+  );
+}
+
+function isReceiptStopPending(meta: ReceiptMetadata, state: string): boolean {
+  const stopPattern = /^(stop(pending|requested)|(pending|requested)stop|stopping)$/;
+  return (
+    meta.stopPending === true ||
+    meta.stopping === true ||
+    meta.stopRequested === true ||
+    stopPattern.test(state) ||
+    stopPattern.test(normalizeReceiptToken(meta.stopState)) ||
+    stopPattern.test(normalizeReceiptToken(meta.hostState))
+  );
+}
+
+function isReceiptConsentPending(meta: ReceiptMetadata, state: string): boolean {
+  const consentPattern =
+    /^((awaiting|pending|required|need|needs|needed|requested)consent|consent(awaiting|pending|required|needed|requested))$/;
+  const transferPattern =
+    /^(transfer|transferring|transferred|transferpending|pendingtransfer|transferawaiting|awaitingtransfer|transferrequired|requiredtransfer|transferconsent|consenttransfer)$/;
+  const consentState = normalizeReceiptToken(meta.consentState);
+  const transferState = normalizeReceiptToken(meta.transferState);
+  const hostState = normalizeReceiptToken(meta.hostState);
+  return (
+    meta.consentPending === true ||
+    meta.awaitingConsent === true ||
+    meta.needsConsent === true ||
+    meta.requiresConsent === true ||
+    meta.transferPending === true ||
+    consentPattern.test(state) ||
+    transferPattern.test(state) ||
+    consentPattern.test(hostState) ||
+    transferPattern.test(hostState) ||
+    transferPattern.test(transferState) ||
+    /^(pending|required|awaiting|waiting|needed|requested|consentpending|pendingconsent)$/.test(consentState)
+  );
+}
+
+function resolveReceiptState(record: Ticket, meta: ReceiptMetadata): string {
+  const state = normalizeReceiptToken(record.state);
+  if (isTicketHostStopPending(record)) return "hostStopPending";
+  if (state === "cancelled" || state === "canceled") return "cancelled";
+  if (state === "closed" || state === "expired") return state;
+  if (isReceiptCancelPending(meta, state)) return "cancelPending";
+  if (isReceiptStopPending(meta, state)) return "stopPending";
+  if (isReceiptConsentPending(meta, state)) return "consentPending";
+  if (state === "waiting" || state === "assigned" || state === "active") return state;
+  return "unknown";
 }
 
 function isoOrUndefined(epochMs: number): string | undefined {
@@ -1015,57 +1147,267 @@ export function SupportPortal({ handoff, onCustomer, releaseCatalog = null }: Su
   const [busy, setBusy] = useState<BusyAction>("none");
   const [flowError, setFlowError] = useState<FlowErrorKind | null>(null);
   const [notice, setNotice] = useState<NoticeKind | null>(null);
+  const [gated, setGated] = useState(false);
+  const [permissionNow, setPermissionNow] = useState(() => Date.now());
   const busyRef = useRef(false);
+  const pinnedRef = useRef<{ key: string; requestIdentity: string } | null>(null);
+  const pendingStopRef = useRef<{ key: string; requestIdentity: string } | null>(null);
+  const generationRef = useRef(0);
+  const gateRef = useRef(false);
   const nameRef = useRef<HTMLInputElement>(null);
-  const agentCodeRef = useRef<HTMLInputElement>(null);
   const noteRef = useRef<HTMLTextAreaElement>(null);
 
   const copy = COPY[lang];
   const topic = copy.topics.items[fruit];
   const noteLength = values.note.length;
   const noteOver = noteLength > MAX_NOTE;
-  const isDirty = values.name !== "" || values.agentCode !== "" || values.note !== "";
+  const isDirty = values.name !== "" || values.note !== "";
   const serviceEnabled = service === "enabled";
   const isTerminal = ticketRecord !== null && TERMINAL_STATES.includes(ticketRecord.state);
   const isBusy = busy !== "none";
+  const receiptMeta = ticketRecord ? receiptMetadata(ticketRecord) : null;
+  const liveNow = Math.max(permissionNow, Date.now());
+
+  const hasPendingStop = (key: string | null, identity?: string | null): boolean => {
+    if (!key) return false;
+    const pending = pendingStopRef.current;
+    if (pending && pending.key === key) {
+      if (identity === undefined) return true;
+      if (pending.requestIdentity === identity) return true;
+    }
+    const storedId = readHostStopId(key);
+    if (storedId === null) return false;
+    if (identity === undefined) return true;
+    return storedId === identity;
+  };
+
+  const forgetPendingFor = (key: string) => {
+    const pending = pendingStopRef.current;
+    if (pending && pending.key === key) {
+      forgetHostStop(key, pending.requestIdentity);
+      pendingStopRef.current = null;
+    }
+    const storedId = readHostStopId(key);
+    if (storedId !== null) {
+      forgetHostStop(key, storedId);
+    }
+  };
+
+  const currentPrivateKey = readTicketKey();
+  const visibleIdentity = ticketRecord ? requestIdentityOf(ticketRecord) : null;
+  const pinnedTicket = pinnedRef.current;
+  const retainedPending =
+    (ticketRecord !== null &&
+      (ticketRecord.hostState === "stopping" || ticketRecord.hostState === "failed")) ||
+    (ticketRecord !== null &&
+      currentPrivateKey !== null &&
+      visibleIdentity !== null &&
+      pinnedTicket !== null &&
+      pinnedTicket.key === currentPrivateKey &&
+      pinnedTicket.requestIdentity === visibleIdentity &&
+      hasPendingStop(currentPrivateKey, visibleIdentity));
+  const hostStopPending =
+    ticketRecord !== null && (isTicketHostStopPending(ticketRecord) || retainedPending);
+  const receiptStatus =
+    ticketRecord && receiptMeta
+      ? retainedPending
+        ? isTerminal
+          ? "hostStopPending"
+          : "stopPending"
+        : resolveReceiptState(ticketRecord, receiptMeta)
+      : "";
+  const receiptStateLabel =
+    ticketRecord && retainedPending && !isTerminal
+      ? copy.request.receipt.states[ticketRecord.state]
+      : receiptStatus
+        ? copy.request.receipt.states[receiptStatus]
+        : "";
+  const receiptHint = receiptStatus ? copy.request.receipt.hints[receiptStatus] : "";
+  const hostConnected = receiptMeta?.hostState === "connected";
+  const permissionsAllowed = ticketRecord !== null && hasLivePermissionGrant(ticketRecord, liveNow);
+  const hasAllowedPermission =
+    ticketRecord !== null &&
+    permissionsAllowed &&
+    PERMISSION_ORDER.some((permission) => ticketRecord.permissions[permission] === true);
+
+  const setGate = (next: boolean) => {
+    gateRef.current = next;
+    setGated(next);
+  };
+
+  // Records pending host-stop evidence only while the request is visible and
+  // still bound to this key, and clears it only on a matching stopped confirmation.
+  const observeTicket = (key: string, record: Ticket) => {
+    const identity = requestIdentityOf(record) ?? "";
+    if (
+      isTicketHostStopPending(record) ||
+      record.hostState === "stopping" ||
+      record.hostState === "failed"
+    ) {
+      pendingStopRef.current = { key, requestIdentity: identity };
+      rememberHostStop(key, identity);
+      return;
+    }
+    const storedId = readHostStopId(key);
+    const current =
+      pendingStopRef.current &&
+      pendingStopRef.current.key === key &&
+      pendingStopRef.current.requestIdentity === identity
+        ? pendingStopRef.current
+        : storedId !== null && storedId === identity
+          ? { key, requestIdentity: storedId }
+          : pendingStopRef.current;
+    if (
+      current &&
+      current.key === key &&
+      current.requestIdentity === identity &&
+      isHostStoppedConfirmation(record)
+    ) {
+      pendingStopRef.current = null;
+      forgetHostStop(key, identity);
+    }
+  };
+
+  useEffect(() => {
+    if (!serviceEnabled || !ticketRecord) return;
+    const record = ticketRecord;
+    const now = Date.now();
+    const deadlines = [record.expiresAt, record.codeExpiresAt].filter(
+      (deadline): deadline is number =>
+        typeof deadline === "number" && Number.isFinite(deadline) && deadline > now,
+    );
+    if (deadlines.length === 0) return;
+    const nextDeadline = Math.min(...deadlines);
+    const timer = window.setTimeout(
+      () => setPermissionNow(Math.max(Date.now(), nextDeadline)),
+      Math.max(nextDeadline - now + 1, 1),
+    );
+    return () => window.clearTimeout(timer);
+  }, [serviceEnabled, ticketRecord]);
+
+  // Reloads the ticket for whichever key is currently persistent in this tab.
+  // Used after a persisted pageshow so stale cached state is never mutated.
+  const restoreCurrentKey = async (gen: number) => {
+    if (busyRef.current || generationRef.current !== gen) return;
+    const key = readTicketKey();
+    if (!key) {
+      if (generationRef.current !== gen) return;
+      const pending = pendingStopRef.current;
+      if (pending) forgetPendingFor(pending.key);
+      const pinned = pinnedRef.current;
+      if (pinned) forgetPendingFor(pinned.key);
+      pendingStopRef.current = null;
+      pinnedRef.current = null;
+      setTicketRecord(null);
+      setFlowError(null);
+      setNotice(null);
+      setGate(false);
+      return;
+    }
+    busyRef.current = true;
+    setBusy("refresh");
+    setFlowError(null);
+    setNotice(null);
+    try {
+      const restored = await sendTicket({ action: "status", key });
+      if (generationRef.current !== gen) return;
+      if (readTicketKey() !== key) {
+        setFlowError("restore");
+        return;
+      }
+      observeTicket(key, restored);
+      pinnedRef.current = { key, requestIdentity: requestIdentityOf(restored) ?? "" };
+      setTicketRecord(restored);
+      setFlowError(null);
+      setNotice("restored");
+      setGate(false);
+    } catch (error) {
+      if (generationRef.current !== gen) return;
+      if (readTicketKey() !== key) {
+        setFlowError("restore");
+        return;
+      }
+      const classified = classifyTicketError(error);
+      if (classified === "missing" && !hasPendingStop(key)) {
+        // The current key is verified above and no host stop is pending, so dropping it is safe.
+        clearTicketKey();
+        forgetPendingFor(key);
+        pinnedRef.current = null;
+        setTicketRecord(null);
+        setFlowError(null);
+        setNotice(null);
+        setGate(false);
+      } else {
+        // Pending host-stop evidence or a transient/unsupported error: keep the key,
+        // keep stale private data hidden, and require an explicit successful retry.
+        setTicketRecord(null);
+        setFlowError("restore");
+        setGate(true);
+      }
+    } finally {
+      if (generationRef.current === gen) {
+        busyRef.current = false;
+        setBusy("none");
+      }
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
+    const gen = generationRef.current;
     const probe = async () => {
       const ok = await supportAvailable();
-      if (cancelled) return;
+      if (cancelled || generationRef.current !== gen) return;
       if (!ok) {
         setService("disabled");
         return;
       }
       setService("enabled");
       const key = readTicketKey();
-      if (!key) return;
+      if (!key || busyRef.current) return;
       busyRef.current = true;
       setBusy("refresh");
       try {
         const restored = await sendTicket({ action: "status", key });
-        if (cancelled) return;
+        if (cancelled || generationRef.current !== gen) return;
+        if (readTicketKey() !== key) return;
+        observeTicket(key, restored);
+        pinnedRef.current = { key, requestIdentity: requestIdentityOf(restored) ?? "" };
         setTicketRecord(restored);
         setNotice("restored");
         setFlowError(null);
+        setGate(false);
       } catch (error) {
-        if (cancelled) return;
+        if (cancelled || generationRef.current !== gen) return;
         const classified = classifyTicketError(error);
-        if (classified.kind === "missing") {
-          // The key no longer maps to a ticket for this site; drop it so the form starts clean.
+        if (readTicketKey() !== key) return;
+        if (classified === "missing" && !hasPendingStop(key)) {
+          // The key still matches this page and no host stop is pending; drop it so the form starts clean.
           clearTicketKey();
+          forgetPendingFor(key);
+          pinnedRef.current = null;
+          setTicketRecord(null);
+          setFlowError(null);
+          setNotice(null);
+          setGate(false);
         } else {
+          // Any retained key that could not be verified (transient error or pending 404)
+          // stays closed with stale private data hidden until an explicit retry succeeds.
+          setTicketRecord(null);
           setFlowError("restore");
+          setGate(true);
         }
       } finally {
-        busyRef.current = false;
-        if (!cancelled) setBusy("none");
+        if (!cancelled && generationRef.current === gen) {
+          busyRef.current = false;
+          setBusy("none");
+        }
       }
     };
     void probe();
     return () => {
       cancelled = true;
+      generationRef.current += 1;
     };
   }, []);
 
@@ -1082,19 +1424,37 @@ export function SupportPortal({ handoff, onCustomer, releaseCatalog = null }: Su
 
   useEffect(() => {
     // Private draft text lives only in memory: wipe it before the page can be cached or restored.
-    const clearPrivateDraft = () => {
-      flushSync(() => {
-        setValues(EMPTY_VALUES);
-        setErrors({});
-        setStatus("idle");
-        setClearedNotice(false);
-      });
+    const clearPrivateFields = () => {
+      setValues(EMPTY_VALUES);
+      setErrors({});
+      setStatus("idle");
+      setClearedNotice(false);
       if (nameRef.current) nameRef.current.value = "";
-      if (agentCodeRef.current) agentCodeRef.current.value = "";
       if (noteRef.current) noteRef.current.value = "";
     };
+    const clearPrivateDraft = () => {
+      generationRef.current += 1;
+      flushSync(() => {
+        clearPrivateFields();
+      });
+    };
     const handlePageShow = (event: PageTransitionEvent) => {
-      if (event.persisted) clearPrivateDraft();
+      if (!event.persisted) return;
+      const gen = generationRef.current + 1;
+      generationRef.current = gen;
+      busyRef.current = false;
+      pinnedRef.current = null;
+      gateRef.current = true;
+      flushSync(() => {
+        setBusy("none");
+        setFlowError(null);
+        setNotice(null);
+        setTicketRecord(null);
+        clearPrivateFields();
+        setGated(true);
+      });
+      // Reload the latest state for the current tab key before allowing mutations again.
+      void restoreCurrentKey(gen);
     };
     window.addEventListener("pagehide", clearPrivateDraft);
     window.addEventListener("pageshow", handlePageShow);
@@ -1159,7 +1519,6 @@ export function SupportPortal({ handoff, onCustomer, releaseCatalog = null }: Su
     if (firstInvalid) {
       setStatus("idle");
       if (firstInvalid === "name") nameRef.current?.focus();
-      else if (firstInvalid === "agentCode") agentCodeRef.current?.focus();
       else noteRef.current?.focus();
       return;
     }
@@ -1170,7 +1529,9 @@ export function SupportPortal({ handoff, onCustomer, releaseCatalog = null }: Su
       return;
     }
 
-    if (busyRef.current) return;
+    if (busyRef.current || gateRef.current) return;
+    const gen = generationRef.current;
+    let key: string | null = null;
     busyRef.current = true;
     setBusy("submit");
     setFlowError(null);
@@ -1179,102 +1540,206 @@ export function SupportPortal({ handoff, onCustomer, releaseCatalog = null }: Su
 
     try {
       // Persist the per-ticket key before sending so an uncertain failure can be retried safely.
-      const key = ensureTicketKey();
+      const createdKey = ensureTicketKey();
+      key = createdKey;
+      if (generationRef.current !== gen || gateRef.current || readTicketKey() !== createdKey) {
+        if (generationRef.current === gen) setFlowError("missing");
+        return;
+      }
       const created = await sendTicket({
         action: "create",
-        key,
+        key: createdKey,
         topic: fruit,
         name: values.name.trim(),
         note: values.note.trim(),
-        agentCode: values.agentCode.trim(),
       });
+      if (generationRef.current !== gen) return;
+      if (readTicketKey() !== createdKey) {
+        setFlowError("missing");
+        return;
+      }
+      // Pin the currently visible ticket to the key that created it.
+      pinnedRef.current = { key: createdKey, requestIdentity: requestIdentityOf(created) ?? "" };
+      observeTicket(createdKey, created);
       // The server now holds the ticket; drop the private draft text from page memory.
       setTicketRecord(created);
       setValues(EMPTY_VALUES);
       setErrors({});
     } catch (error) {
+      if (generationRef.current !== gen) return;
+      if (key !== null && readTicketKey() !== key) {
+        setFlowError("missing");
+        return;
+      }
       const classified = classifyTicketError(error);
-      if (classified.agentCode) {
-        setErrors((prev) => ({ ...prev, agentCode: "agentCodeInvalid" }));
-        setFlowError(null);
-        agentCodeRef.current?.focus();
-      } else {
-        setFlowError(classified.kind);
-        if (classified.kind === "network" || classified.kind === "limited" || classified.kind === "generic") {
-          setStatus("idle");
-        }
+      setFlowError(classified);
+      if (classified === "network" || classified === "limited" || classified === "generic") {
+        setStatus("idle");
       }
     } finally {
-      busyRef.current = false;
-      setBusy("none");
+      if (generationRef.current === gen) {
+        busyRef.current = false;
+        setBusy("none");
+      }
     }
   };
 
   const handleRefresh = async () => {
     if (busyRef.current) return;
+    if (gateRef.current) {
+      await restoreCurrentKey(generationRef.current);
+      return;
+    }
+    const pinned = pinnedRef.current;
     const key = readTicketKey();
-    if (!key) {
+    if (!pinned || !ticketRecord || key !== pinned.key || requestIdentityOf(ticketRecord) !== pinned.requestIdentity) {
       setFlowError("missing");
       return;
     }
+    const gen = generationRef.current;
+    const expectedId = pinned.requestIdentity;
     busyRef.current = true;
     setBusy("refresh");
     setFlowError(null);
     setNotice(null);
     try {
       const updated = await sendTicket({ action: "status", key });
+      if (generationRef.current !== gen) return;
+      if (readTicketKey() !== key) {
+        setFlowError("conflict");
+        return;
+      }
+      if (
+        requestIdentityOf(updated) !== expectedId ||
+        pinnedRef.current?.key !== key ||
+        pinnedRef.current?.requestIdentity !== expectedId
+      ) {
+        setFlowError("conflict");
+        return;
+      }
+      observeTicket(key, updated);
       setTicketRecord(updated);
       setNotice("refreshed");
     } catch (error) {
+      if (generationRef.current !== gen) return;
+      if (readTicketKey() !== key) {
+        setFlowError("conflict");
+        return;
+      }
       const classified = classifyTicketError(error);
-      if (classified.kind === "missing") {
+      const pendingThisRequest =
+        hasPendingStop(key, expectedId) ||
+        hasPendingStop(key) ||
+        (ticketRecord !== null && isTicketHostStopPending(ticketRecord)) ||
+        (ticketRecord !== null &&
+          (ticketRecord.hostState === "stopping" || ticketRecord.hostState === "failed"));
+      if (classified === "missing" && !pendingThisRequest) {
         clearTicketKey();
+        forgetPendingFor(key);
+        pinnedRef.current = null;
         setTicketRecord(null);
         setFlowError("missing");
+      } else if (pendingThisRequest) {
+        // Keep the key and stop evidence, but mask stale ticket data until an explicit retry succeeds.
+        setTicketRecord(null);
+        setGate(true);
+        setFlowError("refresh");
       } else {
         setFlowError("refresh");
       }
     } finally {
-      busyRef.current = false;
-      setBusy("none");
+      if (generationRef.current === gen) {
+        busyRef.current = false;
+        setBusy("none");
+      }
     }
   };
 
   const handleCancel = async () => {
-    if (busyRef.current) return;
+    if (busyRef.current || gateRef.current) return;
+    const pinned = pinnedRef.current;
     const key = readTicketKey();
-    if (!key) {
+    if (!pinned || !ticketRecord || key !== pinned.key || requestIdentityOf(ticketRecord) !== pinned.requestIdentity) {
       setFlowError("missing");
       return;
     }
+    const gen = generationRef.current;
+    const expectedId = pinned.requestIdentity;
     busyRef.current = true;
     setBusy("cancel");
     setFlowError(null);
     setNotice(null);
     try {
       const updated = await sendTicket({ action: "cancel", key });
+      if (generationRef.current !== gen) return;
+      if (readTicketKey() !== key) {
+        setFlowError("conflict");
+        return;
+      }
+      if (
+        requestIdentityOf(updated) !== expectedId ||
+        pinnedRef.current?.key !== key ||
+        pinnedRef.current?.requestIdentity !== expectedId
+      ) {
+        setFlowError("conflict");
+        return;
+      }
+      observeTicket(key, updated);
       setTicketRecord(updated);
       setNotice("cancelled");
     } catch (error) {
+      if (generationRef.current !== gen) return;
+      if (readTicketKey() !== key) {
+        setFlowError("conflict");
+        return;
+      }
       const classified = classifyTicketError(error);
-      if (classified.kind === "missing") {
+      const pendingThisRequest =
+        hasPendingStop(key, expectedId) ||
+        hasPendingStop(key) ||
+        (ticketRecord !== null && isTicketHostStopPending(ticketRecord)) ||
+        (ticketRecord !== null &&
+          (ticketRecord.hostState === "stopping" || ticketRecord.hostState === "failed"));
+      if (classified === "missing" && !pendingThisRequest) {
         clearTicketKey();
+        forgetPendingFor(key);
+        pinnedRef.current = null;
         setTicketRecord(null);
         setFlowError("missing");
-      } else if (classified.kind === "conflict") {
+      } else if (pendingThisRequest) {
+        // Keep the key and stop evidence, but mask stale ticket data until an explicit retry succeeds.
+        setTicketRecord(null);
+        setGate(true);
+        setFlowError(classified === "conflict" ? "conflict" : "cancel");
+      } else if (classified === "conflict") {
         setFlowError("conflict");
       } else {
         setFlowError("cancel");
       }
     } finally {
-      busyRef.current = false;
-      setBusy("none");
+      if (generationRef.current === gen) {
+        busyRef.current = false;
+        setBusy("none");
+      }
     }
   };
 
   const handleNewRequest = () => {
-    if (busyRef.current) return;
+    if (busyRef.current || gateRef.current) return;
+    if (!ticketRecord || !TERMINAL_STATES.includes(ticketRecord.state)) return;
+    if (isTicketHostStopPending(ticketRecord)) return;
+    if (ticketRecord.hostState === "stopping" || ticketRecord.hostState === "failed") return;
+    const pinned = pinnedRef.current;
+    if (!pinned || readTicketKey() !== pinned.key || requestIdentityOf(ticketRecord) !== pinned.requestIdentity) {
+      setFlowError("missing");
+      return;
+    }
+    if (hasPendingStop(pinned.key, pinned.requestIdentity)) return;
+    generationRef.current += 1;
     clearTicketKey();
+    forgetPendingFor(pinned.key);
+    pendingStopRef.current = null;
+    pinnedRef.current = null;
     setTicketRecord(null);
     setNotice(null);
     setFlowError(null);
@@ -1282,6 +1747,11 @@ export function SupportPortal({ handoff, onCustomer, releaseCatalog = null }: Su
     setErrors({});
     setStatus("idle");
     setClearedNotice(false);
+  };
+
+  const handleRetryReload = () => {
+    if (busyRef.current || !gateRef.current) return;
+    void restoreCurrentKey(generationRef.current);
   };
 
   const info = SUPPORT_INFO[lang];
@@ -1502,20 +1972,24 @@ export function SupportPortal({ handoff, onCustomer, releaseCatalog = null }: Su
                 <div className="rp-ticket-receipt" data-testid="support-ticket-receipt">
                   <div className="rp-form-head">
                     <h3>{copy.request.receipt.title}</h3>
-                    <p>{copy.request.receipt.hints[ticketRecord.state]}</p>
+                    <p>{receiptHint}</p>
                   </div>
                   <dl
                     className="rp-ticket-facts"
                     style={{ display: "grid", gridTemplateColumns: "max-content 1fr", gap: "0.35rem 0.9rem" }}
                   >
-                    <dt>{copy.request.receipt.ticketIdLabel}</dt>
-                    <dd data-testid="support-ticket-id">
-                      <code>{ticketRecord.id}</code>
-                    </dd>
                     <dt>{copy.request.receipt.stateLabel}</dt>
                     <dd data-testid="support-ticket-state" data-state={ticketRecord.state}>
-                      <strong>{copy.request.receipt.states[ticketRecord.state]}</strong>
+                      <strong>{receiptStateLabel}</strong>
                     </dd>
+                    {hostConnected ? (
+                      <>
+                        <dt>{copy.request.receipt.hostStateLabel}</dt>
+                        <dd data-testid="support-host-state" data-state="connected">
+                          <strong>{copy.request.receipt.hostConnected}</strong>
+                        </dd>
+                      </>
+                    ) : null}
                     <dt>{copy.request.receipt.topicLabel}</dt>
                     <dd>{copy.topics.items[ticketRecord.topic as FruitId]?.name ?? ticketRecord.topic}</dd>
                     <dt>{copy.request.receipt.createdLabel}</dt>
@@ -1534,9 +2008,10 @@ export function SupportPortal({ handoff, onCustomer, releaseCatalog = null }: Su
 
                   <div className="rp-ticket-permissions" data-testid="support-ticket-permissions">
                     <h4>{copy.request.receipt.permissionsTitle}</h4>
+                    {!hasAllowedPermission ? <p>{copy.request.receipt.noPermissions}</p> : null}
                     <ul style={{ listStyle: "none", padding: 0, margin: "0.4rem 0", display: "grid", gap: "0.3rem" }}>
                       {PERMISSION_ORDER.map((permission) => {
-                        const allowed = ticketRecord.permissions[permission];
+                        const allowed = permissionsAllowed && ticketRecord.permissions[permission] === true;
                         return (
                           <li key={permission} data-testid={`support-permission-${permission}`} data-allowed={allowed}>
                             <span>{copy.request.receipt.permissionNames[permission]}</span>
@@ -1588,7 +2063,7 @@ export function SupportPortal({ handoff, onCustomer, releaseCatalog = null }: Su
                           type="button"
                           className="rp-btn rp-btn-secondary"
                           data-testid="new-ticket-btn"
-                          disabled={isBusy}
+                          disabled={isBusy || hostStopPending}
                           onClick={handleNewRequest}
                         >
                           <span>{copy.request.receipt.newRequest}</span>
@@ -1626,34 +2101,6 @@ export function SupportPortal({ handoff, onCustomer, releaseCatalog = null }: Su
                   {errors.name ? (
                     <p id="rp-name-error" className="rp-error" role="alert">
                       {copy.request.errors[errors.name]}
-                    </p>
-                  ) : null}
-                </div>
-
-                <div className="rp-field">
-                  <label className="rp-label" htmlFor="rp-agent-code">
-                    {copy.request.agentCodeLabel}
-                  </label>
-                  <input
-                    ref={agentCodeRef}
-                    id="rp-agent-code"
-                    name="agentCode"
-                    type="text"
-                    inputMode="numeric"
-                    maxLength={6}
-                    className="rp-input"
-                    data-testid="customer-agent-code-input"
-                    autoComplete="off"
-                    pattern="[0-9]*"
-                    value={values.agentCode}
-                    placeholder={copy.request.agentCodePlaceholder}
-                    aria-invalid={errors.agentCode ? true : undefined}
-                    aria-describedby={errors.agentCode ? "rp-agent-code-error" : undefined}
-                    onChange={(event) => updateField("agentCode", event.target.value)}
-                  />
-                  {errors.agentCode ? (
-                    <p id="rp-agent-code-error" className="rp-error" role="alert">
-                      {copy.request.errors[errors.agentCode]}
                     </p>
                   ) : null}
                 </div>
@@ -1717,7 +2164,7 @@ export function SupportPortal({ handoff, onCustomer, releaseCatalog = null }: Su
                     type="submit"
                     className="rp-btn rp-btn-primary"
                     data-testid="submit-customer-support-btn"
-                    disabled={busy === "submit"}
+                    disabled={busy === "submit" || gated}
                     aria-busy={busy === "submit" ? true : undefined}
                   >
                     <span>
@@ -1738,6 +2185,19 @@ export function SupportPortal({ handoff, onCustomer, releaseCatalog = null }: Su
                   >
                     <span>{copy.request.clearInputs}</span>
                   </button>
+                  {gated ? (
+                    <button
+                      type="button"
+                      className="rp-btn rp-btn-secondary"
+                      data-testid="reload-ticket-btn"
+                      disabled={isBusy}
+                      onClick={handleRetryReload}
+                    >
+                      <span>
+                        {busy === "refresh" ? copy.request.receipt.refreshing : copy.request.receipt.refresh}
+                      </span>
+                    </button>
+                  ) : null}
                 </div>
                 <p
                   className="rp-form-status"

@@ -45,6 +45,8 @@ type DirectoryResult =
   | { readonly kind: "unauthenticated" }
   | { readonly kind: "forbidden" }
   | { readonly kind: "conflict" }
+  | { readonly kind: "stale" }
+  | { readonly kind: "missing" }
   | { readonly kind: "invalid" }
   | { readonly kind: "error"; readonly status: number };
 
@@ -62,14 +64,27 @@ interface PendingAction {
   readonly sessionRevision: string | null;
 }
 
-const DATE_TIME_FORMATTER = new Intl.DateTimeFormat("ko-KR", {
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-  hour: "2-digit",
-  minute: "2-digit",
-  hour12: false,
-});
+type LoadError =
+  | { readonly kind: "conflict" }
+  | { readonly kind: "stale" }
+  | { readonly kind: "invalid" }
+  | { readonly kind: "status"; readonly status: number };
+
+type ActionError =
+  | { readonly kind: "revision" }
+  | { readonly kind: "conflict" }
+  | { readonly kind: "invalid" }
+  | { readonly kind: "missing" }
+  | { readonly kind: "unknownOutcome" }
+  | { readonly kind: "status"; readonly status: number };
+
+type Notice = "deleted" | "restored" | "expired";
+
+interface FocusIntent {
+  readonly kind: "counterpart";
+  readonly action: DirectoryAction;
+  readonly id: string;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -126,6 +141,20 @@ function parseDirectoryPayload(value: unknown): DirectoryPayload | null {
   return { items, audit };
 }
 
+async function readConflictCode(response: Response): Promise<string | null> {
+  try {
+    const text = await response.text();
+    if (text.trim() === "") return null;
+    const payload: unknown = JSON.parse(text);
+    if (!isRecord(payload)) return null;
+    if (typeof payload.code === "string") return payload.code;
+    if (typeof payload.error === "string") return payload.error;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 async function requestDirectory(request: DirectoryRequest): Promise<DirectoryResult> {
   const headers: Record<string, string> = {
     Accept: "application/json",
@@ -149,11 +178,19 @@ async function requestDirectory(request: DirectoryRequest): Promise<DirectoryRes
   try {
     const response = await fetch(TEAM_DIRECTORY_PATH, init);
 
-    // The endpoint is opt-in on the server; 404 means the feature is disabled.
-    if (response.status === 404) return { kind: "disabled" };
+    // The endpoint is opt-in on the server; only a GET 404 means the feature is
+    // disabled. A POST 404 means the target device is missing.
+    if (response.status === 404) {
+      return request.method === "GET" ? { kind: "disabled" } : { kind: "missing" };
+    }
     if (response.status === 401) return { kind: "unauthenticated" };
     if (response.status === 403) return { kind: "forbidden" };
-    if (response.status === 409) return { kind: "conflict" };
+    if (response.status === 409) {
+      const code = await readConflictCode(response);
+      return code === "stale-session" || code === "stale-scope"
+        ? { kind: "stale" }
+        : { kind: "conflict" };
+    }
     if (!response.ok) return { kind: "error", status: response.status };
 
     let payload: unknown;
@@ -169,21 +206,94 @@ async function requestDirectory(request: DirectoryRequest): Promise<DirectoryRes
   }
 }
 
-function describeStatus(status: number): string {
+function describeStatus(status: number, ko: boolean): string {
   if (status === 0) {
-    return "서버에 연결하지 못했습니다. 네트워크 상태를 확인한 뒤 다시 시도해 주세요.";
+    return ko
+      ? "서버에 연결하지 못했습니다. 네트워크 상태를 확인한 뒤 다시 시도해 주세요."
+      : "Could not reach the server. Check your network connection and try again.";
   }
-  if (status === 400) return "요청 형식이 올바르지 않습니다.";
+  if (status === 400) {
+    return ko ? "요청 형식이 올바르지 않습니다." : "The request was not valid.";
+  }
   if (status === 503) {
-    return "팀 디렉터리 서비스를 일시적으로 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.";
+    return ko
+      ? "팀 디렉터리 서비스를 일시적으로 사용할 수 없습니다. 잠시 후 다시 시도해 주세요."
+      : "The team directory service is temporarily unavailable. Try again shortly.";
   }
-  return `팀 디렉터리 요청을 처리하지 못했습니다. (HTTP ${status})`;
+  return ko
+    ? `팀 디렉터리 요청을 처리하지 못했습니다. (HTTP ${status})`
+    : `The team directory request failed. (HTTP ${status})`;
 }
 
-function formatEpoch(value: number): string {
+function describeLoadError(error: LoadError | null, ko: boolean): string {
+  if (error === null) {
+    return ko ? "팀 디렉터리를 불러오지 못했습니다." : "Could not load the team directory.";
+  }
+  if (error.kind === "status") return describeStatus(error.status, ko);
+  if (error.kind === "conflict") {
+    return ko
+      ? "다른 변경이 먼저 반영되었습니다. 목록을 다시 불러온 뒤 시도해 주세요."
+      : "Another change was applied first. Reload the list and try again.";
+  }
+  if (error.kind === "stale") {
+    return ko
+      ? "세션 또는 범위 정보가 변경되었습니다. 최신 목록을 확인하려면 다시 시도해 주세요."
+      : "Your session or scope changed. Try again to load the latest list.";
+  }
+  return ko
+    ? "팀 디렉터리 응답 형식이 올바르지 않습니다."
+    : "The team directory response was not in the expected format.";
+}
+
+function describeActionError(error: ActionError, ko: boolean): string {
+  switch (error.kind) {
+    case "revision":
+      return ko
+        ? "세션 정보를 확인할 수 없습니다. 다시 로그인한 뒤 시도해 주세요."
+        : "Your session could not be verified. Sign in again and try again.";
+    case "conflict":
+      return ko
+        ? "다른 변경이 먼저 반영되었습니다. 최신 목록을 다시 불러온 뒤 다시 시도해 주세요."
+        : "Another change was applied first. The list was refreshed; review it and try again.";
+    case "invalid":
+      return ko
+        ? "응답을 확인할 수 없습니다. 목록을 새로고침해 최신 상태를 확인해 주세요."
+        : "The response could not be verified. The list was refreshed; review the latest state.";
+    case "missing":
+      return ko
+        ? "디렉터리에서 기기를 찾을 수 없습니다. 목록을 다시 불러왔습니다."
+        : "The device could not be found in the directory. The list was refreshed.";
+    case "unknownOutcome":
+      return ko
+        ? "연결이 끊겨 변경 결과를 확인할 수 없습니다. 목록을 다시 불러오는 중이니 최신 상태를 확인한 뒤 다시 시도해 주세요."
+        : "The connection was lost before the change was confirmed, so the outcome is unknown. The list is being refreshed; check the latest state before trying again.";
+    case "status":
+      return describeStatus(error.status, ko);
+  }
+}
+
+function describeNotice(notice: Notice, ko: boolean): string {
+  if (notice === "deleted") {
+    return ko
+      ? "디렉터리 항목을 삭제했습니다. 기기와 등록 정보는 유지되며, 복원해도 팀 접근 권한은 자동으로 복원되지 않습니다."
+      : "Directory item deleted. The device and its registration are kept, and restoring it will not automatically restore team access.";
+  }
+  if (notice === "restored") {
+    return ko
+      ? "디렉터리 항목을 복원했습니다. 팀 접근 권한은 자동으로 복원되지 않으므로 필요하면 팀북에서 다시 공유해 주세요."
+      : "Directory item restored. Team access is not restored automatically, so share it again from Team Book if needed.";
+  }
+  return ko
+    ? "복구 기한이 지난 항목은 목록에서 제외했습니다."
+    : "Items past their recovery deadline were removed from the list.";
+}
+
+function formatEpoch(value: number, formatter: Intl.DateTimeFormat, ko: boolean): string {
   const date = new Date(value);
-  if (!Number.isFinite(value) || Number.isNaN(date.getTime())) return "시각 정보 없음";
-  return DATE_TIME_FORMATTER.format(date);
+  if (!Number.isFinite(value) || Number.isNaN(date.getTime())) {
+    return ko ? "시각 정보 없음" : "Time unavailable";
+  }
+  return formatter.format(date);
 }
 
 function epochToIso(value: number): string | undefined {
@@ -194,9 +304,13 @@ function epochToIso(value: number): string | undefined {
 export function TeamDirectory({
   session,
   sessionRevision,
+  ko = true,
+  onSessionLost,
 }: {
   session: ManagementSession;
   sessionRevision?: string;
+  ko?: boolean;
+  onSessionLost?: () => void;
 }) {
   const isAdmin = session.permissions.organization === true;
   const scopeRevision = session.scopeRevision;
@@ -211,19 +325,75 @@ export function TeamDirectory({
   const [audit, setAudit] = useState<readonly DirectoryAuditRow[]>([]);
   const [pending, setPending] = useState<PendingAction | null>(null);
   const [busy, setBusy] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<LoadError | null>(null);
+  const [actionError, setActionError] = useState<ActionError | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  const [focusIntent, setFocusIntent] = useState<FocusIntent | null>(null);
 
   const loadAbortRef = useRef<AbortController | null>(null);
   const actionAbortRef = useRef<AbortController | null>(null);
   const loadTokenRef = useRef(0);
   const actionTokenRef = useRef(0);
   const actionInFlightRef = useRef(false);
+  const scopeIdentityRef = useRef<string>("");
+  const pendingRef = useRef<PendingAction | null>(null);
+  const onSessionLostRef = useRef(onSessionLost);
+  onSessionLostRef.current = onSessionLost;
+  pendingRef.current = pending;
+
+  const buttonRefs = useRef(new Map<string, HTMLButtonElement>());
+  const buttonCallbacks = useRef(new Map<string, (element: HTMLButtonElement | null) => void>());
+  const headingRef = useRef<HTMLHeadingElement | null>(null);
+  const cancelButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  const dateFormatter = useMemo(
+    () =>
+      new Intl.DateTimeFormat(ko ? "ko-KR" : "en-US", {
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      }),
+    [ko],
+  );
+
+  const buttonRef = (key: string) => {
+    let callback = buttonCallbacks.current.get(key);
+    if (callback === undefined) {
+      callback = (element: HTMLButtonElement | null) => {
+        if (element !== null) buttonRefs.current.set(key, element);
+        else buttonRefs.current.delete(key);
+      };
+      buttonCallbacks.current.set(key, callback);
+    }
+    return callback;
+  };
+
+  const requestReload = (preserveFeedback: boolean) => {
+    if (!preserveFeedback) {
+      setActionError(null);
+      setNotice(null);
+    }
+    setRefreshKey(key => key + 1);
+  };
 
   useEffect(() => {
     // Any scope, login or permission change invalidates all in-flight work and
     // immediately hides data from the previous context.
+    const scopeIdentity = [
+      isAdmin,
+      organizationId,
+      principalId,
+      principalRole,
+      scopeRevision,
+      sessionRevision ?? "",
+    ].join("|");
+    const scopeChanged = scopeIdentityRef.current !== scopeIdentity;
+    scopeIdentityRef.current = scopeIdentity;
+
     loadTokenRef.current += 1;
     actionTokenRef.current += 1;
     loadAbortRef.current?.abort();
@@ -237,8 +407,11 @@ export function TeamDirectory({
     setPending(null);
     setBusy(false);
     setLoadError(null);
-    setActionError(null);
-    setNotice(null);
+    if (scopeChanged) {
+      setFocusIntent(null);
+      setActionError(null);
+      setNotice(null);
+    }
 
     if (!isAdmin) {
       setPhase("forbidden");
@@ -264,6 +437,7 @@ export function TeamDirectory({
         case "ok":
           setItems(result.data.items);
           setAudit(result.data.audit);
+          setNow(Date.now());
           setPhase("ready");
           return;
         case "disabled":
@@ -283,23 +457,45 @@ export function TeamDirectory({
           setPending(null);
           setBusy(false);
           setPhase(result.kind);
+          onSessionLostRef.current?.();
           return;
         case "conflict":
           setItems([]);
           setAudit([]);
-          setLoadError("다른 변경이 먼저 반영되었습니다. 목록을 다시 불러온 뒤 시도해 주세요.");
+          setLoadError({ kind: "conflict" });
+          setPhase("error");
+          return;
+        case "stale":
+          actionTokenRef.current += 1;
+          actionAbortRef.current?.abort();
+          actionAbortRef.current = null;
+          actionInFlightRef.current = false;
+          setItems([]);
+          setAudit([]);
+          setPending(null);
+          setBusy(false);
+          setLoadError({ kind: "stale" });
+          setActionError(null);
+          setNotice(null);
+          setPhase("error");
+          onSessionLostRef.current?.();
+          return;
+        case "missing":
+          setItems([]);
+          setAudit([]);
+          setLoadError({ kind: "status", status: 404 });
           setPhase("error");
           return;
         case "invalid":
           setItems([]);
           setAudit([]);
-          setLoadError("팀 디렉터리 응답 형식이 올바르지 않습니다.");
+          setLoadError({ kind: "invalid" });
           setPhase("error");
           return;
         case "error":
           setItems([]);
           setAudit([]);
-          setLoadError(describeStatus(result.status));
+          setLoadError({ kind: "status", status: result.status });
           setPhase("error");
           return;
       }
@@ -316,8 +512,77 @@ export function TeamDirectory({
     };
   }, [isAdmin, organizationId, principalId, principalRole, refreshKey, scopeRevision, sessionRevision]);
 
+  useEffect(() => {
+    // Drop deleted items as their recovery deadline passes. Schedule a single
+    // timeout for the nearest future deadline instead of polling.
+    if (phase !== "ready") return;
+    let earliest: number | null = null;
+    for (const item of items) {
+      if (!item.deleted || item.recoverUntil === null) continue;
+      if (item.recoverUntil <= now) continue;
+      if (earliest === null || item.recoverUntil < earliest) earliest = item.recoverUntil;
+    }
+    if (earliest === null) return;
+    const deadline = earliest;
+    const MAX_TIMEOUT = 2_147_483_647;
+    const delay = Math.min(Math.max(deadline - now, 0), MAX_TIMEOUT);
+    const timer = window.setTimeout(() => {
+      const current = Math.max(Date.now(), deadline);
+      setNow(current);
+      if (actionInFlightRef.current) return;
+      const activePending = pendingRef.current;
+      const pendingExpired =
+        activePending !== null &&
+        activePending.item.deleted &&
+        activePending.item.recoverUntil !== null &&
+        activePending.item.recoverUntil <= current;
+      if (activePending === null || pendingExpired) {
+        // A safe GET refresh keeps the server scope in sync after expiry.
+        requestReload(false);
+      }
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [items, now, phase]);
+
+  useEffect(() => {
+    if (pending === null || actionInFlightRef.current) return;
+    const deadline = pending.item.recoverUntil;
+    if (!pending.item.deleted || deadline === null || deadline > now) return;
+    setPending(null);
+    setFocusIntent({ kind: "counterpart", action: pending.action, id: pending.item.id });
+    const original = buttonRefs.current.get(`${pending.action}:${pending.item.id}`);
+    if (original !== undefined) original.focus();
+    else headingRef.current?.focus();
+  }, [now, pending]);
+
+  useEffect(() => {
+    if (pending === null || actionInFlightRef.current) return;
+    cancelButtonRef.current?.focus();
+  }, [pending]);
+
+  useEffect(() => {
+    if (focusIntent === null) return;
+    if (phase === "loading") return;
+    if (phase !== "ready") {
+      setFocusIntent(null);
+      headingRef.current?.focus();
+      return;
+    }
+    if (pending !== null || busy) return;
+    const counterpart: DirectoryAction = focusIntent.action === "delete" ? "restore" : "delete";
+    const target =
+      buttonRefs.current.get(`${counterpart}:${focusIntent.id}`) ??
+      buttonRefs.current.get(`${focusIntent.action}:${focusIntent.id}`) ??
+      headingRef.current;
+    target?.focus();
+    setFocusIntent(null);
+  }, [focusIntent, phase, pending, busy, items]);
+
   const activeItems = useMemo(() => items.filter(item => !item.deleted), [items]);
-  const deletedItems = useMemo(() => items.filter(item => item.deleted), [items]);
+  const deletedItems = useMemo(
+    () => items.filter(item => item.deleted && (item.recoverUntil === null || item.recoverUntil > now)),
+    [items, now],
+  );
 
   const beginAction = (action: DirectoryAction, item: DirectoryItem) => {
     if (actionInFlightRef.current || phase !== "ready") return;
@@ -328,17 +593,54 @@ export function TeamDirectory({
 
   const cancelPending = () => {
     if (actionInFlightRef.current) return;
+    const current = pending;
     setPending(null);
     setActionError(null);
+    if (current !== null) {
+      const original = buttonRefs.current.get(`${current.action}:${current.item.id}`);
+      if (original !== undefined) original.focus();
+      else headingRef.current?.focus();
+    }
   };
+
+  useEffect(() => {
+    if (pending === null) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (actionInFlightRef.current) return;
+      event.preventDefault();
+      cancelPending();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [pending]);
 
   const confirmPending = () => {
     if (pending === null || actionInFlightRef.current || phase !== "ready") return;
 
     const { action, item } = pending;
+    const clickNow = Date.now();
+    if (item.deleted && item.recoverUntil !== null && item.recoverUntil <= clickNow) {
+      // The recovery deadline passed while the confirmation was open. Never
+      // send a stale mutation: drop the item and reload safely via GET.
+      setNow(clickNow);
+      setPending(null);
+      setActionError(null);
+      setNotice("expired");
+      setFocusIntent({ kind: "counterpart", action, id: item.id });
+      setItems([]);
+      setAudit([]);
+      setPhase("loading");
+      requestReload(true);
+      return;
+    }
+
     if (!validSessionRevision(pending.sessionRevision)) {
       setPending(null);
-      setActionError("세션 정보를 확인할 수 없습니다. 다시 로그인한 뒤 시도해 주세요.");
+      setActionError({ kind: "revision" });
+      const original = buttonRefs.current.get(`${action}:${item.id}`);
+      if (original !== undefined) original.focus();
+      else headingRef.current?.focus();
       return;
     }
     const actionSessionRevision = pending.sessionRevision;
@@ -367,22 +669,34 @@ export function TeamDirectory({
         actionInFlightRef.current = false;
         setItems(result.data.items);
         setAudit(result.data.audit);
+        setNow(Date.now());
         setPending(null);
         setBusy(false);
         setPhase("ready");
-        setNotice(
-          action === "delete"
-            ? "디렉터리 항목을 삭제했습니다. 기기와 등록 정보는 유지되며, 복원해도 팀 접근 권한은 자동으로 복원되지 않습니다."
-            : "디렉터리 항목을 복원했습니다. 팀 접근 권한은 자동으로 복원되지 않으므로 필요하면 팀북에서 다시 공유해 주세요.",
-        );
+        setNotice(action === "delete" ? "deleted" : "restored");
+        setFocusIntent({ kind: "counterpart", action, id: item.id });
         return;
       }
 
-      if (
-        result.kind === "disabled" ||
-        result.kind === "unauthenticated" ||
-        result.kind === "forbidden"
-      ) {
+      if (result.kind === "stale") {
+        actionInFlightRef.current = false;
+        loadTokenRef.current += 1;
+        loadAbortRef.current?.abort();
+        loadAbortRef.current = null;
+        setItems([]);
+        setAudit([]);
+        setPending(null);
+        setBusy(false);
+        setLoadError({ kind: "stale" });
+        setActionError(null);
+        setNotice(null);
+        setFocusIntent({ kind: "counterpart", action, id: item.id });
+        setPhase("error");
+        onSessionLostRef.current?.();
+        return;
+      }
+
+      if (result.kind === "unauthenticated" || result.kind === "forbidden") {
         actionInFlightRef.current = false;
         loadTokenRef.current += 1;
         loadAbortRef.current?.abort();
@@ -394,38 +708,68 @@ export function TeamDirectory({
         setLoadError(null);
         setActionError(null);
         setNotice(null);
+        setFocusIntent({ kind: "counterpart", action, id: item.id });
         setPhase(result.kind);
+        onSessionLostRef.current?.();
+        return;
+      }
+
+      if (result.kind === "disabled") {
+        actionInFlightRef.current = false;
+        loadTokenRef.current += 1;
+        loadAbortRef.current?.abort();
+        loadAbortRef.current = null;
+        setItems([]);
+        setAudit([]);
+        setPending(null);
+        setBusy(false);
+        setLoadError(null);
+        setActionError(null);
+        setNotice(null);
+        setFocusIntent(null);
+        setPhase("disabled");
         return;
       }
 
       actionInFlightRef.current = false;
+      let error: ActionError;
+      if (result.kind === "error") {
+        error =
+          result.status === 0
+            ? { kind: "unknownOutcome" }
+            : { kind: "status", status: result.status };
+      } else if (result.kind === "missing") {
+        error = { kind: "missing" };
+      } else if (result.kind === "invalid") {
+        error = { kind: "invalid" };
+      } else {
+        error = { kind: "conflict" };
+      }
+      setPending(null);
       setBusy(false);
-
-      if (result.kind === "conflict") {
-        setPending(null);
-        setActionError("다른 변경이 먼저 반영되었습니다. 최신 목록을 다시 불러온 뒤 다시 시도해 주세요.");
-        return;
-      }
-      if (result.kind === "invalid") {
-        setPending(null);
-        setActionError("응답을 확인할 수 없습니다. 목록을 새로고침해 최신 상태를 확인해 주세요.");
-        return;
-      }
-      setActionError(describeStatus(result.status));
+      setLoadError(null);
+      setNotice(null);
+      setActionError(error);
+      // Clear stale payload and controls immediately, then reload via GET.
+      setItems([]);
+      setAudit([]);
+      setPhase("loading");
+      setFocusIntent({ kind: "counterpart", action, id: item.id });
+      requestReload(true);
     })();
   };
 
   const groups = [
     {
       key: "active",
-      title: "활성 항목",
-      empty: "활성 디렉터리 항목이 없습니다.",
+      title: ko ? "활성 항목" : "Active items",
+      empty: ko ? "활성 디렉터리 항목이 없습니다." : "No active directory items.",
       rows: activeItems,
     },
     {
       key: "deleted",
-      title: "최근 삭제된 항목",
-      empty: "최근 삭제된 디렉터리 항목이 없습니다.",
+      title: ko ? "최근 삭제된 항목" : "Recently deleted items",
+      empty: ko ? "최근 삭제된 디렉터리 항목이 없습니다." : "No recently deleted directory items.",
       rows: deletedItems,
     },
   ] as const;
@@ -437,49 +781,92 @@ export function TeamDirectory({
       aria-labelledby="team-directory-title"
     >
       <header className="team-directory__header">
-        <p className="team-directory__eyebrow">조직 워크스페이스</p>
-        <h2 id="team-directory-title" className="team-directory__title">
-          팀 디렉터리
+        <p className="team-directory__eyebrow">
+          {ko ? "조직 워크스페이스" : "Organization workspace"}
+        </p>
+        <h2
+          id="team-directory-title"
+          className="team-directory__title"
+          ref={headingRef}
+          tabIndex={-1}
+        >
+          {ko ? "팀 디렉터리" : "Team directory"}
         </h2>
         <p className="team-directory__description">
-          현재 바인딩된 기기의 디렉터리 항목을 관리합니다. 항목을 삭제해도 등록 정보와 기기는
-          삭제되지 않으며, 복원해도 팀 접근 권한은 자동으로 복원되지 않습니다.
+          {ko
+            ? "현재 바인딩된 기기의 디렉터리 항목을 관리합니다. 항목을 삭제해도 등록 정보와 기기는 삭제되지 않으며, 복원해도 팀 접근 권한은 자동으로 복원되지 않습니다."
+            : "Manage directory items for currently bound devices. Deleting an item does not delete the device or its registration, and restoring it does not automatically restore team access."}
         </p>
       </header>
 
       {phase === "loading" ? (
         <p className="team-directory__state" role="status">
-          팀 디렉터리를 불러오는 중입니다…
+          {ko ? "팀 디렉터리를 불러오는 중입니다…" : "Loading the team directory…"}
         </p>
       ) : null}
 
       {phase === "disabled" ? (
         <p className="team-directory__state" role="status">
-          팀 디렉터리 기능이 비활성화되어 있습니다.
+          {ko
+            ? "팀 디렉터리 기능이 비활성화되어 있습니다."
+            : "The team directory feature is disabled."}
         </p>
       ) : null}
 
       {phase === "unauthenticated" ? (
-        <p className="team-directory__state team-directory__state--denied" role="alert">
-          로그인 정보가 만료되었습니다. 다시 로그인한 뒤 이용해 주세요.
-        </p>
+        <div className="team-directory__state-panel" role="alert">
+          <div className="team-directory__state-copy">
+            <p className="team-directory__state team-directory__state--denied">
+              {ko
+                ? "로그인 정보가 만료되었습니다. 다시 로그인한 뒤 이용해 주세요."
+                : "Your sign-in has expired. Sign in again to continue."}
+            </p>
+          </div>
+          {isAdmin ? (
+            <button
+              type="button"
+              className="team-directory__button team-directory__button--secondary"
+              onClick={() => requestReload(false)}
+            >
+              {ko ? "다시 시도" : "Try again"}
+            </button>
+          ) : null}
+        </div>
       ) : null}
 
       {phase === "forbidden" ? (
-        <p className="team-directory__state team-directory__state--denied" role="alert">
-          관리자만 팀 디렉터리를 관리할 수 있습니다.
-        </p>
+        <div className="team-directory__state-panel" role="alert">
+          <div className="team-directory__state-copy">
+            <p className="team-directory__state team-directory__state--denied">
+              {ko
+                ? "관리자만 팀 디렉터리를 관리할 수 있습니다."
+                : "Only administrators can manage the team directory."}
+            </p>
+          </div>
+          {isAdmin ? (
+            <button
+              type="button"
+              className="team-directory__button team-directory__button--secondary"
+              onClick={() => requestReload(false)}
+            >
+              {ko ? "다시 시도" : "Try again"}
+            </button>
+          ) : null}
+        </div>
       ) : null}
 
       {phase === "error" ? (
         <div className="team-directory__state-panel" role="alert">
-          <p>{loadError ?? "팀 디렉터리를 불러오지 못했습니다."}</p>
+          <div className="team-directory__state-copy">
+            <p>{describeLoadError(loadError, ko)}</p>
+            {actionError !== null ? <p>{describeActionError(actionError, ko)}</p> : null}
+          </div>
           <button
             type="button"
             className="team-directory__button team-directory__button--secondary"
-            onClick={() => setRefreshKey(key => key + 1)}
+            onClick={() => requestReload(false)}
           >
-            다시 시도
+            {ko ? "다시 시도" : "Try again"}
           </button>
         </div>
       ) : null}
@@ -487,26 +874,36 @@ export function TeamDirectory({
       {phase === "ready" ? (
         <>
           <p className="team-directory__summary">
-            활성 <strong>{activeItems.length}</strong>개 · 최근 삭제 <strong>{deletedItems.length}</strong>개
+            {ko ? (
+              <>
+                활성 <strong>{activeItems.length}</strong>개 · 최근 삭제{" "}
+                <strong>{deletedItems.length}</strong>개
+              </>
+            ) : (
+              <>
+                <strong>{activeItems.length}</strong> active · <strong>{deletedItems.length}</strong>{" "}
+                recently deleted
+              </>
+            )}
           </p>
 
           {actionError !== null ? (
             <div className="team-directory__banner team-directory__banner--error" role="alert">
-              <span>{actionError}</span>
+              <span>{describeActionError(actionError, ko)}</span>
               <button
                 type="button"
                 className="team-directory__button team-directory__button--secondary team-directory__button--small"
-                onClick={() => setRefreshKey(key => key + 1)}
+                onClick={() => requestReload(false)}
                 disabled={busy}
               >
-                새로고침
+                {ko ? "새로고침" : "Refresh"}
               </button>
             </div>
           ) : null}
 
           {notice !== null ? (
             <p className="team-directory__banner team-directory__banner--notice" role="status">
-              {notice}
+              {describeNotice(notice, ko)}
             </p>
           ) : null}
 
@@ -527,119 +924,135 @@ export function TeamDirectory({
                 <p className="team-directory__empty">{group.empty}</p>
               ) : (
                 <ul className="team-directory__list">
-                  {group.rows.map(item => (
-                    <li
-                      key={item.id}
-                      className={
-                        item.deleted
-                          ? "team-directory__row team-directory__row--deleted"
-                          : "team-directory__row"
-                      }
-                    >
-                      <div className="team-directory__row-main">
-                        <div className="team-directory__row-heading">
-                          <code className="team-directory__id" title={item.id}>
-                            {item.id}
-                          </code>
-                          <span
+                  {group.rows.map(item => {
+                    const itemAction: DirectoryAction = item.deleted ? "restore" : "delete";
+                    const actionKey = `${itemAction}:${item.id}`;
+                    return (
+                      <li
+                        key={item.id}
+                        className={
+                          item.deleted
+                            ? "team-directory__row team-directory__row--deleted"
+                            : "team-directory__row"
+                        }
+                      >
+                        <div className="team-directory__row-main">
+                          <div className="team-directory__row-heading">
+                            <code className="team-directory__id" title={item.id}>
+                              {item.id}
+                            </code>
+                            <span
+                              className={
+                                item.deleted
+                                  ? "team-directory__badge team-directory__badge--deleted"
+                                  : "team-directory__badge team-directory__badge--active"
+                              }
+                            >
+                              {item.deleted
+                                ? (ko ? "최근 삭제됨" : "Recently deleted")
+                                : (ko ? "활성" : "Active")}
+                            </span>
+                          </div>
+                          <dl className="team-directory__meta">
+                            <div className="team-directory__meta-item">
+                              <dt>{ko ? "사이트" : "Site"}</dt>
+                              <dd>{item.site}</dd>
+                            </div>
+                            <div className="team-directory__meta-item">
+                              <dt>{ko ? "세대" : "Generation"}</dt>
+                              <dd>{item.generation}</dd>
+                            </div>
+                            {item.deleted ? (
+                              <div className="team-directory__meta-item team-directory__meta-item--deadline">
+                                <dt>{ko ? "복구 기한" : "Recovery deadline"}</dt>
+                                <dd>
+                                  {item.recoverUntil === null ? (
+                                    ko ? "복구 기한 없음" : "No recovery deadline"
+                                  ) : (
+                                    <time dateTime={epochToIso(item.recoverUntil)}>
+                                      {formatEpoch(item.recoverUntil, dateFormatter, ko)}
+                                    </time>
+                                  )}
+                                </dd>
+                              </div>
+                            ) : null}
+                          </dl>
+                        </div>
+
+                        <div className="team-directory__row-action">
+                          <button
+                            ref={buttonRef(actionKey)}
+                            type="button"
+                            data-testid={`directory-${itemAction}-${item.id}`}
                             className={
                               item.deleted
-                                ? "team-directory__badge team-directory__badge--deleted"
-                                : "team-directory__badge team-directory__badge--active"
+                                ? "team-directory__button team-directory__button--primary"
+                                : "team-directory__button team-directory__button--danger-quiet"
+                            }
+                            onClick={() => beginAction(itemAction, item)}
+                            disabled={busy}
+                          >
+                            {item.deleted
+                              ? (ko ? "복원" : "Restore")
+                              : (ko ? "삭제" : "Delete")}
+                          </button>
+                        </div>
+
+                        {pending !== null &&
+                        pending.item.id === item.id &&
+                        pending.action === itemAction ? (
+                          <div
+                            className="team-directory__confirm"
+                            role="group"
+                            aria-label={
+                              pending.action === "delete"
+                                ? (ko ? "삭제 확인" : "Confirm deletion")
+                                : (ko ? "복원 확인" : "Confirm restore")
                             }
                           >
-                            {item.deleted ? "최근 삭제됨" : "활성"}
-                          </span>
-                        </div>
-                        <dl className="team-directory__meta">
-                          <div className="team-directory__meta-item">
-                            <dt>사이트</dt>
-                            <dd>{item.site}</dd>
-                          </div>
-                          <div className="team-directory__meta-item">
-                            <dt>세대</dt>
-                            <dd>{item.generation}</dd>
-                          </div>
-                          {item.deleted ? (
-                            <div className="team-directory__meta-item team-directory__meta-item--deadline">
-                              <dt>복구 기한</dt>
-                              <dd>
-                                {item.recoverUntil === null ? (
-                                  "복구 기한 없음"
-                                ) : (
-                                  <time dateTime={epochToIso(item.recoverUntil)}>
-                                    {formatEpoch(item.recoverUntil)}
-                                  </time>
-                                )}
-                              </dd>
+                            <p className="team-directory__confirm-message">
+                              <code className="team-directory__confirm-id">{pending.item.id}</code>
+                              {pending.action === "delete"
+                                ? (ko
+                                  ? " 항목을 디렉터리에서 삭제할까요? 팀 공유는 해제되며 등록 정보와 기기는 삭제되지 않습니다. 복원해도 팀 접근 권한은 자동으로 복원되지 않습니다."
+                                  : " Delete this item from the directory? Team sharing is removed, but the device and its registration are kept. Restoring it will not automatically restore team access.")
+                                : (ko
+                                  ? " 항목을 복원할까요? 복원해도 팀 접근 권한은 자동으로 복원되지 않습니다. 필요하면 팀북에서 다시 공유해야 합니다."
+                                  : " Restore this item? Restoring it does not automatically restore team access; share it again from Team Book if needed.")}
+                            </p>
+                            <div className="team-directory__confirm-actions">
+                              <button
+                                ref={cancelButtonRef}
+                                type="button"
+                                className="team-directory__button team-directory__button--ghost"
+                                onClick={cancelPending}
+                                disabled={busy}
+                              >
+                                {ko ? "취소" : "Cancel"}
+                              </button>
+                              <button
+                                type="button"
+                                data-testid="directory-confirm"
+                                className={
+                                  pending.action === "delete"
+                                    ? "team-directory__button team-directory__button--danger"
+                                    : "team-directory__button team-directory__button--primary"
+                                }
+                                onClick={confirmPending}
+                                disabled={busy}
+                              >
+                                {busy
+                                  ? (ko ? "처리 중…" : "Working…")
+                                  : pending.action === "delete"
+                                    ? (ko ? "삭제 확인" : "Confirm delete")
+                                    : (ko ? "복원 확인" : "Confirm restore")}
+                              </button>
                             </div>
-                          ) : null}
-                        </dl>
-                      </div>
-
-                      <div className="team-directory__row-action">
-                        <button
-                          type="button"
-                          data-testid={
-                            item.deleted
-                              ? `directory-restore-${item.id}`
-                              : `directory-delete-${item.id}`
-                          }
-                          className={
-                            item.deleted
-                              ? "team-directory__button team-directory__button--primary"
-                              : "team-directory__button team-directory__button--danger-quiet"
-                          }
-                          onClick={() => beginAction(item.deleted ? "restore" : "delete", item)}
-                          disabled={busy}
-                        >
-                          {item.deleted ? "복원" : "삭제"}
-                        </button>
-                      </div>
-
-                      {pending !== null && pending.item.id === item.id ? (
-                        <div
-                          className="team-directory__confirm"
-                          role="group"
-                          aria-label={pending.action === "delete" ? "삭제 확인" : "복원 확인"}
-                        >
-                          <p className="team-directory__confirm-message">
-                            <code className="team-directory__confirm-id">{pending.item.id}</code>
-                            {pending.action === "delete"
-                              ? " 항목을 디렉터리에서 삭제할까요? 팀 공유는 해제되며 등록 정보와 기기는 삭제되지 않습니다. 복원해도 팀 접근 권한은 자동으로 복원되지 않습니다."
-                              : " 항목을 복원할까요? 복원해도 팀 접근 권한은 자동으로 복원되지 않습니다. 필요하면 팀북에서 다시 공유해야 합니다."}
-                          </p>
-                          <div className="team-directory__confirm-actions">
-                            <button
-                              type="button"
-                              className="team-directory__button team-directory__button--ghost"
-                              onClick={cancelPending}
-                              disabled={busy}
-                            >
-                              취소
-                            </button>
-                            <button
-                              type="button"
-                              data-testid="directory-confirm"
-                              className={
-                                pending.action === "delete"
-                                  ? "team-directory__button team-directory__button--danger"
-                                  : "team-directory__button team-directory__button--primary"
-                              }
-                              onClick={confirmPending}
-                              disabled={busy}
-                            >
-                              {busy
-                                ? "처리 중…"
-                                : pending.action === "delete"
-                                  ? "삭제 확인"
-                                  : "복원 확인"}
-                            </button>
                           </div>
-                        </div>
-                      ) : null}
-                    </li>
-                  ))}
+                        ) : null}
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </section>
@@ -648,13 +1061,15 @@ export function TeamDirectory({
           <section className="team-directory__history" aria-labelledby="team-directory-history-title">
             <div className="team-directory__group-head">
               <h3 id="team-directory-history-title" className="team-directory__group-title">
-                변경 이력
+                {ko ? "변경 이력" : "Change history"}
               </h3>
               <span className="team-directory__count">{audit.length}</span>
             </div>
 
             {audit.length === 0 ? (
-              <p className="team-directory__empty">아직 기록된 변경 이력이 없습니다.</p>
+              <p className="team-directory__empty">
+                {ko ? "아직 기록된 변경 이력이 없습니다." : "No changes recorded yet."}
+              </p>
             ) : (
               <ol className="team-directory__audit">
                 {audit.map((entry, index) => (
@@ -669,11 +1084,13 @@ export function TeamDirectory({
                           : "team-directory__audit-action team-directory__audit-action--restore"
                       }
                     >
-                      {entry.action === "delete" ? "삭제" : "복원"}
+                      {entry.action === "delete"
+                        ? (ko ? "삭제" : "Deleted")
+                        : (ko ? "복원" : "Restored")}
                     </span>
                     <code className="team-directory__audit-id">{entry.id}</code>
                     <time className="team-directory__audit-time" dateTime={epochToIso(entry.at)}>
-                      {formatEpoch(entry.at)}
+                      {formatEpoch(entry.at, dateFormatter, ko)}
                     </time>
                   </li>
                 ))}

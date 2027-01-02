@@ -60,6 +60,12 @@
   letter-spacing: -0.01em;
 }
 
+.team-directory__title:focus {
+  outline: 2px solid var(--td-accent);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+
 .team-directory__description {
   max-width: 72ch;
   margin: 0;
@@ -94,6 +100,12 @@
   background: var(--td-danger-soft);
   border: 1px solid color-mix(in srgb, var(--td-danger) 28%, var(--td-border));
   border-radius: var(--td-radius-sm);
+}
+
+.team-directory__state-copy {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
 }
 
 .team-directory__state-panel p {
@@ -493,6 +505,16 @@
 @media (max-width: 640px) {
   .team-directory {
     padding: 16px;
+  }
+
+  .team-directory__button {
+    min-height: 2.75rem;
+    padding: 10px 16px;
+  }
+
+  .team-directory__button--small {
+    min-height: 2.5rem;
+    padding: 8px 14px;
   }
 
   .team-directory__row {

@@ -20,6 +20,17 @@
   --rc-motion: 150ms;
   --rc-sidebar-bg: var(--rp-sidebar);
   --rc-panel-bg: var(--rp-panel);
+  --rp-bg: var(--rp-canvas);
+  --rp-surface: var(--rp-panel);
+  --rp-surface-2: color-mix(in srgb, var(--rp-panel) 94%, var(--rp-text));
+  --rp-surface-hover: color-mix(in srgb, var(--rp-panel) 90%, var(--rp-text));
+  --rp-border: var(--rp-line);
+  --rp-input-bg: var(--rp-surface);
+  --rp-accent: var(--rc-accent);
+  --rp-accent-weak: var(--rc-accent-soft);
+  --rp-accent-contrast: #ffffff;
+  --rp-focus: var(--rp-accent);
+  --rp-switch-thumb: #ffffff;
   height: 100vh;
   height: 100dvh;
   width: 100%;
@@ -155,8 +166,42 @@
 .rc-shell[data-surface="glass"] .rc-main,
 .rc-shell[data-surface="glass"] .rc-content { background: color-mix(in srgb, var(--rp-canvas) 86%, transparent); }
 
+/* Console aliases follow the explicit theme selection, never the OS preference. */
+[data-rete-theme="dark"] .rc-shell {
+  --rp-gold: #f2dc70;
+  --rp-gold-weak: #3a2e14;
+  --rp-on-gold: #101420;
+  --rp-warning: #f6c46b;
+  --rp-warning-weak: #382b12;
+  --rp-success: #73d99c;
+  --rp-success-weak: #193323;
+  --rp-danger: #ff8f85;
+  --rp-danger-contrast: #2a0f0c;
+  --rp-danger-weak: #3b1d1b;
+  --rp-switch-off: #556070;
+  --rp-overlay: rgba(0, 0, 0, 0.62);
+  --rp-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
+}
+[data-rete-theme="light"] .rc-shell {
+  --rp-gold: #b45309;
+  --rp-gold-weak: #fdf3e1;
+  --rp-on-gold: #ffffff;
+  --rp-warning: #8a4b08;
+  --rp-warning-weak: #fff6e5;
+  --rp-success: #156b3b;
+  --rp-success-weak: #eaf9f0;
+  --rp-danger: #b42318;
+  --rp-danger-contrast: #ffffff;
+  --rp-danger-weak: #fef1ef;
+  --rp-switch-off: #8d99ab;
+  --rp-overlay: rgba(12, 16, 24, 0.42);
+  --rp-shadow: 0 18px 50px rgba(0, 0, 0, 0.28);
+  --rc-active-bg: var(--rp-blue-soft);
+  --rc-active-text: var(--rp-blue-ink);
+  --rc-active-mark: var(--rp-blue);
+}
+
 /* Presets are scoped to the shell chrome so content pages keep the portal tokens. */
-[data-rete-theme="light"] .rc-shell { --rc-active-bg: var(--rp-blue-soft); --rc-active-text: var(--rp-blue-ink); --rc-active-mark: var(--rp-blue); }
 .rc-shell[data-preset="royal"] { --rc-accent: #7c3aed; --rc-accent-ink: #c4b5fd; --rc-accent-soft: rgba(124, 58, 237, 0.16); --rc-accent-line: rgba(167, 139, 250, 0.42); --rc-active-bg: #2b2144; --rc-active-text: #f6f2ff; --rc-active-mark: #d8b4fe; }
 [data-rete-theme="light"] .rc-shell[data-preset="royal"] { --rc-accent: #6d28d9; --rc-accent-ink: #5b2bc4; --rc-accent-soft: #efe8ff; --rc-accent-line: #c9b8f2; --rc-active-bg: #efe8ff; --rc-active-text: #4c1d95; --rc-active-mark: #6d28d9; }
 .rc-shell[data-preset="ink"] { --rc-accent: #64748b; --rc-accent-ink: #cbd5e1; --rc-accent-soft: rgba(148, 163, 184, 0.14); --rc-accent-line: rgba(148, 163, 184, 0.36); --rc-active-bg: #1e293b; --rc-active-text: #f8fafc; --rc-active-mark: #cbd5e1; }
@@ -211,8 +256,8 @@
 }
 @media (max-width: 900px) {
   .rc-shell { grid-template-columns: minmax(0, 1fr); }
-  .rc-sidebar { position: fixed; inset: 0 auto 0 0; height: auto; width: 264px; max-width: 86vw; transform: translateX(-100%); visibility: hidden; box-shadow: 0 0 40px rgba(0, 0, 0, .35); transition: transform var(--rc-motion) ease, visibility var(--rc-motion) ease; }
-  .rc-shell[data-drawer="open"] .rc-sidebar { transform: translateX(0); visibility: visible; }
+  .rc-sidebar { position: fixed; inset: 0 auto 0 0; height: auto; width: 264px; max-width: 86vw; transform: translateX(-100%); visibility: hidden; box-shadow: 0 0 40px rgba(0, 0, 0, .35); transition: transform var(--rc-motion) ease, visibility 0s linear var(--rc-motion); }
+  .rc-shell[data-drawer="open"] .rc-sidebar { transform: translateX(0); visibility: visible; transition: transform var(--rc-motion) ease, visibility 0s linear 0s; }
   .rc-menu { display: inline-flex; }
   .rc-collapse { display: none; }
   .rc-drawer-close { display: inline-flex; margin-left: auto; }
@@ -221,6 +266,13 @@
   .rc-search { width: 34px; padding: 0; }
   .rc-profile-name { display: none; }
   .rc-profile-btn { padding: 0 4px; }
+}
+@media (max-width: 900px) and (prefers-reduced-motion: reduce) {
+  .rc-shell .rc-sidebar,
+  .rc-shell .rc-sidebar * {
+    transition-duration: 0ms !important;
+    transition-delay: 0s !important;
+  }
 }
 @media (max-width: 640px) {
   .rc-header, .rc-footer { padding: 0 12px; }

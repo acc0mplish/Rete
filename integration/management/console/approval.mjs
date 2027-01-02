@@ -14,7 +14,6 @@ const MAX_COUNTER = Number.MAX_SAFE_INTEGER;
 const CONTROL = /[\u0000-\u001f\u007f]/;
 const HISTORY_LIMIT = 40;
 const HISTORY_SCAN_LIMIT = 500;
-const MEMBER_SCAN_LIMIT = 1024;
 const PENDING_JOIN_LIMIT = 100;
 const URL_ENV = Object.freeze([
   ['enrollUrl', 'RETE_CONSOLE_MFA_ENROLL_URL'],
@@ -130,12 +129,11 @@ function providerLinks() {
   return links;
 }
 
-function memberLabelMap(ctx) {
-  const map = new Map();
+function memberActorIndex(ctx) {
+  const labels = new Map();
+  const known = new Set();
   const members = Array.isArray(ctx.config?.members) ? ctx.config.members : [];
-  const limit = Math.min(members.length, MEMBER_SCAN_LIMIT);
-  for (let index = 0; index < limit; index += 1) {
-    const member = members[index];
+  for (const member of members) {
     if (!isPlainObject(member) || typeof member.id !== 'string' || member.id.length === 0) {
       continue;
     }
@@ -144,13 +142,13 @@ function memberLabelMap(ctx) {
     const subject = firstString(member.subject, member.sub, member.oidcSubject,
       member.oidc?.subject);
     if (issuer === null || subject === null) continue;
+    const key = computeActorKey(member.id, issuer, subject);
+    known.add(key);
     const label = safeLabel(member.label) ?? safeLabel(member.name) ??
       safeLabel(member.displayName) ?? safeLabel(member.display);
-    if (label === null) continue;
-    const key = computeActorKey(member.id, issuer, subject);
-    if (!map.has(key)) map.set(key, label);
+    if (label !== null && !labels.has(key)) labels.set(key, label);
   }
-  return map;
+  return { labels, known };
 }
 
 function targetName(ctx, id, cache) {
@@ -212,13 +210,24 @@ function loadPendingMetadata(db, organization, requestIds) {
   if (unique.length === 0) return map;
   const placeholders = unique.map(() => '?').join(', ');
   const rows = db.prepare(`
-    SELECT request_id, operator_key, approver_key, state, approval_state
+    SELECT request_id, operator_key, approver_key, state, approval_state, expires_at
     FROM console_connection_request
     WHERE organization_id = ? AND request_id IN (${placeholders})
     LIMIT ${PENDING_JOIN_LIMIT}
   `).all(organization, ...unique);
   for (const row of rows) map.set(row.request_id, row);
   return map;
+}
+
+function pendingMetadataValid(row, view, now) {
+  return isPlainObject(row) &&
+    row.request_id === view.requestId &&
+    typeof row.operator_key === 'string' && row.operator_key.length > 0 &&
+    row.operator_key.length <= 256 &&
+    row.state === 'pending' &&
+    row.approval_state === 'pending' &&
+    Number.isSafeInteger(row.expires_at) && row.expires_at > now &&
+    row.expires_at === view.expiresAt;
 }
 
 function registryAccessError(error) {
@@ -269,8 +278,8 @@ function historyEligible(ctx, row, cache) {
 }
 
 function buildList(ctx) {
-  const { organization, actorKey } = requireAdmin(ctx);
-  const labels = memberLabelMap(ctx);
+  const { organization, actorKey, now } = requireAdmin(ctx);
+  const { labels, known } = memberActorIndex(ctx);
   const targets = new Map();
   const pending = connection.pendingConnections(ctx);
   const metadata = loadPendingMetadata(ctx.db, organization,
@@ -278,35 +287,23 @@ function buildList(ctx) {
   const items = [];
   for (const view of pending) {
     const row = metadata.get(view.requestId) ?? null;
+    const valid = pendingMetadataValid(row, view, now);
     const own = row !== null && row.operator_key === actorKey;
+    const requesterKnown = valid && known.has(row.operator_key);
+    const independent = valid && row.operator_key !== actorKey;
     items.push({
       ...view,
       requester: row !== null ? (labels.get(row.operator_key) ?? null) : null,
       own,
       target: targetName(ctx, view.id, targets),
-      canDecide: row !== null && row.state === 'pending' &&
-        row.approval_state === 'pending' && row.operator_key !== actorKey,
+      canDecide: independent && requesterKnown,
+      canReject: independent,
       canRevoke: row !== null && canRevokeRow(row, actorKey),
     });
   }
-  const historyRows = ctx.db.prepare(`
-    SELECT request_id, device_id, binding, generation, mode, client, operator_key,
-      approver_key, state, consent_state, approval_state, issued_at, expires_at,
-      updated_at, reason
-    FROM console_connection_request
-    WHERE organization_id = ?
-      AND (
-        (approval_state = 'approved' AND state IN ('pending', 'approved'))
-        OR state IN ('expired', 'revoked', 'rejected', 'cancelled', 'released')
-      )
-    ORDER BY updated_at DESC, issued_at DESC, request_id DESC
-    LIMIT ${HISTORY_SCAN_LIMIT}
-  `).all(organization);
   const devices = new Map();
   const history = [];
-  for (const row of historyRows) {
-    if (history.length >= HISTORY_LIMIT) break;
-    if (!historyEligible(ctx, row, devices)) continue;
+  const pushHistoryRow = (row) => {
     const own = row.operator_key === actorKey;
     history.push({
       ...connectionView(row),
@@ -314,8 +311,39 @@ function buildList(ctx) {
       own,
       target: targetName(ctx, row.device_id, targets),
       canDecide: false,
+      canReject: false,
       canRevoke: canRevokeRow(row, actorKey),
     });
+  };
+  const historyColumns = `request_id, device_id, binding, generation, mode, client,
+    operator_key, approver_key, state, consent_state, approval_state, issued_at,
+    expires_at, updated_at, reason`;
+  const activeRows = ctx.db.prepare(`
+    SELECT ${historyColumns}
+    FROM console_connection_request
+    WHERE organization_id = ?
+      AND approval_state = 'approved'
+      AND state IN ('pending', 'approved')
+    ORDER BY updated_at DESC, issued_at DESC, request_id DESC
+  `).all(organization);
+  for (const row of activeRows) {
+    if (!historyEligible(ctx, row, devices)) continue;
+    pushHistoryRow(row);
+  }
+  const terminalRows = ctx.db.prepare(`
+    SELECT ${historyColumns}
+    FROM console_connection_request
+    WHERE organization_id = ?
+      AND state IN ('expired', 'revoked', 'rejected', 'cancelled', 'released')
+    ORDER BY updated_at DESC, issued_at DESC, request_id DESC
+    LIMIT ${HISTORY_SCAN_LIMIT}
+  `).all(organization);
+  let terminalCount = 0;
+  for (const row of terminalRows) {
+    if (terminalCount >= HISTORY_LIMIT) break;
+    if (!historyEligible(ctx, row, devices)) continue;
+    pushHistoryRow(row);
+    terminalCount += 1;
   }
   const status = stepUpState(ctx);
   return {
@@ -335,12 +363,25 @@ function listApproval(ctx, payload) {
 }
 
 function decideApproval(ctx, payload) {
-  requireAdmin(ctx);
+  const { organization } = requireAdmin(ctx);
   if (!hasExactKeys(payload, ['requestId', 'allow']) ||
       !validId(payload.requestId) || typeof payload.allow !== 'boolean') {
     throw new RequestError(400, 'invalid-payload');
   }
   requireFreshMfa(ctx);
+  if (payload.allow) {
+    const request = ctx.db.prepare(`
+      SELECT operator_key FROM console_connection_request
+      WHERE organization_id = ? AND request_id = ?
+    `).get(organization, payload.requestId);
+    if (request !== undefined) {
+      const { known } = memberActorIndex(ctx);
+      if (typeof request.operator_key !== 'string' ||
+          !known.has(request.operator_key)) {
+        throw new RequestError(403, 'forbidden');
+      }
+    }
+  }
   if (typeof connection.decideConnection !== 'function') {
     throw new RequestError(503, 'unavailable');
   }

@@ -181,6 +181,7 @@ type LiveSessionProps = {
   backgroundCheck?: boolean;
   sessionExpiryWarning?: boolean;
   onRefreshSession?: () => void;
+  onSessionLost?: () => void;
 };
 
 type ManagementShellProps = ShellActions & LiveSessionProps & (
@@ -470,7 +471,7 @@ function RoleWorkspaceHeader({
 
 function ConsoleSession({
   inventory, identity, scenarioControls, blocked, liveSession, backgroundCheck, sessionExpiryWarning,
-  onRefreshSession, sessionRevision, onSignIn, onLogout, route, browse, go,
+  onRefreshSession, onSessionLost, sessionRevision, onSignIn, onLogout, route, browse, go,
 }: ShellActions & LiveSessionProps & ReturnType<typeof useRoute> & {
   inventory: LiveInventory;
   identity: string;
@@ -570,6 +571,27 @@ function ConsoleSession({
       setUncertainLoginsSession(previous => previous === myLoginsSession ? previous : null);
     }
   }, [myLoginsSession]);
+  // Access errors reported by mounted panels are revalidated once per session
+  // identity/scope in live mode; background session refreshes keep the same key.
+  const lastSessionKey = useRef<string | null>(null);
+  const autoSessionLostKey = useRef<string | null>(null);
+  const onSessionLostRef = useRef(onSessionLost);
+  useLayoutEffect(() => {
+    if (sessionKey !== null) lastSessionKey.current = sessionKey;
+  }, [sessionKey]);
+  useLayoutEffect(() => {
+    onSessionLostRef.current = onSessionLost;
+    return () => { onSessionLostRef.current = undefined; };
+  }, [onSessionLost]);
+  useEffect(() => {
+    const callback = onSessionLostRef.current;
+    if (previewControls || blocked || !accessError || !callback) return;
+    if (accessError.status !== 401 && accessError.status !== 403) return;
+    const key = lastSessionKey.current ?? identity;
+    if (autoSessionLostKey.current === key) return;
+    autoSessionLostKey.current = key;
+    callback();
+  }, [accessError, blocked, identity, onSessionLost]);
   const browseValid = !browse || !!account && browse.sessionKey === sessionKey &&
     canBrowseSite(account, browse.site, browse.group) &&
     (!unassignedBrowse || canBrowseUnassigned && browse.group === null) &&

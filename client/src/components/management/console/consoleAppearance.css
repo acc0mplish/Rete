@@ -695,9 +695,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  position: sticky;
-  bottom: 0;
-  z-index: 1;
+  position: static;
   padding: 10px 12px;
   border: 1px solid var(--rp-line, rgba(165, 190, 225, 0.14));
   border-radius: var(--rp-radius, 10px);
@@ -715,6 +713,29 @@
 }
 
 @media (max-width: 720px) {
+  .rc-ap-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
+    overflow-x: visible;
+  }
+
+  .rc-ap-tabs__tab {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    min-height: 36px;
+    padding: 7px 10px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.35;
+    text-align: center;
+  }
+
+  .rc-ap-tabs__tab:last-child {
+    grid-column: 1 / -1;
+  }
+
   .rc-ap-panel {
     padding: 12px;
   }

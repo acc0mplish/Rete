@@ -4,12 +4,15 @@
   min-height: 0;
   max-width: none;
   width: 100%;
-  padding: 8px;
+  padding: 0;
   box-sizing: border-box;
   background: var(--rp-canvas);
   color: var(--rp-text);
   font-family: var(--rp-font);
 }
+.rete-ms.rc-ops:has(.access-panel) > .access-panel { margin-top: 0; }
+.rete-ms.rc-ops:has(.access-panel) > .rc-ops-note,
+.rete-portal .rete-ms.rc-ops:has(.access-panel) > .rc-ops-note { margin-top: 0; margin-bottom: 0; }
 .rc-ops *,
 .rc-ops *::before,
 .rc-ops *::after { box-sizing: border-box; }
@@ -50,5 +53,5 @@
 [data-rete-theme="light"] .rete-ms.rc-ops .rc-ops-disclosure { box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08); }
 @media (max-width: 640px) {
   .rete-ms.rc-ops,
-  .rete-portal .rete-ms.rc-ops { padding: 8px; }
+  .rete-portal .rete-ms.rc-ops { padding: 0; }
 }

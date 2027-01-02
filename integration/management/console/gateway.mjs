@@ -5,8 +5,18 @@ import { DatabaseSync } from 'node:sqlite';
 import { BODY_LIMIT, hasJsonType, json, readJson, rejectRequest, RequestError } from '../server/http.mjs';
 import { hasServiceBearer } from '../server/service-readers.mjs';
 import { authorizedMember } from '../server/trust-rollout-route.mjs';
+import {
+  ACCESS_AUDIT_BATCH_SIZE,
+  ACCESS_AUDIT_FETCH_LIMIT,
+  ACCESS_PROJECTION_INSERT,
+  ACCESS_PROJECTION_SCHEMA,
+  ACCESS_PROJECTION_SELECT,
+  normalizePendingAccessAudits,
+} from './access-projection.mjs';
 import { reconcileConnectionSessions } from './connections.mjs';
+import { ensureDevicePolicySchema } from './device-policy.mjs';
 import { dispatch as defaultDispatch } from './dispatch.mjs';
+import { enqueueWebhook } from './webhooks.mjs';
 
 export const CONSOLE_PATH = '/api/management/console';
 export const CONSOLE_TELEMETRY_PATH = '/api/management/console/telemetry';
@@ -51,6 +61,14 @@ const SESSION_RECONCILE_ACTIONS = new Set([
 const SESSION_RECONCILE_ACTOR = createHash('sha256')
   .update('console-system:session-reconcile:v1')
   .digest('hex');
+const WEBHOOK_SYSTEM_ACTOR = createHash('sha256')
+  .update('console-system:webhook-delivery:v1')
+  .digest('hex');
+const OUTBOX_SAVEPOINT = 'rete_webhook_outbox';
+const AUDIT_DRAIN_BATCHES = 32;
+const ENQUEUE_FAILURE_EVENT = 'webhook.enqueue.failed';
+const ENQUEUE_FAILURE_TARGET = 'console-webhook';
+const ENQUEUE_FAILURE_CODE = /^[a-z][a-z0-9-]{0,63}$/;
 
 export function actorKey(member) {
   return createHash('sha256')
@@ -68,6 +86,15 @@ function validateAuditText(event, target, summary) {
   }
 }
 
+function auditRowId(result) {
+  const value = result?.lastInsertRowid;
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) return value;
+  if (typeof value === 'bigint' && value >= 0n && value <= 9007199254740991n) {
+    return Number(value);
+  }
+  throw new Error('Console audit write failed');
+}
+
 function writeAuditRow(database, { organizationId, actor, at, event, target, summary }) {
   validateAuditText(event, target, summary);
   if (!Number.isSafeInteger(at) || at < 0 ||
@@ -83,6 +110,7 @@ function writeAuditRow(database, { organizationId, actor, at, event, target, sum
     organizationId, actor, at, event, target, summary,
   );
   if (result?.changes !== 1) throw new Error('Console audit write failed');
+  return auditRowId(result);
 }
 
 function terminalMarker(error) {
@@ -223,6 +251,9 @@ export function openConsoleGateway({ auth, registry, config, dispatch } = {}) {
   }
   const dispatchConsole = dispatch === undefined ? defaultDispatch : dispatch;
   if (typeof dispatchConsole !== 'function') throw new Error('Invalid console dispatch');
+  const accessProjectionAvailable = typeof registry.pendingAccessAudits === 'function' &&
+    typeof registry.acknowledgeAccessAudits === 'function';
+  const realDefaultDispatch = dispatchConsole === defaultDispatch;
 
   let db = null;
   let auditInsert = null;
@@ -230,8 +261,32 @@ export function openConsoleGateway({ auth, registry, config, dispatch } = {}) {
   let pendingInvalidation = false;
   let reconciliationQueued = false;
   let reconciling = false;
+  let unsubscribeSessionInvalidation = null;
   const sessionLifetime = typeof auth.isConsoleSessionActive === 'function' &&
     typeof auth.bindConsoleSessionInvalidation === 'function';
+
+  // Authoritative session validation for reconciliation; may expire or revoke sessions.
+  function consoleSessionActive(hash) {
+    if (typeof hash !== 'string' || hash.length === 0) return false;
+    try {
+      return auth.isConsoleSessionActive(hash) === true;
+    } catch {
+      // Fail closed when the session store cannot confirm liveness.
+      return false;
+    }
+  }
+
+  // Pure badge inspection: never falls back to the mutating authoritative check.
+  function consoleSessionPeek(hash) {
+    if (typeof hash !== 'string' || hash.length === 0) return false;
+    try {
+      return typeof auth.peekConsoleSessionActive === 'function' &&
+        auth.peekConsoleSessionActive(hash) === true;
+    } catch {
+      // Fail closed when pure liveness inspection is unavailable.
+      return false;
+    }
+  }
 
   function consoleFilename() {
     return config.db === ':memory:' ? ':memory:' : `${config.db}.console.sqlite`;
@@ -253,6 +308,8 @@ export function openConsoleGateway({ auth, registry, config, dispatch } = {}) {
       opened = new DatabaseSync(filename);
       opened.exec('PRAGMA busy_timeout = 5000');
       opened.exec(AUDIT_SCHEMA);
+      opened.exec(ACCESS_PROJECTION_SCHEMA);
+      ensureDevicePolicySchema(opened);
       auditInsert = opened.prepare(AUDIT_INSERT);
       db = opened;
       return db;
@@ -265,6 +322,137 @@ export function openConsoleGateway({ auth, registry, config, dispatch } = {}) {
       }
       throw error;
     }
+  }
+
+  function enqueueFailureCode(error) {
+    if (error instanceof RequestError && typeof error.code === 'string' &&
+        ENQUEUE_FAILURE_CODE.test(error.code)) {
+      return error.code;
+    }
+    return 'unavailable';
+  }
+
+  function recordEnqueueFailure(database, organizationId, actor, at, event, error) {
+    try {
+      const safeEvent = safeAuditText(event, 128) ? event : 'unknown';
+      writeAuditRow(database, {
+        organizationId,
+        actor,
+        at,
+        event: ENQUEUE_FAILURE_EVENT,
+        target: ENQUEUE_FAILURE_TARGET,
+        summary: `event=${safeEvent} code=${enqueueFailureCode(error)}`,
+      });
+    } catch {
+      // A failure audit must never mask or roll back the primary action.
+    }
+  }
+
+  function enqueueAuditEvent(database, organizationId, actor, at, event, auditId) {
+    let savepointStarted = false;
+    try {
+      database.exec(`SAVEPOINT ${OUTBOX_SAVEPOINT}`);
+      savepointStarted = true;
+      const webhookConfig = config.organization?.id === organizationId
+        ? config
+        : { ...config, organization: { ...(config.organization ?? {}), id: organizationId } };
+      const audit = (auditEvent, target, summary) => {
+        writeAuditRow(database, {
+          organizationId,
+          actor,
+          at,
+          event: auditEvent,
+          target,
+          summary,
+        });
+      };
+      enqueueWebhook({
+        db: database, config: webhookConfig, now: at, event, auditId, audit,
+      });
+      database.exec(`RELEASE SAVEPOINT ${OUTBOX_SAVEPOINT}`);
+    } catch (error) {
+      if (savepointStarted) {
+        try {
+          database.exec(`ROLLBACK TO SAVEPOINT ${OUTBOX_SAVEPOINT}`);
+        } catch {
+          // Preserve the primary transaction even if savepoint recovery fails.
+        }
+        try {
+          database.exec(`RELEASE SAVEPOINT ${OUTBOX_SAVEPOINT}`);
+        } catch {
+          // Preserve the primary transaction even if savepoint release fails.
+        }
+      }
+      recordEnqueueFailure(database, organizationId, actor, at, event, error);
+    }
+  }
+
+  function commitAccessAuditBatch(organizationId, batch) {
+    if (batch.length === 0 || batch.length > ACCESS_AUDIT_BATCH_SIZE) {
+      throw new Error('Invalid access audit projection batch');
+    }
+    transact(database => {
+      const select = database.prepare(ACCESS_PROJECTION_SELECT);
+      const insert = database.prepare(ACCESS_PROJECTION_INSERT);
+      for (const item of batch) {
+        if (select.get(organizationId, item.projectionId) !== undefined) continue;
+        const auditId = writeAuditRow(database, {
+          organizationId,
+          actor: item.actorKey,
+          at: item.at,
+          event: 'access.set',
+          target: 'console-access',
+          summary: 'access updated',
+        });
+        const written = insert.run(
+          organizationId, item.projectionId, auditId, item.actorKey, item.at,
+        );
+        if (written?.changes !== 1) throw new Error('Console access projection write failed');
+        enqueueAuditEvent(database, organizationId, item.actorKey, item.at, 'access.set', auditId);
+      }
+    });
+  }
+
+  function fetchPendingAccessAudits(organizationId) {
+    const pending = registry.pendingAccessAudits(organizationId, ACCESS_AUDIT_FETCH_LIMIT);
+    if (pending && typeof pending.then === 'function') {
+      throw new Error('Pending access audits must be synchronous');
+    }
+    return normalizePendingAccessAudits(organizationId, pending, ACCESS_AUDIT_FETCH_LIMIT);
+  }
+
+  function acknowledgePendingAccessAudits(organizationId, batch) {
+    const acknowledged = registry.acknowledgeAccessAudits(
+      organizationId, batch.map(item => ({ ...item })),
+    );
+    if (acknowledged && typeof acknowledged.then === 'function') {
+      throw new Error('Access audit acknowledgement must be synchronous');
+    }
+    return acknowledged === true;
+  }
+
+  function drainPendingAccessAudits(organizationId, maxBatches) {
+    try {
+      for (let index = 0; index < maxBatches; index += 1) {
+        const pending = fetchPendingAccessAudits(organizationId);
+        if (pending.length === 0) return { complete: true };
+        const batch = pending.slice(0, ACCESS_AUDIT_BATCH_SIZE);
+        commitAccessAuditBatch(organizationId, batch);
+        if (!acknowledgePendingAccessAudits(organizationId, batch)) return { complete: false };
+        if (pending.length <= ACCESS_AUDIT_BATCH_SIZE) return { complete: true };
+      }
+      return { complete: false };
+    } catch {
+      return { complete: false };
+    }
+  }
+
+  function withAccessProjectionPending(result, pending) {
+    if (!pending) return result;
+    if (result !== null && typeof result === 'object' && !Array.isArray(result)) {
+      return { ...result, auditProjectionPending: true };
+    }
+    return result;
   }
 
   function reconcileDatabase() {
@@ -281,17 +469,8 @@ export function openConsoleGateway({ auth, registry, config, dispatch } = {}) {
     if (database === null) return;
     const at = currentTime();
     const organizationId = config.organization?.id;
-    const isActive = hash => {
-      if (typeof hash !== 'string' || hash.length === 0) return false;
-      try {
-        return auth.isConsoleSessionActive(hash) === true;
-      } catch {
-        // Fail closed when the session store cannot confirm liveness.
-        return false;
-      }
-    };
     const audit = (event, target, summary) => {
-      writeAuditRow(database, {
+      const auditId = writeAuditRow(database, {
         organizationId,
         actor: SESSION_RECONCILE_ACTOR,
         at,
@@ -299,12 +478,15 @@ export function openConsoleGateway({ auth, registry, config, dispatch } = {}) {
         target,
         summary,
       });
+      enqueueAuditEvent(database, organizationId, SESSION_RECONCILE_ACTOR, at, event, auditId);
     };
     reconciling = true;
     try {
       database.exec('BEGIN IMMEDIATE');
       try {
-        reconcileConnectionSessions({ db: database, config, now: at, audit, isActive });
+        reconcileConnectionSessions({
+          db: database, config, now: at, audit, isActive: consoleSessionActive,
+        });
         database.exec('COMMIT');
       } catch (error) {
         try {
@@ -389,11 +571,11 @@ export function openConsoleGateway({ auth, registry, config, dispatch } = {}) {
     return result;
   }
 
-  function buildContext(database, access, at, stepUp) {
+  function buildContext(database, access, at, stepUp, options = {}) {
     const admin = access.admin === true;
     const organizationId = access.organizationId;
     const actor = actorKey(access.member);
-    return {
+    const context = {
       db: database,
       member: access.member,
       session: access.session,
@@ -413,8 +595,12 @@ export function openConsoleGateway({ auth, registry, config, dispatch } = {}) {
         // Org and actor come only from the authenticated session, never the payload.
         const result = auditInsert.run(organizationId, actor, at, event, target, summary);
         if (result?.changes !== 1) throw new Error('Console audit write failed');
+        enqueueAuditEvent(database, organizationId, actor, at, event, auditRowId(result));
       },
     };
+    if (options.accessAuditProjection === true) context.accessAuditProjection = true;
+    if (sessionLifetime) context.isConsoleSessionActive = consoleSessionPeek;
+    return context;
   }
 
   function trustedAudit(database, trustedConfig, fingerprint, at) {
@@ -433,7 +619,10 @@ export function openConsoleGateway({ auth, registry, config, dispatch } = {}) {
       .update(JSON.stringify(['device-certificate', fingerprint]))
       .digest('hex');
     return (event, target, summary) => {
-      writeAuditRow(database, { organizationId, actor, at, event, target, summary });
+      const auditId = writeAuditRow(database, {
+        organizationId, actor, at, event, target, summary,
+      });
+      enqueueAuditEvent(database, organizationId, actor, at, event, auditId);
     };
   }
 
@@ -442,14 +631,16 @@ export function openConsoleGateway({ auth, registry, config, dispatch } = {}) {
     if (code === null) return;
     try {
       transact(database => {
-        writeAuditRow(database, {
+        const actor = actorKey(access.member);
+        const auditId = writeAuditRow(database, {
           organizationId: access.organizationId,
-          actor: actorKey(access.member),
+          actor,
           at,
           event: 'console.denied',
           target: action,
           summary: `code=${code}`,
         });
+        enqueueAuditEvent(database, access.organizationId, actor, at, 'console.denied', auditId);
       });
     } catch {
       // Preserve the original RequestError response.
@@ -492,6 +683,46 @@ export function openConsoleGateway({ auth, registry, config, dispatch } = {}) {
       reconcileBeforeAction();
     }
 
+    const projectedAccessAction = accessProjectionAvailable && realDefaultDispatch &&
+      (action === 'access.list' || action === 'access.set');
+    if (projectedAccessAction) {
+      let projectedAuditAt = null;
+      let result;
+      try {
+        projectedAuditAt = currentTime();
+        let access = after;
+        if (AUTHORITY_SENSITIVE.test(action)) {
+          access = captureAccess(auth, registry, req);
+          requireSameAccess(after, access);
+        }
+        const stepUp = captureStepUp(auth, req);
+        const at = currentTime();
+        projectedAuditAt = at;
+        const database = ensureDb();
+        const ctx = buildContext(database, access, at, stepUp, {
+          accessAuditProjection: action === 'access.set',
+        });
+        result = dispatchConsole(ctx, action, payload);
+        if (result && typeof result.then === 'function') {
+          throw new Error('Console operations must be synchronous');
+        }
+      } catch (error) {
+        if (projectedAuditAt !== null) recordDeniedAudit(after, action, projectedAuditAt, error);
+        throw error;
+      }
+      const { complete } = drainPendingAccessAudits(after.organizationId, 1);
+      return json(res, 200, {
+        scopeRevision: after.scopeRevision,
+        data: withAccessProjectionPending(result, !complete),
+      });
+    }
+
+    if (accessProjectionAvailable && after.admin === true &&
+        (action === 'audit.list' || action === 'audit.export')) {
+      const { complete } = drainPendingAccessAudits(after.organizationId, AUDIT_DRAIN_BATCHES);
+      if (!complete) throw new RequestError(503, 'audit-projection-pending');
+    }
+
     let auditAt = null;
     let result;
     try {
@@ -520,6 +751,8 @@ export function openConsoleGateway({ auth, registry, config, dispatch } = {}) {
 
   function runTransaction(operation, options) {
     if (typeof operation !== 'function') throw new Error('Invalid console transaction');
+    // Trusted device consent transactions verify live sessions before mutating handoffs.
+    if (sessionLifetime) reconcileBeforeAction();
     const commitTerminal = options !== null && typeof options === 'object' &&
       options.commitTerminal === true;
     return transact(database => {
@@ -528,18 +761,71 @@ export function openConsoleGateway({ auth, registry, config, dispatch } = {}) {
     }, commitTerminal ? error => commitsTerminal(null, error, true) : null);
   }
 
+  function runWebhookTransaction(operation) {
+    if (typeof operation !== 'function') throw new Error('Invalid console transaction');
+    const organizationId = config.organization?.id;
+    return transact(database => {
+      const at = currentTime();
+      const audit = (event, target, summary) => {
+        const auditId = writeAuditRow(database, {
+          organizationId,
+          actor: WEBHOOK_SYSTEM_ACTOR,
+          at,
+          event,
+          target,
+          summary,
+        });
+        enqueueAuditEvent(database, organizationId, WEBHOOK_SYSTEM_ACTOR, at, event, auditId);
+      };
+      return operation({ db: database, now: at, audit });
+    });
+  }
+
   function withDatabase(read) {
     return read(ensureDb());
+  }
+
+  function releaseSessionInvalidation() {
+    const release = unsubscribeSessionInvalidation;
+    unsubscribeSessionInvalidation = null;
+    if (release !== null) release();
   }
 
   function close() {
     if (closed) return;
     closed = true;
+    pendingInvalidation = false;
+    reconciliationQueued = false;
+    releaseSessionInvalidation();
     auditInsert = null;
     const opened = db;
     db = null;
     opened?.close();
   }
 
-  return { route, runTransaction, trustedAudit, withDatabase, close };
+  if (sessionLifetime) {
+    const unsubscribe = auth.bindConsoleSessionInvalidation(onSessionInvalidation);
+    if (typeof unsubscribe !== 'function') {
+      throw new Error('Console session invalidation binding must return an unsubscribe function');
+    }
+    unsubscribeSessionInvalidation = unsubscribe;
+    try {
+      const existing = consoleFilename();
+      if (existing !== ':memory:' && existsSync(existing)) {
+        pendingInvalidation = false;
+        try {
+          reconcileSessionsNow();
+        } catch {
+          // Startup cleanup is best-effort; authority actions still reconcile first.
+        }
+      }
+    } catch (error) {
+      close();
+      throw error;
+    }
+  }
+
+  return {
+    route, runTransaction, runWebhookTransaction, trustedAudit, withDatabase, close,
+  };
 }

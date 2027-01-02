@@ -5,6 +5,8 @@
 // the member's identity), never by the reusable member id.
 
 import { RequestError } from '../server/http.mjs';
+import * as approvalDomain from './approval.mjs';
+import { reconcileConnectionSessions } from './connections.mjs';
 
 const SETTINGS_TABLE = 'console_shell_settings';
 const ACK_TABLE = 'console_shell_notice_ack';
@@ -332,18 +334,99 @@ function readNotifications(db, actor) {
   return { notifications, unread };
 }
 
+const APPROVAL_TABLE = 'console_connection_request';
+const APPROVAL_BADGE_SAVEPOINT = 'rete_console_shell_approval_badge';
+
+// Production approval queries are only meaningful once their real connection
+// request table exists. Other console domains create similarly named tables
+// (for example console_device_policy_*), so match the exact table name. A
+// missing table makes the domain's empty list ambiguous with a real zero, so
+// the badge is omitted instead of reporting a misleading count.
+function approvalTableExists(db) {
+  if (!db || typeof db.prepare !== 'function') return false;
+  try {
+    const row = db.prepare(
+      `SELECT 1 AS found FROM sqlite_master
+       WHERE type = 'table' AND name = ?`,
+    ).get(APPROVAL_TABLE);
+    return row !== undefined;
+  } catch {
+    return false;
+  }
+}
+
+function rollbackApprovalSavepoint(db) {
+  db.exec(`ROLLBACK TO "${APPROVAL_BADGE_SAVEPOINT}"`);
+  db.exec(`RELEASE "${APPROVAL_BADGE_SAVEPOINT}"`);
+}
+
+// The approval queue badge is optional state: only verified admins with an
+// eligible membership receive it, and only when the approval domain can give a
+// real actor-scoped answer. Missing tables or duty data omit the key rather
+// than reporting a misleading zero. Production reads run inside a rollback-only
+// savepoint: approval.list may lazily expire requests and write audit rows, and
+// a shell read must not commit those changes (or leave an unaudited expiry
+// behind when the audit write fails). Session liveness reconciliation runs
+// inside that savepoint before approval.list, matching the gateway's real
+// approval.list pre-action. Rollback or release failures propagate so the
+// enclosing gateway transaction aborts instead of committing unaudited state.
+// Injected test approval handlers keep their direct behavior.
+function readApprovalBadge(ctx, actor) {
+  if (ctx?.admin !== true || !actor.admin) return null;
+  const injected = typeof ctx?.approval === 'function' ? ctx.approval : null;
+  const list = injected ?? approvalDomain.approval;
+  if (typeof list !== 'function') return null;
+  const db = ctx?.db;
+  let savepoint = false;
+  if (injected === null) {
+    if (!approvalTableExists(db)) return null;
+    try {
+      db.exec(`SAVEPOINT "${APPROVAL_BADGE_SAVEPOINT}"`);
+      savepoint = true;
+    } catch {
+      return null;
+    }
+  }
+  let result;
+  try {
+    if (injected === null && typeof ctx.isConsoleSessionActive === 'function') {
+      reconcileConnectionSessions({
+        db,
+        config: ctx.config,
+        now: ctx.now,
+        audit: ctx.audit,
+        isActive: ctx.isConsoleSessionActive,
+      });
+    }
+    result = list(ctx, 'approval.list', {});
+  } catch {
+    return null;
+  } finally {
+    if (savepoint) rollbackApprovalSavepoint(db);
+  }
+  if (!result || typeof result !== 'object' || !Array.isArray(result.items)) return null;
+  let count = 0;
+  for (const item of result.items) {
+    if (item && typeof item === 'object' && item.canDecide === true) count += 1;
+  }
+  return count;
+}
+
 function buildState(ctx, actor) {
   const db = ctx.db;
   if (!db || typeof db.prepare !== 'function') throw new RequestError(503, 'unavailable');
   ensureSchema(db);
   const { settings, revision } = loadSettings(db, actor);
   const { notifications, unread } = readNotifications(db, actor);
+  const badges = { notifications: unread };
+  const approvalCount = readApprovalBadge(ctx, actor);
+  if (approvalCount !== null) badges.approval = approvalCount;
   return {
     organization: { id: actor.organizationId, label: actor.organizationLabel },
     destinations: destinations(),
     notifications,
     unread,
-    badges: { notifications: unread },
+    badges,
     settings,
     revision,
   };

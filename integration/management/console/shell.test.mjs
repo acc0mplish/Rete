@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RequestError } from '../server/http.mjs';
 import { shell } from './shell.mjs';
+import { pendingConnections } from './connections.mjs';
 
 const START = 1_800_000_000_000;
 const ENV_KEYS = [
@@ -110,6 +111,7 @@ function ctxFor(options) {
     auditRows = true,
     now = START,
     admin = member?.role === 'admin',
+    approval,
   } = options;
   const audit = (event, target, summary) => {
     auditLog.push({ event, target, summary });
@@ -121,7 +123,7 @@ function ctxFor(options) {
       ).run(org.id, actorKey, now, event, target, summary);
     }
   };
-  return {
+  const ctx = {
     db,
     member,
     actorKey,
@@ -136,6 +138,8 @@ function ctxFor(options) {
       if (!admin) throw new RequestError(403, 'forbidden');
     },
   };
+  if (approval !== undefined) ctx.approval = approval;
+  return ctx;
 }
 
 function seedAudit(db, { org, actor, event, target, summary, at }) {
@@ -154,6 +158,68 @@ function throwsRequest(fn, status, code) {
     assert.equal(error.code, code);
     return true;
   });
+}
+
+const CONNECTION_DEVICE_ID = 'device-1';
+const CONNECTION_BINDING = 'binding-1';
+const CONNECTION_ATTEMPT_ID = '11111111-1111-4111-8111-111111111111';
+const CONNECTION_SESSION_HASH = createHash('sha256')
+  .update('revision-1', 'utf8')
+  .digest('hex');
+
+function initializeConnectionSchema(db) {
+  const ctx = ctxFor({ db, member: ADMIN, actorKey: ADMIN_KEY });
+  assert.equal(pendingConnections(ctx).length, 0);
+}
+
+function stubConsoleDevice(ctx, overrides = {}) {
+  const record = {
+    id: CONNECTION_DEVICE_ID,
+    site: 'site-1',
+    binding: CONNECTION_BINDING,
+    generation: 1,
+    sequence: 0,
+    hasReport: true,
+    suspended: false,
+    ...overrides,
+  };
+  ctx.registry.consoleDevice = (member, id) => {
+    assert.equal(member, ctx.member);
+    return id === record.id ? record : undefined;
+  };
+  return record;
+}
+
+function insertConnectionRequest(db, options) {
+  const {
+    requestId,
+    state = 'pending',
+    consentState = 'none',
+    approvalState = 'pending',
+    operatorKey = VIEWER_KEY,
+    mode = 'desktop',
+    client = 'app',
+    attemptId = CONNECTION_ATTEMPT_ID,
+    sessionRevisionHash = CONNECTION_SESSION_HASH,
+    issuedAt,
+    expiresAt,
+    updatedAt = issuedAt,
+  } = options;
+  db.prepare(`
+    INSERT INTO console_connection_request
+      (organization_id, request_id, device_id, binding, generation, mode, client,
+       attempt_id, operator_key, session_revision_hash, state, consent_state,
+       approval_state, approver_key, issued_at, expires_at, updated_at, consent_at,
+       consent_sequence, consent_policy_version, consent_binding, consent_generation,
+       approval_at, opened_at, opened_by_key, ended_at, reason)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL,
+      ?, ?, ?, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL)
+  `).run(
+    ORG_A.id, requestId, CONNECTION_DEVICE_ID, CONNECTION_BINDING, 1, mode, client,
+    attemptId, operatorKey, sessionRevisionHash, state, consentState, approvalState,
+    issuedAt, expiresAt, updatedAt,
+  );
+  return requestId;
 }
 
 test('shell.read returns defaults, organization and empty notifications', t => {
@@ -643,6 +709,265 @@ test('actor id reuse across OIDC subjects isolates settings, notifications and r
     store.db.prepare('SELECT COUNT(*) AS count FROM console_shell_notice_ack WHERE actor_key = ?')
       .get('reused').count,
     0,
+  );
+});
+
+test('approval badge counts eligible tasks only for verified admins without leaking queue data', t => {
+  isolateEnv(t);
+  const store = makeStore(t);
+  const calls = [];
+  const approval = (ctx, action, payload) => {
+    calls.push({ action, payload, actorKey: ctx.actorKey, org: ctx.config.organization.id });
+    return {
+      items: [
+        { id: 'task-secret-1', canDecide: true, target: 'secret-device' },
+        { id: 'task-secret-2', canDecide: false, target: 'secret-device' },
+        { id: 'task-secret-3', canDecide: 'true', target: 'secret-device' },
+        { id: 'task-secret-4', canDecide: true, target: 'secret-device' },
+        null,
+      ],
+      total: 77,
+      secret: 'queue-private-field',
+    };
+  };
+
+  const adminCtx = ctxFor({
+    db: store.db, member: ADMIN, actorKey: ADMIN_KEY, approval,
+  });
+  const adminState = shell(adminCtx, 'shell.read', {});
+  assert.deepEqual(adminState.badges, { notifications: 0, approval: 2 });
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0], {
+    action: 'approval.list',
+    payload: {},
+    actorKey: ADMIN_KEY,
+    org: 'org-a',
+  });
+  const serialized = JSON.stringify(adminState);
+  for (const hidden of [
+    'task-secret-1', 'task-secret-3', 'secret-device', 'queue-private-field', 'canDecide',
+  ]) {
+    assert.equal(serialized.includes(hidden), false, `leaked ${hidden}`);
+  }
+
+  const explicitZero = shell(
+    ctxFor({
+      db: store.db, member: ADMIN, actorKey: ADMIN_KEY,
+      approval: () => ({ items: [] }),
+    }),
+    'shell.read', {},
+  );
+  assert.deepEqual(explicitZero.badges, { notifications: 0, approval: 0 });
+
+  const viewerCtx = ctxFor({
+    db: store.db, member: VIEWER, actorKey: VIEWER_KEY, approval,
+  });
+  const viewerState = shell(viewerCtx, 'shell.read', {});
+  assert.deepEqual(viewerState.badges, { notifications: 0 });
+  assert.equal('approval' in viewerState.badges, false);
+
+  const spoofedAdmin = ctxFor({
+    db: store.db, member: VIEWER, actorKey: VIEWER_KEY, admin: true, approval,
+  });
+  assert.deepEqual(shell(spoofedAdmin, 'shell.read', {}).badges, { notifications: 0 });
+
+  const demotedAdmin = ctxFor({
+    db: store.db, member: ADMIN, actorKey: ADMIN_KEY, admin: false, approval,
+  });
+  assert.deepEqual(shell(demotedAdmin, 'shell.read', {}).badges, { notifications: 0 });
+  assert.equal(calls.length, 1);
+});
+
+test('approval badge is omitted when approval state is unavailable or malformed', t => {
+  isolateEnv(t);
+  const unavailable = [
+    () => { throw new Error('no such table: console_devices'); },
+    () => { throw new RequestError(503, 'unavailable'); },
+    () => null,
+    () => ({ items: 'not-an-array' }),
+    () => ({}),
+  ];
+  for (const approval of unavailable) {
+    const isolated = makeStore(t);
+    const ctx = ctxFor({ db: isolated.db, member: ADMIN, actorKey: ADMIN_KEY, approval });
+    const state = shell(ctx, 'shell.read', {});
+    assert.deepEqual(state.badges, { notifications: 0 });
+    assert.equal('approval' in state.badges, false);
+    const saved = shell(ctx, 'shell.save', { revision: state.revision, settings: { theme: 'dark' } });
+    assert.equal(saved.settings.theme, 'dark');
+    assert.equal(saved.unread, 1);
+    assert.deepEqual(saved.badges, { notifications: 1 });
+    assert.equal('approval' in saved.badges, false);
+  }
+});
+
+test('production approval badge requires the exact real connection table', t => {
+  isolateEnv(t);
+
+  const absent = makeStore(t);
+  const absentCtx = ctxFor({ db: absent.db, member: ADMIN, actorKey: ADMIN_KEY });
+  const absentState = shell(absentCtx, 'shell.read', {});
+  assert.deepEqual(absentState.badges, { notifications: 0 });
+  assert.equal('approval' in absentState.badges, false);
+  const absentSaved = shell(absentCtx, 'shell.save', {
+    revision: absentState.revision, settings: { theme: 'dark' },
+  });
+  assert.equal(absentSaved.unread, 1);
+  assert.deepEqual(absentSaved.badges, { notifications: 1 });
+  assert.equal('approval' in absentSaved.badges, false);
+
+  const dummy = makeStore(t);
+  dummy.db.exec(`
+    CREATE TABLE console_connection_probe (
+      id TEXT PRIMARY KEY,
+      org TEXT NOT NULL,
+      actor TEXT NOT NULL,
+      status TEXT NOT NULL
+    );
+  `);
+  dummy.db.prepare(
+    'INSERT INTO console_connection_probe (id, org, actor, status) VALUES (?, ?, ?, ?)',
+  ).run('secret-probe-task', 'org-b', OTHER_VIEWER_KEY, 'approved');
+  const dummyState = shell(
+    ctxFor({ db: dummy.db, member: ADMIN, actorKey: ADMIN_KEY }),
+    'shell.read', {},
+  );
+  assert.deepEqual(dummyState.badges, { notifications: 0 });
+  assert.equal('approval' in dummyState.badges, false);
+  assert.equal(JSON.stringify(dummyState).includes('secret-probe-task'), false);
+
+  const policyOnly = makeStore(t);
+  policyOnly.db.exec(`
+    CREATE TABLE console_device_policy_state (
+      id TEXT PRIMARY KEY,
+      organization_id TEXT NOT NULL,
+      secret TEXT NOT NULL
+    );
+    CREATE TABLE console_device_policy_assignment (
+      id TEXT PRIMARY KEY,
+      organization_id TEXT NOT NULL
+    );
+  `);
+  policyOnly.db.prepare(
+    `INSERT INTO console_device_policy_state (id, organization_id, secret)
+     VALUES (?, ?, ?)`,
+  ).run('secret-policy-row', 'org-a', 'policy-private-field');
+  const policyOnlyState = shell(
+    ctxFor({ db: policyOnly.db, member: ADMIN, actorKey: ADMIN_KEY }),
+    'shell.read', {},
+  );
+  assert.deepEqual(policyOnlyState.badges, { notifications: 0 });
+  assert.equal('approval' in policyOnlyState.badges, false);
+  assert.equal(JSON.stringify(policyOnlyState).includes('policy-private-field'), false);
+
+  const present = makeStore(t);
+  initializeConnectionSchema(present.db);
+  assert.equal(
+    present.db.prepare('SELECT COUNT(*) AS count FROM console_connection_request').get().count,
+    0,
+  );
+  const presentCtx = ctxFor({ db: present.db, member: ADMIN, actorKey: ADMIN_KEY });
+  const presentState = shell(presentCtx, 'shell.read', {});
+  assert.deepEqual(presentState.badges, { notifications: 0, approval: 0 });
+
+  seedAudit(present.db, {
+    org: 'org-a', actor: OTHER_VIEWER_KEY, event: 'jobs.completed',
+    target: 'other-target', summary: 'other-summary', at: 100,
+  });
+  const presentWithAudit = shell(presentCtx, 'shell.read', {});
+  assert.deepEqual(presentWithAudit.badges, { notifications: 1, approval: 0 });
+  assert.equal(JSON.stringify(presentWithAudit).includes('other-target'), false);
+});
+
+test('production approval badge lookup leaves no permanent expiry or audit changes', t => {
+  isolateEnv(t);
+  for (const auditFails of [false, true]) {
+    const store = makeStore(t);
+    initializeConnectionSchema(store.db);
+    const expiresAt = START - 1;
+    const issuedAt = expiresAt - 120_000;
+    const requestId = `expired-${auditFails ? 'audit-fail' : 'audit-ok'}`;
+    insertConnectionRequest(store.db, { requestId, issuedAt, expiresAt });
+    if (auditFails) {
+      store.db.exec(`
+        CREATE TRIGGER fail_console_audit
+        BEFORE INSERT ON console_audit
+        BEGIN
+          SELECT RAISE(ABORT, 'audit unavailable');
+        END;
+      `);
+    }
+    const requestsBefore = store.db.prepare(
+      'SELECT * FROM console_connection_request',
+    ).all();
+    const auditBefore = store.db.prepare('SELECT * FROM console_audit').all();
+    const ctx = ctxFor({ db: store.db, member: ADMIN, actorKey: ADMIN_KEY });
+    stubConsoleDevice(ctx);
+    const state = shell(ctx, 'shell.read', {});
+    assert.equal(state.unread, 0);
+    if (auditFails) {
+      assert.deepEqual(state.badges, { notifications: 0 });
+      assert.equal('approval' in state.badges, false);
+    } else {
+      assert.deepEqual(state.badges, { notifications: 0, approval: 0 });
+    }
+    assert.deepEqual(
+      store.db.prepare('SELECT * FROM console_connection_request').all(),
+      requestsBefore,
+    );
+    assert.deepEqual(
+      store.db.prepare('SELECT * FROM console_audit').all(),
+      auditBefore,
+    );
+  }
+});
+
+test('production approval badge counts pending work and reflects inactive sessions', t => {
+  isolateEnv(t);
+  const store = makeStore(t);
+  initializeConnectionSchema(store.db);
+  insertConnectionRequest(store.db, {
+    requestId: 'pending-request',
+    issuedAt: START,
+    expiresAt: START + 120_000,
+    updatedAt: START,
+  });
+  const requestsBefore = store.db.prepare(
+    'SELECT * FROM console_connection_request',
+  ).all();
+  const auditBefore = store.db.prepare('SELECT * FROM console_audit').all();
+  assert.equal(requestsBefore.length, 1);
+  assert.equal(requestsBefore[0].state, 'pending');
+  assert.deepEqual(auditBefore, []);
+  const ctx = ctxFor({ db: store.db, member: ADMIN, actorKey: ADMIN_KEY });
+  stubConsoleDevice(ctx);
+
+  const pendingState = shell(ctx, 'shell.read', {});
+  assert.deepEqual(pendingState.badges, { notifications: 0, approval: 1 });
+  assert.deepEqual(
+    store.db.prepare('SELECT * FROM console_connection_request').all(),
+    requestsBefore,
+  );
+  assert.deepEqual(
+    store.db.prepare('SELECT * FROM console_audit').all(),
+    auditBefore,
+  );
+
+  let checkedHash = null;
+  ctx.isConsoleSessionActive = hash => {
+    checkedHash = hash;
+    return false;
+  };
+  const inactiveState = shell(ctx, 'shell.read', {});
+  assert.equal(checkedHash, CONNECTION_SESSION_HASH);
+  assert.deepEqual(inactiveState.badges, { notifications: 0, approval: 0 });
+  assert.deepEqual(
+    store.db.prepare('SELECT * FROM console_connection_request').all(),
+    requestsBefore,
+  );
+  assert.deepEqual(
+    store.db.prepare('SELECT * FROM console_audit').all(),
+    auditBefore,
   );
 });
 

@@ -7,15 +7,25 @@ import "./accessPanel.css";
 
 type Role = "admin" | "viewer" | "delegate" | "employee" | "disabled";
 type EditRole = Exclude<Role, "admin">;
+type RevocationCause = "assignment-change" | "binding-change" | "expiry" | "identity-change";
+type RevocationEvent = {
+  at: number; version: number; cause: RevocationCause;
+  siteCount: number; deviceCount: number; grantCount: number;
+};
 type Member = {
   id: string; label: string; email: string | null; team: string | null; role: Role;
   sites: string[]; configuredSites: string[]; devices: string[]; until: number | null;
   version: number; grants: string[]; pendingRevocation: boolean;
+  revocationEvents?: RevocationEvent[];
 };
 type Site = { id: string; label: string };
 type Device = { id: string; name: string; site: string; generation: number };
-type AccessData = { members: Member[]; sites: Site[]; devices: Device[] };
+type AccessData = { members: Member[]; sites: Site[]; devices: Device[]; auditProjectionPending?: boolean };
 type Draft = { role: EditRole; sites: string[]; devices: Record<string, number>; until: string; grants: string[] };
+type DraftBaseline = {
+  memberId: string; version: number; policyKey: string; boundDevices: Record<string, number>;
+};
+type DriftReason = "member-missing" | "version" | "policy" | "device-generation";
 type SetPayload = {
   id: string; version: number; role: EditRole; sites: string[];
   devices: { id: string; generation: number }[]; until: number | null; grants: string[];
@@ -42,6 +52,15 @@ const ROLE_DESC: Record<EditRole, Copy> = {
 const GRANT_LABEL: Record<string, Copy> = {
   reports: { ko: "보고서", en: "Reports" }, audit: { ko: "감사", en: "Audit" }, support: { ko: "지원", en: "Support" },
 };
+const REVOCATION_CAUSES: readonly RevocationCause[] = ["assignment-change", "binding-change", "expiry", "identity-change"];
+const REVOCATION_EVENT_KEYS = ["at", "version", "cause", "siteCount", "deviceCount", "grantCount"] as const;
+const MAX_REVOCATION_EVENTS = 4;
+const REVOCATION_CAUSE_LABEL: Record<RevocationCause, Copy> = {
+  "assignment-change": { ko: "배정 변경", en: "Assignment change" },
+  "binding-change": { ko: "바인딩 변경", en: "Binding change" },
+  expiry: { ko: "만료", en: "Expiration" },
+  "identity-change": { ko: "신원 변경", en: "Identity change" },
+};
 const ISSUE_COPY: Record<IssueKind, { ko: [string, string]; en: [string, string] }> = {
   conflict: {
     ko: ["다른 곳에서 접근 권한이 변경됨", "저장하기 전에 이 구성원의 기록이 서버에서 변경되었습니다. 최신 상태를 다시 불러오거나 저장하지 않고 취소하세요."],
@@ -52,12 +71,30 @@ const ISSUE_COPY: Record<IssueKind, { ko: [string, string]; en: [string, string]
     en: ["Session changed", "Your session changed or no longer has administrator access. Reload to continue; do not assume the change was applied."],
   },
   invalid: {
-    ko: ["예상치 못한 서버 응답", "서버가 예상한 접근 목록 형식을 반환하지 않았습니다. 최신 상태를 다시 불러와 확인하세요."],
-    en: ["Unexpected server response", "The server did not return the expected access list. Reload to verify the current state."],
+    ko: ["예상치 못한 서버 응답", "서버가 예상한 접근 목록 형식을 반환하지 않아 변경이 적용되었는지 확인하지 못했습니다. 변경이 이미 적용되었을 수 있으니 저장하기 전에 최신 접근 목록을 다시 불러와 확인하세요. 초안은 유지되며 저장 요청은 자동으로 다시 보내지 않습니다."],
+    en: ["Unexpected server response", "The server did not return the expected access list, so whether the change was applied is unknown. The change may already be applied; reload the latest access list before saving. Your draft is kept and the console does not resend the save automatically."],
   },
   error: {
-    ko: ["변경을 확인하지 못함", "변경이 적용되었는지 확인할 수 없습니다. 다시 시도하기 전에 최신 상태를 불러오세요."],
-    en: ["Change not confirmed", "The change could not be confirmed. Reload the latest state before trying again."],
+    ko: ["변경을 확인하지 못함", "서버 응답이 없거나 오류가 발생해 변경이 적용되었는지 확인하지 못했습니다. 변경이 이미 적용되었을 수 있으니 저장하기 전에 최신 접근 목록을 다시 불러와 확인하세요. 초안은 유지되며 저장 요청은 자동으로 다시 보내지 않습니다."],
+    en: ["Change not confirmed", "The server did not respond or returned an error, so whether the change was applied is unknown. The change may already be applied; reload the latest access list before saving. Your draft is kept and the console does not resend the save automatically."],
+  },
+};
+const DRIFT_COPY: Record<DriftReason, { ko: [string, string]; en: [string, string] }> = {
+  "member-missing": {
+    ko: ["구성원이 최신 목록에 없음", "이 구성원이 서버의 최신 접근 목록에 없습니다. 초안을 저장할 수 없습니다. 최신 상태를 불러오거나 취소하세요."],
+    en: ["Member no longer listed", "This member is not in the latest access list from the server. The draft cannot be saved. Reload latest or cancel."],
+  },
+  version: {
+    ko: ["다른 곳에서 변경됨", "이 초안을 연 뒤 서버의 구성원 버전이 변경되었습니다. 저장이 차단되었습니다. 최신 상태를 불러오면 초안이 새로 초기화됩니다."],
+    en: ["Changed elsewhere", "The member's server version changed after you opened this draft. Saving is blocked. Reload latest to reset the draft from the server."],
+  },
+  policy: {
+    ko: ["정책 바인딩 변경됨", "이 초안을 연 뒤 서버의 역할·범위·권한 구성이 변경되었습니다. 저장이 차단되었습니다. 최신 상태를 불러오면 초안이 새로 초기화됩니다."],
+    en: ["Policy binding changed", "The member's role, scope, or permissions changed on the server after this draft opened. Saving is blocked. Reload latest to reset the draft."],
+  },
+  "device-generation": {
+    ko: ["기기 세대 변경됨", "초안에 묶인 기기의 등록 세대가 서버에서 변경되었거나 사라졌습니다. 최신 세대를 임의로 쓰지 않도록 저장을 차단했습니다. 최신 상태를 불러오거나 취소하세요."],
+    en: ["Device generation changed", "A device generation bound to this draft changed or disappeared on the server. Saving is blocked so the newest generation is not assumed. Reload latest or cancel."],
   },
 };
 const WARNINGS: { ko: [string, string]; en: [string, string] }[] = [
@@ -81,6 +118,12 @@ const WARNINGS: { ko: [string, string]; en: [string, string] }[] = [
 
 function roleLabel(role: Role, ko: boolean) { return ROLE_LABEL[role][ko ? "ko" : "en"]; }
 function grantLabel(grant: string, ko: boolean) { return GRANT_LABEL[grant]?.[ko ? "ko" : "en"] ?? grant; }
+function causeLabel(cause: RevocationCause, ko: boolean) { return REVOCATION_CAUSE_LABEL[cause]?.[ko ? "ko" : "en"] ?? cause; }
+function lostCountsLabel(event: RevocationEvent, ko: boolean) {
+  if (ko) return `상실: 사이트 ${event.siteCount} · 기기 ${event.deviceCount} · 위임 권한 ${event.grantCount}`;
+  const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  return `Lost: ${plural(event.siteCount, "site", "sites")} · ${plural(event.deviceCount, "device", "devices")} · ${plural(event.grantCount, "grant", "grants")}`;
+}
 function errorInfo(err: unknown): ErrorInfo {
   if (err instanceof ConsoleError) {
     return { status: typeof err.status === "number" ? err.status : 0, code: typeof err.code === "string" ? err.code : "" };
@@ -92,23 +135,110 @@ function errorInfo(err: unknown): ErrorInfo {
   };
 }
 function isConflictInfo(i: ErrorInfo) { return i.status === 409 || i.status === 412 || /conflict|version|stale/i.test(i.code); }
-function isAuthInfo(i: ErrorInfo) { return i.status === 401 || i.status === 403 || /unauth|forbidden|session/i.test(i.code); }
+function isAuthInfo(i: ErrorInfo) {
+  return i.status === 401 || i.status === 403 || /unauth|forbidden|session|stale.?identity|identity.?stale|identity.?changed|identity.?mismatch|principal|scope.?lo(st|ss)|scope.?changed|authority.?changed/i.test(i.code);
+}
 function isUnavailableInfo(i: ErrorInfo) {
   return i.status === 404 || i.status === 405 || i.status === 501 || /not.?found|unknown.?action|unsupported|method|not.?implemented/i.test(i.code);
 }
+function isLossCount(v: unknown): v is number {
+  return typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+}
+function isRevocationEvent(v: unknown): v is RevocationEvent {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return false;
+  const e = v as Record<string, unknown>;
+  const keys = Object.keys(e);
+  if (keys.length !== REVOCATION_EVENT_KEYS.length) return false;
+  if (!REVOCATION_EVENT_KEYS.every((key) => Object.prototype.hasOwnProperty.call(e, key))) return false;
+  if (typeof e.at !== "number" || !Number.isSafeInteger(e.at) || e.at < 0 || e.at > 8_640_000_000_000_000) return false;
+  if (typeof e.version !== "number" || !Number.isSafeInteger(e.version) || e.version < 0) return false;
+  if (typeof e.cause !== "string" || !(REVOCATION_CAUSES as readonly string[]).includes(e.cause)) return false;
+  return isLossCount(e.siteCount) && isLossCount(e.deviceCount) && isLossCount(e.grantCount);
+}
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return !!v && typeof v === "object" && !Array.isArray(v);
+}
+function isStringArray(v: unknown): v is string[] {
+  return Array.isArray(v) && v.every((item) => typeof item === "string");
+}
+function isNonNegativeSafeInteger(v: unknown): v is number {
+  return typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+}
+function isMember(v: unknown): v is Member {
+  if (!isRecord(v)) return false;
+  if (typeof v.id !== "string" || typeof v.label !== "string") return false;
+  if (v.email !== undefined && v.email !== null && typeof v.email !== "string") return false;
+  if (v.team !== undefined && v.team !== null && typeof v.team !== "string") return false;
+  if (typeof v.role !== "string" || !(ROLES as readonly string[]).includes(v.role)) return false;
+  if (!isStringArray(v.sites) || !isStringArray(v.devices) || !isStringArray(v.grants)) return false;
+  if (v.until !== null && !(typeof v.until === "number" && Number.isFinite(v.until))) return false;
+  if (!isNonNegativeSafeInteger(v.version)) return false;
+  if (typeof v.pendingRevocation !== "boolean") return false;
+  if (v.configuredSites !== undefined && v.configuredSites !== null && !isStringArray(v.configuredSites)) return false;
+  const events = v.revocationEvents;
+  if (events !== undefined && events !== null) {
+    if (!Array.isArray(events) || events.length > MAX_REVOCATION_EVENTS || !events.every(isRevocationEvent)) return false;
+  }
+  return true;
+}
+function isSite(v: unknown): v is Site {
+  return isRecord(v) && typeof v.id === "string" && typeof v.label === "string";
+}
+function isDevice(v: unknown): v is Device {
+  if (!isRecord(v)) return false;
+  return typeof v.id === "string" && typeof v.name === "string" && typeof v.site === "string" && isNonNegativeSafeInteger(v.generation);
+}
 function isAccessData(v: unknown): v is AccessData {
-  const d = v && typeof v === "object" ? (v as Partial<AccessData>) : null;
-  return !!d && Array.isArray(d.members) && Array.isArray(d.sites) && Array.isArray(d.devices);
+  if (!isRecord(v)) return false;
+  if (!Array.isArray(v.members) || !Array.isArray(v.sites) || !Array.isArray(v.devices)) return false;
+  if (v.auditProjectionPending !== undefined && typeof v.auditProjectionPending !== "boolean") return false;
+  return v.members.every(isMember) && v.sites.every(isSite) && v.devices.every(isDevice);
 }
 function configuredSiteIds(member: Member, sites: Site[]) {
   return Array.isArray(member.configuredSites) ? member.configuredSites : sites.map((s) => s.id);
 }
-function memberName(member: Member) { return member.label.trim() || member.email?.trim() || member.id; }
-function initials(name: string) {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length > 1) return `${parts[0]?.charAt(0) ?? ""}${parts[1]?.charAt(0) ?? ""}`.toUpperCase();
-  return Array.from(name.trim()).slice(0, 2).join("").toUpperCase() || "?";
+function stringList(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 }
+function policyKeyFor(member: Member, sites: Site[]) {
+  return JSON.stringify({
+    role: member.role,
+    sites: [...stringList(member.sites)].sort(),
+    configuredSites: [...stringList(configuredSiteIds(member, sites))].sort(),
+    devices: [...stringList(member.devices)].sort(),
+    grants: [...stringList(member.grants)].sort(),
+    until: typeof member.until === "number" && Number.isFinite(member.until) ? member.until : null,
+  });
+}
+function createDraftSnapshot(member: Member, data: AccessData) {
+  const configured = new Set(configuredSiteIds(member, data.sites));
+  const memberDevices = stringList(member.devices);
+  const devices: Record<string, number> = {};
+  if (member.role === "employee") {
+    for (const device of data.devices) if (memberDevices.includes(device.id)) devices[device.id] = device.generation;
+  }
+  const deviceById = new Map(data.devices.map((device) => [device.id, device] as const));
+  const boundDevices: Record<string, number> = {};
+  for (const id of memberDevices) {
+    const device = deviceById.get(id);
+    if (device) boundDevices[id] = device.generation;
+  }
+  const draft: Draft = {
+    role: member.role === "admin" ? "viewer" : member.role,
+    sites: stringList(member.sites).filter((id) => configured.has(id)),
+    devices,
+    until: member.role === "admin" || member.role === "disabled" ? "" : toLocalInput(member.until),
+    grants: GRANT_KEYS.filter((grant) => stringList(member.grants).includes(grant)),
+  };
+  const baseline: DraftBaseline = {
+    memberId: member.id,
+    version: member.version,
+    policyKey: policyKeyFor(member, data.sites),
+    boundDevices,
+  };
+  return { draft, baseline };
+}
+function memberName(member: Member) { return member.label.trim() || member.email?.trim() || member.id; }
 function pad2(n: number) { return String(n).padStart(2, "0"); }
 function toLocalInput(ms: number | null) {
   if (ms == null) return "";
@@ -137,6 +267,19 @@ function Chips({ items, kind = "site", max = 2 }: { items: { id: string; label: 
     </>
   );
 }
+function AuditPendingNotice({ ko }: { ko: boolean }) {
+  return (
+    <div className="ap-notice ap-notice-success ap-audit-pending" role="status">
+      <span>
+        <strong>{ko ? "콘솔 감사 동기화 대기 중" : "Console audit synchronization pending"}</strong>
+        {" "}
+        {ko
+          ? "조직 전체의 콘솔 감사 동기화가 지연되었거나 확인에 실패했습니다. 이는 호스트 철회 대기와 별개이며, 개별 권한 변경의 적용 여부를 의미하지 않습니다."
+          : "Organization-wide console audit synchronization is delayed or its check failed. This is separate from host withdrawal pending and does not indicate whether an individual access change was applied."}
+      </span>
+    </div>
+  );
+}
 
 export function AccessPanel({ ko, onRefresh }: { ko: boolean; onRefresh: () => void }) {
   const api = useConsoleApi();
@@ -150,47 +293,86 @@ export function AccessPanel({ ko, onRefresh }: { ko: boolean; onRefresh: () => v
   const [flash, setFlash] = useState<{ target: string } | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [baseline, setBaseline] = useState<DraftBaseline | null>(null);
+  const [frozenMember, setFrozenMember] = useState<Member | null>(null);
   const [step, setStep] = useState<"edit" | "confirm">("edit");
   const [formError, setFormError] = useState<string | null>(null);
   const [submitIssue, setSubmitIssue] = useState<{ kind: IssueKind; info?: ErrorInfo } | null>(null);
   const [saving, setSaving] = useState(false);
+  const [rechecking, setRechecking] = useState(false);
+  const [reloadingLatest, setReloadingLatest] = useState(false);
+  const [recheckWarning, setRecheckWarning] = useState<ErrorInfo | null>(null);
   const loadSeq = useRef(0);
   const loadAbortRef = useRef<AbortController | null>(null);
   const saveAbortRef = useRef<AbortController | null>(null);
+  const readSeqRef = useRef(0);
+  const readAbortRef = useRef<AbortController | null>(null);
+  const readInFlightRef = useRef(false);
+  const recheckWarningRef = useRef<ErrorInfo | null>(null);
+  const savingRef = useRef(false);
+  const selectionSeqRef = useRef(0);
+  const mountedRef = useRef(true);
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const drawerRef = useRef<HTMLElement | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const titleId = useId();
   const drawerTitleId = useId();
   const drawerId = useId();
+  const historyId = useId();
   const formId = useId();
+  const applyRecheckWarning = useCallback((info: ErrorInfo | null) => {
+    recheckWarningRef.current = info;
+    setRecheckWarning(info);
+  }, []);
 
   const load = useCallback(async () => {
     loadSeq.current += 1;
     const seq = loadSeq.current;
     loadAbortRef.current?.abort();
+    readSeqRef.current += 1;
+    readInFlightRef.current = false;
+    readAbortRef.current?.abort();
+    selectionSeqRef.current += 1;
+    setRechecking(false); setReloadingLatest(false);
     const controller = new AbortController();
     loadAbortRef.current = controller;
     setLoading(true); setLoadError(null); setFlash(null);
     try {
       const res = await api<AccessData>("access.list", {}, controller.signal);
-      if (controller.signal.aborted || seq !== loadSeq.current) return;
-      if (!isAccessData(res)) { setData(null); setLoadError({ status: 0, code: "invalid_response" }); return; }
+      if (controller.signal.aborted || seq !== loadSeq.current || !mountedRef.current) return;
+      if (!isAccessData(res)) {
+        setData(null); setLoadError({ status: 0, code: "invalid_response" });
+        setSelectedId(null); setDraft(null); setBaseline(null); setFrozenMember(null);
+        setStep("edit"); setFormError(null); setSubmitIssue(null); applyRecheckWarning(null);
+        return;
+      }
+      applyRecheckWarning(null);
       setData(res);
     } catch (err) {
-      if (controller.signal.aborted || seq !== loadSeq.current) return;
+      if (controller.signal.aborted || seq !== loadSeq.current || !mountedRef.current) return;
       setData(null); setLoadError(errorInfo(err));
-      setSelectedId(null); setDraft(null); setStep("edit"); setSubmitIssue(null);
+      setSelectedId(null); setDraft(null); setBaseline(null); setFrozenMember(null);
+      setStep("edit"); setFormError(null); setSubmitIssue(null); applyRecheckWarning(null);
     } finally {
       if (seq === loadSeq.current) setLoading(false);
     }
-  }, [api]);
+  }, [api, applyRecheckWarning]);
 
   useEffect(() => {
+    mountedRef.current = true;
     void load();
-    return () => { loadAbortRef.current?.abort(); saveAbortRef.current?.abort(); };
+    return () => {
+      mountedRef.current = false;
+      selectionSeqRef.current += 1;
+      readSeqRef.current += 1;
+      readInFlightRef.current = false;
+      loadAbortRef.current?.abort();
+      saveAbortRef.current?.abort();
+      readAbortRef.current?.abort();
+    };
   }, [load]);
 
+  const auditPending = data?.auditProjectionPending === true;
   const siteById = useMemo(() => new Map<string, Site>((data?.sites ?? []).map((s) => [s.id, s] as const)), [data]);
   const deviceById = useMemo(() => new Map<string, Device>((data?.devices ?? []).map((d) => [d.id, d] as const)), [data]);
   const dateFormatter = useMemo(
@@ -205,7 +387,29 @@ export function AccessPanel({ ko, onRefresh }: { ko: boolean; onRefresh: () => v
   const siteLabel = (id: string) => siteById.get(id)?.label ?? id;
   const deviceLabel = (id: string) => deviceById.get(id)?.name ?? id;
   const now = Date.now();
-  const selected = useMemo(() => (data ? data.members.find((m) => m.id === selectedId) ?? null : null), [data, selectedId]);
+  const currentMember = useMemo(() => (data ? data.members.find((m) => m.id === selectedId) ?? null : null), [data, selectedId]);
+  const selected = useMemo(() => currentMember ?? frozenMember, [currentMember, frozenMember]);
+  const selectedEmail = selected?.email?.trim() ?? "";
+  const selectedTeam = selected?.team?.trim() ?? "";
+  const drift = useMemo<DriftReason | null>(() => {
+    if (!selectedId || !draft || !baseline || !data) return null;
+    if (!currentMember) return "member-missing";
+    if (currentMember.version !== baseline.version) return "version";
+    if (policyKeyFor(currentMember, data.sites) !== baseline.policyKey) return "policy";
+    for (const [id, generation] of Object.entries(baseline.boundDevices)) {
+      const device = deviceById.get(id);
+      if (!device || device.generation !== generation) return "device-generation";
+    }
+    for (const [id, generation] of Object.entries(draft.devices)) {
+      const device = deviceById.get(id);
+      if (!device || device.generation !== generation) return "device-generation";
+    }
+    return null;
+  }, [selectedId, draft, baseline, data, currentMember, deviceById]);
+  const revocationEvents = useMemo(
+    () => (selected && Array.isArray(selected.revocationEvents) ? selected.revocationEvents.slice(0, MAX_REVOCATION_EVENTS) : []),
+    [selected],
+  );
   const siteChoices = useMemo<SiteChoice[]>(() => {
     if (!data || !selected) return [];
     const configured = configuredSiteIds(selected, data.sites);
@@ -250,9 +454,19 @@ export function AccessPanel({ ko, onRefresh }: { ko: boolean; onRefresh: () => v
   const pastDraftUntil = parsedDraftUntil !== null && parsedDraftUntil <= now;
   const previewUntil = draft && draft.role !== "disabled" ? parseLocalInput(draft.until) : null;
   const previewSites = draft && draft.role !== "disabled" ? siteChoices.filter((s) => draft.sites.includes(s.id)) : [];
-  const previewDevices = draft && draft.role === "employee" && data ? data.devices.filter((d) => draft.devices[d.id] !== undefined) : [];
+  const previewDevices = useMemo(() => {
+    if (!draft || draft.role !== "employee") return [];
+    const known = new Map<string, Device>((data?.devices ?? []).map((device) => [device.id, device] as const));
+    return Object.entries(draft.devices).map(([id, generation]) => {
+      const device = known.get(id);
+      return { id, name: device?.name ?? id, site: device?.site ?? "", generation, missing: !device };
+    });
+  }, [data, draft]);
   const previewGrants = draft && draft.role === "delegate" ? GRANT_KEYS.filter((g) => draft.grants.includes(g)) : [];
   const issueCopy = submitIssue ? ISSUE_COPY[submitIssue.kind][ko ? "ko" : "en"] : null;
+  const driftCopy = drift ? DRIFT_COPY[drift][ko ? "ko" : "en"] : null;
+  const readBusy = rechecking || reloadingLatest;
+  const saveBlocked = saving || readBusy || !!drift || !!recheckWarning;
 
   function restoreFocus() {
     const el = returnFocusRef.current;
@@ -261,33 +475,54 @@ export function AccessPanel({ ko, onRefresh }: { ko: boolean; onRefresh: () => v
     window.setTimeout(apply, 0);
   }
   function closeDrawer() {
-    if (saving) return;
+    if (saving || savingRef.current) return;
     saveAbortRef.current?.abort();
-    setSelectedId(null); setDraft(null); setStep("edit"); setFormError(null); setSubmitIssue(null);
+    readAbortRef.current?.abort();
+    readSeqRef.current += 1;
+    readInFlightRef.current = false;
+    selectionSeqRef.current += 1;
+    setRechecking(false); setReloadingLatest(false); applyRecheckWarning(null);
+    setSelectedId(null); setDraft(null); setBaseline(null); setFrozenMember(null);
+    setStep("edit"); setFormError(null); setSubmitIssue(null);
     restoreFocus();
   }
+  function handleAuthLoss(info: ErrorInfo) {
+    selectionSeqRef.current += 1;
+    readSeqRef.current += 1;
+    readInFlightRef.current = false;
+    loadSeq.current += 1;
+    readAbortRef.current?.abort();
+    saveAbortRef.current?.abort();
+    loadAbortRef.current?.abort();
+    saveAbortRef.current = null;
+    savingRef.current = false;
+    if (!mountedRef.current) return;
+    setData(null);
+    setSelectedId(null); setDraft(null); setBaseline(null); setFrozenMember(null);
+    setStep("edit"); setFormError(null); setSubmitIssue(null);
+    applyRecheckWarning(null); setRechecking(false); setReloadingLatest(false); setSaving(false);
+    setFlash(null); setLoading(false); setLoadError(info);
+    onRefresh();
+  }
   function refreshAll() {
-    if (loading || saving) return;
+    if (loading || saving || savingRef.current || readBusy || readInFlightRef.current) return;
     onRefresh();
     void load();
   }
   function clearFilters() { setQuery(""); setRoleFilter("all"); setPendingOnly(false); }
   function openMember(member: Member, trigger: HTMLElement | null) {
-    if (loading || saving || !data) return;
-    const configured = new Set(configuredSiteIds(member, data.sites));
-    const devices: Record<string, number> = {};
-    if (member.role === "employee") {
-      for (const device of data.devices) if (member.devices.includes(device.id)) devices[device.id] = device.generation;
-    }
+    if (loading || saving || savingRef.current || readBusy || readInFlightRef.current || !data) return;
+    const snapshot = createDraftSnapshot(member, data);
+    readAbortRef.current?.abort();
+    readSeqRef.current += 1;
+    readInFlightRef.current = false;
+    selectionSeqRef.current += 1;
+    setRechecking(false); setReloadingLatest(false); applyRecheckWarning(null);
     returnFocusRef.current = trigger;
     setSelectedId(member.id);
-    setDraft({
-      role: member.role === "admin" ? "viewer" : member.role,
-      sites: member.sites.filter((id) => configured.has(id)),
-      devices,
-      until: member.role === "admin" || member.role === "disabled" ? "" : toLocalInput(member.until),
-      grants: GRANT_KEYS.filter((g) => member.grants.includes(g)),
-    });
+    setDraft(snapshot.draft);
+    setBaseline(snapshot.baseline);
+    setFrozenMember(member);
     setStep("edit"); setFormError(null); setSubmitIssue(null);
   }
   function updateDraft(patch: Partial<Draft>) { setDraft((d) => (d ? { ...d, ...patch } : d)); setFormError(null); }
@@ -326,16 +561,27 @@ export function AccessPanel({ ko, onRefresh }: { ko: boolean; onRefresh: () => v
     } : d);
     setFormError(null);
   }
+  function untilError(role: EditRole, value: string) {
+    if (role === "disabled") return null;
+    const required = role === "delegate";
+    if (!value) {
+      return required ? t("위임 접근에는 만료 시각이 필수입니다.", "Delegate access requires an expiration date and time.") : null;
+    }
+    const parsed = parseLocalInput(value);
+    if (parsed === null) return t("올바른 만료 날짜와 시간을 입력하세요.", "Enter a valid expiration date and time.");
+    if (parsed <= Date.now()) {
+      return required
+        ? t("위임 만료 시각은 현재보다 미래여야 합니다.", "Delegate expiration must be in the future.")
+        : t("만료 시각은 현재보다 미래여야 합니다. 즉시 철회하려면 역할을 비활성으로 변경하세요.", "Expiration must be in the future. To revoke access immediately, set the role to disabled.");
+    }
+    return null;
+  }
   function handleReview(e?: FormEvent) {
     e?.preventDefault();
-    if (!draft || !selected || !data || saving) return;
+    if (!draft || !selected || !data || !baseline || loading || saving || savingRef.current || readBusy || readInFlightRef.current || drift || recheckWarning || recheckWarningRef.current) return;
     setFormError(null);
-    const parsed = draft.until ? parseLocalInput(draft.until) : null;
-    if (draft.until && parsed === null) { setFormError(t("올바른 만료 날짜와 시간을 입력하세요.", "Enter a valid expiration date and time.")); return; }
-    if (draft.role === "delegate") {
-      if (parsed === null) { setFormError(t("위임 접근에는 만료 시각이 필수입니다.", "Delegate access requires an expiration date and time.")); return; }
-      if (parsed <= Date.now()) { setFormError(t("위임 만료 시각은 현재보다 미래여야 합니다.", "Delegate expiration must be in the future.")); return; }
-    }
+    const error = untilError(draft.role, draft.until);
+    if (error) { setFormError(error); return; }
     if (draft.role === "employee") {
       const outOfScope = data.devices.filter((d) => draft.devices[d.id] !== undefined && !draft.sites.includes(d.site));
       if (outOfScope.length) {
@@ -346,59 +592,134 @@ export function AccessPanel({ ko, onRefresh }: { ko: boolean; onRefresh: () => v
     }
     setSubmitIssue(null); setStep("confirm");
   }
-  function buildPayload(member: Member, current: Draft): SetPayload {
+  function buildPayload(current: Draft): SetPayload | null {
+    if (!baseline) return null;
     const until = current.role === "disabled" ? null : current.until ? parseLocalInput(current.until) : null;
     const sites = current.role === "disabled" ? [] : siteChoices.filter((s) => current.sites.includes(s.id)).map((s) => s.id);
-    const devices = current.role === "employee" && data
-      ? data.devices.filter((d) => current.devices[d.id] !== undefined).map((d) => ({ id: d.id, generation: d.generation }))
+    const devices = current.role === "employee"
+      ? Object.entries(current.devices).map(([id, generation]) => ({ id, generation }))
       : [];
     const grants = current.role === "delegate" ? GRANT_KEYS.filter((g) => current.grants.includes(g)) : [];
-    return { id: member.id, version: member.version, role: current.role, sites, devices, until, grants };
+    return { id: baseline.memberId, version: baseline.version, role: current.role, sites, devices, until, grants };
   }
   async function submit() {
-    if (!selected || !draft || !data || saving) return;
-    const payload = buildPayload(selected, draft);
-    if (payload.role === "delegate" && (payload.until === null || payload.until <= Date.now())) {
-      setStep("edit"); setFormError(t("위임 만료 시각은 현재보다 미래여야 합니다.", "Delegate expiration must be in the future."));
+    if (!selected || !draft || !data || !baseline || loading || saving || savingRef.current || readBusy || readInFlightRef.current || drift || recheckWarning || recheckWarningRef.current) return;
+    const payload = buildPayload(draft);
+    if (!payload) return;
+    const error = untilError(payload.role, draft.until);
+    if (error) {
+      setStep("edit"); setFormError(error);
       return;
     }
     saveAbortRef.current?.abort();
     const controller = new AbortController();
     saveAbortRef.current = controller;
+    savingRef.current = true;
     setSaving(true); setSubmitIssue(null);
     try {
       const res = await api<AccessData>("access.set", { ...payload }, controller.signal);
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || !mountedRef.current) return;
       if (!isAccessData(res)) { setSubmitIssue({ kind: "invalid" }); return; }
       const target = memberName(selected);
-      setData(res); setSelectedId(null); setDraft(null); setStep("edit"); setFormError(null); setSubmitIssue(null);
+      readAbortRef.current?.abort();
+      readSeqRef.current += 1;
+      readInFlightRef.current = false;
+      selectionSeqRef.current += 1;
+      setRechecking(false); setReloadingLatest(false); applyRecheckWarning(null);
+      setData(res); setSelectedId(null); setDraft(null); setBaseline(null); setFrozenMember(null);
+      setStep("edit"); setFormError(null); setSubmitIssue(null);
       setFlash({ target });
       restoreFocus();
       onRefresh();
     } catch (err) {
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || !mountedRef.current) return;
       const info = errorInfo(err);
-      const kind: IssueKind = isConflictInfo(info) ? "conflict" : isAuthInfo(info) ? "auth" : "error";
+      if (isAuthInfo(info)) { handleAuthLoss(info); return; }
+      const kind: IssueKind = isConflictInfo(info) ? "conflict" : "error";
       setSubmitIssue({ kind, info });
     } finally {
-      if (saveAbortRef.current === controller) { saveAbortRef.current = null; setSaving(false); }
+      if (saveAbortRef.current === controller) { saveAbortRef.current = null; savingRef.current = false; setSaving(false); }
     }
   }
-  function backToEdit() { if (!saving) { setStep("edit"); setSubmitIssue(null); setFormError(null); } }
-  function reloadLatest() {
-    if (saving) return;
-    closeDrawer();
-    onRefresh();
-    void load();
+  async function recheck() {
+    if (!draft || !baseline || !selectedId || loading || saving || savingRef.current || readBusy || readInFlightRef.current) return;
+    const selectionToken = selectionSeqRef.current;
+    readSeqRef.current += 1;
+    const seq = readSeqRef.current;
+    readInFlightRef.current = true;
+    readAbortRef.current?.abort();
+    const controller = new AbortController();
+    readAbortRef.current = controller;
+    setRechecking(true);
+    try {
+      const res = await api<AccessData>("access.list", {}, controller.signal);
+      if (controller.signal.aborted || seq !== readSeqRef.current || selectionToken !== selectionSeqRef.current || !mountedRef.current) return;
+      if (!isAccessData(res)) { applyRecheckWarning({ status: 0, code: "invalid_response" }); return; }
+      applyRecheckWarning(null);
+      setData(res);
+    } catch (err) {
+      if (controller.signal.aborted || seq !== readSeqRef.current || selectionToken !== selectionSeqRef.current || !mountedRef.current) return;
+      const info = errorInfo(err);
+      if (isAuthInfo(info)) { handleAuthLoss(info); return; }
+      applyRecheckWarning(info);
+    } finally {
+      if (seq === readSeqRef.current) {
+        readAbortRef.current = null;
+        readInFlightRef.current = false;
+        if (mountedRef.current) setRechecking(false);
+      }
+    }
   }
+  async function reloadLatest() {
+    if (saving || savingRef.current || readBusy || readInFlightRef.current || loading || !baseline || !selectedId) return;
+    const targetId = baseline.memberId;
+    const selectionToken = selectionSeqRef.current;
+    readSeqRef.current += 1;
+    const seq = readSeqRef.current;
+    readInFlightRef.current = true;
+    readAbortRef.current?.abort();
+    const controller = new AbortController();
+    readAbortRef.current = controller;
+    setReloadingLatest(true);
+    try {
+      const res = await api<AccessData>("access.list", {}, controller.signal);
+      if (controller.signal.aborted || seq !== readSeqRef.current || selectionToken !== selectionSeqRef.current || !mountedRef.current) return;
+      if (!isAccessData(res)) { applyRecheckWarning({ status: 0, code: "invalid_response" }); return; }
+      setData(res);
+      const latestMember = res.members.find((m) => m.id === targetId) ?? null;
+      if (!latestMember) {
+        setSelectedId(null); setDraft(null); setBaseline(null); setFrozenMember(null);
+        setStep("edit"); setFormError(null); setSubmitIssue(null); applyRecheckWarning(null);
+        restoreFocus();
+        return;
+      }
+      const snapshot = createDraftSnapshot(latestMember, res);
+      setSelectedId(latestMember.id);
+      setDraft(snapshot.draft);
+      setBaseline(snapshot.baseline);
+      setFrozenMember(latestMember);
+      setStep("edit"); setFormError(null); setSubmitIssue(null); applyRecheckWarning(null);
+    } catch (err) {
+      if (controller.signal.aborted || seq !== readSeqRef.current || selectionToken !== selectionSeqRef.current || !mountedRef.current) return;
+      const info = errorInfo(err);
+      if (isAuthInfo(info)) { handleAuthLoss(info); return; }
+      applyRecheckWarning(info);
+    } finally {
+      if (seq === readSeqRef.current) {
+        readAbortRef.current = null;
+        readInFlightRef.current = false;
+        if (mountedRef.current) setReloadingLatest(false);
+      }
+    }
+  }
+  function backToEdit() { if (!saving && !savingRef.current) { setStep("edit"); setSubmitIssue(null); setFormError(null); } }
   function backoutIssue() {
-    if (saving) return;
-    const staleAuth = submitIssue?.kind === "auth";
+    if (saving || savingRef.current || readBusy || readInFlightRef.current) return;
+    if (submitIssue?.kind === "auth") { handleAuthLoss(submitIssue.info ?? { status: 0, code: "" }); return; }
     closeDrawer();
-    if (staleAuth) { onRefresh(); void load(); }
   }
   function handleDrawerKey(e: ReactKeyboardEvent<HTMLElement>) {
-    if (e.key === "Escape") { e.stopPropagation(); if (!saving) closeDrawer(); return; }
+    if (e.key === "Escape") { e.stopPropagation(); if (!saving && !savingRef.current) closeDrawer(); return; }
     if (e.key !== "Tab") return;
     const root = drawerRef.current;
     if (!root) return;
@@ -442,14 +763,14 @@ export function AccessPanel({ ko, onRefresh }: { ko: boolean; onRefresh: () => v
         <header className="ap-head">
           <div className="ap-heading">
             <div className="ap-title-row">
-              <h1 id={titleId}>{t("구성원 및 접근 권한", "Members & access")}</h1>
+              <h1 id={titleId}>{t("조직 및 접근 권한", "Organization access")}</h1>
               {data && (
                 <span className="ap-total" aria-label={t(`총 ${data.members.length}명`, `${data.members.length} total members`)}>
                   {t(`총 ${data.members.length}명`, `${data.members.length} total`)}
                 </span>
               )}
             </div>
-            <p className="ap-sub">{t("레지스트리가 실제 접근을 강제합니다. 초대와 계정 생성은 IdP에서 관리합니다.", "The registry enforces effective access. Invitations and account creation are managed by your IdP.")}</p>
+            <p className="ap-sub">{t("구성원의 역할과 접근 범위를 관리합니다. 초대와 계정 생성은 조직의 인증 서비스에서 처리합니다.", "Manage member roles and access scope. Your organization's identity service handles invitations and account creation.")}</p>
           </div>
           <Btn variant="quiet" className="ap-refresh" onClick={refreshAll} disabled={loading || saving} aria-label={t("접근 권한 새로 고침", "Refresh access")}>
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.34 5.66M20 4v7h-7" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>
@@ -463,6 +784,7 @@ export function AccessPanel({ ko, onRefresh }: { ko: boolean; onRefresh: () => v
             <button type="button" onClick={() => setFlash(null)} aria-label={t("알림 닫기", "Dismiss notice")}>×</button>
           </div>
         )}
+        {auditPending && <AuditPendingNotice ko={ko} />}
 
         {!data ? (
           loading ? (
@@ -485,9 +807,9 @@ export function AccessPanel({ ko, onRefresh }: { ko: boolean; onRefresh: () => v
           <>
             <div className="ap-toolbar">
               <label className="ap-search">
-                <span className="ap-sr">{t("구성원 검색", "Search members")}</span>
+                <span className="ap-sr">{t("구성원 검색: 이름, 이메일, 부서, 사이트, 기기", "Search members: name, email, team, site, or device")}</span>
                 <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="11" cy="11" r="7" stroke="currentColor" strokeWidth="2" /><path d="m20 20-3.5-3.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>
-                <input ref={searchRef} type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("이름, 이메일, 부서, 사이트, 기기 검색", "Search name, email, team, site, or device")} autoComplete="off" spellCheck={false} />
+                <input ref={searchRef} type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("구성원 검색", "Search members")} title={t("이름, 이메일, 부서, 사이트, 기기로 검색", "Search by name, email, team, site, or device")} autoComplete="off" spellCheck={false} />
               </label>
               <label className="ap-filter">
                 <span className="ap-sr">{t("역할 필터", "Role filter")}</span>
@@ -523,8 +845,8 @@ export function AccessPanel({ ko, onRefresh }: { ko: boolean; onRefresh: () => v
                   <caption className="ap-sr">{t("실제 접근 권한이 있는 구성원 목록", "Members with actual access settings")}</caption>
                   <thead>
                     <tr>
-                      <th scope="col">{t("구성원", "Member")}</th><th scope="col">{t("부서", "Department")}</th><th scope="col">{t("역할", "Role")}</th>
-                      <th scope="col">{t("실제 접근", "Actual access")}</th><th scope="col">{t("만료", "Expiration")}</th><th scope="col">{t("편집", "Edit")}</th>
+                      <th scope="col">{t("이름", "Name")}</th><th scope="col">{t("부서", "Department")}</th><th scope="col">{t("역할", "Role")}</th>
+                      <th scope="col">{t("접근", "Access")}</th><th scope="col">{t("만료", "Expiry")}</th><th scope="col">{t("관리", "Controls")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -543,16 +865,15 @@ export function AccessPanel({ ko, onRefresh }: { ko: boolean; onRefresh: () => v
                         }}>
                           <td className="ap-col-member">
                             <div className="ap-member">
-                              <span className="ap-avatar" aria-hidden="true">{initials(name)}</span>
-                              <span className="ap-member-text">
-                                <span className="ap-name">{name}</span>
-                                <span className="ap-email">{email || t("이메일 없음", "No email")}</span>
-                              </span>
+                              <span className="ap-name">{name}</span>
+                              {email && <span className="ap-email">{email}</span>}
                             </div>
                           </td>
-                          <td className="ap-col-team" data-label={t("부서", "Department")}><span className="ap-team">{team || t("부서 없음", "No department")}</span></td>
+                          <td className={`ap-col-team${team ? "" : " ap-empty"}`} data-label={t("부서", "Department")}>
+                            {team ? <span className="ap-team">{team}</span> : <span className="ap-muted">{t("미지정", "Not set")}</span>}
+                          </td>
                           <td className="ap-col-role" data-label={t("역할", "Role")}><RoleChip role={member.role} ko={ko} /></td>
-                          <td className="ap-col-access" data-label={t("실제 접근", "Actual access")}>
+                          <td className="ap-col-access" data-label={t("접근", "Access")}>
                             <div className="ap-access-list">
                               {isAdmin ? <span className="ap-muted">{t("제한 없는 관리자", "Unrestricted admin")}</span>
                                 : member.role === "disabled" || noAccess ? <span className="ap-muted">{t("접근 없음", "No access")}</span>
@@ -595,20 +916,59 @@ export function AccessPanel({ ko, onRefresh }: { ko: boolean; onRefresh: () => v
 
       {selected && draft && (
         <div className="ap-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget && !saving) closeDrawer(); }}>
-          <aside ref={drawerRef} id={drawerId} className="ap-drawer" role="dialog" aria-modal="true" aria-labelledby={drawerTitleId} aria-busy={saving || undefined} tabIndex={-1} onKeyDown={handleDrawerKey}>
+          <aside ref={drawerRef} id={drawerId} className="ap-drawer" role="dialog" aria-modal="true" aria-labelledby={drawerTitleId} aria-busy={saving || readBusy || undefined} tabIndex={-1} onKeyDown={handleDrawerKey}>
             <header className="ap-drawer-head">
               <div className="ap-drawer-head-text">
                 <p className="ap-drawer-kicker">{submitIssue ? t("동기화 필요", "Needs reload") : step === "confirm" ? t("변경 확인", "Review change") : selected.role === "admin" ? t("관리자 (읽기 전용)", "Administrator (read-only)") : t("구성원 접근 권한", "Member access")}</p>
                 <h2 id={drawerTitleId}>{memberName(selected)}</h2>
-                <span className="ap-drawer-contact">
-                  <span>{selected.email?.trim() || t("이메일 없음", "No email")}</span>
-                  <span>{selected.team?.trim() || t("부서 없음", "No department")}</span>
-                </span>
+                {(selectedEmail || selectedTeam) && (
+                  <span className="ap-drawer-contact">
+                    {selectedEmail && <span>{selectedEmail}</span>}
+                    {selectedTeam && <span>{selectedTeam}</span>}
+                  </span>
+                )}
               </div>
               <button type="button" className="ap-drawer-close" onClick={closeDrawer} disabled={saving} aria-label={t("닫기", "Close")}>×</button>
             </header>
 
             <div className="ap-drawer-body">
+              {auditPending && <AuditPendingNotice ko={ko} />}
+              {selected.pendingRevocation && !drift && (
+                <div className="ap-recheck">
+                  <p className="ap-recheck-text">
+                    <strong>{t("호스트 철회 대기 중", "Host withdrawal pending")}</strong>
+                    {t("호스트 확인을 기다리는 중입니다. 상태 다시 확인은 서버의 최신 접근 목록만 다시 불러오며 저장이나 확인 작업을 수행하지 않습니다. 초안과 편집 내용은 유지됩니다.", "Waiting for the host receipt. Rechecking only reloads the latest access list from the server; it performs no save or confirmation and keeps your draft.")}
+                  </p>
+                  <Btn variant="secondary" className="ap-btn-small ap-recheck-btn" onClick={() => void recheck()} disabled={loading || saving || readBusy}>
+                    {rechecking ? t("확인 중…", "Checking…") : t("상태 다시 확인", "Recheck status")}
+                  </Btn>
+                </div>
+              )}
+              {recheckWarning && (
+                <div className="ap-recheck-warning" role="alert">
+                  <strong>
+                    {recheckWarning.code === "invalid_response"
+                      ? t("상태를 확인하지 못했습니다", "Could not verify status")
+                      : t("상태가 오래되었을 수 있습니다", "Status may be stale")}
+                  </strong>
+                  <p>
+                    {recheckWarning.code === "invalid_response"
+                      ? t("서버가 예상한 접근 목록 형식을 반환하지 않아 최신 상태를 확인하지 못했습니다. 초안은 유지되었으며, 이전 저장이 적용되었는지 여부는 아직 알 수 없습니다. 저장하기 전에 최신 접근 목록을 다시 불러와 확인하세요. 저장 요청은 자동으로 다시 보내지 않습니다.", "The server did not return the expected access list, so the latest state could not be verified. Your draft was kept, and whether any prior save was applied remains unknown. Reload the latest access list again before saving. The console does not resend the save automatically.")
+                      : t("서버 상태를 확인하지 못해 최신 상태를 알 수 없습니다. 초안은 유지되었으며, 이전 저장이 적용되었는지 여부는 아직 알 수 없습니다. 저장하기 전에 최신 접근 목록을 다시 불러와 확인하세요. 저장 요청은 자동으로 다시 보내지 않습니다.", "Could not check the server status, so the latest state is unknown. Your draft was kept, and whether any prior save was applied remains unknown. Reload the latest access list again before saving. The console does not resend the save automatically.")}
+                  </p>
+                  {(recheckWarning.code || recheckWarning.status > 0) && (
+                    <code className="ap-code">{recheckWarning.code}{recheckWarning.code && recheckWarning.status > 0 ? " · " : ""}{recheckWarning.status > 0 ? `HTTP ${recheckWarning.status}` : ""}</code>
+                  )}
+                </div>
+              )}
+              {driftCopy && (
+                <div className="ap-drift" role="alert">
+                  <div>
+                    <span className="ap-drift-title">{driftCopy[0]}</span>
+                    <p>{driftCopy[1]}</p>
+                  </div>
+                </div>
+              )}
               {issueCopy ? (
                 <div className="ap-issue" role="alert">
                   <h3>{issueCopy[0]}</h3>
@@ -625,7 +985,9 @@ export function AccessPanel({ ko, onRefresh }: { ko: boolean; onRefresh: () => v
                       <dt>{t("대상", "Target")}</dt>
                       <dd>
                         <strong>{memberName(selected)}</strong>
-                        <span className="ap-muted">{selected.email?.trim() || t("이메일 없음", "No email")} · {selected.team?.trim() || t("부서 없음", "No department")}</span>
+                        {(selectedEmail || selectedTeam) && (
+                          <span className="ap-muted">{[selectedEmail, selectedTeam].filter(Boolean).join(" · ")}</span>
+                        )}
                       </dd>
                     </div>
                     <div>
@@ -641,7 +1003,14 @@ export function AccessPanel({ ko, onRefresh }: { ko: boolean; onRefresh: () => v
                       <dt>{t("기기", "Devices")}</dt>
                       <dd>{previewDevices.length > 0 ? (
                         <ul className="ap-device-list">
-                          {previewDevices.map((d) => <li key={d.id}><strong>{d.name}</strong> <span className="ap-muted">· {siteLabel(d.site)} · {t("등록 세대", "enrolled generation")} {d.generation}</span></li>)}
+                          {previewDevices.map((d) => (
+                            <li key={d.id}>
+                              <strong>{d.name}</strong>{" "}
+                              <span className="ap-muted">
+                                · {d.missing ? t("현재 기기 목록에 없음", "not in current device list") : siteLabel(d.site)} · {t("등록 세대", "enrolled generation")} {d.generation}
+                              </span>
+                            </li>
+                          ))}
                         </ul>
                       ) : <span className="ap-muted">{draft.role === "employee" ? t("없음", "None") : t("해당 없음 (직원만)", "None (employee only)")}</span>}</dd>
                     </div>
@@ -736,12 +1105,14 @@ export function AccessPanel({ ko, onRefresh }: { ko: boolean; onRefresh: () => v
                             <div className="ap-checks ap-checks-devices">
                               {deviceChoices.map((device) => {
                                 const outOfScope = !draft.sites.includes(device.site);
+                                const boundGeneration = draft.devices[device.id];
+                                const shownGeneration = boundGeneration ?? device.generation;
                                 return (
                                   <label key={device.id} className={`ap-check ap-device-check${outOfScope ? " ap-device-out" : ""}`}>
-                                    <input type="checkbox" checked={draft.devices[device.id] !== undefined} onChange={(e) => toggleDevice(device.id, device.generation, e.target.checked)} />
+                                    <input type="checkbox" checked={boundGeneration !== undefined} onChange={(e) => toggleDevice(device.id, device.generation, e.target.checked)} />
                                     <span>
                                       <strong>{device.name}</strong>
-                                      <span className="ap-muted"> · {siteLabel(device.site)} · {t("등록 세대", "enrolled generation")} {device.generation}</span>
+                                      <span className="ap-muted"> · {siteLabel(device.site)} · {t("등록 세대", "enrolled generation")} {shownGeneration}</span>
                                       {outOfScope && <span className="ap-pill ap-pill-warn">{t("사이트 미선택", "site not selected")}</span>}
                                     </span>
                                   </label>
@@ -764,37 +1135,65 @@ export function AccessPanel({ ko, onRefresh }: { ko: boolean; onRefresh: () => v
                         <div className="ap-until-row">
                           <input
                             id={`${formId}-until`} type="datetime-local" className="ap-input" step={60} value={draft.until}
-                            onChange={(e) => updateDraft({ until: e.target.value })} required={draft.role === "delegate"} aria-invalid={invalidDraftUntil || undefined}
+                            onChange={(e) => updateDraft({ until: e.target.value })} required={draft.role === "delegate"} aria-invalid={invalidDraftUntil || pastDraftUntil || undefined}
                           />
                           {draft.until && <Btn variant="quiet" className="ap-btn-small" onClick={() => updateDraft({ until: "" })}>{t("지우기", "Clear")}</Btn>}
                         </div>
-                        <p className="ap-hint">{draft.role === "delegate" ? t("위임 접근은 미래 만료 시각이 필수입니다. 만료 후에는 즉시 거부됩니다.", "Delegate access requires a future expiration. It fails closed once expired.") : t("선택 사항입니다. 만료된 권한은 즉시 거부됩니다.", "Optional. Expired access fails closed.")}</p>
+                        <p className="ap-hint">{draft.role === "delegate" ? t("위임 접근은 미래 만료 시각이 필수입니다. 만료 후에는 즉시 거부됩니다.", "Delegate access requires a future expiration. It fails closed once expired.") : t("선택 사항이지만 입력할 경우 미래 시각이어야 합니다. 즉시 철회하려면 역할을 비활성으로 변경하세요.", "Optional, but any time you enter must be in the future. To revoke access immediately, set the role to disabled.")}</p>
                         {draft.until && invalidDraftUntil && <p className="ap-hint ap-hint-error">{t("올바른 날짜와 시간을 입력하세요.", "Enter a valid date and time.")}</p>}
-                        {pastDraftUntil && <p className="ap-hint ap-hint-warn">{draft.role === "delegate" ? t("만료 시각이 과거입니다. 위임은 미래 시각이 필요합니다.", "This date is in the past; delegate access needs a future time.") : t("만료 시각이 과거입니다. 이대로 저장하면 접근이 거부됩니다.", "This date is in the past; access will be denied if saved.")}</p>}
+                        {pastDraftUntil && <p className="ap-hint ap-hint-warn">{draft.role === "delegate" ? t("만료 시각이 과거입니다. 위임은 미래 시각이 필요합니다.", "This date is in the past; delegate access needs a future time.") : t("만료 시각은 현재보다 미래여야 합니다. 즉시 철회하려면 역할을 비활성으로 변경하세요.", "Expiration must be in the future. To revoke access immediately, set the role to disabled.")}</p>}
                       </div>
                     </>
                   )}
                 </form>
               )}
+              {revocationEvents.length > 0 && (
+                <section className="ap-history" aria-labelledby={historyId}>
+                  <h3 id={historyId}>{t("최근 권한 상실 기록", "Recent authority loss")}</h3>
+                  <p className="ap-hint">{t("현재 프로필 버전에 기록된 최근 기록입니다. 호스트 철회 대기 상태와는 별개입니다.", "Recent entries recorded on the current profile version. Separate from host withdrawal pending.")}</p>
+                  <ul className="ap-history-list">
+                    {revocationEvents.map((event, index) => (
+                      <li key={`${event.at}-${event.version}-${event.cause}-${index}`} className="ap-history-item">
+                        <div className="ap-history-head">
+                          <span className="ap-history-cause">{causeLabel(event.cause, ko)}</span>
+                          <span className="ap-history-time">{formatWhen(event.at) ?? t("알 수 없음", "Unknown")}</span>
+                        </div>
+                        <span className="ap-history-counts">{lostCountsLabel(event, ko)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
             </div>
 
             <footer className="ap-drawer-foot">
-              {submitIssue ? (
+              {drift ? (
                 <>
-                  <Btn onClick={backoutIssue} disabled={saving}>{t("변경 취소", "Back out")}</Btn>
-                  <Btn variant="primary" onClick={reloadLatest} disabled={saving}>{t("최신 상태 불러오기", "Reload latest")}</Btn>
+                  <Btn onClick={closeDrawer} disabled={saving}>{t("취소", "Cancel")}</Btn>
+                  <Btn variant="primary" onClick={() => void reloadLatest()} disabled={saving || readBusy || loading}>
+                    {reloadingLatest ? t("최신 상태 불러오는 중…", "Loading latest…") : t("최신 상태 불러오기", "Reload latest")}
+                  </Btn>
+                </>
+              ) : submitIssue ? (
+                <>
+                  <Btn onClick={backoutIssue} disabled={saving || readBusy}>{t("변경 취소", "Back out")}</Btn>
+                  <Btn variant="primary" onClick={() => void reloadLatest()} disabled={saving || readBusy || loading}>
+                    {reloadingLatest ? t("최신 상태 불러오는 중…", "Loading latest…") : t("최신 상태 불러오기", "Reload latest")}
+                  </Btn>
                 </>
               ) : step === "confirm" ? (
                 <>
                   <Btn onClick={backToEdit} disabled={saving}>{t("뒤로", "Back")}</Btn>
-                  <Btn variant="primary" onClick={() => void submit()} disabled={saving}>{saving ? t("적용 중…", "Applying…") : t("변경 적용", "Apply change")}</Btn>
+                  <Btn variant="primary" onClick={() => void submit()} disabled={saveBlocked || loading}>
+                    {saving ? t("적용 중…", "Applying…") : t("변경 적용", "Apply change")}
+                  </Btn>
                 </>
               ) : selected.role === "admin" ? (
                 <Btn variant="primary" onClick={closeDrawer}>{t("닫기", "Close")}</Btn>
               ) : (
                 <>
                   <Btn onClick={closeDrawer} disabled={saving}>{t("취소", "Cancel")}</Btn>
-                  <Btn type="submit" form={formId} variant="primary" disabled={saving || loading}>{t("변경 검토", "Review changes")}</Btn>
+                  <Btn type="submit" form={formId} variant="primary" disabled={saveBlocked || loading}>{t("변경 검토", "Review changes")}</Btn>
                 </>
               )}
             </footer>

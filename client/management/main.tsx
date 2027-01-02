@@ -3,6 +3,9 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { ManagementShell, hasProtectedClientBrowseEntry } from "../src/components/management/ManagementShell.tsx";
 import { LiveOrganizationWorkspace } from "../src/components/management/workspace/LiveOrganizationWorkspace.tsx";
+import {
+  AuditExportGuardContext, createAuditExportGate,
+} from "../src/components/management/console/auditExportGuard.ts";
 import type { InventoryError, LoadState, ManagementSession } from "../src/components/management/contracts.ts";
 import { inventory, postLogout, readConsoleSession } from "./inventory.ts";
 import { compareLogoutSession, openSessionChannel } from "./sessionChannel.ts";
@@ -41,6 +44,8 @@ function atRecoveryRoot(): boolean {
 
 function Console() {
   const [active, setActive] = useState(() => document.visibilityState === "visible");
+  const [exportGate] = useState(() => createAuditExportGate());
+  const activeRef = useRef(document.visibilityState === "visible");
   const [generation, setGeneration] = useState(0);
   const [checking, setChecking] = useState<"blocking" | "background" | null>("blocking");
   const [session, setSession] = useState<ConsoleSession>({ kind: "loading" });
@@ -63,6 +68,7 @@ function Console() {
   const check = useCallback(async (
     mode: "refresh" | "initial" | "retry", background = false, expiryRecheck = false,
   ) => {
+    exportGate.invalidate();
     if (logoutAttempt.current) {
       if (mode === "refresh") refreshQueued.current = true;
       return;
@@ -126,6 +132,7 @@ function Console() {
     logoutAttempt.current = false;
     expiryRecheckPending.current = false;
     const comparison = target && compareLogoutSession(target, current, error.status);
+    let reopenExport = false;
     if (comparison === "same" || comparison === "unknown") {
       setLogoutFailed(true);
     } else {
@@ -154,12 +161,15 @@ function Console() {
           data: preserve && sameSession && last.kind === "ready" && samePayload(last.data, data)
             ? last.data : data,
         }));
+        reopenExport = !controller.signal.aborted && !refreshQueued.current &&
+          activeRef.current && document.visibilityState === "visible";
       } else {
         setSession({ kind: "error", error });
       }
     }
     setChecking(null);
-  }, []);
+    if (reopenExport) exportGate.reset();
+  }, [exportGate]);
 
   useLayoutEffect(() => {
     if (!active || checking || !sessionDeadline) return;
@@ -190,16 +200,21 @@ function Console() {
   }, [active, check, checking, sessionDeadline]);
 
   useEffect(() => {
-    const hide = () => flushSync(() => {
-      setActive(false);
-      setSessionDeadline(null);
-      setExpiryWarning(false);
-    });
+    const hide = () => {
+      activeRef.current = false;
+      exportGate.invalidate();
+      flushSync(() => {
+        setActive(false);
+        setSessionDeadline(null);
+        setExpiryWarning(false);
+      });
+    };
     const revalidate = () => {
       if (document.visibilityState !== "visible") {
         hide();
         return;
       }
+      activeRef.current = true;
       flushSync(() => {
         void check("refresh", true, expiryRecheckPending.current);
         setActive(true);
@@ -217,6 +232,7 @@ function Console() {
     channel.current.send("sign-in");
     if (document.visibilityState === "visible") void check("refresh");
     return () => {
+      exportGate.invalidate();
       request.current?.abort();
       logoutAttempt.current = false;
       expiryRecheckPending.current = false;
@@ -228,7 +244,7 @@ function Console() {
       channel.current?.close();
       channel.current = null;
     };
-  }, [check]);
+  }, [check, exportGate]);
 
   useEffect(() => {
     if (typeof __RETE_MANAGEMENT_RECOVERY__ !== "boolean" || !__RETE_MANAGEMENT_RECOVERY__) return;
@@ -259,6 +275,7 @@ function Console() {
   }, [checking, logoutFailed, session.kind]);
 
   const refresh = useCallback(() => void check("refresh"), [check]);
+  const sessionLost = useCallback(() => void check("refresh", true), [check]);
   const signIn = () => window.location.assign("/auth/login");
   const logout = () => void check(pendingLogout.current ? "retry" : "initial");
   useEffect(() => {
@@ -293,12 +310,14 @@ function Console() {
     data-rete-redesign={redesign ? "portal" : undefined}
     data-rete-theme={redesign ? (lightTheme ? "light" : "dark") : undefined}>
     {workspace
-      ? <LiveOrganizationWorkspace key={workspaceKey} inventory={inventory} liveSession={session}
-          onRefresh={refresh}
-          sessionRevision={workspaceSessionRevision}
-          sessionExpiryWarning={active && !checking && expiryWarning}
-          blocked={workspaceBlocked}
-          onSignIn={signIn} onLogout={logout} />
+      ? <AuditExportGuardContext.Provider value={exportGate}>
+          <LiveOrganizationWorkspace key={workspaceKey} inventory={inventory} liveSession={session}
+            onRefresh={refresh} onSessionLost={sessionLost}
+            sessionRevision={workspaceSessionRevision}
+            sessionExpiryWarning={active && !checking && expiryWarning}
+            blocked={workspaceBlocked}
+            onSignIn={signIn} onLogout={logout} />
+        </AuditExportGuardContext.Provider>
       : <ManagementShell key={generation} inventory={inventory} liveSession={session} onRefreshSession={refresh}
           sessionRevision={active && !checking && !logoutFailed ? session.sessionRevision : undefined}
           backgroundCheck={checking === "background"}

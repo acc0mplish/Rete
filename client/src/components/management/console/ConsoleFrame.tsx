@@ -43,6 +43,7 @@ const GROUPS: Group[] = [
 ];
 const SETTINGS: Item = { key: "settings", href: "#/console/settings", ko: "계정 및 설정", en: "Account & settings", icon: IconSettings };
 const ALL_ITEMS = [...GROUPS.flatMap((group) => group.items), SETTINGS];
+const APPROVAL_CHANGED_EVENT = "rete:approval-changed";
 const BRAND_ICON = new URL("../../../../public/icon.svg", import.meta.url).href;
 const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/.test(navigator.platform);
 function itemLabel(item: Item, ko: boolean, dutyState: SessionDuty): string {
@@ -102,6 +103,40 @@ function formatSynced(value: string, ko: boolean): { label: string; valid: boole
   }
 }
 
+function isMobileViewport(): boolean {
+  if (typeof window === "undefined") return false;
+  if (typeof window.matchMedia === "function") return window.matchMedia("(max-width: 900px)").matches;
+  return window.innerWidth <= 900;
+}
+
+function isVisibleFocusable(element: HTMLElement | null): boolean {
+  if (!element || !element.isConnected) return false;
+  if (element.hasAttribute("disabled")) return false;
+  if (element.getAttribute("aria-disabled") === "true") return false;
+  if (element.getAttribute("aria-hidden") === "true") return false;
+  if (element.closest("[inert]") || element.closest('[aria-hidden="true"]')) return false;
+  const style = window.getComputedStyle(element);
+  if (style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse") return false;
+  const rect = element.getBoundingClientRect();
+  return rect.width > 0 && rect.height > 0;
+}
+
+function drawerFocusables(container: HTMLElement): HTMLElement[] {
+  const selector = 'a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"])';
+  return Array.from(container.querySelectorAll<HTMLElement>(selector)).filter(
+    (element) => element.tabIndex >= 0 && isVisibleFocusable(element),
+  );
+}
+
+function scheduleFrame(callback: () => void): () => void {
+  if (typeof requestAnimationFrame === "function" && typeof cancelAnimationFrame === "function") {
+    const id = requestAnimationFrame(callback);
+    return () => cancelAnimationFrame(id);
+  }
+  const id = window.setTimeout(callback, 16);
+  return () => window.clearTimeout(id);
+}
+
 export function ConsoleFrame({ session, sessionRevision, ko, onRefresh, onLogout, admin, route, onLanguage, onSearch, children }: ConsoleFrameProps) {
   const api = useConsoleApi();
   const dutyState = parseSessionDuty(session);
@@ -119,8 +154,13 @@ export function ConsoleFrame({ session, sessionRevision, ko, onRefresh, onLogout
   const [prefersLight, setPrefersLight] = useState<boolean>(systemLight);
   const root = useRef<HTMLDivElement>(null);
   const sidebar = useRef<HTMLElement>(null);
+  const mainRef = useRef<HTMLDivElement>(null);
   const navRef = useRef<HTMLElement>(null);
   const menuBtn = useRef<HTMLButtonElement>(null);
+  const closeBtn = useRef<HTMLButtonElement>(null);
+  const drawerRef = useRef(false);
+  const drawerFocusGen = useRef(0);
+  const cancelDrawerFrame = useRef<(() => void) | null>(null);
   const profileRef = useRef<HTMLDivElement>(null);
   const profileBtn = useRef<HTMLButtonElement>(null);
   const snapshotRef = useRef<ShellSnapshot | null>(null);
@@ -137,6 +177,39 @@ export function ConsoleFrame({ session, sessionRevision, ko, onRefresh, onLogout
   const onLanguageRef = useRef(onLanguage);
   const loadRef = useRef<(initial: boolean) => void>(() => {});
   const saveRef = useRef<(patch: Partial<ShellSettings>) => void>(() => {});
+  drawerRef.current = drawer;
+
+  const cancelDrawerFocus = useCallback(() => {
+    drawerFocusGen.current += 1;
+    cancelDrawerFrame.current?.();
+    cancelDrawerFrame.current = null;
+  }, []);
+
+  const releaseInert = useCallback(() => {
+    mainRef.current?.removeAttribute("inert");
+  }, []);
+
+  const setSidebarInert = useCallback((inert: boolean) => {
+    const element = sidebar.current;
+    if (!element) return;
+    if (inert) element.setAttribute("inert", "");
+    else element.removeAttribute("inert");
+  }, []);
+
+  const focusMenuButton = useCallback(() => {
+    const button = menuBtn.current;
+    if (button && isVisibleFocusable(button)) button.focus({ preventScroll: true });
+  }, []);
+
+  const closeDrawer = useCallback((restore = false) => {
+    if (!drawerRef.current) return;
+    drawerRef.current = false;
+    cancelDrawerFocus();
+    releaseInert();
+    setSidebarInert(isMobileViewport());
+    setDrawer(false);
+    if (restore) focusMenuButton();
+  }, [cancelDrawerFocus, releaseInert, setSidebarInert, focusMenuButton]);
 
   const theme = resolvedTheme(themePref, prefersLight);
   const settings = snapshot?.settings ?? SHELL_DEFAULTS;
@@ -369,6 +442,14 @@ export function ConsoleFrame({ session, sessionRevision, ko, onRefresh, onLogout
   }, [loadShell]);
 
   useEffect(() => {
+    const onApprovalChanged = () => {
+      void loadShell(false);
+    };
+    window.addEventListener(APPROVAL_CHANGED_EVENT, onApprovalChanged);
+    return () => window.removeEventListener(APPROVAL_CHANGED_EVENT, onApprovalChanged);
+  }, [loadShell]);
+
+  useEffect(() => {
     const portal = root.current?.closest<HTMLElement>(".rete-portal")
       ?? document.querySelector<HTMLElement>(".rete-portal");
     if (!portal) return;
@@ -409,23 +490,134 @@ export function ConsoleFrame({ session, sessionRevision, ko, onRefresh, onLogout
   }, [profile]);
 
   useEffect(() => {
+    const main = mainRef.current;
+    if (!main) return;
+    if (drawer) main.setAttribute("inert", "");
+    else main.removeAttribute("inert");
+    return () => { main.removeAttribute("inert"); };
+  }, [drawer]);
+
+  useEffect(() => {
+    setSidebarInert(!drawer && isMobileViewport());
+  }, [drawer, setSidebarInert]);
+
+  useEffect(() => {
+    if (!drawer) return;
+    const sidebarEl = sidebar.current;
+    if (!sidebarEl) return;
+    if (!isMobileViewport()) { setDrawer(false); return; }
+    setSidebarInert(false);
+    const gen = ++drawerFocusGen.current;
+    let attempts = 0;
+    const focusClose = () => {
+      if (gen !== drawerFocusGen.current) return;
+      const target = closeBtn.current ?? sidebarEl.querySelector<HTMLElement>(".rc-drawer-close");
+      if (target && isVisibleFocusable(target)) target.focus({ preventScroll: true });
+    };
+    const verify = () => {
+      cancelDrawerFrame.current = null;
+      if (gen !== drawerFocusGen.current) return;
+      const active = document.activeElement;
+      if (active && sidebarEl.contains(active)) return;
+      const onMenuOrBody = active === null || active === document.body || active === document.documentElement || active === menuBtn.current;
+      if (!onMenuOrBody) return;
+      focusClose();
+      attempts += 1;
+      if (attempts < 2) cancelDrawerFrame.current = scheduleFrame(verify);
+    };
+    focusClose();
+    cancelDrawerFrame.current = scheduleFrame(verify);
+    return () => {
+      cancelDrawerFrame.current?.();
+      cancelDrawerFrame.current = null;
+      if (gen === drawerFocusGen.current) drawerFocusGen.current += 1;
+    };
+  }, [drawer, setSidebarInert]);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const media = window.matchMedia("(max-width: 900px)");
+    const onChange = () => {
+      const sidebarEl = sidebar.current;
+      const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      if (media.matches) {
+        if (drawerRef.current) {
+          setSidebarInert(false);
+          return;
+        }
+        setSidebarInert(true);
+        if (active && sidebarEl?.contains(active) && !isVisibleFocusable(active)) {
+          const menu = menuBtn.current;
+          if (menu && isVisibleFocusable(menu)) menu.focus({ preventScroll: true });
+          else active.blur();
+        }
+        return;
+      }
+      cancelDrawerFocus();
+      releaseInert();
+      setSidebarInert(false);
+      if (drawerRef.current) setDrawer(false);
+      if (!sidebarEl || !active) return;
+      if (active !== menuBtn.current && !sidebarEl.contains(active)) return;
+      if (isVisibleFocusable(active)) return;
+      const fallback = sidebarEl.querySelector<HTMLElement>('a[aria-current="page"]')
+        ?? sidebarEl.querySelector<HTMLElement>('.rc-nav a')
+        ?? sidebarEl.querySelector<HTMLElement>('.rc-collapse')
+        ?? sidebarEl.querySelector<HTMLElement>('a[href], button');
+      if (fallback && isVisibleFocusable(fallback)) fallback.focus({ preventScroll: true });
+      else active.blur();
+    };
+    media.addEventListener("change", onChange);
+    return () => media.removeEventListener("change", onChange);
+  }, [cancelDrawerFocus, releaseInert, setSidebarInert]);
+
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (canSearch && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); onSearch(); return; }
+      if (canSearch && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        closeDrawer(false);
+        releaseInert();
+        onSearch();
+        return;
+      }
+      if (e.key === "Tab" && drawer) {
+        if (e.metaKey || e.ctrlKey || e.altKey) return;
+        const sidebarEl = sidebar.current;
+        if (!sidebarEl) return;
+        const focusables = drawerFocusables(sidebarEl);
+        if (focusables.length === 0) { e.preventDefault(); return; }
+        const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        const index = active ? focusables.indexOf(active) : -1;
+        if (e.shiftKey) {
+          if (index <= 0) {
+            e.preventDefault();
+            focusables[focusables.length - 1]?.focus();
+          }
+        } else if (index === -1 || index === focusables.length - 1) {
+          e.preventDefault();
+          focusables[0]?.focus();
+        }
+        return;
+      }
       if (e.key !== "Escape") return;
       if (profile) { setProfile(false); profileBtn.current?.focus(); }
-      if (drawer) { setDrawer(false); menuBtn.current?.focus(); }
+      if (drawer) { e.preventDefault(); closeDrawer(true); }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [profile, drawer, onSearch, canSearch]);
+  }, [profile, drawer, onSearch, canSearch, closeDrawer, releaseInert]);
 
-  useEffect(() => { if (drawer) sidebar.current?.querySelector<HTMLElement>(".rc-drawer-close")?.focus(); }, [drawer]);
+  const handleLockStart = useCallback(() => {
+    closeDrawer(false);
+    releaseInert();
+  }, [closeDrawer, releaseInert]);
 
-  const closeDrawer = (restore = false) => { if (!drawer) return; setDrawer(false); if (restore) menuBtn.current?.focus(); };
   const onNav = () => { setProfile(false); closeDrawer(true); };
   const handleBlur = (e: FocusEvent<HTMLElement>) => {
     const next = e.relatedTarget as Node | null;
-    if (drawer && next && !e.currentTarget.contains(next) && !menuBtn.current?.contains(next)) setDrawer(false);
+    if (drawer && next && !e.currentTarget.contains(next) && !menuBtn.current?.contains(next)) {
+      closeDrawer(false);
+    }
   };
 
   const persistSettings = (patch: Partial<ShellSettings>) => {
@@ -473,7 +665,7 @@ export function ConsoleFrame({ session, sessionRevision, ko, onRefresh, onLogout
           <img className="rc-brand-img" src={BRAND_ICON} alt="" width={28} height={28} />
           <div className="rc-brand-text"><strong>Rete</strong><span>Admin Console</span></div>
           <button type="button" className="rc-icon-btn rc-collapse" onClick={() => setCollapsed((v) => !v)} aria-label={collapseLabel} aria-expanded={!collapsed} title={collapseLabel}><IconChevron size={16} /></button>
-          <button type="button" className="rc-icon-btn rc-drawer-close" onClick={() => closeDrawer(true)} aria-label={ko ? "메뉴 닫기" : "Close menu"}><IconClose size={18} /></button>
+          <button ref={closeBtn} type="button" className="rc-icon-btn rc-drawer-close" onClick={() => closeDrawer(true)} aria-label={ko ? "메뉴 닫기" : "Close menu"}><IconClose size={18} /></button>
         </div>
         <nav ref={navRef} className="rc-nav" aria-label={ko ? "주 메뉴" : "Main menu"}>
           {GROUPS.map((group) => {
@@ -523,9 +715,9 @@ export function ConsoleFrame({ session, sessionRevision, ko, onRefresh, onLogout
         </div>
       </aside>
       {drawer && <button type="button" className="rc-scrim" aria-label={ko ? "메뉴 닫기" : "Close menu"} onClick={() => closeDrawer(true)} onMouseDown={(e) => e.preventDefault()} tabIndex={-1} />}
-      <div className="rc-main">
+      <div ref={mainRef} className="rc-main">
         <header className="rc-header">
-          <button ref={menuBtn} type="button" className="rc-icon-btn rc-menu" onClick={() => setDrawer(true)} aria-label={ko ? "메뉴 열기" : "Open menu"} aria-controls="rc-sidebar" aria-expanded={drawer}><span className="rc-burger" aria-hidden="true" /></button>
+          <button ref={menuBtn} type="button" className="rc-icon-btn rc-menu" onClick={() => { setProfile(false); setSidebarInert(false); setDrawer(true); }} aria-label={ko ? "메뉴 열기" : "Open menu"} aria-controls="rc-sidebar" aria-expanded={drawer}><span className="rc-burger" aria-hidden="true" /></button>
           <nav className="rc-crumbs" aria-label={ko ? "현재 위치" : "Breadcrumb"}>
             <span className="rc-crumb-brand">Rete</span>
             <span className="rc-sep" aria-hidden="true">/</span>
@@ -551,6 +743,7 @@ export function ConsoleFrame({ session, sessionRevision, ko, onRefresh, onLogout
               idleMinutes={settings.idleMinutes}
               ko={ko}
               onRefresh={onRefresh}
+              onLockStart={handleLockStart}
             />
             <button type="button" className="rc-icon-btn rc-desktop-tool" onClick={toggleLanguage} aria-label={ko ? "영어로 전환" : "Switch to Korean"} title={ko ? "English" : "한국어"}><IconGlobe size={18} /></button>
             <button type="button" className="rc-icon-btn rc-desktop-tool" onClick={toggleTheme} aria-label={themeLabel} title={themeLabel}>{theme === "dark" ? <IconSun size={18} /> : <IconMoon size={18} />}</button>

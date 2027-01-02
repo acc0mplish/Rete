@@ -1,6 +1,6 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import {
   connections,
@@ -46,8 +46,7 @@ function permissions(overrides = {}) {
   };
 }
 
-function harness() {
-  const db = new DatabaseSync(':memory:');
+function harness(db = new DatabaseSync(':memory:')) {
   const config = { organization: { id: 'org-1', label: 'Org' } };
   const adminMember = { id: 'admin-1', role: 'admin' };
   const approverMember = { id: 'admin-2', role: 'admin' };
@@ -1173,4 +1172,506 @@ test('stale host revoke expires first and reports truthful terminal states', () 
   assert.equal(h.auditEvents.filter(entry => entry.event === 'connection.consent.revoked').length, 1);
   assert.equal(h.connect('connection.status', { requestId: revoked.requestId }).reason,
     'host-revoked');
+});
+
+test('status reports opened boolean for lost handoff recovery without extra fields', () => {
+  const h = harness();
+  seedDevice(h, permissions());
+  const statusKeys = [
+    'approval', 'client', 'consent', 'expiresAt', 'generation', 'id',
+    'issuedAt', 'mode', 'opened', 'reason', 'requestId', 'state',
+  ].sort();
+
+  const pending = requestConnection(h);
+  assert.equal(Object.hasOwn(pending, 'opened'), false);
+  const pendingStatus = h.connect('connection.status', { requestId: pending.requestId });
+  assert.equal(pendingStatus.state, 'pending');
+  assert.equal(pendingStatus.opened, false);
+  assert.deepEqual(Object.keys(pendingStatus).sort(), statusKeys);
+
+  const approvedUnopened = requestConnection(h);
+  h.consent(consentBody(h, 'allow', approvedUnopened.requestId));
+  h.decide(approvedUnopened.requestId, true);
+  const unopenedStatus = h.connect('connection.status', {
+    requestId: approvedUnopened.requestId,
+  });
+  assert.equal(unopenedStatus.state, 'approved');
+  assert.equal(unopenedStatus.opened, false);
+  assert.deepEqual(Object.keys(unopenedStatus).sort(), statusKeys);
+  assert.equal(h.connect('connection.cancel', { requestId: approvedUnopened.requestId }).state,
+    'cancelled');
+  assert.equal(h.connect('connection.status', { requestId: approvedUnopened.requestId }).opened,
+    false);
+
+  const consumed = requestConnection(h);
+  h.consent(consentBody(h, 'allow', consumed.requestId));
+  h.decide(consumed.requestId, true);
+  const opened = h.connect('connection.open', { requestId: consumed.requestId });
+  assert.equal(opened.origin, APP_URL);
+  assert.equal(opened.request.state, 'approved');
+  assert.equal(Object.hasOwn(opened.request, 'opened'), false);
+  assert.throws(() => h.connect('connection.open', { requestId: consumed.requestId }),
+    fails(409, 'already-opened'));
+
+  const consumedStatus = h.connect('connection.status', { requestId: consumed.requestId });
+  assert.equal(consumedStatus.state, 'approved');
+  assert.equal(consumedStatus.opened, true);
+  assert.deepEqual(Object.keys(consumedStatus).sort(), statusKeys);
+  assert.equal(Object.hasOwn(consumedStatus, 'openedAt'), false);
+  assert.equal(Object.hasOwn(consumedStatus, 'opened_at'), false);
+
+  assert.equal(h.connect('connection.release', { requestId: consumed.requestId }).state,
+    'released');
+  const releasedStatus = h.connect('connection.status', { requestId: consumed.requestId });
+  assert.equal(releasedStatus.state, 'released');
+  assert.equal(releasedStatus.opened, true);
+  assert.deepEqual(Object.keys(releasedStatus).sort(), statusKeys);
+  assert.throws(() => h.connect('connection.open', { requestId: consumed.requestId }),
+    fails(409, 'already-opened'));
+
+  const otherAdmin = { ...h.ctx(), actorKey: '3'.repeat(64) };
+  assert.throws(() => connections(otherAdmin, 'connection.status', {
+    requestId: consumed.requestId,
+  }), fails(403, 'forbidden'));
+  const otherSession = { ...h.ctx('admin'), sessionRevision: 'session-rev-other' };
+  assert.throws(() => connections(otherSession, 'connection.status', {
+    requestId: consumed.requestId,
+  }), fails(403, 'forbidden'));
+});
+
+function attemptPayload(h, attemptId, overrides = {}) {
+  return {
+    id: h.device.id,
+    generation: h.device.generation,
+    mode: 'desktop',
+    client: 'app',
+    attemptId,
+    ...overrides,
+  };
+}
+
+test('connection.request attemptId replays the same request without duplicates or extra audit', () => {
+  const h = harness();
+  seedDevice(h, permissions());
+  const attemptId = randomUUID();
+  const payload = attemptPayload(h, attemptId);
+  const rowCount = () => h.db.prepare(
+    'SELECT COUNT(*) AS count FROM console_connection_request',
+  ).get().count;
+  const requestedCount = () =>
+    h.auditEvents.filter(entry => entry.event === 'connection.requested').length;
+
+  const first = h.connect('connection.request', payload);
+  assert.deepEqual(Object.keys(first).sort(), [
+    'approval', 'client', 'consent', 'expiresAt', 'generation', 'id',
+    'issuedAt', 'mode', 'reason', 'requestId', 'state',
+  ]);
+  assert.equal(rowCount(), 1);
+  assert.equal(requestedCount(), 1);
+  const stored = h.db.prepare(
+    'SELECT attempt_id FROM console_connection_request WHERE request_id = ?',
+  ).get(first.requestId);
+  assert.equal(stored.attempt_id, attemptId);
+  assert.ok(!JSON.stringify(first).includes(attemptId));
+  assert.ok(!h.auditEvents.some(entry => entry.summary.includes(attemptId)));
+
+  const replay = h.connect('connection.request', payload);
+  assert.deepEqual(replay, first);
+  assert.equal(rowCount(), 1);
+  assert.equal(requestedCount(), 1);
+  assert.equal(h.pending().length, 1);
+  assert.equal(h.consent(pollBody(h)).items.length, 1);
+
+  h.consent(consentBody(h, 'allow', first.requestId));
+  const approved = h.decide(first.requestId, true);
+  const replayApproved = h.connect('connection.request', payload);
+  assert.deepEqual(replayApproved, approved);
+  assert.equal(rowCount(), 1);
+  assert.equal(requestedCount(), 1);
+
+  const second = h.connect('connection.request', {
+    ...payload,
+    attemptId: randomUUID(),
+  });
+  assert.notEqual(second.requestId, first.requestId);
+  assert.equal(rowCount(), 2);
+  assert.equal(requestedCount(), 2);
+
+  const legacyPayload = {
+    id: h.device.id,
+    generation: h.device.generation,
+    mode: 'desktop',
+    client: 'app',
+  };
+  const legacyA = h.connect('connection.request', legacyPayload);
+  const legacyB = h.connect('connection.request', legacyPayload);
+  assert.notEqual(legacyA.requestId, legacyB.requestId);
+  assert.equal(rowCount(), 4);
+  assert.equal(requestedCount(), 4);
+  for (const requestId of [legacyA.requestId, legacyB.requestId]) {
+    const row = h.db.prepare(
+      'SELECT attempt_id FROM console_connection_request WHERE request_id = ?',
+    ).get(requestId);
+    assert.equal(row.attempt_id, null);
+  }
+});
+
+test('connection.request attemptId rejects mismatched reuse without side effects', () => {
+  const h = harness();
+  seedDevice(h, permissions());
+  const attemptId = randomUUID();
+  const payload = attemptPayload(h, attemptId);
+  const first = h.connect('connection.request', payload);
+  const snapshot = () => ({
+    rows: h.db.prepare(
+      'SELECT * FROM console_connection_request ORDER BY request_id',
+    ).all().map(row => ({ ...row })),
+    audits: h.auditEvents.map(entry => ({ ...entry })),
+  });
+  const before = snapshot();
+
+  for (const mismatch of [
+    { ...payload, mode: 'terminal' },
+    { ...payload, client: 'web' },
+    { ...payload, generation: 2 },
+    { ...payload, id: 'dev-other' },
+  ]) {
+    assert.throws(() => h.connect('connection.request', mismatch),
+      fails(409, 'conflict'));
+  }
+  assert.deepEqual(snapshot(), before);
+  assert.equal(h.connect('connection.status', { requestId: first.requestId }).state, 'pending');
+  assert.equal(h.db.prepare(
+    'SELECT COUNT(*) AS count FROM console_connection_request',
+  ).get().count, 1);
+});
+
+test('connection.request attemptId is authenticated and scoped to the requester', () => {
+  const h = harness();
+  seedDevice(h, permissions());
+  assert.equal(h.connect('connection.list', {}).items.length, 1);
+  const attemptId = randomUUID();
+  const payload = attemptPayload(h, attemptId);
+  const rowCount = () => h.db.prepare(
+    'SELECT COUNT(*) AS count FROM console_connection_request',
+  ).get().count;
+
+  assert.throws(() => h.connect('connection.request', payload, 'viewer'),
+    fails(403, 'forbidden'));
+  assert.equal(rowCount(), 0);
+  const noActor = { ...h.ctx('admin'), actorKey: '' };
+  assert.throws(() => connections(noActor, 'connection.request', payload),
+    fails(401, 'unauthenticated'));
+  assert.equal(rowCount(), 0);
+
+  const first = h.connect('connection.request', payload);
+  const other = { ...h.ctx('admin'), actorKey: '4'.repeat(64) };
+  const otherView = connections(other, 'connection.request', payload);
+  assert.notEqual(otherView.requestId, first.requestId);
+  assert.equal(otherView.state, 'pending');
+  assert.equal(rowCount(), 2);
+  assert.throws(() => connections(other, 'connection.status', {
+    requestId: first.requestId,
+  }), fails(403, 'forbidden'));
+  assert.equal(h.connect('connection.request', payload).requestId, first.requestId);
+
+  h.devices.delete(h.device.id);
+  assert.throws(() => h.connect('connection.request', payload), fails(403, 'forbidden'));
+  const revoked = h.db.prepare(
+    'SELECT state, reason FROM console_connection_request WHERE request_id = ?',
+  ).get(first.requestId);
+  assert.equal(revoked.state, 'revoked');
+  assert.equal(revoked.reason, 'scope-changed');
+  assert.equal(rowCount(), 2);
+
+  h.devices.set(h.device.id, h.device);
+  const afterRestore = h.connect('connection.request', payload);
+  assert.equal(afterRestore.requestId, first.requestId);
+  assert.equal(afterRestore.state, 'revoked');
+  assert.equal(afterRestore.reason, 'scope-changed');
+  assert.equal(rowCount(), 2);
+});
+
+test('connection.request attemptId is scoped to the current session revision', () => {
+  const h = harness();
+  seedDevice(h, permissions());
+  const attemptId = randomUUID();
+  const payload = attemptPayload(h, attemptId);
+  const first = h.connect('connection.request', payload);
+  const freshCtx = { ...h.ctx('admin'), sessionRevision: 'session-rev-2' };
+  const second = connections(freshCtx, 'connection.request', payload);
+  assert.notEqual(second.requestId, first.requestId);
+  assert.equal(second.state, 'pending');
+  assert.equal(h.db.prepare(
+    'SELECT COUNT(*) AS count FROM console_connection_request',
+  ).get().count, 2);
+
+  const oldRow = h.db.prepare(
+    'SELECT state, attempt_id, session_revision_hash FROM console_connection_request WHERE request_id = ?',
+  ).get(first.requestId);
+  assert.equal(oldRow.state, 'pending');
+  assert.equal(oldRow.attempt_id, attemptId);
+  assert.equal(oldRow.session_revision_hash,
+    createHash('sha256').update('session-rev-1').digest('hex'));
+  const newRow = h.db.prepare(
+    'SELECT state, attempt_id, session_revision_hash FROM console_connection_request WHERE request_id = ?',
+  ).get(second.requestId);
+  assert.equal(newRow.state, 'pending');
+  assert.equal(newRow.attempt_id, attemptId);
+  assert.equal(newRow.session_revision_hash,
+    createHash('sha256').update('session-rev-2').digest('hex'));
+
+  assert.equal(h.connect('connection.request', payload).requestId, first.requestId);
+  assert.equal(connections(freshCtx, 'connection.request', payload).requestId,
+    second.requestId);
+  assert.throws(() => connections(freshCtx, 'connection.request', {
+    ...payload,
+    mode: 'terminal',
+  }), fails(409, 'conflict'));
+  assert.equal(h.db.prepare(
+    'SELECT COUNT(*) AS count FROM console_connection_request',
+  ).get().count, 2);
+});
+
+test('connection.request attemptId replays terminal requests without reviving or duplicating', () => {
+  {
+    const h = harness();
+    seedDevice(h, permissions());
+    const payload = attemptPayload(h, randomUUID());
+    const first = h.connect('connection.request', payload);
+    assert.equal(h.connect('connection.cancel', { requestId: first.requestId }).state,
+      'cancelled');
+    const auditCount = h.auditEvents.length;
+    const replay = h.connect('connection.request', payload);
+    assert.equal(replay.requestId, first.requestId);
+    assert.equal(replay.state, 'cancelled');
+    assert.equal(replay.reason, 'operator-cancelled');
+    assert.equal(h.auditEvents.length, auditCount);
+    assert.equal(h.db.prepare(
+      'SELECT COUNT(*) AS count FROM console_connection_request',
+    ).get().count, 1);
+  }
+  {
+    const h = harness();
+    seedDevice(h, permissions());
+    const payload = attemptPayload(h, randomUUID());
+    const first = h.connect('connection.request', payload);
+    h.now = first.expiresAt;
+    const replay = h.connect('connection.request', payload);
+    assert.equal(replay.requestId, first.requestId);
+    assert.equal(replay.state, 'expired');
+    assert.equal(replay.reason, 'expired');
+    const expiredCount = () =>
+      h.auditEvents.filter(entry => entry.event === 'connection.expired').length;
+    assert.equal(expiredCount(), 1);
+    const replayAgain = h.connect('connection.request', payload);
+    assert.deepEqual(replayAgain, replay);
+    assert.equal(expiredCount(), 1);
+    assert.equal(h.db.prepare(
+      'SELECT COUNT(*) AS count FROM console_connection_request',
+    ).get().count, 1);
+    assert.equal(h.auditEvents.filter(entry => entry.event === 'connection.requested').length, 1);
+  }
+  {
+    const h = harness();
+    seedDevice(h, permissions());
+    const payload = attemptPayload(h, randomUUID());
+    const first = h.connect('connection.request', payload);
+    h.device.suspended = true;
+    const replay = h.connect('connection.request', payload);
+    assert.equal(replay.requestId, first.requestId);
+    assert.equal(replay.state, 'revoked');
+    assert.equal(replay.reason, 'suspended');
+    const revokedCount = () =>
+      h.auditEvents.filter(entry => entry.event === 'connection.revoked').length;
+    assert.equal(revokedCount(), 1);
+    const replayAgain = h.connect('connection.request', payload);
+    assert.deepEqual(replayAgain, replay);
+    assert.equal(revokedCount(), 1);
+    assert.equal(h.db.prepare(
+      'SELECT COUNT(*) AS count FROM console_connection_request',
+    ).get().count, 1);
+  }
+  {
+    const h = harness();
+    seedDevice(h, permissions());
+    const payload = attemptPayload(h, randomUUID());
+    const first = h.connect('connection.request', payload);
+    h.device.binding = 'binding-b';
+    const replay = h.connect('connection.request', payload);
+    assert.equal(replay.requestId, first.requestId);
+    assert.equal(replay.state, 'revoked');
+    assert.equal(replay.reason, 'identity-changed');
+    assert.equal(h.db.prepare(
+      'SELECT COUNT(*) AS count FROM console_connection_request',
+    ).get().count, 1);
+    assert.equal(h.auditEvents.filter(entry => entry.event === 'connection.requested').length, 1);
+  }
+});
+
+test('connection.request validates optional attemptId exactly', () => {
+  const h = harness();
+  seedDevice(h, permissions());
+  const base = {
+    id: h.device.id,
+    generation: h.device.generation,
+    mode: 'desktop',
+    client: 'app',
+  };
+  const invalid = [
+    'not-a-uuid',
+    '',
+    null,
+    123,
+    true,
+    '6BA7B810-9DAD-41D1-80B4-00C04FD430C8',
+    '00000000-0000-0000-0000-000000000000',
+    '6ba7b810-9dad-11d1-80b4-00c04fd430c8',
+    '00000000-0000-4000-c000-000000000000',
+    '00000000-0000-4000-8000-00000000000',
+    ` ${randomUUID()}`,
+    `${randomUUID()}\n`,
+    `${randomUUID()}x`,
+    undefined,
+  ];
+  for (const attemptId of invalid) {
+    assert.throws(() => h.connect('connection.request', { ...base, attemptId }),
+      fails(400, 'invalid-payload'));
+  }
+  assert.throws(() => h.connect('connection.request', {
+    ...base,
+    attemptId: randomUUID(),
+    extra: true,
+  }), fails(400, 'invalid-payload'));
+  assert.throws(() => h.connect('connection.request', {
+    id: h.device.id,
+    generation: h.device.generation,
+    mode: 'desktop',
+    attemptId: randomUUID(),
+  }), fails(400, 'invalid-payload'));
+  assert.equal(h.db.prepare(
+    'SELECT COUNT(*) AS count FROM console_connection_request',
+  ).get().count, 0);
+  assert.equal(h.auditEvents.filter(entry => entry.event === 'connection.requested').length, 0);
+
+  const accepted = h.connect('connection.request', {
+    ...base,
+    attemptId: '00000000-0000-4000-8000-000000000000',
+  });
+  assert.equal(accepted.state, 'pending');
+});
+
+test('legacy connection table migrates attempt_id preserving old rows and unique scope', () => {
+  const legacyDb = new DatabaseSync(':memory:');
+  legacyDb.exec(`
+    CREATE TABLE console_connection_request (
+      organization_id TEXT NOT NULL,
+      request_id TEXT NOT NULL,
+      device_id TEXT NOT NULL,
+      binding TEXT NOT NULL,
+      generation INTEGER NOT NULL,
+      mode TEXT NOT NULL,
+      client TEXT NOT NULL,
+      operator_key TEXT NOT NULL,
+      session_revision_hash TEXT,
+      state TEXT NOT NULL,
+      consent_state TEXT NOT NULL,
+      approval_state TEXT NOT NULL,
+      approver_key TEXT,
+      issued_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      consent_at INTEGER,
+      consent_sequence INTEGER,
+      consent_policy_version INTEGER,
+      consent_binding TEXT,
+      consent_generation INTEGER,
+      approval_at INTEGER,
+      opened_at INTEGER,
+      opened_by_key TEXT,
+      ended_at INTEGER,
+      reason TEXT,
+      PRIMARY KEY (organization_id, request_id)
+    );
+  `);
+  const now = 1_700_000_000_000;
+  const insertOld = legacyDb.prepare(`
+    INSERT INTO console_connection_request
+      (organization_id, request_id, device_id, binding, generation, mode, client,
+       operator_key, session_revision_hash, state, consent_state, approval_state,
+       issued_at, expires_at, updated_at)
+    VALUES ('org-1', ?, 'dev-1', 'binding-a', 1, 'desktop', 'app', ?, ?, 'pending',
+      'none', 'pending', ?, ?, ?)
+  `);
+  insertOld.run('conn_old_1', '9'.repeat(64), null, now, now + 120_000, now);
+  insertOld.run('conn_old_2', '8'.repeat(64), 'a'.repeat(64), now, now + 120_000, now);
+
+  const h = harness(legacyDb);
+  seedDevice(h, permissions());
+  assert.equal(h.connect('connection.list', {}).items.length, 1);
+
+  const columns = legacyDb.prepare(
+    "SELECT name FROM pragma_table_info('console_connection_request')",
+  ).all().map(row => row.name);
+  assert.ok(columns.includes('session_revision_hash'));
+  assert.ok(columns.includes('attempt_id'));
+  const index = legacyDb.prepare(
+    "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'console_connection_attempt_idx'",
+  ).get();
+  assert.ok(index !== undefined);
+  assert.deepEqual(legacyDb.prepare(`
+    SELECT request_id, state, attempt_id, session_revision_hash
+    FROM console_connection_request WHERE request_id LIKE 'conn_old_%'
+    ORDER BY request_id
+  `).all().map(row => ({ ...row })), [
+    {
+      request_id: 'conn_old_1',
+      state: 'pending',
+      attempt_id: null,
+      session_revision_hash: null,
+    },
+    {
+      request_id: 'conn_old_2',
+      state: 'pending',
+      attempt_id: null,
+      session_revision_hash: 'a'.repeat(64),
+    },
+  ]);
+
+  const attemptId = randomUUID();
+  const payload = attemptPayload(h, attemptId);
+  const created = h.connect('connection.request', payload);
+  assert.equal(created.state, 'pending');
+  assert.equal(h.connect('connection.request', payload).requestId, created.requestId);
+  assert.equal(legacyDb.prepare(
+    'SELECT COUNT(*) AS count FROM console_connection_request',
+  ).get().count, 3);
+  const stored = legacyDb.prepare(
+    'SELECT attempt_id, session_revision_hash FROM console_connection_request WHERE request_id = ?',
+  ).get(created.requestId);
+  assert.equal(stored.attempt_id, attemptId);
+  assert.equal(stored.session_revision_hash,
+    createHash('sha256').update('session-rev-1').digest('hex'));
+
+  assert.throws(() => legacyDb.prepare(`
+    INSERT INTO console_connection_request
+      (organization_id, request_id, device_id, binding, generation, mode, client,
+       attempt_id, operator_key, session_revision_hash, state, consent_state,
+       approval_state, issued_at, expires_at, updated_at)
+    VALUES ('org-1', 'conn_dup', 'dev-1', 'binding-a', 1, 'desktop', 'app', ?, ?, ?,
+      'pending', 'none', 'pending', ?, ?, ?)
+  `).run(attemptId, '1'.repeat(64),
+    createHash('sha256').update('session-rev-1').digest('hex'),
+    now, now + 120_000, now), /UNIQUE/i);
+
+  const legacyCreated = h.connect('connection.request', {
+    id: h.device.id,
+    generation: h.device.generation,
+    mode: 'desktop',
+    client: 'app',
+  });
+  assert.equal(legacyCreated.state, 'pending');
+  assert.equal(legacyDb.prepare(
+    'SELECT attempt_id FROM console_connection_request WHERE request_id = ?',
+  ).get(legacyCreated.requestId).attempt_id, null);
 });

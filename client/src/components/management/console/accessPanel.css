@@ -1,31 +1,32 @@
 .access-panel {
-  --ap-bg: var(--rp-bg, #f4f6f9);
-  --ap-surface: var(--rp-surface, var(--rp-card, var(--rp-panel, #ffffff)));
-  --ap-surface-2: var(--rp-surface-2, var(--rp-surface-alt, #eef2f7));
+  --ap-bg: var(--rp-canvas, var(--rp-bg, #f4f6f9));
+  --ap-surface: var(--rp-panel, var(--rp-surface, var(--rp-card, #ffffff)));
+  --ap-surface-2: var(--rp-surface-2, var(--rp-surface-alt, color-mix(in srgb, var(--ap-text) 6%, var(--ap-surface))));
   --ap-text: var(--rp-text, var(--rp-foreground, #17202b));
-  --ap-muted: var(--rp-text-muted, var(--rp-muted, #5b6777));
-  --ap-border: var(--rp-border, var(--rp-line, #d5dce6));
-  --ap-border-strong: var(--rp-border-strong, var(--rp-border, #aeb9c9));
-  --ap-accent: var(--rp-accent, var(--rp-primary, #1f5fbf));
-  --ap-accent-soft: var(--rp-accent-soft, rgba(31, 95, 191, 0.1));
+  --ap-muted: var(--rp-muted, var(--rp-text-muted, #5b6777));
+  --ap-border: var(--rp-line, var(--rp-border, #d5dce6));
+  --ap-border-strong: var(--rp-border-strong, var(--rp-border, var(--rp-line, #aeb9c9)));
+  --ap-accent: var(--rp-blue, var(--rp-accent, var(--rp-primary, #1f5fbf)));
+  --ap-accent-soft: var(--rp-accent-soft, color-mix(in srgb, var(--ap-accent) 12%, transparent));
   --ap-accent-contrast: var(--rp-accent-contrast, var(--rp-on-accent, #ffffff));
-  --ap-focus: var(--rp-focus, var(--rp-focus-ring, var(--rp-accent, #1f5fbf)));
+  --ap-focus: var(--rp-focus, var(--rp-focus-ring, var(--rp-blue, var(--rp-accent, #1f5fbf))));
   --ap-danger: var(--rp-danger, var(--rp-error, #b3261e));
-  --ap-danger-soft: var(--rp-danger-soft, rgba(179, 38, 30, 0.1));
+  --ap-danger-soft: var(--rp-danger-soft, color-mix(in srgb, var(--ap-danger) 12%, transparent));
   --ap-warning: var(--rp-warning, var(--rp-warn, #855700));
-  --ap-warning-soft: var(--rp-warning-soft, rgba(180, 120, 0, 0.12));
+  --ap-warning-soft: var(--rp-warning-soft, color-mix(in srgb, var(--ap-warning) 14%, transparent));
   --ap-success: var(--rp-success, #1d7348);
-  --ap-success-soft: var(--rp-success-soft, rgba(29, 115, 72, 0.1));
+  --ap-success-soft: var(--rp-success-soft, color-mix(in srgb, var(--ap-success) 12%, transparent));
   --ap-info: var(--rp-info, #1c5d8f);
-  --ap-info-soft: var(--rp-info-soft, rgba(28, 93, 143, 0.1));
+  --ap-info-soft: var(--rp-info-soft, color-mix(in srgb, var(--ap-info) 12%, transparent));
   --ap-shadow: var(--rp-shadow-lg, 0 18px 50px rgba(8, 18, 32, 0.24));
-  --ap-radius: 14px;
+  --ap-radius: 10px;
 
   box-sizing: border-box;
   width: 100%;
-  max-width: 1280px;
-  margin: 0 auto;
-  padding: 32px;
+  max-width: none;
+  min-width: 0;
+  margin: 0;
+  padding: 2px 8px;
   color: var(--ap-text);
   background: var(--ap-bg);
   font: inherit;
@@ -80,9 +81,9 @@
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 16px;
+  gap: 12px 16px;
   flex-wrap: wrap;
-  margin-bottom: 20px;
+  margin-bottom: 16px;
 }
 
 .ap-heading {
@@ -98,28 +99,31 @@
 }
 
 .ap-title-row h1 {
-  font-size: clamp(1.35rem, 2.2vw, 1.75rem);
+  font-size: 22px;
+  line-height: 1.25;
   font-weight: 700;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.01em;
+  color: var(--ap-text);
 }
 
 .ap-total {
   display: inline-flex;
   align-items: center;
-  padding: 4px 10px;
-  border-radius: 999px;
-  background: var(--ap-accent-soft);
-  color: var(--ap-accent);
-  font-size: 0.82rem;
-  font-weight: 700;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ap-muted);
+  font-size: 0.78rem;
+  font-weight: 500;
   white-space: nowrap;
 }
 
 .ap-sub {
-  max-width: 74ch;
-  margin-top: 6px !important;
+  max-width: none;
+  margin-top: 4px !important;
   color: var(--ap-muted);
   font-size: 0.875rem;
+  line-height: 1.45;
 }
 
 .ap-btn {
@@ -395,9 +399,9 @@
 
 .ap-table-wrap {
   overflow-x: auto;
-  border: 1px solid var(--ap-border);
-  border-radius: var(--ap-radius);
-  background: var(--ap-surface);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 .ap-table {
@@ -409,20 +413,21 @@
 }
 
 .ap-table th {
-  padding: 10px 12px;
+  padding: 8px 12px;
   border-bottom: 1px solid var(--ap-border);
-  background: var(--ap-surface-2);
+  background: transparent;
   color: var(--ap-muted);
-  font-size: 0.75rem;
-  font-weight: 700;
-  letter-spacing: 0.02em;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0;
   text-align: left;
   white-space: nowrap;
 }
 
 .ap-table td {
-  padding: 11px 12px;
+  padding: 15px 12px;
   border-bottom: 1px solid var(--ap-border);
+  background: transparent;
   vertical-align: middle;
 }
 
@@ -437,12 +442,12 @@
 
 .ap-table th:nth-child(2),
 .ap-col-team {
-  width: 12%;
+  width: 13%;
 }
 
 .ap-table th:nth-child(3),
 .ap-col-role {
-  width: 13%;
+  width: 12%;
 }
 
 .ap-table th:nth-child(4),
@@ -457,7 +462,7 @@
 
 .ap-table th:nth-child(6),
 .ap-col-edit {
-  width: 80px;
+  width: 84px;
   text-align: right;
 }
 
@@ -472,46 +477,29 @@
 
 .ap-member {
   display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-
-.ap-avatar {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  width: 34px;
-  height: 34px;
-  border-radius: 50%;
-  background: var(--ap-accent-soft);
-  color: var(--ap-accent);
-  font-size: 0.78rem;
-  font-weight: 700;
-}
-
-.ap-member-text {
-  display: flex;
   flex-direction: column;
   gap: 1px;
   min-width: 0;
 }
 
 .ap-name {
-  font-weight: 700;
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.35;
   overflow-wrap: anywhere;
 }
 
 .ap-email {
   color: var(--ap-muted);
-  font-size: 0.78rem;
+  font-size: 0.75rem;
+  line-height: 1.35;
   overflow-wrap: anywhere;
 }
 
 .ap-team {
   display: block;
-  font-size: 0.84rem;
+  font-size: 0.82rem;
+  line-height: 1.4;
   overflow-wrap: anywhere;
 }
 
@@ -523,39 +511,33 @@
   display: inline-flex;
   align-items: center;
   align-self: flex-start;
-  padding: 3px 9px;
-  border: 1px solid transparent;
-  border-radius: 999px;
-  font-size: 0.75rem;
-  font-weight: 700;
-  line-height: 1.35;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.4;
   white-space: nowrap;
 }
 
 .ap-role-admin {
-  background: var(--ap-accent-soft);
   color: var(--ap-accent);
 }
 
 .ap-role-viewer {
-  border-color: var(--ap-border);
-  background: var(--ap-surface-2);
   color: var(--ap-text);
 }
 
 .ap-role-delegate {
-  background: var(--ap-warning-soft);
   color: var(--ap-warning);
 }
 
 .ap-role-employee {
-  background: var(--ap-info-soft);
   color: var(--ap-info);
 }
 
 .ap-role-disabled {
-  border-color: var(--ap-border);
-  background: var(--ap-surface-2);
   color: var(--ap-muted);
 }
 
@@ -572,12 +554,12 @@
   display: inline-flex;
   align-items: center;
   max-width: 100%;
-  padding: 2px 7px;
+  padding: 1px 6px;
   border: 1px solid var(--ap-border);
-  border-radius: 6px;
+  border-radius: 4px;
   background: var(--ap-surface-2);
   color: var(--ap-text);
-  font-size: 0.74rem;
+  font-size: 0.72rem;
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
@@ -611,17 +593,17 @@
   align-self: flex-start;
   width: fit-content;
   max-width: 100%;
-  padding: 2px 7px;
-  border-radius: 999px;
-  font-size: 0.72rem;
-  font-weight: 700;
-  line-height: 1.4;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  line-height: 1.35;
   white-space: normal;
 }
 
 .ap-pill-pending {
   display: inline-flex;
-  margin-top: 5px;
+  margin-top: 4px;
   background: var(--ap-warning-soft);
   color: var(--ap-warning);
 }
@@ -652,14 +634,14 @@
 }
 
 .ap-edit-btn {
-  min-height: 34px;
+  min-height: 30px;
   padding: 0 10px;
-  border: 1px solid var(--ap-border-strong);
-  border-radius: 8px;
-  background: var(--ap-surface);
+  border: 1px solid var(--ap-border);
+  border-radius: 6px;
+  background: transparent;
   color: var(--ap-text);
-  font-size: 0.8rem;
-  font-weight: 700;
+  font-size: 0.78rem;
+  font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
 }
@@ -1009,28 +991,224 @@
   align-self: flex-start;
 }
 
+.ap-recheck {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--ap-warning-soft);
+  box-shadow: inset 3px 0 0 var(--ap-warning);
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+
+.ap-recheck-text {
+  flex: 1 1 200px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ap-recheck-text strong {
+  display: block;
+  color: var(--ap-warning);
+  font-size: 0.8rem;
+}
+
+.ap-recheck-btn {
+  flex: none;
+}
+
+.ap-recheck-warning {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--ap-warning-soft);
+  box-shadow: inset 3px 0 0 var(--ap-warning);
+  color: var(--ap-warning);
+  font-size: 0.82rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.ap-recheck-warning strong {
+  font-size: 0.8rem;
+}
+
+.ap-recheck-warning p {
+  color: var(--ap-text);
+}
+
+.ap-recheck-warning .ap-code {
+  align-self: flex-start;
+  margin-top: 5px;
+}
+
+.ap-drift {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 14px;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--ap-danger-soft);
+  box-shadow: inset 3px 0 0 var(--ap-danger);
+  font-size: 0.84rem;
+  line-height: 1.45;
+}
+
+.ap-drift > div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ap-drift-title {
+  color: var(--ap-danger);
+  font-size: 0.86rem;
+  font-weight: 700;
+}
+
+.ap-drift p {
+  overflow-wrap: anywhere;
+}
+
+.ap-history {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--ap-border);
+}
+
+.ap-history h3 {
+  font-size: 0.86rem;
+  font-weight: 700;
+}
+
+.ap-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ap-history-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--ap-border);
+  border-radius: 8px;
+  background: var(--ap-surface-2);
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+
+.ap-history-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 10px;
+  min-width: 0;
+}
+
+.ap-history-cause {
+  color: var(--ap-text);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.ap-history-time {
+  color: var(--ap-muted);
+  font-size: 0.74rem;
+  overflow-wrap: anywhere;
+}
+
+.ap-history-counts {
+  color: var(--ap-muted);
+  overflow-wrap: anywhere;
+}
+
 @media (prefers-color-scheme: dark) {
   .access-panel {
-    --ap-bg: var(--rp-bg, #0d1219);
-    --ap-surface: var(--rp-surface, var(--rp-card, #151c26));
-    --ap-surface-2: var(--rp-surface-2, #1c2532);
-    --ap-text: var(--rp-text, #eef3f9);
-    --ap-muted: var(--rp-text-muted, #a9b6c7);
-    --ap-border: var(--rp-border, #2c3848);
-    --ap-border-strong: var(--rp-border-strong, #44536a);
-    --ap-accent: var(--rp-accent, #86b7ff);
-    --ap-accent-soft: var(--rp-accent-soft, rgba(134, 183, 255, 0.14));
-    --ap-accent-contrast: var(--rp-accent-contrast, #0b1625);
-    --ap-focus: var(--rp-focus, #9cc4ff);
-    --ap-danger: var(--rp-danger, #ff9b93);
-    --ap-danger-soft: var(--rp-danger-soft, rgba(255, 155, 147, 0.13));
-    --ap-warning: var(--rp-warning, #f0c36a);
-    --ap-warning-soft: var(--rp-warning-soft, rgba(240, 195, 106, 0.14));
+    --ap-bg: var(--rp-canvas, var(--rp-bg, #0d1219));
+    --ap-surface: var(--rp-panel, var(--rp-surface, var(--rp-card, #151c26)));
+    --ap-surface-2: var(--rp-surface-2, var(--rp-surface-alt, color-mix(in srgb, var(--ap-text) 8%, var(--ap-surface))));
+    --ap-text: var(--rp-text, var(--rp-foreground, #eef3f9));
+    --ap-muted: var(--rp-muted, var(--rp-text-muted, #a9b6c7));
+    --ap-border: var(--rp-line, var(--rp-border, #2c3848));
+    --ap-border-strong: var(--rp-border-strong, var(--rp-border, var(--rp-line, #44536a)));
+    --ap-accent: var(--rp-blue, var(--rp-accent, var(--rp-primary, #86b7ff)));
+    --ap-accent-soft: var(--rp-accent-soft, color-mix(in srgb, var(--ap-accent) 14%, transparent));
+    --ap-accent-contrast: var(--rp-accent-contrast, var(--rp-on-accent, #0b1625));
+    --ap-focus: var(--rp-focus, var(--rp-focus-ring, var(--rp-blue, #9cc4ff)));
+    --ap-danger: var(--rp-danger, var(--rp-error, #ff9b93));
+    --ap-danger-soft: var(--rp-danger-soft, color-mix(in srgb, var(--ap-danger) 14%, transparent));
+    --ap-warning: var(--rp-warning, var(--rp-warn, #f0c36a));
+    --ap-warning-soft: var(--rp-warning-soft, color-mix(in srgb, var(--ap-warning) 14%, transparent));
     --ap-success: var(--rp-success, #7ed9a8);
-    --ap-success-soft: var(--rp-success-soft, rgba(126, 217, 168, 0.13));
+    --ap-success-soft: var(--rp-success-soft, color-mix(in srgb, var(--ap-success) 13%, transparent));
     --ap-info: var(--rp-info, #8fc8ff);
-    --ap-info-soft: var(--rp-info-soft, rgba(143, 200, 255, 0.13));
+    --ap-info-soft: var(--rp-info-soft, color-mix(in srgb, var(--ap-info) 13%, transparent));
   }
+}
+
+[data-rete-theme="light"] .access-panel {
+  --ap-bg: var(--rp-canvas, var(--rp-bg, #f4f6f9));
+  --ap-surface: var(--rp-panel, var(--rp-surface, var(--rp-card, #ffffff)));
+  --ap-surface-2: var(--rp-surface-2, var(--rp-surface-alt, color-mix(in srgb, var(--ap-text) 6%, var(--ap-surface))));
+  --ap-text: var(--rp-text, var(--rp-foreground, #17202b));
+  --ap-muted: var(--rp-muted, var(--rp-text-muted, #5b6777));
+  --ap-border: var(--rp-line, var(--rp-border, #d5dce6));
+  --ap-border-strong: var(--rp-border-strong, var(--rp-border, var(--rp-line, #aeb9c9)));
+  --ap-accent: var(--rp-blue, var(--rp-accent, var(--rp-primary, #1f5fbf)));
+  --ap-accent-soft: var(--rp-accent-soft, color-mix(in srgb, var(--ap-accent) 12%, transparent));
+  --ap-accent-contrast: var(--rp-accent-contrast, var(--rp-on-accent, #ffffff));
+  --ap-focus: var(--rp-focus, var(--rp-focus-ring, var(--rp-blue, var(--rp-accent, #1f5fbf))));
+  --ap-danger: var(--rp-danger, var(--rp-error, #b3261e));
+  --ap-danger-soft: var(--rp-danger-soft, color-mix(in srgb, var(--ap-danger) 12%, transparent));
+  --ap-warning: var(--rp-warning, var(--rp-warn, #855700));
+  --ap-warning-soft: var(--rp-warning-soft, color-mix(in srgb, var(--ap-warning) 14%, transparent));
+  --ap-success: var(--rp-success, #1d7348);
+  --ap-success-soft: var(--rp-success-soft, color-mix(in srgb, var(--ap-success) 12%, transparent));
+  --ap-info: var(--rp-info, #1c5d8f);
+  --ap-info-soft: var(--rp-info-soft, color-mix(in srgb, var(--ap-info) 12%, transparent));
+}
+
+[data-rete-theme="dark"] .access-panel {
+  --ap-bg: var(--rp-canvas, var(--rp-bg, #0d1219));
+  --ap-surface: var(--rp-panel, var(--rp-surface, var(--rp-card, #151c26)));
+  --ap-surface-2: var(--rp-surface-2, var(--rp-surface-alt, color-mix(in srgb, var(--ap-text) 8%, var(--ap-surface))));
+  --ap-text: var(--rp-text, var(--rp-foreground, #eef3f9));
+  --ap-muted: var(--rp-muted, var(--rp-text-muted, #a9b6c7));
+  --ap-border: var(--rp-line, var(--rp-border, #2c3848));
+  --ap-border-strong: var(--rp-border-strong, var(--rp-border, var(--rp-line, #44536a)));
+  --ap-accent: var(--rp-blue, var(--rp-accent, var(--rp-primary, #86b7ff)));
+  --ap-accent-soft: var(--rp-accent-soft, color-mix(in srgb, var(--ap-accent) 14%, transparent));
+  --ap-accent-contrast: var(--rp-accent-contrast, var(--rp-on-accent, #0b1625));
+  --ap-focus: var(--rp-focus, var(--rp-focus-ring, var(--rp-blue, #9cc4ff)));
+  --ap-danger: var(--rp-danger, var(--rp-error, #ff9b93));
+  --ap-danger-soft: var(--rp-danger-soft, color-mix(in srgb, var(--ap-danger) 14%, transparent));
+  --ap-warning: var(--rp-warning, var(--rp-warn, #f0c36a));
+  --ap-warning-soft: var(--rp-warning-soft, color-mix(in srgb, var(--ap-warning) 14%, transparent));
+  --ap-success: var(--rp-success, #7ed9a8);
+  --ap-success-soft: var(--rp-success-soft, color-mix(in srgb, var(--ap-success) 13%, transparent));
+  --ap-info: var(--rp-info, #8fc8ff);
+  --ap-info-soft: var(--rp-info-soft, color-mix(in srgb, var(--ap-info) 13%, transparent));
 }
 
 @media (max-width: 1024px) {
@@ -1062,34 +1240,43 @@
   .ap-table tbody {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 0;
   }
 
   .ap-table tr {
     display: block;
-    padding: 14px;
-    border: 1px solid var(--ap-border);
-    border-radius: var(--ap-radius);
-    background: var(--ap-surface);
+    padding: 12px 0;
+    border: 0;
+    border-bottom: 1px solid var(--ap-border);
+    border-radius: 0;
+    background: transparent;
+  }
+
+  .ap-table tr:last-child {
+    border-bottom: 0;
   }
 
   .ap-table td {
     display: block;
     width: auto !important;
-    padding: 6px 0;
+    padding: 5px 0;
     border: 0;
+    background: transparent;
     text-align: left;
   }
 
   .ap-table td[data-label]::before {
     display: block;
-    margin-bottom: 4px;
+    margin-bottom: 2px;
     color: var(--ap-muted);
     content: attr(data-label);
     font-size: 0.7rem;
-    font-weight: 700;
-    letter-spacing: 0.02em;
-    text-transform: uppercase;
+    font-weight: 600;
+    letter-spacing: 0;
+  }
+
+  .ap-table td.ap-empty {
+    display: none;
   }
 
   .ap-table td.ap-col-member {
@@ -1098,8 +1285,8 @@
 
   .ap-table td.ap-col-edit {
     margin-top: 6px;
-    padding-top: 10px;
-    border-top: 1px dashed var(--ap-border);
+    padding-top: 8px;
+    border-top: 1px solid var(--ap-border);
   }
 
   .ap-edit-btn {
@@ -1113,15 +1300,23 @@
 
 @media (max-width: 640px) {
   .access-panel {
-    padding: 20px 16px;
+    padding: 2px 4px;
   }
 
   .ap-head {
-    margin-bottom: 16px;
+    flex-wrap: nowrap;
+    margin-bottom: 12px;
+  }
+
+  .ap-heading {
+    flex: 1 1 0;
   }
 
   .ap-refresh {
-    padding: 0 10px;
+    flex: none;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0;
   }
 
   .ap-refresh span {
@@ -1177,11 +1372,21 @@
     grid-template-columns: 1fr;
     gap: 4px;
   }
+
+  .ap-recheck-btn {
+    flex: 1 1 100%;
+  }
+
+  .ap-history-head {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
 }
 
 @media (max-width: 380px) {
   .access-panel {
-    padding: 16px 12px;
+    padding: 2px 4px;
   }
 
   .ap-state {
@@ -1189,7 +1394,7 @@
   }
 
   .ap-table tr {
-    padding: 12px;
+    padding: 10px 0;
   }
 
   .ap-drawer-head,

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { IconClose, IconGrid, IconSearch, IconSettings, IconSliders, IconWarn } from "../../Icons.tsx";
 import { isImeKey } from "../../../lib/ime-key.ts";
 import { REPORT_STATE_LABELS, registeredTotal } from "../contracts.ts";
@@ -33,7 +33,7 @@ type FleetTab = {
 };
 const COLUMN_KEYS = ["group", "time", "status", "version"] as const;
 type ColumnKey = (typeof COLUMN_KEYS)[number];
-const isExtraTab = (tab: FleetTab): boolean =>
+const isAlwaysExtraTab = (tab: FleetTab): boolean =>
   tab.kind === "status" && tab.status !== null && (EXTRA_STATUSES as readonly ReportState[]).includes(tab.status);
 
 const STATUS_LABELS_EN: Readonly<Record<ReportState, string>> = {
@@ -121,7 +121,14 @@ export function FleetTools({
   const [draft, setDraft] = useState(filters.q);
   const [openPopover, setOpenPopover] = useState<Popover | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [visibleStatusCount, setVisibleStatusCount] = useState<number | null>(null);
 
+  const tabsRootRef = useRef<HTMLDivElement>(null);
+  const tabWidthsRef = useRef<Record<string, number>>({});
+  const fitSignatureRef = useRef<string | null>(null);
+  const recomputeRef = useRef<() => void>(() => {});
+  const pendingMoreTriggerFocus = useRef(false);
+  const pendingVisibleFocusKey = useRef<string | null>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const searchButton = useRef<HTMLButtonElement>(null);
   const filterTrigger = useRef<HTMLButtonElement>(null);
@@ -197,14 +204,22 @@ export function FleetTools({
     tab.kind === "attention" ? attentionSelected
       : tab.kind === "below" ? actionSelected
         : !attentionSelected && !actionSelected && tab.status === filters.status;
-  const mainTabs = tabs.filter(tab => !isExtraTab(tab));
-  const extraTabs = tabs.filter(isExtraTab);
+  const baseTabs = tabs.filter(tab => !isAlwaysExtraTab(tab));
+  const fixedCandidateKeys = baseTabs.filter(tab => tab.kind !== "status").map(tab => tab.key);
+  const statusCandidateKeys = baseTabs.filter(tab => tab.kind === "status").map(tab => tab.key);
+  const shownStatusCount = visibleStatusCount === null
+    ? statusCandidateKeys.length
+    : Math.max(0, Math.min(visibleStatusCount, statusCandidateKeys.length));
+  const visibleKeySet = new Set<string>([
+    ...fixedCandidateKeys,
+    ...statusCandidateKeys.slice(0, shownStatusCount),
+  ]);
+  const mainTabs = baseTabs.filter(tab => visibleKeySet.has(tab.key));
+  const moreTabs = tabs.filter(tab => !visibleKeySet.has(tab.key));
   const selectedTabIndex = tabs.findIndex(tabSelected);
   const selectedTab = selectedTabIndex >= 0 ? tabs[selectedTabIndex] ?? null : null;
-  const selectedExtra = selectedTab !== null && isExtraTab(selectedTab) ? selectedTab : null;
-  const selectedMainIndex = selectedTab !== null && !isExtraTab(selectedTab)
-    ? mainTabs.findIndex(tab => tab.key === selectedTab.key)
-    : -1;
+  const selectedExtra = selectedTab !== null && moreTabs.some(tab => tab.key === selectedTab.key) ? selectedTab : null;
+  const selectedMainIndex = selectedTab !== null ? mainTabs.findIndex(tab => tab.key === selectedTab.key) : -1;
   const focusableMainIndex = selectedMainIndex >= 0 ? selectedMainIndex : 0;
   const tabCount = (tab: FleetTab): number | null => {
     if (tab.kind === "attention") return page?.attentionTotal ?? null;
@@ -214,6 +229,105 @@ export function FleetTools({
     if (page === null || tab.status === null) return null;
     return page.counts[tab.status];
   };
+
+  const fitSignature = `${ko ? "ko" : "en"}|${attentionUnknown ?? "x"}|${
+    tabs.map(tab => `${tab.key}:${tab.label}:${tabCount(tab) ?? "-"}`).join("|")
+  }`;
+
+  useLayoutEffect(() => {
+    if (fitSignatureRef.current !== fitSignature) {
+      fitSignatureRef.current = fitSignature;
+      tabWidthsRef.current = {};
+      if (visibleStatusCount !== null) {
+        setVisibleStatusCount(null);
+        return;
+      }
+    }
+    const widths = tabWidthsRef.current;
+    const list = tabListRef.current;
+    if (list) {
+      list.querySelectorAll<HTMLButtonElement>("button[data-status]").forEach(button => {
+        const key = button.getAttribute("data-status");
+        if (!key) return;
+        const width = button.getBoundingClientRect().width;
+        if (width > 0) widths[key] = width;
+      });
+    }
+    const recompute = () => {
+      const root = tabsRootRef.current;
+      if (!root) return;
+      const containerWidth = root.getBoundingClientRect().width;
+      if (containerWidth <= 0) return;
+      const moreWidth = moreTriggerRef.current?.getBoundingClientRect().width ?? 0;
+      if (moreWidth <= 0) return;
+      const gap = 3;
+      const margin = 4;
+      const fixedWidths = fixedCandidateKeys.map(key => widths[key] ?? 0);
+      const statusWidths = statusCandidateKeys.map(key => widths[key] ?? 0);
+      if (fixedWidths.some(width => width <= 0) || statusWidths.some(width => width <= 0)) return;
+      const fits = (count: number) => {
+        const visibleWidths = [...fixedWidths, ...statusWidths.slice(0, count)].map(width => width + margin);
+        const listWidth = visibleWidths.reduce((sum, width) => sum + width, 0) + gap * Math.max(0, visibleWidths.length - 1);
+        return listWidth + gap + moreWidth <= containerWidth + 0.5;
+      };
+      let fit = 0;
+      for (let index = 0; index < statusWidths.length; index += 1) {
+        if (!fits(index + 1)) break;
+        fit = index + 1;
+      }
+      const nextVisibleKeys = new Set<string>([
+        ...fixedCandidateKeys,
+        ...statusCandidateKeys.slice(0, fit),
+      ]);
+      const active = document.activeElement;
+      if (active instanceof HTMLElement) {
+        const activeKey = active.getAttribute("data-status");
+        if (activeKey) {
+          if (tabListRef.current?.contains(active) && !nextVisibleKeys.has(activeKey)) {
+            pendingMoreTriggerFocus.current = true;
+          } else if (moreMenuRef.current?.contains(active) && nextVisibleKeys.has(activeKey)) {
+            pendingVisibleFocusKey.current = activeKey;
+            setMoreOpen(false);
+          }
+        }
+      }
+      if (shownStatusCount !== fit) setVisibleStatusCount(fit);
+    };
+    recomputeRef.current = recompute;
+    recompute();
+  });
+
+  useEffect(() => {
+    const root = tabsRootRef.current;
+    if (!root) return;
+    const handle = () => recomputeRef.current();
+    if (typeof ResizeObserver !== "undefined") {
+      const observer = new ResizeObserver(handle);
+      observer.observe(root);
+      window.addEventListener("resize", handle);
+      return () => {
+        observer.disconnect();
+        window.removeEventListener("resize", handle);
+      };
+    }
+    window.addEventListener("resize", handle);
+    return () => window.removeEventListener("resize", handle);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (pendingMoreTriggerFocus.current) {
+      pendingMoreTriggerFocus.current = false;
+      if (moreTabs.length > 0) moreTriggerRef.current?.focus({ preventScroll: true });
+    }
+    const key = pendingVisibleFocusKey.current;
+    if (key !== null) {
+      const index = mainTabs.findIndex(tab => tab.key === key);
+      if (index >= 0) {
+        pendingVisibleFocusKey.current = null;
+        tabRefs.current[index]?.focus({ preventScroll: true });
+      }
+    }
+  });
 
   useEffect(() => {
     setDraft(filters.q);
@@ -372,9 +486,9 @@ export function FleetTools({
     if (!moreOpen) return;
     const mode = pendingMoreFocus.current;
     pendingMoreFocus.current = null;
-    const index = mode === "last" ? extraTabs.length - 1 : 0;
+    const index = mode === "last" ? moreTabs.length - 1 : 0;
     (moreItemRefs.current[index] ?? moreMenuRef.current)?.focus({ preventScroll: true });
-  }, [moreOpen, extraTabs.length]);
+  }, [moreOpen]);
 
   useEffect(() => {
     if (!moreOpen) return;
@@ -411,7 +525,7 @@ export function FleetTools({
     let next = -1;
     if (event.key === "ArrowRight") {
       if (index === mainTabs.length - 1) {
-        if (extraTabs.length > 0) {
+        if (moreTabs.length > 0) {
           event.preventDefault();
           moreTriggerRef.current?.focus({ preventScroll: true });
         }
@@ -459,7 +573,7 @@ export function FleetTools({
       event.preventDefault();
       const mode: "first" | "last" = event.key === "ArrowDown" ? "first" : "last";
       if (moreOpen) {
-        const index = mode === "last" ? extraTabs.length - 1 : 0;
+        const index = mode === "last" ? moreTabs.length - 1 : 0;
         (moreItemRefs.current[index] ?? moreMenuRef.current)?.focus({ preventScroll: true });
       } else {
         pendingMoreFocus.current = mode;
@@ -476,10 +590,10 @@ export function FleetTools({
 
   function handleMoreItemKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>, index: number) {
     let next = -1;
-    if (event.key === "ArrowDown") next = (index + 1) % extraTabs.length;
-    else if (event.key === "ArrowUp") next = (index - 1 + extraTabs.length) % extraTabs.length;
+    if (event.key === "ArrowDown") next = (index + 1) % moreTabs.length;
+    else if (event.key === "ArrowUp") next = (index - 1 + moreTabs.length) % moreTabs.length;
     else if (event.key === "Home") next = 0;
-    else if (event.key === "End") next = extraTabs.length - 1;
+    else if (event.key === "End") next = moreTabs.length - 1;
     else if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
@@ -490,7 +604,7 @@ export function FleetTools({
       setMoreOpen(false);
       return;
     }
-    if (next < 0 || next >= extraTabs.length) return;
+    if (next < 0 || next >= moreTabs.length) return;
     event.preventDefault();
     (moreItemRefs.current[next] ?? moreMenuRef.current)?.focus({ preventScroll: true });
   }
@@ -611,7 +725,7 @@ export function FleetTools({
               data-testid="fleet-filter-toggle"
               onClick={() => { setMoreOpen(false); setOpenPopover(current => current === "filters" ? null : "filters"); }}>
               <IconSliders size={16} />
-              <span>{t("필터", "Filters")}</span>
+              <span className="rc-fleet-tools__button-label">{t("필터", "Filters")}</span>
               {scopeFilterCount > 0 && <span className="rc-fleet-tools__badge" aria-hidden="true">{scopeFilterCount}</span>}
             </button>
             {openPopover === "filters" && (
@@ -692,7 +806,7 @@ export function FleetTools({
               data-testid="fleet-columns-toggle"
               onClick={() => { setMoreOpen(false); setOpenPopover(current => current === "columns" ? null : "columns"); }}>
               <IconSettings size={16} />
-              <span>{t("열 설정", "Columns")}</span>
+              <span className="rc-fleet-tools__button-label">{t("열 설정", "Columns")}</span>
               {hiddenCount > 0 && <span className="rc-fleet-tools__badge" aria-hidden="true">{hiddenCount}</span>}
             </button>
             {openPopover === "columns" && (
@@ -729,7 +843,7 @@ export function FleetTools({
         </div>
       </div>
 
-      <div className="rc-fleet-tools__tabs">
+      <div ref={tabsRootRef} className="rc-fleet-tools__tabs">
         <div ref={tabListRef} className="rc-fleet-tools__tablist" role="tablist" aria-label={t("보고 상태", "Report status")}>
           {mainTabs.map((tab, index) => {
             const selected = tabSelected(tab);
@@ -754,7 +868,7 @@ export function FleetTools({
             );
           })}
         </div>
-        {extraTabs.length > 0 && (
+        {moreTabs.length > 0 && (
           <div className="rc-fleet-tools__more">
             <button ref={moreTriggerRef} type="button" className="rc-fleet-tools__more-trigger"
               aria-haspopup="menu" aria-expanded={moreOpen}
@@ -775,7 +889,7 @@ export function FleetTools({
             {moreOpen && (
               <div ref={moreMenuRef} id={moreMenuId} className="rc-fleet-tools__more-menu" role="menu"
                 aria-label={t("추가 보고 상태", "More report statuses")} tabIndex={-1} data-testid="fleet-tabs-more-menu">
-                {extraTabs.map((tab, index) => {
+                {moreTabs.map((tab, index) => {
                   const selected = tabSelected(tab);
                   const count = tabCount(tab);
                   return (

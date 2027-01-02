@@ -180,7 +180,8 @@ function harness() {
 
 const ITEM_KEYS = [
   'requestId', 'id', 'generation', 'mode', 'client', 'state', 'consent', 'approval',
-  'issuedAt', 'expiresAt', 'reason', 'requester', 'own', 'target', 'canDecide', 'canRevoke',
+  'issuedAt', 'expiresAt', 'reason', 'requester', 'own', 'target', 'canDecide', 'canReject',
+  'canRevoke',
 ].sort();
 
 test('approval.list returns verified scoped queue with safe metadata only', () => {
@@ -225,11 +226,13 @@ test('approval.list returns verified scoped queue with safe metadata only', () =
     assert.equal(ownItem.requester, 'Owner One');
     assert.equal(ownItem.target, 'Lobby Mac');
     assert.equal(ownItem.canDecide, false);
+    assert.equal(ownItem.canReject, false);
     assert.equal(ownItem.canRevoke, false);
     assert.equal(otherItem.own, false);
     assert.equal(otherItem.requester, 'Approver One');
     assert.equal(otherItem.target, 'Studio PC');
     assert.equal(otherItem.canDecide, true);
+    assert.equal(otherItem.canReject, true);
     assert.equal(otherItem.canRevoke, false);
     assert.equal(ownItem.requestId, own.request_id);
     assert.equal(otherItem.requestId, other.request_id);
@@ -263,8 +266,10 @@ test('approval.list allows unverified reads with own flags and minimal queue', (
   assert.ok(otherItem);
   assert.equal(ownItem.own, true);
   assert.equal(ownItem.canDecide, false);
+  assert.equal(ownItem.canReject, false);
   assert.equal(otherItem.own, false);
   assert.equal(otherItem.canDecide, true);
+  assert.equal(otherItem.canReject, true);
 
   const expired = approval(h.ctx('owner-1', {
     stepUp: { verified: true, expiresAt: NOW },
@@ -479,11 +484,89 @@ test('approval history is scoped by org and current device eligibility', () => {
   assert.ok(noDetail);
   assert.equal(noDetail.target, null);
   assert.equal(noDetail.requester, null);
+  for (const item of result.history) {
+    assert.deepEqual(Object.keys(item).sort(), ITEM_KEYS);
+    assert.equal(item.canReject, false);
+  }
   const waitingItem = result.history.find(item => item.requestId === waiting.request_id);
   assert.equal(waitingItem.approval, 'approved');
   assert.equal(waitingItem.canRevoke, false);
   assert.equal(result.history.find(item => item.requestId === opened.request_id).state, 'approved');
   assert.equal(result.history.find(item => item.requestId === expired.request_id).reason, 'expired');
+});
+
+test('approval list exposes canReject independently of approval and history never rejects', () => {
+  const h = harness();
+  const own = h.insert({ request_id: 'req-own-reject' });
+  const known = h.insert({
+    request_id: 'req-known-reject',
+    operator_key: approverKey(),
+  });
+  const unresolved = h.insert({
+    request_id: 'req-unresolved-reject',
+    operator_key: 'f'.repeat(64),
+  });
+  h.insert({ request_id: '', operator_key: approverKey() });
+  const handled = h.insert({
+    request_id: 'req-handled',
+    operator_key: approverKey(),
+    state: 'pending',
+    approval_state: 'approved',
+    approver_key: approverKey(),
+    approval_at: NOW - 500,
+    updated_at: NOW - 500,
+  });
+  const revoked = h.insert({
+    request_id: 'req-revoked-reject',
+    operator_key: approverKey(),
+    state: 'revoked',
+    updated_at: NOW - 400,
+  });
+  const expired = h.insert({
+    request_id: 'req-expired-reject',
+    operator_key: approverKey(),
+    expires_at: NOW,
+    updated_at: NOW - 300,
+  });
+
+  const ctx = h.ctx('owner-1');
+  const listed = approval(ctx, 'approval.list', {});
+  for (const item of listed.items) {
+    assert.deepEqual(Object.keys(item).sort(), ITEM_KEYS);
+  }
+  const ownItem = listed.items.find(item => item.requestId === own.request_id);
+  assert.ok(ownItem);
+  assert.equal(ownItem.own, true);
+  assert.equal(ownItem.canDecide, false);
+  assert.equal(ownItem.canReject, false);
+
+  const knownItem = listed.items.find(item => item.requestId === known.request_id);
+  assert.ok(knownItem);
+  assert.equal(knownItem.own, false);
+  assert.equal(knownItem.canDecide, true);
+  assert.equal(knownItem.canReject, true);
+
+  const unresolvedItem = listed.items.find(item => item.requestId === unresolved.request_id);
+  assert.ok(unresolvedItem);
+  assert.equal(unresolvedItem.requester, null);
+  assert.equal(unresolvedItem.own, false);
+  assert.equal(unresolvedItem.canDecide, false);
+  assert.equal(unresolvedItem.canReject, true);
+
+  const missing = listed.items.find(item => item.requestId === '');
+  assert.ok(missing);
+  assert.equal(missing.requester, null);
+  assert.equal(missing.own, false);
+  assert.equal(missing.canDecide, false);
+  assert.equal(missing.canReject, false);
+
+  for (const id of [handled.request_id, revoked.request_id, expired.request_id]) {
+    const entry = listed.history.find(item => item.requestId === id);
+    assert.ok(entry, id);
+    assert.deepEqual(Object.keys(entry).sort(), ITEM_KEYS);
+    assert.equal(entry.canDecide, false);
+    assert.equal(entry.canReject, false);
+  }
 });
 
 test('approval history keeps the last 40 entries', () => {
@@ -501,6 +584,137 @@ test('approval history keeps the last 40 entries', () => {
   assert.equal(result.history.length, 40);
   assert.equal(result.history[0].requestId, 'req-h-44');
   assert.equal(result.history.at(-1).requestId, 'req-h-05');
+});
+
+test('history keeps actionable approved rows visible under terminal churn', () => {
+  const h = harness();
+  const active = h.insert({
+    request_id: 'req-active-revoke',
+    state: 'pending',
+    consent_state: 'allowed',
+    approval_state: 'approved',
+    approver_key: approverKey(),
+    approval_at: NOW - 5_000,
+    updated_at: NOW - 5_000,
+  });
+  for (let index = 0; index < 45; index += 1) {
+    h.insert({
+      request_id: `req-terminal-${String(index).padStart(2, '0')}`,
+      state: 'cancelled',
+      reason: 'operator-cancelled',
+      updated_at: NOW - 100 + index,
+      issued_at: NOW - 200 + index,
+    });
+  }
+  const result = approval(h.ctx('approver-1'), 'approval.list', {});
+  const kept = result.history.find(item => item.requestId === active.request_id);
+  assert.ok(kept);
+  assert.equal(kept.approval, 'approved');
+  assert.equal(kept.consent, 'allowed');
+  assert.equal(kept.state, 'pending');
+  assert.equal(kept.canRevoke, true);
+  assert.equal(kept.canDecide, false);
+  assert.equal(
+    result.history.filter(item => item.requestId.startsWith('req-terminal-')).length,
+    40,
+  );
+});
+
+test('unresolved requester blocks approval but allows rejection and safe revocation', () => {
+  const h = harness();
+  const unknownKey = 'f'.repeat(64);
+  const pending = h.insert({
+    request_id: 'req-unknown-pending',
+    operator_key: unknownKey,
+  });
+  const revocable = h.insert({
+    request_id: 'req-unknown-revocable',
+    operator_key: unknownKey,
+    state: 'pending',
+    approval_state: 'approved',
+    approver_key: approverKey(),
+    approval_at: NOW - 500,
+    updated_at: NOW - 500,
+  });
+  const ctx = h.ctx('approver-1');
+  const listed = approval(ctx, 'approval.list', {});
+  const item = listed.items.find(entry => entry.requestId === pending.request_id);
+  assert.ok(item);
+  assert.equal(item.requester, null);
+  assert.equal(item.canDecide, false);
+  assert.equal(item.canReject, true);
+  const historyItem = listed.history.find(entry => entry.requestId === revocable.request_id);
+  assert.ok(historyItem);
+  assert.equal(historyItem.requester, null);
+  assert.equal(historyItem.canReject, false);
+  assert.equal(historyItem.canRevoke, true);
+
+  assert.throws(
+    () => approval(ctx, 'approval.decide', { requestId: pending.request_id, allow: true }),
+    errorWith(403, 'forbidden'),
+  );
+  assert.equal(h.read(pending.request_id).approval_state, 'pending');
+  assert.equal(h.auditEvents.some(event => event.event === 'connection.approved'), false);
+
+  assert.throws(
+    () => approval(
+      h.ctx('approver-1', { stepUp: undefined }), 'approval.decide',
+      { requestId: pending.request_id, allow: false },
+    ),
+    errorWith(403, 'fresh-mfa-required'),
+  );
+  assert.equal(h.read(pending.request_id).approval_state, 'pending');
+  assert.equal(h.read(pending.request_id).state, 'pending');
+
+  const rejected = approval(ctx, 'approval.decide', {
+    requestId: pending.request_id,
+    allow: false,
+  });
+  assert.equal(h.read(pending.request_id).approval_state, 'rejected');
+  assert.equal(
+    rejected.history.find(entry => entry.requestId === pending.request_id).canRevoke,
+    false,
+  );
+  assert.ok(h.auditEvents.some(event => event.event === 'connection.rejected'));
+
+  if (typeof connection.revokeApproval === 'function') {
+    approval(ctx, 'approval.revoke', { requestId: revocable.request_id });
+    assert.equal(h.read(revocable.request_id).state, 'revoked');
+  }
+});
+
+test('requester lookup resolves known members beyond the first 1024', () => {
+  const h = harness();
+  const members = [];
+  for (let index = 0; index < 1024; index += 1) {
+    members.push({
+      id: `member-${index}`,
+      issuer: ISSUER,
+      subject: `sub-member-${index}`,
+      label: `Member ${index}`,
+    });
+  }
+  members.push(MEMBERS[0], MEMBERS[1]);
+  const row = h.insert({
+    request_id: 'req-deep-member',
+    operator_key: approverKey(),
+  });
+  const ctx = h.ctx('owner-1');
+  ctx.config.members = members;
+  const listed = approval(ctx, 'approval.list', {});
+  const item = listed.items.find(entry => entry.requestId === row.request_id);
+  assert.ok(item);
+  assert.equal(item.requester, 'Approver One');
+  assert.equal(item.canDecide, true);
+
+  const decided = approval(ctx, 'approval.decide', {
+    requestId: row.request_id,
+    allow: true,
+  });
+  assert.equal(h.read(row.request_id).approval_state, 'approved');
+  assert.equal(decided.items.some(entry => entry.requestId === row.request_id), false);
+  assert.ok(decided.history.some(entry => entry.requestId === row.request_id &&
+    entry.canRevoke === true));
 });
 
 test('expiry boundary audits through connections and moves rows to history', () => {

@@ -1,11 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { RequestError } from '../server/http.mjs';
+import { readPolicyDeliveryState } from './policy-delivery-state.mjs';
 
 const SUPPORTED_MODULES = new Set(['terminal', 'clipboard.text-image']);
 const DECLARED_MODULES = new Set(['terminal', 'clipboard.text-image', 'session.view-only']);
 const ACTIONS = new Set(['deny', 'approval_required', 'allow']);
 const MODES = new Set(['enforce', 'recommend']);
+const DELIVERY_STATES = new Set(['pending', 'received', 'applied', 'rejected', 'unverified']);
 const PREVIEW_TTL_MS = 5 * 60 * 1000;
+const MAX_SAFE_VERSION = Number.MAX_SAFE_INTEGER;
 const PAGE_SIZE = 100;
 const MAX_PAGES = 25;
 const MAX_TARGETS = 1000;
@@ -296,59 +299,67 @@ function publishAction(ctx, payload) {
   let policyId = request.id;
   const nextVersion = analysis.version;
   if (policyId === null) {
+    if (!Number.isSafeInteger(nextVersion) || nextVersion < 1) {
+      throw new RequestError(409, 'stale-version');
+    }
     policyId = newPolicyId(ctx.db, orgId);
   } else if (!Number.isSafeInteger(nextVersion) || nextVersion <= request.version) {
     throw new RequestError(409, 'stale-version');
   }
 
-  markPreviewUsed(ctx.db, request.digest, now);
+  runInTransaction(ctx.db, () => {
+    markPreviewUsed(ctx.db, request.digest, now);
 
-  if (request.id === null) {
-    dbRun(
-      ctx.db,
-      `INSERT INTO console_policies
-         (organization_id, id, active_version, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?)`,
-      orgId,
-      policyId,
-      nextVersion,
-      now,
-      now,
-    );
-  }
-
-  insertVersion(ctx.db, {
-    orgId,
-    policyId,
-    version: nextVersion,
-    title: request.title,
-    module: request.module,
-    action: request.action,
-    groupId: request.groupId,
-    mode: request.mode,
-    enabled: request.enabled,
-    source: 'console',
-    restoredFrom: null,
-    now,
-    actorKey,
-  });
-
-  if (request.id !== null) {
-    const updated = dbRun(
-      ctx.db,
-      `UPDATE console_policies
-          SET active_version = ?, updated_at = ?
-        WHERE organization_id = ? AND id = ? AND active_version = ?`,
-      nextVersion,
-      now,
-      orgId,
-      policyId,
-      request.version,
-    );
-    if (Number(updated.changes) !== 1) {
-      throw new RequestError(409, 'stale-version');
+    if (request.id === null) {
+      const inserted = dbRun(
+        ctx.db,
+        `INSERT INTO console_policies
+           (organization_id, id, active_version, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?)`,
+        orgId,
+        policyId,
+        nextVersion,
+        now,
+        now,
+      );
+      if (Number(inserted.changes) !== 1) {
+        throw new RequestError(409, 'stale-version');
+      }
     }
-  }
+
+    insertVersion(ctx.db, {
+      orgId,
+      policyId,
+      version: nextVersion,
+      title: request.title,
+      module: request.module,
+      action: request.action,
+      groupId: request.groupId,
+      mode: request.mode,
+      enabled: request.enabled,
+      source: 'console',
+      restoredFrom: null,
+      now,
+      actorKey,
+    });
+
+    if (request.id !== null) {
+      const updated = dbRun(
+        ctx.db,
+        `UPDATE console_policies
+            SET active_version = ?, updated_at = ?
+          WHERE organization_id = ? AND id = ? AND active_version = ?`,
+        nextVersion,
+        now,
+        orgId,
+        policyId,
+        request.version,
+      );
+      if (Number(updated.changes) !== 1) {
+        throw new RequestError(409, 'stale-version');
+      }
+    }
+  });
 
   const result = listResult(ctx);
   auditEvent(ctx, 'policy.publish', policyId, `published version ${nextVersion}`);
@@ -413,38 +424,40 @@ function rollbackAction(ctx, payload) {
     throw new RequestError(409, 'stale-version');
   }
 
-  markPreviewUsed(ctx.db, request.digest, now);
+  runInTransaction(ctx.db, () => {
+    markPreviewUsed(ctx.db, request.digest, now);
 
-  insertVersion(ctx.db, {
-    orgId,
-    policyId: request.id,
-    version: nextVersion,
-    title: candidate.title,
-    module: candidate.module,
-    action: candidate.action,
-    groupId: candidate.groupId,
-    mode: candidate.mode,
-    enabled: candidate.enabled,
-    source: 'console',
-    restoredFrom: request.targetVersion,
-    now,
-    actorKey,
+    insertVersion(ctx.db, {
+      orgId,
+      policyId: request.id,
+      version: nextVersion,
+      title: candidate.title,
+      module: candidate.module,
+      action: candidate.action,
+      groupId: candidate.groupId,
+      mode: candidate.mode,
+      enabled: candidate.enabled,
+      source: 'console',
+      restoredFrom: request.targetVersion,
+      now,
+      actorKey,
+    });
+
+    const updated = dbRun(
+      ctx.db,
+      `UPDATE console_policies
+          SET active_version = ?, updated_at = ?
+        WHERE organization_id = ? AND id = ? AND active_version = ?`,
+      nextVersion,
+      now,
+      orgId,
+      request.id,
+      request.version,
+    );
+    if (Number(updated.changes) !== 1) {
+      throw new RequestError(409, 'stale-version');
+    }
   });
-
-  const updated = dbRun(
-    ctx.db,
-    `UPDATE console_policies
-        SET active_version = ?, updated_at = ?
-      WHERE organization_id = ? AND id = ? AND active_version = ?`,
-    nextVersion,
-    now,
-    orgId,
-    request.id,
-    request.version,
-  );
-  if (Number(updated.changes) !== 1) {
-    throw new RequestError(409, 'stale-version');
-  }
 
   const result = listResult(ctx);
   auditEvent(
@@ -461,6 +474,11 @@ function listResult(ctx) {
   const scope = enumerateScope(ctx);
   validateRevisions(ctx, scope.scopeRevision);
   const groups = groupsFromDevices(scope.devices);
+  const delivery = createDeliveryTracker(ctx, {
+    orgId,
+    scope,
+    now: nowOf(ctx),
+  });
 
   const rows = dbAll(
     ctx.db,
@@ -513,6 +531,12 @@ function listResult(ctx) {
       : { compliant: 0, unknown: targets.length };
     const versions = versionsByPolicy.get(row.id) ?? [Number(row.version)];
     versions.sort((a, b) => a - b);
+    const deliverySummary = delivery.summarize({
+      id: row.id,
+      version: Number(row.version),
+      enabled,
+      targets,
+    });
     return {
       id: row.id,
       title: row.title,
@@ -526,6 +550,7 @@ function listResult(ctx) {
       targets: targets.length,
       compliant: stats.compliant,
       unknown: stats.unknown,
+      delivery: deliverySummary,
       source: row.source,
       versions,
     };
@@ -537,6 +562,115 @@ function listResult(ctx) {
   });
 
   return { items, groups };
+}
+
+function createDeliveryTracker(ctx, { orgId, scope, now }) {
+  const targetRecords = loadPolicyTargets(ctx, scope);
+  const desiredByGroup = new Map();
+  const deviceEntries = new Map();
+  const reader = typeof ctx.readPolicyDeliveryState === 'function'
+    ? ctx.readPolicyDeliveryState
+    : readPolicyDeliveryState;
+
+  function desiredForGroup(groupId) {
+    if (!desiredByGroup.has(groupId)) {
+      desiredByGroup.set(
+        groupId,
+        desiredPolicies({ db: ctx.db, organizationId: orgId, groupId }),
+      );
+    }
+    return desiredByGroup.get(groupId);
+  }
+
+  function evaluateDevice(device) {
+    if (deviceEntries.has(device.id)) return deviceEntries.get(device.id);
+    const record = targetRecords ? targetRecords.get(device.id) : undefined;
+    let entry;
+    if (!validDeliveryRecord(device, record)) {
+      entry = { valid: false, desired: null, state: 'unverified' };
+    } else {
+      const policies = desiredForGroup(record.groupId ?? null);
+      const raw = reader({
+        db: ctx.db,
+        organization: orgId,
+        record,
+        policies,
+        now,
+      });
+      entry = {
+        valid: true,
+        desired: policies,
+        state: DELIVERY_STATES.has(raw) ? raw : 'unverified',
+      };
+    }
+    deviceEntries.set(device.id, entry);
+    return entry;
+  }
+
+  function summarize({ id, version, enabled, targets }) {
+    const summary = {
+      pending: 0,
+      received: 0,
+      applied: 0,
+      rejected: 0,
+      unverified: 0,
+    };
+    if (!enabled) {
+      summary.unverified = targets.length;
+      return summary;
+    }
+    for (const device of targets) {
+      const entry = evaluateDevice(device);
+      if (entry.valid && desiredIncludesPolicy(entry.desired, id, version)) {
+        summary[entry.state] += 1;
+      } else {
+        summary.unverified += 1;
+      }
+    }
+    return summary;
+  }
+
+  return { summarize };
+}
+
+function loadPolicyTargets(ctx, scope) {
+  if (!ctx.registry || typeof ctx.registry.consolePolicyTargets !== 'function') {
+    return null;
+  }
+  const records = ctx.registry.consolePolicyTargets(ctx.member, scope.scopeRevision);
+  return records instanceof Map ? records : null;
+}
+
+function validDeliveryRecord(device, record) {
+  if (!isRecord(record)) return false;
+  if (record.id !== device.id) return false;
+  if (!isHex64(record.editVersion) || record.editVersion !== device.editVersion) {
+    return false;
+  }
+  if (!isValidBinding(record.binding)) return false;
+  if (!recordSiteMatches(record.site, device.site.id)) return false;
+  const deviceGroupId = device.group ? device.group.id : null;
+  if ((record.groupId ?? null) !== deviceGroupId) return false;
+  return true;
+}
+
+function isValidBinding(value) {
+  if (typeof value !== 'string') return false;
+  if (HEX_64.test(value) || HEX_32.test(value)) return true;
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value);
+}
+
+function recordSiteMatches(site, expectedId) {
+  if (typeof site === 'string') return site === expectedId;
+  if (isRecord(site)) return site.id === expectedId;
+  return false;
+}
+
+function desiredIncludesPolicy(policies, id, version) {
+  for (const entry of policies) {
+    if (entry && entry.id === id && entry.version === version) return true;
+  }
+  return false;
 }
 
 function analyzeCandidate(ctx, { orgId, candidate, scope, targets }) {
@@ -706,14 +840,23 @@ function allocateNextVersion(db, orgId, module, policyId, observedMax, currentVe
       ),
     );
   }
-  return max + 1;
+  if (max >= MAX_SAFE_VERSION) {
+    throw new RequestError(409, 'stale-version');
+  }
+  const next = max + 1;
+  if (!Number.isSafeInteger(next) || next < 1) {
+    throw new RequestError(409, 'stale-version');
+  }
+  return next;
 }
 
 function dbMaxVersion(db, sql, ...params) {
   const row = dbOne(db, sql, ...params);
   if (!row) return 0;
   const value = Number(row.maxVersion);
-  return Number.isSafeInteger(value) && value > 0 ? value : 0;
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  if (!Number.isSafeInteger(value)) return MAX_SAFE_VERSION;
+  return value;
 }
 
 function evidenceForDigest(targets, details, module) {
@@ -877,7 +1020,7 @@ function canonicalPreviewRequest(kind, request) {
 }
 
 function persistPreview(db, { digest, orgId, actorKey, kind, request, nonce, now }) {
-  dbRun(
+  const inserted = dbRun(
     db,
     `INSERT INTO console_policy_previews
        (digest, organization_id, actor_key, payload_json, expires_at, used_at, created_at)
@@ -889,6 +1032,9 @@ function persistPreview(db, { digest, orgId, actorKey, kind, request, nonce, now
     now + PREVIEW_TTL_MS,
     now,
   );
+  if (Number(inserted.changes) !== 1) {
+    throw new RequestError(503, 'preview-unavailable');
+  }
 }
 
 function loadPreview(db, { digest, orgId, actorKey, kind, request, now }) {
@@ -943,6 +1089,24 @@ function markPreviewUsed(db, digest, now) {
   );
   if (Number(marked.changes) !== 1) {
     throw new RequestError(409, 'preview-used');
+  }
+}
+
+function runInTransaction(db, work) {
+  const savepoint = 'policy_write';
+  db.exec(`SAVEPOINT ${savepoint}`);
+  try {
+    const result = work();
+    db.exec(`RELEASE SAVEPOINT ${savepoint}`);
+    return result;
+  } catch (error) {
+    try {
+      db.exec(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+      db.exec(`RELEASE SAVEPOINT ${savepoint}`);
+    } catch {
+      // Preserve the original failure when rollback itself cannot complete.
+    }
+    throw error;
   }
 }
 
@@ -1048,7 +1212,7 @@ function insertVersion(db, {
   now,
   actorKey,
 }) {
-  dbRun(
+  const inserted = dbRun(
     db,
     `INSERT INTO console_policy_versions
        (organization_id, policy_id, version, title, module, action, group_id,
@@ -1068,6 +1232,9 @@ function insertVersion(db, {
     now,
     actorKey,
   );
+  if (Number(inserted.changes) !== 1) {
+    throw new RequestError(409, 'stale-version');
+  }
 }
 
 function newPolicyId(db, orgId) {

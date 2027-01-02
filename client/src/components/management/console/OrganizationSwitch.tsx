@@ -703,6 +703,7 @@ export type SessionLockProps = {
   readonly ko: boolean;
   readonly onRefresh: () => void;
   readonly idleMinutes?: number;
+  readonly onLockStart?: () => void;
 };
 
 export function SessionLock({
@@ -710,6 +711,7 @@ export function SessionLock({
   ko,
   onRefresh,
   idleMinutes,
+  onLockStart,
 }: SessionLockProps) {
   const [phase, setPhase] = useState<LockPhase>("idle");
 
@@ -721,8 +723,8 @@ export function SessionLock({
   const retryRef = useRef<HTMLButtonElement | null>(null);
   const aliveRef = useRef(true);
   const busyRef = useRef(false);
-  const latestRef = useRef({ sessionRevision, onRefresh });
-  latestRef.current = { sessionRevision, onRefresh };
+  const latestRef = useRef({ sessionRevision, onRefresh, onLockStart });
+  latestRef.current = { sessionRevision, onRefresh, onLockStart };
 
   useEffect(() => {
     aliveRef.current = true;
@@ -734,6 +736,7 @@ export function SessionLock({
   const beginLock = useCallback(() => {
     if (busyRef.current) return;
     busyRef.current = true;
+    latestRef.current.onLockStart?.();
     setPhase("locking");
 
     const revision = latestRef.current.sessionRevision;

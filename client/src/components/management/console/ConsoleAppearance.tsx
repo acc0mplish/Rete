@@ -17,6 +17,35 @@ export type ConsoleAppearanceProps = {
   readonly blocked?: unknown;
 };
 
+type ConsoleApi = ReturnType<typeof useConsoleApi>;
+
+const API_IDS = new WeakMap<object, number>();
+let nextApiId = 1;
+
+function apiIdentity(api: ConsoleApi): string {
+  let id = API_IDS.get(api);
+  if (id === undefined) {
+    id = nextApiId;
+    nextApiId += 1;
+    API_IDS.set(api, id);
+  }
+  return `api-${id}`;
+}
+
+function scopeIdentity(session: ManagementSession): string {
+  const sites = session.scope.sites.map(site => site.id).sort();
+  const groups = session.scope.groups.map(group => `${group.siteId}:${group.id}`).sort();
+  const systems = session.scope.os.map(system => system.id).sort();
+  return JSON.stringify([
+    session.organization.id,
+    session.principal.id,
+    session.scopeRevision,
+    sites,
+    groups,
+    systems,
+  ]);
+}
+
 type TabId = "theme" | "surface" | "typography" | "layout" | "security";
 type Phase = "loading" | "ready" | "error";
 type ErrorInfo = { readonly status: number; readonly code: string };
@@ -507,8 +536,15 @@ function SecurityTab({
   );
 }
 
-export function ConsoleAppearance({ session, ko, admin, blocked }: ConsoleAppearanceProps) {
+export function ConsoleAppearance(props: ConsoleAppearanceProps) {
   const api = useConsoleApi();
+  const instanceKey = `${scopeIdentity(props.session)}\u0000${apiIdentity(api)}`;
+  return <ConsoleAppearancePanel key={instanceKey} {...props} api={api} />;
+}
+
+function ConsoleAppearancePanel({
+  session, ko, admin, blocked, api,
+}: ConsoleAppearanceProps & { readonly api: ConsoleApi }) {
   const [phase, setPhase] = useState<Phase>("loading");
   const [snapshot, setSnapshot] = useState<ShellSnapshot | null>(null);
   const [draft, setDraft] = useState<ShellSettings>(SHELL_DEFAULTS);
@@ -522,12 +558,17 @@ export function ConsoleAppearance({ session, ko, admin, blocked }: ConsoleAppear
   const [systemLight, setSystemLight] = useState<boolean>(prefersLight);
 
   const sessionKey = `${session.organization.id}\u0000${session.principal.id}`;
-  const requestRef = useRef(0);
+  const generationRef = useRef(0);
+  const aliveRef = useRef(true);
   const savingRef = useRef(false);
   const snapshotRef = useRef<ShellSnapshot | null>(null);
   const draftRef = useRef<ShellSettings>(SHELL_DEFAULTS);
   const pendingRef = useRef<PendingIntent | null>(null);
   const conflictRefreshedRef = useRef(false);
+  const isCurrent = useCallback(
+    (gen: number) => aliveRef.current && gen === generationRef.current,
+    [],
+  );
   snapshotRef.current = snapshot;
   draftRef.current = draft;
 
@@ -546,7 +587,8 @@ export function ConsoleAppearance({ session, ko, admin, blocked }: ConsoleAppear
   }, []);
 
   const load = useCallback(async (initial: boolean) => {
-    const id = ++requestRef.current;
+    if (!aliveRef.current) return;
+    const gen = ++generationRef.current;
     pendingRef.current = null;
     conflictRefreshedRef.current = false;
     if (initial) {
@@ -558,7 +600,7 @@ export function ConsoleAppearance({ session, ko, admin, blocked }: ConsoleAppear
     }
     try {
       const raw = await api<unknown>("shell.read", {});
-      if (id !== requestRef.current) return;
+      if (!isCurrent(gen)) return;
       const next = normalizeSnapshot(raw);
       if (!next) {
         setLoadError({ status: 502, code: "invalid_response" });
@@ -576,7 +618,7 @@ export function ConsoleAppearance({ session, ko, admin, blocked }: ConsoleAppear
       setSaveError(null);
       setConflict(false);
     } catch (error) {
-      if (id !== requestRef.current || isAbort(error)) return;
+      if (!isCurrent(gen) || isAbort(error)) return;
       const info = toErrorInfo(error);
       if (info.status === 401) {
         pendingRef.current = null;
@@ -585,23 +627,27 @@ export function ConsoleAppearance({ session, ko, admin, blocked }: ConsoleAppear
       setLoadError(info);
       if (initial || snapshotRef.current === null) setPhase("error");
     }
-  }, [api]);
+  }, [api, isCurrent]);
 
   useEffect(() => {
+    aliveRef.current = true;
     pendingRef.current = null;
     conflictRefreshedRef.current = false;
     savingRef.current = false;
     setSaving(false);
     void load(true);
     return () => {
-      requestRef.current += 1;
+      aliveRef.current = false;
+      generationRef.current += 1;
       pendingRef.current = null;
       conflictRefreshedRef.current = false;
+      savingRef.current = false;
     };
   }, [load, sessionKey]);
 
   useEffect(() => {
     const onSettings = (event: Event) => {
+      if (!aliveRef.current) return;
       const detail = (event as CustomEvent<unknown>).detail;
       if (isRecord(detail) && detail.source === "appearance") return;
       if (isRecord(detail) && detail.source === FRAME_SETTINGS_SOURCE) {
@@ -653,8 +699,8 @@ export function ConsoleAppearance({ session, ko, admin, blocked }: ConsoleAppear
     setConflict(false);
   }
 
-  const handleFailure = useCallback(async (error: unknown) => {
-    if (isAbort(error)) return;
+  const handleFailure = useCallback(async (gen: number, error: unknown) => {
+    if (isAbort(error) || !isCurrent(gen)) return;
     const info = toErrorInfo(error);
     if (info.status === 401) {
       pendingRef.current = null;
@@ -673,7 +719,9 @@ export function ConsoleAppearance({ session, ko, admin, blocked }: ConsoleAppear
     const previous = snapshotRef.current;
     const keys = previous ? dirtyKeys(draftRef.current, previous.settings) : [];
     try {
+      if (!isCurrent(gen)) return;
       const raw = await api<unknown>("shell.read", {});
+      if (!isCurrent(gen)) return;
       const latest = normalizeSnapshot(raw);
       if (!latest) throw new ConsoleError(502, "invalid_response");
       snapshotRef.current = latest;
@@ -690,7 +738,7 @@ export function ConsoleAppearance({ session, ko, admin, blocked }: ConsoleAppear
       setConflict(true);
       setSavedKind(null);
     } catch (readError) {
-      if (isAbort(readError)) return;
+      if (isAbort(readError) || !isCurrent(gen)) return;
       conflictRefreshedRef.current = false;
       const readInfo = toErrorInfo(readError);
       if (readInfo.status === 401) pendingRef.current = null;
@@ -698,15 +746,17 @@ export function ConsoleAppearance({ session, ko, admin, blocked }: ConsoleAppear
       setConflict(true);
       setSavedKind(null);
     }
-  }, [api]);
+  }, [api, isCurrent]);
 
   const performSave = useCallback(async (
+    gen: number,
     base: ShellSnapshot,
     target: ShellSettings,
     kind: Exclude<SavedKind, null>,
   ) => {
     const patch = changedFields(target, base.settings);
     if (Object.keys(patch).length === 0) {
+      if (!isCurrent(gen)) return;
       draftRef.current = base.settings;
       pendingRef.current = null;
       conflictRefreshedRef.current = false;
@@ -715,6 +765,7 @@ export function ConsoleAppearance({ session, ko, admin, blocked }: ConsoleAppear
       return;
     }
     const raw = await api<unknown>("shell.save", { revision: base.revision, settings: patch });
+    if (!isCurrent(gen)) return;
     const next = normalizeSnapshot(raw);
     if (!next) throw new ConsoleError(502, "invalid_response");
     snapshotRef.current = next;
@@ -727,16 +778,17 @@ export function ConsoleAppearance({ session, ko, admin, blocked }: ConsoleAppear
     setExternalNotice(false);
     setSaveError(null);
     setConflict(false);
-    if (typeof window !== "undefined") {
+    if (typeof window !== "undefined" && aliveRef.current) {
       window.dispatchEvent(new CustomEvent(CONSOLE_SETTINGS_EVENT, {
         detail: { source: "appearance" },
       }));
     }
-  }, [api]);
+  }, [api, isCurrent]);
 
   const run = useCallback(async (target: ShellSettings, kind: "save" | "reset") => {
     const base = snapshotRef.current;
-    if (!base || savingRef.current) return;
+    if (!base || savingRef.current || !aliveRef.current) return;
+    const gen = ++generationRef.current;
     savingRef.current = true;
     setSaving(true);
     setSaveError(null);
@@ -752,19 +804,20 @@ export function ConsoleAppearance({ session, ko, admin, blocked }: ConsoleAppear
       sendTarget = mergeSettings(base.settings, draftRef.current, keys);
     }
     try {
-      await performSave(base, sendTarget, kind);
+      await performSave(gen, base, sendTarget, kind);
     } catch (error) {
-      await handleFailure(error);
+      await handleFailure(gen, error);
     } finally {
       savingRef.current = false;
-      setSaving(false);
+      if (aliveRef.current) setSaving(false);
     }
   }, [performSave, handleFailure]);
 
   const retry = useCallback(async () => {
-    if (savingRef.current) return;
+    if (savingRef.current || !aliveRef.current) return;
     const current = snapshotRef.current;
     if (!current) return;
+    const gen = ++generationRef.current;
     savingRef.current = true;
     setSaving(true);
     setSaveError(null);
@@ -776,7 +829,9 @@ export function ConsoleAppearance({ session, ko, admin, blocked }: ConsoleAppear
         ? pending.keys
         : dirtyKeys(draftRef.current, current.settings);
       if (!conflictRefreshedRef.current) {
+        if (!isCurrent(gen)) return;
         const raw = await api<unknown>("shell.read", {});
+        if (!isCurrent(gen)) return;
         const latest = normalizeSnapshot(raw);
         if (!latest) throw new ConsoleError(502, "invalid_response");
         snapshotRef.current = latest;
@@ -791,23 +846,24 @@ export function ConsoleAppearance({ session, ko, admin, blocked }: ConsoleAppear
         setDraft(merged);
       }
       conflictRefreshedRef.current = false;
+      if (!isCurrent(gen)) return;
       setConflict(false);
       if (pending?.kind === "reset") {
-        await performSave(base, pending.target, "reset");
+        await performSave(gen, base, pending.target, "reset");
       } else {
         const keys = pending?.kind === "save"
           ? pending.keys
           : dirtyKeys(draftRef.current, base.settings);
         const target = mergeSettings(base.settings, draftRef.current, keys);
-        await performSave(base, target, "save");
+        await performSave(gen, base, target, "save");
       }
     } catch (error) {
-      await handleFailure(error);
+      await handleFailure(gen, error);
     } finally {
       savingRef.current = false;
-      setSaving(false);
+      if (aliveRef.current) setSaving(false);
     }
-  }, [api, performSave, handleFailure]);
+  }, [api, isCurrent, performSave, handleFailure]);
 
   const onTabKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const index = TABS.findIndex(item => item.id === tab);

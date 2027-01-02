@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useState } from "react";
+import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
 import {
   canControlReports, canViewAssignedDevices, dutyLabel, workspaceDuty, type WorkspaceDuty,
 } from "../../../../management/workspace/duties.ts";
@@ -42,6 +42,7 @@ export type LiveOrganizationWorkspaceProps = {
   readonly onSignIn: () => void;
   readonly onLogout: () => void;
   readonly onRefresh: () => void;
+  readonly onSessionLost?: () => void;
 };
 
 function pageErrorText(error: InventoryError): string {
@@ -51,7 +52,7 @@ function pageErrorText(error: InventoryError): string {
   return "기기 목록을 불러오지 못했습니다.";
 }
 
-function WorkspaceBody({ inventory, session, duty, sessionRevision, sessionExpiryWarning, onLogout, onRefresh }: {
+function WorkspaceBody({ inventory, session, duty, sessionRevision, sessionExpiryWarning, onLogout, onRefresh, onSessionLost }: {
   readonly inventory: InventorySlice;
   readonly session: ManagementSession;
   readonly duty: WorkspaceDuty;
@@ -59,6 +60,7 @@ function WorkspaceBody({ inventory, session, duty, sessionRevision, sessionExpir
   readonly sessionExpiryWarning?: boolean;
   readonly onLogout: () => void;
   readonly onRefresh: () => void;
+  readonly onSessionLost?: () => void;
 }) {
   const listHeading = useId();
   const [input, setInput] = useState("");
@@ -281,8 +283,9 @@ function WorkspaceBody({ inventory, session, duty, sessionRevision, sessionExpir
           </div>
         </section>
         <SupportTickets session={session} onSessionLost={onRefresh} />
-        {session.permissions.organization && <TeamDirectory session={session} sessionRevision={sessionRevision} />}
-        {session.permissions.organization && <Monitoring session={session} />}
+        {session.permissions.organization && <TeamDirectory session={session} sessionRevision={sessionRevision}
+          onSessionLost={onSessionLost} />}
+        {session.permissions.organization && <Monitoring session={session} onSessionLost={onSessionLost} />}
         <LiveRooms key={session.scopeRevision} ko={true} revision={session.scopeRevision} />
       </div>
     </main>
@@ -291,10 +294,34 @@ function WorkspaceBody({ inventory, session, duty, sessionRevision, sessionExpir
 
 export function LiveOrganizationWorkspace({
   inventory, liveSession, sessionRevision, sessionExpiryWarning, blocked, onSignIn, onLogout, onRefresh,
+  onSessionLost,
 }: LiveOrganizationWorkspaceProps) {
   const [contact, setContact] = useState(false);
   const error = liveSession.kind === "error" ? liveSession.error : null;
   const account = liveSession.kind === "ready" && !blocked ? liveSession.data : null;
+  // Limit automatic session-lost refreshes to once per identity/scope so a
+  // background session refresh cannot re-arm the legacy panels into a loop.
+  const sessionLostRef = useRef(onSessionLost);
+  const accountRef = useRef<ManagementSession | null>(account);
+  const lostKeyRef = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    sessionLostRef.current = onSessionLost;
+    return () => { sessionLostRef.current = undefined; };
+  }, [onSessionLost]);
+  useLayoutEffect(() => {
+    accountRef.current = account;
+    if (!account) lostKeyRef.current = null;
+  }, [account]);
+  const reportSessionLost = useCallback(() => {
+    const callback = sessionLostRef.current;
+    const current = accountRef.current;
+    if (!callback || !current) return;
+    const key = JSON.stringify([current.organization.id, current.principal.id, current.principal.role,
+      current.scopeRevision, current.permissions.clients, current.permissions.organization]);
+    if (lostKeyRef.current === key) return;
+    lostKeyRef.current = key;
+    callback();
+  }, []);
 
   if (!account) {
     const loginState: LoginState = blocked ?? (error?.status === 401 ? { kind: "signed-out" }
@@ -325,7 +352,7 @@ export function LiveOrganizationWorkspace({
     if (restrictedViewerDuty || (duty && canViewAssignedDevices(account))) {
       return <ConsoleRoot key={sessionKey} inventory={inventory} session={account} liveSession={liveSession}
         sessionRevision={sessionRevision} sessionExpiryWarning={sessionExpiryWarning} blocked={blocked}
-        onSignIn={onSignIn} onLogout={onLogout} onRefresh={onRefresh} />;
+        onSignIn={onSignIn} onLogout={onLogout} onRefresh={onRefresh} onSessionLost={onSessionLost} />;
     }
   }
   if (!duty || !canViewAssignedDevices(account)) {
@@ -337,5 +364,6 @@ export function LiveOrganizationWorkspace({
   }
 
   return <WorkspaceBody key={sessionKey} inventory={inventory} session={account} duty={duty}
-    sessionRevision={sessionRevision} sessionExpiryWarning={sessionExpiryWarning} onLogout={onLogout} onRefresh={onRefresh} />;
+    sessionRevision={sessionRevision} sessionExpiryWarning={sessionExpiryWarning} onLogout={onLogout} onRefresh={onRefresh}
+    onSessionLost={onSessionLost ? reportSessionLost : undefined} />;
 }

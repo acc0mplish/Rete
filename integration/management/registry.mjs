@@ -1091,6 +1091,12 @@ export function createRegistry(config, dependencies = {}) {
         scope(member, at)
         return transact(() => accessLedger.execute(member, action, payload, at))
       },
+      pendingAccessAudits(organizationId, limit) {
+        return accessLedger.pendingAccessAudits(organizationId, limit)
+      },
+      acknowledgeAccessAudits(organizationId, items) {
+        return accessLedger.acknowledgeAccessAudits(organizationId, items)
+      },
       consoleAuthority(member) {
         if (!member) fail(401, 'unauthenticated')
         return accessLedger.resolve(member, Date.now())

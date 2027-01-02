@@ -14,7 +14,7 @@
   width: 100%;
   max-width: 100%;
   min-width: 0;
-  padding: 32px;
+  padding: 0;
   background: var(--aq-bg);
   color: var(--aq-text);
   font-size: 13px;
@@ -77,10 +77,12 @@
   align-items: flex-start;
   gap: 10px;
   min-width: 0;
-  padding: 16px;
+  padding: 14px;
   border: 1px solid var(--aq-border);
+  border-color: color-mix(in srgb, var(--aq-border) 65%, transparent);
   border-radius: 6px;
   background: var(--aq-surface);
+  background: color-mix(in srgb, var(--aq-surface) 55%, transparent);
 }
 
 .rp-approval__panel-title {
@@ -397,10 +399,21 @@
 .rp-approval__confirm-actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
+  min-height: 34px;
+}
+
+.rp-approval__confirm-actions .rp-approval__button {
+  flex: 0 0 auto;
+  min-width: 92px;
 }
 
 @media (max-width: 640px) {
+  .rp-approval {
+    padding: 12px;
+  }
+
   .rp-approval__panels {
     grid-template-columns: 1fr;
   }

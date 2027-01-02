@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -45,8 +46,51 @@ function makeEntry(overrides = {}) {
   };
 }
 
-function makeStore(items) {
-  return { advisor: () => ({ items }) };
+function makeStore(items, confirmedSession) {
+  const store = { advisor: () => ({ items }) };
+  if (confirmedSession !== undefined) store.confirmedSession = confirmedSession;
+  return store;
+}
+
+function confirmSession(sessionId, {
+  actor = ACTOR,
+  ticketId = 'ticket-1',
+  version = 7,
+} = {}) {
+  return (actualActor, actualTicketId, actualVersion) => {
+    if (!actualActor || actualActor.id !== actor.id || actualActor.site !== actor.site) return null;
+    if (actualTicketId !== ticketId || actualVersion !== version) return null;
+    return sessionId;
+  };
+}
+
+function publicSessionId(entry) {
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        'ticket-quality-v1',
+        entry.site,
+        entry.ownerId,
+        entry.ticketId,
+        entry.version,
+        entry.sessionId,
+      ])
+    )
+    .digest('hex');
+}
+
+function assertPublicSample(sample, entry) {
+  assert.ok(sample, 'public sample is present');
+  assert.deepEqual(Object.keys(sample).sort(), [
+    'codec', 'fps', 'height', 'lossPermille', 'observedAt', 'rttMs', 'sessionId', 'target', 'width',
+  ]);
+  assert.equal(sample.sessionId, publicSessionId(entry));
+  assert.notEqual(sample.sessionId, entry.sessionId);
+  const serialized = JSON.stringify(sample);
+  assert.ok(!serialized.includes(entry.sessionId), 'raw session id is not exposed');
+  assert.ok(!serialized.includes(entry.ownerId), 'owner id is not exposed');
+  assert.ok(!serialized.includes(entry.site), 'site is not exposed');
+  assert.ok(!serialized.includes(entry.ticketId), 'ticket id is not exposed');
 }
 
 function setup(t) {
@@ -85,7 +129,8 @@ test('roundtrips publish and target changes through readTicketQuality', (t) => {
   const publisher = createQualityPublisher(file, () => now);
 
   assert.equal(publisher.publish(makeEntry({ observedAt: BASE })), true);
-  const first = read(makeStore([makeTicket()]), ACTOR, BODY, BASE + 1000);
+  const first = read(makeStore([makeTicket()], confirmSession('session-1')), ACTOR, BODY, BASE + 1000);
+  assertPublicSample(first.sample, makeEntry({ observedAt: BASE }));
   assert.equal(first.sample.codec, 'av1');
   assert.equal(first.sample.fps, 60);
   assert.deepEqual(first.sample.target, { codec: 'h264', fps: 30 });
@@ -104,22 +149,36 @@ test('roundtrips publish and target changes through readTicketQuality', (t) => {
     target: { codec: 'av1', fps: 60 },
   });
   assert.equal(publisher.publish(updated), true);
-  const second = read(makeStore([makeTicket()]), ACTOR, BODY, BASE + 6000);
+  const second = read(makeStore([makeTicket()], confirmSession('session-1')), ACTOR, BODY, BASE + 6000);
+  assertPublicSample(second.sample, updated);
   assert.equal(second.sample.codec, 'riv');
   assert.equal(second.sample.fps, 120);
   assert.deepEqual(second.sample.target, { codec: 'av1', fps: 60 });
   assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).length, 1);
 
   assert.equal(publisher.publish(makeEntry({ observedAt: BASE + 5000, target: null })), true);
-  assert.equal(read(makeStore([makeTicket()]), ACTOR, BODY, BASE + 6000).sample.target, null);
+  assert.equal(
+    read(makeStore([makeTicket()], confirmSession('session-1')), ACTOR, BODY, BASE + 6000).sample.target,
+    null
+  );
 
   assert.equal(publisher.publish(makeEntry({ observedAt: BASE + 5000, lossPermille: null })), true);
-  const nullLoss = read(makeStore([makeTicket()]), ACTOR, BODY, BASE + 6000);
+  const nullLoss = read(makeStore([makeTicket()], confirmSession('session-1')), ACTOR, BODY, BASE + 6000);
+  assertPublicSample(nullLoss.sample, makeEntry({ observedAt: BASE + 5000, lossPermille: null }));
   assert.equal(nullLoss.sample.lossPermille, null);
   assert.equal(JSON.parse(fs.readFileSync(file, 'utf8'))[0].lossPermille, null);
 
-  fs.writeFileSync(file, JSON.stringify([makeEntry({ sessionId: 's'.repeat(201), width: 0, height: 0, fps: 0, target: { codec: 'h264', fps: 0 } })]));
-  assert.equal(read(makeStore([makeTicket()]), ACTOR, BODY, BASE + 1000).sample.width, 0, 'reader accepts legacy values');
+  const legacyEntry = makeEntry({
+    sessionId: 's'.repeat(201),
+    width: 0,
+    height: 0,
+    fps: 0,
+    target: { codec: 'h264', fps: 0 },
+  });
+  fs.writeFileSync(file, JSON.stringify([legacyEntry]));
+  const legacy = read(makeStore([makeTicket()], confirmSession(legacyEntry.sessionId)), ACTOR, BODY, BASE + 1000);
+  assert.equal(legacy.sample.width, 0, 'reader accepts legacy values');
+  assertPublicSample(legacy.sample, legacyEntry);
 });
 
 test('rejects invalid, future, stale, and regressive entries without writing', (t) => {
@@ -178,9 +237,22 @@ test('keeps other active tickets and rejects scope mismatches without withdrawal
   assert.deepEqual(snapshot.map((item) => item.ticketId), ['ticket-1', 'ticket-2']);
   assert.equal(snapshot[0].fps, 90);
   assert.deepEqual(snapshot[1], otherEntry);
-  const ticket2 = makeStore([makeTicket({ id: 'ticket-2', ownerId: 'owner-2' })]);
+  const ticket2Store = makeStore(
+    [makeTicket({ id: 'ticket-2', ownerId: 'owner-2' })],
+    confirmSession('session-2', {
+      actor: { id: 'owner-2', site: 'site-a' },
+      ticketId: 'ticket-2',
+      version: 7,
+    })
+  );
   const body2 = { action: 'quality', id: 'ticket-2', version: 7 };
-  assert.equal(read(ticket2, { id: 'owner-2', site: 'site-a' }, body2, BASE + 1000).sample.sessionId, 'session-2');
+  const ticket2Sample = read(
+    ticket2Store,
+    { id: 'owner-2', site: 'site-a' },
+    body2,
+    BASE + 1000
+  ).sample;
+  assertPublicSample(ticket2Sample, otherEntry);
 
   const before = fs.readFileSync(file, 'utf8');
   const mismatches = [
@@ -206,7 +278,10 @@ test('handoff requires withdrawing the exact old scope before publishing the new
 
   const newOwner = { id: 'owner-2', site: 'site-a' };
   const newBody = { action: 'quality', id: 'ticket-1', version: 8 };
-  const newOwnerStore = makeStore([makeTicket({ ownerId: 'owner-2', version: 8 })]);
+  const newOwnerStore = makeStore(
+    [makeTicket({ ownerId: 'owner-2', version: 8 })],
+    confirmSession('session-new', { actor: newOwner, ticketId: 'ticket-1', version: 8 })
+  );
   const newEntry = makeEntry({
     ownerId: 'owner-2', version: 8, sessionId: 'session-new', observedAt: BASE + 4000,
   });
@@ -223,17 +298,21 @@ test('handoff requires withdrawing the exact old scope before publishing the new
   ]) {
     assert.equal(publisher.withdraw(badScope), false);
   }
-  assert.equal(read(makeStore([makeTicket({ ownerId: 'owner-2', version: 8 })]), newOwner, newBody).sample, null);
+  assert.equal(read(newOwnerStore, newOwner, newBody).sample, null);
 
   assert.equal(publisher.withdraw(scopeOf(oldEntry)), true);
-  assert.deepEqual(read(makeStore([makeTicket({ ownerId: 'owner-2', version: 8 })]), newOwner, newBody), { sample: null });
+  assert.deepEqual(read(newOwnerStore, newOwner, newBody), { sample: null });
 
   now = BASE + 6000;
   assert.equal(publisher.publish(newEntry), true);
   const result = read(newOwnerStore, newOwner, newBody, BASE + 6000);
-  assert.equal(result.sample.sessionId, 'session-new');
+  assertPublicSample(result.sample, newEntry);
   assert.equal(result.sample.ownerId, undefined);
-  const oldOwnerStore = makeStore([makeTicket({ ownerId: 'owner-2', version: 8 })]);
+  assert.equal(result.sample.observedAt, BASE + 4000);
+  const oldOwnerStore = makeStore(
+    [makeTicket({ ownerId: 'owner-2', version: 8 })],
+    confirmSession('session-new', { actor: newOwner, ticketId: 'ticket-1', version: 8 })
+  );
   assert.throws(() => read(oldOwnerStore, ACTOR, BODY), { status: 404 });
   assert.equal(publisher.withdraw(scopeOf(oldEntry)), false, 'old scope no longer present');
 });
@@ -247,15 +326,53 @@ test('withdraw revokes by exact scope while preserving other tickets', (t) => {
   assert.equal(publisher.publish(entryB), true);
 
   assert.equal(publisher.withdraw(scopeOf(entryA)), true);
-  assert.deepEqual(read(makeStore([makeTicket()]), ACTOR, BODY), { sample: null });
-  const ticket2 = makeStore([makeTicket({ id: 'ticket-2' })]);
-  assert.equal(read(ticket2, ACTOR, { action: 'quality', id: 'ticket-2', version: 7 }).sample.sessionId, 'session-2');
+  assert.deepEqual(read(makeStore([makeTicket()], confirmSession('session-1')), ACTOR, BODY), { sample: null });
+  const ticket2 = makeStore(
+    [makeTicket({ id: 'ticket-2' })],
+    confirmSession('session-2', { ticketId: 'ticket-2', version: 7 })
+  );
+  const ticket2Sample = read(
+    ticket2,
+    ACTOR,
+    { action: 'quality', id: 'ticket-2', version: 7 }
+  ).sample;
+  assertPublicSample(ticket2Sample, entryB);
   assert.equal(publisher.withdraw(scopeOf(entryA)), false, 'already withdrawn');
   assert.equal(publisher.withdraw(scopeOf(entryB)), true);
   assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), []);
 
   const missing = createQualityPublisher(path.join(path.dirname(file), 'missing.json'), () => BASE);
   assert.equal(missing.withdraw(scopeOf(entryA)), false);
+});
+
+test('returns no sample without a matching confirmed host session proof', (t) => {
+  const { file } = setup(t);
+  const publisher = createQualityPublisher(file, () => BASE + 1000);
+  const entry = makeEntry();
+  assert.equal(publisher.publish(entry), true);
+  const items = [makeTicket()];
+
+  const positive = read(makeStore(items, confirmSession(entry.sessionId)), ACTOR, BODY);
+  assertPublicSample(positive.sample, entry);
+
+  const cases = [
+    ['missing confirmedSession method', { advisor: () => ({ items }) }],
+    ['null proof', makeStore(items, () => null)],
+    ['undefined proof', makeStore(items, () => undefined)],
+    ['empty proof', makeStore(items, () => '')],
+    ['non-string proof', makeStore(items, () => 42)],
+    ['unknown session proof', makeStore(items, confirmSession('unknown-session'))],
+    ['throwing proof', makeStore(items, () => { throw new Error('session proof unavailable'); })],
+    [
+      'wrong actor proof',
+      makeStore(items, confirmSession(entry.sessionId, { actor: { id: 'owner-2', site: 'site-a' } })),
+    ],
+    ['wrong ticket proof', makeStore(items, confirmSession(entry.sessionId, { ticketId: 'ticket-2' }))],
+    ['wrong version proof', makeStore(items, confirmSession(entry.sessionId, { version: 8 }))],
+  ];
+  for (const [label, store] of cases) {
+    assert.deepEqual(read(store, ACTOR, BODY), { sample: null }, label);
+  }
 });
 
 test('fails closed on malformed snapshots and enforces the 1 MiB bound', (t) => {

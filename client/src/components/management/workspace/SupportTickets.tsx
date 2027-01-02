@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { FruitIllustration, type FruitIllustrationId } from "../../../customer/FruitIllustrations";
 import { LiveTicketQuality } from "./LiveTicketQuality";
 import "./supportTickets.css";
 
@@ -9,6 +10,8 @@ export type SupportTicketSession = {
 
 type TicketState = "waiting" | "assigned" | "active" | "cancelled" | "closed" | "expired";
 type TicketAction = "claim" | "start" | "handoff" | "close";
+type HostState = "none" | "starting" | "connected" | "stopping" | "stopped" | "failed";
+type ConsentState = "none" | "granted" | "expired" | "revoked";
 
 type TicketPermissions = {
   readonly allowViewScreen: boolean;
@@ -30,7 +33,19 @@ type StaffTicket = {
   readonly permissions: TicketPermissions | null;
   readonly name: string;
   readonly note: string;
+  readonly hostState: HostState;
+  readonly hostUpdatedAt: number | null;
+  readonly consentState: ConsentState;
+  readonly hasExplicitConsentState: boolean;
+  readonly readOnlyHostEvidence: boolean;
 };
+
+type TicketTarget = {
+  readonly id: string;
+  readonly label: string;
+};
+
+type TicketCounts = Readonly<Record<TicketFilter, number>>;
 
 type StaffReply =
   | { readonly ok: true; readonly data: unknown }
@@ -38,6 +53,7 @@ type StaffReply =
 
 type Capability = "checking" | "enabled" | "disabled";
 type ListState = "idle" | "loading" | "ready" | "error";
+type AuthorityBlock = "denied" | "conflict";
 type TicketFilter = "all" | TicketState;
 
 type LocalizedText = {
@@ -46,13 +62,114 @@ type LocalizedText = {
   readonly bilingual: string;
 };
 
+type PendingStartNotice = {
+  readonly ticketId: string;
+  readonly version: number;
+  readonly state: TicketState;
+  readonly hostState: HostState;
+  readonly ownerId: string | null;
+  readonly consentState: ConsentState;
+};
+
+type StatusNotice = {
+  readonly text: string;
+  readonly pendingStart?: PendingStartNotice | undefined;
+};
+
 const STAFF_ENDPOINT = "/api/management/support-tickets";
 const CAPABILITIES_ENDPOINT = "/api/support/capabilities";
+const REFRESH_INTERVAL_MS = 20_000;
+const SESSION_LOST_COOLDOWN_MS = 10_000;
+
+// Only an opaque scope key and timestamp live here; nothing is persisted.
+let automaticSessionLostGuard: { readonly scopeKey: string; readonly at: number } | null = null;
+
+function allowSessionLostNotification(scopeKey: string, force: boolean): boolean {
+  const now = Date.now();
+  if (!force && automaticSessionLostGuard !== null
+    && automaticSessionLostGuard.scopeKey === scopeKey
+    && Math.max(0, now - automaticSessionLostGuard.at) < SESSION_LOST_COOLDOWN_MS) {
+    return false;
+  }
+  automaticSessionLostGuard = { scopeKey, at: now };
+  return true;
+}
 const TICKET_STATES: readonly TicketState[] = ["waiting", "assigned", "active", "cancelled", "closed", "expired"];
+const HOST_STATES: readonly HostState[] = ["none", "starting", "connected", "stopping", "stopped", "failed"];
+const CONSENT_STATES: readonly ConsentState[] = ["none", "granted", "expired", "revoked"];
 const ACTIVE_STATES: readonly TicketState[] = ["waiting", "assigned", "active"];
 
 function isExpiredLiveTicket(ticket: StaffTicket, at: number): boolean {
-  return ACTIVE_STATES.includes(ticket.state) && ticket.expiresAt <= at;
+  return ACTIVE_STATES.includes(ticket.state)
+    && Number.isFinite(ticket.expiresAt)
+    && ticket.expiresAt <= at;
+}
+
+function hasHostLifecycleEvidence(ticket: Pick<StaffTicket, "hostState">): boolean {
+  return ticket.hostState === "failed" || ticket.hostState === "stopping";
+}
+
+function toHostEvidence(ticket: StaffTicket): StaffTicket {
+  return {
+    id: ticket.id,
+    topic: ticket.topic,
+    state: ticket.state,
+    version: ticket.version,
+    createdAt: ticket.createdAt,
+    expiresAt: ticket.expiresAt,
+    ownerId: null,
+    code: null,
+    codeExpiresAt: null,
+    permissions: null,
+    name: "",
+    note: "",
+    hostState: ticket.hostState,
+    hostUpdatedAt: ticket.hostUpdatedAt,
+    consentState: "none",
+    hasExplicitConsentState: false,
+    readOnlyHostEvidence: true,
+  };
+}
+
+function retainHostEvidence(items: readonly StaffTicket[]): readonly StaffTicket[] {
+  return items.filter(hasHostLifecycleEvidence).map(toHostEvidence);
+}
+
+function isFutureTimestamp(value: number | null, at: number): value is number {
+  return value !== null && Number.isFinite(value) && value > at;
+}
+
+function isConsentExpired(ticket: StaffTicket, at: number): boolean {
+  // Consent is bounded by both the support code deadline and the ticket itself,
+  // including a host-confirmed active session; manual consent without a code
+  // deadline stays valid until the ticket expires.
+  if (Number.isFinite(ticket.expiresAt) && ticket.expiresAt <= at) return true;
+  if (ticket.codeExpiresAt === null || !Number.isFinite(ticket.codeExpiresAt)) return false;
+  return ticket.codeExpiresAt <= at;
+}
+
+function hostBlocksStart(state: HostState): boolean {
+  return state === "starting" || state === "connected" || state === "stopping" || state === "failed";
+}
+
+function isPendingHostState(state: HostState): boolean {
+  return state === "starting" || state === "none";
+}
+
+function isStartEligible(ticket: StaffTicket, principalId: string, at: number): boolean {
+  return !ticket.readOnlyHostEvidence
+    && ticket.state === "assigned"
+    && ticket.ownerId !== null
+    && ticket.ownerId === principalId
+    && Number.isFinite(ticket.expiresAt)
+    && ticket.expiresAt > at
+    && isFutureTimestamp(ticket.codeExpiresAt, at)
+    && ticket.permissions?.allowViewScreen === true
+    && ticket.consentState === "granted";
+}
+
+function canStartTicket(ticket: StaffTicket, principalId: string, at: number): boolean {
+  return isStartEligible(ticket, principalId, at) && !hostBlocksStart(ticket.hostState);
 }
 
 function tr(ko: boolean | undefined, legacy: string, korean: string, english: string): string {
@@ -66,12 +183,34 @@ function localized(text: LocalizedText, ko: boolean | undefined): string {
 }
 
 const STATE_LABELS: Readonly<Record<TicketState, LocalizedText>> = {
-  waiting: { ko: "대기 중", en: "Waiting", bilingual: "대기 중 · waiting" },
+  waiting: { ko: "접수 중", en: "Receiving", bilingual: "대기 중 · waiting" },
   assigned: { ko: "배정됨", en: "Assigned", bilingual: "배정됨 · assigned" },
-  active: { ko: "진행 중", en: "Active", bilingual: "진행 중 · active" },
+  active: { ko: "처리 중", en: "Processing", bilingual: "진행 중 · active" },
   cancelled: { ko: "취소됨", en: "Cancelled", bilingual: "취소됨 · cancelled" },
   closed: { ko: "종료됨", en: "Closed", bilingual: "종료됨 · closed" },
   expired: { ko: "만료됨", en: "Expired", bilingual: "만료됨 · expired" },
+};
+
+const HOST_LABELS: Readonly<Record<HostState, LocalizedText>> = {
+  none: { ko: "호스트 확인 필요", en: "Host confirmation required", bilingual: "호스트 확인 필요 · host confirmation required" },
+  starting: { ko: "호스트 시작 중", en: "Host starting", bilingual: "호스트 시작 중 · host starting" },
+  connected: { ko: "호스트 연결 확인됨", en: "Host confirmed connected", bilingual: "호스트 연결 확인됨 · host confirmed connected" },
+  stopping: { ko: "호스트 중지 중", en: "Host stopping", bilingual: "호스트 중지 중 · host stopping" },
+  stopped: { ko: "호스트 중지 확인됨", en: "Host confirmed stopped", bilingual: "호스트 중지 확인됨 · host confirmed stopped" },
+  failed: { ko: "호스트 연결 실패", en: "Host connection failed", bilingual: "호스트 연결 실패 · host connection failed" },
+};
+
+const HOST_IDLE_LABEL: LocalizedText = {
+  ko: "호스트 연결 없음",
+  en: "No host connection",
+  bilingual: "호스트 연결 없음 · no host connection",
+};
+
+const CONSENT_LABELS: Readonly<Record<ConsentState, LocalizedText>> = {
+  none: { ko: "고객 동의 없음", en: "No customer consent", bilingual: "고객 동의 없음 · no customer consent" },
+  granted: { ko: "고객 동의됨", en: "Customer consent granted", bilingual: "고객 동의됨 · customer consent granted" },
+  expired: { ko: "고객 동의 만료됨", en: "Customer consent expired", bilingual: "고객 동의 만료됨 · customer consent expired" },
+  revoked: { ko: "고객 동의 철회됨", en: "Customer consent revoked", bilingual: "고객 동의 철회됨 · customer consent revoked" },
 };
 
 const TOPIC_LABELS: Readonly<Record<string, LocalizedText>> = {
@@ -81,6 +220,12 @@ const TOPIC_LABELS: Readonly<Record<string, LocalizedText>> = {
   grape: { ko: "포도", en: "Grape", bilingual: "포도 · grape" },
   pineapple: { ko: "파인애플", en: "Pineapple", bilingual: "파인애플 · pineapple" },
 };
+
+const FRUIT_IDS: readonly FruitIllustrationId[] = ["apple", "banana", "peach", "grape", "pineapple"];
+
+function fruitIdFor(topic: string): FruitIllustrationId | null {
+  return (FRUIT_IDS as readonly string[]).includes(topic) ? (topic as FruitIllustrationId) : null;
+}
 
 const PERMISSION_ROWS: readonly { readonly key: keyof TicketPermissions; readonly label: LocalizedText }[] = [
   { key: "allowViewScreen", label: { ko: "화면 보기 허용", en: "View screen", bilingual: "화면 보기 허용 · view screen" } },
@@ -98,9 +243,73 @@ const ACTION_DONE: Readonly<Record<TicketAction, LocalizedText>> = {
 
 const ALL_FILTER: LocalizedText = { ko: "전체", en: "All", bilingual: "전체 · all" };
 const FILTERS: readonly TicketFilter[] = ["all", ...TICKET_STATES];
+const HANDOFF_TARGET_REQUIRED: LocalizedText = {
+  ko: "인계 대상 담당자를 선택하세요.",
+  en: "Select a handoff target agent.",
+  bilingual: "인계 대상 담당자를 선택하세요. · select a handoff target",
+};
+const HANDOFF_CLEARS_HINT: LocalizedText = {
+  ko: "인계하면 현재 동의가 해제되며 새 담당자에 대해 고객이 다시 확인해야 합니다.",
+  en: "Handoff clears current consent; the customer must confirm again for the new assignee.",
+  bilingual: "인계하면 현재 동의가 해제됩니다 · handoff clears consent",
+};
+const NO_TARGETS: LocalizedText = {
+  ko: "인계할 수 있는 담당자가 없습니다.",
+  en: "No eligible handoff target is available.",
+  bilingual: "인계할 수 있는 담당자가 없습니다. · no eligible target",
+};
+const START_PENDING_LABEL: LocalizedText = {
+  ko: "시작 확인 대기 중",
+  en: "Start pending — host confirmation required",
+  bilingual: "시작 확인 대기 중 · start pending",
+};
+const START_WAITING_HOST: LocalizedText = {
+  ko: "시작 요청이 접수되었습니다. 호스트 확인을 기다리는 중입니다.",
+  en: "Start request recorded. Waiting for host confirmation.",
+  bilingual: "시작 요청 접수됨 · waiting for host confirmation",
+};
+const START_NOT_READY: LocalizedText = {
+  ko: "지금은 지원을 시작할 수 없습니다. 티켓을 새로고침하세요.",
+  en: "This ticket cannot be started now. Refresh the ticket.",
+  bilingual: "지원 시작 불가 · refresh the ticket",
+};
+const HOST_UNAVAILABLE_HINT: LocalizedText = {
+  ko: "네이티브 기기 지원 연동을 사용할 수 없습니다. 접수와 인계는 계속 사용할 수 있습니다.",
+  en: "Native device support integration is unavailable. Intake and handoff are still usable.",
+  bilingual: "네이티브 기기 지원 연동을 사용할 수 없습니다. 접수와 인계는 계속 사용할 수 있습니다. · native device support integration unavailable; intake and handoff still usable",
+};
+const STOP_PENDING_LABEL: LocalizedText = {
+  ko: "종료 확인 대기 중",
+  en: "Close pending — host stopping",
+  bilingual: "종료 확인 대기 중 · close pending",
+};
+const NO_HOST_EVIDENCE_HINT: LocalizedText = {
+  ko: "연결 상태는 호스트 확인 영수증이 있을 때만 표시됩니다.",
+  en: "Connection status is shown only from a trusted host receipt.",
+  bilingual: "연결 상태는 호스트 확인 영수증이 있을 때만 표시됩니다. · host receipt required",
+};
+const PAGE_LABEL: LocalizedText = { ko: "페이지", en: "Page", bilingual: "페이지 · page" };
+const PREV_PAGE: LocalizedText = { ko: "이전 페이지", en: "Previous page", bilingual: "이전 페이지 · previous" };
+const NEXT_PAGE: LocalizedText = { ko: "다음 페이지", en: "Next page", bilingual: "다음 페이지 · next" };
 
 function filterLabel(id: TicketFilter): LocalizedText {
   return id === "all" ? ALL_FILTER : STATE_LABELS[id];
+}
+
+function hostStateLabel(ticket: Pick<StaffTicket, "state" | "hostState">): LocalizedText {
+  if (ticket.hostState === "none" && ticket.state !== "active") return HOST_IDLE_LABEL;
+  return HOST_LABELS[ticket.hostState];
+}
+
+function emptyCounts(): Record<TicketFilter, number> {
+  return { all: 0, waiting: 0, assigned: 0, active: 0, cancelled: 0, closed: 0, expired: 0 };
+}
+
+function localCounts(items: readonly StaffTicket[]): TicketCounts {
+  const counts = emptyCounts();
+  counts.all = items.length;
+  for (const item of items) counts[item.state] += 1;
+  return counts;
 }
 
 const NETWORK_ERROR: LocalizedText = {
@@ -150,6 +359,7 @@ const DEFAULT_ERROR: LocalizedText = {
 
 function errorText(status: number, code: string, ko: boolean | undefined): string {
   if (status === 0 || code === "network") return localized(NETWORK_ERROR, ko);
+  if (status === 503 && code === "host-unavailable") return localized(HOST_UNAVAILABLE_HINT, ko);
   return localized(STATUS_ERRORS[status] ?? DEFAULT_ERROR, ko);
 }
 
@@ -166,7 +376,10 @@ function formatTime(value: number, ko?: boolean): string {
   }
 }
 
-function parseTicket(value: unknown): StaffTicket | null {
+function parseTicket(
+  value: unknown,
+  hostFallback?: Pick<StaffTicket, "hostState" | "hostUpdatedAt">,
+): StaffTicket | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const raw = value as Record<string, unknown>;
   if (typeof raw.id !== "string" || raw.id.length === 0) return null;
@@ -177,10 +390,32 @@ function parseTicket(value: unknown): StaffTicket | null {
   if (typeof raw.expiresAt !== "number" || !Number.isFinite(raw.expiresAt)) return null;
   if (raw.ownerId !== null && typeof raw.ownerId !== "string") return null;
   if (raw.code !== null && typeof raw.code !== "string") return null;
-  if (raw.codeExpiresAt !== null && typeof raw.codeExpiresAt !== "number") return null;
+  if (raw.codeExpiresAt !== null
+    && (typeof raw.codeExpiresAt !== "number" || !Number.isFinite(raw.codeExpiresAt))) return null;
   const permissions = raw.permissions && typeof raw.permissions === "object" && !Array.isArray(raw.permissions)
     ? raw.permissions as TicketPermissions
     : null;
+  let hostState: HostState = hostFallback?.hostState ?? "none";
+  if (raw.hostState !== undefined) {
+    if (typeof raw.hostState !== "string" || !(HOST_STATES as readonly string[]).includes(raw.hostState)) return null;
+    hostState = raw.hostState as HostState;
+  }
+  let hostUpdatedAt: number | null = hostFallback?.hostUpdatedAt ?? null;
+  if (raw.hostUpdatedAt !== undefined) {
+    if (raw.hostUpdatedAt === null) hostUpdatedAt = null;
+    else if (typeof raw.hostUpdatedAt !== "number" || !Number.isFinite(raw.hostUpdatedAt)) return null;
+    else hostUpdatedAt = raw.hostUpdatedAt;
+  }
+  let consentState: ConsentState;
+  let hasExplicitConsentState = false;
+  if (raw.consentState !== undefined) {
+    if (typeof raw.consentState !== "string" || !(CONSENT_STATES as readonly string[]).includes(raw.consentState)) return null;
+    consentState = raw.consentState as ConsentState;
+    hasExplicitConsentState = true;
+  } else {
+    // Legacy tickets predate the explicit consent state and only carried permissions.
+    consentState = permissions !== null ? "granted" : "none";
+  }
   return {
     id: raw.id,
     topic: raw.topic,
@@ -194,7 +429,49 @@ function parseTicket(value: unknown): StaffTicket | null {
     permissions,
     name: typeof raw.name === "string" ? raw.name : "",
     note: typeof raw.note === "string" ? raw.note : "",
+    hostState,
+    hostUpdatedAt,
+    consentState,
+    hasExplicitConsentState,
+    readOnlyHostEvidence: false,
   };
+}
+
+function parseCounts(value: unknown): TicketCounts | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const raw = value as Record<string, unknown>;
+  const counts = emptyCounts();
+  for (const key of FILTERS) {
+    const entry = raw[key];
+    if (typeof entry !== "number" || !Number.isFinite(entry) || entry < 0) return null;
+    counts[key] = entry;
+  }
+  return counts;
+}
+
+function parseTargets(value: unknown, selfId: string): readonly TicketTarget[] | null {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) return null;
+  const targets: TicketTarget[] = [];
+  const seen = new Set<string>();
+  for (const entry of value) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null;
+    const raw = entry as Record<string, unknown>;
+    const id = raw.id;
+    const label = raw.label;
+    if (typeof id !== "string" || id.length === 0) return null;
+    if (typeof label !== "string" || label.trim().length === 0) return null;
+    if (id === selfId || seen.has(id)) continue;
+    seen.add(id);
+    targets.push({ id, label });
+  }
+  return targets;
+}
+
+function parseCursor(value: unknown): { ok: true; next: string | null } | { ok: false } {
+  if (value === undefined || value === null) return { ok: true, next: null };
+  if (typeof value !== "string") return { ok: false };
+  return { ok: true, next: value.length > 0 ? value : null };
 }
 
 export type SupportTicketsProps = {
@@ -205,14 +482,21 @@ export type SupportTicketsProps = {
 
 export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsProps) {
   const headingId = useId();
+  const scopeKey = `${session.scopeRevision}\u0000${session.principal.id}`;
   const [capability, setCapability] = useState<Capability>("checking");
   const [hidden, setHidden] = useState(false);
+  const [authorityBlock, setAuthorityBlock] = useState<AuthorityBlock | null>(null);
+  const [hostStartAvailable, setHostStartAvailable] = useState(false);
   const [items, setItems] = useState<readonly StaffTicket[]>([]);
+  const [counts, setCounts] = useState<TicketCounts | null>(null);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [targets, setTargets] = useState<readonly TicketTarget[]>([]);
+  const [cursorStack, setCursorStack] = useState<readonly (string | undefined)[]>([]);
   const [listState, setListState] = useState<ListState>("idle");
   const [listError, setListError] = useState<string | null>(null);
   const [pending, setPending] = useState<string | null>(null);
   const [actionError, setActionError] = useState<{ code: string; text: string } | null>(null);
-  const [statusNote, setStatusNote] = useState<string | null>(null);
+  const [statusNote, setStatusNote] = useState<StatusNotice | null>(null);
   const [invite, setInvite] = useState<{ agentCode: string; expiresAt: number } | null>(null);
   const [handoffTo, setHandoffTo] = useState<Readonly<Record<string, string>>>({});
   const [filter, setFilter] = useState<TicketFilter>("all");
@@ -222,20 +506,82 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
   const seqRef = useRef(0);
   const mutationActive = useRef(false);
   const deferredList = useRef(false);
+  const preserveErrorOnReturnRef = useRef(false);
+  const silentLoadActiveRef = useRef(false);
+  const silentLoadTokenRef = useRef(0);
   const pendingRef = useRef<string | null>(null);
+  const hostStartAvailableRef = useRef(false);
   const sessionLostRef = useRef(onSessionLost);
+  const sessionLostNotifiedRef = useRef(false);
+  const qualityRevalidatedRef = useRef<Set<string>>(new Set());
+  const activeRequests = useRef<Set<AbortController>>(new Set());
+  const scopeKeyRef = useRef(scopeKey);
+  const previousScopeRef = useRef(scopeKey);
+  const filterRef = useRef<TicketFilter>("all");
+  const cursorRef = useRef<string | undefined>(undefined);
+  scopeKeyRef.current = scopeKey;
 
   useEffect(() => {
     sessionLostRef.current = onSessionLost;
   }, [onSessionLost]);
+
+  const applyHostStartAvailable = useCallback((value: unknown) => {
+    const available = value === true;
+    hostStartAvailableRef.current = available;
+    setHostStartAvailable(available);
+  }, []);
+
+  const abortOutstanding = useCallback(() => {
+    const controllers = Array.from(activeRequests.current);
+    activeRequests.current.clear();
+    for (const controller of controllers) controller.abort();
+  }, []);
 
   useEffect(() => {
     aliveRef.current = true;
     return () => {
       aliveRef.current = false;
       pendingRef.current = null;
+      silentLoadTokenRef.current += 1;
+      silentLoadActiveRef.current = false;
+      const controllers = Array.from(activeRequests.current);
+      activeRequests.current.clear();
+      for (const controller of controllers) controller.abort();
     };
   }, []);
+
+  // Scope or identity change: abort work from the old scope and drop every
+  // authority-gated state before the list loader fetches for the new scope.
+  useEffect(() => {
+    if (previousScopeRef.current === scopeKey) return;
+    previousScopeRef.current = scopeKey;
+    seqRef.current += 1;
+    abortOutstanding();
+    silentLoadTokenRef.current += 1;
+    silentLoadActiveRef.current = false;
+    deferredList.current = false;
+    mutationActive.current = false;
+    pendingRef.current = null;
+    cursorRef.current = undefined;
+    sessionLostNotifiedRef.current = false;
+    qualityRevalidatedRef.current.clear();
+    preserveErrorOnReturnRef.current = false;
+    setHidden(false);
+    setAuthorityBlock(null);
+    applyHostStartAvailable(false);
+    setItems([]);
+    setCounts(null);
+    setNextCursor(null);
+    setTargets([]);
+    setCursorStack([]);
+    setInvite(null);
+    setHandoffTo({});
+    setStatusNote(null);
+    setActionError(null);
+    setPending(null);
+    setListState("idle");
+    setListError(null);
+  }, [abortOutstanding, applyHostStartAvailable, scopeKey]);
 
   // Capability check: fail closed whenever the endpoint is absent or not explicitly enabled.
   useEffect(() => {
@@ -271,6 +617,8 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
   }, []);
 
   const request = useCallback(async (body: Record<string, unknown>): Promise<StaffReply> => {
+    const controller = new AbortController();
+    activeRequests.current.add(controller);
     try {
       const response = await fetch(STAFF_ENDPOINT, {
         method: "POST",
@@ -282,6 +630,7 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
           "X-Rete-Scope-Revision": session.scopeRevision,
         },
         body: JSON.stringify(body),
+        signal: controller.signal,
       });
       const payload: unknown = await response.json().catch(() => null);
       if (response.status === 200) return { ok: true, data: payload };
@@ -291,67 +640,141 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
       return { ok: false, status: response.status, code };
     } catch {
       return { ok: false, status: 0, code: "network" };
+    } finally {
+      activeRequests.current.delete(controller);
     }
   }, [session.scopeRevision]);
 
-  const loseAccess = useCallback(() => {
-    seqRef.current += 1;
-    deferredList.current = false;
-    setHidden(true);
+  const clearSensitiveState = useCallback(() => {
+    applyHostStartAvailable(false);
     setItems([]);
-    setInvite(null);
-    setHandoffTo({});
-    setPending(null);
-    pendingRef.current = null;
-    sessionLostRef.current?.();
-  }, []);
-
-  // 403: drop stale rows/invitation and show a localized list error without
-  // signalling session loss (avoids remount retry loops).
-  const denyAccess = useCallback(() => {
-    seqRef.current += 1;
-    deferredList.current = false;
-    setItems([]);
+    setCounts(null);
+    setNextCursor(null);
+    setTargets([]);
+    setCursorStack([]);
     setInvite(null);
     setHandoffTo({});
     setStatusNote(null);
+    setActionError(null);
     setPending(null);
-    pendingRef.current = null;
-    setListState("error");
-    setListError(errorText(403, "forbidden", ko));
-  }, [ko]);
-
-  const loadList = useCallback(async (preserveActionError: boolean) => {
-    if (mutationActive.current) { deferredList.current = true; return; }
-    const seq = ++seqRef.current;
-    pendingRef.current = "list";
-    setPending("list");
-    setListState("loading");
     setListError(null);
-    if (!preserveActionError) setActionError(null);
-    const reply = await request({ action: "list" });
-    if (!aliveRef.current || seq !== seqRef.current) return;
+  }, [applyHostStartAvailable]);
+
+  const invalidateOperations = useCallback(() => {
+    seqRef.current += 1;
+    abortOutstanding();
+    silentLoadTokenRef.current += 1;
+    silentLoadActiveRef.current = false;
+    deferredList.current = false;
+    mutationActive.current = false;
     pendingRef.current = null;
-    setPending(null);
-    if (!reply.ok) {
-      if (reply.status === 401) {
-        loseAccess();
-        return;
-      }
-      if (reply.status === 403) {
-        denyAccess();
-        return;
-      }
-      setItems([]);
-      setListState("error");
-      setListError(errorText(reply.status, reply.code, ko));
+    cursorRef.current = undefined;
+    preserveErrorOnReturnRef.current = false;
+  }, [abortOutstanding]);
+
+  const notifySessionLostOnce = useCallback((force = false) => {
+    const callback = sessionLostRef.current;
+    if (!callback) return;
+    if (!force && sessionLostNotifiedRef.current) return;
+    if (!allowSessionLostNotification(scopeKeyRef.current, force)) {
+      sessionLostNotifiedRef.current = true;
       return;
     }
-    const envelope = reply.data && typeof reply.data === "object"
-      ? reply.data as { items?: unknown }
-      : null;
-    if (!envelope || !Array.isArray(envelope.items)) {
-      setItems([]);
+    sessionLostNotifiedRef.current = true;
+    callback();
+  }, []);
+
+  const loseAccess = useCallback(() => {
+    invalidateOperations();
+    clearSensitiveState();
+    setAuthorityBlock(null);
+    setHidden(true);
+    setListState("idle");
+    notifySessionLostOnce(true);
+  }, [clearSensitiveState, invalidateOperations, notifySessionLostOnce]);
+
+  const blockListAccess = useCallback((status: 403 | 409, code: string, forceNotify = false) => {
+    invalidateOperations();
+    clearSensitiveState();
+    setAuthorityBlock(status === 409 ? "conflict" : "denied");
+    setListState("error");
+    setListError(errorText(status, code, ko));
+    notifySessionLostOnce(forceNotify);
+  }, [clearSensitiveState, invalidateOperations, ko, notifySessionLostOnce]);
+
+  // 403: drop stale rows/invitation, notify the main surface once, and stop
+  // automatic rechecks until an intentional list retry or a scope change.
+  const denyAccess = useCallback((manual = false) => {
+    blockListAccess(403, "forbidden", manual);
+  }, [blockListAccess]);
+
+  const degradeToHostEvidence = useCallback(() => {
+    setHandoffTo({});
+    setTargets([]);
+    if (document.hidden) setItems([]);
+    else setItems(retainHostEvidence);
+  }, []);
+
+  type LoadOptions = {
+    readonly preserveActionError?: boolean;
+    readonly silent?: boolean;
+    readonly manual?: boolean;
+    readonly state?: TicketFilter;
+    readonly cursor?: string | undefined;
+  };
+
+  const loadList = useCallback(async (options?: LoadOptions) => {
+    if (mutationActive.current) { deferredList.current = true; return; }
+    const preserveActionError = options?.preserveActionError ?? false;
+    const silent = options?.silent ?? false;
+    const manual = options?.manual ?? false;
+    if (silent && (silentLoadActiveRef.current || pendingRef.current)) return;
+    const silentToken = silent ? silentLoadTokenRef.current + 1 : 0;
+    if (silent) {
+      silentLoadTokenRef.current = silentToken;
+      silentLoadActiveRef.current = true;
+    }
+    const state = options?.state ?? filterRef.current;
+    const pageCursor = options && Object.prototype.hasOwnProperty.call(options, "cursor")
+      ? options.cursor
+      : cursorRef.current;
+    const seq = ++seqRef.current;
+    if (!silent) {
+      pendingRef.current = "list";
+      setPending("list");
+      setListState("loading");
+      setListError(null);
+    }
+    if (!preserveActionError) setActionError(null);
+    const body: Record<string, unknown> = { action: "list" };
+    if (state !== "all") body.state = state;
+    if (pageCursor) body.cursor = pageCursor;
+    const scopeAtCall = scopeKeyRef.current;
+    let reply: StaffReply;
+    try {
+      reply = await request(body);
+    } finally {
+      if (silent && silentLoadTokenRef.current === silentToken) {
+        silentLoadActiveRef.current = false;
+      }
+    }
+    if (!aliveRef.current || scopeKeyRef.current !== scopeAtCall) return;
+    if (seq !== seqRef.current) {
+      if (reply.ok) return;
+      if (reply.status === 401) loseAccess();
+      else if (reply.status === 403) denyAccess(manual);
+      else if (reply.status === 409) blockListAccess(409, reply.code);
+      else applyHostStartAvailable(false);
+      return;
+    }
+    if (!silent) {
+      pendingRef.current = null;
+      setPending(null);
+    }
+    const invalidList = () => {
+      degradeToHostEvidence();
+      applyHostStartAvailable(false);
+      if (silent) return;
       setListState("error");
       setListError(tr(
         ko,
@@ -359,72 +782,233 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
         "지원 티켓 목록 형식이 올바르지 않습니다.",
         "The support ticket list response is invalid.",
       ));
+    };
+    if (!reply.ok) {
+      if (reply.status === 401) {
+        loseAccess();
+        return;
+      }
+      if (reply.status === 403) {
+        denyAccess(manual);
+        return;
+      }
+      if (reply.status === 409) {
+        blockListAccess(409, reply.code);
+        return;
+      }
+      degradeToHostEvidence();
+      applyHostStartAvailable(false);
+      if (silent) return;
+      setListState("error");
+      setListError(errorText(reply.status, reply.code, ko));
+      return;
+    }
+    const envelope = reply.data && typeof reply.data === "object" && !Array.isArray(reply.data)
+      ? reply.data as Record<string, unknown>
+      : null;
+    if (!envelope || !Array.isArray(envelope.items)) {
+      invalidList();
       return;
     }
     const parsed: StaffTicket[] = [];
     for (const entry of envelope.items) {
       const ticket = parseTicket(entry);
       if (!ticket) {
-        setItems([]);
-        setListState("error");
-        setListError(tr(
-          ko,
-          "지원 티켓 목록 형식이 올바르지 않습니다. · invalid list response",
-          "지원 티켓 목록 형식이 올바르지 않습니다.",
-          "The support ticket list response is invalid.",
-        ));
+        invalidList();
         return;
       }
       parsed.push(ticket);
     }
+    const hasServerCounts = envelope.counts !== undefined && envelope.counts !== null;
+    const parsedCounts = hasServerCounts ? parseCounts(envelope.counts) : null;
+    if (hasServerCounts && !parsedCounts) {
+      invalidList();
+      return;
+    }
+    const parsedNext = parseCursor(envelope.next);
+    if (!parsedNext.ok) {
+      invalidList();
+      return;
+    }
+    const parsedTargets = parseTargets(envelope.targets, session.principal.id);
+    if (!parsedTargets) {
+      invalidList();
+      return;
+    }
     const loadedAt = Date.now();
+    const visible = parsed
+      .filter(ticket => !isExpiredLiveTicket(ticket, loadedAt)
+        || hasHostLifecycleEvidence(ticket))
+      .map(ticket => (isExpiredLiveTicket(ticket, loadedAt) ? toHostEvidence(ticket) : ticket));
     setNow(loadedAt);
-    setItems(parsed.filter(ticket => !isExpiredLiveTicket(ticket, loadedAt)));
+    applyHostStartAvailable(envelope.hostStartAvailable);
+    setItems(visible);
+    setCounts(parsedCounts ?? localCounts(visible));
+    setNextCursor(parsedNext.next);
+    setTargets(parsedTargets);
+    setHandoffTo(current => {
+      const allowed = new Set(parsedTargets.map(target => target.id));
+      let changed = false;
+      const next = { ...current };
+      for (const key of Object.keys(next)) {
+        if (next[key] && !allowed.has(next[key])) {
+          delete next[key];
+          changed = true;
+        }
+      }
+      return changed ? next : current;
+    });
     setListState("ready");
+    setListError(null);
     setHidden(false);
-  }, [denyAccess, ko, loseAccess, request]);
+    setAuthorityBlock(null);
+    sessionLostNotifiedRef.current = false;
+  }, [applyHostStartAvailable, blockListAccess, degradeToHostEvidence, denyAccess, ko, loseAccess, request, session.principal.id]);
+
+  const revalidateAfterQualityMissing = useCallback((ticket: StaffTicket) => {
+    degradeToHostEvidence();
+    const key = `${scopeKeyRef.current}\u0000${ticket.id}\u0000${ticket.version}`;
+    if (qualityRevalidatedRef.current.has(key)) return;
+    qualityRevalidatedRef.current.add(key);
+    if (pendingRef.current && pendingRef.current !== "list" && !mutationActive.current) return;
+    void loadList({ preserveActionError: true });
+  }, [degradeToHostEvidence, loadList]);
+
+  // Clear the "start pending" notice as soon as the scoped ticket no longer
+  // matches the exact ticket/version/status that produced it.
+  useEffect(() => {
+    setStatusNote(current => {
+      const notice = current?.pendingStart;
+      if (!notice) return current;
+      const latest = items.find(item => item.id === notice.ticketId);
+      if (!latest) return null;
+      if (latest.version !== notice.version
+        || latest.state !== notice.state
+        || latest.ownerId !== notice.ownerId
+        || latest.consentState !== notice.consentState) {
+        return null;
+      }
+      if (!isPendingHostState(notice.hostState) || !isPendingHostState(latest.hostState)) {
+        return null;
+      }
+      return current;
+    });
+  }, [items]);
+
+  const reloadAfterMutation = useCallback(async (preserveActionError: boolean) => {
+    if (document.hidden) {
+      deferredList.current = false;
+      pendingRef.current = null;
+      setPending(null);
+      if (preserveActionError) preserveErrorOnReturnRef.current = true;
+      return;
+    }
+    await loadList({ preserveActionError });
+  }, [loadList]);
 
   // Re-render when a support code or active ticket expires so gating stays accurate.
   useEffect(() => {
+    const current = Date.now();
     let next = Number.POSITIVE_INFINITY;
     for (const item of items) {
-      const expiry = item.codeExpiresAt;
-      if (expiry !== null && Number.isFinite(expiry) && expiry > now && expiry < next) next = expiry;
-      if (ACTIVE_STATES.includes(item.state) && Number.isFinite(item.expiresAt) && item.expiresAt < next) {
+      if (item.codeExpiresAt !== null && Number.isFinite(item.codeExpiresAt)
+        && item.codeExpiresAt > current && item.codeExpiresAt < next) {
+        next = item.codeExpiresAt;
+      }
+      if (ACTIVE_STATES.includes(item.state) && Number.isFinite(item.expiresAt)
+        && item.expiresAt > current && item.expiresAt < next) {
         next = item.expiresAt;
       }
     }
     if (!Number.isFinite(next)) return;
     const delay = Math.min(Math.max(next - Date.now(), 0), 2_147_483_647);
     const timer = window.setTimeout(() => {
-      const current = Date.now();
-      setNow(current);
-      if (!items.some(item => isExpiredLiveTicket(item, current))) return;
-      setItems([]);
-      void loadList(false);
+      const at = Date.now();
+      setNow(at);
+      const ticketExpired = items.some(item => isExpiredLiveTicket(item, at));
+      if (ticketExpired) {
+        setItems(currentItems => currentItems
+          .filter(item => !isExpiredLiveTicket(item, at) || hasHostLifecycleEvidence(item))
+          .map(item => (isExpiredLiveTicket(item, at) ? toHostEvidence(item) : item)));
+      }
+      const consentExpired = items.some(item => ACTIVE_STATES.includes(item.state)
+        && item.consentState === "granted" && isConsentExpired(item, at));
+      if (!ticketExpired && !consentExpired) return;
+      if (!pendingRef.current && !mutationActive.current && !silentLoadActiveRef.current) {
+        void loadList({ preserveActionError: false });
+      }
     }, delay);
     return () => window.clearTimeout(timer);
   }, [items, now, loadList]);
 
-  const runList = useCallback(async () => {
+  const runList = useCallback(async (manual = false) => {
     if (pendingRef.current) return;
-    await loadList(false);
+    await loadList({ preserveActionError: false, manual });
   }, [loadList]);
 
   useEffect(() => {
     if (capability !== "enabled") return;
-    void runList();
+    void runList(false);
   }, [capability, runList]);
+
+  function changeFilter(next: TicketFilter) {
+    if (next === filter) return;
+    filterRef.current = next;
+    cursorRef.current = undefined;
+    setFilter(next);
+    setCursorStack([]);
+    setNextCursor(null);
+    setItems([]);
+    setListState("loading");
+    setListError(null);
+    void loadList({ preserveActionError: false, state: next, cursor: undefined });
+  }
+
+  function goNextPage() {
+    if (!nextCursor || pendingRef.current) return;
+    const currentCursor = cursorRef.current;
+    const newStack = [...cursorStack, currentCursor];
+    cursorRef.current = nextCursor;
+    setCursorStack(newStack);
+    setItems([]);
+    setNextCursor(null);
+    setListState("loading");
+    setListError(null);
+    void loadList({ preserveActionError: false, state: filterRef.current, cursor: nextCursor });
+  }
+
+  function goPrevPage() {
+    if (cursorStack.length === 0 || pendingRef.current) return;
+    const target = cursorStack[cursorStack.length - 1];
+    const newStack = cursorStack.slice(0, -1);
+    cursorRef.current = target;
+    setCursorStack(newStack);
+    setItems([]);
+    setNextCursor(null);
+    setListState("loading");
+    setListError(null);
+    void loadList({ preserveActionError: false, state: filterRef.current, cursor: target });
+  }
 
   // Hide sensitive state when the page is backgrounded; reload from the server
   // on return or focus. Never replay a pending mutation.
   useEffect(() => {
-    if (capability !== "enabled" || hidden) return;
+    if (capability !== "enabled" || hidden || authorityBlock !== null) return;
     const clearSensitive = () => {
-      if (mutationActive.current) { deferredList.current = true; setItems([]); setInvite(null); setHandoffTo({}); return; }
+      applyHostStartAvailable(false);
+      if (mutationActive.current) {
+        deferredList.current = true;
+        setItems([]);
+        setInvite(null);
+        setHandoffTo({});
+        setTargets([]);
+        return;
+      }
       seqRef.current += 1;
       pendingRef.current = null;
       setItems([]);
+      setTargets([]);
+      setNextCursor(null);
       setInvite(null);
       setHandoffTo({});
       setPending(null);
@@ -433,8 +1017,10 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
       clearSensitive();
     };
     const handleReturn = () => {
+      const preserveActionError = preserveErrorOnReturnRef.current;
+      preserveErrorOnReturnRef.current = false;
       clearSensitive();
-      void loadList(false);
+      void loadList({ preserveActionError });
     };
     const handleVisibility = () => {
       if (document.hidden) handleHide();
@@ -450,17 +1036,34 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
       window.removeEventListener("pageshow", handleReturn);
       window.removeEventListener("focus", handleReturn);
     };
-  }, [capability, hidden, loadList]);
+  }, [applyHostStartAvailable, authorityBlock, capability, hidden, loadList]);
+
+  useEffect(() => {
+    if (capability !== "enabled" || hidden || authorityBlock !== null) return;
+    const timer = window.setInterval(() => {
+      if (document.hidden || pendingRef.current || mutationActive.current || silentLoadActiveRef.current) return;
+      void loadList({ preserveActionError: true, silent: true });
+    }, REFRESH_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, [authorityBlock, capability, hidden, loadList]);
 
   async function inviteAgent() {
     if (pendingRef.current) return;
     const seq = ++seqRef.current;
+    const scopeAtCall = scopeKeyRef.current;
     pendingRef.current = "invite";
     setPending("invite");
     setActionError(null);
     setStatusNote(null);
     const reply = await request({ action: "invite" });
-    if (!aliveRef.current || seq !== seqRef.current) return;
+    if (!aliveRef.current || scopeKeyRef.current !== scopeAtCall) return;
+    if (seq !== seqRef.current) {
+      if (reply.ok) return;
+      if (reply.status === 401) loseAccess();
+      else if (reply.status === 403) denyAccess();
+      else if (reply.status === 409) blockListAccess(409, reply.code);
+      return;
+    }
     pendingRef.current = null;
     setPending(null);
     if (!reply.ok) {
@@ -470,6 +1073,10 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
       }
       if (reply.status === 403) {
         denyAccess();
+        return;
+      }
+      if (reply.status === 409) {
+        blockListAccess(409, reply.code);
         return;
       }
       setInvite(null);
@@ -494,28 +1101,44 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
       return;
     }
     setInvite({ agentCode: envelope.agentCode, expiresAt: envelope.expiresAt });
-    setStatusNote(tr(
-      ko,
-      "에이전트 초대 코드를 발급했습니다. · invitation issued",
-      "에이전트 초대 코드를 발급했습니다.",
-      "Agent invitation code issued.",
-    ));
+    setStatusNote({
+      text: tr(
+        ko,
+        "에이전트 초대 코드를 발급했습니다. · invitation issued",
+        "에이전트 초대 코드를 발급했습니다.",
+        "Agent invitation code issued.",
+      ),
+    });
   }
 
   async function mutate(ticket: StaffTicket, action: TicketAction, extra?: Record<string, unknown>) {
     if (pendingRef.current) return;
+    if (action === "start" && hostStartAvailableRef.current !== true) {
+      setStatusNote(null);
+      setActionError({ code: "host-unavailable", text: errorText(503, "host-unavailable", ko) });
+      return;
+    }
     const key = `${action}:${ticket.id}`;
     const seq = ++seqRef.current;
+    const scopeAtCall = scopeKeyRef.current;
     pendingRef.current = key;
     setPending(key);
     setActionError(null);
     setStatusNote(null);
     mutationActive.current = true;
     const reply = await request({ action, id: ticket.id, version: ticket.version, ...extra });
+    if (!aliveRef.current || scopeKeyRef.current !== scopeAtCall) return;
+    if (seq !== seqRef.current) {
+      if (reply.ok) return;
+      if (reply.status === 401) loseAccess();
+      else if (reply.status === 403) denyAccess();
+      else if (reply.status === 409) blockListAccess(409, reply.code);
+      else if (reply.status === 503 && reply.code === "host-unavailable") applyHostStartAvailable(false);
+      return;
+    }
     mutationActive.current = false;
     const needsList = deferredList.current;
     deferredList.current = false;
-    if (!aliveRef.current || seq !== seqRef.current) return;
     if (!reply.ok) {
       if (reply.status === 401) {
         loseAccess();
@@ -525,16 +1148,34 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
         denyAccess();
         return;
       }
+      if (reply.status === 409 && reply.code === "conflict") {
+        setActionError({ code: "conflict", text: errorText(409, "conflict", ko) });
+        degradeToHostEvidence();
+        await reloadAfterMutation(true);
+        return;
+      }
+      if (reply.status === 409) {
+        blockListAccess(409, reply.code);
+        return;
+      }
+      if (reply.status === 503 && reply.code === "host-unavailable") {
+        applyHostStartAvailable(false);
+      }
       setActionError({ code: reply.code, text: errorText(reply.status, reply.code, ko) });
-      setItems([]);
-      await loadList(true);
+      degradeToHostEvidence();
+      await reloadAfterMutation(true);
       return;
     }
-    if (needsList) { setItems([]); if (!document.hidden) await loadList(false); else { pendingRef.current = null; setPending(null); } return; }
-    const envelope = reply.data && typeof reply.data === "object"
+    if (needsList) {
+      setItems([]);
+      if (!document.hidden) await loadList({ preserveActionError: false });
+      else { pendingRef.current = null; setPending(null); }
+      return;
+    }
+    const envelope = reply.data && typeof reply.data === "object" && !Array.isArray(reply.data)
       ? reply.data as { ticket?: unknown }
       : null;
-    const updated = envelope ? parseTicket(envelope.ticket) : null;
+    const updated = envelope ? parseTicket(envelope.ticket, ticket) : null;
     if (!updated || updated.id !== ticket.id) {
       setActionError({
         code: "invalid-response",
@@ -545,15 +1186,41 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
           "The server response is invalid. Refresh the list.",
         ),
       });
-      setItems([]);
-      await loadList(true);
+      degradeToHostEvidence();
+      await reloadAfterMutation(true);
       return;
     }
     pendingRef.current = null;
     setPending(null);
-    const saved: StaffTicket = updated;
+    // Handoff always invalidates the previous customer consent; the new
+    // assignee needs a fresh explicit customer confirmation. Keep the reported
+    // host lifecycle (for example a pending stop) visible until proven otherwise.
+    const saved: StaffTicket = action === "handoff"
+      ? {
+        ...updated,
+        consentState: "none",
+        permissions: null,
+      }
+      : updated;
     setItems(current => current.map(item => (item.id === saved.id ? saved : item)));
-    setStatusNote(localized(ACTION_DONE[action], ko));
+    if (action === "start") {
+      setStatusNote({
+        text: localized(
+          saved.hostState === "connected" ? ACTION_DONE.start : START_WAITING_HOST,
+          ko,
+        ),
+        pendingStart: saved.hostState === "connected" ? undefined : {
+          ticketId: saved.id,
+          version: saved.version,
+          state: saved.state,
+          hostState: saved.hostState,
+          ownerId: saved.ownerId,
+          consentState: saved.consentState,
+        },
+      });
+    } else {
+      setStatusNote({ text: localized(ACTION_DONE[action], ko) });
+    }
     if (action === "handoff") {
       setHandoffTo(current => {
         if (!(ticket.id in current)) return current;
@@ -562,25 +1229,39 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
         return next;
       });
     }
+    if (!document.hidden) void loadList({ preserveActionError: true, silent: true });
   }
 
   function handoff(ticket: StaffTicket) {
     if (pendingRef.current) return;
-    const to = (handoffTo[ticket.id] ?? "").trim();
-    if (!to) {
+    const selected = (handoffTo[ticket.id] ?? "").trim();
+    const target = targets.find(entry => entry.id === selected && entry.id !== session.principal.id);
+    if (!selected || !target) {
       setStatusNote(null);
       setActionError({
         code: "handoff-target-required",
-        text: tr(
-          ko,
-          "인계 대상 담당자 ID를 입력하세요. · enter a handoff target ID",
-          "인계 대상 담당자 ID를 입력하세요.",
-          "Enter a handoff target agent ID.",
-        ),
+        text: localized(HANDOFF_TARGET_REQUIRED, ko),
       });
       return;
     }
-    void mutate(ticket, "handoff", { to });
+    void mutate(ticket, "handoff", { to: target.id });
+  }
+
+  function startTicket(ticket: StaffTicket) {
+    if (pendingRef.current) return;
+    const at = Date.now();
+    setNow(at);
+    if (hostStartAvailableRef.current !== true) {
+      setStatusNote(null);
+      setActionError({ code: "host-unavailable", text: errorText(503, "host-unavailable", ko) });
+      return;
+    }
+    if (!canStartTicket(ticket, session.principal.id, at)) {
+      setStatusNote(null);
+      setActionError({ code: "start-not-ready", text: localized(START_NOT_READY, ko) });
+      return;
+    }
+    void mutate(ticket, "start");
   }
 
   if (capability !== "enabled" || hidden) return null;
@@ -594,96 +1275,199 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
     : [];
   const shownActive = redesigned ? [] : activeItems;
   const shownHistory = redesigned ? [] : historyItems;
-  const countsReady = listState === "ready";
-  const filterCount = (id: TicketFilter): number =>
-    id === "all" ? items.length : items.filter(item => item.state === id).length;
   const selectedFilterLabel = filterLabel(filter);
+  const selectedFilterTotal = counts ? counts[filter] : shownItems.length;
   const busy = pending !== null;
   const listBusy = listState === "idle" || listState === "loading";
+  const showPager = nextCursor !== null || cursorStack.length > 0;
 
-  const renderRow = (ticket: StaffTicket) => (
-    <TicketRow
-      key={ticket.id}
-      ticket={ticket}
-      isOwner={ticket.ownerId !== null && ticket.ownerId === principalId}
-      pending={pending}
-      handoffTo={handoffTo[ticket.id] ?? ""}
-      onHandoffToChange={value => setHandoffTo(current => ({ ...current, [ticket.id]: value }))}
-      onClaim={() => { void mutate(ticket, "claim"); }}
-      onStart={() => { void mutate(ticket, "start"); }}
-      onHandoff={() => handoff(ticket)}
-      onClose={() => { void mutate(ticket, "close"); }}
-      session={session}
-      onQualityDenied={status => status === 403 ? denyAccess() : loseAccess()}
-      ko={ko}
-      now={now}
-    />
+  const renderRow = (ticket: StaffTicket) => {
+    const rowProps: TicketRowProps = {
+      ticket,
+      isOwner: ticket.ownerId !== null && ticket.ownerId === principalId,
+      hostStartAvailable,
+      pending,
+      handoffTo: handoffTo[ticket.id] ?? "",
+      targets,
+      onHandoffToChange: value => setHandoffTo(current => ({ ...current, [ticket.id]: value })),
+      onClaim: () => { void mutate(ticket, "claim"); },
+      onStart: () => startTicket(ticket),
+      onHandoff: () => handoff(ticket),
+      onClose: () => { void mutate(ticket, "close"); },
+      session,
+      onQualityDenied: status => {
+        if (!aliveRef.current || scopeKeyRef.current !== scopeKey) return;
+        if (status === 403) denyAccess();
+        else if (status === 404) revalidateAfterQualityMissing(ticket);
+        else loseAccess();
+      },
+      ko,
+      now,
+    };
+    return redesigned
+      ? <TicketRowNext key={ticket.id} {...rowProps} />
+      : <TicketRow key={ticket.id} {...rowProps} />;
+  };
+
+  const waitingCount = counts ? counts.waiting : null;
+  const activeCount = counts ? counts.active : null;
+  const pendingStopCount = items.filter(item => item.hostState === "stopping").length;
+  const showFilters = redesigned && listState !== "error";
+  const outboundArrow = (
+    <svg className="support-tickets__arrow" width="12" height="12" viewBox="0 0 12 12"
+      fill="none" aria-hidden="true" focusable="false">
+      <path d="M3.5 8.5 8.5 3.5M4.5 3.5h4v4" stroke="currentColor" strokeWidth="1.5"
+        strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
   );
 
   return (
-    <section className="support-tickets" data-testid="support-tickets" aria-labelledby={headingId}
+    <section className={redesigned ? "support-tickets support-tickets--next" : "support-tickets"}
+      data-testid="support-tickets" aria-labelledby={headingId}
       lang={ko === false ? "en" : "ko"}>
-      <header className="support-tickets__header">
-        <div className="support-tickets__intro">
-          <h2 id={headingId}>
-            {ko === undefined ? (
+      {redesigned ? (
+        <header className="support-tickets__masthead">
+          <div className="support-tickets__intro">
+            <h2 id={headingId}>{ko ? "고객지원" : "Customer support"}</h2>
+            <p>
+              {ko
+                ? "고객의 원격지원 요청을 확인하고 담당자를 배정합니다. 티켓은 실제 원격 제어 권한을 직접 부여하지 않습니다."
+                : "Review customer remote support requests and assign an agent. Tickets do not grant remote device control by themselves."}
+            </p>
+          </div>
+          <div className="support-tickets__toolbar" role="group"
+            aria-label={ko ? "고객지원 도구" : "Customer support tools"}>
+            <a className="support-tickets__link support-tickets__link--primary"
+              data-testid="ticket-portal-support" href="/support/">
+              <span>{ko ? "지원 포털" : "Support portal"}</span>
+              {outboundArrow}
+            </a>
+            <a className="support-tickets__link" data-testid="ticket-portal-customer" href="/customer/">
+              <span>{ko ? "고객 앱" : "Customer app"}</span>
+              {outboundArrow}
+            </a>
+            <button type="button" className="org-button support-tickets__refresh" data-testid="ticket-refresh"
+              disabled={busy}
+              aria-label={ko ? "지원 티켓 목록 새로고침" : "Refresh support ticket list"}
+              onClick={() => { void runList(true); }}>
+              {pending === "list"
+                ? (ko ? "새로고침 중…" : "Refreshing…")
+                : (ko ? "새로고침" : "Refresh")}
+            </button>
+          </div>
+        </header>
+      ) : (
+        <header className="support-tickets__header">
+          <div className="support-tickets__intro">
+            <h2 id={headingId}>
               <>지원 티켓 <span className="support-tickets__en" lang="en">Support tickets</span></>
-            ) : ko ? "지원 티켓" : "Support tickets"}
-          </h2>
-          <p>
-            {ko === false
-              ? "Review and assign customer support requests for this site. Tickets do not grant actual remote device control."
-              : "이 사이트의 고객 지원 요청을 확인하고 배정합니다. 티켓은 실제 원격 기기 제어 권한을 부여하지 않습니다."}
-          </p>
-        </div>
-        <div className="support-tickets__toolbar" role="group"
-          aria-label={tr(ko, "지원 티켓 도구", "지원 티켓 도구", "Support ticket tools")}>
-          <button type="button" className="org-button" data-testid="ticket-invite" disabled={busy}
-            aria-label={tr(ko, "에이전트 초대 코드 발급", "에이전트 초대 코드 발급", "Issue agent invitation code")}
-            onClick={() => { void inviteAgent(); }}>
-            {pending === "invite"
-              ? tr(ko, "초대 코드 발급 중…", "초대 코드 발급 중…", "Issuing invitation code…")
-              : tr(ko, "에이전트 초대 코드 발급", "에이전트 초대 코드 발급", "Issue agent invitation code")}
-          </button>
-          <button type="button" className="org-button" data-testid="ticket-refresh" disabled={busy}
-            aria-label={tr(ko, "지원 티켓 목록 새로고침", "지원 티켓 목록 새로고침", "Refresh support ticket list")}
-            onClick={() => { void runList(); }}>
-            {pending === "list"
-              ? tr(ko, "새로고침 중…", "새로고침 중…", "Refreshing…")
-              : tr(ko, "목록 새로고침", "목록 새로고침", "Refresh list")}
-          </button>
-        </div>
-      </header>
-
-      {redesigned && (
-        <div className="rc-ticket-filters" role="group"
-          aria-label={ko ? "지원 티켓 상태 필터" : "Support ticket status filter"}>
-          {FILTERS.map(id => {
-            const label = filterLabel(id);
-            return (
-              <button key={id} type="button" className="rc-ticket-filters__tab"
-                data-filter={id} aria-pressed={filter === id}
-                onClick={() => setFilter(id)}>
-                {ko ? label.ko : label.en}
-                {countsReady && <span className="rc-ticket-filters__count">{filterCount(id)}</span>}
-              </button>
-            );
-          })}
-        </div>
+            </h2>
+            <p>
+              이 사이트의 고객 지원 요청을 확인하고 배정합니다. 티켓은 실제 원격 기기 제어 권한을 부여하지 않습니다.
+            </p>
+          </div>
+          <div className="support-tickets__toolbar" role="group" aria-label="지원 티켓 도구">
+            <a className="support-tickets__portal-link" data-testid="ticket-portal-support" href="/support/">
+              지원 포털 · Support portal
+            </a>
+            <a className="support-tickets__portal-link" data-testid="ticket-portal-customer" href="/customer/">
+              고객 포털 · Customer portal
+            </a>
+            <button type="button" className="org-button" data-testid="ticket-invite" disabled={busy}
+              aria-label="에이전트 초대 코드 발급"
+              onClick={() => { void inviteAgent(); }}>
+              {pending === "invite" ? "초대 코드 발급 중…" : "에이전트 초대 코드 발급"}
+            </button>
+            <button type="button" className="org-button" data-testid="ticket-refresh" disabled={busy}
+              aria-label="지원 티켓 목록 새로고침"
+              onClick={() => { void runList(true); }}>
+              {pending === "list" ? "새로고침 중…" : "목록 새로고침"}
+            </button>
+          </div>
+        </header>
       )}
 
-      {invite && (
+      {redesigned && (
+        <>
+          <hr className="support-tickets__divider" />
+          <div className="support-tickets__summary">
+            <section className="support-tickets__tile support-tickets__tile--invite"
+              aria-labelledby={`${headingId}-invite`}>
+              <div className="support-tickets__tile-head">
+                <div className="support-tickets__tile-copy">
+                  <h3 id={`${headingId}-invite`} className="support-tickets__tile-title">
+                    {ko ? "에이전트 초대" : "Agent invitation"}
+                  </h3>
+                  <p className="support-tickets__tile-note">
+                    {ko
+                      ? "직원만 필요할 때 1회용 초대 코드를 발급합니다."
+                      : "Staff issue a one-time invitation code only when needed."}
+                  </p>
+                </div>
+                <button type="button" className="org-button support-tickets__invite-button"
+                  data-testid="ticket-invite" disabled={busy}
+                  aria-label={ko ? "에이전트 초대 코드 발급" : "Issue agent invitation code"}
+                  onClick={() => { void inviteAgent(); }}>
+                  {pending === "invite"
+                    ? (ko ? "초대 코드 발급 중…" : "Issuing invitation code…")
+                    : (ko ? "초대 코드 발급" : "Issue invitation code")}
+                </button>
+              </div>
+              {invite ? (
+                <div className="support-tickets__invite support-tickets__invite--inline"
+                  data-testid="ticket-invite-result">
+                  <p className="support-tickets__invite-title">
+                    {ko ? "에이전트 초대 코드" : "Agent invitation code"}
+                  </p>
+                  <output className="support-tickets__agent-code" data-testid="ticket-agent-code">
+                    {invite.agentCode}
+                  </output>
+                  <p className="support-tickets__hint">
+                    {ko
+                      ? `1회용 코드 · ${formatTime(invite.expiresAt, ko)}까지 유효`
+                      : `One-time code · valid until ${formatTime(invite.expiresAt, ko)}`}
+                  </p>
+                </div>
+              ) : (
+                <p className="support-tickets__hint">
+                  {ko
+                    ? "발급할 때만 생성되며, 만료 시각이 함께 표시됩니다."
+                    : "Generated on demand; the expiry time is shown when issued."}
+                </p>
+              )}
+            </section>
+            <section className="support-tickets__tile support-tickets__tile--stats"
+              aria-label={ko ? "지원 현황" : "Support overview"}>
+              <div className="support-tickets__stat">
+                <span className="support-tickets__stat-label">{ko ? "접수 대기" : "Waiting"}</span>
+                <strong className="support-tickets__stat-value">
+                  {waitingCount === null ? "—" : waitingCount}
+                </strong>
+              </div>
+              <div className="support-tickets__stat">
+                <span className="support-tickets__stat-label">{ko ? "진행 중" : "Active"}</span>
+                <strong className="support-tickets__stat-value">
+                  {activeCount === null ? "—" : activeCount}
+                </strong>
+              </div>
+              {pendingStopCount > 0 && (
+                <p className="support-tickets__pending-stop" role="status">
+                  {localized(STOP_PENDING_LABEL, ko)}: {pendingStopCount}
+                </p>
+              )}
+            </section>
+          </div>
+        </>
+      )}
+
+      {ko === undefined && invite && (
         <div className="support-tickets__invite" data-testid="ticket-invite-result">
           <p className="support-tickets__invite-title">
-            {ko === undefined ? (
-              <>에이전트 초대 코드 <span className="support-tickets__en" lang="en">Agent invitation code</span></>
-            ) : ko ? "에이전트 초대 코드" : "Agent invitation code"}
+            <>에이전트 초대 코드 <span className="support-tickets__en" lang="en">Agent invitation code</span></>
           </p>
           <output className="support-tickets__agent-code" data-testid="ticket-agent-code">{invite.agentCode}</output>
           <p className="support-tickets__hint">
-            {ko === false
-              ? `6-digit code · valid until ${formatTime(invite.expiresAt, ko)}`
-              : `6자리 코드 · ${formatTime(invite.expiresAt, ko)}까지 유효`}
+            {`6자리 코드 · ${formatTime(invite.expiresAt, ko)}까지 유효`}
           </p>
         </div>
       )}
@@ -694,7 +1478,7 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
         </p>
       )}
       {statusNote && (
-        <p className="support-tickets__note" role="status" data-testid="ticket-status">{statusNote}</p>
+        <p className="support-tickets__note" role="status" data-testid="ticket-status">{statusNote.text}</p>
       )}
 
       {listState === "error" && (
@@ -703,17 +1487,46 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
             ? "Could not load the support ticket list."
             : "지원 티켓 목록을 불러오지 못했습니다.")}{" "}
           <button type="button" className="org-button" data-testid="ticket-retry" disabled={busy}
-            onClick={() => { void runList(); }}>
+            onClick={() => { void runList(true); }}>
             {tr(ko, "다시 불러오기", "다시 불러오기", "Retry")}
           </button>
         </p>
+      )}
+
+      {showFilters && <hr className="support-tickets__divider" />}
+
+      {showFilters && (
+        <div className="support-tickets__requests-head">
+          <div className="support-tickets__list-head">
+            <h3>{ko ? "접수된 고객 원격지원 요청" : "Incoming customer remote support requests"}</h3>
+            <span className="support-tickets__count">
+              {ko ? `${selectedFilterTotal}건` : `${selectedFilterTotal}`}
+            </span>
+          </div>
+          <div className="rc-ticket-filters support-tickets__filters" role="group"
+            aria-label={ko ? "지원 티켓 상태 필터" : "Support ticket status filter"}>
+            {FILTERS.map(id => {
+              const label = filterLabel(id);
+              return (
+                <button key={id} type="button" className="rc-ticket-filters__tab"
+                  data-filter={id} aria-pressed={filter === id}
+                  onClick={() => changeFilter(id)}>
+                  {ko ? label.ko : label.en}
+                  {counts !== null && <span className="rc-ticket-filters__count">{counts[id]}</span>}
+                </button>
+              );
+            })}
+          </div>
+        </div>
       )}
 
       {items.length === 0 && listState !== "error" && (
         <p className="support-tickets__empty" role="status">
           {listBusy
             ? tr(ko, "지원 티켓을 불러오는 중입니다. · loading", "지원 티켓을 불러오는 중입니다.", "Loading support tickets…")
-            : tr(ko, "표시할 지원 티켓이 없습니다. · no tickets", "표시할 지원 티켓이 없습니다.", "No support tickets to show.")}
+            : redesigned && filter !== "all"
+              ? (ko ? "이 필터에 표시할 지원 티켓이 없습니다." : "No support tickets in this filter.")
+              : tr(ko, "표시할 지원 티켓이 없습니다. · no tickets", "표시할 지원 티켓이 없습니다.", "No support tickets to show.")}
         </p>
       )}
 
@@ -724,14 +1537,8 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
       )}
 
       {redesigned && shownItems.length > 0 && (
-        <div className="support-tickets__group">
-          <div className="support-tickets__list-head">
-            <h3>{ko ? selectedFilterLabel.ko : selectedFilterLabel.en}</h3>
-            <span className="support-tickets__count">
-              {tr(ko, `${shownItems.length}건`, `${shownItems.length}건`, `${shownItems.length}`)}
-            </span>
-          </div>
-          <ul className="support-tickets__rows" role="list"
+        <div className="support-tickets__group support-tickets__group--next">
+          <ul className="support-tickets__rows support-tickets__rows--next" role="list"
             aria-label={ko
               ? `${selectedFilterLabel.ko} 지원 티켓`
               : `${selectedFilterLabel.en} support tickets`}>
@@ -777,6 +1584,27 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
           </ul>
         </div>
       )}
+
+      {showPager && (
+        <nav className="support-tickets__pager" data-testid="ticket-pager"
+          aria-label={tr(ko, "지원 티켓 페이지", "지원 티켓 페이지", "Support ticket pages")}>
+          <button type="button" className="org-button" data-testid="ticket-prev-page"
+            disabled={busy || cursorStack.length === 0}
+            aria-label={localized(PREV_PAGE, ko)}
+            onClick={goPrevPage}>
+            ← {tr(ko, "이전", "이전", "Previous")}
+          </button>
+          <span className="support-tickets__page-indicator">
+            {localized(PAGE_LABEL, ko)} {cursorStack.length + 1}
+          </span>
+          <button type="button" className="org-button" data-testid="ticket-next-page"
+            disabled={busy || nextCursor === null}
+            aria-label={localized(NEXT_PAGE, ko)}
+            onClick={goNextPage}>
+            {tr(ko, "다음", "다음", "Next")} →
+          </button>
+        </nav>
+      )}
     </section>
   );
 }
@@ -784,8 +1612,10 @@ export function SupportTickets({ session, onSessionLost, ko }: SupportTicketsPro
 type TicketRowProps = {
   readonly ticket: StaffTicket;
   readonly isOwner: boolean;
+  readonly hostStartAvailable: boolean;
   readonly pending: string | null;
   readonly handoffTo: string;
+  readonly targets: readonly TicketTarget[];
   readonly onHandoffToChange: (value: string) => void;
   readonly onClaim: () => void;
   readonly onStart: () => void;
@@ -798,36 +1628,52 @@ type TicketRowProps = {
 };
 
 function TicketRow({
-  ticket, isOwner, pending, handoffTo, onHandoffToChange, onClaim, onStart, onHandoff, onClose,
-  session, onQualityDenied, ko, now,
+  ticket, isOwner, hostStartAvailable, pending, handoffTo, targets, onHandoffToChange, onClaim, onStart,
+  onHandoff, onClose, session, onQualityDenied, ko, now,
 }: TicketRowProps) {
   const busy = pending !== null;
   const live = ticket.state === "assigned" || ticket.state === "active";
-  const expiredLive = isExpiredLiveTicket(ticket, Math.max(now, Date.now()));
-  const canClaim = !expiredLive && ticket.state === "waiting" && ticket.ownerId === null;
-  const codeValid = ticket.code !== null && /^[0-9]{8}$/.test(ticket.code)
-    && ticket.codeExpiresAt !== null && Number.isFinite(ticket.codeExpiresAt)
-    && ticket.codeExpiresAt > Math.max(now, Date.now());
-  const canStart = !expiredLive && isOwner && ticket.state === "assigned"
-    && ticket.permissions?.allowViewScreen === true && codeValid;
-  const canHandoff = !expiredLive && isOwner && live;
-  const canClose = !expiredLive && isOwner && live;
-  const hasActions = canClaim || canStart || canHandoff || canClose;
+  const nowMs = Math.max(now, Date.now());
+  const expiredLive = isExpiredLiveTicket(ticket, nowMs);
+  const canClaim = !ticket.readOnlyHostEvidence && !expiredLive
+    && ticket.state === "waiting" && ticket.ownerId === null;
+  const hasCodeDeadline = isFutureTimestamp(ticket.codeExpiresAt, nowMs);
+  const showNumericCode = hasCodeDeadline && ticket.code !== null && /^[0-9]{8}$/.test(ticket.code);
+  const hostBusy = hostBlocksStart(ticket.hostState);
+  const startReady = isStartEligible(ticket, session.principal.id, nowMs);
+  const canHandoff = !ticket.readOnlyHostEvidence && !expiredLive && isOwner && live;
+  const canClose = !ticket.readOnlyHostEvidence && !expiredLive && isOwner && live;
+  const startPending = ticket.hostState === "starting";
+  const hasActions = canClaim || startReady || canHandoff || canClose;
   const ticketLabel = tr(ko, `티켓 ${ticket.id}`, `티켓 ${ticket.id}`, `Ticket ${ticket.id}`);
-  const granted = ticket.permissions
-    ? PERMISSION_ROWS.filter(row => ticket.permissions?.[row.key] === true)
+  const eligibleTargets = targets.filter(target => target.id !== session.principal.id);
+  const selectedTargetValid = eligibleTargets.some(target => target.id === handoffTo);
+  const consentState: ConsentState = ticket.consentState === "granted"
+    && isConsentExpired(ticket, nowMs) ? "expired" : ticket.consentState;
+  const effectivePermissions = consentState === "granted" ? ticket.permissions : null;
+  const granted = effectivePermissions
+    ? PERMISSION_ROWS.filter(row => effectivePermissions[row.key] === true)
     : [];
   const working = (action: TicketAction) => pending === `${action}:${ticket.id}`;
   const topicLabel = TOPIC_LABELS[ticket.topic];
+  const hostLabel = hostStateLabel(ticket);
+  const showHostBadge = ticket.hostState !== "none" || ticket.state === "active";
 
   return (
     <li className="support-tickets__row" data-testid={`ticket-row-${ticket.id}`}
-      data-state={ticket.state} data-topic={ticket.topic} data-owner={isOwner ? "self" : "other"}>
+      data-state={ticket.state} data-topic={ticket.topic} data-owner={isOwner ? "self" : "other"}
+      data-host-state={ticket.hostState} data-consent-state={consentState}>
       <div className="support-tickets__row-head">
         <strong className="support-tickets__topic">{topicLabel ? localized(topicLabel, ko) : ticket.topic}</strong>
         <span className={`support-tickets__state support-tickets__state--${ticket.state}`}>
           {localized(STATE_LABELS[ticket.state], ko)}
         </span>
+        {showHostBadge && (
+          <span className={`support-tickets__host support-tickets__host--${ticket.hostState}`}
+            data-testid={`ticket-host-state-${ticket.id}`} data-host-state={ticket.hostState}>
+            {localized(hostLabel, ko)}
+          </span>
+        )}
         {isOwner && (
           <span className="support-tickets__badge">{tr(ko, "내 담당 · mine", "내 담당", "Mine")}</span>
         )}
@@ -866,19 +1712,34 @@ function TicketRow({
             <div>
               <dt>{tr(ko, "지원 코드", "지원 코드", "Support code")}</dt>
               <dd>
-                {codeValid ? (
+                {hasCodeDeadline && ticket.codeExpiresAt !== null ? (
                   <>
-                    <code className="support-tickets__code">{ticket.code}</code>
-                    {ticket.codeExpiresAt !== null && (
-                      <span className="support-tickets__hint">
-                        {ko === false
+                    {showNumericCode && <code className="support-tickets__code">{ticket.code}</code>}
+                    <span className="support-tickets__hint">
+                      {showNumericCode
+                        ? (ko === false
                           ? ` · valid until ${formatTime(ticket.codeExpiresAt, ko)}`
-                          : ` · ${formatTime(ticket.codeExpiresAt, ko)}까지 유효`}
-                      </span>
-                    )}
+                          : ` · ${formatTime(ticket.codeExpiresAt, ko)}까지 유효`)
+                        : (ko === false
+                          ? `Valid until ${formatTime(ticket.codeExpiresAt, ko)}`
+                          : `${formatTime(ticket.codeExpiresAt, ko)}까지 유효`)}
+                    </span>
                   </>
                 ) : (ko === false ? "No valid code" : "유효한 코드 없음")}
               </dd>
+            </div>
+            <div>
+              <dt>{tr(ko, "호스트 상태", "호스트 상태", "Host status")}</dt>
+              <dd>
+                <span className={`support-tickets__host support-tickets__host--${ticket.hostState}`}
+                  data-host-state={ticket.hostState}>
+                  {localized(hostLabel, ko)}
+                </span>
+              </dd>
+            </div>
+            <div>
+              <dt>{tr(ko, "호스트 확인 시각", "호스트 확인 시각", "Host updated")}</dt>
+              <dd>{ticket.hostUpdatedAt !== null ? formatTime(ticket.hostUpdatedAt, ko) : "-"}</dd>
             </div>
           </dl>
           <div className="support-tickets__permissions">
@@ -887,15 +1748,23 @@ function TicketRow({
                 <>고객 동의 권한 <span className="support-tickets__en" lang="en">Consented permissions (information only)</span></>
               ) : ko ? "고객 동의 권한" : "Consented permissions (information only)"}
             </p>
-            {granted.length === 0 ? (
-              <p className="support-tickets__permissions-none">
-                {tr(ko, "허용된 권한 없음 · no permissions granted", "허용된 권한 없음", "No permissions granted")}
-              </p>
-            ) : (
-              <ul className="support-tickets__permission-list"
-                aria-label={tr(ko, "허용된 권한", "허용된 권한", "Granted permissions")}>
-                {granted.map(row => <li key={row.key}>{localized(row.label, ko)}</li>)}
-              </ul>
+            <p className="support-tickets__consent-line">
+              <span className={`support-tickets__consent support-tickets__consent--${consentState}`}
+                data-testid={`ticket-consent-state-${ticket.id}`} data-consent-state={consentState}>
+                {localized(CONSENT_LABELS[consentState], ko)}
+              </span>
+            </p>
+            {consentState === "granted" && (
+              granted.length === 0 ? (
+                <p className="support-tickets__permissions-none">
+                  {tr(ko, "허용된 권한 없음 · no permissions granted", "허용된 권한 없음", "No permissions granted")}
+                </p>
+              ) : (
+                <ul className="support-tickets__permission-list"
+                  aria-label={tr(ko, "허용된 권한", "허용된 권한", "Granted permissions")}>
+                  {granted.map(row => <li key={row.key}>{localized(row.label, ko)}</li>)}
+                </ul>
+              )
             )}
             <p className="support-tickets__hint">
               {tr(
@@ -905,8 +1774,11 @@ function TicketRow({
                 "This ticket does not itself perform remote device control.",
               )}
             </p>
+            <p className="support-tickets__hint">
+              {localized(NO_HOST_EVIDENCE_HINT, ko)}
+            </p>
           </div>
-          {ticket.state === "active" && (
+          {ticket.state === "active" && consentState === "granted" && (
             <LiveTicketQuality session={session} ticket={ticket} onDenied={onQualityDenied} ko={ko} />
           )}
         </div>
@@ -933,40 +1805,68 @@ function TicketRow({
                 : tr(ko, "담당 배정 · Claim", "담당 배정", "Claim")}
             </button>
           )}
-          {canStart && (
-            <button type="button" className="org-button" data-testid="ticket-start" disabled={busy}
-              aria-label={tr(ko, `${ticketLabel} 지원 시작`, `${ticketLabel} 지원 시작`, `${ticketLabel} start support`)}
-              onClick={onStart}>
-              {working("start")
-                ? tr(ko, "시작 중…", "시작 중…", "Starting…")
-                : tr(ko, "지원 시작 · Start", "지원 시작", "Start")}
-            </button>
+          {startReady && (
+            <>
+              <button type="button" className="org-button" data-testid="ticket-start"
+                disabled={busy || hostBusy || hostStartAvailable !== true}
+                aria-busy={working("start") || startPending}
+                data-pending={startPending ? "true" : undefined}
+                aria-label={tr(ko, `${ticketLabel} 지원 시작`, `${ticketLabel} 지원 시작`, `${ticketLabel} start support`)}
+                onClick={onStart}>
+                {working("start")
+                  ? tr(ko, "시작 중…", "시작 중…", "Starting…")
+                  : startPending
+                    ? localized(START_PENDING_LABEL, ko)
+                    : tr(ko, "지원 시작 · Start", "지원 시작", "Start")}
+              </button>
+              {hostStartAvailable !== true && (
+                <p className="support-tickets__host-unavailable" data-testid="ticket-host-unavailable">
+                  {localized(HOST_UNAVAILABLE_HINT, ko)}
+                </p>
+              )}
+            </>
           )}
           {canHandoff && (
             <div className="support-tickets__handoff">
-              <label className="support-tickets__field">
-                {tr(ko, "인계 대상 담당자 ID", "인계 대상 담당자 ID", "Handoff target agent ID")}
-                <input type="text" value={handoffTo} maxLength={200} autoComplete="off" spellCheck={false}
-                  data-testid="ticket-to"
-                  placeholder={tr(ko, "담당자 ID (member ID)", "담당자 ID", "Agent ID")} disabled={busy}
-                  onChange={event => onHandoffToChange(event.target.value)} />
-              </label>
-              <button type="button" className="org-button" data-testid="ticket-handoff" disabled={busy}
-                aria-label={tr(
-                  ko,
-                  `${ticketLabel} 다른 담당자에게 인계`,
-                  `${ticketLabel} 다른 담당자에게 인계`,
-                  `${ticketLabel} hand off to another agent`,
-                )}
-                onClick={onHandoff}>
-                {working("handoff")
-                  ? tr(ko, "인계 중…", "인계 중…", "Handing off…")
-                  : tr(ko, "인계 · Handoff", "인계", "Hand off")}
-              </button>
+              {eligibleTargets.length === 0 ? (
+                <p className="support-tickets__hint" data-testid="ticket-no-targets">
+                  {localized(NO_TARGETS, ko)}
+                </p>
+              ) : (
+                <>
+                  <label className="support-tickets__field">
+                    {tr(ko, "인계 대상 담당자", "인계 대상 담당자", "Handoff target agent")}
+                    <select className="support-tickets__select" data-testid="ticket-to"
+                      value={selectedTargetValid ? handoffTo : ""} disabled={busy}
+                      onChange={event => onHandoffToChange(event.target.value)}>
+                      <option value="">{tr(ko, "담당자 선택", "담당자 선택", "Select an agent")}</option>
+                      {eligibleTargets.map(target => (
+                        <option key={target.id} value={target.id}>{target.label}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <button type="button" className="org-button" data-testid="ticket-handoff" disabled={busy}
+                    aria-label={tr(
+                      ko,
+                      `${ticketLabel} 다른 담당자에게 인계`,
+                      `${ticketLabel} 다른 담당자에게 인계`,
+                      `${ticketLabel} hand off to another agent`,
+                    )}
+                    onClick={onHandoff}>
+                    {working("handoff")
+                      ? tr(ko, "인계 중…", "인계 중…", "Handing off…")
+                      : tr(ko, "인계 · Handoff", "인계", "Hand off")}
+                  </button>
+                  <p className="support-tickets__hint support-tickets__handoff-hint">
+                    {localized(HANDOFF_CLEARS_HINT, ko)}
+                  </p>
+                </>
+              )}
             </div>
           )}
           {canClose && (
-            <button type="button" className="org-button" data-testid="ticket-close" disabled={busy}
+            <button type="button" className="org-button" data-testid="ticket-close"
+              disabled={busy} aria-busy={working("close")}
               aria-label={tr(ko, `${ticketLabel} 종료`, `${ticketLabel} 종료`, `${ticketLabel} close`)}
               onClick={onClose}>
               {working("close")
@@ -976,6 +1876,279 @@ function TicketRow({
           )}
         </div>
       )}
+    </li>
+  );
+}
+
+function TicketRowNext({
+  ticket, isOwner, hostStartAvailable, pending, handoffTo, targets, onHandoffToChange, onClaim, onStart,
+  onHandoff, onClose, session, onQualityDenied, ko, now,
+}: TicketRowProps) {
+  const busy = pending !== null;
+  const live = ticket.state === "assigned" || ticket.state === "active";
+  const nowMs = Math.max(now, Date.now());
+  const expiredLive = isExpiredLiveTicket(ticket, nowMs);
+  const canClaim = !ticket.readOnlyHostEvidence && !expiredLive
+    && ticket.state === "waiting" && ticket.ownerId === null;
+  const hasCodeDeadline = isFutureTimestamp(ticket.codeExpiresAt, nowMs);
+  const showNumericCode = hasCodeDeadline && ticket.code !== null && /^[0-9]{8}$/.test(ticket.code);
+  const hostBusy = hostBlocksStart(ticket.hostState);
+  const startReady = isStartEligible(ticket, session.principal.id, nowMs);
+  const canHandoff = !ticket.readOnlyHostEvidence && !expiredLive && isOwner && live;
+  const canClose = !ticket.readOnlyHostEvidence && !expiredLive && isOwner && live;
+  const startPending = ticket.hostState === "starting";
+  const hasActions = canClaim || startReady || canHandoff || canClose;
+  const ticketLabel = ko ? `티켓 ${ticket.id}` : `Ticket ${ticket.id}`;
+  const eligibleTargets = targets.filter(target => target.id !== session.principal.id);
+  const selectedTargetValid = eligibleTargets.some(target => target.id === handoffTo);
+  const consentState: ConsentState = ticket.consentState === "granted"
+    && isConsentExpired(ticket, nowMs) ? "expired" : ticket.consentState;
+  const effectivePermissions = consentState === "granted" ? ticket.permissions : null;
+  const granted = effectivePermissions
+    ? PERMISSION_ROWS.filter(row => effectivePermissions[row.key] === true)
+    : [];
+  const working = (action: TicketAction) => pending === `${action}:${ticket.id}`;
+  const topicLabel = TOPIC_LABELS[ticket.topic];
+  const fruitId = fruitIdFor(ticket.topic);
+  const hostLabel = hostStateLabel(ticket);
+  const showHostBadge = ticket.hostState !== "none" || ticket.state === "active";
+
+  return (
+    <li className="support-tickets__row support-tickets__row--next" data-testid={`ticket-row-${ticket.id}`}
+      data-state={ticket.state} data-topic={ticket.topic} data-owner={isOwner ? "self" : "other"}
+      data-host-state={ticket.hostState} data-consent-state={consentState}>
+      <div className="support-tickets__row-layout">
+        <div className="support-tickets__row-lead">
+          <span className="support-tickets__fruit-box" aria-hidden="true">
+            {fruitId
+              ? <FruitIllustration fruit={fruitId} className="support-tickets__fruit-svg" />
+              : <span className="support-tickets__fruit-fallback" />}
+          </span>
+          <div className="support-tickets__row-copy">
+            <div className="support-tickets__row-head">
+              <strong className="support-tickets__topic">
+                {topicLabel ? localized(topicLabel, ko) : ticket.topic}
+              </strong>
+              <span className={`support-tickets__state support-tickets__state--${ticket.state}`}>
+                {localized(STATE_LABELS[ticket.state], ko)}
+              </span>
+              {isOwner && (
+                <span className="support-tickets__badge">{ko ? "내 담당" : "Mine"}</span>
+              )}
+            </div>
+            <p className="support-tickets__row-sub">
+              <span className="support-tickets__row-time">
+                {ko ? "접수" : "Received"} {formatTime(ticket.createdAt, ko)}
+              </span>
+              {live && !expiredLive && (
+                <span className="support-tickets__row-time">
+                  {ko ? "만료" : "Expires"} {formatTime(ticket.expiresAt, ko)}
+                </span>
+              )}
+            </p>
+            {showHostBadge && (
+              <p className="support-tickets__row-host-line">
+                <span className={`support-tickets__host support-tickets__host--${ticket.hostState}`}
+                  data-testid={`ticket-host-state-${ticket.id}`} data-host-state={ticket.hostState}>
+                  {localized(hostLabel, ko)}
+                </span>
+              </p>
+            )}
+          </div>
+        </div>
+
+        {hasActions && (
+          <div className="support-tickets__row-actions" role="group"
+            aria-label={tr(ko, `${ticketLabel} 작업`, `${ticketLabel} 작업`, `${ticketLabel} actions`)}>
+            {canClaim && (
+              <button type="button" className="org-button support-tickets__action"
+                data-testid="ticket-claim" disabled={busy}
+                aria-label={ko ? `${ticketLabel} 담당 배정` : `${ticketLabel} claim`}
+                onClick={onClaim}>
+                {working("claim")
+                  ? (ko ? "배정 중…" : "Claiming…")
+                  : (ko ? "담당 배정" : "Claim")}
+              </button>
+            )}
+            {startReady && (
+              <>
+                <button type="button" className="org-button support-tickets__action"
+                  data-testid="ticket-start" disabled={busy || hostBusy || hostStartAvailable !== true}
+                  aria-busy={working("start") || startPending}
+                  data-pending={startPending ? "true" : undefined}
+                  aria-label={ko ? `${ticketLabel} 지원 시작` : `${ticketLabel} start support`}
+                  onClick={onStart}>
+                  {working("start")
+                    ? (ko ? "시작 중…" : "Starting…")
+                    : startPending
+                      ? localized(START_PENDING_LABEL, ko)
+                      : (ko ? "지원 시작" : "Start")}
+                </button>
+                {hostStartAvailable !== true && (
+                  <p className="support-tickets__host-unavailable" data-testid="ticket-host-unavailable">
+                    {localized(HOST_UNAVAILABLE_HINT, ko)}
+                  </p>
+                )}
+              </>
+            )}
+            {canHandoff && (
+              <div className="support-tickets__handoff support-tickets__handoff--next">
+                {eligibleTargets.length === 0 ? (
+                  <p className="support-tickets__hint" data-testid="ticket-no-targets">
+                    {localized(NO_TARGETS, ko)}
+                  </p>
+                ) : (
+                  <>
+                    <label className="support-tickets__field">
+                      {ko ? "인계 대상" : "Handoff target"}
+                      <select className="support-tickets__select" data-testid="ticket-to"
+                        value={selectedTargetValid ? handoffTo : ""} disabled={busy}
+                        onChange={event => onHandoffToChange(event.target.value)}>
+                        <option value="">{ko ? "담당자 선택" : "Select an agent"}</option>
+                        {eligibleTargets.map(target => (
+                          <option key={target.id} value={target.id}>{target.label}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <button type="button" className="org-button support-tickets__action"
+                      data-testid="ticket-handoff" disabled={busy}
+                      aria-label={tr(
+                        ko,
+                        `${ticketLabel} 다른 담당자에게 인계`,
+                        `${ticketLabel} 다른 담당자에게 인계`,
+                        `${ticketLabel} hand off to another agent`,
+                      )}
+                      onClick={onHandoff}>
+                      {working("handoff")
+                        ? (ko ? "인계 중…" : "Handing off…")
+                        : (ko ? "인계" : "Hand off")}
+                    </button>
+                    <p className="support-tickets__hint support-tickets__handoff-hint">
+                      {localized(HANDOFF_CLEARS_HINT, ko)}
+                    </p>
+                  </>
+                )}
+              </div>
+            )}
+            {canClose && (
+              <button type="button" className="org-button support-tickets__action"
+                data-testid="ticket-close" disabled={busy} aria-busy={working("close")}
+                aria-label={ko ? `${ticketLabel} 종료` : `${ticketLabel} close`}
+                onClick={onClose}>
+                {working("close")
+                  ? (ko ? "종료 중…" : "Closing…")
+                  : (ko ? "티켓 종료" : "Close ticket")}
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {isOwner && !expiredLive ? (
+        <div className="support-tickets__owner-details" data-testid={`ticket-owner-details-${ticket.id}`}>
+          <dl className="support-tickets__owner-grid">
+            <div>
+              <dt>{ko ? "고객 이름" : "Customer name"}</dt>
+              <dd>{ticket.name.trim() ? ticket.name : "-"}</dd>
+            </div>
+            <div>
+              <dt>{ko ? "고객 메모" : "Customer note"}</dt>
+              <dd>{ticket.note.trim() ? ticket.note : "-"}</dd>
+            </div>
+            <div>
+              <dt>{ko ? "지원 코드" : "Support code"}</dt>
+              <dd>
+                {hasCodeDeadline && ticket.codeExpiresAt !== null ? (
+                  <>
+                    {showNumericCode && <code className="support-tickets__code">{ticket.code}</code>}
+                    <span className="support-tickets__hint">
+                      {showNumericCode
+                        ? (ko
+                          ? ` · ${formatTime(ticket.codeExpiresAt, ko)}까지 유효`
+                          : ` · valid until ${formatTime(ticket.codeExpiresAt, ko)}`)
+                        : (ko
+                          ? `${formatTime(ticket.codeExpiresAt, ko)}까지 유효`
+                          : `Valid until ${formatTime(ticket.codeExpiresAt, ko)}`)}
+                    </span>
+                  </>
+                ) : (ko ? "유효한 코드 없음" : "No valid code")}
+              </dd>
+            </div>
+            <div>
+              <dt>{ko ? "호스트 상태" : "Host status"}</dt>
+              <dd>
+                <span className={`support-tickets__host support-tickets__host--${ticket.hostState}`}
+                  data-host-state={ticket.hostState}>
+                  {localized(hostLabel, ko)}
+                </span>
+              </dd>
+            </div>
+            <div>
+              <dt>{ko ? "호스트 확인 시각" : "Host updated"}</dt>
+              <dd>{ticket.hostUpdatedAt !== null ? formatTime(ticket.hostUpdatedAt, ko) : "-"}</dd>
+            </div>
+          </dl>
+          <div className="support-tickets__permissions">
+            <p className="support-tickets__permissions-title">
+              {ko ? "고객 동의 권한" : "Consented permissions (information only)"}
+            </p>
+            <p className="support-tickets__consent-line">
+              <span className={`support-tickets__consent support-tickets__consent--${consentState}`}
+                data-testid={`ticket-consent-state-${ticket.id}`} data-consent-state={consentState}>
+                {localized(CONSENT_LABELS[consentState], ko)}
+              </span>
+            </p>
+            {consentState === "granted" && (
+              granted.length === 0 ? (
+                <p className="support-tickets__permissions-none">
+                  {ko ? "허용된 권한 없음" : "No permissions granted"}
+                </p>
+              ) : (
+                <ul className="support-tickets__permission-list"
+                  aria-label={ko ? "허용된 권한" : "Granted permissions"}>
+                  {granted.map(row => <li key={row.key}>{localized(row.label, ko)}</li>)}
+                </ul>
+              )
+            )}
+            <p className="support-tickets__hint">
+              {ko
+                ? "이 티켓은 원격 기기 제어를 직접 수행하지 않습니다."
+                : "This ticket does not itself perform remote device control."}
+            </p>
+            <p className="support-tickets__hint">{localized(NO_HOST_EVIDENCE_HINT, ko)}</p>
+          </div>
+          {ticket.state === "active" && consentState === "granted" && (
+            <LiveTicketQuality session={session} ticket={ticket} onDenied={onQualityDenied} ko={ko} />
+          )}
+          <details className="support-tickets__refs">
+            <summary>{ko ? "참조 정보" : "Reference details"}</summary>
+            <dl className="support-tickets__refs-grid">
+              <div>
+                <dt>{ko ? "티켓 ID" : "Ticket ID"}</dt>
+                <dd className="support-tickets__mono">{ticket.id}</dd>
+              </div>
+              <div>
+                <dt>{ko ? "버전" : "Version"}</dt>
+                <dd>{ticket.version}</dd>
+              </div>
+              <div>
+                <dt>{ko ? "접수 시각" : "Created"}</dt>
+                <dd>{formatTime(ticket.createdAt, ko)}</dd>
+              </div>
+              <div>
+                <dt>{ko ? "만료 시각" : "Expires"}</dt>
+                <dd>{formatTime(ticket.expiresAt, ko)}</dd>
+              </div>
+            </dl>
+          </details>
+        </div>
+      ) : !isOwner ? (
+        <p className="support-tickets__restricted">
+          {ko
+            ? "고객 정보·지원 코드·권한은 담당자에게만 표시됩니다."
+            : "Customer details, support code, and permissions are shown to the assignee only."}
+        </p>
+      ) : null}
     </li>
   );
 }

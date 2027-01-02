@@ -7,7 +7,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { Readable } from 'node:stream';
 import { test } from 'node:test';
 import { actorKey, CONSOLE_PATH, openConsoleGateway } from './gateway.mjs';
+import { dispatch as defaultDispatch } from './dispatch.mjs';
 import { connections, deviceConsent } from './connections.mjs';
+import { readPolicyDeliveryState } from './policy-delivery-state.mjs';
 import { rejectRequest, RequestError } from '../server/http.mjs';
 
 const ORIGIN = 'https://console.localhost:9443';
@@ -154,6 +156,99 @@ function inspectAudit(filename) {
   } finally {
     db.close();
   }
+}
+
+function inspectProjection(filename) {
+  const db = new DatabaseSync(filename, { readOnly: true });
+  try {
+    return db.prepare(`
+      SELECT org, projection_id, audit_id, actor_key, at
+      FROM console_access_projection
+      ORDER BY id
+    `).all();
+  } finally {
+    db.close();
+  }
+}
+
+const PROJECTION_AT = 1_725_000_000_000;
+let projectionSequence = 0;
+
+function nextProjectionId() {
+  projectionSequence += 1;
+  return `00000000-0000-4000-8000-${projectionSequence.toString(16).padStart(12, '0')}`;
+}
+
+function projectionItem(id, {
+  org = 'org-1',
+  actor = actorKey(ADMIN_MEMBER),
+  at = PROJECTION_AT,
+} = {}) {
+  return { id, projectionId: nextProjectionId(), org, actorKey: actor, at };
+}
+
+function makeProjectionRegistry({
+  member = ADMIN_MEMBER,
+  session = makeSession(member, member.role === 'admin'),
+  pending = [],
+  ackFailures = 0,
+  accessError = null,
+} = {}) {
+  const state = {
+    pending: pending.map(item => ({ ...item })),
+    ackFailures,
+    accessError,
+    ackCalls: [],
+    pendingCalls: [],
+    accessCalls: [],
+    committed: [],
+  };
+  let nextId = Math.max(0, ...state.pending.map(item => item.id)) + 1;
+  const registry = {
+    me: () => session,
+    consoleAccess(seenMember, action, payload, now) {
+      state.accessCalls.push({ member: seenMember, action, payload, now });
+      if (state.accessError !== null) throw state.accessError;
+      if (action === 'access.set') {
+        state.committed.push({ action, payload, now });
+        state.pending.push({
+          id: nextId,
+          projectionId: nextProjectionId(),
+          org: session.organization.id,
+          actorKey: actorKey(seenMember),
+          at: PROJECTION_AT,
+        });
+        nextId += 1;
+        state.pending.sort((left, right) => left.id - right.id);
+        return { action, updated: true, member: seenMember.id };
+      }
+      return { action, entries: [{ id: 'entry-1' }] };
+    },
+    pendingAccessAudits(org, limit) {
+      state.pendingCalls.push({ org, limit });
+      assert.equal(org, 'org-1');
+      assert.equal(limit, 33);
+      return state.pending.slice(0, limit).map(item => ({ ...item }));
+    },
+    acknowledgeAccessAudits(org, items) {
+      state.ackCalls.push({ org, items: items.map(item => ({ ...item })) });
+      assert.equal(org, 'org-1');
+      assert.equal(items.length <= 32, true);
+      if (state.ackFailures > 0) {
+        state.ackFailures -= 1;
+        throw new Error('acknowledgement unavailable');
+      }
+      for (const item of items) {
+        const index = state.pending.findIndex(entry =>
+          entry.id === item.id && entry.projectionId === item.projectionId &&
+          entry.org === item.org && entry.actorKey === item.actorKey && entry.at === item.at);
+        if (index === -1) throw new Error('missing pending audit');
+        state.pending.splice(index, 1);
+      }
+      return true;
+    },
+  };
+  return { registry, state };
 }
 
 function markTerminal(error, terminalAction) {
@@ -493,6 +588,44 @@ test('console gateway rolls back dispatch writes and audit rows on failure, then
   const rows = inspectAudit(fixture.consoleDb);
   assert.equal(rows.length, 1);
   assert.equal(rows[0].event, 'test.commit');
+});
+
+test('fresh gateway database reports pending device policy delivery before the first pull', t => {
+  const fixture = createFixture(t);
+  const now = 1_000_000;
+  const hex = value => createHash('sha256').update(String(value)).digest('hex');
+  const record = {
+    id: 'device-1',
+    site: 'site-1',
+    generation: 1,
+    binding: hex('binding:device-1'),
+    sequence: 1,
+    groupId: 'group-a',
+    editVersion: hex('edit:device-1:1'),
+  };
+  const policies = [
+    { id: 'policy-1', module: 'terminal', action: 'deny', mode: 'enforce', version: 1 },
+  ];
+  const state = fixture.gateway.withDatabase(db => {
+    const tables = db.prepare(`
+      SELECT name FROM sqlite_master
+      WHERE type = 'table' AND name LIKE 'console_device_policy_%'
+      ORDER BY name
+    `).all().map(row => row.name);
+    assert.deepEqual(tables, [
+      'console_device_policy_delivery',
+      'console_device_policy_event',
+      'console_device_policy_receipt',
+    ]);
+    return readPolicyDeliveryState({
+      db,
+      organization: 'org-1',
+      record,
+      policies,
+      now,
+    });
+  });
+  assert.equal(state, 'pending');
 });
 
 test('console gateway supports an in-memory database', async t => {
@@ -935,4 +1068,763 @@ test('console gateway refreshes time and authenticated MFA inside the transactio
   assert.equal(probes, 0);
   const audits = inspectAudit(fixture.consoleDb);
   assert.equal(audits.some(row => row.event === 'approval.decide'), false);
+});
+
+const RECONCILE_ACTOR = createHash('sha256')
+  .update('console-system:session-reconcile:v1')
+  .digest('hex');
+
+function sessionHash(revision) {
+  return createHash('sha256').update(revision, 'utf8').digest('hex');
+}
+
+function lifetimeAuth({ activeHashes = new Set(), throwingHashes = new Set() } = {}) {
+  const callbacks = [];
+  const checks = [];
+  let bound = null;
+  const auth = {
+    member: () => ADMIN_MEMBER,
+    sessionRevision: () => SESSION_REVISION,
+    isConsoleSessionActive(hash) {
+      checks.push(hash);
+      if (throwingHashes.has(hash)) throw new Error('session store unavailable');
+      return activeHashes.has(hash);
+    },
+    bindConsoleSessionInvalidation(callback) {
+      if (typeof callback !== 'function') {
+        throw new TypeError('console session invalidation callback must be a function');
+      }
+      if (bound !== null) throw new Error('console session invalidation already bound');
+      bound = callback;
+      callbacks.push(callback);
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        if (bound === callback) {
+          bound = null;
+          const index = callbacks.indexOf(callback);
+          if (index !== -1) callbacks.splice(index, 1);
+        }
+      };
+    },
+  };
+  return { auth, callbacks, checks, activeHashes };
+}
+
+function createHandoffTable(fixture, db, now) {
+  connections({
+    db,
+    registry: fixture.registry,
+    config: fixture.config,
+    member: ADMIN_MEMBER,
+    session: makeSession(ADMIN_MEMBER, true),
+    sessionRevision: SESSION_REVISION,
+    actorKey: actorKey(ADMIN_MEMBER),
+    now,
+    admin: true,
+    requireAdmin() {},
+    audit() {},
+  }, 'connection.list', {});
+}
+
+function insertHandoff(db, {
+  requestId,
+  sessionHash: hash,
+  state,
+  expiresAt = 9_999_999_999_999,
+}) {
+  if (state === 'pending') {
+    db.prepare(`
+      INSERT INTO console_connection_request
+        (organization_id, request_id, device_id, binding, generation, mode, client,
+         operator_key, session_revision_hash, state, consent_state, approval_state,
+         issued_at, expires_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      'org-1', requestId, 'device-1', 'binding-1', 1, 'desktop', 'app',
+      'operator-key', hash, 'pending', 'none', 'pending', 0, expiresAt, 0,
+    );
+    return;
+  }
+  const opened = state === 'opened';
+  db.prepare(`
+    INSERT INTO console_connection_request
+      (organization_id, request_id, device_id, binding, generation, mode, client,
+       operator_key, session_revision_hash, state, consent_state, approval_state,
+       approver_key, issued_at, expires_at, updated_at, opened_at, opened_by_key)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    'org-1', requestId, 'device-1', 'binding-1', 1, 'desktop', 'app',
+    'operator-key', hash, opened ? 'approved' : state, 'allowed', 'approved',
+    'approver-key', 0, expiresAt, 0,
+    opened ? 1 : null,
+    opened ? actorKey(ADMIN_MEMBER) : null,
+  );
+}
+
+test('session reconciliation expires and revokes inactive handoffs when reopening a real console database', async t => {
+  const activeRevision = '1'.repeat(32);
+  const inactiveRevision = '2'.repeat(32);
+  const activeHash = sessionHash(activeRevision);
+  const inactiveHash = sessionHash(inactiveRevision);
+  const lifetime = lifetimeAuth({ activeHashes: new Set([activeHash]) });
+  const fixture = createFixture(t, { auth: lifetime.auth });
+  fixture.gateway.runTransaction(({ db, now }) => {
+    createHandoffTable(fixture, db, now);
+    insertHandoff(db, { requestId: 'conn_active_pending', sessionHash: activeHash, state: 'pending' });
+    insertHandoff(db, { requestId: 'conn_active_approved', sessionHash: activeHash, state: 'approved' });
+    insertHandoff(db, { requestId: 'conn_inactive_pending', sessionHash: inactiveHash, state: 'pending' });
+    insertHandoff(db, { requestId: 'conn_inactive_approved', sessionHash: inactiveHash, state: 'approved' });
+    insertHandoff(db, { requestId: 'conn_inactive_opened', sessionHash: inactiveHash, state: 'opened' });
+    return {};
+  });
+  fixture.gateway.close();
+
+  const reopened = openConsoleGateway({
+    auth: lifetime.auth,
+    registry: fixture.registry,
+    config: fixture.config,
+    dispatch: (ctx, action, payload) => ({ action, payload }),
+  });
+  let rows;
+  try {
+    rows = reopened.withDatabase(db => db.prepare(
+      'SELECT request_id, state, reason FROM console_connection_request ORDER BY request_id',
+    ).all().map(row => ({ ...row })));
+  } finally {
+    reopened.close();
+  }
+  assert.deepEqual(rows, [
+    { request_id: 'conn_active_approved', state: 'approved', reason: null },
+    { request_id: 'conn_active_pending', state: 'pending', reason: null },
+    { request_id: 'conn_inactive_approved', state: 'revoked', reason: 'session-invalid' },
+    { request_id: 'conn_inactive_opened', state: 'revoked', reason: 'session-invalid' },
+    { request_id: 'conn_inactive_pending', state: 'revoked', reason: 'session-invalid' },
+  ]);
+  const audits = inspectAudit(fixture.consoleDb);
+  assert.equal(audits.length, 3);
+  assert.equal(audits.every(row => row.actor === RECONCILE_ACTOR), true);
+  assert.equal(audits.every(row => row.org === 'org-1'), true);
+  assert.equal(audits.every(row => row.event === 'connection.revoked'), true);
+  assert.deepEqual(audits.map(row => row.summary).sort(), [
+    'request conn_inactive_approved revoked (session-invalid)',
+    'request conn_inactive_opened revoked (session-invalid)',
+    'request conn_inactive_pending revoked (session-invalid)',
+  ]);
+  const serialized = JSON.stringify(audits);
+  for (const value of [SESSION_REVISION, activeRevision, inactiveRevision, activeHash, inactiveHash]) {
+    assert.equal(serialized.includes(value), false);
+  }
+});
+
+test('session invalidation coalesces into a microtask reconciliation and preserves active handoffs', async t => {
+  const activeRevision = '3'.repeat(32);
+  const revokedRevision = '4'.repeat(32);
+  const activeHash = sessionHash(activeRevision);
+  const revokedHash = sessionHash(revokedRevision);
+  const lifetime = lifetimeAuth({ activeHashes: new Set([activeHash, revokedHash]) });
+  const fixture = createFixture(t, { auth: lifetime.auth });
+  fixture.gateway.runTransaction(({ db, now }) => {
+    createHandoffTable(fixture, db, now);
+    insertHandoff(db, { requestId: 'conn_active', sessionHash: activeHash, state: 'pending' });
+    insertHandoff(db, { requestId: 'conn_revoked', sessionHash: revokedHash, state: 'pending' });
+    return {};
+  });
+  lifetime.checks.length = 0;
+  lifetime.activeHashes.delete(revokedHash);
+  assert.equal(lifetime.callbacks.length, 1);
+  const invalidate = lifetime.callbacks[0];
+  invalidate();
+  invalidate();
+  const before = fixture.gateway.withDatabase(db => db.prepare(
+    "SELECT state FROM console_connection_request WHERE request_id = 'conn_revoked'",
+  ).get().state);
+  assert.equal(before, 'pending');
+  assert.equal(lifetime.checks.length, 0);
+  await new Promise(resolve => setImmediate(resolve));
+  const rows = fixture.gateway.withDatabase(db => db.prepare(
+    'SELECT request_id, state, reason FROM console_connection_request ORDER BY request_id',
+  ).all().map(row => ({ ...row })));
+  assert.deepEqual(rows, [
+    { request_id: 'conn_active', state: 'pending', reason: null },
+    { request_id: 'conn_revoked', state: 'revoked', reason: 'session-invalid' },
+  ]);
+  assert.deepEqual([...lifetime.checks].sort(), [activeHash, revokedHash].sort());
+  const audits = inspectAudit(fixture.consoleDb);
+  assert.equal(audits.length, 1);
+  assert.equal(audits[0].actor, RECONCILE_ACTOR);
+  assert.equal(audits[0].org, 'org-1');
+  assert.equal(audits[0].event, 'connection.revoked');
+  assert.equal(audits[0].summary, 'request conn_revoked revoked (session-invalid)');
+  assert.equal(JSON.stringify(audits).includes(revokedHash), false);
+
+  lifetime.activeHashes.delete(activeHash);
+  invalidate();
+  fixture.gateway.close();
+  assert.equal(lifetime.callbacks.length, 0);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.doesNotThrow(() => invalidate());
+});
+
+test('session reconciliation runs before authority actions and fails closed on verification errors', async t => {
+  const activeRevision = '5'.repeat(32);
+  const brokenRevision = '6'.repeat(32);
+  const activeHash = sessionHash(activeRevision);
+  const brokenHash = sessionHash(brokenRevision);
+  const lifetime = lifetimeAuth({
+    activeHashes: new Set([activeHash]),
+    throwingHashes: new Set([brokenHash]),
+  });
+  const fixture = createFixture(t, { auth: lifetime.auth });
+  fixture.gateway.runTransaction(({ db, now }) => {
+    createHandoffTable(fixture, db, now);
+    insertHandoff(db, { requestId: 'conn_active', sessionHash: activeHash, state: 'pending' });
+    insertHandoff(db, { requestId: 'conn_broken', sessionHash: brokenHash, state: 'pending' });
+    return {};
+  });
+  lifetime.checks.length = 0;
+  const response = await send(fixture.gateway, makeRequest({
+    body: { action: 'approval.list', payload: {} },
+  }));
+  assert.equal(response.status, 200);
+  const rows = fixture.gateway.withDatabase(db => db.prepare(
+    'SELECT request_id, state FROM console_connection_request ORDER BY request_id',
+  ).all().map(row => ({ ...row })));
+  assert.deepEqual(rows, [
+    { request_id: 'conn_active', state: 'pending' },
+    { request_id: 'conn_broken', state: 'revoked' },
+  ]);
+  assert.deepEqual([...lifetime.checks].sort(), [activeHash, brokenHash].sort());
+});
+
+test('session reconciliation expires truly expired handoffs once with the expiry audit and retains active handoffs', async t => {
+  const activeRevision = '7'.repeat(32);
+  const expiredRevision = '8'.repeat(32);
+  const activeHash = sessionHash(activeRevision);
+  const expiredHash = sessionHash(expiredRevision);
+  const lifetime = lifetimeAuth({ activeHashes: new Set([activeHash]) });
+  const fixture = createFixture(t, { auth: lifetime.auth });
+  fixture.gateway.runTransaction(({ db, now }) => {
+    createHandoffTable(fixture, db, now);
+    insertHandoff(db, { requestId: 'conn_active', sessionHash: activeHash, state: 'pending' });
+    insertHandoff(db, {
+      requestId: 'conn_expired', sessionHash: expiredHash, state: 'pending', expiresAt: 1,
+    });
+    return {};
+  });
+  fixture.gateway.close();
+
+  const reopened = openConsoleGateway({
+    auth: lifetime.auth,
+    registry: fixture.registry,
+    config: fixture.config,
+    dispatch: (ctx, action, payload) => ({ action, payload }),
+  });
+  let rows;
+  try {
+    rows = reopened.withDatabase(db => db.prepare(
+      'SELECT request_id, state, reason FROM console_connection_request ORDER BY request_id',
+    ).all().map(row => ({ ...row })));
+  } finally {
+    reopened.close();
+  }
+  assert.deepEqual(rows, [
+    { request_id: 'conn_active', state: 'pending', reason: null },
+    { request_id: 'conn_expired', state: 'expired', reason: 'expired' },
+  ]);
+  const audits = inspectAudit(fixture.consoleDb);
+  assert.equal(audits.length, 1);
+  assert.equal(audits[0].org, 'org-1');
+  assert.equal(audits[0].actor, RECONCILE_ACTOR);
+  assert.equal(audits[0].event, 'connection.expired');
+  assert.equal(audits[0].target, 'device-1');
+  assert.equal(audits[0].summary, 'request conn_expired expired');
+
+  const reopenedAgain = openConsoleGateway({
+    auth: lifetime.auth,
+    registry: fixture.registry,
+    config: fixture.config,
+    dispatch: (ctx, action, payload) => ({ action, payload }),
+  });
+  try {
+    const rowsAgain = reopenedAgain.withDatabase(db => db.prepare(
+      'SELECT request_id, state, reason FROM console_connection_request ORDER BY request_id',
+    ).all().map(row => ({ ...row })));
+    assert.deepEqual(rowsAgain, rows);
+  } finally {
+    reopenedAgain.close();
+  }
+  assert.equal(inspectAudit(fixture.consoleDb).length, 1);
+});
+
+test('closing and reopening the gateway rebinds invalidation and the old close preserves the new listener', async t => {
+  const activeRevision = '9'.repeat(32);
+  const revokedRevision = 'a'.repeat(32);
+  const activeHash = sessionHash(activeRevision);
+  const revokedHash = sessionHash(revokedRevision);
+  const lifetime = lifetimeAuth({ activeHashes: new Set([activeHash, revokedHash]) });
+  const fixture = createFixture(t, { auth: lifetime.auth });
+  fixture.gateway.runTransaction(({ db, now }) => {
+    createHandoffTable(fixture, db, now);
+    insertHandoff(db, { requestId: 'conn_active', sessionHash: activeHash, state: 'pending' });
+    insertHandoff(db, { requestId: 'conn_revoked', sessionHash: revokedHash, state: 'pending' });
+    return {};
+  });
+  assert.equal(lifetime.callbacks.length, 1);
+  const firstListener = lifetime.callbacks[0];
+  assert.throws(() => openConsoleGateway({
+    auth: lifetime.auth,
+    registry: fixture.registry,
+    config: fixture.config,
+    dispatch: (ctx, action, payload) => ({ action, payload }),
+  }), /already bound/);
+  assert.equal(lifetime.callbacks[0], firstListener);
+  fixture.gateway.close();
+  assert.equal(lifetime.callbacks.length, 0);
+
+  const reopened = openConsoleGateway({
+    auth: lifetime.auth,
+    registry: fixture.registry,
+    config: fixture.config,
+    dispatch: (ctx, action, payload) => ({ action, payload }),
+  });
+  try {
+    assert.equal(lifetime.callbacks.length, 1);
+    const secondListener = lifetime.callbacks[0];
+    assert.notEqual(secondListener, firstListener);
+    fixture.gateway.close();
+    assert.equal(lifetime.callbacks.length, 1);
+    assert.equal(lifetime.callbacks[0], secondListener);
+
+    lifetime.activeHashes.delete(revokedHash);
+    secondListener();
+    const before = reopened.withDatabase(db => db.prepare(
+      "SELECT state FROM console_connection_request WHERE request_id = 'conn_revoked'",
+    ).get().state);
+    assert.equal(before, 'pending');
+    await new Promise(resolve => setImmediate(resolve));
+    const rows = reopened.withDatabase(db => db.prepare(
+      'SELECT request_id, state, reason FROM console_connection_request ORDER BY request_id',
+    ).all().map(row => ({ ...row })));
+    assert.deepEqual(rows, [
+      { request_id: 'conn_active', state: 'pending', reason: null },
+      { request_id: 'conn_revoked', state: 'revoked', reason: 'session-invalid' },
+    ]);
+    const audits = inspectAudit(fixture.consoleDb);
+    assert.equal(audits.length, 1);
+    assert.equal(audits[0].actor, RECONCILE_ACTOR);
+    assert.equal(audits[0].event, 'connection.revoked');
+    assert.equal(audits[0].summary, 'request conn_revoked revoked (session-invalid)');
+  } finally {
+    reopened.close();
+  }
+  assert.equal(lifetime.callbacks.length, 0);
+});
+
+test('default dispatch access.set projects audits with the original actor and time', async t => {
+  const { registry, state } = makeProjectionRegistry();
+  const fixture = createFixture(t, { registry, dispatch: defaultDispatch });
+  const response = await send(fixture.gateway, makeRequest({
+    body: { action: 'access.set', payload: { memberId: 'member-target', role: 'viewer' } },
+  }));
+  assert.equal(response.status, 200);
+  assert.deepEqual(response.body.data, {
+    action: 'access.set', updated: true, member: ADMIN_MEMBER.id,
+  });
+  assert.equal(Object.hasOwn(response.body.data, 'auditProjectionPending'), false);
+  assert.equal(state.accessCalls.length, 1);
+  assert.equal(state.accessCalls[0].action, 'access.set');
+  assert.equal(state.committed.length, 1);
+  assert.equal(state.ackCalls.length, 1);
+  assert.equal(state.ackCalls[0].items.length, 1);
+  assert.deepEqual(state.pending, []);
+
+  const rows = inspectAudit(fixture.consoleDb);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].org, 'org-1');
+  assert.equal(rows[0].actor, actorKey(ADMIN_MEMBER));
+  assert.equal(rows[0].at, PROJECTION_AT);
+  assert.equal(rows[0].event, 'access.set');
+  assert.equal(rows[0].target, 'console-access');
+  assert.equal(rows[0].summary, 'access updated');
+  const projection = inspectProjection(fixture.consoleDb);
+  assert.equal(projection.length, 1);
+  assert.equal(projection[0].org, 'org-1');
+  assert.equal(projection[0].audit_id, rows[0].id);
+  assert.equal(projection[0].actor_key, actorKey(ADMIN_MEMBER));
+  assert.equal(projection[0].at, PROJECTION_AT);
+  const serialized = JSON.stringify(rows);
+  for (const value of [ADMIN_MEMBER.id, ADMIN_MEMBER.issuer, ADMIN_MEMBER.subject]) {
+    assert.equal(serialized.includes(value), false);
+  }
+});
+
+test('access.set keeps the registry commit when projection inserts are ignored and retries on access.list', async t => {
+  for (const [name, triggerTable] of [
+    ['audit insert ignored', 'console_audit'],
+    ['provenance insert ignored', 'console_access_projection'],
+  ]) {
+    const { registry, state } = makeProjectionRegistry();
+    const fixture = createFixture(t, { registry, dispatch: defaultDispatch });
+    fixture.gateway.withDatabase(db => db.exec(`
+      CREATE TRIGGER ignore_${triggerTable} BEFORE INSERT ON ${triggerTable}
+      BEGIN SELECT RAISE(IGNORE); END;
+    `));
+    const setResult = await send(fixture.gateway, makeRequest({
+      body: { action: 'access.set', payload: { memberId: 'member-target' } },
+    }));
+    assert.equal(setResult.status, 200, name);
+    assert.deepEqual(setResult.body.data, {
+      action: 'access.set', updated: true, member: ADMIN_MEMBER.id, auditProjectionPending: true,
+    }, name);
+    assert.equal(state.committed.length, 1, name);
+    assert.equal(inspectAudit(fixture.consoleDb).length, 0, name);
+    assert.equal(inspectProjection(fixture.consoleDb).length, 0, name);
+    assert.equal(state.ackCalls.length, 0, name);
+    assert.equal(state.pending.length, 1, name);
+
+    fixture.gateway.withDatabase(db => db.exec(`DROP TRIGGER ignore_${triggerTable}`));
+    const listResult = await send(fixture.gateway, makeRequest({
+      body: { action: 'access.list', payload: {} },
+    }));
+    assert.equal(listResult.status, 200, name);
+    assert.equal(Object.hasOwn(listResult.body.data, 'auditProjectionPending'), false, name);
+    const rows = inspectAudit(fixture.consoleDb);
+    assert.equal(rows.length, 1, name);
+    assert.equal(rows[0].actor, actorKey(ADMIN_MEMBER), name);
+    assert.equal(rows[0].at, PROJECTION_AT, name);
+    assert.equal(rows[0].event, 'access.set', name);
+    assert.equal(rows[0].target, 'console-access', name);
+    assert.equal(rows[0].summary, 'access updated', name);
+    const projection = inspectProjection(fixture.consoleDb);
+    assert.equal(projection.length, 1, name);
+    assert.equal(projection[0].audit_id, rows[0].id, name);
+    assert.equal(state.ackCalls.length, 1, name);
+    assert.deepEqual(state.pending, [], name);
+  }
+});
+
+test('access.set reports pending when acknowledgement fails and retries without a duplicate summary', async t => {
+  const { registry, state } = makeProjectionRegistry({ ackFailures: 1 });
+  const fixture = createFixture(t, { registry, dispatch: defaultDispatch });
+  const setResult = await send(fixture.gateway, makeRequest({
+    body: { action: 'access.set', payload: { memberId: 'member-target' } },
+  }));
+  assert.equal(setResult.status, 200);
+  assert.deepEqual(setResult.body.data, {
+    action: 'access.set', updated: true, member: ADMIN_MEMBER.id, auditProjectionPending: true,
+  });
+  assert.equal(state.ackCalls.length, 1);
+  assert.equal(state.pending.length, 1);
+  let rows = inspectAudit(fixture.consoleDb);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].actor, actorKey(ADMIN_MEMBER));
+  assert.equal(rows[0].at, PROJECTION_AT);
+  let projection = inspectProjection(fixture.consoleDb);
+  assert.equal(projection.length, 1);
+  assert.equal(projection[0].audit_id, rows[0].id);
+
+  const listResult = await send(fixture.gateway, makeRequest({
+    body: { action: 'access.list', payload: {} },
+  }));
+  assert.equal(listResult.status, 200);
+  assert.equal(Object.hasOwn(listResult.body.data, 'auditProjectionPending'), false);
+  assert.equal(state.ackCalls.length, 2);
+  assert.equal(state.pending.length, 0);
+  rows = inspectAudit(fixture.consoleDb);
+  assert.equal(rows.length, 1);
+  projection = inspectProjection(fixture.consoleDb);
+  assert.equal(projection.length, 1);
+  assert.equal(projection[0].audit_id, rows[0].id);
+
+  const again = await send(fixture.gateway, makeRequest({
+    body: { action: 'access.list', payload: {} },
+  }));
+  assert.equal(again.status, 200);
+  assert.equal(state.ackCalls.length, 2);
+  assert.equal(inspectAudit(fixture.consoleDb).length, 1);
+});
+
+test('access.set bounds projection to 32 items and flags a larger backlog for the next request', async t => {
+  const pending = [];
+  for (let index = 1; index <= 33; index += 1) {
+    pending.push(projectionItem(index, { at: PROJECTION_AT + index }));
+  }
+  const { registry, state } = makeProjectionRegistry({ pending });
+  const fixture = createFixture(t, { registry, dispatch: defaultDispatch });
+  const setResult = await send(fixture.gateway, makeRequest({
+    body: { action: 'access.set', payload: { memberId: 'member-target' } },
+  }));
+  assert.equal(setResult.status, 200);
+  assert.equal(setResult.body.data.auditProjectionPending, true);
+  assert.equal(state.committed.length, 1);
+  assert.equal(state.ackCalls.length, 1);
+  assert.equal(state.ackCalls[0].items.length, 32);
+  assert.equal(state.pending.length, 2);
+  let rows = inspectAudit(fixture.consoleDb);
+  assert.equal(rows.length, 32);
+  assert.equal(rows[0].at, PROJECTION_AT + 1);
+  assert.equal(rows[31].at, PROJECTION_AT + 32);
+
+  const listResult = await send(fixture.gateway, makeRequest({
+    body: { action: 'access.list', payload: {} },
+  }));
+  assert.equal(listResult.status, 200);
+  assert.equal(Object.hasOwn(listResult.body.data, 'auditProjectionPending'), false);
+  assert.equal(state.ackCalls.length, 2);
+  assert.equal(state.ackCalls[1].items.length, 2);
+  assert.equal(state.pending.length, 0);
+  rows = inspectAudit(fixture.consoleDb);
+  assert.equal(rows.length, 34);
+  assert.equal(rows[32].at, PROJECTION_AT + 33);
+  assert.equal(rows[33].at, PROJECTION_AT);
+});
+
+test('audit list and export fail with 503 while pending projection cannot be drained and retry before dispatch', async t => {
+  for (const action of ['audit.list', 'audit.export']) {
+    const { registry, state } = makeProjectionRegistry({
+      pending: [projectionItem(1)],
+      ackFailures: 1,
+    });
+    const calls = [];
+    const dispatch = (ctx, seenAction, payload) => {
+      calls.push({ ctx, seenAction, payload });
+      return { entries: [] };
+    };
+    const fixture = createFixture(t, { registry, dispatch });
+    const failed = await send(fixture.gateway, makeRequest({
+      body: { action, payload: {} },
+    }));
+    assert.equal(failed.status, 503, action);
+    assert.deepEqual(failed.body, { code: 'audit-projection-pending' }, action);
+    assert.equal(calls.length, 0, action);
+    assert.equal(state.ackCalls.length, 1, action);
+    assert.equal(state.pending.length, 1, action);
+    assert.equal(inspectAudit(fixture.consoleDb).length, 1, action);
+
+    const retried = await send(fixture.gateway, makeRequest({
+      body: { action, payload: {} },
+    }));
+    assert.equal(retried.status, 200, action);
+    assert.equal(calls.length, 1, action);
+    assert.equal(state.ackCalls.length, 2, action);
+    assert.equal(state.pending.length, 0, action);
+    assert.equal(inspectAudit(fixture.consoleDb).length, 1, action);
+  }
+});
+
+test('audit list projects pending access audits before dispatch reads the console database', async t => {
+  const { registry, state } = makeProjectionRegistry({ pending: [projectionItem(1)] });
+  let observed = null;
+  const dispatch = ctx => {
+    observed = ctx.db.prepare('SELECT event, target, summary FROM console_audit ORDER BY id').all();
+    return { entries: observed.map(row => ({ ...row })) };
+  };
+  const fixture = createFixture(t, { registry, dispatch });
+  const response = await send(fixture.gateway, makeRequest({
+    body: { action: 'audit.list', payload: {} },
+  }));
+  assert.equal(response.status, 200);
+  assert.deepEqual(observed.map(row => ({ ...row })), [
+    { event: 'access.set', target: 'console-access', summary: 'access updated' },
+  ]);
+  assert.deepEqual(response.body.data, {
+    entries: [{ event: 'access.set', target: 'console-access', summary: 'access updated' }],
+  });
+  assert.equal(state.pending.length, 0);
+  assert.equal(state.ackCalls.length, 1);
+});
+
+test('unauthorized access and audit requests fail before projection or registry access', async t => {
+  {
+    const { registry, state } = makeProjectionRegistry({ member: VIEWER_MEMBER });
+    const fixture = createFixture(t, {
+      member: VIEWER_MEMBER,
+      session: makeSession(VIEWER_MEMBER, false),
+      registry,
+      dispatch: defaultDispatch,
+    });
+    const response = await send(fixture.gateway, makeRequest({
+      body: { action: 'access.set', payload: { memberId: 'member-target' } },
+    }));
+    assert.equal(response.status, 403);
+    assert.deepEqual(response.body, { code: 'forbidden' });
+    assert.equal(state.accessCalls.length, 0);
+    assert.equal(state.pendingCalls.length, 0);
+    assert.equal(state.ackCalls.length, 0);
+    assert.equal(state.pending.length, 0);
+    const rows = inspectAudit(fixture.consoleDb);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].event, 'console.denied');
+    assert.equal(rows[0].target, 'access.set');
+  }
+  {
+    const { registry, state } = makeProjectionRegistry({
+      member: VIEWER_MEMBER,
+      pending: [projectionItem(1)],
+      ackFailures: 1,
+    });
+    const dispatch = ctx => {
+      ctx.requireAdmin();
+      return {};
+    };
+    const fixture = createFixture(t, {
+      member: VIEWER_MEMBER,
+      session: makeSession(VIEWER_MEMBER, false),
+      registry,
+      dispatch,
+    });
+    const response = await send(fixture.gateway, makeRequest({
+      body: { action: 'audit.list', payload: {} },
+    }));
+    assert.equal(response.status, 403);
+    assert.deepEqual(response.body, { code: 'forbidden' });
+    assert.equal(state.pendingCalls.length, 0);
+    assert.equal(state.ackCalls.length, 0);
+  }
+});
+
+test('default dispatch access.set surfaces required registry errors without projecting', async t => {
+  for (const [name, error, expectedDenied] of [
+    ['recognized stale assignment', new RequestError(409, 'stale-assignment'), true],
+    ['unrecognized conflict', new RequestError(409, 'access-conflict'), false],
+  ]) {
+    const { registry, state } = makeProjectionRegistry({ accessError: error });
+    const fixture = createFixture(t, { registry, dispatch: defaultDispatch });
+    const request = makeRequest({
+      body: { action: 'access.set', payload: { memberId: 'member-target' } },
+    });
+    await assert.rejects(
+      fixture.gateway.route(request, makeResponse()),
+      thrown => thrown === error,
+      name,
+    );
+    assert.equal(state.accessCalls.length, 1, name);
+    assert.equal(state.committed.length, 0, name);
+    assert.equal(state.pendingCalls.length, 0, name);
+    assert.equal(state.ackCalls.length, 0, name);
+    assert.equal(state.pending.length, 0, name);
+    assert.deepEqual(inspectProjection(fixture.consoleDb), [], name);
+    const rows = inspectAudit(fixture.consoleDb);
+    if (expectedDenied) {
+      assert.equal(rows.length, 1, name);
+      assert.equal(rows[0].org, 'org-1', name);
+      assert.equal(rows[0].actor, actorKey(ADMIN_MEMBER), name);
+      assert.equal(rows[0].event, 'console.denied', name);
+      assert.equal(rows[0].target, 'access.set', name);
+      assert.equal(rows[0].summary, 'code=stale-assignment', name);
+    } else {
+      assert.deepEqual(rows, [], name);
+    }
+  }
+});
+
+test('console gateway badge context uses pure session peek and never mutating authoritative liveness', async t => {
+  const activeHash = sessionHash('c'.repeat(32));
+  const otherHash = sessionHash('d'.repeat(32));
+  const calls = { authoritative: [], peek: [] };
+  const auth = {
+    member: () => ADMIN_MEMBER,
+    sessionRevision: () => SESSION_REVISION,
+    isConsoleSessionActive(hash) {
+      calls.authoritative.push(hash);
+      return true;
+    },
+    peekConsoleSessionActive(hash) {
+      calls.peek.push(hash);
+      return hash === activeHash;
+    },
+    bindConsoleSessionInvalidation() { return () => {}; },
+  };
+  let observed;
+  const dispatch = ctx => {
+    observed = {
+      active: ctx.isConsoleSessionActive(activeHash),
+      other: ctx.isConsoleSessionActive(otherHash),
+    };
+    return observed;
+  };
+  const fixture = createFixture(t, { auth, dispatch });
+  const response = await send(fixture.gateway, makeRequest({
+    body: { action: 'shell.read', payload: {} },
+  }));
+  assert.equal(response.status, 200);
+  assert.deepEqual(response.body.data, { active: true, other: false });
+  assert.deepEqual(observed, { active: true, other: false });
+  assert.deepEqual(calls.peek, [activeHash, otherHash]);
+  assert.deepEqual(calls.authoritative, [], 'badge dispatch must not call authoritative liveness');
+});
+
+test('console gateway badge context fails closed when pure session peek is unavailable', async t => {
+  const authoritative = [];
+  const auth = {
+    member: () => ADMIN_MEMBER,
+    sessionRevision: () => SESSION_REVISION,
+    isConsoleSessionActive(hash) {
+      authoritative.push(hash);
+      return true;
+    },
+    bindConsoleSessionInvalidation() { return () => {}; },
+  };
+  let observed;
+  const dispatch = ctx => {
+    observed = {
+      type: typeof ctx.isConsoleSessionActive,
+      active: ctx.isConsoleSessionActive(sessionHash(SESSION_REVISION)),
+    };
+    return { active: observed.active };
+  };
+  const fixture = createFixture(t, { auth, dispatch });
+  const response = await send(fixture.gateway, makeRequest({
+    body: { action: 'shell.read', payload: {} },
+  }));
+  assert.equal(response.status, 200);
+  assert.equal(observed.type, 'function');
+  assert.equal(observed.active, false);
+  assert.deepEqual(authoritative, [], 'missing peek must not fall back to mutating liveness');
+});
+
+test('console gateway reconciliation keeps authoritative liveness while badge reads pure peek', async t => {
+  const handoffHash = sessionHash('e'.repeat(32));
+  const badgeHash = sessionHash('f'.repeat(32));
+  const calls = { authoritative: [], peek: [] };
+  const auth = {
+    member: () => ADMIN_MEMBER,
+    sessionRevision: () => SESSION_REVISION,
+    isConsoleSessionActive(hash) {
+      calls.authoritative.push(hash);
+      return hash !== handoffHash;
+    },
+    peekConsoleSessionActive(hash) {
+      calls.peek.push(hash);
+      return hash === badgeHash;
+    },
+    bindConsoleSessionInvalidation() { return () => {}; },
+  };
+  let badge;
+  const dispatch = ctx => {
+    badge = ctx.isConsoleSessionActive(badgeHash);
+    return { badge };
+  };
+  const fixture = createFixture(t, { auth, dispatch });
+  fixture.gateway.withDatabase(db => {
+    createHandoffTable(fixture, db, 1000);
+    insertHandoff(db, { requestId: 'conn_peek', sessionHash: handoffHash, state: 'pending' });
+    return {};
+  });
+  calls.authoritative.length = 0;
+  calls.peek.length = 0;
+  const response = await send(fixture.gateway, makeRequest({
+    body: { action: 'approval.list', payload: {} },
+  }));
+  assert.equal(response.status, 200);
+  assert.deepEqual(response.body.data, { badge: true });
+  assert.equal(badge, true);
+  assert.deepEqual([...new Set(calls.authoritative)], [handoffHash]);
+  assert.deepEqual(calls.peek, [badgeHash]);
+  const handoff = fixture.gateway.withDatabase(db => db.prepare(
+    'SELECT state, reason FROM console_connection_request WHERE request_id = ?',
+  ).get('conn_peek'));
+  assert.deepEqual({ ...handoff }, { state: 'revoked', reason: 'session-invalid' });
 });

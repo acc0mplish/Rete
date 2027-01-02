@@ -1,10 +1,31 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createQualityPublisher, readTicketQuality } from './ticket-quality.mjs';
 import { attachTicketMonitor } from './ticket-monitor.mjs';
+
+function publicSessionId({
+  site = 'site-1',
+  ownerId = 'actor-1',
+  ticketId = 'ticket-1',
+  version = 4,
+  sessionId = 'session-1',
+} = {}) {
+  return crypto
+    .createHash('sha256')
+    .update(JSON.stringify([
+      'ticket-quality-v1',
+      site,
+      ownerId,
+      ticketId,
+      version,
+      sessionId,
+    ]))
+    .digest('hex');
+}
 
 function setup(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rete-ticket-monitor-'));
@@ -20,12 +41,28 @@ function setup(t) {
   const viewer = { id: 'actor-1', site: 'site-1' };
   const scope = { ticketId: 'ticket-1', version: 4, ownerId: 'actor-1', site: 'site-1', sessionId: 'session-1' };
   const ticket = { id: 'ticket-1', state: 'active', version: 4, ownerId: 'actor-1', sessionId: 'session-1', permissions: { allowViewScreen: true } };
-  const storeState = { items: [ticket], calls: 0, fail: false };
-  const store = { advisor(actor, query) {
-    storeState.calls += 1; storeState.lastActor = actor; storeState.lastQuery = query;
-    if (storeState.fail) throw new Error('store unavailable');
-    return { items: storeState.items };
-  } };
+  const storeState = { items: [ticket], calls: 0, fail: false, confirmedCalls: 0 };
+  const store = {
+    advisor(actor, query) {
+      storeState.calls += 1; storeState.lastActor = actor; storeState.lastQuery = query;
+      if (storeState.fail) throw new Error('store unavailable');
+      return { items: storeState.items };
+    },
+    confirmedSession(actor, ticketId, version) {
+      storeState.confirmedCalls += 1;
+      storeState.lastConfirmedActor = actor;
+      if (!actor || actor.site !== 'site-1') return null;
+      const matches = storeState.items.filter((item) => (
+        item &&
+        item.id === ticketId &&
+        item.state === 'active' &&
+        item.ownerId === actor.id &&
+        item.version === version
+      ));
+      if (matches.length !== 1) return null;
+      return matches[0].sessionId ?? null;
+    },
+  };
   const sessionListeners = new Set();
   const presentationListeners = new Set();
   const session = {
@@ -68,7 +105,9 @@ test('publishes real samples and withdraws on authority handoff', (t) => {
   c.emitSample();
   const sample = c.read().sample;
   assert.ok(sample, 'live sample should be readable');
-  assert.equal(sample.sessionId, 'session-1');
+  assert.equal(sample.sessionId, publicSessionId());
+  assert.notEqual(sample.sessionId, 'session-1');
+  assert.ok(!JSON.stringify(sample).includes('session-1'));
   assert.equal(sample.codec, 'av1');
   assert.equal(sample.fps, 29);
   assert.equal(sample.rttMs, 10);
@@ -82,8 +121,11 @@ test('publishes real samples and withdraws on authority handoff', (t) => {
   const updated = c.read().sample;
   assert.equal(updated.fps, 24);
   assert.equal(updated.target.fps, 45);
+  assert.equal(updated.sessionId, publicSessionId());
   assert.equal(c.storeState.lastActor.id, 'actor-1');
   assert.equal(c.storeState.lastQuery.action, 'list');
+  assert.equal(c.storeState.lastConfirmedActor.id, 'actor-1');
+  assert.equal(c.storeState.lastConfirmedActor.site, 'site-1');
   c.authority.set(false);
   assert.equal(c.read().sample, null, 'handoff stops reads');
   assert.equal(c.hasEntry(), false, 'handoff withdraws the published entry');
@@ -140,4 +182,42 @@ test('matching viewer sees null for an unbound session', (t) => {
   c.emitSample();
   assert.equal(c.read().sample, null);
   assert.equal(c.hasEntry(), false);
+});
+
+test('fails closed when trusted session proof is missing, throwing, or mismatched', (t) => {
+  const c = setup(t);
+  const monitor = attachTicketMonitor({
+    store: c.store,
+    actor: { id: 'actor-1', site: 'site-1' },
+    scope: c.scope,
+    session: c.session,
+    authority: c.authority,
+    publisher: c.publisher,
+  });
+  t.after(() => monitor.dispose());
+  c.emitSample();
+  assert.ok(c.hasEntry(), 'monitor published the real sample entry');
+  assert.ok(c.read().sample);
+
+  const original = c.store.confirmedSession;
+  delete c.store.confirmedSession;
+  assert.deepEqual(c.read(), { sample: null });
+  assert.ok(c.hasEntry(), 'failed reads do not remove the monitor entry');
+
+  c.store.confirmedSession = () => {
+    throw new Error('session proof unavailable');
+  };
+  assert.deepEqual(c.read(), { sample: null });
+
+  c.store.confirmedSession = () => null;
+  assert.deepEqual(c.read(), { sample: null });
+
+  c.store.confirmedSession = () => 12;
+  assert.deepEqual(c.read(), { sample: null });
+
+  c.store.confirmedSession = () => 'other-session';
+  assert.deepEqual(c.read(), { sample: null });
+
+  c.store.confirmedSession = original;
+  assert.equal(c.read().sample.sessionId, publicSessionId());
 });
