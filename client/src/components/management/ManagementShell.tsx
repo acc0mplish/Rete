@@ -90,7 +90,9 @@ function readRoute(): string {
   }
   return CLIENTS;
 }
-type ListOrigin = { page: string; x: number; y: number };
+type ListOrigin = {
+  page: string; x: number; y: number; contentX?: number; contentY?: number;
+};
 type ClientBrowse = { site: string; group: string | null; sessionKey: string; filter?: GroupBrowseFilter };
 type Navigation = { route: string; browse: ClientBrowse | null };
 function canBrowseSite(account: ManagementSession, site: string, group: string | null): boolean {
@@ -897,6 +899,26 @@ export function resolveReceiptCheck(
   return { check: { kind: "ready", receipt: result.data }, reload: operation.responseLost };
 }
 
+// Focus only lands on content that is connected, enabled and not concealed by
+// any hidden/inert ancestor (the portal wrapper may be hidden without any prop
+// changing inside this tree).
+function canFocusElement(element: HTMLElement): boolean {
+  if (!element.isConnected) return false;
+  if (element.matches(":disabled") || element.getAttribute("aria-disabled") === "true") return false;
+  if (element.closest("[hidden], [inert]")) return false;
+  const view = element.ownerDocument.defaultView;
+  if (view) {
+    const own = view.getComputedStyle(element);
+    if (own.display === "none" || own.visibility === "hidden" || own.visibility === "collapse") return false;
+    for (let ancestor = element.parentElement; ancestor; ancestor = ancestor.parentElement) {
+      if (view.getComputedStyle(ancestor).display === "none") return false;
+    }
+  }
+  const root = element.ownerDocument.documentElement;
+  // Layout-less environments report no rects for any element; elsewhere require one.
+  return root.getClientRects().length === 0 || element.getClientRects().length > 0;
+}
+
 function ClientWorkspace({
   account, inventory, route, go, browse, checking, sessionRefresh, sessionRevision,
   onAccessError, onSelectionAccessError, onAssetAccessError, onRefreshSession, canAssign,
@@ -953,9 +975,15 @@ function ClientWorkspace({
   }, [route, inventory, canAssign]);
   const heading = useRef<HTMLElement | null>(null);
   const rows = useRef(new Map<DeviceId, HTMLElement>());
-  const origin = useRef<{ id: DeviceId; x: number; y: number } | null>(null);
+  const origin = useRef<(ListOrigin & { id: DeviceId }) | null>(null);
   const wasOpen = useRef(false);
   const pendingRestore = useRef(false);
+  const pendingToken = useRef<string | null>(null);
+  const restoreAccess = useRef<string | null>(null);
+  const accessContext = JSON.stringify([
+    account.principal.id, account.principal.role,
+    account.permissions.clients, account.permissions.organization, canAssign,
+  ]);
   const cursor = cursors.at(-1) ?? null;
   const pageKey = JSON.stringify([filters, cursor]);
   // Keep identity and filters out of history. Each mounted list page owns its own token.
@@ -1107,28 +1135,137 @@ function ClientWorkspace({
     else rows.current.delete(deviceId);
   }, []);
   useLayoutEffect(() => {
+    let observer: MutationObserver | null = null;
+    function stopObserving() {
+      observer?.disconnect();
+      observer = null;
+    }
+    function clearPending() {
+      pendingRestore.current = false;
+      pendingToken.current = null;
+      restoreAccess.current = null;
+      origin.current = null;
+      stopObserving();
+    }
+    type RestoreTarget =
+      | { element: HTMLElement; row: HTMLElement; origin: ListOrigin & { id: DeviceId } }
+      | { element: HTMLElement; row: null; origin: null };
+    function findTarget(): RestoreTarget | null {
+      const previous = origin.current;
+      if (previous && previous.page === pageToken && items.some(item => item.id === previous.id)) {
+        const candidate = rows.current.get(previous.id);
+        if (candidate?.isConnected) return { element: candidate, row: candidate, origin: previous };
+      }
+      const fallback = heading.current;
+      if (fallback?.isConnected) return { element: fallback, row: null, origin: null };
+      return null;
+    }
+    function observe(target: HTMLElement) {
+      stopObserving();
+      const Observer = typeof MutationObserver === "undefined" ? undefined : MutationObserver;
+      if (!Observer) return;
+      observer = new Observer(() => { attempt(); });
+      const root = target.ownerDocument.documentElement;
+      for (let node: Element | null = target; node; node = node.parentElement) {
+        observer.observe(node, {
+          attributes: true,
+          attributeFilter: ["hidden", "inert", "style", "class", "aria-hidden", "disabled"],
+        });
+        if (node === root) break;
+      }
+    }
+    function attempt() {
+      if (!pendingRestore.current) {
+        stopObserving();
+        return;
+      }
+      const target = findTarget();
+      if (!target) {
+        stopObserving();
+        return;
+      }
+      if (!canFocusElement(target.element)) {
+        observe(target.element);
+        return;
+      }
+      pendingRestore.current = false;
+      pendingToken.current = null;
+      restoreAccess.current = null;
+      origin.current = null;
+      stopObserving();
+      if (target.row) {
+        const current = target.origin;
+        const content = target.row.closest<HTMLElement>(".rc-content");
+        if (content && current.contentX !== undefined && current.contentY !== undefined) {
+          content.scrollTo({ left: current.contentX, top: current.contentY, behavior: "instant" });
+        } else {
+          window.scrollTo(current.x, current.y);
+        }
+        target.row.focus({ preventScroll: true });
+        const rect = target.row.getBoundingClientRect();
+        const controls = target.row.closest(".rete-ms-body")?.querySelector(".rete-ms-controls");
+        const offset = controls?.getBoundingClientRect().height ?? 0;
+        if (content) {
+          const visible = content.getBoundingClientRect();
+          if (rect.top < visible.top || rect.bottom > visible.bottom) {
+            content.scrollTo({
+              top: content.scrollTop + rect.top - visible.top - 8,
+              behavior: "instant",
+            });
+          }
+        } else if (rect.top < offset || rect.bottom > window.innerHeight) {
+          window.scrollTo({
+            top: window.scrollY + rect.top - offset - 8,
+            behavior: "instant",
+          });
+        }
+      } else {
+        target.element.focus();
+      }
+    }
     if (id !== null) {
+      stopObserving();
+      pendingRestore.current = false;
+      pendingToken.current = null;
+      if (!wasOpen.current) restoreAccess.current = accessContext;
       wasOpen.current = true;
       const saved = history.state?.origin;
-      origin.current = saved?.page === pageToken ? { id, x: saved.x, y: saved.y } : null;
-      return;
+      origin.current = saved && saved.page === pageToken &&
+        typeof saved.x === "number" && Number.isFinite(saved.x) &&
+        typeof saved.y === "number" && Number.isFinite(saved.y) ? {
+        id, page: pageToken, x: saved.x, y: saved.y,
+        ...(Number.isFinite(saved.contentX) && Number.isFinite(saved.contentY)
+          ? { contentX: saved.contentX, contentY: saved.contentY } : {}),
+      } : null;
+      return stopObserving;
     }
     if (wasOpen.current) {
       pendingRestore.current = true;
+      pendingToken.current = pageToken;
+      if (restoreAccess.current === null) restoreAccess.current = accessContext;
       wasOpen.current = false;
     }
-    if (!pendingRestore.current || page.kind === "loading") return;
-    pendingRestore.current = false;
-    const previous = origin.current;
-    origin.current = null;
-    const row = previous && rows.current.get(previous.id);
-    if (previous && row?.isConnected) {
-      window.scrollTo(previous.x, previous.y);
-      row.focus({ preventScroll: true });
-    } else {
-      heading.current?.focus();
+    if (!pendingRestore.current) return stopObserving;
+    if (restoreAccess.current !== null && restoreAccess.current !== accessContext) {
+      clearPending();
+      return stopObserving;
     }
-  }, [id, page.kind, pageToken]);
+    if (pendingToken.current !== null && pendingToken.current !== pageToken) {
+      clearPending();
+      return stopObserving;
+    }
+    if (mismatch) {
+      clearPending();
+      return stopObserving;
+    }
+    if (page.kind === "error") {
+      clearPending();
+      return stopObserving;
+    }
+    if (page.kind !== "ready" || page.refreshing) return stopObserving;
+    attempt();
+    return stopObserving;
+  }, [id, page, pageToken, mismatch, accessContext]);
 
   const changeFilters = (next: ClientFilters) => {
     setFilters(next);
@@ -1385,8 +1522,13 @@ function ClientWorkspace({
         onFiltersChange={changeFilters} onResetFilters={() => changeFilters(DEFAULT_FILTERS)}
         onOpenDevice={deviceId => {
           cancel();
-          go(CLIENTS + "/" + encodeURIComponent(deviceId), false,
-            { page: pageToken, x: window.scrollX, y: window.scrollY });
+          const content = rows.current.get(deviceId)?.closest<HTMLElement>(".rc-content");
+          const origin: ListOrigin = { page: pageToken, x: window.scrollX, y: window.scrollY };
+          if (content) {
+            origin.contentX = content.scrollLeft;
+            origin.contentY = content.scrollTop;
+          }
+          go(CLIENTS + "/" + encodeURIComponent(deviceId), false, origin);
         }}
         onRetry={() => setPageVersion(version => version + 1)}
         onRegisterHeading={registerHeading} onRegisterRow={registerRow}
@@ -1434,12 +1576,17 @@ function DetailOverlay({ id, detail, assignmentEditor, assignmentReceipt, report
   useLayoutEffect(() => {
     const element = modal.current;
     if (!element) return;
-    const controls = element.closest(".rete-ms-body")?.querySelector(".rete-ms-controls");
+    const content = element.closest<HTMLElement>(".rc-content");
+    const controls = content ? null : element.closest(".rete-ms-body")?.querySelector(".rete-ms-controls");
     const align = () => {
-      element.style.top = Math.max(0, controls?.getBoundingClientRect().bottom ?? 0) + "px";
+      const top = content
+        ? content.getBoundingClientRect().top
+        : controls?.getBoundingClientRect().bottom ?? 0;
+      element.style.top = Math.max(0, top) + "px";
     };
     const resize = new ResizeObserver(align);
-    if (controls) resize.observe(controls);
+    if (content) resize.observe(content);
+    else if (controls) resize.observe(controls);
     window.addEventListener("resize", align);
     window.addEventListener("scroll", align);
     align();

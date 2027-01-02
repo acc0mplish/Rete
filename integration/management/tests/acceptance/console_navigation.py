@@ -18,7 +18,10 @@ MONITORING_APIS = (
     "**/api/management/software-live",
 )
 FORBIDDEN = re.compile(r"^(접근 권한이 없습니다|Access denied)$")
-MONITORING_DENIED = "접근 권한이 없거나 세션이 만료되어 결과를 표시하지 않습니다."
+MONITORING_DENIED = {
+    "ko": "접근 권한이 없거나 세션이 만료되어 결과를 표시하지 않습니다.",
+    "en": "Access is denied or the session has expired, so results are hidden.",
+}
 
 
 def fleet(page):
@@ -215,10 +218,13 @@ def check_monitoring(page, expect, origin):
         expect(page.locator('.rc-page[data-route="monitoring"]')).to_be_visible()
         expect(page.locator(".rm-monitoring")).to_be_visible()
         expect(page.get_by_test_id("console-forbidden")).to_have_count(0)
+        lang = page.evaluate("document.documentElement.lang").split("-", 1)[0].lower()
+        require(lang in MONITORING_DENIED, "monitoring document language is not supported")
+        denied_text = MONITORING_DENIED[lang]
         for panel_id in ("live-incidents", "live-software"):
             panel = page.get_by_test_id(panel_id)
             expect(panel).to_be_visible()
-            expect(panel.get_by_role("status")).to_have_text(MONITORING_DENIED)
+            expect(panel.get_by_role("status")).to_have_text(denied_text)
     finally:
         for pattern in MONITORING_APIS:
             page.unroute(pattern, denied)
