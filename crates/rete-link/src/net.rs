@@ -356,6 +356,15 @@ async fn resolve(addr: &str) -> Result<(Vec<SocketAddr>, String)> {
     } else {
         host.to_string()
     };
+    // When the local loopback trial is enabled: accept only numeric IPv4 UDP addresses exactly matching the installed relay, and do not call the system resolver.
+    // Local trial hooks live only in the full direct module (not the profile-agent stub).
+    #[cfg(all(feature = "test-hooks", not(feature = "profile-agent")))]
+    if let Some(relay) =
+        crate::direct::local_trial::validate_connect(addr, transport == Transport::Udp)
+            .map_err(|error| anyhow!(error))?
+    {
+        return Ok((vec![relay], sni));
+    }
     let guidance = || {
         format!(
             "중계 DNS 조회 실패 ({addr}). 중계 주소와 포트, 사내 DNS의 A/AAAA 레코드를 확인하세요."
@@ -408,6 +417,11 @@ async fn attempt(
     mismatch: Arc<AtomicBool>,
     transport: Transport,
 ) -> Result<Attempt> {
+    // When the local loopback trial is enabled, reuse the same validation (prevents sealing or switching to TCP/name after validation, and rejects non-local relays).
+    // Local trial hooks live only in the full direct module (not the profile-agent stub).
+    #[cfg(all(feature = "test-hooks", not(feature = "profile-agent")))]
+    crate::direct::local_trial::validate_connect(&addr.to_string(), transport == Transport::Udp)
+        .map_err(|error| anyhow!(error))?;
     let seen = Arc::new(Seen::default());
     let (socket, punch, runtime) = match transport {
         Transport::Udp => crate::direct::bind(addr).context("can't create a UDP socket")?,
@@ -553,6 +567,18 @@ pub async fn connect_signal(
     if transport == Transport::Tcp443 && !cfg.pinned() {
         return Err(Problem::Failed {
             detail: TCP443_PIN_REQUIRED.into(),
+        });
+    }
+    // When the local loopback trial is enabled, validate before resolving addresses or initiating any connection: only UDP is allowed, and the relay address must exactly match
+    // the installed numeric IPv4 local relay; TCP and hostnames are always rejected, even after sealing.
+    // Local trial hooks live only in the full direct module (not the profile-agent stub).
+    #[cfg(all(feature = "test-hooks", not(feature = "profile-agent")))]
+    if let Err(error) = crate::direct::local_trial::validate_connect(
+        transport.address(&cfg.server),
+        transport == Transport::Udp,
+    ) {
+        return Err(Problem::Failed {
+            detail: error.to_string(),
         });
     }
     let mismatch = Arc::new(AtomicBool::new(false));

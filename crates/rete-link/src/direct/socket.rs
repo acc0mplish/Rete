@@ -72,12 +72,23 @@ impl Drop for Listening<'_> {
 /// 包了一层的 socket：除了打洞，什么都原样交给 quinn 自己的实现
 #[derive(Debug)]
 struct PunchSocket {
+    /// Test-only: ownership of the local endpoint registered for the loopback trial; explicitly unregistered in `Drop` before `inner`.
+    #[cfg(feature = "test-hooks")]
+    owned: Option<super::local_trial::Owned>,
     inner: Arc<dyn AsyncUdpSocket>,
     listeners: Mutex<HashMap<Token, Listener>>,
     observer: OnceLock<crate::net::Observer>,
     /// 测试用：只往这个地址发，发给别处的悄悄丢掉（模拟直连断了）
     #[cfg(feature = "test-hooks")]
     only_to: Mutex<Option<SocketAddr>>,
+}
+
+#[cfg(feature = "test-hooks")]
+impl Drop for PunchSocket {
+    fn drop(&mut self) {
+        // Explicitly unregister the local endpoint first, then drop the underlying socket field.
+        drop(self.owned.take());
+    }
 }
 
 impl PunchSocket {
@@ -104,15 +115,24 @@ impl AsyncUdpSocket for PunchSocket {
 
     fn try_send(&self, transmit: &Transmit) -> io::Result<()> {
         #[cfg(feature = "test-hooks")]
-        if self
-            .only_to
-            .lock()
-            .unwrap()
-            .is_some_and(|a| super::canonical(a) != super::canonical(transmit.destination))
         {
-            return Ok(());
+            // Perform the allow check and inner try_send synchronously under the local trial state lock, preventing guard/endpoint release after the check.
+            super::local_trial::guarded_send(transmit.destination, || {
+                if self
+                    .only_to
+                    .lock()
+                    .unwrap()
+                    .is_some_and(|a| super::canonical(a) != super::canonical(transmit.destination))
+                {
+                    return Ok(());
+                }
+                self.inner.try_send(transmit)
+            })
         }
-        self.inner.try_send(transmit)
+        #[cfg(not(feature = "test-hooks"))]
+        {
+            self.inner.try_send(transmit)
+        }
     }
 
     fn poll_recv(
@@ -121,12 +141,22 @@ impl AsyncUdpSocket for PunchSocket {
         bufs: &mut [IoSliceMut<'_>],
         meta: &mut [RecvMeta],
     ) -> Poll<io::Result<usize>> {
-        let n = ready!(self.inner.poll_recv(cx, bufs, meta))?;
-        for (buf, m) in bufs.iter().zip(meta.iter()).take(n) {
-            self.inspect(buf, m);
+        loop {
+            let n = ready!(self.inner.poll_recv(cx, bufs, meta))?;
+            #[cfg(feature = "test-hooks")]
+            let n = {
+                let kept = super::local_trial::filter_recv(bufs, meta, n);
+                if kept == 0 && n != 0 {
+                    continue;
+                }
+                kept
+            };
+            for (buf, m) in bufs.iter().zip(meta.iter()).take(n) {
+                self.inspect(buf, m);
+            }
+            // No separate read task and no changes to quinn's batches, segmentation, or other packets; quinn drops these short packets.
+            return Poll::Ready(Ok(n));
         }
-        // 不另开读任务，也不改 quinn 的批次、分段和其他包。quinn 会丢掉这些短包。
-        Poll::Ready(Ok(n))
     }
 
     fn local_addr(&self) -> io::Result<SocketAddr> {
@@ -245,6 +275,13 @@ impl Punch {
     pub fn only_to(&self, addr: Option<SocketAddr>) {
         *self.socket.only_to.lock().unwrap() = addr;
     }
+
+    /// For the loopback trial: this socket's own loopback address (only while it is still a live registered endpoint).
+    #[cfg(feature = "test-hooks")]
+    pub(super) fn trial_candidate(&self) -> Option<SocketAddr> {
+        let local = self.socket.local_addr().ok()?;
+        super::local_trial::owned_candidate(local, self.socket.owned.as_ref())
+    }
 }
 
 /// 两端各发 30 轮；发现新端口立即向它回打，控制端还会向它发起带指纹校验的 QUIC。
@@ -281,27 +318,61 @@ impl Shots<'_> {
 /// [`bind`] 的结果：交给 quinn 的 socket、打洞用的句柄、quinn 的运行时
 pub(crate) type Bound = (Arc<dyn AsyncUdpSocket>, Punch, Arc<dyn Runtime>);
 
-/// 绑定一个给 quinn 用、也能打洞的 UDP socket：双栈的；开不了双栈时按 `peer`（要连的服务器）的地址族开
-pub(crate) fn bind(peer: SocketAddr) -> io::Result<Bound> {
-    let runtime =
-        quinn::default_runtime().ok_or_else(|| io::Error::other("no async runtime found"))?;
-    let socket = crate::udp::bind((Ipv6Addr::UNSPECIFIED, 0).into(), true).or_else(|_| {
+/// Default bind: dual-stack; if dual-stack is unavailable, bind by `peer`'s (the server to connect to) address family
+fn bind_wildcard(peer: SocketAddr) -> io::Result<std::net::UdpSocket> {
+    crate::udp::bind((Ipv6Addr::UNSPECIFIED, 0).into(), true).or_else(|_| {
         let any: SocketAddr = if peer.is_ipv6() {
             (Ipv6Addr::UNSPECIFIED, 0).into()
         } else {
             (Ipv4Addr::UNSPECIFIED, 0).into()
         };
         crate::udp::bind(any, false)
-    })?;
+    })
+}
+
+/// Bind a UDP socket for quinn that can also hole-punch: dual-stack; if dual-stack is unavailable, bind by `peer`'s (the server to connect to) address family.
+/// When `local_trial` is enabled, bind only `127.0.0.1:0` and register the local endpoint port (see [`super::local_trial`]).
+pub(crate) fn bind(peer: SocketAddr) -> io::Result<Bound> {
+    let runtime =
+        quinn::default_runtime().ok_or_else(|| io::Error::other("no async runtime found"))?;
+    #[cfg(feature = "test-hooks")]
+    let trial = super::local_trial::begin_bind(peer)?;
+    #[cfg(feature = "test-hooks")]
+    let raw = if trial.is_some() {
+        crate::udp::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)), false)?
+    } else {
+        bind_wildcard(peer)?
+    };
+    #[cfg(not(feature = "test-hooks"))]
+    let raw = bind_wildcard(peer)?;
+    let wrapped = runtime.wrap_udp_socket(raw)?;
+    #[cfg(feature = "test-hooks")]
+    let owned = match trial {
+        Some(trial) => Some(trial.claim(wrapped.local_addr()?)?),
+        None => None,
+    };
+    #[cfg(feature = "test-hooks")]
+    let registered = owned.is_some();
     let socket = Arc::new(PunchSocket {
-        inner: runtime.wrap_udp_socket(socket)?,
+        inner: wrapped,
         listeners: Mutex::default(),
         observer: OnceLock::new(),
         #[cfg(feature = "test-hooks")]
         only_to: Default::default(),
+        #[cfg(feature = "test-hooks")]
+        owned,
     });
+    // Test-only: only when endpoint ownership is registered and local_delay is configured, wrap an outer receive-scheduling layer around the current PunchSocket.
+    #[cfg(feature = "test-hooks")]
+    let outer: Arc<dyn AsyncUdpSocket> = if registered {
+        super::local_delay::wrap_client(socket.clone())
+    } else {
+        socket.clone()
+    };
+    #[cfg(not(feature = "test-hooks"))]
+    let outer: Arc<dyn AsyncUdpSocket> = socket.clone();
     Ok((
-        socket.clone(),
+        outer,
         Punch {
             socket,
             relay_only: false,
@@ -314,6 +385,9 @@ pub(crate) fn bind(peer: SocketAddr) -> io::Result<Bound> {
 /// **no UDP bind**. The returned [`Punch`] carries the relay-only flag ([`Punch::is_relay_only`]): on both controller and controlled sides,
 /// direct negotiation skips candidate discovery, address observation, direct paths and hole punching, keeping only the relay's own service.
 pub(crate) fn relay_only(socket: Arc<dyn AsyncUdpSocket>) -> io::Result<Bound> {
+    // Local loopback trial allows only UDP relay; relay-only transports such as TCP 443 are always rejected (even after sealing).
+    #[cfg(feature = "test-hooks")]
+    super::local_trial::require_udp(false)?;
     let runtime =
         quinn::default_runtime().ok_or_else(|| io::Error::other("no async runtime found"))?;
     let socket = Arc::new(PunchSocket {
@@ -322,6 +396,8 @@ pub(crate) fn relay_only(socket: Arc<dyn AsyncUdpSocket>) -> io::Result<Bound> {
         observer: OnceLock::new(),
         #[cfg(feature = "test-hooks")]
         only_to: Default::default(),
+        #[cfg(feature = "test-hooks")]
+        owned: None,
     });
     Ok((
         socket.clone(),

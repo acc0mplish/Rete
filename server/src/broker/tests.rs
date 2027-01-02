@@ -25,6 +25,8 @@ use super::tokens::{ct_eq, hmac_sha256};
 use super::*;
 mod device_presence;
 mod file_boundary;
+mod local_route_probe;
+mod local_wan_probe;
 mod relay_bench;
 mod relay_session_check;
 #[cfg(feature = "test-room-replication")]
@@ -197,8 +199,13 @@ async fn start_with(db: Option<std::path::PathBuf>) -> (Arc<Broker>, LinkConfig)
     start_cfg(test_config(db)).await
 }
 
+fn loopback_test_identity(
+) -> std::result::Result<rcgen::CertifiedKey<rcgen::KeyPair>, rcgen::Error> {
+    rcgen::generate_simple_self_signed(vec!["rete".into()])
+}
+
 fn test_endpoint() -> (quinn::Endpoint, CertificateDer<'static>) {
-    let ck = rcgen::generate_simple_self_signed(vec!["rete".into()]).unwrap();
+    let ck = loopback_test_identity().unwrap();
     let cert = ck.cert.der().clone();
     let key = PrivatePkcs8KeyDer::from(ck.signing_key.serialize_der()).into();
     let endpoint = quinn::Endpoint::server(
