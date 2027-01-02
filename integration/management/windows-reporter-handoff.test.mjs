@@ -6,8 +6,17 @@ import { reporterBody } from './windows-reporter-process.mjs';
 
 const forbidden = { status: 403, code: 'forbidden' };
 
-async function expectOutcome(f, task, state, phases = []) {
-  const worker = f.worker();
+// Startup vs active budget: prewarm forks workers and waits for each child's explicit
+// first IPC 'ready' message (sent after module imports). The 90s startup/idling watchdog
+// covers those cold starts; the 10s hard watchdog only runs once start(task) begins an
+// active run.
+async function prewarm(f, count) {
+  const workers = Array.from({ length: count }, () => f.worker());
+  await Promise.all(workers.map(worker => worker.ready));
+  return workers;
+}
+
+async function expectOutcome(f, task, state, phases = [], worker = f.worker()) {
   assert.deepEqual(await f.drive(worker, task), { result: { state }, phases });
   assert.deepEqual(await worker.closed, { code: 0, signal: null });
 }
@@ -20,25 +29,26 @@ test('logout and SIGTERM fence local completion while registry receipts survive 
   const initial = {
     binding, candidate: firstTray, revision: f.setOwner(binding, null, firstTray), sequence: 1,
   };
+  // Cold starts for the first, second, and three standby processes happen before the
+  // first watch/task so they cannot consume the active run's 10s hard watchdog.
+  const [first, firstStandby, loginStandby, second, finalStandby] = await prewarm(f, 5);
   const firstOperation = f.startWatch();
-  const first = f.worker();
   const { body: firstBody } = await f.drive(first, initial);
   assert.deepEqual(f.report(firstFingerprint, firstBody), { accepted: true });
   const loggedOut = f.setOwner(binding, initial.revision, null);
-  await expectOutcome(f, { ...initial, sequence: 2 }, 'standby');
+  await expectOutcome(f, { ...initial, sequence: 2 }, 'standby', [], firstStandby);
   assertReceipt(f, binding, firstOperation, 1);
 
   const secondTray = candidate('tray');
   const login = f.setOwner(binding, loggedOut, secondTray);
-  await expectOutcome(f, { ...initial, revision: login, sequence: 2 }, 'standby');
+  await expectOutcome(f, { ...initial, revision: login, sequence: 2 }, 'standby', [], loginStandby);
   const secondOperation = f.startWatch();
-  const second = f.worker();
   assert.notEqual(first.pid, second.pid);
   const session = { binding, candidate: secondTray, revision: login, sequence: 2 };
   const { body: secondBody } = await f.drive(second, session);
   await finishReporter(first, 'superseded');
   // The old process's release must leave the new process's run slot held.
-  await expectOutcome(f, { ...session, sequence: 3 }, 'standby');
+  await expectOutcome(f, { ...session, sequence: 3 }, 'standby', [], finalStandby);
   assert.deepEqual(f.report(firstFingerprint, secondBody), { accepted: true });
   assert.equal(second.stop('SIGTERM'), true);
   assert.deepEqual(await second.closed, { code: null, signal: 'SIGTERM' });
