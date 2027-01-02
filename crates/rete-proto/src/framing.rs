@@ -492,7 +492,7 @@ mod tests {
     #[test]
     fn control_datagrams_roundtrip() {
         for m in [
-            ControllerDatagram::Ping { t: 1 << 40 },
+            ControllerDatagram::Ping { t: 1 << 40, pacing: None },
             ControllerDatagram::Ack {
                 seq: 9,
                 arrived: 77,
@@ -510,7 +510,7 @@ mod tests {
             };
             assert_eq!(back, m);
         }
-        for m in [HostDatagram::Pong { t: 5 }, HostDatagram::Probe { t: 6 }] {
+        for m in [HostDatagram::Pong { t: 5, pacing: None }, HostDatagram::Probe { t: 6 }] {
             assert!(matches!(decode::<HostDatagram>(&to_vec(&m)), Ok(Decoded::Msg(p)) if p == m));
         }
         #[derive(minicbor::Encode)]

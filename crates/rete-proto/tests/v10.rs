@@ -365,9 +365,9 @@ fn screen_annotations() {
 
 #[test]
 fn session_messages_layout() {
-    golden(HostDatagram::Pong { t: 99 }, "8200811863");
+    golden(HostDatagram::Pong { t: 99, pacing: None }, "8200811863");
     golden(HostDatagram::Probe { t: 7 }, "82018107");
-    golden(ControllerDatagram::Ping { t: 5 }, "82008105");
+    golden(ControllerDatagram::Ping { t: 5, pacing: None }, "82008105");
     golden(ControllerDatagram::Echo { t: 7 }, "82028107");
     golden(
         ControllerDatagram::Ack {

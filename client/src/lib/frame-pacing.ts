@@ -345,6 +345,26 @@ export class FramePacingWindow {
     };
   }
 
+  // Clears every accumulated pacing observation and admission sequence for a
+  // new host pipeline epoch, keeping the local generation, clock, and
+  // visibility state.
+  resetForHostEpoch(atMs: number, generation: number): void {
+    if (generation !== this.generation || this.generation === null) return;
+    if (!Number.isFinite(atMs) || atMs < 0 || atMs < this.clockMs) return;
+    this.evidenceExpiresAt = null;
+    this.lastActivitySequence = null;
+    this.lastFrameSequencePresent = null;
+    this.lastFrameSequenceReceive = null;
+    this.presentation.reset();
+    this.reception.reset();
+    if (atMs > this.clockMs) this.clockMs = atMs;
+    const hiddenState = this.visibilityState;
+    if (hiddenState === "background" || hiddenState === "reconnecting") {
+      this.presentation.configure(atMs, hiddenState, null);
+      this.reception.configure(atMs, hiddenState, null);
+    }
+  }
+
   private advance(atMs: number): void {
     if (this.generation !== null && this.evidenceExpiresAt !== null && atMs >= this.evidenceExpiresAt) {
       this.expireAt(this.evidenceExpiresAt);
@@ -357,5 +377,219 @@ export class FramePacingWindow {
     if (deadlineMs > this.clockMs) this.clockMs = deadlineMs;
     this.presentation.configure(deadlineMs, "unknown", null);
     this.reception.configure(deadlineMs, "unknown", null);
+  }
+}
+
+export type FramePacingPulseEvidence = {
+  version: 1;
+  epoch: number;
+  sequence: number;
+  firstSeq: number;
+  mode: "active" | "idle" | "unknown";
+  appliedFps: number | null;
+  remainingMs: number;
+};
+
+export type FramePacingReceiverSnapshot = {
+  generation: number | null;
+  presentation: FramePacingSnapshot;
+  reception: FramePacingSnapshot;
+};
+
+const U32_MAX = 0xffff_ffff;
+const U32_HALF = 0x8000_0000;
+
+function isU32(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= U32_MAX;
+}
+
+function isPositiveU32(value: unknown): value is number {
+  return isU32(value) && value >= 1;
+}
+
+function isIntInRange(value: unknown, min: number, max: number): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= min && value <= max;
+}
+
+// Admissions from the remote primary pipeline are validated against the host
+// epoch, heartbeat sequence, frame boundary, and applied FPS before reaching
+// the local FramePacingWindow. Wire frame sequences are converted to local
+// positive, strictly increasing, per-source counters.
+export class FramePacingReceiver {
+  private readonly window: FramePacingWindow;
+  private localEpoch: number | null;
+  private clockMs: number;
+  private visibilityState: FramePacingWindowVisibility;
+  private hostEpoch: number | null;
+  private epochFirstSeq: number | null;
+  private epochAppliedFps: number | null;
+  private lastHeartbeatSequence: number | null;
+  private lastPresentWireSeq: number | null;
+  private lastReceiveWireSeq: number | null;
+  private nextPresentSequence: number;
+  private nextReceiveSequence: number;
+
+  constructor(capacity: number = 600) {
+    this.window = new FramePacingWindow(capacity);
+    this.localEpoch = null;
+    this.clockMs = 0;
+    this.visibilityState = "visible";
+    this.hostEpoch = null;
+    this.epochFirstSeq = null;
+    this.epochAppliedFps = null;
+    this.lastHeartbeatSequence = null;
+    this.lastPresentWireSeq = null;
+    this.lastReceiveWireSeq = null;
+    this.nextPresentSequence = 1;
+    this.nextReceiveSequence = 1;
+  }
+
+  begin(atMs: number, localEpoch: number): void {
+    if (!Number.isFinite(atMs) || atMs < 0 || atMs < this.clockMs) return;
+    if (!Number.isSafeInteger(localEpoch) || localEpoch <= 0) return;
+    if (this.localEpoch !== null && localEpoch <= this.localEpoch) return;
+    this.window.begin(atMs, localEpoch);
+    this.localEpoch = localEpoch;
+    this.clockMs = atMs;
+    this.visibilityState = "visible";
+    this.hostEpoch = null;
+    this.epochFirstSeq = null;
+    this.epochAppliedFps = null;
+    this.lastHeartbeatSequence = null;
+    this.lastPresentWireSeq = null;
+    this.lastReceiveWireSeq = null;
+    this.nextPresentSequence = 1;
+    this.nextReceiveSequence = 1;
+  }
+
+  visibility(atMs: number, localEpoch: number, state: FramePacingWindowVisibility): void {
+    const currentLocalEpoch = this.localEpoch;
+    if (currentLocalEpoch === null || localEpoch !== currentLocalEpoch) return;
+    if (state !== "visible" && state !== "background" && state !== "reconnecting") return;
+    if (!Number.isFinite(atMs) || atMs < 0 || atMs < this.clockMs) return;
+    if (this.visibilityState === "reconnecting") {
+      // Reconnecting is only cleared by a new local epoch.
+      this.window.snapshot(atMs);
+      this.clockMs = atMs;
+      return;
+    }
+    this.window.visibility(atMs, currentLocalEpoch, state);
+    this.visibilityState = state;
+    this.clockMs = atMs;
+  }
+
+  pulse(atMs: number, localEpoch: number, evidence: FramePacingPulseEvidence, ageMs: number): void {
+    const currentLocalEpoch = this.localEpoch;
+    if (currentLocalEpoch === null || localEpoch !== currentLocalEpoch) return;
+    if (!Number.isFinite(atMs) || atMs < 0 || atMs < this.clockMs) return;
+    if (typeof ageMs !== "number" || !Number.isFinite(ageMs) || ageMs < 0) return;
+    const raw: unknown = evidence;
+    if (raw === null || typeof raw !== "object") return;
+    const fields = raw as Record<string, unknown>;
+    const version = fields["version"];
+    const epoch = fields["epoch"];
+    const sequence = fields["sequence"];
+    const firstSeq = fields["firstSeq"];
+    const mode = fields["mode"];
+    const appliedFps = fields["appliedFps"];
+    const remainingMs = fields["remainingMs"];
+    if (version !== 1) return;
+    if (!isPositiveU32(epoch) || !isPositiveU32(sequence) || !isU32(firstSeq)) return;
+    if (mode !== "active" && mode !== "idle" && mode !== "unknown") return;
+    if (mode === "unknown") {
+      if (appliedFps !== null) return;
+    } else if (!isIntInRange(appliedFps, 1, 120)) {
+      return;
+    }
+    if (!isIntInRange(remainingMs, 1, 5000)) return;
+    const numericFps: number | null = mode === "unknown" ? null : (appliedFps as number);
+
+    const currentEpoch = this.hostEpoch;
+    let newEpoch = false;
+    if (currentEpoch === null || epoch > currentEpoch) {
+      newEpoch = true;
+    } else if (epoch < currentEpoch) {
+      return;
+    } else {
+      if (this.lastHeartbeatSequence !== null && sequence <= this.lastHeartbeatSequence) return;
+      if (firstSeq !== this.epochFirstSeq) return;
+      if (numericFps !== null && this.epochAppliedFps !== null && numericFps !== this.epochAppliedFps) return;
+    }
+
+    const ttl = remainingMs - ageMs;
+    const usableTtl = ttl > 0 && Number.isFinite(atMs + ttl);
+
+    if (newEpoch) {
+      this.hostEpoch = epoch;
+      this.epochFirstSeq = firstSeq;
+      this.epochAppliedFps = numericFps;
+      this.lastHeartbeatSequence = sequence;
+      this.lastPresentWireSeq = null;
+      this.lastReceiveWireSeq = null;
+      this.nextPresentSequence = 1;
+      this.nextReceiveSequence = 1;
+      this.window.resetForHostEpoch(atMs, currentLocalEpoch);
+      if (usableTtl) {
+        this.window.activity(atMs, currentLocalEpoch, {
+          sequence,
+          mode,
+          appliedFps: numericFps,
+          validForMs: ttl,
+        });
+      }
+      this.clockMs = atMs;
+      return;
+    }
+
+    this.lastHeartbeatSequence = sequence;
+    if (numericFps !== null && this.epochAppliedFps === null) {
+      this.epochAppliedFps = numericFps;
+    }
+    if (usableTtl) {
+      this.window.activity(atMs, currentLocalEpoch, {
+        sequence,
+        mode,
+        appliedFps: numericFps,
+        validForMs: ttl,
+      });
+    } else {
+      this.window.snapshot(atMs);
+    }
+    this.clockMs = atMs;
+  }
+
+  frame(atMs: number, localEpoch: number, source: FramePacingSource, stream: number, wireSeq: number): void {
+    const currentLocalEpoch = this.localEpoch;
+    if (currentLocalEpoch === null || localEpoch !== currentLocalEpoch) return;
+    if (!Number.isFinite(atMs) || atMs < 0 || atMs < this.clockMs) return;
+    if (source !== "present-callback" && source !== "receive") return;
+    if (stream !== 0) return;
+    if (!isU32(wireSeq)) return;
+    const firstSeq = this.epochFirstSeq;
+    if (this.hostEpoch === null || firstSeq === null) return;
+    if (((wireSeq - firstSeq) >>> 0) >= U32_HALF) return;
+    const lastWireSeq = source === "present-callback" ? this.lastPresentWireSeq : this.lastReceiveWireSeq;
+    if (lastWireSeq !== null) {
+      const distance = (wireSeq - lastWireSeq) >>> 0;
+      if (distance === 0 || distance >= U32_HALF) return;
+    }
+    const localSequence = source === "present-callback" ? this.nextPresentSequence : this.nextReceiveSequence;
+    this.window.frame(atMs, currentLocalEpoch, source, 0, localSequence);
+    if (source === "present-callback") {
+      this.nextPresentSequence = localSequence + 1;
+      this.lastPresentWireSeq = wireSeq;
+    } else {
+      this.nextReceiveSequence = localSequence + 1;
+      this.lastReceiveWireSeq = wireSeq;
+    }
+    this.clockMs = atMs;
+  }
+
+  snapshot(atMs: number): FramePacingReceiverSnapshot {
+    if (Number.isFinite(atMs) && atMs >= 0 && atMs >= this.clockMs) {
+      this.clockMs = atMs;
+      return this.window.snapshot(atMs);
+    }
+    return this.window.snapshot(this.clockMs);
   }
 }

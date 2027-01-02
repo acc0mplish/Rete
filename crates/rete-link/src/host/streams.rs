@@ -248,7 +248,7 @@ impl Express {
     pub(crate) fn datagram(&self, m: ControllerDatagram) {
         self.heard();
         match m {
-            ControllerDatagram::Ping { t } => (self.pong)(t),
+            ControllerDatagram::Ping { t, .. } => (self.pong)(t),
             // 没有这一路：不管
             ControllerDatagram::Ack { stream, .. }
             | ControllerDatagram::Lost { stream, .. }
@@ -560,8 +560,8 @@ impl HostStreams {
         let (confirm_tx, confirm_rx) = oneshot::channel();
         let datagrams = DatagramSender::new(session_id, paths.clone(), secured.datagrams.sealer);
         let pong = datagrams.clone();
-        let express =
-            Express::new(move |t| pong.send(&HostDatagram::Pong { t })).with_frames(frames);
+        let express = Express::new(move |t| pong.send(&HostDatagram::Pong { t, pacing: None }))
+            .with_frames(frames);
         if let Some(enforcement) = gate.enforcement() {
             express.set_exclusive_arbiter(enforcement.exclusive_arbiter());
         }
@@ -770,7 +770,7 @@ async fn read_all(r: Readers) -> Result<()> {
                 continue;
             };
             match m {
-                ControllerDatagram::Ping { t } => {
+                ControllerDatagram::Ping { t, .. } => {
                     clock.lock().unwrap().stale(t, Instant::now());
                 }
                 // 没有直连时没人收（也不会有回声），丢掉就是了
@@ -1176,7 +1176,7 @@ mod tests {
 
         tokio::time::advance(Duration::from_secs(10)).await;
         assert_eq!(incoming.silent_for(), Duration::from_secs(10));
-        express.datagram(ControllerDatagram::Ping { t: 5 });
+        express.datagram(ControllerDatagram::Ping { t: 5, pacing: None });
         assert_eq!(incoming.silent_for(), Duration::ZERO);
         assert_eq!(*pongs.lock().unwrap(), [5]);
 

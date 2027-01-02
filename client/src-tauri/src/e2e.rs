@@ -303,7 +303,7 @@ async fn e2e_roundtrip() {
     while started.elapsed() < Duration::from_secs(if sharing { 8 } else { 190 }) {
         if last_ping.elapsed() > Duration::from_millis(500) {
             last_ping = Instant::now();
-            datagrams.send(&ControllerDatagram::Ping { t: 1 });
+            datagrams.send(&ControllerDatagram::Ping { t: 1, pacing: None });
         }
         if !wayland && !clip_written && started.elapsed() > Duration::from_secs(1) {
             let now = crate::clipboard::get_text().unwrap_or_default();
@@ -657,7 +657,7 @@ async fn e2e_multi_display() {
     while started.elapsed() < Duration::from_secs(12) {
         if last_ping.elapsed() > Duration::from_millis(500) {
             last_ping = Instant::now();
-            datagrams.send(&ControllerDatagram::Ping { t: 1 });
+            datagrams.send(&ControllerDatagram::Ping { t: 1, pacing: None });
         }
         // Hello 之后看前两个显示器；4 秒之后改回只看第二个
         if asked == 1 && displays.len() >= 2 && step_at.elapsed() > Duration::from_secs(4) {
@@ -952,7 +952,7 @@ async fn e2e_mic() {
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         assert!(Instant::now() < deadline, "等待虚拟麦克风就绪超时");
-        datagrams.send(&ControllerDatagram::Ping { t: 1 });
+        datagrams.send(&ControllerDatagram::Ping { t: 1, pacing: None });
         let Ok(Ok(FromHost::Control(HostMsg::Mic { state, detail }))) =
             tokio::time::timeout(Duration::from_millis(500), recv.recv()).await
         else {
@@ -1018,7 +1018,7 @@ async fn e2e_mic() {
     let (mut states, mut recorded) = (Vec::new(), Vec::new());
     let end = Instant::now() + Duration::from_millis(3_300);
     while Instant::now() < end {
-        datagrams.send(&ControllerDatagram::Ping { t: 1 });
+        datagrams.send(&ControllerDatagram::Ping { t: 1, pacing: None });
         rec.read(&mut recorded).unwrap();
         // 录音的缓冲只有 200 ms：每 20 ms 回来读一次
         let slice = Instant::now() + Duration::from_millis(20);
