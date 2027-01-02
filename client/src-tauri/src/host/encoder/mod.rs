@@ -17,6 +17,12 @@
 //! * **CPU 回退**：软件编码、Linux（X11 采集在内存里，转换 NV12 后交给 GStreamer 硬件编码器）或显卡不支持零拷贝时，
 //!   读出 BGRA，按需缩放并转换成 YUV 4:2:0（真彩模式直接转 4:4:4）。
 
+#[cfg(all(test, windows))]
+pub(crate) mod gpu_events;
+#[cfg(all(test, windows))]
+mod gpu_probe;
+#[cfg(all(test, windows))]
+mod gpu_assertions;
 #[cfg(any(windows, target_os = "linux"))]
 mod av1;
 #[cfg(any(windows, target_os = "linux"))]
@@ -513,6 +519,8 @@ impl Encoder {
                 (w, h),
                 &mut self.resizers,
             )?;
+            #[cfg(all(test, windows))]
+            gpu_events::cpu_resize();
             &self.scaled
         };
         self.inner.encode(bgra, force_key)

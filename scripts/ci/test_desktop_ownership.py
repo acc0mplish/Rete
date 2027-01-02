@@ -26,6 +26,7 @@ SHARED_LIBRARY_SOURCES = {
 SHARED_SOURCES = EXECUTABLE_SOURCES | SHARED_LIBRARY_SOURCES
 UI_RESIDUAL = DESKTOP + "window_size.rs"
 UI_STATUS_SIBLING = DESKTOP + "status/extra_ui.rs"
+UI_SESSION_TOOLS = DESKTOP + "session_tools.rs"
 
 
 class DesktopOwnershipTests(unittest.TestCase):
@@ -54,11 +55,13 @@ class DesktopOwnershipTests(unittest.TestCase):
         self.assertRegex(readiness, r"(?m)^pub\s+fn\s+dispatch\s*\(")
         self.assertRegex(library, r"(?m)^pub\s+mod\s+status\s*;")
         self.assertRegex(status, r"(?m)^mod\s+lock_on_end\s*;")
-        self.assertRegex(
-            library,
-            r'(?m)^#\s*\[\s*cfg\s*\(\s*not\s*\(\s*feature\s*=\s*"profile-agent"'
-            r'\s*\)\s*\)\s*\]\s*^mod\s+window_size\s*;',
-        )
+        for module in ("window_size", "session_tools"):
+            with self.subTest(module=module):
+                self.assertRegex(
+                    library,
+                    r'(?m)^#\s*\[\s*cfg\s*\(\s*not\s*\(\s*feature\s*=\s*"profile-agent"'
+                    r'\s*\)\s*\)\s*\]\s*^mod\s+' + module + r'\s*;',
+                )
 
     def test_generated_manifest_declares_concrete_shared_paths(self):
         for module_id, role in ((UI_SHELL, "local"), (HOST, "host"), (HOST, "agent")):
@@ -78,7 +81,14 @@ class DesktopOwnershipTests(unittest.TestCase):
         self.assertIn(UI_SHELL, self.cell["excluded_modules"])
         shared_owners = {path: {HOST, UI_SHELL} for path in SHARED_SOURCES}
 
-        for residual in (None, UI_RESIDUAL, UI_STATUS_SIBLING):
+        if (ROOT / UI_SESSION_TOOLS).is_file():
+            self.assertFalse(self.declared.get(UI_SESSION_TOOLS, set()) & {HOST})
+            self.assertEqual(
+                collector.compiled_declaration_owners({UI_SESSION_TOOLS}, self.declared),
+                {DESKTOP: {UI_SHELL}},
+            )
+
+        for residual in (None, UI_RESIDUAL, UI_STATUS_SIBLING, UI_SESSION_TOOLS):
             with self.subTest(residual=residual):
                 sources = SHARED_SOURCES
                 expected_owners = shared_owners

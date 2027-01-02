@@ -29,6 +29,10 @@ use crate::host::capture::{
     D3dSource, GpuFrame, Rotation, adapter_luid, create_device, hardware_adapters,
 };
 
+#[cfg(test)]
+#[path = "gpu_hardware.rs"]
+mod gpu_hardware;
+
 fn subtype(c: Codec) -> GUID {
     match c {
         // 不认识的格式不会走到这里：Encoder::new 只用认识的格式
@@ -307,6 +311,9 @@ pub(crate) struct GpuInput {
     manager: IMFDXGIDeviceManager,
     blit: VideoBlit,
     targets: Vec<(ID3D11Texture2D, ID3D11VideoProcessorOutputView)>,
+    /// Test-only descriptor dimensions captured once per target at initialization, aligned with `targets`.
+    #[cfg(test)]
+    descs: Vec<(u32, u32)>,
     next: usize,
 }
 
@@ -541,10 +548,26 @@ impl GpuInput {
             manager
                 .ResetDevice(g.d3d().device(), token)
                 .context("IMFDXGIDeviceManager::ResetDevice")?;
+            #[cfg(test)]
+            let descs = targets
+                .iter()
+                .map(|(tex, _)| {
+                    let mut desc = D3D11_TEXTURE2D_DESC::default();
+                    let _ = tex.GetDesc(&mut desc);
+                    if desc.Format == DXGI_FORMAT_NV12 {
+                        (desc.Width, desc.Height)
+                    } else {
+                        // Record 0x0 so the NV12 verdict fails closed on any unexpected format.
+                        (0, 0)
+                    }
+                })
+                .collect();
             Ok(Self {
                 manager,
                 blit,
                 targets,
+                #[cfg(test)]
+                descs,
                 next: 0,
             })
         }
@@ -1016,6 +1039,8 @@ impl MfEncoder {
             );
             buf.Unlock()?;
             r.map_err(|e| anyhow!("color conversion failed: {e:?}"))?;
+            #[cfg(test)]
+            super::gpu_events::cpu_nv12(w, h);
             buf.SetCurrentLength(len as u32)?;
             self.sample(&buf)
         }
@@ -1023,6 +1048,8 @@ impl MfEncoder {
 
     /// 交给编码器一帧，等它编完
     fn submit(&mut self, sample: IMFSample, force_key: bool) -> Result<Option<EncodedFrame>> {
+        #[cfg(test)]
+        gpu_hardware::note_input(&sample);
         let frame = self.process_sample(sample, force_key)?;
         if force_key && self.info.codec == Codec::AV1 {
             return av1_keyframe(frame).map(Some);
@@ -1127,6 +1154,8 @@ impl MfEncoder {
     }
 
     unsafe fn read_sample(&mut self, sample: &IMFSample) -> Result<EncodedFrame> {
+        #[cfg(test)]
+        gpu_hardware::note_output(sample, &self.transform, self.info.width, self.info.height);
         unsafe {
             let buf = sample.ConvertToContiguousBuffer()?;
             let mut ptr = std::ptr::null_mut();
@@ -1218,7 +1247,15 @@ impl VideoEncoder for MfEncoder {
             .gpu
             .as_mut()
             .ok_or_else(|| anyhow!("this encoder takes frames in memory"))?;
+        // Capture test-only descriptor dimensions for the slot `convert` will select, before converting.
+        #[cfg(test)]
+        let dims = input.descs.get(input.next).copied().unwrap_or((0, 0));
         let tex = input.convert(frame)?;
+        #[cfg(test)]
+        {
+            let (width, height) = dims;
+            super::gpu_events::gpu_nv12(width, height);
+        }
         let sample = self.texture_input(&tex)?;
         self.submit(sample, force_key)
     }

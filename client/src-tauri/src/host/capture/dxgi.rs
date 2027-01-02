@@ -260,10 +260,14 @@ impl GpuFrame {
         };
         unsafe {
             src.ctx.CopyResource(&tex, &self.texture);
+            #[cfg(test)]
+            crate::host::encoder::gpu_events::gpu_copy(w, h);
             let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
             src.ctx
                 .Map(&tex, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
                 .context("Map")?;
+            #[cfg(test)]
+            crate::host::encoder::gpu_events::raw_readback(w, h, mapped.RowPitch);
             copy_mapped(&mapped, w, h, self.rotation, out);
             src.ctx.Unmap(&tex, 0);
         }
