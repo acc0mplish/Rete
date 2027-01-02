@@ -1018,3 +1018,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod subscription_tests;
