@@ -1,8 +1,10 @@
 import { validFeatureQuery } from './features.mjs'
 import { validPolicyObservation } from './policy-observation.mjs'
 import { validPreflight } from './preflight.mjs'
+import { reconcileReportWatch } from './report-watch.mjs'
 import { requireReportWrite } from './report-write.mjs'
 import { fail, validDesktopBuild, validateReport } from './validation.mjs'
+import { createWatchEvidenceRestorer, reconcileWatchEvidence } from './watch-evidence.mjs'
 
 const historyLimit = 20
 const policyModules = ['terminal', 'clipboard.text-image']
@@ -128,7 +130,7 @@ export function verifyLatestPreflightReport(latest, preflight, { sequence, recei
   }
 }
 
-function createHistoryWriter(db) {
+function createHistoryWriter(db, beforePrune) {
   const insert = db.prepare(`
     INSERT INTO report_history (
       binding, sequence, received_at, os, version, feature_modules, policy_observation, desktop_build,
@@ -152,12 +154,13 @@ function createHistoryWriter(db) {
       binding, sequence, receivedAt, os, version, featureModules, policyObservation, storedDesktopBuild,
       storedPreflight, preflightOrigin,
     ))
+    if (beforePrune) beforePrune(binding)
     prune.run(binding, binding, historyLimit - 1)
     if (overflow.get(binding, historyLimit)) throw new Error('Report history limit exceeded')
   }
 }
 
-export function reconcileReports(db) {
+export function reconcileReportHistory(db) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS report_history (
       binding TEXT NOT NULL,
@@ -201,7 +204,9 @@ export function reconcileReports(db) {
       UPDATE report_history SET preflight_origin = 'legacy';
     `)
   }
+}
 
+export function restoreReportHistory(db) {
   // Installation reconciliation clears observations whose previous assignment cannot be verified.
   const latest = db.prepare(`
     SELECT i.id, i.generation, i.sequence, i.received_at, i.os, i.version, a.binding
@@ -226,8 +231,53 @@ export function reconcileReports(db) {
   }
 }
 
+function isMissingTable(error) {
+  if (!error || typeof error !== 'object' || typeof error.message !== 'string' ||
+      !error.message.includes('no such table')) return false
+  if (typeof error.errcode === 'number') return true
+  return typeof error.code === 'string' &&
+    (error.code.startsWith('ERR_SQLITE') || error.code.startsWith('SQLITE'))
+}
+
+function reconcileOptional(db, reconcile) {
+  try {
+    reconcile(db)
+  } catch (error) {
+    if (!isMissingTable(error)) throw error
+  }
+}
+
+function reportsTransaction(db, operation) {
+  if (db.isTransaction) return operation()
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    const result = operation()
+    db.exec('COMMIT')
+    return result
+  } catch (error) {
+    if (db.isTransaction) {
+      try { db.exec('ROLLBACK') } catch {}
+    }
+    throw error
+  }
+}
+
+export function reconcileReports(db, beforeRestore) {
+  reportsTransaction(db, () => {
+    reconcileReportHistory(db)
+    // Watch evidence restoration depends on history rows that the latest-report
+    // restore below could prune, so run it first. Older schemas may lack the
+    // optional watch tables entirely.
+    reconcileOptional(db, reconcileReportWatch)
+    reconcileOptional(db, reconcileWatchEvidence)
+    if (typeof beforeRestore === 'function') beforeRestore()
+    restoreReportHistory(db)
+  })
+}
+
 export function createReports(db) {
-  const write = createHistoryWriter(db)
+  const restoreWatchEvidence = createWatchEvidenceRestorer(db)
+  const write = createHistoryWriter(db, binding => restoreWatchEvidence.restoreBinding(binding))
   const binding = db.prepare('SELECT binding FROM assignment WHERE id = ? AND site = ? AND generation = ?')
   const recent = db.prepare(`
     SELECT h.sequence, h.received_at AS receivedAt, h.os, h.version,

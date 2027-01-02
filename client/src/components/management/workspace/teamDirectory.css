@@ -60,6 +60,12 @@
   letter-spacing: -0.01em;
 }
 
+.team-directory__title:focus {
+  outline: 2px solid var(--td-accent);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+
 .team-directory__description {
   max-width: 72ch;
   margin: 0;
@@ -94,6 +100,12 @@
   background: var(--td-danger-soft);
   border: 1px solid color-mix(in srgb, var(--td-danger) 28%, var(--td-border));
   border-radius: var(--td-radius-sm);
+}
+
+.team-directory__state-copy {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
 }
 
 .team-directory__state-panel p {
@@ -495,6 +507,16 @@
     padding: 16px;
   }
 
+  .team-directory__button {
+    min-height: 2.75rem;
+    padding: 10px 16px;
+  }
+
+  .team-directory__button--small {
+    min-height: 2.5rem;
+    padding: 8px 14px;
+  }
+
   .team-directory__row {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -520,5 +542,87 @@
   .team-directory__row,
   .team-directory__button {
     transition: none;
+  }
+}
+
+/* Redesign console: resolve team directory tokens from the console palette. */
+.rc-page .team-directory {
+  --td-bg: var(--rp-panel);
+  --td-surface-muted: var(--rp-panel-raised);
+  --td-border: var(--rp-line);
+  --td-border-strong: var(--rp-line-strong);
+  --td-text: var(--rp-text);
+  --td-text-muted: var(--rp-muted);
+  --td-accent: var(--rp-blue);
+  --td-accent-strong: color-mix(in srgb, var(--rp-blue) 88%, var(--rp-panel));
+  --td-accent-soft: color-mix(in srgb, var(--rp-blue) 14%, var(--rp-panel));
+  --td-danger: var(--rp-red);
+  --td-danger-strong: var(--rp-red);
+  --td-danger-soft: color-mix(in srgb, var(--rp-red) 14%, var(--rp-panel));
+  --td-success: var(--rp-green);
+  --td-success-soft: color-mix(in srgb, var(--rp-green) 14%, var(--rp-panel));
+  --td-warning-soft: color-mix(in srgb, var(--rp-amber) 14%, var(--rp-panel));
+  --td-warning-border: color-mix(in srgb, var(--rp-amber) 45%, var(--rp-panel));
+  --td-shadow: none;
+
+  background: var(--rp-panel);
+  border-color: var(--rp-line);
+  color: var(--rp-text);
+  box-shadow: none;
+}
+
+.rc-page .team-directory__eyebrow {
+  color: var(--rp-blue-ink, var(--td-accent));
+}
+
+.rc-page .team-directory__row:hover {
+  border-color: var(--rp-line-strong);
+  box-shadow: none;
+}
+
+.rc-page .team-directory__button--primary {
+  color: var(--rp-accent-contrast, #fff);
+}
+
+.rc-page .team-directory__button--danger {
+  color: var(--rp-danger-contrast, #ffffff);
+}
+
+.rc-page .team-directory__button:focus-visible {
+  outline: 2px solid var(--rp-blue);
+  outline-offset: 2px;
+}
+
+.rc-page .team-directory__button--danger-quiet:focus-visible {
+  outline-color: var(--rp-red);
+}
+
+@media (max-width: 380px) {
+  .rc-page .team-directory {
+    gap: 14px;
+    padding: 12px;
+  }
+
+  .rc-page .team-directory__audit-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .rc-page .team-directory__audit-time {
+    grid-column: auto;
+  }
+
+  .rc-page .team-directory__id,
+  .rc-page .team-directory__audit-id {
+    overflow: visible;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .rc-page .team-directory__confirm-actions {
+    justify-content: stretch;
+  }
+
+  .rc-page .team-directory__confirm-actions .team-directory__button {
+    flex: 1 1 100%;
   }
 }

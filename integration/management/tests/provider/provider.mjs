@@ -4,9 +4,13 @@ import { createServer } from 'node:https';
 import { basename } from 'node:path';
 import { adminMfaClaims } from './amr.mjs';
 
-const issuer = 'https://localhost:9445';
+const standardIssuer = 'https://localhost:9445';
+const consoleIssuer = 'https://localhost:30449';
+const consoleRedirectUri = 'https://console.localhost:30443/auth/callback';
 const discoveryPath = '/.well-known/openid-configuration';
 const standardSubjects = ['u1', 'u2', 'outsider'];
+const consoleSubjects = ['u1', 'u2', 'u3', 'outsider'];
+const consoleMfaSubjects = new Set(['u1', 'u3']);
 const scaleSubjects = Array.from({ length: 20 }, (_, index) =>
   `scale-operator-${String(index + 1).padStart(2, '0')}`);
 const flowLifetime = 5 * 60_000;
@@ -95,7 +99,11 @@ ${buttons}
 }
 
 function createProvider(config, tls) {
-  const subjects = config.enableScaleSubjects === true ? scaleSubjects : standardSubjects;
+  const fixture = config.testConsoleFixture === true;
+  const providerIssuer = fixture ? consoleIssuer : standardIssuer;
+  const providerHost = fixture ? 'localhost:30449' : 'localhost:9445';
+  const subjects = fixture ? consoleSubjects
+    : config.enableScaleSubjects === true ? scaleSubjects : standardSubjects;
   const consoleOrigin = new URL(config.redirectUri).origin;
   const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
   const kid = randomId();
@@ -103,10 +111,10 @@ function createProvider(config, tls) {
   const flows = new Map();
   const codes = new Map();
   const discovery = {
-    issuer,
-    authorization_endpoint: issuer + '/authorize',
-    token_endpoint: issuer + '/token',
-    jwks_uri: issuer + '/jwks',
+    issuer: providerIssuer,
+    authorization_endpoint: providerIssuer + '/authorize',
+    token_endpoint: providerIssuer + '/token',
+    jwks_uri: providerIssuer + '/jwks',
     response_types_supported: ['code'],
     grant_types_supported: ['authorization_code'],
     subject_types_supported: ['public'],
@@ -134,13 +142,16 @@ function createProvider(config, tls) {
   }
 
   async function selectAccount(request, response) {
-    if (request.headers.origin !== issuer) return error(response, 400, 'invalid_request');
+    if (request.headers.origin !== providerIssuer) return error(response, 400, 'invalid_request');
     const form = await readForm(request);
     const subject = form?.get('subject');
     if (!subjects.includes(subject)) return error(response, 400, 'invalid_request');
     const flow = take(flows, form.get('flow'));
     if (!flow) return error(response, 400, 'invalid_request');
-    const code = remember(codes, { nonce: flow.nonce, challenge: flow.challenge, subject }, codeLifetime);
+    const authTime = Math.floor(Date.now() / 1000);
+    const code = remember(codes, {
+      nonce: flow.nonce, challenge: flow.challenge, subject, authTime,
+    }, codeLifetime);
     if (!code) return error(response, 503, 'temporarily_unavailable');
     const callback = new URL(config.redirectUri);
     callback.searchParams.set('code', code);
@@ -169,10 +180,15 @@ function createProvider(config, tls) {
     }
 
     const now = Math.floor(Date.now() / 1000);
+    const fixtureClaims = fixture && consoleMfaSubjects.has(grant.subject) &&
+      Number.isSafeInteger(grant.authTime)
+      ? { amr: ['pwd', 'mfa'], auth_time: grant.authTime }
+      : {};
     const claims = {
-      iss: issuer, sub: grant.subject, aud: config.clientId,
+      iss: providerIssuer, sub: grant.subject, aud: config.clientId,
       iat: now, exp: now + 300, nonce: grant.nonce,
       ...adminMfaClaims(config.testAdminMfa, grant.subject),
+      ...fixtureClaims,
     };
     const payload = `${encode({ alg: 'RS256', kid, typ: 'JWT' })}.${encode(claims)}`;
     const signature = sign('RSA-SHA256', Buffer.from(payload), privateKey).toString('base64url');
@@ -188,12 +204,12 @@ function createProvider(config, tls) {
     response.setHeader('x-content-type-options', 'nosniff');
     response.setHeader('content-security-policy',
       `default-src 'none'; form-action 'self' ${consoleOrigin}; frame-ancestors 'none'; base-uri 'none'`);
-    if (request.headers.host !== 'localhost:9445' || !request.url?.startsWith('/') ||
+    if (request.headers.host !== providerHost || !request.url?.startsWith('/') ||
         request.url.startsWith('//')) {
       return error(response, 400, 'invalid_request');
     }
-    const url = new URL(request.url, issuer);
-    if (url.origin !== issuer) return error(response, 400, 'invalid_request');
+    const url = new URL(request.url, providerIssuer);
+    if (url.origin !== providerIssuer) return error(response, 400, 'invalid_request');
     switch (`${request.method} ${url.pathname}`) {
       case `GET ${discoveryPath}`: return reply(response, 200, discovery);
       case 'GET /jwks': return reply(response, 200, jwks);
@@ -221,9 +237,17 @@ async function main() {
 
   const config = JSON.parse(await readFile(process.argv[2], 'utf8'));
   const fields = ['issuer', 'cert', 'key', 'clientId', 'clientSecret', 'redirectUri'];
+  const fixture = config?.testConsoleFixture === true;
+  const modeValid = fixture
+    ? config.issuer === consoleIssuer &&
+      config.redirectUri === consoleRedirectUri &&
+      (config.enableScaleSubjects === undefined || config.enableScaleSubjects === false) &&
+      (config.testAdminMfa === undefined || config.testAdminMfa === false)
+    : config?.issuer === standardIssuer &&
+      !(config.enableScaleSubjects === true && basename(process.argv[2]) !== 'provider-scale.json');
   if (!config || fields.some(field => typeof config[field] !== 'string' || !config[field].trim()) ||
-      (config.enableScaleSubjects === true && basename(process.argv[2]) !== 'provider-scale.json') ||
-      config.issuer !== issuer || !config.cert.startsWith('/') || !config.key.startsWith('/') ||
+      (config.testConsoleFixture !== undefined && typeof config.testConsoleFixture !== 'boolean') ||
+      !modeValid || !config.cert.startsWith('/') || !config.key.startsWith('/') ||
       !/^https:\/\/console\.localhost(?::[0-9]+)?\/auth\/callback$/.test(config.redirectUri) ||
       new URL(config.redirectUri).hostname !== 'console.localhost') {
     throw new Error('Invalid configuration');
@@ -235,7 +259,7 @@ async function main() {
     console.error('Test OIDC provider listener failed.');
     process.exitCode = 1;
   });
-  server.listen(9445, '127.0.0.1');
+  server.listen(fixture ? 30449 : 9445, '127.0.0.1');
 }
 
 main().catch(() => {

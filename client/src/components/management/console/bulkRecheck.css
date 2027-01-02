@@ -1,0 +1,168 @@
+.rc-bulk-recheck {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 100%;
+  font-size: 0.8125rem;
+  color: var(--rp-text, inherit);
+}
+
+.rc-recheck-trigger,
+.rc-recheck-actions button,
+.rc-recheck-item-actions button {
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--rp-border, currentColor);
+  background: var(--rp-surface, transparent);
+  color: var(--rp-text, inherit);
+  font: inherit;
+  cursor: pointer;
+}
+
+.rc-recheck-trigger:hover:not(:disabled),
+.rc-recheck-actions button:hover:not(:disabled),
+.rc-recheck-item-actions button:hover:not(:disabled) {
+  background: var(--rp-surface-hover, var(--rp-surface-alt, transparent));
+  border-color: var(--rp-accent, currentColor);
+}
+
+.rc-recheck-trigger:focus-visible,
+.rc-recheck-actions button:focus-visible,
+.rc-recheck-item-actions button:focus-visible {
+  outline: 2px solid var(--rp-focus, var(--rp-accent, currentColor));
+  outline-offset: 2px;
+}
+
+.rc-recheck-trigger:disabled,
+.rc-recheck-actions button:disabled,
+.rc-recheck-item-actions button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.rc-recheck-primary {
+  background: var(--rp-accent, transparent);
+  border-color: var(--rp-accent, currentColor);
+  color: var(--rp-accent-contrast, inherit);
+}
+
+.rc-recheck-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--rp-border, currentColor);
+  border-radius: 8px;
+  background: var(--rp-surface-raised, var(--rp-surface, transparent));
+  box-shadow: var(--rp-shadow-sm, none);
+}
+
+.rc-recheck-panel p {
+  margin: 0;
+}
+
+.rc-recheck-banner {
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--rp-warning, var(--rp-border, currentColor));
+  background: var(--rp-warning-soft, transparent);
+  color: var(--rp-text, inherit);
+}
+
+.rc-recheck-warn {
+  color: var(--rp-warning-text, var(--rp-warning, inherit));
+}
+
+.rc-recheck-note {
+  color: var(--rp-muted, inherit);
+  font-size: 0.75rem;
+}
+
+.rc-recheck-actions,
+.rc-recheck-item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.rc-recheck-summary {
+  font-weight: 600;
+  color: var(--rp-text, inherit);
+}
+
+.rc-recheck-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 320px;
+  overflow: auto;
+}
+
+.rc-recheck-item {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  align-items: center;
+  padding: 6px 8px;
+  border: 1px solid var(--rp-border-subtle, var(--rp-border, currentColor));
+  border-radius: 6px;
+  background: var(--rp-surface, transparent);
+}
+
+.rc-recheck-id {
+  font-family: var(--rp-font-mono, ui-monospace, monospace);
+  font-size: 0.75rem;
+  color: var(--rp-text, inherit);
+  overflow-wrap: anywhere;
+}
+
+.rc-recheck-status {
+  font-weight: 600;
+}
+
+.rc-recheck-item.is-job .rc-recheck-status {
+  color: var(--rp-text, inherit);
+}
+
+.rc-recheck-item.is-blocked .rc-recheck-status,
+.rc-recheck-item.is-failed .rc-recheck-status,
+.rc-recheck-item.is-unverified .rc-recheck-status {
+  color: var(--rp-danger, inherit);
+}
+
+.rc-recheck-item.is-stopped .rc-recheck-status {
+  color: var(--rp-muted, inherit);
+}
+
+.rc-recheck-preflight {
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--rp-border, currentColor);
+  font-size: 0.75rem;
+}
+
+.rc-recheck-preflight[data-fresh="true"] {
+  color: var(--rp-success, inherit);
+  border-color: var(--rp-success, currentColor);
+  background: var(--rp-success-soft, transparent);
+}
+
+.rc-recheck-preflight[data-fresh="false"] {
+  color: var(--rp-warning-text, var(--rp-warning, inherit));
+  border-color: var(--rp-warning, currentColor);
+  background: var(--rp-warning-soft, transparent);
+}
+
+@media (prefers-color-scheme: dark) {
+  .rc-recheck-panel,
+  .rc-recheck-item,
+  .rc-recheck-trigger,
+  .rc-recheck-actions button,
+  .rc-recheck-item-actions button {
+    color-scheme: dark;
+  }
+}

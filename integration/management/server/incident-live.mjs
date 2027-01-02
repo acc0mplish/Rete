@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
+import { validOutcome } from '../registry/incident-recovery-proof.mjs'
 
 const limit = 50
 
@@ -70,19 +71,40 @@ export function readIncidentDeliveries(session) {
         WHERE organization = ? AND id = ?
         ORDER BY at, rowid
       `)
-      const items = incidents.map(row => ({
-        id: row.id,
-        source: row.source,
-        state: row.state,
-        assignee: row.assignee ?? null,
-        openedAt: Number(row.openedAt),
-        attempts: attempts.all(organizationId, row.id).map(attempt => ({
-          route: attempt.route,
-          attempt: Number(attempt.attempt),
-          at: Number(attempt.at),
-          status: attempt.status,
-        })),
-      }))
+      const hasRecovery = db.prepare(`
+        SELECT 1 AS present FROM sqlite_master
+        WHERE type = 'table' AND name = 'workflow_recovery'
+      `).get() !== undefined
+      const recovery = hasRecovery
+        ? db.prepare(`
+          SELECT kind, checkedAt FROM workflow_recovery
+          WHERE organization = ? AND id = ? AND typeof(kind) = 'text'
+            AND typeof(checkedAt) = 'integer'
+            AND checkedAt BETWEEN 0 AND 8640000000000000
+        `)
+        : null
+      const items = incidents.map(row => {
+        const item = {
+          id: row.id,
+          source: row.source,
+          state: row.state,
+          assignee: row.assignee ?? null,
+          openedAt: Number(row.openedAt),
+          attempts: attempts.all(organizationId, row.id).map(attempt => ({
+            route: attempt.route,
+            attempt: Number(attempt.attempt),
+            at: Number(attempt.at),
+            status: attempt.status,
+          })),
+        }
+        if (recovery && row.state === 'resolved') {
+          const proof = recovery.get(organizationId, row.id)
+          if (proof && validOutcome({ source: row.source, openedAt: item.openedAt }, proof)) {
+            item.recovery = { kind: proof.kind, checkedAt: proof.checkedAt }
+          }
+        }
+        return item
+      })
       db.exec('COMMIT')
       return { items }
     } catch (error) {

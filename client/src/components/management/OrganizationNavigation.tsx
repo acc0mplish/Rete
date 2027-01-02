@@ -44,13 +44,22 @@ const englishGroupLabels: Record<(typeof groups)[number]["label"], string> = {
 };
 
 function focusAndScroll(element: HTMLElement) {
-  const controls = element.closest(".rete-ms-body")?.querySelector(".rete-ms-controls");
-  const offset = controls?.getBoundingClientRect().height ?? 0;
+  const content = element.closest<HTMLElement>(".rc-content");
   element.focus({ preventScroll: true });
-  window.scrollTo({
-    top: window.scrollY + element.getBoundingClientRect().top - offset - 8,
-    behavior: "instant",
-  });
+  if (content) {
+    const visible = content.getBoundingClientRect();
+    content.scrollTo({
+      top: content.scrollTop + element.getBoundingClientRect().top - visible.top - 8,
+      behavior: "instant",
+    });
+  } else {
+    const controls = element.closest(".rete-ms-body")?.querySelector(".rete-ms-controls");
+    const offset = controls?.getBoundingClientRect().height ?? 0;
+    window.scrollTo({
+      top: window.scrollY + element.getBoundingClientRect().top - offset - 8,
+      behavior: "instant",
+    });
+  }
 }
 
 export function useOrganizationNavigation(

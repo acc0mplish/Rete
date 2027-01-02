@@ -1,4 +1,8 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import {
+  attentionEligible, attentionFeatures, attentionPolicyModules, policyMismatchOf,
+  preflightDiskLow, projectAttentionReasons,
+} from './attention.mjs'
 import { reportState } from './bulk-preflight.mjs'
 import { featureStatuses, validFeatureQuery } from './features.mjs'
 import { reportKey } from './group-health.mjs'
@@ -12,13 +16,17 @@ const states = ['normal', 'delayed', 'long-unreported', 'never-reported', 'pendi
 const queryKeys = new Set([
   'q', 'site', 'group', 'os', 'status', 'reportMode', 'versionState', 'feature', 'featureStatus',
   'sort', 'direction', 'cursor', 'limit', 'policyReport', 'assignmentGap', 'versionSource', 'desktopChange',
-  'preflightChange', 'certificateState',
+  'preflightChange', 'certificateState', 'attention',
 ])
 const collator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
 const cursorLifetime = 5 * 60_000
 
 export function validReportMode(mode) {
   return mode === null || mode === 'accepting' || mode === 'suspended'
+}
+
+export function validAttentionMode(mode) {
+  return mode === null || mode === 'summary' || mode === 'only'
 }
 
 export function validVersionSource(source) {
@@ -78,6 +86,7 @@ function parseQuery(params, hasVersionTargets) {
   const desktopChange = params.get('desktopChange')
   const preflightChange = params.get('preflightChange')
   const certificateState = params.get('certificateState')
+  const attention = params.get('attention')
   const feature = params.get('feature')
   const featureStatus = params.get('featureStatus')
   const sort = params.get('sort') ?? 'name'
@@ -93,11 +102,12 @@ function parseQuery(params, hasVersionTargets) {
       !validDesktopChange(desktopChange) ||
       !validPreflightChange(preflightChange) ||
       !validCertificateState(certificateState) ||
+      !validAttentionMode(attention) ||
       !validPolicyReport(policyReport) ||
       !validAssignmentGap(assignmentGap) ||
       (versionState !== null && (!hasVersionTargets || !versionStates.includes(versionState))) ||
       !validFeatureQuery(feature, featureStatus) ||
-      !['name', 'lastReportAt', 'version'].includes(sort) ||
+      !['name', 'lastReportAt', 'version', 'os', 'group', 'status'].includes(sort) ||
       !['asc', 'desc'].includes(direction) ||
       !/^(?:[1-9][0-9]?|100)$/.test(limit)) {
     fail(400, 'invalid-query')
@@ -110,6 +120,7 @@ function parseQuery(params, hasVersionTargets) {
     ...(desktopChange === null ? {} : { desktopChange }),
     ...(preflightChange === null ? {} : { preflightChange }),
     ...(certificateState === null ? {} : { certificateState }),
+    ...(attention === null ? {} : { attention }),
     reportMode, feature, featureStatus, versionSource,
   }
 }
@@ -120,15 +131,36 @@ function binaryCompare(left, right) {
   return 0
 }
 
+function sortValueFor(row, sort) {
+  switch (sort) {
+    case 'lastReportAt': return row.lastReportAt
+    case 'version': return row.version
+    case 'os': return row.os ?? 'unknown'
+    case 'group': return row.group?.label ?? null
+    case 'status': return row.reportState
+    default: return row.name
+  }
+}
+
+function sortValueMissing(row, sort) {
+  switch (sort) {
+    case 'lastReportAt': return (row.lastReportAt ?? null) === null
+    case 'version': return (row.os ?? 'unknown') === 'unknown'
+    case 'os': return (row.os ?? 'unknown') === 'unknown'
+    case 'group': return (row.group?.label ?? null) === null
+    default: return false
+  }
+}
+
 function compareRows(left, right, { sort, direction }) {
-  if (sort === 'lastReportAt' && (left.lastReportAt === null) !== (right.lastReportAt === null)) {
-    return left.lastReportAt === null ? 1 : -1
+  const leftMissing = sortValueMissing(left, sort)
+  const rightMissing = sortValueMissing(right, sort)
+  if (leftMissing !== rightMissing) return leftMissing ? 1 : -1
+  let order = 0
+  if (!leftMissing || sort === 'version') {
+    const compare = sort === 'lastReportAt' || sort === 'status' ? binaryCompare : collator.compare
+    order = compare(sortValueFor(left, sort), sortValueFor(right, sort))
   }
-  if (sort === 'version' && (left.os === 'unknown') !== (right.os === 'unknown')) {
-    return left.os === 'unknown' ? 1 : -1
-  }
-  const compare = sort === 'lastReportAt' ? binaryCompare : collator.compare
-  const order = compare(left[sort], right[sort])
   return order * (direction === 'asc' ? 1 : -1) || binaryCompare(left.id, right.id)
 }
 
@@ -138,9 +170,11 @@ function matchesSearch(q, values) {
 
 export function createPageReader(rows, plannedAssets, outages, hasVersionTargets, readFeatureStatuses,
   readPolicyReports, readDesktopBuildIds, readPolicyChanges, readDesktopChanges, readMatchingCertificates,
-  readPreflightChanges, readGroupPolicy) {
+  readPreflightChanges, readGroupPolicy, attentionContext = {}) {
   const key = randomBytes(32)
   const sign = payload => createHmac('sha256', key).update(payload).digest()
+  const readAttentionPreflight = attentionContext.readPreflight ?? (() => new Map())
+  const readConsoleAttention = attentionContext.readConsoleAttention ?? (() => new Map())
 
   function queryBinding(revision, query) {
     return createHash('sha256').update(JSON.stringify([revision, query])).digest('hex')
@@ -178,14 +212,69 @@ export function createPageReader(rows, plannedAssets, outages, hasVersionTargets
     if (!admin && (query.policyReport !== undefined || query.assignmentGap !== undefined ||
         query.desktopChange !== undefined || hasSelectionCursor)) fail(403, 'forbidden')
     const now = Date.now()
+    const currentTime = new Date(now).toISOString()
     const binding = queryBinding(revision, query)
     const previous = cursor === null ? null : readCursor(cursor, binding, now)
     const asOf = previous?.asOf ?? new Date(now).toISOString()
     const offset = previous?.offset ?? 0
-    const siteAndGroupRows = rows(allowed, asOf, admin).filter(row =>
+    const siteAndGroupRows = rows(allowed, asOf, admin, query.attention !== undefined).filter(row =>
       (query.site === null || row.site.id === query.site) &&
       (query.group === null || row.group?.id === query.group),
     )
+    let attentionAssessment = null
+    let attentionTotal = 0
+    let attentionUnknown = 0
+    if (query.attention !== undefined) {
+      const attentionBase = [...new Map(siteAndGroupRows.filter(row =>
+        (query.os === null || row.os === query.os) &&
+        matchesSearch(query.q, [
+          row.name, row.id, row.version, row.alias, row.group?.label, row.owner, ...(row.tags ?? []),
+        ]),
+      ).map(row => [row.id, row])).values()]
+      attentionAssessment = new Map()
+      const eligibleIds = []
+      for (const row of attentionBase) {
+        const currentState = reportState({ received_at: row.lastReportAt }, currentTime)
+        if (attentionEligible({ ...row, reportState: currentState }, outages, asOf)) {
+          eligibleIds.push(row.id)
+        } else {
+          attentionAssessment.set(row.id, { unknown: true, reasons: [] })
+          attentionUnknown++
+        }
+      }
+      const permissionRequired = new Set()
+      const policyMismatch = new Set()
+      let preflightEvidence = new Map()
+      let consoleErrors = new Map()
+      if (eligibleIds.length > 0) {
+        for (const feature of attentionFeatures) {
+          const statuses = readFeatureStatuses(eligibleIds, feature)
+          for (const id of eligibleIds) {
+            if (statuses.get(id) === 'permission-required') permissionRequired.add(id)
+          }
+        }
+        for (const module of attentionPolicyModules) {
+          const reported = readPolicyReports(eligibleIds, allowed, module, asOf)
+          for (const id of eligibleIds) {
+            if (policyMismatchOf(reported.get(id))) policyMismatch.add(id)
+          }
+        }
+        preflightEvidence = readAttentionPreflight(eligibleIds, allowed)
+        consoleErrors = readConsoleAttention(eligibleIds, allowed)
+      }
+      for (const row of attentionBase) {
+        if (attentionAssessment.has(row.id)) continue
+        const reasons = projectAttentionReasons({
+          row,
+          policyMismatch: policyMismatch.has(row.id),
+          permissionRequired: permissionRequired.has(row.id),
+          diskLow: preflightDiskLow(preflightEvidence.get(row.id)),
+          updateError: consoleErrors.get(row.id) ?? null,
+        })
+        attentionAssessment.set(row.id, { unknown: false, reasons })
+        if (reasons.length > 0) attentionTotal++
+      }
+    }
     const groupSites = query.group === null ? null : new Set(siteAndGroupRows.map(row => row.site.id))
     const collection = []
     for (const [id, outage] of outages) {
@@ -205,7 +294,6 @@ export function createPageReader(rows, plannedAssets, outages, hasVersionTargets
     let policyChangeEvidence
     if (policyModule !== undefined) {
       const ids = sourceScope.map(row => row.id)
-      const currentTime = new Date(now).toISOString()
       if (comparePolicy) {
         const normalIds = new Set(sourceScope.filter(row => reportKey({
           ...row,
@@ -283,6 +371,9 @@ export function createPageReader(rows, plannedAssets, outages, hasVersionTargets
     }
     const snapshot = createHash('sha256')
       .update(JSON.stringify([versionSourceCounts, versionSources, reportModes, scoped, collection,
+        ...(attentionAssessment === null ? [] : [
+          [...attentionAssessment.entries()].sort(([left], [right]) => binaryCompare(left, right)),
+        ]),
         ...(policyComparisonEvidence === undefined ? [] : [policyComparisonEvidence]),
         ...(policyChangeEvidence === undefined ? [] : [policyChangeEvidence]),
         ...(desktopChangeEvidence === undefined ? [] : [desktopChangeEvidence]),
@@ -307,7 +398,8 @@ export function createPageReader(rows, plannedAssets, outages, hasVersionTargets
     for (const row of versionMatching) counts[row.reportState]++
     const planned = query.assignmentGap === undefined && query.policyReport === undefined && query.reportMode === null &&
       query.feature === null && query.versionState === undefined && query.versionSource === null &&
-      query.desktopChange === undefined && !hasSelectionCursor && query.group === null && query.os === null
+      query.desktopChange === undefined && !hasSelectionCursor && query.group === null && query.os === null &&
+      query.attention !== 'only'
       ? plannedAssets.filter(asset =>
         allowed.has(asset.site) && (query.site === null || asset.site === query.site) &&
         matchesSearch(query.q, [asset.name, asset.id]),
@@ -316,8 +408,11 @@ export function createPageReader(rows, plannedAssets, outages, hasVersionTargets
     const matching = query.status === null
       ? versionMatching
       : versionMatching.filter(row => row.reportState === query.status)
+    const attentionMatching = query.attention === 'only'
+      ? matching.filter(row => (attentionAssessment.get(row.id)?.reasons.length ?? 0) > 0)
+      : matching
     const receiptCounts = { waiting: 0, suspendedEmpty: 0, received: 0, suspendedReceived: 0 }
-    for (const row of matching) {
+    for (const row of attentionMatching) {
       const suspended = reportModeOf(row) === 'suspended'
       if (row.lastReportAt === null) {
         receiptCounts[suspended ? 'suspendedEmpty' : 'waiting']++
@@ -326,15 +421,19 @@ export function createPageReader(rows, plannedAssets, outages, hasVersionTargets
       }
     }
     const end = offset + query.limit
-    const nextCursor = end < matching.length ? writeCursor(binding, asOf, end, snapshot) : null
-    let items = matching.slice(offset, end)
-    if (query.policyReport !== undefined || query.desktopChange !== undefined || hasSelectionCursor) {
+    const nextCursor = end < attentionMatching.length ? writeCursor(binding, asOf, end, snapshot) : null
+    let items = attentionMatching.slice(offset, end)
+    if (query.policyReport !== undefined || query.desktopChange !== undefined || hasSelectionCursor ||
+        query.attention !== undefined) {
       items = items.map(row => ({
         ...row,
         ...(query.policyReport === undefined ? {} : { policyReport: query.policyReport }),
         ...(query.desktopChange === undefined ? {} : { desktopChange: query.desktopChange }),
         ...(preflightChange === undefined ? {} : { preflightChange }),
         ...(certificateState === undefined ? {} : { certificateState }),
+        ...(query.attention === undefined ? {} : {
+          attentionReasons: [...(attentionAssessment.get(row.id)?.reasons ?? [])],
+        }),
       }))
     }
     return {
@@ -349,10 +448,11 @@ export function createPageReader(rows, plannedAssets, outages, hasVersionTargets
       ...(query.desktopChange === undefined ? {} : { desktopChange: query.desktopChange }),
       ...(preflightChange === undefined ? {} : { preflightChange }),
       ...(certificateState === undefined ? {} : { certificateState }),
-      ...(hasSelectionCursor ? {
+      ...(query.attention === undefined ? {} : { attentionTotal, attentionUnknown }),
+      ...(hasSelectionCursor || query.attention === 'only' ? {
         selectionCursor: writeCursor(queryBinding(revision, { ...query, limit: 100 }), asOf, 0, snapshot),
       } : {}),
-      total: matching.length,
+      total: attentionMatching.length,
       items,
       nextCursor,
     }

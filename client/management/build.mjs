@@ -33,13 +33,20 @@ if (!output || extra.length) {
     plugins: [{
       name: "management-software-profile",
       enforce: "pre",
-      resolveId(source) {
+      resolveId(source, importer) {
         // TeamPanel imports RoleControls, whose provider is only mounted in the synthetic
         // OrganizationWorkspace test; exclude that unreachable test-only transport from production.
         if (source === "../roleWithdrawal/RoleControls.tsx") return "\0rete:role-controls-absent";
         if (!software && source === "./SoftwarePreview.tsx") return "\0rete:software-preview-absent";
         if (!workspace && source === "../src/components/management/workspace/LiveOrganizationWorkspace.tsx") {
           return "\0rete:organization-workspace-absent";
+        }
+        if (
+          (process.env.VITE_RETE_REDESIGN !== "1" || !workspace)
+          && source === "../console/ConsoleRoot.tsx"
+          && importer?.endsWith("src/components/management/workspace/LiveOrganizationWorkspace.tsx")
+        ) {
+          return "\0rete:console-root-absent";
         }
       },
       load(id) {
@@ -48,6 +55,7 @@ if (!output || extra.length) {
         if (id === "\0rete:organization-workspace-absent") {
           return "export const LiveOrganizationWorkspace = null;";
         }
+        if (id === "\0rete:console-root-absent") return "export const ConsoleRoot = () => null;";
       },
     }, react()],
     build: { outDir, emptyOutDir: false },

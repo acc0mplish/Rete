@@ -27,16 +27,35 @@ const text = {
   cancel: "취소",
 } as const;
 
+const englishText = {
+  review: "Check reporting status",
+  conflict: "Reporting status changed. Check again.",
+  failed: "Could not check reporting status. Try again.",
+  missing: "Cannot view the device. Reload the device.",
+  unknown: "Could not confirm the reporting change result. Reload the device manually before continuing.",
+  inspecting: "Checking reporting status.",
+  saving: "Updating reporting status.",
+  suspend: "Pause reporting",
+  resume: "Resume reporting",
+  suspended: "Reporting paused",
+  active: "Reporting active",
+  generation: "Registration generation",
+  effect: "Applies only to status reporting. Network connection, remote services, and device power remain unchanged.",
+  confirm: { suspend: "Confirm pause reporting", resume: "Confirm resume reporting" },
+  cancel: "Cancel",
+} as const;
+
 function statusOf(error: unknown): number | undefined {
   return error && typeof error === "object" && "status" in error && typeof error.status === "number"
     ? error.status : undefined;
 }
 
-export function ReportReview({ control, organizationId, scopeRevision, deviceName, onChanged, onConflict, onEnded }: {
+export function ReportReview({ control, organizationId, scopeRevision, deviceName, ko = true, onChanged, onConflict, onEnded }: {
   readonly control: ReportControl;
   readonly organizationId: string;
   readonly scopeRevision: string;
   readonly deviceName?: string;
+  readonly ko?: boolean;
   readonly onChanged: () => void;
   readonly onConflict: () => void;
   readonly onEnded: () => void;
@@ -129,43 +148,44 @@ export function ReportReview({ control, organizationId, scopeRevision, deviceNam
     publish({ kind: "closed" });
   };
 
+  const copy = ko ? text : englishText;
   const prior = state.kind === "ready" || state.kind === "confirm" || state.kind === "saving"
     ? state.prior : null;
   const action = prior?.suspended ? "resume" : "suspend";
   const open = state.kind !== "closed";
   const status = state.kind === "unknown" || state.kind === "failed" || state.kind === "missing" ||
-    state.kind === "inspecting" || state.kind === "saving" ? text[state.kind] : "";
+    state.kind === "inspecting" || state.kind === "saving" ? copy[state.kind] : "";
   const label = deviceName ? `${deviceName} (${control.id})` : control.id;
 
-  return <section className="org-report-review" data-testid="report-review-panel" aria-label="보고 제어">
+  return <section className="org-report-review" data-testid="report-review-panel" aria-label={ko ? "보고 제어" : "Report control"}>
     <div className="org-report-review__actions">
       <button type="button" className="org-button" data-testid="report-review" aria-expanded={open}
         aria-controls={open ? panel : undefined} onClick={inspect}
         disabled={state.kind !== "closed" && state.kind !== "failed"}>
-        {text.review}
+        {copy.review}
       </button>
     </div>
     {open && <div id={panel} className="org-report-review__body">
       {(prior || status) && <p role="status" aria-live="polite" aria-atomic="true">
         {prior && <span data-testid="report-state" data-suspended={prior.suspended ? "true" : "false"}>
-          {prior.suspended ? text.suspended : text.active} · {text.generation} {prior.generation}
+          {prior.suspended ? copy.suspended : copy.active} · {copy.generation} {prior.generation}
         </span>}
         {status}
       </p>}
       {prior && <div ref={confirmation} tabIndex={-1} id={description} className="org-report-review__context">
-        <p><strong>{text[action]} · {label}</strong></p>
-        <p>{text.effect}</p>
+        <p><strong>{copy[action]} · {label}</strong></p>
+        <p>{copy.effect}</p>
       </div>}
       {(state.kind === "ready" || state.kind === "confirm" || state.kind === "inspecting" || state.kind === "saving") &&
         <div className="org-report-review__actions">
           {prior && <button type="button" className="org-button" disabled={state.kind !== "ready"}
-            data-testid={`report-${action}`} aria-describedby={description} onClick={select}>{text[action]}</button>}
+            data-testid={`report-${action}`} aria-describedby={description} onClick={select}>{copy[action]}</button>}
           <button type="button" className="org-button" data-testid="report-cancel" onClick={cancel}
-            disabled={state.kind === "saving"}>{text.cancel}</button>
+            disabled={state.kind === "saving"}>{copy.cancel}</button>
         </div>}
       {state.kind === "confirm" && <button type="button" className="org-button org-report-review__confirm"
         data-testid="report-confirm" aria-describedby={description} onClick={confirm}>
-        {text.confirm[action]}
+        {copy.confirm[action]}
       </button>}
     </div>}
   </section>;

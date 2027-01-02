@@ -47,7 +47,7 @@ def write_config(name, config):
         output.write("\n")
 
 
-def generate(directory):
+def generate(directory, console_fixture=False):
     def path(name):
         return str(directory / name)
 
@@ -62,38 +62,54 @@ def generate(directory):
     certificate("provider", "DNS:localhost")
     fingerprints = {name: certificate(name) for name in ("pc1", "pc2", "other", "rotated")}
 
-    origin = "https://console.localhost:9443"
+    if console_fixture:
+        origin = "https://console.localhost:30443"
+        report_port = 30444
+        issuer = "https://localhost:30449"
+    else:
+        origin = "https://console.localhost:9443"
+        report_port = 9444
+        issuer = "https://localhost:9445"
     oidc = dict(
-        issuer="https://localhost:9445",
+        issuer=issuer,
         clientId="test-console",
         clientSecret=secrets.token_urlsafe(32),
     )
-    write_config("provider", {
+    provider = {
         **oidc, "cert": path("provider.pem"), "key": path("provider.key"),
         "redirectUri": f"{origin}/auth/callback",
-    })
+    }
+    if console_fixture:
+        provider["testConsoleFixture"] = True
+    write_config("provider", provider)
+    members = [
+        dict(issuer=oidc["issuer"], subject="u1", id="m1", label="admin",
+             role="admin", sites=["s1", "s2"]),
+        dict(issuer=oidc["issuer"], subject="u2", id="m2", label="viewer",
+             role="viewer", sites=["s1"]),
+    ]
+    if console_fixture:
+        members.append(dict(
+            issuer=oidc["issuer"], subject="u3", id="m3", label="Second QA",
+            role="admin", sites=["s1", "s2"],
+        ))
     write_config("server", dict(
         origin=origin,
-        reportPort=9444,
+        reportPort=report_port,
         tls=dict(cert=path("server.pem"), key=path("server.key"), deviceCa=path("ca.pem")),
         db=path("fleet.sqlite"),
         ui=path("ui"),
         organization=dict(id="a", label="Rete 검증 조직"),
         oidc={**oidc, "ca": path("ca.pem")},
         sites=[dict(id="s1", label="서울"), dict(id="s2", label="부산")],
-        members=[
-            dict(issuer=oidc["issuer"], subject="u1", id="m1", label="admin",
-                 role="admin", sites=["s1", "s2"]),
-            dict(issuer=oidc["issuer"], subject="u2", id="m2", label="viewer",
-                 role="viewer", sites=["s1"]),
-        ],
+        members=members,
         devices=[
             dict(id="pc1", name="Office-One", site="s1", fingerprint=fingerprints["pc1"], generation=1),
             dict(id="pc2", name="Office-Two", site="s2", fingerprint=fingerprints["pc2"], generation=1),
         ],
     ))
     write_config("report", dict(
-        endpoint="https://127.0.0.1:9444/api/management/reports",
+        endpoint=f"https://127.0.0.1:{report_port}/api/management/reports",
         ca=path("ca.pem"), cert=path("pc1.pem"), key=path("pc1.key"),
         id="pc1", generation=1, state=path("seq.json"),
     ))
@@ -101,6 +117,10 @@ def generate(directory):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--console-fixture", action="store_true",
+        help="콘솔 인수 시험용 고정 로컬 픽스처(30443/30444/30449)를 생성합니다.",
+    )
     parser.add_argument("directory", metavar="NEW_ABSOLUTE_DIRECTORY", type=Path)
     args = parser.parse_args()
     requested = args.directory
@@ -123,7 +143,7 @@ def main():
 
     try:
         os.chdir(directory)
-        generate(directory)
+        generate(directory, console_fixture=args.console_fixture)
     except (OSError, subprocess.CalledProcessError):
         parser.exit(1, "시험 파일 생성 실패. OpenSSL과 경로 권한을 확인하고 새 경로로 재시도하세요.\n")
     print("로컬 TLS/OIDC 시험 파일 생성 완료.")

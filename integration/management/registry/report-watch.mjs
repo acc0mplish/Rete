@@ -84,7 +84,7 @@ export function timeTransition(watch, now) {
   return null
 }
 
-export function createReportWatch(db, finishLease, readAttempts) {
+export function createReportWatch(db, finishLease, readAttempts, watchEvidence = null) {
   const latest = db.prepare('SELECT * FROM report_watch WHERE binding = ? ORDER BY ordinal DESC LIMIT 1')
   const findById = db.prepare('SELECT * FROM report_watch WHERE operation_id = ? AND binding = ?')
   const requireAttemptIntegrity = prepareBatchAttemptIntegrity(db)
@@ -185,6 +185,7 @@ export function createReportWatch(db, finishLease, readAttempts) {
     } else {
       requireStoredFields(scope, { operation_id: operationId, binding: saved.binding, group_id: groupId })
     }
+    if (watchEvidence) watchEvidence.clear(saved.binding)
     return stored
   }
 
@@ -246,7 +247,8 @@ export function createReportWatch(db, finishLease, readAttempts) {
       if (watch?.state !== 'waiting') return
       requireWaitingWatch(watch, saved, now)
       if (sequence > watch.baseline_sequence) {
-        transition(watch, 'received', now, now, systemActor, sequence)
+        const received = transition(watch, 'received', now, now, systemActor, sequence)
+        if (watchEvidence) watchEvidence.record(saved, received)
       }
     },
     suspended(saved, now) {

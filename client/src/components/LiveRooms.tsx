@@ -40,9 +40,13 @@ type ErrorCode =
   | "auth"
   | "server";
 type NoticeCode = "created" | "joined" | "left" | "ended" | "copied";
-type Phase = "loading" | "ready" | "signedout";
+type Phase = "loading" | "ready" | "failed" | "signedout";
 type Discovery = "pending" | "ready" | "signedout" | "unavailable";
 type MutationResult = { ok: true; data: unknown } | { ok: false };
+type ListOutcome =
+  | { ok: true; rooms: Room[]; canHost: boolean; rev: string }
+  | { ok: false; reason: "blocked" | "stale" | "auth" }
+  | { ok: false; reason: "error"; code: ErrorCode };
 
 const POLL_MS = 3000;
 const TITLE_MAX = 60;
@@ -281,6 +285,15 @@ async function fetchDiscoveredRevision(
     : { state: "unavailable", revision: null };
 }
 
+function roomIncludesSelf(room: Room): boolean {
+  return room.members.some((member) => member.id === room.selfId);
+}
+
+// A missing local deadline (0) is not treated as expired; the server list stays authoritative.
+function isRoomLive(room: Room, now = Date.now()): boolean {
+  return room.expiresAt <= 0 || room.expiresAt > now;
+}
+
 function formatClock(at: number, ko: boolean): string {
   if (!Number.isFinite(at) || at <= 0) return "";
   try {
@@ -307,6 +320,7 @@ export function LiveRooms({
   const membersLabelId = useId();
   const chatLabelId = useId();
   const controlLabelId = useId();
+  const listRoomNameId = useId();
 
   const [discovered, setDiscovered] = useState<string | null>(null);
   const [discovery, setDiscovery] = useState<Discovery>("pending");
@@ -322,17 +336,19 @@ export function LiveRooms({
   const [error, setError] = useState<{ code: ErrorCode } | null>(null);
   const [notice, setNotice] = useState<NoticeCode | null>(null);
   const [busy, setBusy] = useState(false);
+  const [, setExpiryTick] = useState(0);
 
   const genRef = useRef(0);
   const reqSeqRef = useRef(0);
+  const pendingListRef = useRef<{ gen: number; seq: number } | null>(null);
   const mountedRef = useRef(true);
   const authRef = useRef(false);
   const effectiveRef = useRef<string | null>(null);
+  const loadedForRef = useRef<string | null>(null);
   const activeRef = useRef<Room | null>(null);
   const busyRef = useRef(false);
   const mutatingRef = useRef(0);
   const errorSourceRef = useRef<"poll" | "action" | null>(null);
-  const seenInListRef = useRef<Set<string>>(new Set());
   const messagesRef = useRef<HTMLDivElement | null>(null);
 
   const explicit =
@@ -343,35 +359,38 @@ export function LiveRooms({
   if (effectiveRef.current !== effective) {
     effectiveRef.current = effective;
     genRef.current += 1;
+    pendingListRef.current = null;
     authRef.current = effective !== null;
+    loadedForRef.current = null;
     activeRef.current = null;
     busyRef.current = false;
     mutatingRef.current = 0;
     errorSourceRef.current = null;
-    seenInListRef.current = new Set();
   }
 
   const updateActive = useCallback((room: Room | null) => {
     const previous = activeRef.current;
+    const previousId = previous ? previous.id : null;
+    const nextId = room ? room.id : null;
     activeRef.current = room;
     setActive(room);
-    if (!room) {
+    if (previousId !== nextId) {
+      // Clearing or switching rooms invalidates the previous room's draft
+      // and invite; same-room updates keep what the user has typed.
+      setText("");
       setInvite(null);
-    } else if (!previous || previous.id !== room.id) {
-      setInvite((current) =>
-        current && current.roomId === room.id ? current : null,
-      );
     }
   }, []);
 
   const authLost = useCallback(() => {
     genRef.current += 1;
+    pendingListRef.current = null;
     authRef.current = false;
+    loadedForRef.current = null;
     activeRef.current = null;
     busyRef.current = false;
     mutatingRef.current = 0;
     errorSourceRef.current = null;
-    seenInListRef.current = new Set();
     setActive(null);
     setInvite(null);
     setRooms([]);
@@ -383,11 +402,12 @@ export function LiveRooms({
     setPhase("signedout");
   }, []);
 
-  const pollOnce = useCallback(async () => {
+  const requestList = useCallback(async (): Promise<ListOutcome> => {
     const rev = effectiveRef.current;
-    if (!rev || !authRef.current || mutatingRef.current > 0) return;
+    if (!rev || !authRef.current) return { ok: false, reason: "blocked" };
     const gen = genRef.current;
     const seq = ++reqSeqRef.current;
+    pendingListRef.current = { gen, seq };
     try {
       const data = await postRooms(rev, { action: "list" });
       if (
@@ -395,54 +415,85 @@ export function LiveRooms({
         gen !== genRef.current ||
         seq !== reqSeqRef.current
       ) {
-        return;
+        return { ok: false, reason: "stale" };
       }
       const parsed = parseRoomList(data);
       if (!parsed) throw new RoomError(502, "invalid");
-      setRooms(parsed.rooms);
-      setCanHost(parsed.canHost);
-      setLoadedFor(rev);
-      setPhase("ready");
-      if (errorSourceRef.current === "poll") {
-        errorSourceRef.current = null;
-        setError(null);
-      }
-      const listed = seenInListRef.current;
-      const current = activeRef.current;
-      let currentListed = false;
-      for (const room of parsed.rooms) {
-        listed.add(room.id);
-        if (current && room.id === current.id) currentListed = true;
-      }
-      if (current) {
-        const fresh = currentListed
-          ? parsed.rooms.find((room) => room.id === current.id) ?? null
-          : null;
-        if (fresh && fresh.members.some((m) => m.id === fresh.selfId)) {
-          updateActive(fresh);
-        } else if (currentListed || listed.has(current.id)) {
-          // The room was visible in a previous list and is gone or no longer
-          // includes this user: drop it instead of showing stale state.
-          updateActive(null);
-        }
-      }
+      return { ok: true, rooms: parsed.rooms, canHost: parsed.canHost, rev };
     } catch (caught) {
       if (
         !mountedRef.current ||
         gen !== genRef.current ||
         seq !== reqSeqRef.current
       ) {
-        return;
+        return { ok: false, reason: "stale" };
       }
       const failure = toRoomError(caught);
       if (failure.status === 401 || failure.status === 403) {
         authLost();
+        return { ok: false, reason: "auth" };
+      }
+      return { ok: false, reason: "error", code: errorCodeFor(failure.status) };
+    } finally {
+      const pending = pendingListRef.current;
+      if (pending && pending.gen === gen && pending.seq === seq) {
+        pendingListRef.current = null;
+      }
+    }
+  }, [authLost]);
+
+  const applyList = useCallback(
+    (rooms: Room[], canHost: boolean, rev: string) => {
+      setRooms(rooms);
+      setCanHost(canHost);
+      loadedForRef.current = rev;
+      setLoadedFor(rev);
+      setPhase("ready");
+      if (errorSourceRef.current === "poll") {
+        errorSourceRef.current = null;
+        setError(null);
+      }
+      const current = activeRef.current;
+      if (current) {
+        const now = Date.now();
+        const fresh = rooms.find((room) => room.id === current.id) ?? null;
+        if (fresh && roomIncludesSelf(fresh) && isRoomLive(fresh, now)) {
+          updateActive(fresh);
+        } else {
+          // A fresh authoritative list that omits the active room or this
+          // user, or shows it expired, clears it even if it was never listed.
+          updateActive(null);
+        }
+      }
+    },
+    [updateActive],
+  );
+
+  const pollOnce = useCallback(async (force = false) => {
+    const rev = effectiveRef.current;
+    if (!rev || !authRef.current || mutatingRef.current > 0) return;
+    if (!force) {
+      // A background tick must not supersede a still-current list request, or
+      // its response would be discarded as stale while it is still in flight.
+      const pending = pendingListRef.current;
+      if (
+        pending &&
+        pending.gen === genRef.current &&
+        pending.seq === reqSeqRef.current
+      ) {
         return;
       }
-      errorSourceRef.current = "poll";
-      setError({ code: errorCodeFor(failure.status) });
     }
-  }, [authLost, updateActive]);
+    const outcome = await requestList();
+    if (outcome.ok) {
+      applyList(outcome.rooms, outcome.canHost, outcome.rev);
+      return;
+    }
+    if (outcome.reason !== "error") return;
+    errorSourceRef.current = "poll";
+    setError({ code: outcome.code });
+    if (loadedForRef.current !== rev) setPhase("failed");
+  }, [applyList, requestList]);
 
   const mutate = useCallback(
     async (
@@ -477,7 +528,20 @@ export function LiveRooms({
           return { ok: false };
         }
         if (seq !== reqSeqRef.current) return { ok: false };
-        if (failure.status === 404) updateActive(null);
+        if (failure.status === 404) {
+          // Only a direct 404 for the room currently open clears it; a 404 for
+          // a member-targeted action (departed guest) and other unrelated misses
+          // are left to the authoritative list poll.
+          const current = activeRef.current;
+          if (
+            current &&
+            typeof body.id === "string" &&
+            body.id === current.id &&
+            body.memberId === undefined
+          ) {
+            updateActive(null);
+          }
+        }
         errorSourceRef.current = "action";
         setError({ code: errorCodeFor(failure.status) });
         return { ok: false };
@@ -502,6 +566,7 @@ export function LiveRooms({
     return () => {
       mountedRef.current = false;
       genRef.current += 1;
+      pendingListRef.current = null;
       authRef.current = false;
     };
   }, []);
@@ -548,12 +613,12 @@ export function LiveRooms({
     setError(null);
     setNotice(null);
     errorSourceRef.current = null;
-    seenInListRef.current = new Set();
     setTitle("");
     setJoinCode("");
     setText("");
     setBusy(false);
     busyRef.current = false;
+    loadedForRef.current = null;
     setLoadedFor(null);
     if (!effective) {
       setPhase("loading");
@@ -590,6 +655,49 @@ export function LiveRooms({
     };
   }, [invite]);
 
+  // Re-render when room deadlines pass so availability reflects local expiry
+  // between list polls, and drop an expired active room even when repeated
+  // list polls fail so stale history and drafts are not exposed.
+  useEffect(() => {
+    let timer = 0;
+    let cancelled = false;
+    const clearExpiredActive = () => {
+      const current = activeRef.current;
+      if (current && !isRoomLive(current)) {
+        updateActive(null);
+      }
+    };
+    clearExpiredActive();
+    const schedule = () => {
+      const now = Date.now();
+      const current = activeRef.current;
+      let next = Infinity;
+      for (const room of rooms) {
+        if (room.expiresAt > now && room.expiresAt < next) {
+          next = room.expiresAt;
+        }
+      }
+      if (current && current.expiresAt > now && current.expiresAt < next) {
+        next = current.expiresAt;
+      }
+      if (!Number.isFinite(next)) return;
+      timer = window.setTimeout(
+        () => {
+          if (cancelled) return;
+          clearExpiredActive();
+          setExpiryTick((tick) => tick + 1);
+          schedule();
+        },
+        Math.min(Math.max(0, next - now) + 50, 2147483647),
+      );
+    };
+    schedule();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [rooms, active, updateActive]);
+
   const messageCount = active ? active.messages.length : 0;
   const activeId = active ? active.id : "";
   useEffect(() => {
@@ -605,7 +713,7 @@ export function LiveRooms({
       : null;
 
   const syncFromResponse = (room: Room | null) => {
-    if (room && room.members.some((m) => m.id === room.selfId)) {
+    if (room && roomIncludesSelf(room) && isRoomLive(room)) {
       updateActive(room);
     } else {
       updateActive(null);
@@ -622,7 +730,7 @@ export function LiveRooms({
     });
     if (result.ok) {
       const room = roomFromResult(result.data);
-      updateActive(room);
+      syncFromResponse(room);
       setTitle("");
       setNotice("created");
     }
@@ -636,11 +744,52 @@ export function LiveRooms({
     const result = await mutate({ action: "join", invite: code });
     if (result.ok) {
       const room = roomFromResult(result.data);
-      updateActive(room);
+      syncFromResponse(room);
       setJoinCode("");
       setNotice("joined");
     }
     void pollOnce();
+  };
+
+  const onOpen = async (roomId: string) => {
+    if (!effectiveRef.current || !authRef.current || busyRef.current) return;
+    const listed = rooms.find((room) => room.id === roomId) ?? null;
+    if (!listed || !roomIncludesSelf(listed) || !isRoomLive(listed)) return;
+    const gen = genRef.current;
+    const previousId = activeRef.current?.id ?? null;
+    busyRef.current = true;
+    mutatingRef.current += 1;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const outcome = await requestList();
+      if (!mountedRef.current || gen !== genRef.current) return;
+      if (!outcome.ok) {
+        if (outcome.reason === "error") {
+          errorSourceRef.current = "action";
+          setError({ code: outcome.code });
+        }
+        return;
+      }
+      applyList(outcome.rooms, outcome.canHost, outcome.rev);
+      const fresh = outcome.rooms.find((room) => room.id === roomId) ?? null;
+      if (!fresh || !roomIncludesSelf(fresh) || !isRoomLive(fresh)) return;
+      if (previousId !== fresh.id) {
+        setText("");
+        setJoinCode("");
+        setInvite(null);
+      }
+      updateActive(fresh);
+    } finally {
+      if (gen === genRef.current) {
+        mutatingRef.current = Math.max(0, mutatingRef.current - 1);
+        if (mutatingRef.current === 0) {
+          busyRef.current = false;
+          if (mountedRef.current) setBusy(false);
+        }
+      }
+    }
   };
 
   const onInvite = async () => {
@@ -863,14 +1012,23 @@ export function LiveRooms({
     copied: t("초대 코드를 복사했습니다.", "Invite code copied."),
   };
 
+  const onRetry = () => {
+    if (!effectiveRef.current || !authRef.current) return;
+    errorSourceRef.current = "poll";
+    setError(null);
+    setPhase("loading");
+    void pollOnce(true);
+  };
+
   const ready =
     effective !== null && phase === "ready" && loadedFor === effective;
+  const failed = effective !== null && phase === "failed";
   const signedOut =
     (effective !== null && phase === "signedout") ||
     (effective === null && discovery === "signedout");
   const unavailable =
     effective === null && !signedOut && discovery === "unavailable";
-  const loading = !signedOut && !unavailable && !ready;
+  const loading = !signedOut && !unavailable && !failed && !ready;
 
   const selfMember = active
     ? active.members.find((member) => member.id === active.selfId) ?? null
@@ -898,7 +1056,7 @@ export function LiveRooms({
         </p>
       </header>
 
-      {error && (
+      {error && ready && (
         <p
           className="live-rooms-banner live-rooms-error"
           role="alert"
@@ -939,6 +1097,20 @@ export function LiveRooms({
             "Collaboration rooms are unavailable in this environment.",
           )}
         </p>
+      ) : failed ? (
+        <div className="live-rooms-status" data-testid="room-load-error">
+          <p role="alert" data-testid="room-error">
+            {errorText[error?.code ?? "server"]}
+          </p>
+          <button
+            type="button"
+            className="live-rooms-btn"
+            data-testid="room-retry"
+            onClick={onRetry}
+          >
+            {t("다시 시도", "Retry")}
+          </button>
+        </div>
       ) : loading ? (
         <p
           className="live-rooms-status"
@@ -1028,11 +1200,13 @@ export function LiveRooms({
                 </p>
               ) : (
                 <ul className="live-rooms-list">
-                  {rooms.map((room) => {
+                  {rooms.map((room, index) => {
                     const clock = formatClock(room.expiresAt, ko);
+                    const nameId = `${listRoomNameId}-${index}`;
+                    const openable = roomIncludesSelf(room) && isRoomLive(room);
                     return (
                       <li key={room.id} className="live-rooms-list-item">
-                        <span className="live-rooms-room-name">
+                        <span id={nameId} className="live-rooms-room-name">
                           {room.title}
                         </span>
                         <span className="live-rooms-meta">
@@ -1050,6 +1224,18 @@ export function LiveRooms({
                             </span>
                           )}
                         </span>
+                        {openable && (
+                          <button
+                            type="button"
+                            className="live-rooms-btn live-rooms-btn--small live-rooms-open"
+                            data-testid="room-open"
+                            aria-describedby={nameId}
+                            onClick={() => void onOpen(room.id)}
+                            disabled={busy || !authRef.current}
+                          >
+                            {t("열기", "Open")}
+                          </button>
+                        )}
                       </li>
                     );
                   })}

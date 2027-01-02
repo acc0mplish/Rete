@@ -60,6 +60,36 @@ function isValidTarget(value) {
   return isValidCodec(value.codec) && isSafeNonNegativeInteger(value.fps);
 }
 
+// Public samples never expose the trusted host session identifier. The local
+// private snapshot keeps the raw identifier for exact session binding checks.
+function publicSessionId(entry) {
+  return crypto
+    .createHash('sha256')
+    .update(JSON.stringify([
+      'ticket-quality-v1',
+      entry.site,
+      entry.ownerId,
+      entry.ticketId,
+      entry.version,
+      entry.sessionId,
+    ]))
+    .digest('hex');
+}
+
+// The store is the only source of truth for the currently confirmed, connected
+// host session. Missing proof, a throw, or a malformed answer fails closed.
+function trustedSession(store, actor, ticketId, version) {
+  if (!store) return null;
+  let value;
+  try {
+    if (typeof store.confirmedSession !== 'function') return null;
+    value = store.confirmedSession(actor, ticketId, version);
+  } catch {
+    return null;
+  }
+  return isIdentifier(value) ? value : null;
+}
+
 // Exact keys make lossPermille required, while an explicit JSON null is
 // accepted (observed, no loss figure available). A missing key is rejected.
 function isValidEntry(entry) {
@@ -254,6 +284,14 @@ export function readTicketQuality(store, actor, body, now = Date.now) {
   const nowMs = resolveNow(now);
   if (nowMs === null) return noSample();
 
+  const confirmedSession = trustedSession(
+    store,
+    { id: actor.id, site: actor.site },
+    ticket.id,
+    ticket.version,
+  );
+  if (confirmedSession === null) return noSample();
+
   const snapshot = readSnapshotFile(process.env.RETE_SUPPORT_QUALITY_FILE);
   if (snapshot === null) return noSample();
 
@@ -267,6 +305,7 @@ export function readTicketQuality(store, actor, body, now = Date.now) {
   const entry = candidates[0];
   if (entry.version !== ticket.version) return noSample();
   if (ticket.sessionId !== undefined && entry.sessionId !== ticket.sessionId) return noSample();
+  if (entry.sessionId !== confirmedSession) return noSample();
   if (entry.ownerId !== actor.id) return noSample();
   if (entry.site !== actor.site) return noSample();
 
@@ -277,7 +316,7 @@ export function readTicketQuality(store, actor, body, now = Date.now) {
 
   return {
     sample: {
-      sessionId: entry.sessionId,
+      sessionId: publicSessionId(entry),
       observedAt: entry.observedAt,
       codec: entry.codec,
       rttMs: entry.rttMs,
@@ -392,7 +431,9 @@ function collectRoster(store, actor) {
 }
 
 // Mirrors the predicate used by readTicketQuality for the current assignment.
-function matchesAssignment(item, entry, actorId) {
+function matchesAssignment(item, entry, actorId, confirmedSession) {
+  if (!isIdentifier(confirmedSession)) return false;
+  if (entry.sessionId !== confirmedSession) return false;
   if (!isPlainObject(item)) return false;
   if (item.id !== entry.ticketId) return false;
   if (item.state !== 'active') return false;
@@ -459,9 +500,18 @@ function validateSnapshot(entries, store, rosterActor, actorId, actorSite, now) 
     if (entry.observedAt > nowMs) return null;
     if (nowMs - entry.observedAt >= FRESH_WINDOW_MS) return null;
 
+    const confirmedSession = trustedSession(
+      store,
+      rosterActor,
+      entry.ticketId,
+      entry.version,
+    );
+    if (confirmedSession === null) return null;
+    if (entry.sessionId !== confirmedSession) return null;
+
     let matches = 0;
     for (const item of items) {
-      if (matchesAssignment(item, entry, actorId)) matches += 1;
+      if (matchesAssignment(item, entry, actorId, confirmedSession)) matches += 1;
     }
     if (matches !== 1) return null;
   }

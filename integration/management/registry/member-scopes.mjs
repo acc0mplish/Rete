@@ -74,7 +74,8 @@ export function reconcileMemberScopes(db) {
 }
 
 export function createMemberScopes({
-  db, organizationId, members, memberTeams, scope, transact, withActiveGrant, findBound, inScope, readScopedDevices,
+  db, organizationId, members, memberTeams, scope, projectMember = scope, transact, withActiveGrant, findBound, inScope,
+  readScopedDevices,
 }) {
   const key = randomBytes(32)
   const sign = payload => createHmac('sha256', key).update(payload).digest()
@@ -111,7 +112,7 @@ export function createMemberScopes({
       const actor = actorHash(access.configured)
       const counts = { admin: 0, viewer: 0 }
       const scopes = [...members.keys()].sort().map(id => {
-        const { configured, admin, allowed } = scope(members.get(id))
+        const { configured, admin, allowed } = projectMember(members.get(id))
         return { id, label: configured.label, role: configured.role, siteIds: admin ? null : [...allowed].sort() }
       })
       const ordered = [...scopes.filter(item => item.role === 'admin'), ...scopes.filter(item => item.role === 'viewer')]

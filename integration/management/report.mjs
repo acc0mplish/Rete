@@ -12,9 +12,10 @@ import { certificateFingerprint, positive, readSequence, saveSequence } from './
 import { sendReadiness } from './report-readiness.mjs';
 import { trustSource } from './trust-snapshot.mjs';
 import { validFeatures } from './registry/features.mjs';
+import { receiveConsolePolicy } from './console/policy-receiver.mjs';
 import { runWatchOnce } from './watch-once.mjs';
 
-export { sendReport };
+export { receiveConsolePolicy, sendReport };
 
 export async function runDurableWindowsReporter(options) {
   const url = validateEndpoint(options.url);
@@ -30,6 +31,7 @@ const usage = 'node report.mjs CONFIG [--once [--init] | --foreground | --check 
 const desktopRefreshError = new Error('Desktop build manifest refresh failed');
 const featureRefreshError = new Error('Feature snapshot refresh failed');
 const hostStreamEndedError = new Error('Host feature stream ended');
+const consolePolicyError = new Error('Console policy exchange failed');
 
 export function parseArgs([config, ...flags]) {
   const once = flags.includes('--once');
@@ -130,10 +132,21 @@ export async function runReadiness(config, {
   return send(url, tls, { id, generation, localSequence }, signal);
 }
 
+async function exchangeConsolePolicy({
+  consolePolicy, receivePolicy, url, tls, binding, signal, callerSignal = signal, onError,
+}) {
+  if (!consolePolicy || signal.aborted || callerSignal.aborted) return;
+  try {
+    await receivePolicy(url, tls, binding, signal);
+  } catch {
+    onError(consolePolicyError);
+  }
+}
+
 export async function runReporter(config, {
   once, init, signal = new AbortController().signal,
   send = sendReport, wait = sleep, onError = () => {}, watchOnce = false, lease, journal, hostStream,
-  hostChecks = false,
+  hostChecks = false, receivePolicy = receiveConsolePolicy,
 } = {}) {
   if (watchOnce && (once !== true || init)) throw new Error('--watch-once must run alone');
   if (watchOnce && (process.platform === 'win32' || !process.getuid)) {
@@ -142,6 +155,11 @@ export async function runReporter(config, {
   if (init && !once) throw new Error('--init requires --once');
   if (once) signal.throwIfAborted();
   const url = validateConfig(config);
+  const consolePolicy = Object.hasOwn(config, 'consolePolicy') ? config.consolePolicy : false;
+  if (typeof consolePolicy !== 'boolean' ||
+      (consolePolicy && typeof receivePolicy !== 'function')) {
+    throw new Error('Invalid reporter configuration');
+  }
   const relay = relaySource(config);
   const trust = trustSource(config);
   const { id, generation, state } = config;
@@ -212,10 +230,17 @@ export async function runReporter(config, {
     if (watchOnce) {
       signal.throwIfAborted();
       const { body, transmit } = await prepareReport(sequence + 1, desktopBuild, features);
-      return await runWatchOnce({
+      const result = await runWatchOnce({
         url, tls, body, state, signal, send: transmit, lease, journal,
         persistSequence: () => saveSequence(state, { ...binding, sequence: body.sequence }, false),
       });
+      if (result.state === 'accepted') {
+        await exchangeConsolePolicy({
+          consolePolicy, receivePolicy, url, tls,
+          binding: { id, generation, sequence: body.sequence }, signal, onError,
+        });
+      }
+      return result;
     }
     let firstCycle = true;
     while (!signal.aborted) {
@@ -274,7 +299,13 @@ export async function runReporter(config, {
               body.preflight.screen = checks.screen;
               body.preflight.input = checks.input;
             }
-            await transmit(url, tls, body, reader?.signal ?? signal);
+            const sendSignal = reader?.signal ?? signal;
+            await transmit(url, tls, body, sendSignal);
+            await exchangeConsolePolicy({
+              consolePolicy, receivePolicy, url, tls,
+              binding: { id, generation, sequence: body.sequence },
+              signal: sendSignal, callerSignal: signal, onError,
+            });
           }
         } catch (error) {
           checkHostStreamEnd();
@@ -301,47 +332,69 @@ export async function runReporter(config, {
   if (once) signal.throwIfAborted();
 }
 
+export async function runCli(args, {
+  signal = new AbortController().signal,
+  readConfig = readJson,
+  readiness = runReadiness,
+  reporter = runReporter,
+  reporterOptions = {},
+  log = console.log,
+  errorLog = console.error,
+  setExitCode = (code) => { process.exitCode = code; },
+} = {}) {
+  try {
+    const { config, once, init, check, watchOnce, hostStream, hostChecks } = parseArgs(args);
+    if (check) {
+      try {
+        const result = await readiness(await readConfig(config), { signal });
+        log(JSON.stringify(result));
+      } catch {
+        errorLog('보고 준비 점검 실패. 설정, TLS 및 상태를 확인하세요.');
+        setExitCode(1);
+      }
+      return;
+    }
+    const result = await reporter(await readConfig(config), {
+      ...reporterOptions,
+      once, init, watchOnce, signal,
+      ...(hostStream ? { hostStream: process.stdin, hostChecks } : {}),
+      onError: (error) => {
+        if (error === consolePolicyError) {
+          errorLog('보고는 수락되었으나 콘솔 정책 확인에 실패했습니다.');
+          if (once && !watchOnce) setExitCode(1);
+          return;
+        }
+        errorLog(error === desktopRefreshError
+          ? '데스크톱 빌드 근거 갱신 실패. 다음 주기에 다시 확인합니다.'
+          : error === featureRefreshError
+          ? '기능 상태 갱신 실패. 다음 주기에 다시 확인합니다.'
+          : signal.aborted
+          ? '보고 전송 취소. 순번은 --check로 대조할 수 있습니다.'
+          : '보고 수락 확인 불가. --check로 순번을 대조할 수 있습니다. 다음 주기에는 새 순번을 사용합니다.');
+      },
+    });
+    if (watchOnce) log(JSON.stringify(result));
+  } catch {
+    if (args.includes('--watch-once')) {
+      errorLog('보고 확인 실패. 사용법과 설정을 확인하고 작업 상태를 대조하세요.');
+      setExitCode(1);
+      return;
+    }
+    errorLog(signal.aborted
+      ? '보고 실행 취소. 순번은 --check로 대조할 수 있습니다.'
+      : '보고 실행 실패. 설정, TLS 및 상태를 확인하세요. 순번은 --check로 대조할 수 있습니다.');
+    errorLog('사용법: ' + usage);
+    setExitCode(1);
+  }
+}
+
 async function main() {
   const controller = new AbortController();
   const stop = () => controller.abort();
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
-  const args = process.argv.slice(2);
   try {
-    const { config, once, init, check, watchOnce, hostStream, hostChecks } = parseArgs(args);
-    if (check) {
-      try {
-        const result = await runReadiness(await readJson(config), { signal: controller.signal });
-        console.log(JSON.stringify(result));
-      } catch {
-        console.error('보고 준비 점검 실패. 설정, TLS 및 상태를 확인하세요.');
-        process.exitCode = 1;
-      }
-      return;
-    }
-    const result = await runReporter(await readJson(config), {
-      once, init, watchOnce, signal: controller.signal,
-      ...(hostStream ? { hostStream: process.stdin, hostChecks } : {}),
-      onError: (error) => console.error(error === desktopRefreshError
-        ? '데스크톱 빌드 근거 갱신 실패. 다음 주기에 다시 확인합니다.'
-        : error === featureRefreshError
-        ? '기능 상태 갱신 실패. 다음 주기에 다시 확인합니다.'
-        : controller.signal.aborted
-        ? '보고 전송 취소. 순번은 --check로 대조할 수 있습니다.'
-        : '보고 수락 확인 불가. --check로 순번을 대조할 수 있습니다. 다음 주기에는 새 순번을 사용합니다.'),
-    });
-    if (watchOnce) console.log(JSON.stringify(result));
-  } catch {
-    if (args.includes('--watch-once')) {
-      console.error('보고 확인 실패. 사용법과 설정을 확인하고 작업 상태를 대조하세요.');
-      process.exitCode = 1;
-      return;
-    }
-    console.error(controller.signal.aborted
-      ? '보고 실행 취소. 순번은 --check로 대조할 수 있습니다.'
-      : '보고 실행 실패. 설정, TLS 및 상태를 확인하세요. 순번은 --check로 대조할 수 있습니다.');
-    console.error('사용법: ' + usage);
-    process.exitCode = 1;
+    await runCli(process.argv.slice(2), { signal: controller.signal });
   } finally {
     process.removeListener('SIGINT', stop);
     process.removeListener('SIGTERM', stop);

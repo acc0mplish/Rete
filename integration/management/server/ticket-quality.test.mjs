@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 import { readTicketQuality } from './ticket-quality.mjs';
+import { openTicketStore } from './ticket-store.mjs';
 
 const ACTOR = { id: 'owner-1', site: 'site-a' };
 const BODY = { action: 'quality', id: 'ticket-1', version: 7 };
@@ -22,6 +24,32 @@ const SAMPLE_KEYS = [
   'height',
   'target',
 ];
+const PERMISSIONS = {
+  allowViewScreen: true,
+  allowMouseKeyboard: false,
+  allowFileClipboard: false,
+  enablePrivacyScreen: false,
+};
+
+function publicSessionId({
+  site = 'site-a',
+  ownerId = 'owner-1',
+  ticketId = 'ticket-1',
+  version = 7,
+  sessionId = 'session-1',
+} = {}) {
+  return crypto
+    .createHash('sha256')
+    .update(JSON.stringify([
+      'ticket-quality-v1',
+      site,
+      ownerId,
+      ticketId,
+      version,
+      sessionId,
+    ]))
+    .digest('hex');
+}
 
 function makeTicket(overrides = {}) {
   return {
@@ -53,15 +81,27 @@ function makeEntry(overrides = {}) {
   };
 }
 
-function makeStore(items) {
+function makeStore(items, confirmedSession = 'session-1', includeProof = true) {
   const calls = [];
-  return {
+  const confirmedCalls = [];
+  const store = {
     calls,
+    confirmedCalls,
     advisor(actor, command) {
       calls.push({ actor, command });
       return { items };
     },
   };
+  if (includeProof) {
+    const resolve = typeof confirmedSession === 'function'
+      ? confirmedSession
+      : () => confirmedSession;
+    store.confirmedSession = (actor, ticketId, version) => {
+      confirmedCalls.push({ actor, ticketId, version });
+      return resolve(actor, ticketId, version);
+    };
+  }
+  return store;
 }
 
 function makeDir(t) {
@@ -101,6 +141,52 @@ function setupSnapshot(t, entries) {
   return file;
 }
 
+function setupRealTicket(t, { now, connect = true }) {
+  const actor = { id: 'owner-1', site: 'site-a' };
+  const store = openTicketStore({
+    filename: ':memory:',
+    site: actor.site,
+    now: () => now,
+  });
+  t.after(() => store.close());
+
+  const invitation = store.advisor(actor, { action: 'invite' });
+  const created = store.customer({
+    action: 'create',
+    key: 'quality-key-1',
+    topic: 'apple',
+    name: 'Customer',
+    note: '',
+    agentCode: invitation.agentCode,
+  });
+  let ticket = created.ticket;
+  ticket = store.customer({
+    action: 'issue',
+    key: 'quality-key-1',
+    version: ticket.version,
+    ownerId: actor.id,
+    permissions: PERMISSIONS,
+  }).ticket;
+  ticket = store.advisor(actor, {
+    action: 'start',
+    id: ticket.id,
+    version: ticket.version,
+  }).ticket;
+
+  const intent = store.hostIntent(ticket.id);
+  if (connect) {
+    store.confirmHost({
+      id: intent.id,
+      version: intent.version,
+      ownerId: intent.ownerId,
+      sessionId: intent.sessionId,
+      outcome: 'connected',
+      permissions: intent.permissions,
+    });
+  }
+  return { actor, store, ticket, intent };
+}
+
 function expectNotFound(fn) {
   let thrown;
   try {
@@ -123,7 +209,7 @@ test('returns a fresh read-only sample for the active owner with exact version',
 
   assert.deepEqual(result, {
     sample: {
-      sessionId: 'session-1',
+      sessionId: publicSessionId(),
       observedAt: BASE,
       codec: 'av1',
       rttMs: 42,
@@ -135,9 +221,197 @@ test('returns a fresh read-only sample for the active owner with exact version',
     },
   });
   assert.deepEqual(Object.keys(result.sample), SAMPLE_KEYS);
+  assert.notEqual(result.sample.sessionId, 'session-1');
+  assert.ok(!JSON.stringify(result).includes('session-1'), 'sample must not expose the raw session id');
   assert.equal(store.calls.length, 1);
   assert.deepEqual(store.calls[0], { actor: ACTOR, command: { action: 'list' } });
+  assert.deepEqual(store.confirmedCalls, [
+    { actor: ACTOR, ticketId: 'ticket-1', version: 7 },
+  ]);
   assert.equal(fs.readFileSync(file, 'utf8'), before, 'snapshot must remain read-only');
+});
+
+test('fails closed when trusted session proof is missing, throwing, malformed, or mismatched', (t) => {
+  setupSnapshot(t, [makeEntry()]);
+
+  const missing = makeStore([makeTicket()], undefined, false);
+  assert.deepEqual(
+    readTicketQuality(missing, ACTOR, BODY, FRESH_NOW),
+    { sample: null },
+  );
+  assert.equal(missing.confirmedCalls.length, 0);
+
+  const cases = [
+    ['null proof', null],
+    ['empty string', ''],
+    ['non-string', 12],
+    ['object', { id: 'session-1' }],
+    ['too long', 'x'.repeat(1025)],
+    ['mismatched session', 'session-other'],
+    ['throwing store', () => {
+      throw new Error('session proof unavailable');
+    }],
+  ];
+
+  for (const [name, proof] of cases) {
+    const store = makeStore([makeTicket()], proof);
+    assert.deepEqual(
+      readTicketQuality(store, ACTOR, BODY, FRESH_NOW),
+      { sample: null },
+      name,
+    );
+    assert.equal(store.confirmedCalls.length, 1, `${name}: proof consulted`);
+    assert.deepEqual(store.confirmedCalls[0], {
+      actor: ACTOR,
+      ticketId: 'ticket-1',
+      version: 7,
+    });
+  }
+
+  const scoped = makeStore([makeTicket()], (actor, ticketId, version) => (
+    actor.id === 'owner-1' &&
+    actor.site === 'site-a' &&
+    ticketId === 'ticket-1' &&
+    version === 7
+      ? 'session-1'
+      : null
+  ));
+  const scopedResult = readTicketQuality(scoped, ACTOR, BODY, FRESH_NOW);
+  assert.equal(scopedResult.sample.sessionId, publicSessionId());
+  assert.deepEqual(scoped.confirmedCalls, [
+    { actor: ACTOR, ticketId: 'ticket-1', version: 7 },
+  ]);
+
+  const wrongScope = makeStore([makeTicket()], (actor, ticketId, version) => (
+    version === 8 ? 'session-1' : null
+  ));
+  assert.deepEqual(
+    readTicketQuality(wrongScope, ACTOR, BODY, FRESH_NOW),
+    { sample: null },
+  );
+});
+
+test('rejects a sample from a stale or superseded session', (t) => {
+  setupSnapshot(t, [makeEntry({ sessionId: 'session-old' })]);
+  const stale = makeStore([makeTicket()], 'session-new');
+  assert.deepEqual(
+    readTicketQuality(stale, ACTOR, BODY, FRESH_NOW),
+    { sample: null },
+  );
+
+  setupSnapshot(t, [makeEntry({ sessionId: 'session-new' })]);
+  const current = makeStore([makeTicket()], 'session-new');
+  const result = readTicketQuality(current, ACTOR, BODY, FRESH_NOW);
+  assert.equal(
+    result.sample.sessionId,
+    publicSessionId({ sessionId: 'session-new' }),
+  );
+  assert.notEqual(result.sample.sessionId, 'session-new');
+  assert.ok(!JSON.stringify(result).includes('session-new'));
+  assert.ok(!JSON.stringify(result).includes('session-old'));
+});
+
+test('uses real store hostIntent and confirmHost connected proof for reads', (t) => {
+  const now = FRESH_NOW();
+  const { actor, store, intent } = setupRealTicket(t, { now });
+  setupSnapshot(t, [makeEntry({
+    ticketId: intent.id,
+    version: intent.version,
+    ownerId: actor.id,
+    site: actor.site,
+    sessionId: intent.sessionId,
+    observedAt: now,
+  })]);
+
+  const result = readTicketQuality(
+    store,
+    actor,
+    { action: 'quality', id: intent.id, version: intent.version },
+    () => now,
+  );
+  assert.equal(
+    result.sample.sessionId,
+    publicSessionId({
+      site: actor.site,
+      ownerId: actor.id,
+      ticketId: intent.id,
+      version: intent.version,
+      sessionId: intent.sessionId,
+    }),
+  );
+  assert.notEqual(result.sample.sessionId, intent.sessionId);
+  assert.ok(!JSON.stringify(result).includes(intent.sessionId));
+});
+
+test('returns no sample while a real store host is starting, then reads after connect', (t) => {
+  const now = FRESH_NOW();
+  const { actor, store, intent } = setupRealTicket(t, { now, connect: false });
+  setupSnapshot(t, [makeEntry({
+    ticketId: intent.id,
+    version: intent.version,
+    ownerId: actor.id,
+    site: actor.site,
+    sessionId: intent.sessionId,
+    observedAt: now,
+  })]);
+  const body = { action: 'quality', id: intent.id, version: intent.version };
+
+  assert.deepEqual(
+    readTicketQuality(store, actor, body, () => now),
+    { sample: null },
+  );
+
+  store.confirmHost({
+    id: intent.id,
+    version: intent.version,
+    ownerId: intent.ownerId,
+    sessionId: intent.sessionId,
+    outcome: 'connected',
+    permissions: intent.permissions,
+  });
+  const connected = readTicketQuality(store, actor, body, () => now);
+  assert.ok(connected.sample);
+  assert.equal(
+    connected.sample.sessionId,
+    publicSessionId({
+      site: actor.site,
+      ownerId: actor.id,
+      ticketId: intent.id,
+      version: intent.version,
+      sessionId: intent.sessionId,
+    }),
+  );
+});
+
+test('returns no sample when the real store host connection failed', (t) => {
+  const now = FRESH_NOW();
+  const { actor, store, intent } = setupRealTicket(t, { now, connect: false });
+  setupSnapshot(t, [makeEntry({
+    ticketId: intent.id,
+    version: intent.version,
+    ownerId: actor.id,
+    site: actor.site,
+    sessionId: intent.sessionId,
+    observedAt: now,
+  })]);
+
+  store.confirmHost({
+    id: intent.id,
+    version: intent.version,
+    ownerId: intent.ownerId,
+    sessionId: intent.sessionId,
+    outcome: 'failed',
+    permissions: intent.permissions,
+  });
+  assert.deepEqual(
+    readTicketQuality(
+      store,
+      actor,
+      { action: 'quality', id: intent.id, version: intent.version },
+      () => now,
+    ),
+    { sample: null },
+  );
 });
 
 test('keeps measured observation and target goal strictly distinct', (t) => {
@@ -214,6 +488,7 @@ test('returns updated fresh measurements after atomic snapshot replacement', (t)
   const first = readTicketQuality(makeStore([makeTicket()]), ACTOR, BODY, () => BASE + 1000);
   assert.equal(first.sample.fps, 60);
   assert.equal(first.sample.codec, 'av1');
+  assert.equal(first.sample.sessionId, publicSessionId({ sessionId: 'session-1' }));
 
   writeAtomic(file, [
     makeEntry({
@@ -228,10 +503,10 @@ test('returns updated fresh measurements after atomic snapshot replacement', (t)
       target: null,
     }),
   ]);
-  const second = readTicketQuality(makeStore([makeTicket()]), ACTOR, BODY, () => BASE + 6000);
+  const second = readTicketQuality(makeStore([makeTicket()], 'session-2'), ACTOR, BODY, () => BASE + 6000);
   assert.deepEqual(second, {
     sample: {
-      sessionId: 'session-2',
+      sessionId: publicSessionId({ sessionId: 'session-2' }),
       observedAt: BASE + 5000,
       codec: 'riv',
       rttMs: 12,
@@ -242,8 +517,10 @@ test('returns updated fresh measurements after atomic snapshot replacement', (t)
       target: null,
     },
   });
+  assert.notEqual(second.sample.sessionId, 'session-2');
+  assert.ok(!JSON.stringify(second).includes('session-2'));
 
-  const stale = readTicketQuality(makeStore([makeTicket()]), ACTOR, BODY, () => BASE + 5000 + 15000);
+  const stale = readTicketQuality(makeStore([makeTicket()], 'session-2'), ACTOR, BODY, () => BASE + 5000 + 15000);
   assert.deepEqual(stale, { sample: null });
 });
 
@@ -256,11 +533,17 @@ test('handoff requires the new owner, new version, and matching snapshot', (t) =
   const handedOffTicket = makeTicket({ ownerId: 'owner-2', version: 8 });
   const newBody = { action: 'quality', id: 'ticket-1', version: 8 };
   const handedOffEntry = makeEntry({ ownerId: 'owner-2', version: 8, sessionId: 'session-new' });
+  const handoffSession = (actor, ticketId, version) => (
+    actor.id === 'owner-2' && actor.site === 'site-a' && ticketId === 'ticket-1' && version === 8
+      ? 'session-new'
+      : null
+  );
+  const newStore = () => makeStore([handedOffTicket], handoffSession);
 
   // Monitor has not yet published the handoff; old owner's snapshot is stale.
   writeAtomic(file, [makeEntry()]);
   assert.deepEqual(
-    readTicketQuality(makeStore([handedOffTicket]), newOwner, newBody, FRESH_NOW),
+    readTicketQuality(newStore(), newOwner, newBody, FRESH_NOW),
     { sample: null },
   );
 
@@ -278,14 +561,19 @@ test('handoff requires the new owner, new version, and matching snapshot', (t) =
   // Snapshot with the new owner but old version is still stale.
   writeAtomic(file, [makeEntry({ ownerId: 'owner-2', version: 7 })]);
   assert.deepEqual(
-    readTicketQuality(makeStore([handedOffTicket]), newOwner, newBody, FRESH_NOW),
+    readTicketQuality(newStore(), newOwner, newBody, FRESH_NOW),
     { sample: null },
   );
 
   // Fully updated snapshot yields the new owner's sample.
   writeAtomic(file, [handedOffEntry]);
-  const result = readTicketQuality(makeStore([handedOffTicket]), newOwner, newBody, FRESH_NOW);
-  assert.equal(result.sample.sessionId, 'session-new');
+  const result = readTicketQuality(newStore(), newOwner, newBody, FRESH_NOW);
+  assert.equal(
+    result.sample.sessionId,
+    publicSessionId({ ownerId: 'owner-2', version: 8, sessionId: 'session-new' }),
+  );
+  assert.notEqual(result.sample.sessionId, 'session-new');
+  assert.ok(!JSON.stringify(result).includes('session-new'));
 });
 
 test('termination and view permission revocation yield not-found without reading scope', (t) => {
@@ -420,7 +708,7 @@ test('bounds snapshot size at 1 MiB and requires valid JSON array', (t) => {
   writeAtomic(file, exact);
   assert.equal(
     readTicketQuality(makeStore([makeTicket()]), ACTOR, BODY, FRESH_NOW).sample.sessionId,
-    'session-1',
+    publicSessionId(),
   );
 
   const oversized = json + ' '.repeat(1024 * 1024 - json.length + 1);
@@ -449,7 +737,8 @@ test('rejects duplicate matches and unrelated ticket entries are ignored', (t) =
     makeEntry(),
   ]);
   const result = readTicketQuality(makeStore([makeTicket()]), ACTOR, BODY, FRESH_NOW);
-  assert.equal(result.sample.sessionId, 'session-1');
+  assert.equal(result.sample.sessionId, publicSessionId());
+  assert.ok(!JSON.stringify(result).includes('session-1'));
 });
 
 test('snapshot must match ticket version, owner, and actor site', (t) => {
