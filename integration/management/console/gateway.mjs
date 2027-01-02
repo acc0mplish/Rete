@@ -220,10 +220,14 @@ function commitsTerminal(action, error, trustedConsent = false) {
   return false;
 }
 
-function deniedErrorCode(error) {
+function deniedErrorCode(action, error) {
   if (!(error instanceof RequestError)) return null;
   if (error.status === 403 && error.code === 'forbidden') return 'forbidden';
   if (error.status === 409 && error.code === 'stale-assignment') return 'stale-assignment';
+  if (action === 'webhook.test') {
+    if (error.status === 404 && error.code === 'not-found') return 'not-found';
+    if (error.status === 409 && error.code === 'not-subscribed') return 'not-subscribed';
+  }
   return null;
 }
 
@@ -778,7 +782,7 @@ export function openConsoleGateway({ auth, registry, config, dispatch } = {}) {
   }
 
   function recordDeniedAudit(access, action, at, error) {
-    const code = deniedErrorCode(error);
+    const code = deniedErrorCode(action, error);
     if (code === null) return;
     try {
       transact(database => {

@@ -856,3 +856,80 @@ test('webhook worker settles with durable system audit and never touches the net
   assert.equal(deliveries[0].status, 'sent');
   assert.equal(deliveries[0].audit_id, String(sourceAudit.id));
 });
+
+test('unsupported webhook tests are denied with exact responses, no delivery, and one reason-only audit each', async t => {
+  configureWebhooks(t);
+  const auth = {
+    member: () => ADMIN_MEMBER,
+    sessionRevision: () => SESSION_REVISION,
+    consoleStepUp: () => ({ verified: true, expiresAt: Date.now() + 60_000 }),
+  };
+  const fixture = createFixture(t, { auth });
+  await subscribe(fixture.gateway, ['policy.publish']);
+  assert.equal(auditRows(fixture.gateway).filter(row => row.event === 'console.denied').length, 0);
+
+  const unconfiguredRequestId = randomUUID();
+  const unconfigured = await send(fixture.gateway, makeRequest({
+    body: {
+      action: 'webhook.test',
+      payload: {
+        id: 'not-configured',
+        version: 1,
+        event: 'policy.publish',
+        confirmed: true,
+        requestId: unconfiguredRequestId,
+      },
+    },
+  }));
+  assert.equal(unconfigured.status, 404);
+  assert.deepEqual(unconfigured.body, { code: 'not-found' });
+
+  const afterUnconfigured = auditRows(fixture.gateway)
+    .filter(row => row.event === 'console.denied');
+  assert.equal(afterUnconfigured.length, 1);
+  assert.equal(afterUnconfigured[0].org, 'org-1');
+  assert.equal(afterUnconfigured[0].target, 'webhook.test');
+  assert.equal(afterUnconfigured[0].summary, 'code=not-found');
+  assert.equal(deliveryRows(fixture.gateway).length, 0);
+  assert.equal(auditRows(fixture.gateway).some(row => row.event === 'webhook.test'), false);
+
+  const unsubscribedRequestId = randomUUID();
+  const unsubscribed = await send(fixture.gateway, makeRequest({
+    body: {
+      action: 'webhook.test',
+      payload: {
+        id: DEST.id,
+        version: 1,
+        event: 'jobs.start',
+        confirmed: true,
+        requestId: unsubscribedRequestId,
+      },
+    },
+  }));
+  assert.equal(unsubscribed.status, 409);
+  assert.deepEqual(unsubscribed.body, { code: 'not-subscribed' });
+
+  const denied = auditRows(fixture.gateway).filter(row => row.event === 'console.denied');
+  assert.equal(denied.length, 2);
+  assert.equal(denied[0].id, afterUnconfigured[0].id);
+  assert.equal(denied[0].org, 'org-1');
+  assert.equal(denied[0].target, 'webhook.test');
+  assert.equal(denied[0].summary, 'code=not-found');
+  assert.equal(denied[1].org, 'org-1');
+  assert.equal(denied[1].target, 'webhook.test');
+  assert.equal(denied[1].summary, 'code=not-subscribed');
+  assert.equal(deliveryRows(fixture.gateway).length, 0);
+  assert.equal(auditRows(fixture.gateway).some(row => row.event === 'webhook.test'), false);
+
+  const serialized = JSON.stringify(denied);
+  for (const value of [
+    unconfiguredRequestId, unsubscribedRequestId,
+    DEST.url, DEST.secret, 'private-path', 'token-123', 's3cret-value',
+    ADMIN_MEMBER.id, ADMIN_MEMBER.issuer, ADMIN_MEMBER.subject,
+  ]) {
+    assert.equal(serialized.includes(value), false, value);
+  }
+  for (const row of denied) {
+    assert.match(row.summary, /^code=(?:not-found|not-subscribed)$/);
+  }
+});
