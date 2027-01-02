@@ -3,6 +3,8 @@ import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { ManagementSession } from "../contracts.ts";
 import { IconCheck, IconLock, IconShieldCheck, IconWarn } from "../../Icons.tsx";
 import { ConsoleError, useConsoleApi } from "./consoleApi.tsx";
+import { parseSessionDuty } from "./EmployeeDesk.tsx";
+import { ModuleCatalog } from "./ModuleCatalog.tsx";
 import {
   CONSOLE_SETTINGS_EVENT, FRAME_SETTINGS_SOURCE, SHELL_DEFAULTS, normalizeSnapshot,
   resolvedTheme, safeDestinationUrl, shellErrorText,
@@ -219,6 +221,12 @@ function sameSettings(a: ShellSettings, b: ShellSettings): boolean {
   return a.theme === b.theme && a.language === b.language && a.preset === b.preset &&
     a.surface === b.surface && a.font === b.font && a.density === b.density &&
     a.radius === b.radius && a.motion === b.motion && a.idleMinutes === b.idleMinutes;
+}
+
+// A shell.read or frame event that resolves after a newer snapshot was installed
+// must not roll the panel back to an older revision.
+function isRegressiveRevision(next: ShellSnapshot, previous: ShellSnapshot | null): boolean {
+  return previous !== null && next.revision < previous.revision;
 }
 
 function changedFields(next: ShellSettings, base: ShellSettings): Partial<ShellSettings> {
@@ -469,6 +477,7 @@ function PreviewStrip({
 
 function SecurityTab({
   session, snapshot, blocked, loadError, ko, disabled, admin, idleMinutes, onIdleMinutes,
+  dirty, refreshing, refreshDisabled, refreshError, refreshed, onRefresh,
 }: {
   readonly session: ManagementSession;
   readonly snapshot: ShellSnapshot | null;
@@ -479,12 +488,36 @@ function SecurityTab({
   readonly admin: boolean;
   readonly idleMinutes: number;
   readonly onIdleMinutes: (value: number) => void;
+  readonly dirty: boolean;
+  readonly refreshing: boolean;
+  readonly refreshDisabled: boolean;
+  readonly refreshError: ErrorInfo | null;
+  readonly refreshed: boolean;
+  readonly onRefresh: () => void;
 }) {
   const sites = session.scope.sites;
   const groups = session.scope.groups;
   const systems = session.scope.os;
   const lockReason = logoutLockReason(blocked, loadError, ko);
   const relayAvailable = admin && session.principal.role === "admin";
+  const showRefreshError = refreshError !== null && !dirty && !refreshing;
+  const refreshHint = dirty
+    ? text(
+      ko,
+      "저장하지 않은 변경 사항이 있어 새로 고칠 수 없습니다. 저장하거나 되돌린 뒤 다시 시도하세요.",
+      "Refresh is unavailable while there are unsaved changes. Save or revert them first.",
+    )
+    : refreshing
+      ? text(ko, "서버에서 최신 설정을 확인하는 중…", "Checking the latest settings on the server…")
+      : refreshError !== null
+        ? shellErrorText(refreshError, ko)
+        : refreshed
+          ? text(ko, "서버에서 최신 설정을 다시 불러왔습니다.", "Latest settings loaded from the server.")
+          : text(
+            ko,
+            "서버에서 최신 설정과 세션 정보를 다시 확인합니다.",
+            "Rechecks the latest settings and session state from the server.",
+          );
 
   const destinationRows: Array<{ readonly key: string; readonly label: string; readonly href: string }> = [];
   if (snapshot) {
@@ -615,6 +648,137 @@ function SecurityTab({
           {text(ko, "지정한 유휴 시간이 지나면 콘솔 세션을 잠급니다.", "Locks the console session after the selected idle time.")}
         </p>
       </div>
+      <section
+        className="rc-ap-settings-block"
+        aria-labelledby="rc-ap-web-settings-title"
+        data-testid="settings-web"
+      >
+        <div className="rc-ap-settings-block__head">
+          <div className="rc-ap-settings-block__text">
+            <h3 id="rc-ap-web-settings-title">{text(ko, "웹 설정", "Web settings")}</h3>
+            <p className="rc-ap-note">
+              {text(
+                ko,
+                "웹 세션에서는 유휴 시 자동 로그아웃과 설정 새로고침만 서버 설정으로 동작합니다. 아래 항목은 배포에서 관리되며 여기서는 값을 바꿀 수 없습니다.",
+                "For web sessions, only idle sign-out and settings refresh use server-backed settings. The items below are managed by the deployment and cannot be changed here.",
+              )}
+            </p>
+          </div>
+          <button
+            type="button"
+            className="rc-ap-btn"
+            onClick={onRefresh}
+            disabled={refreshDisabled}
+            aria-describedby="rc-ap-refresh-hint"
+            data-testid="settings-refresh"
+          >
+            {text(ko, "설정 새로고침", "Refresh settings")}
+          </button>
+        </div>
+        <p
+          id="rc-ap-refresh-hint"
+          className={showRefreshError
+            ? "rc-ap-settings-block__hint rc-ap-settings-block__hint--error"
+            : "rc-ap-settings-block__hint"}
+          role={showRefreshError ? "alert" : "status"}
+          aria-live="polite"
+        >
+          {refreshHint}
+        </p>
+        <div className="rc-ap-settings-grid">
+          <section
+            className="rc-ap-setting"
+            data-testid="settings-relay-address"
+            aria-labelledby="rc-ap-setting-relay-address-title"
+          >
+            <div className="rc-ap-setting__head">
+              <h4 id="rc-ap-setting-relay-address-title" className="rc-ap-setting__title">
+                <label htmlFor="rc-ap-setting-relay-address">{text(ko, "릴레이 주소", "Relay address")}</label>
+              </h4>
+              <span className="rc-ap-setting__tag">{text(ko, "읽기 전용", "Read-only")}</span>
+            </div>
+            <input
+              id="rc-ap-setting-relay-address"
+              className="rc-ap-input"
+              type="url"
+              value=""
+              placeholder={text(ko, "배포 설정에서 관리", "Managed by deployment")}
+              readOnly
+              disabled
+              autoComplete="off"
+              spellCheck={false}
+              aria-describedby="rc-ap-setting-relay-address-reason"
+            />
+            <p id="rc-ap-setting-relay-address-reason" className="rc-ap-setting__reason">
+              {text(
+                ko,
+                "릴레이 주소는 서버에서 관리하므로 여기서 변경할 수 없습니다.",
+                "The server manages the relay address. You cannot change it here.",
+              )}
+            </p>
+          </section>
+          <section
+            className="rc-ap-setting"
+            data-testid="settings-sync-interval"
+            aria-labelledby="rc-ap-setting-sync-interval-title"
+          >
+            <div className="rc-ap-setting__head">
+              <h4 id="rc-ap-setting-sync-interval-title" className="rc-ap-setting__title">
+                <label htmlFor="rc-ap-setting-sync-interval">{text(ko, "동기화 간격", "Sync interval")}</label>
+              </h4>
+              <span className="rc-ap-setting__tag">{text(ko, "읽기 전용", "Read-only")}</span>
+            </div>
+            <select
+              id="rc-ap-setting-sync-interval"
+              className="rc-ap-select"
+              defaultValue="fixed"
+              disabled
+              aria-describedby="rc-ap-setting-sync-interval-reason"
+            >
+              <option value="fixed">{text(ko, "고정 · 수동 동기화", "Fixed · manual sync")}</option>
+            </select>
+            <p id="rc-ap-setting-sync-interval-reason" className="rc-ap-setting__reason">
+              {text(
+                ko,
+                "동기화 간격은 서버에서 관리하므로 여기서 변경할 수 없습니다. 필요할 때 설정을 새로고침하세요.",
+                "The server sets the sync interval. You cannot change it here. Refresh settings manually when needed.",
+              )}
+            </p>
+          </section>
+          <section
+            className="rc-ap-setting"
+            data-testid="settings-app-lock"
+            aria-labelledby="rc-ap-setting-app-lock-title"
+          >
+            <div className="rc-ap-setting__head">
+              <h4 id="rc-ap-setting-app-lock-title" className="rc-ap-setting__title">
+                {text(ko, "앱 잠금", "App lock")}
+              </h4>
+              <span className="rc-ap-setting__tag">{text(ko, "읽기 전용", "Read-only")}</span>
+            </div>
+            <label className="rc-ap-check" htmlFor="rc-ap-setting-app-lock">
+              <input
+                id="rc-ap-setting-app-lock"
+                className="rc-ap-check__box"
+                type="checkbox"
+                disabled
+                aria-label={text(ko, "앱 잠금", "App lock")}
+                aria-describedby="rc-ap-setting-app-lock-reason"
+              />
+              <span className="rc-ap-check__text">
+                {text(ko, "네이티브 앱에서 유휴 시 잠금", "Lock when idle in the native app")}
+              </span>
+            </label>
+            <p id="rc-ap-setting-app-lock-reason" className="rc-ap-setting__reason">
+              {text(
+                ko,
+                "앱 잠금은 웹에서 사용할 수 없습니다. 브라우저에서는 유휴 로그아웃을 설정하세요.",
+                "App lock is unavailable in the browser. Use idle sign-out for web sessions.",
+              )}
+            </p>
+          </section>
+        </div>
+      </section>
     </div>
   );
 }
@@ -635,15 +799,20 @@ function ConsoleAppearancePanel({
   const [saveError, setSaveError] = useState<ErrorInfo | null>(null);
   const [conflict, setConflict] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshError, setRefreshError] = useState<ErrorInfo | null>(null);
+  const [refreshed, setRefreshed] = useState(false);
   const [savedKind, setSavedKind] = useState<SavedKind>(null);
   const [externalNotice, setExternalNotice] = useState(false);
   const [tab, setTab] = useState<TabId>("theme");
   const [systemLight, setSystemLight] = useState<boolean>(prefersLight);
 
   const sessionKey = `${session.organization.id}\u0000${session.principal.id}`;
+  const sessionScope = scopeIdentity(session);
   const generationRef = useRef(0);
   const aliveRef = useRef(true);
   const savingRef = useRef(false);
+  const refreshingRef = useRef(false);
   const snapshotRef = useRef<ShellSnapshot | null>(null);
   const draftRef = useRef<ShellSettings>(SHELL_DEFAULTS);
   const pendingRef = useRef<PendingIntent | null>(null);
@@ -654,6 +823,13 @@ function ConsoleAppearancePanel({
   );
   snapshotRef.current = snapshot;
   draftRef.current = draft;
+
+  const dispatchAppearance = useCallback((next: ShellSnapshot) => {
+    if (typeof window === "undefined" || !aliveRef.current) return;
+    window.dispatchEvent(new CustomEvent(CONSOLE_SETTINGS_EVENT, {
+      detail: { source: "appearance", snapshot: next, scope: sessionScope, api },
+    }));
+  }, [api, sessionScope]);
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
@@ -680,6 +856,8 @@ function ConsoleAppearancePanel({
       setSaveError(null);
       setConflict(false);
       setSavedKind(null);
+      setRefreshError(null);
+      setRefreshed(false);
     }
     try {
       const raw = await api<unknown>("shell.read", {});
@@ -688,6 +866,13 @@ function ConsoleAppearancePanel({
       if (!next) {
         setLoadError({ status: 502, code: "invalid_response" });
         if (initial || snapshotRef.current === null) setPhase("error");
+        return;
+      }
+      if (isRegressiveRevision(next, snapshotRef.current)) {
+        if (initial) {
+          setPhase("ready");
+          setLoadError(null);
+        }
         return;
       }
       snapshotRef.current = next;
@@ -700,6 +885,8 @@ function ConsoleAppearancePanel({
       setSavedKind(null);
       setSaveError(null);
       setConflict(false);
+      setRefreshError(null);
+      setRefreshed(false);
     } catch (error) {
       if (!isCurrent(gen) || isAbort(error)) return;
       const info = toErrorInfo(error);
@@ -717,7 +904,9 @@ function ConsoleAppearancePanel({
     pendingRef.current = null;
     conflictRefreshedRef.current = false;
     savingRef.current = false;
+    refreshingRef.current = false;
     setSaving(false);
+    setRefreshing(false);
     void load(true);
     return () => {
       aliveRef.current = false;
@@ -725,6 +914,7 @@ function ConsoleAppearancePanel({
       pendingRef.current = null;
       conflictRefreshedRef.current = false;
       savingRef.current = false;
+      refreshingRef.current = false;
     };
   }, [load, sessionKey]);
 
@@ -734,9 +924,12 @@ function ConsoleAppearancePanel({
       const detail = (event as CustomEvent<unknown>).detail;
       if (isRecord(detail) && detail.source === "appearance") return;
       if (isRecord(detail) && detail.source === FRAME_SETTINGS_SOURCE) {
+        const scoped = detail.scope !== undefined || detail.api !== undefined;
+        if (scoped && (detail.scope !== sessionScope || detail.api !== api)) return;
         const next = normalizeSnapshot(detail.snapshot);
         if (next) {
           const previous = snapshotRef.current;
+          if (isRegressiveRevision(next, previous)) return;
           const keys = previous ? dirtyKeys(draftRef.current, previous.settings) : [];
           snapshotRef.current = next;
           setSnapshot(next);
@@ -763,10 +956,11 @@ function ConsoleAppearancePanel({
     };
     window.addEventListener(CONSOLE_SETTINGS_EVENT, onSettings);
     return () => window.removeEventListener(CONSOLE_SETTINGS_EVENT, onSettings);
-  }, [load]);
+  }, [api, load, sessionScope]);
 
   const dirty = snapshot !== null && !sameSettings(snapshot.settings, draft);
   const disabled = phase === "loading" || saving || snapshot === null;
+  const refreshDisabled = dirty || saving || refreshing || phase === "loading";
   const unsupported = loadError !== null &&
     (loadError.status === 404 || loadError.status === 405 || loadError.status === 501);
   const canReset = !disabled && !sameSettings(draft, SHELL_DEFAULTS);
@@ -780,6 +974,8 @@ function ConsoleAppearancePanel({
     setSavedKind(null);
     setSaveError(null);
     setConflict(false);
+    setRefreshError(null);
+    setRefreshed(false);
   }
 
   const handleFailure = useCallback(async (gen: number, error: unknown) => {
@@ -799,18 +995,22 @@ function ConsoleAppearancePanel({
     setSaveError(info);
     setConflict(true);
     setSavedKind(null);
-    const previous = snapshotRef.current;
-    const keys = previous ? dirtyKeys(draftRef.current, previous.settings) : [];
     try {
       if (!isCurrent(gen)) return;
       const raw = await api<unknown>("shell.read", {});
       if (!isCurrent(gen)) return;
-      const latest = normalizeSnapshot(raw);
-      if (!latest) throw new ConsoleError(502, "invalid_response");
-      snapshotRef.current = latest;
-      setSnapshot(latest);
+      const read = normalizeSnapshot(raw);
+      if (!read) throw new ConsoleError(502, "invalid_response");
+      const applied = snapshotRef.current;
+      const latest = applied !== null && isRegressiveRevision(read, applied) ? applied : read;
+      if (latest !== applied) {
+        snapshotRef.current = latest;
+        setSnapshot(latest);
+        dispatchAppearance(latest);
+      }
       setPhase("ready");
       setLoadError(null);
+      const keys = dirtyKeys(draftRef.current, latest.settings);
       const merged = keys.length > 0
         ? mergeSettings(latest.settings, draftRef.current, keys)
         : latest.settings;
@@ -829,7 +1029,7 @@ function ConsoleAppearancePanel({
       setConflict(true);
       setSavedKind(null);
     }
-  }, [api, isCurrent]);
+  }, [api, dispatchAppearance, isCurrent]);
 
   const performSave = useCallback(async (
     gen: number,
@@ -851,6 +1051,16 @@ function ConsoleAppearancePanel({
     if (!isCurrent(gen)) return;
     const next = normalizeSnapshot(raw);
     if (!next) throw new ConsoleError(502, "invalid_response");
+    if (isRegressiveRevision(next, snapshotRef.current)) {
+      pendingRef.current = null;
+      conflictRefreshedRef.current = false;
+      setSavedKind(kind);
+      setSaveError(null);
+      setConflict(false);
+      setRefreshError(null);
+      setRefreshed(false);
+      return;
+    }
     snapshotRef.current = next;
     draftRef.current = next.settings;
     pendingRef.current = null;
@@ -861,12 +1071,10 @@ function ConsoleAppearancePanel({
     setExternalNotice(false);
     setSaveError(null);
     setConflict(false);
-    if (typeof window !== "undefined" && aliveRef.current) {
-      window.dispatchEvent(new CustomEvent(CONSOLE_SETTINGS_EVENT, {
-        detail: { source: "appearance" },
-      }));
-    }
-  }, [api, isCurrent]);
+    setRefreshError(null);
+    setRefreshed(false);
+    dispatchAppearance(next);
+  }, [api, dispatchAppearance, isCurrent]);
 
   const run = useCallback(async (target: ShellSettings, kind: "save" | "reset") => {
     const base = snapshotRef.current;
@@ -908,28 +1116,35 @@ function ConsoleAppearancePanel({
     try {
       const pending = pendingRef.current;
       let base = current;
-      const preserveKeys = pending?.kind === "save"
-        ? pending.keys
-        : dirtyKeys(draftRef.current, current.settings);
       if (!conflictRefreshedRef.current) {
         if (!isCurrent(gen)) return;
         const raw = await api<unknown>("shell.read", {});
         if (!isCurrent(gen)) return;
-        const latest = normalizeSnapshot(raw);
-        if (!latest) throw new ConsoleError(502, "invalid_response");
-        snapshotRef.current = latest;
-        setSnapshot(latest);
+        const read = normalizeSnapshot(raw);
+        if (!read) throw new ConsoleError(502, "invalid_response");
+        const applied = snapshotRef.current;
+        const latest = applied !== null && isRegressiveRevision(read, applied) ? applied : read;
+        if (latest !== applied) {
+          snapshotRef.current = latest;
+          setSnapshot(latest);
+          dispatchAppearance(latest);
+        }
         setPhase("ready");
         setLoadError(null);
         base = latest;
+        const preserveKeys = pending?.kind === "save"
+          ? pending.keys
+          : dirtyKeys(draftRef.current, base.settings);
         const merged = preserveKeys.length > 0
-          ? mergeSettings(latest.settings, draftRef.current, preserveKeys)
-          : latest.settings;
+          ? mergeSettings(base.settings, draftRef.current, preserveKeys)
+          : base.settings;
         draftRef.current = merged;
         setDraft(merged);
       }
       conflictRefreshedRef.current = false;
       if (!isCurrent(gen)) return;
+      const currentBase = snapshotRef.current;
+      if (currentBase !== null && isRegressiveRevision(base, currentBase)) base = currentBase;
       setConflict(false);
       if (pending?.kind === "reset") {
         await performSave(gen, base, pending.target, "reset");
@@ -946,7 +1161,61 @@ function ConsoleAppearancePanel({
       savingRef.current = false;
       if (aliveRef.current) setSaving(false);
     }
-  }, [api, isCurrent, performSave, handleFailure]);
+  }, [api, dispatchAppearance, isCurrent, performSave, handleFailure]);
+
+  const refresh = useCallback(async () => {
+    if (refreshingRef.current || savingRef.current || !aliveRef.current) return;
+    const current = snapshotRef.current;
+    if (current && !sameSettings(current.settings, draftRef.current)) return;
+    const gen = ++generationRef.current;
+    refreshingRef.current = true;
+    setRefreshing(true);
+    setRefreshError(null);
+    setRefreshed(false);
+    pendingRef.current = null;
+    conflictRefreshedRef.current = false;
+    try {
+      const raw = await api<unknown>("shell.read", {});
+      if (!isCurrent(gen)) return;
+      const next = normalizeSnapshot(raw);
+      if (!next) {
+        setRefreshError({ status: 502, code: "invalid_response" });
+        return;
+      }
+      const previous = snapshotRef.current;
+      if (isRegressiveRevision(next, previous)) {
+        setPhase("ready");
+        return;
+      }
+      const keys = previous ? dirtyKeys(draftRef.current, previous.settings) : [];
+      snapshotRef.current = next;
+      setSnapshot(next);
+      setPhase("ready");
+      setLoadError(null);
+      setSaveError(null);
+      setConflict(false);
+      setSavedKind(null);
+      const merged = keys.length > 0
+        ? mergeSettings(next.settings, draftRef.current, keys)
+        : next.settings;
+      draftRef.current = merged;
+      setDraft(merged);
+      setExternalNotice(keys.length > 0 && !sameSettings(merged, next.settings));
+      setRefreshed(true);
+      dispatchAppearance(next);
+    } catch (error) {
+      if (isAbort(error) || !isCurrent(gen)) return;
+      const info = toErrorInfo(error);
+      if (info.status === 401) {
+        pendingRef.current = null;
+        conflictRefreshedRef.current = false;
+      }
+      setRefreshError(info);
+    } finally {
+      refreshingRef.current = false;
+      if (aliveRef.current) setRefreshing(false);
+    }
+  }, [api, dispatchAppearance, isCurrent]);
 
   const onTabKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const index = TABS.findIndex(item => item.id === tab);
@@ -977,7 +1246,12 @@ function ConsoleAppearancePanel({
             ? text(ko, "셸 서비스를 사용할 수 없습니다.", "Shell service unavailable.")
             : text(ko, "변경 사항이 없습니다.", "No changes.");
 
+  const personalModules = !admin &&
+    session.principal.role === "viewer" &&
+    parseSessionDuty(session).kind === "none";
+
   return (
+    <>
     <section className="rc-ap" aria-labelledby="rc-ap-title" data-testid="console-appearance">
       <header className="rc-ap-head">
         <div className="rc-ap-head__text">
@@ -1229,6 +1503,12 @@ function ConsoleAppearancePanel({
             admin={admin}
             idleMinutes={draft.idleMinutes}
             onIdleMinutes={value => update("idleMinutes", value)}
+            dirty={dirty}
+            refreshing={refreshing}
+            refreshDisabled={refreshDisabled}
+            refreshError={refreshError}
+            refreshed={refreshed}
+            onRefresh={() => void refresh()}
           />
         )}
       </div>
@@ -1247,5 +1527,17 @@ function ConsoleAppearancePanel({
         </button>
       </footer>
     </section>
+    {personalModules && (
+      <details className="rc-ap-personal-modules" data-testid="personal-modules">
+        <summary className="rc-ap-personal-modules__summary">
+          <span className="rc-ap-personal-modules__caret" aria-hidden="true">▸</span>
+          <span className="rc-ap-personal-modules__title">{text(ko, "개인 모듈", "Personal modules")}</span>
+        </summary>
+        <div className="rc-ap-personal-modules__body">
+          <ModuleCatalog ko={ko} personalOnly />
+        </div>
+      </details>
+    )}
+    </>
   );
 }

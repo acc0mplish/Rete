@@ -527,13 +527,14 @@ const buildConfirm = (row: Row, kind: ChangeKind, value: boolean, ko: boolean): 
 type RowProps = {
   row: Row;
   ko: boolean;
+  personalOnly: boolean;
   controlsDisabled: boolean;
   onToggle: (row: Row, kind: ChangeKind, value: boolean) => void;
   onResetPersonal: (row: Row) => void;
   onRetry: () => void;
 };
 
-function ModuleRow({ row, ko, controlsDisabled, onToggle, onResetPersonal, onRetry }: RowProps) {
+function ModuleRow({ row, ko, personalOnly, controlsDisabled, onToggle, onResetPersonal, onRetry }: RowProps) {
   const { manifest, state, proposal } = row;
   const required = isRequiredModule(row);
   const name = proposal ? proposalName(row.id, ko) : moduleName(row.id, manifest, ko);
@@ -592,7 +593,7 @@ function ModuleRow({ row, ko, controlsDisabled, onToggle, onResetPersonal, onRet
   const effLabel = state
     ? (state.effective ? txt(ko, "Effective", "정책 유효") : txt(ko, "Not effective", "정책 비적용"))
     : txt(ko, "Unavailable", "상태 없음");
-  const issueLinks = row.issues.length > 0 ? (
+  const issueLinks = !personalOnly && row.issues.length > 0 ? (
     <span className="rc-cat-issues">
       {row.issues.map((issue) => (
         <a
@@ -673,7 +674,9 @@ function ModuleRow({ row, ko, controlsDisabled, onToggle, onResetPersonal, onRet
       {proposal ? (
         <span className="rc-cat-readonly">{txt(ko, "Read-only", "읽기 전용")}</span>
       ) : (
-        <div className="rc-cat-controls">
+        <div className={`rc-cat-controls${personalOnly ? " is-personal-only" : ""}`}>
+          {!personalOnly ? (
+            <>
           <div className="rc-cat-control is-enable">
             <span className="rc-cat-control-label">{txt(ko, "Org enable", "조직 사용")}</span>
             <label className="rc-cat-switch">
@@ -710,6 +713,8 @@ function ModuleRow({ row, ko, controlsDisabled, onToggle, onResetPersonal, onRet
             </label>
             {enforceHint ? <span id={enforceHintId} className="rc-cat-sr">{enforceHint}</span> : null}
           </div>
+            </>
+          ) : null}
           <div className="rc-cat-control is-personal">
             <span className="rc-cat-control-label">{txt(ko, "Personal override", "개인 재정의")}</span>
             <div className="rc-cat-personal-row">
@@ -750,7 +755,7 @@ function ModuleRow({ row, ko, controlsDisabled, onToggle, onResetPersonal, onRet
   );
 }
 
-export function ModuleCatalog({ ko }: { ko: boolean }) {
+export function ModuleCatalog({ ko, personalOnly = false }: { ko: boolean; readonly personalOnly?: boolean }) {
   const api = useConsoleApi();
   const [data, setData] = useState<CatalogData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -902,10 +907,14 @@ export function ModuleCatalog({ ko }: { ko: boolean }) {
     const issueMatch = /^#(\d+)$/.exec(raw);
     const issueNumber = issueMatch ? Number(issueMatch[1]) : null;
     return rows.filter((row) => {
-      if (activeTab === "production" || activeTab === "beta") return false;
-      if (activeTab === "development" && !row.proposal) return false;
-      if (activeTab === "official" && row.manifest === null) return false;
-      if (activeTab === "reasons" && (row.proposal || reasonText(row.state) === null)) return false;
+      if (personalOnly) {
+        if (row.proposal) return false;
+      } else {
+        if (activeTab === "production" || activeTab === "beta") return false;
+        if (activeTab === "development" && !row.proposal) return false;
+        if (activeTab === "official" && row.manifest === null) return false;
+        if (activeTab === "reasons" && (row.proposal || reasonText(row.state) === null)) return false;
+      }
       if (!term) return true;
       if (issueNumber !== null) return row.issues.includes(issueNumber);
       const reason = reasonText(row.state) ?? "";
@@ -923,7 +932,7 @@ export function ModuleCatalog({ ko }: { ko: boolean }) {
       ].join(" ").toLocaleLowerCase();
       return haystack.includes(term);
     });
-  }, [rows, activeTab, query]);
+  }, [rows, activeTab, query, personalOnly]);
 
   const groups = useMemo(() => {
     const map = new Map<string, Row[]>();
@@ -952,7 +961,7 @@ export function ModuleCatalog({ ko }: { ko: boolean }) {
   };
 
   const openPolicyReset = () => {
-    if (!data || busyKey !== null || loading) return;
+    if (personalOnly || !data || busyKey !== null || loading) return;
     setActionError(null);
     setNotice(null);
     setConfirm({
@@ -972,6 +981,14 @@ export function ModuleCatalog({ ko }: { ko: boolean }) {
   };
 
   const handleToggle = (row: Row, kind: ChangeKind, value: boolean) => {
+    if (personalOnly && kind !== "personal") {
+      setActionError(null);
+      setNotice({
+        kind: "info",
+        text: txt(ko, "Only personal module settings can be changed here.", "여기서는 개인 모듈 설정만 변경할 수 있습니다."),
+      });
+      return;
+    }
     const guard = guardChange(row, kind, value, ko);
     if (!guard.allowed) {
       setNotice({ kind: "info", text: guard.message });
@@ -1008,6 +1025,15 @@ export function ModuleCatalog({ ko }: { ko: boolean }) {
 
   const runMutation = async (request: ConfirmRequest) => {
     if (!data || !authorizedRef.current) return;
+    if (personalOnly && request.kind !== "personal" && request.kind !== "personalReset") {
+      setConfirm(null);
+      setActionError(null);
+      setNotice({
+        kind: "info",
+        text: txt(ko, "Only personal module settings can be changed here.", "여기서는 개인 모듈 설정만 변경할 수 있습니다."),
+      });
+      return;
+    }
     setActionError(null);
     setNotice(null);
     if (request.kind !== "policyReset") {
@@ -1104,36 +1130,49 @@ export function ModuleCatalog({ ko }: { ko: boolean }) {
   };
 
   const activeTabDef = tabs.find((tab) => tab.id === activeTab);
-  const emptyText = activeTab === "development"
-    ? txt(ko, "No R&D proposals in the current server response.", "현재 서버 응답에 R&D 제안이 없습니다.")
-    : activeTab === "reasons"
-      ? txt(ko, "No modules report a reason.", "사유를 보고한 모듈이 없습니다.")
-      : activeTabDef?.hint ?? txt(ko, "No modules match your search or filter.", "검색 또는 필터에 맞는 모듈이 없습니다.");
+  const emptyText = personalOnly
+    ? txt(ko, "No modules match your search.", "검색에 맞는 모듈이 없습니다.")
+    : activeTab === "development"
+      ? txt(ko, "No R&D proposals in the current server response.", "현재 서버 응답에 R&D 제안이 없습니다.")
+      : activeTab === "reasons"
+        ? txt(ko, "No modules report a reason.", "사유를 보고한 모듈이 없습니다.")
+        : activeTabDef?.hint ?? txt(ko, "No modules match your search or filter.", "검색 또는 필터에 맞는 모듈이 없습니다.");
 
   const controlsDisabled = loading || busyKey !== null;
   const blockingError: Failure | null = loadError ?? actionError;
   const blockingErrorArea: "load" | "action" = loadError ? "load" : "action";
+  const titleId = personalOnly ? "rc-cat-title-personal" : "rc-cat-title";
 
   return (
-    <section className="rc-cat" aria-labelledby="rc-cat-title">
+    <section className={`rc-cat${personalOnly ? " is-personal" : ""}`} aria-labelledby={titleId}>
       <header className="rc-cat-head">
         <div className="rc-cat-title-row">
-          <h1 id="rc-cat-title" className="rc-cat-title">{txt(ko, "Rete modules", "Rete 모듈 관리")}</h1>
-          <span className="rc-cat-sr">{data ? txt(ko, `${stats.effective} of ${stats.policyRows} modules effective by server policy`, `서버 정책상 전체 ${stats.policyRows}개 중 ${stats.effective}개 모듈 유효`) : txt(ko, `Module policy state is loading; ${rows.length} modules`, `모듈 정책 상태를 불러오는 중입니다. ${rows.length}개 모듈이 있습니다.`)}</span>
-          <span
-            className="rc-cat-count"
-            title={data ? txt(ko, "Effective modules / total modules (server policy)", "정책상 유효 모듈 / 전체 모듈 (서버 정책)") : txt(ko, "Module policy state is loading", "모듈 정책 상태를 불러오는 중")}
-            aria-hidden="true"
-          >
-            {data ? `${stats.effective}/${stats.policyRows}` : `—/${rows.length}`}
-            <span className="rc-cat-count-unit">{txt(ko, "enabled", "사용")}</span>
-          </span>
+          {personalOnly ? (
+            <h2 id={titleId} className="rc-cat-title rc-cat-title--personal">
+              {txt(ko, "Personal settings", "개인 설정")}
+            </h2>
+          ) : (
+            <>
+              <h1 id={titleId} className="rc-cat-title">{txt(ko, "Rete modules", "Rete 모듈 관리")}</h1>
+              <span className="rc-cat-sr">{data ? txt(ko, `${stats.effective} of ${stats.policyRows} modules effective by server policy`, `서버 정책상 전체 ${stats.policyRows}개 중 ${stats.effective}개 모듈 유효`) : txt(ko, `Module policy state is loading; ${rows.length} modules`, `모듈 정책 상태를 불러오는 중입니다. ${rows.length}개 모듈이 있습니다.`)}</span>
+              <span
+                className="rc-cat-count"
+                title={data ? txt(ko, "Effective modules / total modules (server policy)", "정책상 유효 모듈 / 전체 모듈 (서버 정책)") : txt(ko, "Module policy state is loading", "모듈 정책 상태를 불러오는 중")}
+                aria-hidden="true"
+              >
+                {data ? `${stats.effective}/${stats.policyRows}` : `—/${rows.length}`}
+                <span className="rc-cat-count-unit">{txt(ko, "enabled", "사용")}</span>
+              </span>
+            </>
+          )}
         </div>
         <div className="rc-cat-head-actions">
           {loading && data ? <span className="rc-cat-refreshing" role="status">{txt(ko, "Refreshing…", "새로고침 중…")}</span> : null}
-          <button type="button" className="rc-cat-btn" onClick={openPolicyReset} disabled={!data || loading || busyKey !== null}>
-            {txt(ko, "Reset policy", "정책 초기화")}
-          </button>
+          {!personalOnly ? (
+            <button type="button" className="rc-cat-btn" onClick={openPolicyReset} disabled={!data || loading || busyKey !== null}>
+              {txt(ko, "Reset policy", "정책 초기화")}
+            </button>
+          ) : null}
           <button type="button" className="rc-cat-btn" onClick={refresh} disabled={loading || busyKey !== null}>
             <IconRefresh size={14} />{txt(ko, "Refresh", "새로고침")}
           </button>
@@ -1154,24 +1193,26 @@ export function ModuleCatalog({ ko }: { ko: boolean }) {
         </div>
       ) : data ? (
         <>
-          <dl className="rc-cat-summary">
-            <div className="rc-cat-summary-item">
-              <dt>{txt(ko, "Effective permissions", "유효 권한")}</dt>
-              <dd title={txt(ko, "Server-reported effective policy state", "서버가 보고한 정책상 유효 상태")}>{stats.effective} / {stats.policyRows}</dd>
-            </div>
-            <div className="rc-cat-summary-item">
-              <dt>{txt(ko, "Enforced", "조직 강제")}</dt>
-              <dd>{stats.enforced}</dd>
-            </div>
-            <div className="rc-cat-summary-item">
-              <dt>{txt(ko, "R&D issues", "R&D 이슈")}</dt>
-              <dd title={txt(ko, `${stats.proposals} non-parent R&D proposals`, `상위 모듈 없는 R&D 제안 ${stats.proposals}개`)}>{stats.rndIssues}</dd>
-            </div>
-            <div className="rc-cat-summary-item">
-              <dt>{txt(ko, "Blocked", "차단")}</dt>
-              <dd>{stats.notEffective}</dd>
-            </div>
-          </dl>
+          {!personalOnly ? (
+            <dl className="rc-cat-summary">
+              <div className="rc-cat-summary-item">
+                <dt>{txt(ko, "Effective permissions", "유효 권한")}</dt>
+                <dd title={txt(ko, "Server-reported effective policy state", "서버가 보고한 정책상 유효 상태")}>{stats.effective} / {stats.policyRows}</dd>
+              </div>
+              <div className="rc-cat-summary-item">
+                <dt>{txt(ko, "Enforced", "조직 강제")}</dt>
+                <dd>{stats.enforced}</dd>
+              </div>
+              <div className="rc-cat-summary-item">
+                <dt>{txt(ko, "R&D issues", "R&D 이슈")}</dt>
+                <dd title={txt(ko, `${stats.proposals} non-parent R&D proposals`, `상위 모듈 없는 R&D 제안 ${stats.proposals}개`)}>{stats.rndIssues}</dd>
+              </div>
+              <div className="rc-cat-summary-item">
+                <dt>{txt(ko, "Blocked", "차단")}</dt>
+                <dd>{stats.notEffective}</dd>
+              </div>
+            </dl>
+          ) : null}
           {notice ? (
             <div className={`rc-cat-banner is-${notice.kind}`} role={notice.kind === "conflict" ? "alert" : "status"}>
               {notice.kind === "conflict" ? <IconWarn size={16} /> : <IconInfo size={16} />}
@@ -1201,27 +1242,29 @@ export function ModuleCatalog({ ko }: { ko: boolean }) {
               </button>
             </div>
           ) : null}
-          <div className="rc-cat-toolbar">
-            <div className="rc-cat-tabs" role="tablist" aria-label={txt(ko, "Module filters", "모듈 필터")}>
-              {tabs.map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === tab.id}
-                  className={`rc-cat-tab${activeTab === tab.id ? " is-active" : ""}`}
-                  onClick={() => { if (!tab.disabled) setActiveTab(tab.id); }}
-                  disabled={tab.disabled}
-                  title={tab.hint ?? undefined}
-                  aria-label={tab.disabled
-                    ? `${tab.label}: ${tab.hint ?? txt(ko, "Unavailable", "사용 불가")}`
-                    : `${tab.label}: ${tab.count === null ? txt(ko, "count unavailable", "개수 사용 불가") : tab.count}`}
-                >
-                  <span>{tab.label}</span>
-                  <span className="rc-cat-tab-count">{tab.count === null ? "—" : tab.count}</span>
-                </button>
-              ))}
-            </div>
+          <div className={`rc-cat-toolbar${personalOnly ? " is-personal" : ""}`}>
+            {!personalOnly ? (
+              <div className="rc-cat-tabs" role="tablist" aria-label={txt(ko, "Module filters", "모듈 필터")}>
+                {tabs.map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === tab.id}
+                    className={`rc-cat-tab${activeTab === tab.id ? " is-active" : ""}`}
+                    onClick={() => { if (!tab.disabled) setActiveTab(tab.id); }}
+                    disabled={tab.disabled}
+                    title={tab.hint ?? undefined}
+                    aria-label={tab.disabled
+                      ? `${tab.label}: ${tab.hint ?? txt(ko, "Unavailable", "사용 불가")}`
+                      : `${tab.label}: ${tab.count === null ? txt(ko, "count unavailable", "개수 사용 불가") : tab.count}`}
+                  >
+                    <span>{tab.label}</span>
+                    <span className="rc-cat-tab-count">{tab.count === null ? "—" : tab.count}</span>
+                  </button>
+                ))}
+              </div>
+            ) : null}
             <label className="rc-cat-search">
               <span className="rc-cat-search-icon" aria-hidden="true"><IconSearch size={15} /></span>
               <input
@@ -1237,7 +1280,7 @@ export function ModuleCatalog({ ko }: { ko: boolean }) {
             <div className="rc-cat-empty" role="status">
               <IconInfo size={20} />
               <p>{emptyText}</p>
-              {query.trim().length > 0 || activeTab !== "all" ? (
+              {query.trim().length > 0 || (!personalOnly && activeTab !== "all") ? (
                 <button type="button" className="rc-cat-btn" onClick={clearFilters}>
                   {txt(ko, "Clear search and filters", "검색·필터 지우기")}
                 </button>
@@ -1257,6 +1300,7 @@ export function ModuleCatalog({ ko }: { ko: boolean }) {
                         key={row.id}
                         row={row}
                         ko={ko}
+                        personalOnly={personalOnly}
                         controlsDisabled={controlsDisabled}
                         onToggle={handleToggle}
                         onResetPersonal={handleResetPersonal}
@@ -1266,7 +1310,7 @@ export function ModuleCatalog({ ko }: { ko: boolean }) {
                   </ul>
                 </section>
               ))}
-              {visibleProposals.length > 0 ? (
+              {!personalOnly && visibleProposals.length > 0 ? (
                 <section className="rc-cat-group" aria-labelledby="rc-cat-group-proposals">
                   <div className="rc-cat-group-head">
                     <h2 id="rc-cat-group-proposals" className="rc-cat-group-title">{txt(ko, "R&D proposals", "R&D 제안")}</h2>
@@ -1278,6 +1322,7 @@ export function ModuleCatalog({ ko }: { ko: boolean }) {
                         key={`rnd-${row.proposal?.github ?? 0}-${row.id}`}
                         row={row}
                         ko={ko}
+                        personalOnly={personalOnly}
                         controlsDisabled={controlsDisabled}
                         onToggle={handleToggle}
                         onResetPersonal={handleResetPersonal}

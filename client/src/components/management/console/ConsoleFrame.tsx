@@ -103,6 +103,20 @@ function formatSynced(value: string, ko: boolean): { label: string; valid: boole
   }
 }
 
+function scopeIdentity(session: ManagementSession): string {
+  const sites = session.scope.sites.map((site) => site.id).sort();
+  const groups = session.scope.groups.map((group) => `${group.siteId}:${group.id}`).sort();
+  const systems = session.scope.os.map((system) => system.id).sort();
+  return JSON.stringify([
+    session.organization.id,
+    session.principal.id,
+    session.scopeRevision,
+    sites,
+    groups,
+    systems,
+  ]);
+}
+
 function isMobileViewport(): boolean {
   if (typeof window === "undefined") return false;
   if (typeof window.matchMedia === "function") return window.matchMedia("(max-width: 900px)").matches;
@@ -168,6 +182,8 @@ export function ConsoleFrame({ session, sessionRevision, ko, onRefresh, onLogout
   const profileRef = useRef<HTMLDivElement>(null);
   const profileBtn = useRef<HTMLButtonElement>(null);
   const snapshotRef = useRef<ShellSnapshot | null>(null);
+  const sessionScopeRef = useRef(scopeIdentity(session));
+  sessionScopeRef.current = scopeIdentity(session);
   const readAbort = useRef<AbortController | null>(null);
   const readSeq = useRef(0);
   const approvalEpochRef = useRef(0);
@@ -279,8 +295,14 @@ export function ConsoleFrame({ session, sessionRevision, ko, onRefresh, onLogout
 
   const acceptSnapshot = useCallback((next: ShellSnapshot, seq: number): boolean => {
     const applied = snapshotRef.current;
-    if (seq <= appliedSeqRef.current) return false;
-    if (applied !== null && next.revision < applied.revision) return false;
+    if (applied === null) {
+      if (seq <= appliedSeqRef.current) return false;
+    } else if (next.revision < applied.revision) {
+      return false;
+    } else if (next.revision === applied.revision && seq <= appliedSeqRef.current) {
+      return false;
+    }
+    // Sequence ordering only applies within an accepted revision; a newer revision may arrive with an older seq.
     appliedSeqRef.current = seq;
     snapshotRef.current = next;
     setSnapshot(next);
@@ -368,7 +390,10 @@ export function ConsoleFrame({ session, sessionRevision, ko, onRefresh, onLogout
       setShellError(null);
       if (broadcast && typeof window !== "undefined") {
         window.dispatchEvent(new CustomEvent(CONSOLE_SETTINGS_EVENT, {
-          detail: { source: FRAME_SETTINGS_SOURCE, snapshot: next },
+          detail: {
+            source: FRAME_SETTINGS_SOURCE, snapshot: next,
+            scope: sessionScopeRef.current, api,
+          },
         }));
       }
       const queued = queuedSaveRef.current;
@@ -470,7 +495,10 @@ export function ConsoleFrame({ session, sessionRevision, ko, onRefresh, onLogout
         setShellError(null);
         if (typeof window !== "undefined") {
           window.dispatchEvent(new CustomEvent(CONSOLE_SETTINGS_EVENT, {
-            detail: { source: FRAME_SETTINGS_SOURCE, snapshot: next },
+            detail: {
+              source: FRAME_SETTINGS_SOURCE, snapshot: next,
+              scope: sessionScopeRef.current, api,
+            },
           }));
         }
       } catch (error) {
@@ -533,14 +561,46 @@ export function ConsoleFrame({ session, sessionRevision, ko, onRefresh, onLogout
   useEffect(() => {
     const onSettings = (event: Event) => {
       const detail = (event as CustomEvent<unknown>).detail;
-      if (typeof detail === "object" && detail !== null && !Array.isArray(detail)) {
-        if ((detail as { source?: unknown }).source === FRAME_SETTINGS_SOURCE) return;
+      const source = typeof detail === "object" && detail !== null && !Array.isArray(detail)
+        ? (detail as { source?: unknown }).source
+        : undefined;
+      if (source === FRAME_SETTINGS_SOURCE) return;
+      if (source === "appearance") {
+        if (typeof detail !== "object" || detail === null || Array.isArray(detail)) return;
+        const record = detail as Record<string, unknown>;
+        if (!Object.prototype.hasOwnProperty.call(record, "snapshot")) {
+          void loadShell(false);
+          return;
+        }
+        if (record.api !== api || record.scope !== sessionScopeRef.current) return;
+        const next = normalizeSnapshot(record.snapshot);
+        if (!next) return;
+        const applied = snapshotRef.current;
+        const adopted: ShellSnapshot = applied === null
+          ? next
+          : {
+              ...applied,
+              settings: next.settings,
+              settingsFromServer: next.settingsFromServer,
+              revision: next.revision,
+            };
+        const seq = ++requestSeqRef.current;
+        if (acceptSnapshot(adopted, seq)) {
+          setLoading(false);
+          setShellError(null);
+          const queued = queuedSaveRef.current;
+          if (queued) {
+            queuedSaveRef.current = null;
+            saveRef.current(queued);
+          }
+        }
+        return;
       }
       void loadShell(false);
     };
     window.addEventListener(CONSOLE_SETTINGS_EVENT, onSettings);
     return () => window.removeEventListener(CONSOLE_SETTINGS_EVENT, onSettings);
-  }, [loadShell]);
+  }, [api, acceptSnapshot, loadShell]);
 
   useEffect(() => {
     const onApprovalChanged = () => {

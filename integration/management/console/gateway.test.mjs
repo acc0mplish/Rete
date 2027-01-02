@@ -2934,3 +2934,65 @@ test('unpaged approval actions commit terminal reconciliation state and one dura
     }
   }
 });
+
+function modulePolicyState(fixture) {
+  return fixture.gateway.withDatabase(db => ['console_module_policy', 'console_module_personal']
+    .map(table => db.prepare(`SELECT * FROM ${table} ORDER BY 1, 2`).all().map(row => ({ ...row }))));
+}
+
+function assertDeniedModuleChange(fixture, before, member, code) {
+  const rows = inspectAudit(fixture.consoleDb);
+  const count = (list, event) => list.filter(row => row.event === event).length;
+  assert.equal(rows.length, before.audit.length + 1);
+  assert.equal(count(rows, 'console.denied'), count(before.audit, 'console.denied') + 1);
+  assert.equal(count(rows, 'modules.change'), count(before.audit, 'modules.change'));
+  const last = rows.at(-1);
+  assert.deepEqual({ ...last }, {
+    id: last.id, org: 'org-1', actor: actorKey(member), at: last.at, event: 'console.denied',
+    target: 'modules.change', summary: `code=${code} status=409`,
+  });
+  assert.deepEqual(modulePolicyState(fixture), before.policy);
+}
+
+test('console gateway denies locked module disable with one denied audit and unchanged policy', async t => {
+  const fixture = createFixture(t, { dispatch: defaultDispatch });
+  const call = (action, payload) => send(fixture.gateway, makeRequest({ body: { action, payload } }));
+  const listed = await call('modules.list', {});
+  assert.equal(listed.status, 200);
+  const locked = listed.body.data.items.find(item => item.enforced || item.reason === 'host-disabled');
+  assert.ok(locked, 'expected a locked manifest module');
+  const before = { audit: inspectAudit(fixture.consoleDb), policy: modulePolicyState(fixture) };
+  const denied = await call('modules.change', {
+    version: listed.body.data.version, id: locked.id, kind: 'enabled', value: false,
+  });
+  assert.equal(denied.status, 409);
+  assert.deepEqual(denied.body, { code: 'module-locked' });
+  assertDeniedModuleChange(fixture, before, ADMIN_MEMBER, 'module-locked');
+  assert.deepEqual((await call('modules.list', {})).body.data, listed.body.data);
+});
+
+test('console gateway audits a denied personal change on an enforced module after rollback', async t => {
+  const fixture = createFixture(t, { dispatch: defaultDispatch });
+  const call = (action, payload) => send(fixture.gateway, makeRequest({ body: { action, payload } }));
+  let listed = await call('modules.list', {});
+  assert.equal(listed.status, 200);
+  let enforced = null;
+  for (const item of listed.body.data.items) {
+    if (!item.enabled || item.enforced || !item.effective || item.personal !== null) continue;
+    const changed = await call('modules.change', {
+      version: listed.body.data.version, id: item.id, kind: 'enforced', value: true,
+    });
+    if (changed.status === 200) { enforced = item.id; listed = changed; break; }
+    assert.equal(changed.status, 409);
+    assert.equal(changed.body.code, 'module-locked');
+  }
+  assert.ok(enforced, 'expected an editable optional module to enforce');
+  const before = { audit: inspectAudit(fixture.consoleDb), policy: modulePolicyState(fixture) };
+  const denied = await call('modules.change', {
+    version: listed.body.data.version, id: enforced, kind: 'personal', value: false,
+  });
+  assert.equal(denied.status, 409);
+  assert.deepEqual(denied.body, { code: 'personal-not-allowed' });
+  assertDeniedModuleChange(fixture, before, ADMIN_MEMBER, 'personal-not-allowed');
+  assert.deepEqual((await call('modules.list', {})).body.data, listed.body.data);
+});

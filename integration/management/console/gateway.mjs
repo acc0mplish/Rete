@@ -224,12 +224,28 @@ function deniedErrorCode(action, error) {
   if (!(error instanceof RequestError)) return null;
   if (error.status === 403 && error.code === 'forbidden') return 'forbidden';
   if (error.status === 409 && error.code === 'stale-assignment') return 'stale-assignment';
+  if (action === 'modules.change' && error.status === 409 &&
+      typeof error.code === 'string' && MODULE_CHANGE_DENIALS.has(error.code)) {
+    return MODULE_CHANGE_DENIALS.get(error.code);
+  }
   if (action === 'webhook.test') {
     if (error.status === 404 && error.code === 'not-found') return 'not-found';
     if (error.status === 409 && error.code === 'not-subscribed') return 'not-subscribed';
   }
   return null;
 }
+
+const MODULE_CHANGE_DENIALS = Object.freeze(new Map([
+  ['module-locked', 'module-locked'],
+  ['module-enforced', 'module-enforced'],
+  ['module-required', 'module-required'],
+  ['dependency-required', 'dependency-required'],
+  ['dependency-disabled', 'dependency-disabled'],
+  ['dependency-unsupported', 'dependency-unsupported'],
+  ['module-disabled', 'module-disabled'],
+  ['personal-not-allowed', 'personal-not-allowed'],
+  ['conflict', 'conflict'],
+]));
 
 const UNVERIFIED_STEP_UP = Object.freeze({ verified: false, expiresAt: null });
 
@@ -793,7 +809,7 @@ export function openConsoleGateway({ auth, registry, config, dispatch } = {}) {
           at,
           event: 'console.denied',
           target: action,
-          summary: `code=${code}`,
+          summary: action === 'modules.change' && error?.status === 409 ? `code=${code} status=409` : `code=${code}`,
         });
         enqueueAuditEvent(database, access.organizationId, actor, at, 'console.denied', auditId);
       });
