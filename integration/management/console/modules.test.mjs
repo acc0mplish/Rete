@@ -402,8 +402,14 @@ test('personal overrides are per actor, denied when disabled or enforced, and pe
   const adminReopened = ctxFor({
     db: reopened, member: ADMIN, actorKey: ADMIN_KEY,
   });
-  assert.equal(itemOf(modules(viewerReopened, 'modules.list', {}), id).effective, false);
+  const otherReopened = ctxFor({
+    db: reopened, member: OTHER_VIEWER, actorKey: OTHER_VIEWER_KEY,
+  });
+  const viewerBeforeEnforce = modules(viewerReopened, 'modules.list', {});
+  assert.equal(itemOf(viewerBeforeEnforce, id).effective, false);
+  assert.equal(itemOf(viewerBeforeEnforce, id).reason, 'personal-disabled');
   assert.equal(itemOf(modules(adminReopened, 'modules.list', {}), id).effective, true);
+  assert.equal(itemOf(modules(otherReopened, 'modules.list', {}), id).effective, true);
 
   const enforced = modules(adminReopened, 'modules.change', {
     version: personalOff.version, id, kind: 'enforced', value: true,
@@ -411,10 +417,31 @@ test('personal overrides are per actor, denied when disabled or enforced, and pe
   assert.equal(enforced.version, personalOff.version + 1);
   assert.equal(itemOf(enforced, id).enforced, true);
   assert.equal(itemOf(enforced, id).personal, null);
-  const personalRows = reopened.prepare(
-    'SELECT COUNT(*) AS count FROM console_module_personal WHERE organization_id = ?',
-  ).get('org-a').count;
-  assert.equal(personalRows, 0);
+  assert.equal(itemOf(enforced, id).effective, true);
+  assert.equal(itemOf(enforced, id).reason, null);
+
+  // Organization enforcement ignores but preserves the viewer's personal
+  // override so it can be restored when enforcement is released.
+  const preservedRows = reopened.prepare(
+    `SELECT organization_id, actor_key, module_id, personal
+     FROM console_module_personal WHERE organization_id = ?`,
+  ).all('org-a');
+  assert.equal(preservedRows.length, 1);
+  assert.equal(preservedRows[0].organization_id, 'org-a');
+  assert.equal(preservedRows[0].actor_key, VIEWER_KEY);
+  assert.equal(preservedRows[0].module_id, id);
+  assert.equal(preservedRows[0].personal, 0);
+
+  const viewerEnforced = modules(viewerReopened, 'modules.list', {});
+  assert.equal(viewerEnforced.version, enforced.version);
+  assert.equal(itemOf(viewerEnforced, id).enforced, true);
+  assert.equal(itemOf(viewerEnforced, id).effective, true);
+  assert.equal(itemOf(viewerEnforced, id).reason, null);
+  assert.equal(itemOf(modules(adminReopened, 'modules.list', {}), id).effective, true);
+  const otherEnforced = modules(otherReopened, 'modules.list', {});
+  assert.equal(itemOf(otherEnforced, id).personal, null);
+  assert.equal(itemOf(otherEnforced, id).effective, true);
+  assert.equal(itemOf(otherEnforced, id).reason, null);
 
   throwsRequest(
     () => modules(viewerReopened, 'modules.change', {
@@ -428,37 +455,135 @@ test('personal overrides are per actor, denied when disabled or enforced, and pe
     }),
     409, 'personal-not-allowed',
   );
+  assert.equal(modules(viewerReopened, 'modules.list', {}).version, enforced.version);
+  assert.equal(
+    reopened.prepare(
+      'SELECT COUNT(*) AS count FROM console_module_personal WHERE organization_id = ?',
+    ).get('org-a').count,
+    1,
+  );
 
   const unenforced = modules(adminReopened, 'modules.change', {
     version: enforced.version, id, kind: 'enforced', value: false,
   });
+  assert.equal(unenforced.version, enforced.version + 1);
   assert.equal(itemOf(unenforced, id).enforced, false);
-  const personalOn = modules(viewerReopened, 'modules.change', {
-    version: unenforced.version, id, kind: 'personal', value: false,
+  assert.equal(itemOf(unenforced, id).effective, true);
+  assert.equal(itemOf(unenforced, id).reason, null);
+
+  // The exact same viewer returns to the preserved personal override without
+  // any no-op personal write to bump the revision.
+  const viewerReleased = modules(viewerReopened, 'modules.list', {});
+  assert.equal(viewerReleased.version, unenforced.version);
+  assert.equal(itemOf(viewerReleased, id).personal, false);
+  assert.equal(itemOf(viewerReleased, id).effective, false);
+  assert.equal(itemOf(viewerReleased, id).reason, 'personal-disabled');
+  const releasedResolution = resolveModulePolicy(viewerReopened);
+  const releasedEntry = releasedResolution.modules.find(entry => entry.id === id);
+  assert.equal(releasedEntry.effective, false);
+  assert.equal(releasedEntry.reason, 'personal-disabled');
+  assert.equal(itemOf(modules(adminReopened, 'modules.list', {}), id).effective, true);
+  const otherReleased = modules(otherReopened, 'modules.list', {});
+  assert.equal(itemOf(otherReleased, id).personal, null);
+  assert.equal(itemOf(otherReleased, id).effective, true);
+  assert.equal(itemOf(otherReleased, id).reason, null);
+
+  const reopenedAgain = store.reopen();
+  const viewerAgain = ctxFor({
+    db: reopenedAgain, member: VIEWER, actorKey: VIEWER_KEY,
   });
-  assert.equal(itemOf(personalOn, id).effective, false);
-  const cleared = modules(viewerReopened, 'modules.change', {
-    version: personalOn.version, id, kind: 'personal', value: null,
+  const adminAgain = ctxFor({
+    db: reopenedAgain, member: ADMIN, actorKey: ADMIN_KEY,
   });
+  const otherAgain = ctxFor({
+    db: reopenedAgain, member: OTHER_VIEWER, actorKey: OTHER_VIEWER_KEY,
+  });
+  const viewerPersisted = modules(viewerAgain, 'modules.list', {});
+  assert.equal(viewerPersisted.version, unenforced.version);
+  assert.equal(itemOf(viewerPersisted, id).personal, false);
+  assert.equal(itemOf(viewerPersisted, id).effective, false);
+  assert.equal(itemOf(viewerPersisted, id).reason, 'personal-disabled');
+  const persistedResolution = resolveModulePolicy(viewerAgain);
+  const persistedEntry = persistedResolution.modules.find(entry => entry.id === id);
+  assert.equal(persistedEntry.effective, false);
+  assert.equal(persistedEntry.reason, 'personal-disabled');
+  assert.equal(itemOf(modules(adminAgain, 'modules.list', {}), id).personal, null);
+  assert.equal(itemOf(modules(adminAgain, 'modules.list', {}), id).effective, true);
+  const otherPersisted = modules(otherAgain, 'modules.list', {});
+  assert.equal(itemOf(otherPersisted, id).personal, null);
+  assert.equal(itemOf(otherPersisted, id).effective, true);
+  assert.equal(
+    reopenedAgain.prepare(
+      'SELECT COUNT(*) AS count FROM console_module_personal WHERE organization_id = ?',
+    ).get('org-a').count,
+    1,
+  );
+
+  const cleared = modules(viewerAgain, 'modules.change', {
+    version: unenforced.version, id, kind: 'personal', value: null,
+  });
+  assert.equal(cleared.version, unenforced.version + 1);
   assert.equal(itemOf(cleared, id).personal, null);
   assert.equal(itemOf(cleared, id).effective, true);
+  assert.equal(itemOf(cleared, id).reason, null);
+  assert.equal(
+    reopenedAgain.prepare(
+      'SELECT COUNT(*) AS count FROM console_module_personal WHERE organization_id = ?',
+    ).get('org-a').count,
+    0,
+  );
 
-  const adminDisabled = modules(adminReopened, 'modules.change', {
-    version: cleared.version, id, kind: 'enabled', value: false,
+  const personalOffAgain = modules(viewerAgain, 'modules.change', {
+    version: cleared.version, id, kind: 'personal', value: false,
   });
+  assert.equal(personalOffAgain.version, cleared.version + 1);
+  assert.equal(itemOf(personalOffAgain, id).personal, false);
+  assert.equal(itemOf(personalOffAgain, id).effective, false);
+  assert.equal(itemOf(personalOffAgain, id).reason, 'personal-disabled');
+
+  const adminDisabled = modules(adminAgain, 'modules.change', {
+    version: personalOffAgain.version, id, kind: 'enabled', value: false,
+  });
+  assert.equal(adminDisabled.version, personalOffAgain.version + 1);
+  assert.equal(itemOf(adminDisabled, id).enabled, false);
   assert.equal(itemOf(adminDisabled, id).effective, false);
+  assert.equal(itemOf(adminDisabled, id).reason, 'disabled');
+  assert.equal(
+    reopenedAgain.prepare(
+      'SELECT COUNT(*) AS count FROM console_module_personal WHERE organization_id = ?',
+    ).get('org-a').count,
+    0,
+  );
   throwsRequest(
-    () => modules(viewerReopened, 'modules.change', {
+    () => modules(viewerAgain, 'modules.change', {
       version: adminDisabled.version, id, kind: 'personal', value: true,
     }),
     409, 'personal-not-allowed',
   );
-  const disabledAgain = modules(adminReopened, 'modules.change', {
+  const disabledAgain = modules(adminAgain, 'modules.change', {
     version: adminDisabled.version, id, kind: 'enabled', value: false,
   });
   assert.equal(disabledAgain.version, adminDisabled.version + 1);
   assert.equal(itemOf(disabledAgain, id).enabled, false);
   assert.equal(itemOf(disabledAgain, id).effective, false);
+  const reenabled = modules(adminAgain, 'modules.change', {
+    version: disabledAgain.version, id, kind: 'enabled', value: true,
+  });
+  assert.equal(reenabled.version, disabledAgain.version + 1);
+  assert.equal(itemOf(reenabled, id).enabled, true);
+  assert.equal(itemOf(reenabled, id).personal, null);
+  assert.equal(itemOf(reenabled, id).effective, true);
+  assert.equal(itemOf(reenabled, id).reason, null);
+  const viewerAfterDisable = modules(viewerAgain, 'modules.list', {});
+  assert.equal(itemOf(viewerAfterDisable, id).personal, null);
+  assert.equal(itemOf(viewerAfterDisable, id).effective, true);
+  assert.equal(itemOf(viewerAfterDisable, id).reason, null);
+  assert.equal(
+    reopenedAgain.prepare(
+      'SELECT COUNT(*) AS count FROM console_module_personal WHERE organization_id = ?',
+    ).get('org-a').count,
+    0,
+  );
 });
 
 test('reset is admin-only, CAS-guarded, audited and clears overrides per organization', t => {
@@ -551,6 +676,75 @@ test('list returns validated rnd catalogue metadata without inferred stages', t 
     );
     assert.equal('runtimeAvailable' in item, false);
   }
+});
+
+test('change and reset return the full validated rnd catalogue and guard stale revisions', t => {
+  const store = makeStore(t);
+  const auditLog = [];
+  const admin = ctxFor({ db: store.db, member: ADMIN, actorKey: ADMIN_KEY, auditLog });
+  const { manifest, listed } = findEditableTarget(admin);
+  const id = manifest.id;
+  assert.deepEqual(listed.rnd, RND_SOURCE.entries);
+  assert.ok(listed.rnd.length > 0);
+
+  const changed = modules(admin, 'modules.change', {
+    version: listed.version, id, kind: 'enabled', value: false,
+  });
+  assert.equal(changed.version, listed.version + 1);
+  assert.equal(itemOf(changed, id).enabled, false);
+  assert.equal(itemOf(changed, id).effective, false);
+  assert.deepEqual(changed.rnd, listed.rnd);
+  assert.deepEqual(changed.rnd, RND_SOURCE.entries);
+  for (const entry of changed.rnd) {
+    assert.deepEqual(Object.keys(entry).sort(), ['github', 'module', 'status']);
+  }
+  assert.equal(JSON.stringify(changed).includes('session-token-secret'), false);
+  assert.equal(auditLog.length, 1);
+
+  throwsRequest(
+    () => modules(admin, 'modules.change', {
+      version: listed.version, id, kind: 'enabled', value: true,
+    }),
+    409, 'stale-revision',
+  );
+  throwsRequest(
+    () => modules(admin, 'modules.reset', { version: listed.version }),
+    409, 'stale-revision',
+  );
+  assert.equal(auditLog.length, 1);
+
+  const reset = modules(admin, 'modules.reset', { version: changed.version });
+  assert.equal(reset.version, changed.version + 1);
+  assert.equal(itemOf(reset, id).enabled, true);
+  assert.equal(itemOf(reset, id).effective, true);
+  assert.equal(itemOf(reset, id).reason, null);
+  assert.deepEqual(reset.rnd, listed.rnd);
+  assert.deepEqual(reset.rnd, RND_SOURCE.entries);
+  for (const entry of reset.rnd) {
+    assert.deepEqual(Object.keys(entry).sort(), ['github', 'module', 'status']);
+    assert.ok(Number.isSafeInteger(entry.github) && entry.github > 0);
+    assert.equal(typeof entry.module, 'string');
+    assert.ok(entry.module.length > 0);
+    assert.ok(['existing-parent', 'ux-candidate', 'proposed'].includes(entry.status));
+  }
+  assert.equal(JSON.stringify(reset).includes('session-token-secret'), false);
+  assert.equal(auditLog.length, 2);
+
+  throwsRequest(
+    () => modules(admin, 'modules.change', {
+      version: changed.version, id, kind: 'enabled', value: false,
+    }),
+    409, 'stale-revision',
+  );
+  throwsRequest(
+    () => modules(admin, 'modules.reset', { version: changed.version }),
+    409, 'stale-revision',
+  );
+  assert.equal(auditLog.length, 2);
+
+  const listedAgain = modules(admin, 'modules.list', {});
+  assert.equal(listedAgain.version, reset.version);
+  assert.deepEqual(listedAgain.rnd, reset.rnd);
 });
 
 test('runtime availability is unknown without verified target evidence', t => {

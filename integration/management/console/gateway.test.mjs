@@ -1828,3 +1828,115 @@ test('console gateway reconciliation keeps authoritative liveness while badge re
   ).get('conn_peek'));
   assert.deepEqual({ ...handoff }, { state: 'revoked', reason: 'session-invalid' });
 });
+
+const POLICY_ID = 'policy-1';
+const POLICY_GROUP_ID = 'group-a';
+const policyDispatch = (ctx, action, payload) => {
+  ctx.audit(action, POLICY_ID, `policy ${action}`, POLICY_GROUP_ID);
+  if (action === 'policy.rollback' && payload.fail === true) {
+    throw new RequestError(409, 'simulated-failure');
+  }
+  return { action, ok: true };
+};
+
+const sendPolicy = (gateway, action, payload = {}) =>
+  send(gateway, makeRequest({ body: { action, payload } }));
+
+const openFixtureGateway = fixture => openConsoleGateway({
+  auth: fixture.auth, registry: fixture.registry, config: fixture.config, dispatch: policyDispatch,
+});
+
+function auditGroups(filename, columns = 'id, event, group_id') {
+  const db = new DatabaseSync(filename, { readOnly: true });
+  try {
+    return db.prepare(`SELECT ${columns} FROM console_audit ORDER BY id`).all()
+      .map(row => ({ ...row }));
+  } finally {
+    db.close();
+  }
+}
+
+test('console gateway persists policy audit group ids across rollback and reopen', async t => {
+  const fixture = createFixture(t, { dispatch: policyDispatch });
+  assert.equal((await sendPolicy(fixture.gateway, 'policy.publish')).status, 200);
+  const failed = await sendPolicy(fixture.gateway, 'policy.rollback', { fail: true });
+  assert.equal(failed.status, 409);
+  assert.deepEqual(failed.body, { code: 'simulated-failure' });
+  assert.deepEqual(auditGroups(fixture.consoleDb), [
+    { id: 1, event: 'policy.publish', group_id: POLICY_GROUP_ID },
+  ]);
+  fixture.gateway.close();
+  const reopened = openFixtureGateway(fixture);
+  try {
+    assert.equal((await sendPolicy(reopened, 'policy.rollback')).status, 200);
+  } finally {
+    reopened.close();
+  }
+  assert.deepEqual(auditGroups(fixture.consoleDb), [
+    { id: 1, event: 'policy.publish', group_id: POLICY_GROUP_ID },
+    { id: 2, event: 'policy.rollback', group_id: POLICY_GROUP_ID },
+  ]);
+});
+
+test('console gateway migrates legacy audit tables without inventing policy groups', async t => {
+  for (const [name, legacyColumn] of [['base legacy', null], ['legacy groupId alias', 'groupId']]) {
+    const fixture = createFixture(t, { dispatch: policyDispatch });
+    const seed = legacyColumn === null
+      ? [['device.list', 'fleet', 'listed fleet']]
+      : [
+          ['policy.publish', POLICY_ID, 'policy published', POLICY_GROUP_ID],
+          ['policy.rollback', POLICY_ID, 'policy rolled back', POLICY_GROUP_ID],
+          ['device.list', 'fleet', 'listed fleet', POLICY_GROUP_ID],
+        ];
+    const legacy = new DatabaseSync(fixture.consoleDb);
+    try {
+      legacy.exec(`CREATE TABLE console_audit (
+        id INTEGER PRIMARY KEY NOT NULL, org TEXT NOT NULL, actor TEXT NOT NULL,
+        at INTEGER NOT NULL, event TEXT NOT NULL, target TEXT NOT NULL, summary TEXT NOT NULL
+        ${legacyColumn === null ? '' : `, ${legacyColumn} TEXT`}
+      )`);
+      const insert = legacy.prepare(legacyColumn === null
+        ? 'INSERT INTO console_audit (id, org, actor, at, event, target, summary) VALUES (?, ?, ?, ?, ?, ?, ?)'
+        : `INSERT INTO console_audit (id, org, actor, at, event, target, summary, ${legacyColumn}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+      seed.forEach(([event, target, summary, groupId], index) => {
+        const values = [
+          index + 1, 'org-1', actorKey(ADMIN_MEMBER), 1_725_000_000_000 + index, event, target, summary,
+        ];
+        insert.run(...(legacyColumn === null ? values : [...values, groupId]));
+      });
+    } finally {
+      legacy.close();
+    }
+    assert.equal((await sendPolicy(fixture.gateway, 'policy.publish')).status, 200, name);
+    const failed = await sendPolicy(fixture.gateway, 'policy.rollback', { fail: true });
+    assert.equal(failed.status, 409, name);
+    const prior = seed.map((entry, index) => ({
+      id: index + 1,
+      event: entry[0],
+      group_id: legacyColumn !== null && entry[3] !== undefined &&
+        (entry[0] === 'policy.publish' || entry[0] === 'policy.rollback') ? POLICY_GROUP_ID : null,
+    }));
+    fixture.gateway.close();
+    assert.deepEqual(auditGroups(fixture.consoleDb), [
+      ...prior,
+      { id: seed.length + 1, event: 'policy.publish', group_id: POLICY_GROUP_ID },
+    ], name);
+    if (legacyColumn !== null) {
+      assert.deepEqual(auditGroups(fixture.consoleDb, 'id, groupId, group_id'), [
+        { id: 1, groupId: POLICY_GROUP_ID, group_id: POLICY_GROUP_ID },
+        { id: 2, groupId: POLICY_GROUP_ID, group_id: POLICY_GROUP_ID },
+        { id: 3, groupId: POLICY_GROUP_ID, group_id: null },
+        { id: 4, groupId: null, group_id: POLICY_GROUP_ID },
+      ], name);
+    }
+    const reopened = openFixtureGateway(fixture);
+    try {
+      assert.equal((await sendPolicy(reopened, 'policy.rollback')).status, 200, name);
+    } finally {
+      reopened.close();
+    }
+    assert.deepEqual(auditGroups(fixture.consoleDb).slice(-1), [
+      { id: seed.length + 2, event: 'policy.rollback', group_id: POLICY_GROUP_ID },
+    ], name);
+  }
+});

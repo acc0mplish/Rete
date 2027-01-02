@@ -359,10 +359,12 @@ function resolveAll(manifests, overrides, personal) {
       enforced = typeof override.enforced === 'boolean' ? override.enforced : false;
       if (enforced) enabled = true;
       const storedPersonal = personal.get(manifest.id);
-      personalValue = typeof storedPersonal === 'boolean' ? storedPersonal : null;
-      base = enforced || (enabled && personalValue !== false);
+      personalValue = !enforced && typeof storedPersonal === 'boolean'
+        ? storedPersonal
+        : null;
+      base = enforced || (enabled && storedPersonal !== false);
       if (!enabled) reason = 'disabled';
-      else if (!enforced && personalValue === false) reason = 'personal-disabled';
+      else if (!enforced && storedPersonal === false) reason = 'personal-disabled';
     }
 
     return {
@@ -435,6 +437,11 @@ function buildList(manifests, overrides, personal, revision) {
   return { version: revision, items };
 }
 
+function policyResponse(manifests, overrides, personal, revision, rnd) {
+  const policy = buildList(manifests, overrides, personal, revision);
+  return { version: policy.version, items: policy.items, rnd };
+}
+
 function openDomain(ctx, actor) {
   const db = ctx.db;
   if (!db || typeof db.prepare !== 'function' || typeof db.exec !== 'function') {
@@ -473,10 +480,11 @@ function listAction(ctx, payload) {
   const actor = actorOf(ctx);
   if (!exactKeys(payload, [])) throw invalid();
   const { manifests, stored } = openDomain(ctx, actor);
-  const policy = buildList(manifests, stored.overrides, stored.personal, stored.revision);
   // `items` is a policy projection only (effective permission), never a claim
   // that a module is installed or runnable on any particular device.
-  return { version: policy.version, items: policy.items, rnd: loadRndCatalog() };
+  return policyResponse(
+    manifests, stored.overrides, stored.personal, stored.revision, loadRndCatalog(),
+  );
 }
 
 function changeAction(ctx, payload) {
@@ -509,6 +517,7 @@ function changeAction(ctx, payload) {
   const orgEntry = orgResolved.get(id);
   const isRequired = manifests.required.has(id);
   const now = timestamp(ctx);
+  let rnd;
 
   if (kind === 'enabled') {
     if (value === false) {
@@ -536,6 +545,7 @@ function changeAction(ctx, payload) {
         }
       }
     }
+    rnd = loadRndCatalog();
     setOverride(stored.overrides, id, { enabled: value });
     if (value === false) {
       db.prepare(
@@ -549,11 +559,8 @@ function changeAction(ctx, payload) {
       if (!orgEntry.effective) {
         throw new RequestError(409, orgEntry.reason ?? 'module-disabled');
       }
-      db.prepare(
-        `DELETE FROM ${PERSONAL_TABLE} WHERE organization_id = ? AND module_id = ?`,
-      ).run(actor.organizationId, id);
-      stored.personal.delete(id);
     }
+    rnd = loadRndCatalog();
     setOverride(stored.overrides, id, { enforced: value });
   } else {
     if (!orgEntry.enabled || orgEntry.enforced) {
@@ -562,6 +569,7 @@ function changeAction(ctx, payload) {
     if (value === false && isRequired) {
       throw new RequestError(409, 'module-required');
     }
+    rnd = loadRndCatalog();
     if (value === null) {
       stored.personal.delete(id);
       db.prepare(
@@ -597,7 +605,9 @@ function changeAction(ctx, payload) {
     now,
   );
   ctx.audit('modules.change', manifest.id, 'Module policy updated');
-  return buildList(manifests, stored.overrides, stored.personal, revision);
+  return policyResponse(
+    manifests, stored.overrides, stored.personal, revision, rnd,
+  );
 }
 
 function resetAction(ctx, payload) {
@@ -609,6 +619,7 @@ function resetAction(ctx, payload) {
     throw new RequestError(409, 'stale-revision');
   }
   if (typeof ctx.audit !== 'function') throw unavailable();
+  const rnd = loadRndCatalog();
   const revision = stored.revision + 1;
   const now = timestamp(ctx);
   db.prepare(
@@ -626,7 +637,9 @@ function resetAction(ctx, payload) {
   stored.overrides.clear();
   stored.personal.clear();
   ctx.audit('modules.reset', 'console-modules', 'Module policy reset');
-  return buildList(manifests, stored.overrides, stored.personal, revision);
+  return policyResponse(
+    manifests, stored.overrides, stored.personal, revision, rnd,
+  );
 }
 
 export function modules(ctx, action, payload) {

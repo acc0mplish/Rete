@@ -32,12 +32,17 @@ const AUDIT_SCHEMA = `
     at INTEGER NOT NULL,
     event TEXT NOT NULL,
     target TEXT NOT NULL,
-    summary TEXT NOT NULL
+    summary TEXT NOT NULL,
+    group_id TEXT
   );
 `;
 const AUDIT_INSERT = `
   INSERT INTO console_audit (org, actor, at, event, target, summary)
   VALUES (?, ?, ?, ?, ?, ?)
+`;
+const AUDIT_GROUP_INSERT = `
+  INSERT INTO console_audit (org, actor, at, event, target, summary, group_id)
+  VALUES (?, ?, ?, ?, ?, ?, ?)
 `;
 const TRUSTED_FINGERPRINT = /^[0-9a-f]{64}$/;
 const AUTHORITY_SENSITIVE = /^(?:approval|connection)\./;
@@ -83,6 +88,82 @@ function safeAuditText(value, limit) {
 function validateAuditText(event, target, summary) {
   if (!safeAuditText(event, 128) || !safeAuditText(target, 256) || !safeAuditText(summary, 512)) {
     throw new RequestError(400, 'invalid-audit');
+  }
+}
+
+function validateAuditGroupId(groupId) {
+  if (groupId === null) return;
+  if (typeof groupId !== 'string' || groupId.length === 0 || !safeAuditText(groupId, 256)) {
+    throw new RequestError(400, 'invalid-audit');
+  }
+}
+
+function auditHasColumn(database, name) {
+  const columns = database.prepare('PRAGMA table_info(console_audit)').all();
+  return Array.isArray(columns) && columns.some(column =>
+    typeof column?.name === 'string' && column.name.toLowerCase() === name);
+}
+
+function ensureAuditGroupIdColumn(database) {
+  if (auditHasColumn(database, 'group_id')) return;
+  try {
+    database.exec('ALTER TABLE console_audit ADD COLUMN group_id TEXT');
+  } catch (error) {
+    let migrated = false;
+    try {
+      migrated = auditHasColumn(database, 'group_id');
+    } catch {
+      migrated = false;
+    }
+    if (!migrated) throw error;
+  }
+}
+
+function migrateLegacyAuditGroups(database) {
+  if (!auditHasColumn(database, 'groupid')) return;
+  const rows = database.prepare(`
+    SELECT "id" AS audit_id, "groupId" AS legacy_group_id
+    FROM "console_audit"
+    WHERE "event" IN ('policy.publish', 'policy.rollback')
+      AND "group_id" IS NULL
+      AND typeof("groupId") = 'text'
+      AND length("groupId") > 0
+      AND length("groupId") <= 256
+  `).all();
+  if (!Array.isArray(rows) || rows.length === 0) return;
+  const update = database.prepare(`
+    UPDATE "console_audit"
+    SET "group_id" = ?
+    WHERE "id" = ?
+      AND "group_id" IS NULL
+      AND "event" IN ('policy.publish', 'policy.rollback')
+      AND "groupId" = ?
+  `);
+  for (const row of rows) {
+    const groupId = row?.legacy_group_id;
+    if (typeof groupId !== 'string' || groupId.length === 0 ||
+        !safeAuditText(groupId, 256)) {
+      continue;
+    }
+    const result = update.run(groupId, row.audit_id, groupId);
+    if (result?.changes !== 1) throw new Error('Console audit group migration failed');
+  }
+}
+
+function ensureAuditSchema(database) {
+  database.exec(AUDIT_SCHEMA);
+  database.exec('BEGIN IMMEDIATE');
+  try {
+    ensureAuditGroupIdColumn(database);
+    migrateLegacyAuditGroups(database);
+    database.exec('COMMIT');
+  } catch (error) {
+    try {
+      database.exec('ROLLBACK');
+    } catch {
+      // Preserve the schema initialization error.
+    }
+    throw error;
   }
 }
 
@@ -257,6 +338,7 @@ export function openConsoleGateway({ auth, registry, config, dispatch } = {}) {
 
   let db = null;
   let auditInsert = null;
+  let auditGroupInsert = null;
   let closed = false;
   let pendingInvalidation = false;
   let reconciliationQueued = false;
@@ -307,14 +389,16 @@ export function openConsoleGateway({ auth, registry, config, dispatch } = {}) {
     try {
       opened = new DatabaseSync(filename);
       opened.exec('PRAGMA busy_timeout = 5000');
-      opened.exec(AUDIT_SCHEMA);
+      ensureAuditSchema(opened);
       opened.exec(ACCESS_PROJECTION_SCHEMA);
       ensureDevicePolicySchema(opened);
       auditInsert = opened.prepare(AUDIT_INSERT);
+      auditGroupInsert = opened.prepare(AUDIT_GROUP_INSERT);
       db = opened;
       return db;
     } catch (error) {
       auditInsert = null;
+      auditGroupInsert = null;
       try {
         opened?.close();
       } catch {
@@ -589,11 +673,20 @@ export function openConsoleGateway({ auth, registry, config, dispatch } = {}) {
       requireAdmin() {
         if (!admin) throw new RequestError(403, 'forbidden');
       },
-      audit(event, target, summary) {
+      audit(event, target, summary, groupId) {
         validateAuditText(event, target, summary);
         if (auditInsert === null) throw new RequestError(503, 'unavailable');
         // Org and actor come only from the authenticated session, never the payload.
-        const result = auditInsert.run(organizationId, actor, at, event, target, summary);
+        let result;
+        if (groupId === undefined) {
+          result = auditInsert.run(organizationId, actor, at, event, target, summary);
+        } else {
+          validateAuditGroupId(groupId);
+          if (auditGroupInsert === null) throw new RequestError(503, 'unavailable');
+          result = auditGroupInsert.run(
+            organizationId, actor, at, event, target, summary, groupId,
+          );
+        }
         if (result?.changes !== 1) throw new Error('Console audit write failed');
         enqueueAuditEvent(database, organizationId, actor, at, event, auditRowId(result));
       },
@@ -798,6 +891,7 @@ export function openConsoleGateway({ auth, registry, config, dispatch } = {}) {
     reconciliationQueued = false;
     releaseSessionInvalidation();
     auditInsert = null;
+    auditGroupInsert = null;
     const opened = db;
     db = null;
     opened?.close();

@@ -588,6 +588,130 @@ test('only the owner starts, and handoff requires fresh consent from the new own
   );
 });
 
+test('non-owner staff projections hide consent, permissions, PII, code, and timestamps', (t) => {
+  const h = createHarness(t, { requireConsentVersion: true });
+  const listed = (actor, ticketId) => {
+    const item = h.store
+      .advisor(actor, { action: 'list' })
+      .items.find((entry) => entry.id === ticketId);
+    assert.ok(item, 'ticket must be visible in the staff queue');
+    return item;
+  };
+  const assertRedacted = (view) => {
+    assert.equal(view.consentState, 'none');
+    assert.deepEqual(view.permissions, NO_GRANTS);
+    assert.equal(view.name, '');
+    assert.equal(view.note, '');
+    assert.equal(view.code, null);
+    assert.equal(view.codeExpiresAt, null);
+    assert.equal(view.hostUpdatedAt, null);
+  };
+
+  const key = randomUUID();
+  const name = 'Private Customer Name';
+  const note = 'private-note-value';
+  const claimed = claim(h.store, ALICE, createTicket(h.store, key, { name, note }));
+  const issued = issueStrict(h.store, key, claimed, VIEW_ONLY);
+  const active = start(h.store, ALICE, issued);
+  const connected = h.store.confirmHost(hostReceipt(h.store, active, 'connected'));
+  const handed = advisorTicket(h.store, ALICE, {
+    action: 'handoff',
+    id: connected.id,
+    version: connected.version,
+    to: BOB.id,
+  });
+
+  // The new owner receives genuine fresh consent bound to their own version.
+  const reissued = issueStrict(h.store, key, handed, VIEW_ONLY);
+  assert.equal(reissued.ownerId, BOB.id);
+  assert.equal(reissued.consentState, 'granted');
+  assert.equal(reissued.hostState, 'stopping');
+
+  const bobView = listed(BOB, reissued.id);
+  assert.equal(bobView.consentState, 'granted');
+  assert.deepEqual(bobView.permissions, VIEW_ONLY);
+  assert.equal(bobView.name, name);
+  assert.equal(bobView.note, note);
+  assert.equal(bobView.code, reissued.code);
+  assert.equal(bobView.codeExpiresAt, reissued.codeExpiresAt);
+  assert.ok(Number.isInteger(bobView.hostUpdatedAt));
+
+  // The previous adviser is no longer the live owner and sees only queue data.
+  const aliceView = listed(ALICE, reissued.id);
+  assert.equal(aliceView.ownerId, BOB.id);
+  assert.equal(aliceView.version, reissued.version);
+  assert.equal(aliceView.state, 'assigned');
+  assert.equal(aliceView.hostState, 'stopping');
+  assertRedacted(aliceView);
+  // Action results use the same non-owner projection as the list.
+  assertRedacted(handed);
+
+  // The explicit public customer response is unchanged by staff redaction.
+  const publicView = customerTicket(h.store, { action: 'status', key });
+  assertValidTicket(publicView, { key });
+  assert.equal(publicView.consentState, 'granted');
+  assert.deepEqual(publicView.permissions, VIEW_ONLY);
+  assert.equal(publicView.code, reissued.code);
+  assert.equal(publicView.codeExpiresAt, reissued.codeExpiresAt);
+  assert.ok(Number.isInteger(publicView.createdAt));
+
+  // Host lifecycle evidence still belongs to the original session until it stops.
+  const stopIntent = hostIntent(h.store, connected);
+  assert.equal(stopIntent.action, 'stop');
+  assert.deepEqual(stopIntent.permissions, VIEW_ONLY);
+  const stopped = h.store.confirmHost(hostReceipt(h.store, connected, 'stopped'));
+  assert.equal(stopped.hostState, 'stopped');
+  const bobActive = start(h.store, BOB, stopped);
+  assert.equal(bobActive.state, 'active');
+  assert.equal(bobActive.ownerId, BOB.id);
+  assert.equal(bobActive.hostState, 'starting');
+  const bobActiveView = listed(BOB, bobActive.id);
+  assert.equal(bobActiveView.consentState, 'granted');
+  assert.deepEqual(bobActiveView.permissions, VIEW_ONLY);
+  assertRedacted(listed(ALICE, bobActive.id));
+
+  // Revocation stays visible to the live owner and hidden from non-owners.
+  const revokeKey = randomUUID();
+  const revokeName = 'Another Customer';
+  const revokeNote = 'revocation-note';
+  const revokeClaimed = claim(
+    h.store,
+    ALICE,
+    createTicket(h.store, revokeKey, { name: revokeName, note: revokeNote }),
+  );
+  const revokeIssued = issueStrict(h.store, revokeKey, revokeClaimed, VIEW_ONLY);
+  const revoked = revoke(h.store, revokeKey, revokeIssued);
+  assert.equal(revoked.consentState, 'revoked');
+  const aliceRevoked = listed(ALICE, revoked.id);
+  assert.equal(aliceRevoked.consentState, 'revoked');
+  assert.deepEqual(aliceRevoked.permissions, NO_GRANTS);
+  assert.equal(aliceRevoked.name, revokeName);
+  assert.equal(aliceRevoked.note, revokeNote);
+  assertRedacted(listed(BOB, revoked.id));
+
+  // An unowned queue ticket is never projected as owned to any adviser.
+  const queueKey = randomUUID();
+  const queueWaiting = createTicket(h.store, queueKey, {
+    name: 'Queue Customer',
+    note: 'queue-note',
+  });
+  const queued = issueStrict(h.store, queueKey, queueWaiting, VIEW_ONLY);
+  assert.equal(queued.state, 'waiting');
+  assert.equal(queued.ownerId, null);
+  assert.equal(queued.consentState, 'granted');
+  for (const actor of [ALICE, BOB]) {
+    const view = listed(actor, queued.id);
+    assert.equal(view.ownerId, null);
+    assert.equal(view.state, 'waiting');
+    assertRedacted(view);
+  }
+  const queuePublic = customerTicket(h.store, { action: 'status', key: queueKey });
+  assertValidTicket(queuePublic, { key: queueKey });
+  assert.equal(queuePublic.consentState, 'granted');
+  assert.deepEqual(queuePublic.permissions, VIEW_ONLY);
+  assert.equal(queuePublic.code, queued.code);
+});
+
 test('expired support codes require reissue, and view consent gates start', (t) => {
   const h = createHarness(t);
   const key = randomUUID();

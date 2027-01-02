@@ -2022,3 +2022,89 @@ test('ignored preview insert fails rollback preview instead of returning a phant
   assert.equal(rolled.items[0].version, 3);
   assert.equal(h.audits.length, 3);
 });
+
+function captureAuditCalls(h) {
+  const calls = [];
+  h.ctx.audit = (...args) => {
+    calls.push(args);
+  };
+  return calls;
+}
+
+test('policy.publish and policy.rollback audit with the group id and policy id target', () => {
+  const h = createHarness({ devices: [makeDevice('d1')] });
+  const calls = captureAuditCalls(h);
+
+  const v1Request = newPolicy({ title: 'Scoped audit v1', groupId: 'group-a', action: 'deny' });
+  const v1 = pub(h.ctx, { ...v1Request, digest: pre(h.ctx, v1Request).digest }).items[0];
+
+  const v2Request = {
+    ...newPolicy({ title: 'Scoped audit v2', groupId: 'group-a', action: 'allow' }),
+    id: v1.id,
+    version: 1,
+  };
+  pub(h.ctx, { ...v2Request, digest: pre(h.ctx, v2Request).digest });
+
+  const rollbackPreview = preRollback(h.ctx, { id: v1.id, version: 2, targetVersion: 1 });
+  rollback(h.ctx, {
+    id: v1.id,
+    version: 2,
+    targetVersion: 1,
+    digest: rollbackPreview.digest,
+  });
+
+  assert.deepEqual(
+    calls.map(([event, target, , groupId]) => [event, target, groupId]),
+    [
+      ['policy.publish', v1.id, 'group-a'],
+      ['policy.publish', v1.id, 'group-a'],
+      ['policy.rollback', v1.id, 'group-a'],
+    ],
+  );
+  for (const [, , summary] of calls) assert.equal(typeof summary, 'string');
+});
+
+test('policy audit uses the event-time group across group changes and leaves global policies unscoped', () => {
+  const h = createHarness({
+    devices: [
+      makeDevice('d1', { group: { id: 'group-a', label: 'Group A' } }),
+      makeDevice('d2', { group: { id: 'group-b', label: 'Group B' } }),
+    ],
+  });
+  const calls = captureAuditCalls(h);
+
+  const aRequest = newPolicy({ title: 'Group A v1', groupId: 'group-a', action: 'deny' });
+  const a = pub(h.ctx, { ...aRequest, digest: pre(h.ctx, aRequest).digest }).items[0];
+
+  const bRequest = {
+    ...newPolicy({ title: 'Group B v2', groupId: 'group-b', action: 'deny' }),
+    id: a.id,
+    version: 1,
+  };
+  pub(h.ctx, { ...bRequest, digest: pre(h.ctx, bRequest).digest });
+
+  const rollbackPreview = preRollback(h.ctx, { id: a.id, version: 2, targetVersion: 1 });
+  rollback(h.ctx, {
+    id: a.id,
+    version: 2,
+    targetVersion: 1,
+    digest: rollbackPreview.digest,
+  });
+
+  assert.deepEqual(
+    calls.map(([event, target, , groupId]) => [event, target, groupId]),
+    [
+      ['policy.publish', a.id, 'group-a'],
+      ['policy.publish', a.id, 'group-b'],
+      ['policy.rollback', a.id, 'group-a'],
+    ],
+  );
+
+  const global = createHarness({ devices: [makeDevice('d1')] });
+  const globalCalls = captureAuditCalls(global);
+  const globalRequest = newPolicy({ title: 'Global v1', groupId: null, action: 'deny' });
+  pub(global.ctx, { ...globalRequest, digest: pre(global.ctx, globalRequest).digest });
+  assert.equal(globalCalls.length, 1);
+  assert.equal(globalCalls[0][0], 'policy.publish');
+  assert.equal(globalCalls[0][3] ?? null, null);
+});

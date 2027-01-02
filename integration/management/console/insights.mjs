@@ -28,6 +28,9 @@ const AUDIT_ALIASES = Object.freeze({
   target: Object.freeze(['target', 'target_id']),
   summary: Object.freeze(['summary', 'detail', 'message']),
 });
+const AUDIT_GROUP_ALIASES = Object.freeze(['group_id', 'groupid']);
+const POLICY_EVENTS = Object.freeze(['policy.publish', 'policy.rollback']);
+const POLICY_EVENT_SET = new Set(POLICY_EVENTS);
 
 function invalid() {
   return new RequestError(400, 'invalid-payload');
@@ -293,6 +296,8 @@ function auditShape(db) {
     if (found === undefined) return null;
     shape[key] = byLower.get(found);
   }
+  const groupFound = AUDIT_GROUP_ALIASES.find(candidate => byLower.has(candidate));
+  shape.group = groupFound === undefined ? null : byLower.get(groupFound);
   return shape;
 }
 
@@ -308,15 +313,24 @@ function mapAuditRow(row, scope) {
       typeof event !== 'string' || typeof summary !== 'string') {
     throw new RequestError(503, 'unavailable');
   }
+  const storedGroup = typeof row?.row_group === 'string' && row.row_group.length > 0
+    ? row.row_group
+    : null;
   let device = null;
   let group = null;
   if (scope) {
-    const resolved = scope.byId.get(target);
-    if (resolved) {
-      device = resolved.id;
-      group = resolved.group ? resolved.group.id : null;
-    } else if (scope.groups.has(target)) {
-      group = target;
+    if (POLICY_EVENT_SET.has(event)) {
+      if (storedGroup !== null && scope.groups.has(storedGroup)) {
+        group = storedGroup;
+      }
+    } else {
+      const resolved = scope.byId.get(target);
+      if (resolved) {
+        device = resolved.id;
+        group = resolved.group ? resolved.group.id : null;
+      } else if (scope.groups.has(target)) {
+        group = target;
+      }
     }
   }
   return { id, at, actor, target, device, group, event, summary };
@@ -331,6 +345,7 @@ function auditColumns(shape) {
     event: `a.${quoteIdent(shape.event)}`,
     target: `a.${quoteIdent(shape.target)}`,
     summary: `a.${quoteIdent(shape.summary)}`,
+    group: shape.group ? `a.${quoteIdent(shape.group)}` : null,
   };
 }
 
@@ -350,12 +365,15 @@ function buildAuditFilters(ctx, shape, organization, payload) {
   let empty = false;
   if (payload.device !== undefined || payload.group !== undefined) {
     scope = scopedDeviceList(ctx);
+    const policyPlaceholders = POLICY_EVENTS.map(() => '?').join(', ');
     if (payload.device !== undefined) {
       if (!scope.byId.has(payload.device)) {
         empty = true;
       } else {
-        where.push(`${columns.target} = ?`);
-        parameters.push(payload.device);
+        where.push(
+          `${columns.target} = ? AND ${columns.event} NOT IN (${policyPlaceholders})`,
+        );
+        parameters.push(payload.device, ...POLICY_EVENTS);
       }
     }
     if (payload.group !== undefined) {
@@ -368,8 +386,23 @@ function buildAuditFilters(ctx, shape, organization, payload) {
             targets.push(device.id);
           }
         }
-        where.push(`${columns.target} IN (${targets.map(() => '?').join(', ')})`);
-        parameters.push(...targets);
+        const targetPlaceholders = targets.map(() => '?').join(', ');
+        const nonPolicyMatch =
+          `(${columns.event} NOT IN (${policyPlaceholders})` +
+          ` AND ${columns.target} IN (${targetPlaceholders}))`;
+        if (columns.group) {
+          where.push(
+            `(${nonPolicyMatch} OR` +
+            ` (${columns.event} IN (${policyPlaceholders})` +
+            ` AND ${columns.group} = ?))`,
+          );
+          parameters.push(
+            ...POLICY_EVENTS, ...targets, ...POLICY_EVENTS, payload.group,
+          );
+        } else {
+          where.push(nonPolicyMatch);
+          parameters.push(...POLICY_EVENTS, ...targets);
+        }
       }
     }
   }
@@ -485,7 +518,8 @@ function queryAuditRows(ctx, db, shape, organization, payload) {
               ${columns.actor} AS row_actor,
               ${columns.target} AS row_target,
               ${columns.event} AS row_event,
-              ${columns.summary} AS row_summary
+              ${columns.summary} AS row_summary,
+              ${columns.group ? `${columns.group} AS row_group` : 'NULL AS row_group'}
        FROM console_audit a
        WHERE ${where.join(' AND ')}
        ORDER BY ${columns.at} DESC, ${columns.id} DESC

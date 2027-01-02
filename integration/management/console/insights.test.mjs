@@ -1333,3 +1333,121 @@ test('analytics.read accepts production array collections for healthy and outage
   assert.equal(outage.departments[0].unknown, 1);
   assert.equal(outage.relay.samples, 1);
 });
+
+test('group-scoped audit includes policy publish and rollback by stored group without target collisions', () => {
+  const db = makeDb();
+  insertAudit(db, {
+    id: 1, at: NOW - 9000, actor: ACTOR_A, target: 'dev-1',
+    event: 'device.updated', summary: 'legacy row',
+  });
+  const registry = pageRegistry([[
+    makeDevice('dev-1', { group: { id: 'grp-ops', label: 'Operations' } }),
+    makeDevice('dev-2', { group: { id: 'grp-fin', label: 'Finance' } }),
+  ]]);
+  const ctx = makeCtx({ db, registry });
+  const window = { from: NOW - 10_000, to: NOW, limit: 10 };
+
+  const legacy = insights(ctx, 'audit.list', { ...window, group: 'grp-ops' });
+  assert.deepEqual(legacy.items.map(item => item.id), [1]);
+
+  db.exec('ALTER TABLE console_audit ADD COLUMN group_id TEXT');
+  const insertScoped = (entry) => {
+    db.prepare(`
+      INSERT INTO console_audit (id, org, actor, at, event, target, summary, group_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      entry.id, entry.org ?? ORG, entry.actor ?? ACTOR_A, entry.at,
+      entry.event, entry.target, entry.summary, entry.group_id ?? null,
+    );
+  };
+  insertScoped({
+    id: 2, at: NOW - 8000, event: 'policy.publish', target: 'policy-a',
+    summary: 'published version 1', group_id: 'grp-ops',
+  });
+  insertScoped({
+    id: 3, at: NOW - 7000, event: 'policy.rollback', target: 'policy-a',
+    summary: 'restored version 1', group_id: 'grp-ops',
+  });
+  insertScoped({
+    id: 4, at: NOW - 6000, event: 'policy.publish', target: 'policy-fin',
+    summary: 'other group policy', group_id: 'grp-fin',
+  });
+  insertScoped({
+    id: 5, at: NOW - 5000, event: 'policy.publish', target: 'policy-global',
+    summary: 'global policy',
+  });
+  insertScoped({
+    id: 6, at: NOW - 4000, event: 'policy.publish', target: 'dev-1',
+    summary: 'policy id collides with ops device', group_id: 'grp-fin',
+  });
+  insertScoped({
+    id: 7, at: NOW - 3000, event: 'policy.publish', target: 'grp-ops',
+    summary: 'policy id collides with ops group', group_id: 'grp-fin',
+  });
+  insertScoped({
+    id: 8, at: NOW - 2000, event: 'device.updated', target: 'dev-1',
+    summary: 'legacy device event without group',
+  });
+  insertScoped({
+    id: 9, at: NOW - 1000, event: 'policy.publish', target: 'policy-a',
+    summary: 'other org policy', group_id: 'grp-ops', org: 'org-other',
+  });
+
+  const all = insights(ctx, 'audit.list', window);
+  assert.deepEqual(all.items.map(item => item.id), [8, 7, 6, 5, 4, 3, 2, 1]);
+  assert.equal(all.total, 8);
+
+  const ops = insights(ctx, 'audit.list', { ...window, group: 'grp-ops' });
+  assert.deepEqual(ops.items.map(item => item.id), [8, 3, 2, 1]);
+  assert.equal(ops.total, 4);
+  assert.deepEqual(ops.items.find(item => item.id === 2), {
+    id: 2, at: NOW - 8000, actor: ACTOR_A, target: 'policy-a',
+    device: null, group: 'grp-ops', event: 'policy.publish',
+    summary: 'published version 1',
+  });
+  assert.deepEqual(ops.items.find(item => item.id === 3), {
+    id: 3, at: NOW - 7000, actor: ACTOR_A, target: 'policy-a',
+    device: null, group: 'grp-ops', event: 'policy.rollback',
+    summary: 'restored version 1',
+  });
+  assert.deepEqual(ops.events, [
+    { event: 'device.updated', count: 2 },
+    { event: 'policy.publish', count: 1 },
+    { event: 'policy.rollback', count: 1 },
+  ]);
+
+  const fin = insights(ctx, 'audit.list', { ...window, group: 'grp-fin' });
+  assert.deepEqual(fin.items.map(item => item.id), [7, 6, 4]);
+  assert.equal(fin.total, 3);
+
+  const opsExport = insights(ctx, 'audit.export', { ...window, group: 'grp-ops' });
+  assert.equal(opsExport.count, 4);
+  assert.equal(opsExport.total, 4);
+  assert.equal(opsExport.truncated, false);
+  const opsLines = opsExport.csv.split('\r\n');
+  assert.equal(opsLines.length, 5);
+  assert.ok(opsLines.includes(
+    `2,${NOW - 8000},${ACTOR_A},policy-a,,grp-ops,policy.publish,published version 1`,
+  ));
+  assert.ok(opsLines.includes(
+    `3,${NOW - 7000},${ACTOR_A},policy-a,,grp-ops,policy.rollback,restored version 1`,
+  ));
+  for (const excluded of [
+    'other group policy',
+    'global policy',
+    'policy id collides with ops device',
+    'policy id collides with ops group',
+    'other org policy',
+  ]) {
+    assert.ok(!opsExport.csv.includes(excluded));
+  }
+
+  const finExport = insights(ctx, 'audit.export', { ...window, group: 'grp-fin' });
+  assert.equal(finExport.count, 3);
+  assert.equal(finExport.total, 3);
+  assert.ok(finExport.csv.includes('other group policy'));
+  assert.ok(finExport.csv.includes('policy id collides with ops device'));
+  assert.ok(finExport.csv.includes('policy id collides with ops group'));
+  assert.ok(!finExport.csv.includes('published version 1'));
+  assert.ok(!finExport.csv.includes('global policy'));
+});

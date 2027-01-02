@@ -362,7 +362,7 @@ function publishAction(ctx, payload) {
   });
 
   const result = listResult(ctx);
-  auditEvent(ctx, 'policy.publish', policyId, `published version ${nextVersion}`);
+  auditEvent(ctx, 'policy.publish', policyId, `published version ${nextVersion}`, request.groupId);
   return result;
 }
 
@@ -465,6 +465,7 @@ function rollbackAction(ctx, payload) {
     'policy.rollback',
     request.id,
     `restored version ${request.targetVersion} as version ${nextVersion}`,
+    candidate.groupId,
   );
   return result;
 }
@@ -1577,9 +1578,9 @@ function nowOf(ctx) {
   return Date.now();
 }
 
-function auditEvent(ctx, event, target, summary) {
+function auditEvent(ctx, event, target, summary, groupId) {
   if (typeof ctx.audit === 'function') {
-    ctx.audit(event, target, summary);
+    ctx.audit(event, target, summary, groupId);
   }
 }
 

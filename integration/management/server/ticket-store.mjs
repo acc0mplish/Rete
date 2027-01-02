@@ -742,6 +742,8 @@ export function openTicketStore(options = {}) {
       code: null,
       codeExpiresAt: null,
       permissions: zeroPermissions(),
+      consentState: 'none',
+      hostUpdatedAt: null,
       name: '',
       note: ''
     };
