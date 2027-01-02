@@ -121,7 +121,7 @@ impl HostReceiver {
                 }
                 d = self.datagrams.0.recv(), if self.datagrams_open => match d {
                     Some((via, d)) => match open_datagram(&mut self.datagrams.1, &d) {
-                        Some(HostDatagram::Pong { t }) => return Ok(FromHost::Pong(t)),
+                        Some(HostDatagram::Pong { t, .. }) => return Ok(FromHost::Pong(t)),
                         Some(HostDatagram::Probe { t }) => {
                             self.echo.send_on(via, &ControllerDatagram::Echo { t });
                         }

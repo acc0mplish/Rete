@@ -6349,7 +6349,7 @@ mod tests {
         let mut h = session(Admission::Paired);
         // Start the platform session and hand over confirmation only after Confirm
         h.settle().await;
-        h.datagram(ControllerDatagram::Ping { t: 5 });
+        h.datagram(ControllerDatagram::Ping { t: 5, pacing: None });
         h.send(ControllerMsg::Input {
             t: 0,
             events: click(),

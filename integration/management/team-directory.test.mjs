@@ -325,28 +325,38 @@ test('active binding guard: void success writes, explicit false and throws rejec
   assert.equal(isDirectoryDeleted(throwing.db, throwing.store.get('dev-1')), false)
 })
 
-test('tombstones and audit persist across directory instances', () => {
-  const h = harness()
-  const first = h.directory(h.member, undefined)
-  h.directory(h.member, { action: 'delete', id: 'dev-1', version: item(first, 'dev-1').version })
+test('tombstones and audit persist across directory instances', async () => {
+  await withClock(clock => {
+    const h = harness()
+    const first = h.directory(h.member, undefined)
+    const deleted = h.directory(h.member, {
+      action: 'delete', id: 'dev-1', version: item(first, 'dev-1').version,
+    })
+    const deletedItem = item(deleted, 'dev-1')
+    const deleteAudit = deleted.audit.find(entry => entry.action === 'delete')
+    assert.equal(deleteAudit.at, clock.get())
+    assert.equal(deletedItem.recoverUntil, deleteAudit.at + RECOVERY)
 
-  let transactCount = 0
-  const second = createTeamDirectory({
-    db: h.db,
-    scope: value => value,
-    transact: callback => {
-      transactCount++
-      return callback()
-    },
-    organizationId: 'org-1',
-    readScopedDevices: () => [...h.store.values()].map(saved => ({ ...saved })),
-    checkActiveBinding: saved => h.active.has(saved.binding),
+    let transactCount = 0
+    const second = createTeamDirectory({
+      db: h.db,
+      scope: value => value,
+      transact: callback => {
+        transactCount++
+        return callback()
+      },
+      organizationId: 'org-1',
+      readScopedDevices: () => [...h.store.values()].map(saved => ({ ...saved })),
+      checkActiveBinding: saved => h.active.has(saved.binding),
+    })
+    const reloaded = second(h.member, undefined)
+    assert.equal(item(reloaded, 'dev-1').deleted, true)
+    assert.equal(item(reloaded, 'dev-1').recoverUntil, deleteAudit.at + RECOVERY)
+    assert.equal(item(reloaded, 'dev-1').recoverUntil, deletedItem.recoverUntil)
+    assert.equal(reloaded.audit.length, 1)
+    assert.equal(reloaded.audit[0].action, 'delete')
+    assert.equal(reloaded.audit[0].at, deleteAudit.at)
+    assert.equal(transactCount, 1)
+    assert.equal(isDirectoryDeleted(h.db, h.store.get('dev-1')), true)
   })
-  const reloaded = second(h.member, undefined)
-  assert.equal(item(reloaded, 'dev-1').deleted, true)
-  assert.equal(item(reloaded, 'dev-1').recoverUntil, Date.now() + RECOVERY)
-  assert.equal(reloaded.audit.length, 1)
-  assert.equal(reloaded.audit[0].action, 'delete')
-  assert.equal(transactCount, 1)
-  assert.equal(isDirectoryDeleted(h.db, h.store.get('dev-1')), true)
 })

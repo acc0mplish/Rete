@@ -444,7 +444,7 @@ async fn measure_sample(
         };
 
         let ping_at = Instant::now();
-        link.datagrams.send(&ControllerDatagram::Ping { t: 7 });
+        link.datagrams.send(&ControllerDatagram::Ping { t: 7, pacing: None });
         let mut pong = None;
         let mut first_video = None;
         let wait_video = !video_timeout.is_zero();

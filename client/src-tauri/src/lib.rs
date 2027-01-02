@@ -52,6 +52,7 @@ mod clipboard;
 #[cfg(not(feature = "profile-agent"))]
 mod clipfiles;
 mod config;
+#[cfg(not(feature = "profile-agent"))]
 mod session_tools;
 /// Credential vault boundary (#115). GH-115 is an existing `core.identity`
 /// parent item in the frozen catalog, not a registered module. The synthetic

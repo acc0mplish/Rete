@@ -1274,6 +1274,39 @@ impl ControllerMsg {
     }
 }
 
+/// Pacing pulse reported by the controlled side; sent only to negotiated controllers.
+#[derive(Encode, Decode, Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PacingPulse {
+    #[n(0)]
+    pub version: u8,
+    #[n(1)]
+    pub epoch: u32,
+    #[n(2)]
+    pub sequence: u32,
+    #[n(3)]
+    pub first_seq: u32,
+    #[n(4)]
+    pub mode: u8,
+    #[n(5)]
+    pub applied_fps: u8,
+    #[n(6)]
+    pub remaining_ms: u16,
+}
+
+impl PacingPulse {
+    pub fn valid(&self) -> bool {
+        self.version == 1
+            && self.epoch != 0
+            && self.sequence != 0
+            && (1..=5000).contains(&self.remaining_ms)
+            && match self.mode {
+                0 => self.applied_fps == 0,
+                1 | 2 => (1..=120).contains(&self.applied_fps),
+                _ => false,
+            }
+    }
+}
+
 /// 控制端 → 被控端的控制数据报（见模块说明的"走哪条通道"）。变体的编号不能改、不能复用
 #[derive(Encode, Decode, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ControllerDatagram {
@@ -1282,6 +1315,8 @@ pub enum ControllerDatagram {
     Ping {
         #[n(0)]
         t: u64,
+        #[cbor(n(1), skip_if = "Option::is_none")]
+        pacing: Option<u8>,
     },
     /// 界面收到了第 `seq` 帧（累积确认），用于被控端的在途控制和码率控制（防止延迟堆积）。
     ///
@@ -1359,6 +1394,8 @@ pub enum HostDatagram {
     Pong {
         #[n(0)]
         t: u64,
+        #[cbor(n(1), skip_if = "Option::is_none")]
+        pacing: Option<PacingPulse>,
     },
     /// 量一条路（中转、直连）的往返时延：直连通着时被控端定时在两条路上各发一个（`t` 是被控端的时钟，微秒），
     /// 控制端从收到它的那条路回 [`ControllerDatagram::Echo`]。画面、声音走哪条路据此决定（见 crate 说明的"直连"）
@@ -1694,6 +1731,79 @@ mod tests {
                 assert_eq!(minicbor::decode::<InputEvent>(&bytes).unwrap(), event);
                 assert_eq!(minicbor::decode::<OldInput>(&bytes).unwrap(), old);
             }
+        }
+    }
+
+    #[test]
+    fn pacing_extensions_are_opt_in_and_strictly_bounded() {
+        // Preserve legacy bytes when unnegotiated; decode to None rather than a default pulse.
+        assert_eq!(
+            minicbor::to_vec(ControllerDatagram::Ping { t: 5, pacing: None }).unwrap(),
+            [0x82, 0, 0x81, 5]
+        );
+        assert_eq!(
+            minicbor::to_vec(HostDatagram::Pong { t: 99, pacing: None }).unwrap(),
+            [0x82, 0, 0x81, 0x18, 0x63]
+        );
+        assert_eq!(
+            minicbor::decode::<ControllerDatagram>(&[0x82, 0, 0x81, 5]).unwrap(),
+            ControllerDatagram::Ping { t: 5, pacing: None }
+        );
+        assert_eq!(
+            minicbor::decode::<HostDatagram>(&[0x82, 0, 0x81, 0x18, 0x63]).unwrap(),
+            HostDatagram::Pong { t: 99, pacing: None }
+        );
+        assert_eq!(
+            minicbor::to_vec(ControllerDatagram::Ping {
+                t: 5,
+                pacing: Some(1)
+            })
+            .unwrap(),
+            [0x82, 0, 0x82, 5, 1]
+        );
+
+        let pulse = PacingPulse {
+            version: 1,
+            epoch: 7,
+            sequence: 1,
+            first_seq: 0,
+            mode: 1,
+            applied_fps: 60,
+            remaining_ms: 250,
+        };
+        assert!(pulse.valid());
+        let pong = HostDatagram::Pong {
+            t: 99,
+            pacing: Some(pulse),
+        };
+        let wire = minicbor::to_vec(pong).unwrap();
+        assert_eq!(&wire[..6], &[0x82, 0, 0x82, 0x18, 0x63, 0x87]);
+        assert_eq!(minicbor::decode::<HostDatagram>(&wire).unwrap(), pong);
+
+        for bad in [
+            PacingPulse { version: 0, ..pulse },
+            PacingPulse { version: 2, ..pulse },
+            PacingPulse { epoch: 0, ..pulse },
+            PacingPulse { sequence: 0, ..pulse },
+            PacingPulse { mode: 3, ..pulse },
+            PacingPulse { mode: 0, ..pulse },
+            PacingPulse { mode: 1, applied_fps: 0, ..pulse },
+            PacingPulse { mode: 2, applied_fps: 0, ..pulse },
+            PacingPulse { applied_fps: 121, ..pulse },
+            PacingPulse { remaining_ms: 0, ..pulse },
+            PacingPulse { remaining_ms: 5001, ..pulse },
+        ] {
+            assert!(!bad.valid(), "{bad:?}");
+        }
+        for ok in [
+            PacingPulse { mode: 0, applied_fps: 0, ..pulse },
+            PacingPulse { mode: 2, applied_fps: 1, ..pulse },
+            PacingPulse { applied_fps: 120, ..pulse },
+            PacingPulse { remaining_ms: 1, ..pulse },
+            PacingPulse { remaining_ms: 5000, ..pulse },
+            PacingPulse { first_seq: u32::MAX, ..pulse },
+        ] {
+            assert!(ok.valid(), "{ok:?}");
         }
     }
 

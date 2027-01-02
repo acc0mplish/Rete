@@ -167,7 +167,7 @@ impl Feedback {
 
     /// 每秒一次：Ping（也是保活），再带一次每一路最近的确认
     fn ping(&self) {
-        self.out.send(&ControllerDatagram::Ping { t: now_us() });
+        self.out.send(&ControllerDatagram::Ping { t: now_us(), pacing: None });
         let last: Vec<_> = self
             .acks
             .lock()

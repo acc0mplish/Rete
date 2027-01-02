@@ -232,7 +232,7 @@ async fn session_start_latency_bench() {
         let latency = t0.elapsed();
 
         let ping_at = Instant::now();
-        link.datagrams.send(&ControllerDatagram::Ping { t: 7 });
+        link.datagrams.send(&ControllerDatagram::Ping { t: 7, pacing: None });
         loop {
             match link.receiver.recv().await.unwrap() {
                 FromHost::Pong(_) => break,
